@@ -166,6 +166,19 @@ forbidden_modules = [
   "backend.app.*.service",
 ]
 
+[[tool.importlinter.contracts]]
+name = "Domain features keep user authentication in routes"
+type = "forbidden"
+source_modules = ["backend.app.catalog", "backend.app.guide"]
+forbidden_modules = ["backend.app.user"]
+unmatched_ignore_imports_alerting = "none"
+ignore_imports = [
+  "backend.app.*.api -> backend.app.user.security",
+  "backend.app.*.api -> backend.app.user.security.**",
+  "backend.app.*.api.** -> backend.app.user.security",
+  "backend.app.*.api.** -> backend.app.user.security.**",
+]
+
 [tool.pytest.ini_options]
 addopts = "-v --tb=short --strict-markers -ra -n 4 --dist=loadscope"
 filterwarnings = [

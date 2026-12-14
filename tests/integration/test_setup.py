@@ -14,8 +14,8 @@ from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.console.api import setup_limit
 from backend.app.user.domain import credentials
+from backend.common import rate_limit
 from backend.core.registrar import create_app
 from backend.middleware.setup_gate import SETUP_API
 from backend.scripts.init_stack import Outcome, ReplaceRefusedError, init_stack
@@ -177,7 +177,7 @@ async def test_sliding_rate_limits(
 ) -> None:
     """IP당 5건, 전체 30건을 받고 10분이 지난 접수 건을 빼면 다시 요청을 받는다."""
     now = 1_000.0
-    monkeypatch.setattr(setup_limit, 'monotonic', lambda: now)
+    monkeypatch.setattr(rate_limit, 'monotonic', lambda: now)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         for index in range(6):

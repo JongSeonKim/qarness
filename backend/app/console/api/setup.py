@@ -20,7 +20,7 @@ from backend.middleware.setup_gate import SETUP_API
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
 
-    from backend.app.console.api.setup_limit import SetupRateLimit
+    from backend.common.rate_limit import RateLimit
     from backend.core.conf import Settings
 
 
@@ -45,7 +45,7 @@ class SetupRoute(APIRoute):
             if request.headers.getlist('origin') != [settings.PUBLIC_ORIGIN]:
                 return error_response(403, 'ORIGIN_MISMATCH', '요청 출처가 설정된 Origin과 다릅니다.')
 
-            limiter: SetupRateLimit = state.setup_rate_limit
+            limiter: RateLimit = state.setup_rate_limit
             retry_after = limiter.admit(request.client.host if request.client else '')
             if retry_after is not None:
                 response = error_response(429, 'RATE_LIMITED', '잠시 뒤 다시 시도하세요.', retryable=True)

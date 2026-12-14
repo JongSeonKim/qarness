@@ -1,5 +1,6 @@
 """사람 계정의 이메일과 암호 규칙."""
 
+from secrets import token_bytes
 from string import ascii_uppercase, digits, punctuation
 
 from email_validator import EmailNotValidError, validate_email
@@ -8,6 +9,7 @@ from pwdlib import PasswordHash
 MIN_PASSWORD_LENGTH = 8
 
 _password_hash = PasswordHash.recommended()
+_dummy_password_hash = _password_hash.hash(token_bytes(32))
 
 
 def normalize_email(email: str) -> str | None:
@@ -22,11 +24,10 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored_hash: str | None) -> bool:
-    if stored_hash is None:
-        # 계정이 없을 때도 Argon2를 한 번 실행한다.
-        hash_password(password)
-        return False
-    return _password_hash.verify(password.encode('utf-8', 'surrogatepass'), stored_hash)
+    # 계정이 없어도 같은 Argon2 검증을 한 번 수행한다.
+    candidate = stored_hash if stored_hash is not None else _dummy_password_hash
+    verified = _password_hash.verify(password.encode('utf-8', 'surrogatepass'), candidate)
+    return verified and stored_hash is not None
 
 
 def meets_password_rules(password: str) -> bool:
