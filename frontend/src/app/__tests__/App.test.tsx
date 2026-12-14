@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -219,7 +219,9 @@ test('Web Locks에서 대기한 탭은 갱신된 쿠키를 확인하고 재회�
   const previousLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: lock } })
   let expired = true
-  const refresh = vi.fn(() => {
+  const refresh = vi.fn(async () => {
+    // 두 탭이 모두 만료 응답을 받고 잠금을 요청할 때까지 갱신을 보류한다.
+    await waitFor(() => expect(lock).toHaveBeenCalledTimes(2))
     expired = false
     return new HttpResponse(null, { status: 204 })
   })
