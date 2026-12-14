@@ -1,0 +1,341 @@
+{
+  "protocol": "1.0.0",
+  "prefix": "/api/v1/daemon",
+  "media_type": "application/json",
+  "charset": "utf-8",
+  "schema": "urn:qarness:contract:daemon:1.0.0:e01",
+  "required_headers": [
+    "X-Qarness-Protocol",
+    "X-Qarness-Release"
+  ],
+  "headers": {
+    "X-Qarness-Protocol": {
+      "const": "1.0.0"
+    },
+    "X-Qarness-Release": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "x-source": "manifest_sha256",
+      "x-digest": "SHA256(RFC8785(Release))",
+      "x-bind-to": [
+        "challenge",
+        "session"
+      ]
+    },
+    "X-Qarness-Nonce": {
+      "$ref": "urn:qarness:contract:daemon:1.0.0:e01#/$defs/Random"
+    },
+    "X-Qarness-Signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "x-algorithm": "ECDSA-P256-SHA256",
+      "x-signature-format": "X9.62-DER",
+      "x-encoding": "base64url-unpadded",
+      "x-signed-schema": "SignedRequest",
+      "x-canonicalization": "RFC8785",
+      "x-charset": "UTF-8",
+      "x-body-sha256": "raw-request-body",
+      "x-runner-release": "Release.runner_release"
+    },
+    "X-Qarness-Request-Id": {
+      "$ref": "urn:qarness:contract:daemon:1.0.0:e01#/$defs/Id"
+    },
+    "X-Qarness-Boot-Signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "x-algorithm": "ECDSA-P256-SHA256",
+      "x-signature-format": "X9.62-DER",
+      "x-encoding": "base64url-unpadded",
+      "x-canonicalization": "RFC8785",
+      "x-charset": "UTF-8",
+      "x-signed-schema": {
+        "key_signed": "SignedRequest",
+        "session": "SessionProof",
+        "session_signed": "SessionProof"
+      }
+    }
+  },
+  "auth": {
+    "signed": [
+      "X-Qarness-Nonce",
+      "X-Qarness-Signature"
+    ],
+    "session": [
+      "Authorization: Bearer <session>",
+      "X-Qarness-Request-Id",
+      "X-Qarness-Boot-Signature"
+    ],
+    "session_signed": [
+      "session",
+      "signed",
+      "Idempotency-Key"
+    ],
+    "key_signed": [
+      "Authorization: Bearer <daemon_key>",
+      "signed",
+      "X-Qarness-Boot-Signature"
+    ]
+  },
+  "session_proof": {
+    "headers": [
+      "X-Qarness-Request-Id",
+      "X-Qarness-Boot-Signature"
+    ],
+    "metadata_keys": [
+      "idempotency-key",
+      "content-type",
+      "content-length",
+      "x-step-id",
+      "x-file-name",
+      "x-content-sha256"
+    ],
+    "metadata_hash": "SHA256(RFC8785(present_metadata))"
+  },
+  "error_body": "urn:qarness:contract:daemon:1.0.0:e01#/$defs/Error",
+  "errors": {
+    "401": [
+      "INVALID_PROOF",
+      "NONCE_REPLAY",
+      "SESSION_EXPIRED"
+    ],
+    "403": [
+      "DEVICE_REVOKED",
+      "WRONG_OWNER",
+      "ACCOUNT_DISABLED"
+    ],
+    "404": [
+      "NOT_FOUND"
+    ],
+    "409": [
+      "SESSION_IN_USE",
+      "SESSION_CONFLICT",
+      "PAIRING_EXPIRED",
+      "PAIRING_USED",
+      "STALE_GENERATION",
+      "STALE_IMPACT",
+      "STALE_REVISION",
+      "APPLY_PENDING",
+      "NOT_CONNECTED",
+      "LOGIN_REQUIRED",
+      "UPDATE_REQUIRED",
+      "SEQUENCE_CONFLICT"
+    ],
+    "422": [
+      "INVALID_MODEL",
+      "INVALID_PAYLOAD"
+    ],
+    "429": [
+      "RATE_LIMITED"
+    ]
+  },
+  "update_required": {
+    "code": "UPDATE_REQUIRED",
+    "status": 409,
+    "body": "Error",
+    "required_target": [
+      "required_release",
+      "install_url"
+    ],
+    "new_work": false
+  },
+  "timing_seconds": {
+    "code": 300,
+    "nonce": 60,
+    "claim": 60,
+    "session": 900,
+    "heartbeat": 5,
+    "unconfirmed": 10,
+    "offline": 30,
+    "provider_probe": 15,
+    "provider_stale": 30,
+    "first_session": 60
+  },
+  "session": {
+    "transition": {
+      "active": {
+        "same_boot": "active",
+        "other_boot": "probing",
+        "close": "idle",
+        "offline": "idle",
+        "web_replacement": "revoked"
+      },
+      "probing": {
+        "other_boot": "probing",
+        "confirmed_overlap": "conflict",
+        "close": "idle",
+        "offline": "idle",
+        "web_replacement": "revoked"
+      },
+      "idle": {
+        "authenticated_boot": "active",
+        "web_replacement": "revoked"
+      },
+      "conflict": {
+        "web_replacement": "revoked"
+      },
+      "revoked": {}
+    },
+    "active_conflict": {
+      "wait": "SESSION_IN_USE",
+      "confirmed": "SESSION_CONFLICT",
+      "old_heartbeats_after_probe": 2,
+      "require_new_boot_retry": true,
+      "recovery": "new_key_and_web_replacement"
+    }
+  },
+  "routes": [
+    {
+      "route": "POST D/challenges",
+      "method": "POST",
+      "path": "/api/v1/daemon/challenges",
+      "auth": "none",
+      "input": "ChallengeRequest",
+      "output": "Challenge",
+      "status": [
+        201,
+        409,
+        422,
+        429
+      ]
+    },
+    {
+      "route": "POST D/pairings",
+      "method": "POST",
+      "path": "/api/v1/daemon/pairings",
+      "auth": "signed",
+      "input": "Pair",
+      "output": "PairRef",
+      "status": [
+        201,
+        401,
+        409,
+        422,
+        429
+      ],
+      "purpose": "pair"
+    },
+    {
+      "route": "POST D/pairings/{id}/claim",
+      "method": "POST",
+      "path": "/api/v1/daemon/pairings/{id}/claim",
+      "auth": "signed",
+      "input": "Proof",
+      "responses": {
+        "200": "Claimed",
+        "202": null
+      },
+      "status": [
+        200,
+        202,
+        401,
+        409,
+        422
+      ],
+      "purpose": "claim"
+    },
+    {
+      "route": "POST D/sessions",
+      "method": "POST",
+      "path": "/api/v1/daemon/sessions",
+      "auth": "key_signed",
+      "input": "Connect",
+      "output": "Session",
+      "status": [
+        201,
+        401,
+        403,
+        409,
+        422
+      ],
+      "purpose": "session"
+    },
+    {
+      "route": "POST D/sessions/close",
+      "method": "POST",
+      "path": "/api/v1/daemon/sessions/close",
+      "auth": "session",
+      "status": [
+        204,
+        401,
+        403,
+        409
+      ]
+    },
+    {
+      "route": "POST D/registration/status",
+      "method": "POST",
+      "path": "/api/v1/daemon/registration/status",
+      "auth": "signed",
+      "input": "StatusRequest",
+      "output": "Registration",
+      "status": [
+        200,
+        401,
+        403,
+        409,
+        422
+      ],
+      "purpose": "registration_status"
+    },
+    {
+      "route": "POST D/heartbeat",
+      "method": "POST",
+      "path": "/api/v1/daemon/heartbeat",
+      "auth": "session",
+      "input": "Heartbeat",
+      "output": "Receipt",
+      "status": [
+        200,
+        401,
+        403,
+        409,
+        422
+      ]
+    },
+    {
+      "route": "PUT D/defaults/{role}",
+      "method": "PUT",
+      "path": "/api/v1/daemon/defaults/{role}",
+      "auth": "session_signed",
+      "input": "Change",
+      "header": "Idempotency-Key",
+      "output": "Setting",
+      "status": [
+        202,
+        401,
+        403,
+        409,
+        422
+      ],
+      "purpose": "defaults"
+    },
+    {
+      "route": "GET D/defaults/{role}",
+      "method": "GET",
+      "path": "/api/v1/daemon/defaults/{role}",
+      "auth": "session",
+      "output": "SettingView",
+      "status": [
+        200,
+        401,
+        403,
+        404,
+        409
+      ]
+    },
+    {
+      "route": "POST D/defaults/{role}/ack",
+      "method": "POST",
+      "path": "/api/v1/daemon/defaults/{role}/ack",
+      "auth": "session",
+      "input": "Applied",
+      "status": [
+        204,
+        401,
+        403,
+        409,
+        422
+      ]
+    }
+  ]
+}
