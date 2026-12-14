@@ -9,8 +9,12 @@ from fastapi import FastAPI, Request
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend import __version__
+from backend.app.console.api.assignments import router as assignment_router
 from backend.app.console.api.auth import login_router
 from backend.app.console.api.auth import router as auth_router
+from backend.app.console.api.invites import router as invite_router
+from backend.app.console.api.invites import signup_router
+from backend.app.console.api.projects import router as project_router
 from backend.app.console.api.setup import router as setup_router
 from backend.app.system.service import audit_service, installation_service
 from backend.app.user.domain.jwt_codec import JwtCodec
@@ -89,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.setup_closed = False
     app.state.setup_rate_limit = RateLimit()
     app.state.login_rate_limit = RateLimit()
+    app.state.invite_rate_limits = {'inspect_invite': RateLimit(), 'accept_invite': RateLimit()}
     app.add_exception_handler(RequestError, handle_request_error)
     app.add_middleware(SetupGate)
     app.include_router(health_router)
@@ -96,4 +101,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(setup_router)
     app.include_router(login_router)
     app.include_router(auth_router)
+    app.include_router(project_router)
+    app.include_router(assignment_router)
+    app.include_router(invite_router)
+    app.include_router(signup_router)
     return app

@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 
 from backend.app.models import metadata
 from backend.database.db import create_engine
+from backend.database.migrations import alembic_config
 from backend.scripts.init_stack import (
     ExitCode,
     ForeignDatabaseError,
@@ -213,7 +215,7 @@ async def test_audit_is_append_only(settings: Settings, pg: asyncpg.Connection, 
 
 
 async def test_migration_matches_models(settings: Settings, tmp_path: Path) -> None:
-    """마이그레이션 0001이 만든 스키마와 모델 등록부 사이에 차이가 없다."""
+    """최신 마이그레이션이 만든 스키마와 모델 등록부 사이에 차이가 없다."""
     stack.new_setup_secret(secret_file := tmp_path / 'setup_secret')
     await init_stack(settings, secret_file=secret_file)
 
@@ -227,3 +229,33 @@ async def test_migration_matches_models(settings: Settings, tmp_path: Path) -> N
             assert await connection.run_sync(diff) == []
     finally:
         await engine.dispose()
+
+
+async def test_upgrade_existing_0001(settings: Settings, pg: asyncpg.Connection, tmp_path: Path) -> None:
+    """0001이 설치된 DB를 올려도 폐쇄 상태와 관리자가 보존된다."""
+
+    def upgrade_to_0001(connection: Connection) -> None:
+        config = alembic_config()
+        config.attributes['connection'] = connection
+        command.upgrade(config, '0001')
+
+    engine = create_engine(settings, pooled=False)
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(upgrade_to_0001)
+    finally:
+        await engine.dispose()
+
+    secret = tmp_path / 'unused_setup_secret'
+    raw = stack.new_setup_secret(secret)
+    await pg.execute(
+        "INSERT INTO installation (instance_id, state, setup_digest) VALUES ($1, 'pending', $2)",
+        settings.INSTANCE_ID,
+        hashlib.sha256(raw).digest(),
+    )
+    admin_id = await close_installation(pg)
+    assert await init_stack(settings, secret_file=secret) is Outcome.closed
+    assert await pg.fetchval('SELECT version_num FROM alembic_version') == '0002'
+    assert await pg.fetchval('SELECT admin_id FROM installation') == admin_id
+    assert await pg.fetchval('SELECT count(*) FROM account') == 1
+    assert await pg.fetchval('SELECT count(*) FROM project') == 0

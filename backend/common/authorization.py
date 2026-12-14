@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
     from uuid import UUID
 
+    from sqlalchemy import Select
     from sqlalchemy.sql.elements import ColumnElement
     from sqlalchemy.sql.expression import SQLColumnExpression
 
@@ -30,9 +31,11 @@ def require_permission(actor: HumanActor, permission: str) -> None:
 
 
 def project_condition(
-    actor: HumanActor, project_column: SQLColumnExpression[UUID], assigned_ids: Collection[UUID] = ()
+    actor: HumanActor,
+    project_column: SQLColumnExpression[UUID],
+    assigned_ids: Collection[UUID] | Select[UUID] = (),
 ) -> ColumnElement[bool]:
-    """프로젝트 조회와 잠금의 WHERE 절에 넣을 조건. 일반 계정은 할당을 주기 전까지 범위가 비어 있다."""
+    """프로젝트 조회와 잠금의 WHERE 절에 넣을 조건. 할당 조건은 인증된 계정의 서버 조회로 만든다."""
     if 'admin' in actor.roles:
         return true()
     return project_column.in_(assigned_ids)

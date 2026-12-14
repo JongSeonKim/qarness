@@ -9,12 +9,8 @@ from http.cookies import SimpleCookie
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-import httpx
 import jwt
 import pytest
-
-from pwdlib import PasswordHash
-from pwdlib.hashers.argon2 import Argon2Hasher
 
 from backend.app.user.domain import credentials
 from backend.app.user.domain.jwt_codec import ACCESS_TTL, AccessClaims, JwtCodec
@@ -22,15 +18,26 @@ from backend.app.user.service.account_service import set_human_access
 from backend.common.errors import RequestError
 from backend.core.conf import ACCESS_COOKIE, REFRESH_COOKIE
 from backend.core.registrar import create_app
-from backend.middleware.setup_gate import SETUP_API
 from backend.scripts.init_stack import Outcome, init_stack
 from tests import stack
+from tests.stack import (
+    CONSOLE_ORIGIN as ORIGIN,
+)
+from tests.stack import (
+    OWNER_EMAIL as EMAIL,
+)
+from tests.stack import (
+    OWNER_PASSWORD as PASSWORD,
+)
+from tests.stack import (
+    console_client as _client,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
     from pathlib import Path
 
     import asyncpg
+    import httpx
 
     from fastapi import FastAPI
 
@@ -39,36 +46,6 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.api, pytest.mark.integration]
 PREFIX = '/api/v1/console'
-ORIGIN = 'https://127.0.0.1:59010'
-EMAIL = 'owner@example.com'
-PASSWORD = 'Synthetic1!'
-
-
-def _client(app: FastAPI, source: str = '192.0.2.1') -> httpx.AsyncClient:
-    transport = httpx.ASGITransport(app=app, client=(source, 12345))
-    return httpx.AsyncClient(transport=transport, base_url=ORIGIN, headers={'Origin': ORIGIN})
-
-
-@pytest.fixture
-async def pending(settings: Settings, tmp_path: Path) -> str:
-    """설정을 마치기 전의 설치 행과 시험용 비밀을 준비한다."""
-    secret = tmp_path / 'setup_secret'
-    stack.new_setup_secret(secret)
-    assert await init_stack(settings, secret_file=secret) is Outcome.installed
-    return secret.read_text().strip()
-
-
-@pytest.fixture
-async def auth_app(settings: Settings, pending: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FastAPI]:
-    """설정 API로 관리자를 만든 뒤 로그인 경로가 열려 있는 앱을 제공한다."""
-    hasher = PasswordHash((Argon2Hasher(time_cost=1, memory_cost=64),))
-    monkeypatch.setattr(credentials, '_password_hash', hasher)
-    monkeypatch.setattr(credentials, '_dummy_password_hash', hasher.hash('dummy-test-value'))
-    app = create_app(settings.model_copy(update={'PUBLIC_ORIGIN': ORIGIN}))
-    async with app.router.lifespan_context(app), _client(app) as client:
-        response = await client.post(SETUP_API, json={'setupSecret': pending, 'email': EMAIL, 'password': PASSWORD})
-        assert response.status_code == 201
-        yield app
 
 
 async def _login(client: httpx.AsyncClient) -> httpx.Response:

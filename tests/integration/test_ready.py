@@ -57,7 +57,8 @@ async def test_closed_stack_is_ready_and_hides_setup(
     async with stack.running_app(settings) as client:
         ready = await client.get('/ready')
         assert (ready.status_code, ready.json()) == (200, {'state': 'ready'})
-        assert (await client.get('/api/v1/console/projects')).status_code == 404
+        projects = await client.get('/api/v1/console/projects')
+        assert (projects.status_code, projects.json()['code']) == (401, 'SESSION_REQUIRED')
         assert (await client.get('/setup')).status_code == 404
 
 
@@ -92,7 +93,8 @@ async def test_gate_recovers_when_closed_installation_is_readable_again(
         finally:
             await pg.execute('ALTER TABLE installation RENAME COLUMN unavailable_state TO state')
 
-        assert (await client.get(api_path)).status_code == 404
+        projects = await client.get(api_path)
+        assert (projects.status_code, projects.json()['code']) == (401, 'SESSION_REQUIRED')
         assert (await client.get('/projects')).status_code == 404
         assert (await client.get('/setup')).text == 'Not Found'
 

@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
+    from fastapi import FastAPI
+
 DB_HOST = os.environ.get('QW_TEST_DB_HOST', '127.0.0.1')
 DB_PORT = int(os.environ.get('QW_TEST_DB_PORT', '59432'))
 DB_USER = 'qarness_web_ci'
@@ -31,6 +33,9 @@ BUCKET = 'qarness-web-evidence'
 DECOY_BUCKET = 'legacy-evidence'
 APP_IDENTITY = 'ci-app'
 DECOY_IDENTITY = 'ci-legacy'
+CONSOLE_ORIGIN = 'https://127.0.0.1:59010'
+OWNER_EMAIL = 'owner@example.com'
+OWNER_PASSWORD = 'Synthetic1!'
 
 
 def write_secret(path: Path, value: str) -> Path:
@@ -83,3 +88,9 @@ async def running_app(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url='http://127.0.0.1:59010') as client:
             yield client
+
+
+def console_client(app: FastAPI, source: str = '192.0.2.1') -> httpx.AsyncClient:
+    """보안 쿠키와 Origin을 사용하는 콘솔 시험 클라이언트."""
+    transport = httpx.ASGITransport(app=app, client=(source, 12345))
+    return httpx.AsyncClient(transport=transport, base_url=CONSOLE_ORIGIN, headers={'Origin': CONSOLE_ORIGIN})
