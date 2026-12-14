@@ -18,9 +18,6 @@ env:
   PYTHON_VERSION: '3.14'
   GITLEAKS_VERSION: '8.30.1'
   GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
-  # 로컬 빈 스택은 파일 비밀의 uid·gid·mode를 쓴다. 러너 기본 Compose는 이를 무시하므로 확인한 버전을 받는다.
-  COMPOSE_VERSION: '5.8.1'
-  COMPOSE_SHA256: 'cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359'
 
 jobs:
   python-lint:
@@ -100,15 +97,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Docker Compose (pinned version and checksum)
-        run: |
-          plugins="$HOME/.docker/cli-plugins"
-          mkdir -p "$plugins"
-          curl -fsSL -o "$plugins/docker-compose" \
-            "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
-          echo "${COMPOSE_SHA256}  $plugins/docker-compose" | sha256sum --check --strict
-          chmod +x "$plugins/docker-compose"
-          docker compose version
       - name: Prepare config and test-only secrets
         run: |
           echo "QW_LOCAL_CONFIG_DIR=$RUNNER_TEMP/qw-local" >> "$GITHUB_ENV"

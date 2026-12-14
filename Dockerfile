@@ -21,9 +21,10 @@ COPY backend/ /app/backend/
 
 FROM ${UV_IMAGE} AS api
 RUN groupadd --system --gid 10001 qarness \
-    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin qarness
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin qarness
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app /app
+COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/qarness-entrypoint
 
 ARG BUILD_COMMIT=unknown
 LABEL org.opencontainers.image.revision=$BUILD_COMMIT \
@@ -34,7 +35,8 @@ ENV PATH=/opt/venv/bin:$PATH \
     QW_BUILD_COMMIT=$BUILD_COMMIT
 
 WORKDIR /app
-USER 10001:10001
+# 진입점이 root로 시작해 비밀 사본을 만든 뒤 앱 사용자(10001)로 내려 실행한다. 이미지 안에서 root로 도는 앱은 없다.
+ENTRYPOINT ["/usr/local/bin/qarness-entrypoint"]
 EXPOSE 8000
 HEALTHCHECK --interval=5s --timeout=3s --retries=20 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]

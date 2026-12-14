@@ -1,5 +1,6 @@
 *
 !backend/
+!deploy/docker/
 !pyproject.toml
 !uv.lock
 **/__pycache__

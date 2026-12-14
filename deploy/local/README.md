@@ -11,12 +11,6 @@ qarness-web을 이 컴퓨터에서 빈 상태로 띄운다. 옛 58010 스택(`qa
 | 버킷 | `qarness-web-evidence`. 앱 S3 신원은 이 버킷에만 권한이 있다 |
 | 설정 | `~/.config/qarness-web/local/stack.env`와 `secrets/`(디렉터리 0700, 파일 0600) |
 
-## 준비물
-
-Docker와 Docker Compose. 비밀 파일을 컨테이너의 앱 사용자(10001)만 읽게 하려고 Compose `secrets:`의 `uid`·`gid`·`mode`를
-쓴다. 이를 무시하는 옛 Compose(경고 `secrets uid, gid and mode are not supported`)에서는 `init`이 비밀을 읽지 못해
-종료 코드 2로 끝난다. Compose 5.8.1에서 확인했다.
-
 ## 처음 띄우기
 
 1. 설정 디렉터리를 만든다. 인스턴스 UUID와 모든 비밀(DB 암호, JWT 서명 키, S3 관리·앱 자격, 일회성 설정 비밀)을
@@ -49,7 +43,8 @@ Docker와 Docker Compose. 비밀 파일을 컨테이너의 앱 사용자(10001)�
 
 ## 초기화 명령
 
-`init` 서비스는 `python -m backend.scripts.init_stack --setup-secret-file /run/secrets/qw_setup_secret`을 실행한다.
+`init` 서비스는 `python -m backend.scripts.init_stack --setup-secret-file /run/qarness-secrets/qw_setup_secret`을 실행한다.
+이미지 진입점이 Compose 비밀(`/run/secrets`)을 앱 사용자만 읽는 사본(`/run/qarness-secrets`)으로 옮긴 뒤 앱 사용자로 실행한다.
 
 | 종료 코드 | 뜻 |
 | --- | --- |
@@ -70,7 +65,7 @@ rm ~/.config/qarness-web/local/secrets/setup_secret
 python3 deploy/local/init_config.py   # 빠진 setup_secret만 새로 만든다
 docker compose -p qarness-web-local --env-file ~/.config/qarness-web/local/stack.env \
   -f deploy/local/compose.yaml run --rm init \
-  python -m backend.scripts.init_stack --setup-secret-file /run/secrets/qw_setup_secret --replace-setup-secret
+  python -m backend.scripts.init_stack --setup-secret-file /run/qarness-secrets/qw_setup_secret --replace-setup-secret
 ```
 
 ## 내리기

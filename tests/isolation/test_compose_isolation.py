@@ -103,7 +103,9 @@ def test_local_stack_volumes_bucket_and_secrets_are_its_own(tmp_path: Path) -> N
     }
     secret_settings = [name for name in environment if 'PASSWORD' in name or 'SECRET' in name or 'KEY' in name]
     assert secret_settings
-    assert all(name.endswith('_FILE') and environment[name].startswith('/run/secrets/') for name in secret_settings)
+    assert all(
+        name.endswith('_FILE') and environment[name].startswith('/run/qarness-secrets/') for name in secret_settings
+    )
 
 
 def test_cookie_and_token_identity_differ_from_legacy() -> None:
