@@ -23,6 +23,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 from backend.app.system.domain.installation import InstallationState
 from backend.app.system.service import installation_service
 from backend.common.errors import NO_STORE, error_response
+from backend.core.web_screen import WEB_PATHS, web_screen
 
 if TYPE_CHECKING:
     from starlette.applications import Starlette
@@ -101,6 +102,8 @@ class SetupGate:
         if state is None:
             if is_api:
                 response = error_response(503, 'UNAVAILABLE', _UNAVAILABLE_REASON, retryable=True)
+            elif method in _READ_METHODS and path in WEB_PATHS:
+                response = web_screen(status_code=503)
             else:
                 response = HTMLResponse(
                     '<!doctype html><html lang="ko"><meta charset="utf-8">'

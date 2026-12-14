@@ -22,6 +22,8 @@ from backend.core.conf import Settings, get_settings
 from backend.core.health import router as health_router
 from backend.core.ready import router as ready_router
 from backend.core.storage import ObjectStore
+from backend.core.web_screen import router as web_router
+from backend.core.web_screen import web_assets
 from backend.database.db import Database
 from backend.middleware.setup_gate import SetupGate
 
@@ -75,7 +77,8 @@ async def handle_request_error(request: Request, exc: Exception) -> JSONResponse
     return exc.response()
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_routed_app() -> FastAPI:
+    """런타임 설정을 읽기 전에 API와 화면의 라우트를 조립한다."""
     app = FastAPI(
         title='qarness-web',
         version=__version__,
@@ -83,12 +86,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 생성한 클라이언트가 각 동작을 라우트 함수 이름으로 부른다.
         generate_unique_id_function=lambda route: route.name,
     )
-    config = settings or get_settings()
-    app.state.settings = config
-    app.state.jwt_codec = JwtCodec(config)
-    app.state.setup_closed = False
-    app.state.setup_rate_limit = RateLimit()
-    app.state.login_rate_limit = RateLimit()
     app.add_exception_handler(RequestError, handle_request_error)
     app.add_middleware(SetupGate)
     app.include_router(health_router)
@@ -96,4 +93,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(setup_router)
     app.include_router(login_router)
     app.include_router(auth_router)
+    app.include_router(web_router)
+    if (assets := web_assets()) is not None:
+        app.mount('/assets', assets, name='web-assets')
+    return app
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    app = create_routed_app()
+    config = settings or get_settings()
+    app.state.settings = config
+    app.state.jwt_codec = JwtCodec(config)
+    app.state.setup_closed = False
+    app.state.setup_rate_limit = RateLimit()
+    app.state.login_rate_limit = RateLimit()
     return app

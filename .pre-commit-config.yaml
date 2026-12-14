@@ -115,7 +115,7 @@ repos:
         entry: frontend/node_modules/.bin/eslint --fix --max-warnings 0
         language: system
         files: ^frontend/.*\.(ts|tsx|js)$
-        exclude: ^frontend/public/
+        exclude: ^frontend/(public/|src/api/schema\.gen\.ts$)
 
       - id: web-prettier
         name: prettier (web)

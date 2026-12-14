@@ -6,9 +6,8 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
-// 폴더 층 규칙(routes · app → features → domain → ui, api)은 화면 코드가 들어오는 PR-06에서 더한다.
 export default defineConfig(
-  globalIgnores(['dist']),
+  globalIgnores(['dist', 'src/api/schema.gen.ts']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

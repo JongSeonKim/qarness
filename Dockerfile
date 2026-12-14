@@ -6,6 +6,13 @@
 
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.15-python3.14-trixie-slim@sha256:7e6ab7c586d3c3f04c87402afbd6ff91173fc7b127f4ee76e89c57e95a7cfca6
 
+FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS web
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
+COPY frontend/ ./
+RUN pnpm build
+
 FROM ${UV_IMAGE} AS builder
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -24,6 +31,7 @@ RUN groupadd --system --gid 10001 qarness \
     && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin qarness
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app /app
+COPY --from=web /app/frontend/dist /app/frontend/dist
 COPY --chmod=0755 deploy/docker/entrypoint.sh /usr/local/bin/qarness-entrypoint
 
 ARG BUILD_COMMIT=unknown

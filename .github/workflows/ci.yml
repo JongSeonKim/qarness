@@ -116,6 +116,11 @@ jobs:
           test "$gate" = 409
           page=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:59010/projects)
           test "$page" = '303 http://127.0.0.1:59010/setup'
+          html=$(curl -fsS http://127.0.0.1:59010/setup)
+          asset=$(printf '%s\n' "$html" | sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p')
+          test -n "$asset"
+          curl --fail --silent --show-error --head "http://127.0.0.1:59010$asset"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:59010/assets/missing.js)" = 404
       - name: Init is idempotent
         run: |
           docker compose -p qarness-web-ci --env-file "$QW_LOCAL_CONFIG_DIR/stack.env" -f deploy/local/compose.yaml \
@@ -148,9 +153,14 @@ jobs:
           node-version-file: frontend/.node-version
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv python install "$PYTHON_VERSION"
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+      - run: pnpm check:api
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
