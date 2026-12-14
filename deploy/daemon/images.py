@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 from typing import TypedDict, cast
 
-from qarness_release.images import PinnedImage, parse_pinned_image
+from qarness_release.images import RELEASE_IMAGE_PATTERN, PinnedImage, parse_pinned_image
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("linux/arm64", "linux/amd64")
@@ -25,11 +25,6 @@ INDEX_TYPES = (
 MANIFEST_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
-)
-# E05 release contract Image pattern (vault aa6b88e).
-RELEASE_IMAGE_PATTERN = re.compile(
-    r"^ghcr\.io/jongseonkim/qarness-runner/(test|production)/(daemon|tc|review)"
-    r"@sha256:[0-9a-f]{64}$"
 )
 SOURCE = "https://github.com/JongSeonKim/qarness-runner"
 PROTOCOL = "1.0.0"
