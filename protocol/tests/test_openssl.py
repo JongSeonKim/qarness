@@ -12,16 +12,8 @@ from qarness_release.canonical import manifest_sha256, parse_json
 
 from tools.release_sign import main as sign_main
 
-_HOST_VERIFY = """\
-set -eu
-openssl pkey -pubin -in trusted.pem -outform DER -out trusted.der
-test "$(openssl dgst -sha256 -r trusted.der | cut -d ' ' -f 1)" = "$TRUSTED_SPKI_SHA256"
-test "$(jq -er '.key_id' release.sig)" = "$TRUSTED_KEY_ID"
-sig=$(jq -er '.signature | select(test("^[A-Za-z0-9_-]{86}$"))' release.sig)
-printf '%s==' "$sig" | tr '_-' '/+' | openssl base64 -d -A -out release.sig.bin
-openssl pkeyutl -verify -pubin -inkey trusted.pem -rawin -in release.json -sigfile release.sig.bin
-test "$(openssl dgst -sha256 -r release.json | cut -d ' ' -f 1)" = "$APPROVED_MANIFEST_SHA256"
-"""
+_HOST_VERIFY = (Path(__file__).parent / "host_verify.sh").read_text(encoding="utf-8")
+_VERSION_ERROR = "OpenSSL 3을 확인할 수 없습니다."
 
 
 def _is_openssl3(path: str) -> bool:
@@ -80,11 +72,7 @@ def test_host_openssl3_verifies_release_and_rejects_tampering(tmp_path: Path) ->
     )
     raw = manifest.read_bytes()
     env = os.environ | {
-        "PATH": str(Path(openssl).parent)
-        + os.pathsep
-        + os.defpath
-        + os.pathsep
-        + os.getenv("PATH", ""),
+        "OPENSSL": openssl,
         "TRUSTED_SPKI_SHA256": spki_sha256(public_key),
         "TRUSTED_KEY_ID": "test-openssl",
         "APPROVED_MANIFEST_SHA256": manifest_sha256(parse_json(raw)),
@@ -105,3 +93,37 @@ def test_host_openssl3_verifies_release_and_rejects_tampering(tmp_path: Path) ->
     )
     assert result.returncode != 0
     assert "signature verification failure" in result.stdout.lower()
+
+
+@pytest.mark.parametrize(
+    "version_output",
+    ["LibreSSL 3.3.6", "OpenSSL 1.1.1w  11 Sep 2023", None],
+    ids=["libressl", "openssl-1.1", "version-fails"],
+)
+def test_host_script_stops_before_reading_keys_without_openssl3(
+    tmp_path: Path, version_output: str | None
+) -> None:
+    calls = tmp_path / "calls.log"
+    fake = tmp_path / "fake-openssl"
+    body = f'echo "$1" >> "{calls}"\n'
+    if version_output is None:
+        body += "exit 1\n"
+    else:
+        body += f'[ "$1" = version ] && echo "{version_output}"\nexit 0\n'
+    fake.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    fake.chmod(0o755)
+    script = tmp_path / "verify.sh"
+    script.write_text(_HOST_VERIFY, encoding="utf-8")
+
+    result = subprocess.run(  # noqa: S603
+        ["/bin/sh", str(script)],
+        cwd=tmp_path,
+        env=os.environ | {"OPENSSL": str(fake)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert _VERSION_ERROR in result.stderr
+    assert calls.read_text(encoding="utf-8").split() == ["version"]
