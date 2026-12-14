@@ -1,0 +1,71 @@
+{
+  "protocol": "1.0.0",
+  "kind": "release-files",
+  "vectors": [
+    {
+      "id": "release-files-case-01",
+      "kind": "release-files",
+      "target": "x-release.artifact.files_exactly",
+      "enforced_by": "both",
+      "input": {
+        "files": [
+          "release.json",
+          "release.sig"
+        ]
+      },
+      "expect": {
+        "accept": true
+      },
+      "source": "E05 contract-tests.yaml release_files[0]"
+    },
+    {
+      "id": "release-files-case-02",
+      "kind": "release-files",
+      "target": "x-release.artifact.files_exactly",
+      "enforced_by": "both",
+      "input": {
+        "files": [
+          "release.json"
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml release_files[1]"
+    },
+    {
+      "id": "release-files-case-03",
+      "kind": "release-files",
+      "target": "x-release.artifact.files_exactly",
+      "enforced_by": "both",
+      "input": {
+        "files": [
+          "release.json",
+          "release.sig",
+          "extra.txt"
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml release_files[2]"
+    },
+    {
+      "id": "release-files-case-04",
+      "kind": "release-files",
+      "target": "x-release.artifact.files_exactly",
+      "enforced_by": "both",
+      "input": {
+        "files": [
+          "release.json",
+          "release.sig",
+          "release.sig"
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml release_files[3]"
+    }
+  ]
+}

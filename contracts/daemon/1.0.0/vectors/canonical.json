@@ -1,0 +1,66 @@
+{
+  "protocol": "1.0.0",
+  "kind": "canonical",
+  "vectors": [
+    {
+      "id": "canonical-key-order-utf16",
+      "kind": "canonical",
+      "target": "RFC8785",
+      "enforced_by": "both",
+      "input": {
+        "json_b64": "eyJiIjoxLCJhIjoyLCLDqSI6Mywi4oKsIjo0LCLwn5iAIjo1LCJBIjo2LCLvrLMiOjd9"
+      },
+      "expect": {
+        "canonical_b64": "eyJBIjo2LCJhIjoyLCJiIjoxLCLDqSI6Mywi4oKsIjo0LCLwn5iAIjo1LCLvrLMiOjd9"
+      }
+    },
+    {
+      "id": "canonical-numbers",
+      "kind": "canonical",
+      "target": "RFC8785",
+      "enforced_by": "both",
+      "input": {
+        "json_b64": "WzEuMCwgLTAuMCwgMWUyMSwgMWUtNywgMC4wMDAwMDEsIDEyMzQ1Njc4OTAxMjM0NS42LCAzMzMzMzMzMzMuMzMzMzMzMjksIDQuNWUtMTBd"
+      },
+      "expect": {
+        "canonical_b64": "WzEsMCwxZSsyMSwxZS03LDAuMDAwMDAxLDEyMzQ1Njc4OTAxMjM0NS42LDMzMzMzMzMzMy4zMzMzMzMzLDQuNWUtMTBd"
+      }
+    },
+    {
+      "id": "canonical-string-escapes",
+      "kind": "canonical",
+      "target": "RFC8785",
+      "enforced_by": "both",
+      "input": {
+        "json_b64": "WyJcdTAwMDBcdTAwMWZcIlxcL1x1MDA3ZiIsICJcdTAwZTlcdTIwMjgiLCAiXHVkODNkXHVkZTAwIl0"
+      },
+      "expect": {
+        "canonical_b64": "WyJcdTAwMDBcdTAwMWZcIlxcL38iLCLDqeKAqCIsIvCfmIAiXQ"
+      }
+    },
+    {
+      "id": "canonical-whitespace-and-nesting",
+      "kind": "canonical",
+      "target": "RFC8785",
+      "enforced_by": "both",
+      "input": {
+        "json_b64": "eyAieiIgOiBbIHRydWUgLCBmYWxzZSAsIG51bGwgXSAsCiAiYSIgOiB7ICJ5IiA6ICJ4IiAsICJiIiA6IFsgXSB9IH0"
+      },
+      "expect": {
+        "canonical_b64": "eyJhIjp7ImIiOltdLCJ5IjoieCJ9LCJ6IjpbdHJ1ZSxmYWxzZSxudWxsXX0"
+      }
+    },
+    {
+      "id": "canonical-release-pretty",
+      "kind": "canonical",
+      "target": "RFC8785",
+      "enforced_by": "both",
+      "input": {
+        "json_b64": "ewogICJwcm90b2NvbCI6ICIxLjAuMCIsCiAgImNvbnRyYWN0X3NoYTI1NiI6ICJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwKICAicnVubmVyX3JlbGVhc2UiOiAiY2FuZGlkYXRlIiwKICAiY2hhbm5lbCI6ICJ0ZXN0IiwKICAid29ya2VyX3Byb3RvY29sIjogIjEuMC4wIiwKICAibGludXhfcGxhdGZvcm0iOiAibGludXgvYXJtNjQiLAogICJpbWFnZXMiOiB7CiAgICAiZGFlbW9uIjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9kYWVtb25Ac2hhMjU2OmRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGQiLAogICAgInRjIjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsCiAgICAicmV2aWV3IjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiCiAgfSwKICAiY2xpIjogewogICAgImNvZGV4IjogInRlc3QiLAogICAgImNsYXVkZSI6ICJ0ZXN0IgogIH0sCiAgIm1vZGVscyI6IHsKICAgICJjb2RleCI6IFsKICAgICAgImV4YW1wbGVfYSIKICAgIF0sCiAgICAiY2xhdWRlIjogWwogICAgICAiZXhhbXBsZV9iIgogICAgXQogIH0sCiAgImluc3RhbGxfdXJsIjogImh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIgp9"
+      },
+      "expect": {
+        "canonical_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ"
+      }
+    }
+  ]
+}

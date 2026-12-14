@@ -11,10 +11,14 @@
 | `deploy/ci/` | 통합 시험용 Compose(`qarness-web-ci`): PostgreSQL, SeaweedFS, 미끼 버킷 |
 | `Dockerfile` | 컨트롤러 이미지(API와 초기화 명령). 빌드만 하고 게시하지 않는다 |
 | `frontend/` | Vite + React 19 + TypeScript 빈 앱. ESLint, Prettier, Vitest |
+| `contracts/daemon/1.0.0/` | 대몬 계약 묶음(스키마, `http.json`, 벡터, 시험 키, 릴리스 예시, `SHA256SUMS`). 직접 고치지 않고 아래 도구로 다시 만든다 |
+| `contracts/source/` | 묶음을 만드는 볼트 설계 계약 사본(E05·E01 `contract.yaml`, `contract-tests.yaml`)과 원본 커밋·해시(`provenance.json`) |
+| `contracts/tooling/` | 묶음 생성·검사·결정적 tar 도구와 벡터 참조 판정기(`python -m contracts.tooling`) |
 | `tests/` | pytest 시험. 마커별 묶음(아래 "시험") |
 | `scripts/ci/` | CI 보조 검사: `no_cross_repo.py`(다른 저장소 의존 검사), `workflow_guard.py`(워크플로 절차 규칙 검사) |
 | `tools/` | 작성 MCP 자리(README만) |
 | `.github/workflows/ci.yml` | PR과 `main` push 검사 |
+| `.github/workflows/contract-publish.yml` | 계약 묶음 후보 게시(`workflow_dispatch` 전용, 소유자 승인 후 `main`에서만) |
 
 ## 다른 저장소와의 경계
 
@@ -92,6 +96,7 @@ uv run lint-imports
 uv run pytest -m unit
 uv run python scripts/ci/no_cross_repo.py --self-test && uv run python scripts/ci/no_cross_repo.py
 uv run python scripts/ci/workflow_guard.py --self-test && uv run python scripts/ci/workflow_guard.py
+uv run python -m contracts.tooling check && uv run pytest -m contract   # 계약 묶음
 pnpm --dir frontend lint && pnpm --dir frontend format:check && pnpm --dir frontend typecheck && pnpm --dir frontend test
 gitleaks git . --config .gitleaks.toml --redact   # gitleaks 8.30.1
 uv run prek run --all-files                       # 위 검사 대부분을 한 번에
@@ -107,6 +112,12 @@ docker compose -p qarness-web-ci -f deploy/ci/compose.yaml down -v
 ```
 
 웹 도구는 Node 24와 `frontend/package.json`의 `packageManager`에 적힌 pnpm을 쓴다.
+
+## 계약 묶음
+
+- 묶음 파일은 손으로 고치지 않는다. 설계 계약이 바뀌면 `uv run python -m contracts.tooling import-vault --vault <볼트> --commit <커밋>`으로 `contracts/source/`를 갱신하고, `uv run python -m contracts.tooling generate`로 묶음을 다시 만든다. README는 사람이 고치고 다시 `generate`한다.
+- CI `contract` 작업이 SHA256SUMS, 원본에서 다시 만든 결과와의 바이트 일치, 두 `contract-tests.yaml`의 모든 사례, 모든 벡터, 결정적 tar를 검사한다.
+- 게시한 후보(`1.0.0-rc.N`)는 덮어쓰지 않는다. 계약을 바꾸면 새 후보 번호로 게시한다.
 
 ## 비밀과 시험 키
 

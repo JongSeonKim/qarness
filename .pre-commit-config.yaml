@@ -11,6 +11,8 @@ repos:
         entry: uv run end-of-file-fixer
         language: system
         types: [text]
+        # 서명된 릴리스 예시는 RFC 8785 바이트 그대로이며 끝 개행이 없어야 한다.
+        exclude: ^contracts/daemon/[^/]+/release/examples/
 
       - id: check-json
         name: check-json
@@ -83,7 +85,7 @@ repos:
         entry: uv run basedpyright -p pyproject.toml
         language: system
         pass_filenames: false
-        files: ^(backend|scripts|tests)/.*\.py$|^(pyproject\.toml|uv\.lock)$
+        files: ^(backend|contracts|scripts|tests)/.*\.py$|^(pyproject\.toml|uv\.lock)$
 
       - id: no-cross-repo
         name: no-cross-repo
@@ -91,6 +93,13 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+
+      - id: contract-bundle
+        name: contract-bundle (SHA256SUMS, regeneration, vectors)
+        entry: uv run python -m contracts.tooling check
+        language: system
+        pass_filenames: false
+        files: ^contracts/
 
       - id: workflow-guard
         name: workflow-guard

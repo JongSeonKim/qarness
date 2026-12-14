@@ -1,0 +1,37 @@
+{
+  "test_only": true,
+  "keys": [
+    {
+      "key_id": "test-ed25519-1",
+      "algorithm": "Ed25519",
+      "use": "test 채널 release.json 서명(RFC 8785 바이트)",
+      "test_only": true,
+      "private_key_file": "test-ed25519-1.private.pem",
+      "public_key_file": "test-ed25519-1.public.pem",
+      "public_key": "HfOao1OU1dAWBczgr12oZdzmwkWUSwxbKfdvGVa69Lk",
+      "spki_sha256": "cb5b7bf32fa594128a060a6ebd9f4f9bc9e2dda6d6a169b8d0bc77aeebe0b79f"
+    },
+    {
+      "key_id": "test-p256-device-1",
+      "algorithm": "ECDSA-P256-SHA256",
+      "use": "기기 서명 X-Qarness-Signature(SignedRequest)",
+      "test_only": true,
+      "private_key_file": "test-p256-device-1.private.pem",
+      "public_key_file": "test-p256-device-1.public.pem",
+      "public_key": "BDpHwgFhiF_v7smYdjcep9vhjX9oDyf7DRCf1sqs9rIIJHElIV-nWoVnEcPc0bOSVC5PQ2SnxdNaUhXIn4vw-30",
+      "spki_sha256": "6746d6d1351ee962386da46eca813780c16e9737bc2f9c4755fd8ae06af7eb99",
+      "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd"
+    },
+    {
+      "key_id": "test-p256-boot-1",
+      "algorithm": "ECDSA-P256-SHA256",
+      "use": "기동 서명 X-Qarness-Boot-Signature(SignedRequest·SessionProof)",
+      "test_only": true,
+      "private_key_file": "test-p256-boot-1.private.pem",
+      "public_key_file": "test-p256-boot-1.public.pem",
+      "public_key": "BEp9ehUFNqpmOqzhayv_-KBfw8661eobKBc7PXaMliBbfKGT8RqIdZ7A2dftzJGwnoNOZHMcsTvqI3LMIFPI5j0",
+      "spki_sha256": "827f5f9c444b4fdeedeae063dc998c1dc79846f58d19e5b613768c6622357ff1",
+      "fingerprint": "2969c131d4dcf96395c5e8d1d9e70edce84b86709bbf6aa3f54d3905f9e1f94d"
+    }
+  ]
+}

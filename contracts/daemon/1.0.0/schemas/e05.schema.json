@@ -1,0 +1,350 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:qarness:contract:daemon:1.0.0:e05",
+  "title": "대몬 계약 1.0.0 · E05 릴리스 명세와 분리 서명",
+  "description": "기기 쪽 자료형만 담는다. 서명 대상은 Release의 RFC 8785 정규화 UTF-8 바이트다.",
+  "x-protocol": "1.0.0",
+  "x-daemon-prefix": "/api/v1/daemon",
+  "x-daemon-headers": [
+    "X-Qarness-Protocol",
+    "X-Qarness-Release"
+  ],
+  "x-bundle": {
+    "paths": "D/*",
+    "include_transitive_defs": true,
+    "roots": [
+      "SignedRequest",
+      "SessionProof",
+      "Release",
+      "Signature",
+      "AssignmentModel",
+      "Observation",
+      "Error"
+    ],
+    "headers_and_error_source": "../../epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml",
+    "header_schema": "x-headers",
+    "exclude": [
+      "console",
+      "setup",
+      "author_key",
+      "author_tools",
+      "release_instances",
+      "detached_signatures",
+      "SHA256SUMS"
+    ],
+    "contract_sha256": "SHA256(raw-bytes-of-SHA256SUMS)",
+    "manifest_sha256": "SHA256(RFC8785(Release))",
+    "digest_encoding": "lowercase-hex",
+    "protocol_match": "exact",
+    "additive_next": "1.1.0",
+    "artifact": {
+      "transport": "ORAS",
+      "candidate": "ghcr.io/jongseonkim/qarness-web/contract-daemon:1.0.0-rc.N",
+      "runner_lock": "ghcr.io/jongseonkim/qarness-web/contract-daemon@sha256:{artifact_sha256}",
+      "pin": "oci_manifest_digest",
+      "verify_contents": "contract_sha256"
+    }
+  },
+  "x-release": {
+    "algorithm": "Ed25519",
+    "canonicalization": "RFC8785",
+    "signed": "Release",
+    "detached": "Signature",
+    "allowlist": [
+      "protocol",
+      "contract_sha256",
+      "runner_release",
+      "linux_platform",
+      "manifest_sha256",
+      "channel"
+    ],
+    "allowlist_columns": [
+      "protocol",
+      "contract_sha256",
+      "runner_release",
+      "linux_platform",
+      "manifest_sha256",
+      "channel",
+      "enabled",
+      "created_by",
+      "created_at"
+    ],
+    "required_checks": [
+      "issuer",
+      "signature",
+      "exact_version",
+      "contract_sha256",
+      "platform",
+      "image_repository",
+      "image_manifest_type",
+      "image_digest",
+      "role",
+      "channel"
+    ],
+    "artifact": {
+      "transport": "ORAS",
+      "repository": "ghcr.io/jongseonkim/qarness-runner/{channel}/release",
+      "tag": "{runner_release}-{arch}",
+      "arch": {
+        "linux/arm64": "arm64",
+        "linux/amd64": "amd64"
+      },
+      "files_exactly": [
+        "release.json",
+        "release.sig"
+      ],
+      "publish": [
+        "runner_unsigned_rfc8785",
+        "owner_sign_outside_ci",
+        "owner_workflow_dispatch"
+      ],
+      "operator_pull": "ghcr.io/jongseonkim/qarness-runner/{channel}/release@sha256:{artifact_sha256}",
+      "allowlist_manifest_sha256": "SHA256(raw-bytes-of-release.json)",
+      "web_runner_registry_token": false
+    },
+    "manifest_per_platform": true,
+    "image_roles": [
+      "daemon",
+      "tc",
+      "review"
+    ],
+    "image_repository": "ghcr.io/jongseonkim/qarness-runner/{channel}/{role}",
+    "image_digest_kind": "platform_manifest",
+    "image_verification": {
+      "before": [
+        "publish",
+        "allowlist",
+        "install"
+      ],
+      "evidence": "digest_verified_manifest_and_config",
+      "distinct_role_digests": true,
+      "allowed_manifest_types": [
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json"
+      ],
+      "reject_index_or_list": true,
+      "require_config_match": [
+        "linux_platform",
+        "role"
+      ],
+      "on_missing_evidence": "reject"
+    },
+    "bootstrap": {
+      "verify": "external_openssl_ed25519",
+      "canonical_bytes": "RFC8785",
+      "check_before_pull": [
+        "image_repository",
+        "image_manifest_type"
+      ],
+      "pull_by_digest": true,
+      "mutable_tag": false
+    },
+    "update_order": [
+      "drain",
+      "reconcile",
+      "verify_external",
+      "pull",
+      "close_session",
+      "replace_daemon",
+      "reconnect",
+      "reconcile",
+      "ready"
+    ],
+    "reject": {
+      "code": "UPDATE_REQUIRED",
+      "status": 409,
+      "body": "Error",
+      "required_target": [
+        "required_release",
+        "install_url"
+      ],
+      "new_work": false
+    }
+  },
+  "$defs": {
+    "Digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "Image": {
+      "type": "string",
+      "description": "단일 플랫폼 이미지 참조다. 실제 매니페스트 유형은 x-release.image_verification으로 별도 검사한다.",
+      "pattern": "^ghcr\\.io/jongseonkim/qarness-runner/(test|production)/(daemon|tc|review)@sha256:[0-9a-f]{64}$",
+      "not": {
+        "pattern": "\\s"
+      }
+    },
+    "Release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "contract_sha256",
+        "runner_release",
+        "channel",
+        "worker_protocol",
+        "linux_platform",
+        "images",
+        "cli",
+        "models",
+        "install_url"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "1.0.0"
+        },
+        "contract_sha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "runner_release": {
+          "$ref": "#/$defs/Version"
+        },
+        "channel": {
+          "enum": [
+            "test",
+            "production"
+          ]
+        },
+        "worker_protocol": {
+          "const": "1.0.0"
+        },
+        "linux_platform": {
+          "enum": [
+            "linux/arm64",
+            "linux/amd64"
+          ]
+        },
+        "images": {
+          "type": "object",
+          "required": [
+            "daemon",
+            "tc",
+            "review"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "daemon": {
+              "$ref": "#/$defs/Image"
+            },
+            "tc": {
+              "$ref": "#/$defs/Image"
+            },
+            "review": {
+              "$ref": "#/$defs/Image"
+            }
+          }
+        },
+        "cli": {
+          "type": "object",
+          "required": [
+            "codex",
+            "claude"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "codex": {
+              "$ref": "#/$defs/Version"
+            },
+            "claude": {
+              "$ref": "#/$defs/Version"
+            }
+          }
+        },
+        "models": {
+          "type": "object",
+          "required": [
+            "codex",
+            "claude"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "codex": {
+              "$ref": "#/$defs/ModelList"
+            },
+            "claude": {
+              "$ref": "#/$defs/ModelList"
+            }
+          }
+        },
+        "install_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        }
+      },
+      "if": {
+        "properties": {
+          "channel": {
+            "const": "test"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "images": {
+            "properties": {
+              "daemon": {
+                "pattern": "/test/daemon@"
+              },
+              "tc": {
+                "pattern": "/test/tc@"
+              },
+              "review": {
+                "pattern": "/test/review@"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "images": {
+            "properties": {
+              "daemon": {
+                "pattern": "/production/daemon@"
+              },
+              "tc": {
+                "pattern": "/production/tc@"
+              },
+              "review": {
+                "pattern": "/production/review@"
+              }
+            }
+          }
+        }
+      }
+    },
+    "ModelList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      }
+    },
+    "Signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "signature"
+      ],
+      "properties": {
+        "key_id": {
+          "$ref": "#/$defs/Version"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    }
+  }
+}

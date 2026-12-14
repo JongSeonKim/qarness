@@ -1,0 +1,450 @@
+{
+  "protocol": "1.0.0",
+  "kind": "signature",
+  "vectors": [
+    {
+      "id": "signature-release-ok",
+      "kind": "signature",
+      "target": "release.sig",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "Ed25519",
+        "key": "test-ed25519-1",
+        "document": {
+          "protocol": "1.0.0",
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "runner_release": "candidate",
+          "channel": "test",
+          "worker_protocol": "1.0.0",
+          "linux_platform": "linux/arm64",
+          "images": {
+            "daemon": "ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tc": "ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "review": "ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "cli": {
+            "codex": "test",
+            "claude": "test"
+          },
+          "models": {
+            "codex": [
+              "example_a"
+            ],
+            "claude": [
+              "example_b"
+            ]
+          },
+          "install_url": "https://qa.example.org/runner"
+        },
+        "canonical_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ",
+        "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA",
+        "schema": "schemas/e05.schema.json#/$defs/Release"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": true
+      }
+    },
+    {
+      "id": "signature-release-tampered-document",
+      "kind": "signature",
+      "target": "release.sig",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "Ed25519",
+        "key": "test-ed25519-1",
+        "document": {
+          "protocol": "1.0.0",
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "runner_release": "other",
+          "channel": "test",
+          "worker_protocol": "1.0.0",
+          "linux_platform": "linux/arm64",
+          "images": {
+            "daemon": "ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tc": "ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "review": "ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "cli": {
+            "codex": "test",
+            "claude": "test"
+          },
+          "models": {
+            "codex": [
+              "example_a"
+            ],
+            "claude": [
+              "example_b"
+            ]
+          },
+          "install_url": "https://qa.example.org/runner"
+        },
+        "canonical_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoib3RoZXIiLCJ3b3JrZXJfcHJvdG9jb2wiOiIxLjAuMCJ9",
+        "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA",
+        "schema": "schemas/e05.schema.json#/$defs/Release"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    },
+    {
+      "id": "signature-release-tampered-signature",
+      "kind": "signature",
+      "target": "release.sig",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "Ed25519",
+        "key": "test-ed25519-1",
+        "document": {
+          "protocol": "1.0.0",
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "runner_release": "candidate",
+          "channel": "test",
+          "worker_protocol": "1.0.0",
+          "linux_platform": "linux/arm64",
+          "images": {
+            "daemon": "ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tc": "ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "review": "ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "cli": {
+            "codex": "test",
+            "claude": "test"
+          },
+          "models": {
+            "codex": [
+              "example_a"
+            ],
+            "claude": [
+              "example_b"
+            ]
+          },
+          "install_url": "https://qa.example.org/runner"
+        },
+        "canonical_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ",
+        "signature": "w1qZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA",
+        "schema": "schemas/e05.schema.json#/$defs/Release"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    },
+    {
+      "id": "signature-release-signed-non-canonical-bytes",
+      "kind": "signature",
+      "target": "release.sig",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "Ed25519",
+        "key": "test-ed25519-1",
+        "document": {
+          "protocol": "1.0.0",
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "runner_release": "candidate",
+          "channel": "test",
+          "worker_protocol": "1.0.0",
+          "linux_platform": "linux/arm64",
+          "images": {
+            "daemon": "ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tc": "ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "review": "ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "cli": {
+            "codex": "test",
+            "claude": "test"
+          },
+          "models": {
+            "codex": [
+              "example_a"
+            ],
+            "claude": [
+              "example_b"
+            ]
+          },
+          "install_url": "https://qa.example.org/runner"
+        },
+        "canonical_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ",
+        "signature": "FCrhGsLCantbTYevEhomIhMc4Fk-PBxE0BsGvyuezKNQtW-Etxkm8XRr_YIdOpobBmwkbaHt1mX6oI_bLa9tBA",
+        "schema": "schemas/e05.schema.json#/$defs/Release"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    },
+    {
+      "id": "signature-release-non-canonical-bytes",
+      "kind": "signature",
+      "target": "release.sig",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "Ed25519",
+        "key": "test-ed25519-1",
+        "document": {
+          "protocol": "1.0.0",
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "runner_release": "candidate",
+          "channel": "test",
+          "worker_protocol": "1.0.0",
+          "linux_platform": "linux/arm64",
+          "images": {
+            "daemon": "ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tc": "ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "review": "ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "cli": {
+            "codex": "test",
+            "claude": "test"
+          },
+          "models": {
+            "codex": [
+              "example_a"
+            ],
+            "claude": [
+              "example_b"
+            ]
+          },
+          "install_url": "https://qa.example.org/runner"
+        },
+        "canonical_b64": "ewogICJwcm90b2NvbCI6ICIxLjAuMCIsCiAgImNvbnRyYWN0X3NoYTI1NiI6ICJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwKICAicnVubmVyX3JlbGVhc2UiOiAiY2FuZGlkYXRlIiwKICAiY2hhbm5lbCI6ICJ0ZXN0IiwKICAid29ya2VyX3Byb3RvY29sIjogIjEuMC4wIiwKICAibGludXhfcGxhdGZvcm0iOiAibGludXgvYXJtNjQiLAogICJpbWFnZXMiOiB7CiAgICAiZGFlbW9uIjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9kYWVtb25Ac2hhMjU2OmRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGQiLAogICAgInRjIjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsCiAgICAicmV2aWV3IjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiCiAgfSwKICAiY2xpIjogewogICAgImNvZGV4IjogInRlc3QiLAogICAgImNsYXVkZSI6ICJ0ZXN0IgogIH0sCiAgIm1vZGVscyI6IHsKICAgICJjb2RleCI6IFsKICAgICAgImV4YW1wbGVfYSIKICAgIF0sCiAgICAiY2xhdWRlIjogWwogICAgICAiZXhhbXBsZV9iIgogICAgXQogIH0sCiAgImluc3RhbGxfdXJsIjogImh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIgp9",
+        "signature": "FCrhGsLCantbTYevEhomIhMc4Fk-PBxE0BsGvyuezKNQtW-Etxkm8XRr_YIdOpobBmwkbaHt1mX6oI_bLa9tBA",
+        "schema": "schemas/e05.schema.json#/$defs/Release"
+      },
+      "expect": {
+        "canonical_match": false,
+        "valid": true
+      }
+    },
+    {
+      "id": "signature-device-signed-request-ok",
+      "kind": "signature",
+      "target": "X-Qarness-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-device-1",
+        "document": {
+          "protocol": "1.0.0",
+          "runner_release": "candidate",
+          "instance_id": "03030303-0303-4303-8303-030303030303",
+          "origin": "https://qa.example.org",
+          "purpose": "pair",
+          "nonce": "HPUrHhvtiiHatGS5FADCvAk4oTIXDsC7W94Mo5UpS84",
+          "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd",
+          "method": "POST",
+          "path": "/api/v1/daemon/pairings",
+          "body_sha256": "4c786874e3bab91343e0649d86f57c929c0fc15249efe2b16ccd6a647805c2a2"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjRjNzg2ODc0ZTNiYWI5MTM0M2UwNjQ5ZDg2ZjU3YzkyOWMwZmMxNTI0OWVmZTJiMTZjY2Q2YTY0NzgwNWMyYTIiLCJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJpbnN0YW5jZV9pZCI6IjAzMDMwMzAzLTAzMDMtNDMwMy04MzAzLTAzMDMwMzAzMDMwMyIsIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6IkhQVXJIaHZ0aWlIYXRHUzVGQURDdkFrNG9USVhEc0M3Vzk0TW81VXBTODQiLCJvcmlnaW4iOiJodHRwczovL3FhLmV4YW1wbGUub3JnIiwicGF0aCI6Ii9hcGkvdjEvZGFlbW9uL3BhaXJpbmdzIiwicHJvdG9jb2wiOiIxLjAuMCIsInB1cnBvc2UiOiJwYWlyIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUifQ",
+        "signature": "MEYCIQDi2rz-E6RXfrRXKWc7qPsJ8EJJjEpWjqXmDWt1Rp0gpgIhAIy7MTlRMsa-8OXICM0Ew4Dq--xFQjm7521B1cS6FTq_",
+        "schema": "schemas/e01.schema.json#/$defs/SignedRequest"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": true
+      }
+    },
+    {
+      "id": "signature-device-tampered-path",
+      "kind": "signature",
+      "target": "X-Qarness-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-device-1",
+        "document": {
+          "protocol": "1.0.0",
+          "runner_release": "candidate",
+          "instance_id": "03030303-0303-4303-8303-030303030303",
+          "origin": "https://qa.example.org",
+          "purpose": "pair",
+          "nonce": "HPUrHhvtiiHatGS5FADCvAk4oTIXDsC7W94Mo5UpS84",
+          "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd",
+          "method": "POST",
+          "path": "/api/v1/daemon/sessions",
+          "body_sha256": "4c786874e3bab91343e0649d86f57c929c0fc15249efe2b16ccd6a647805c2a2"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjRjNzg2ODc0ZTNiYWI5MTM0M2UwNjQ5ZDg2ZjU3YzkyOWMwZmMxNTI0OWVmZTJiMTZjY2Q2YTY0NzgwNWMyYTIiLCJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJpbnN0YW5jZV9pZCI6IjAzMDMwMzAzLTAzMDMtNDMwMy04MzAzLTAzMDMwMzAzMDMwMyIsIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6IkhQVXJIaHZ0aWlIYXRHUzVGQURDdkFrNG9USVhEc0M3Vzk0TW81VXBTODQiLCJvcmlnaW4iOiJodHRwczovL3FhLmV4YW1wbGUub3JnIiwicGF0aCI6Ii9hcGkvdjEvZGFlbW9uL3Nlc3Npb25zIiwicHJvdG9jb2wiOiIxLjAuMCIsInB1cnBvc2UiOiJwYWlyIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUifQ",
+        "signature": "MEYCIQDi2rz-E6RXfrRXKWc7qPsJ8EJJjEpWjqXmDWt1Rp0gpgIhAIy7MTlRMsa-8OXICM0Ew4Dq--xFQjm7521B1cS6FTq_",
+        "schema": "schemas/e01.schema.json#/$defs/SignedRequest"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    },
+    {
+      "id": "signature-device-raw-r-s-not-der",
+      "kind": "signature",
+      "target": "X-Qarness-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-device-1",
+        "document": {
+          "protocol": "1.0.0",
+          "runner_release": "candidate",
+          "instance_id": "03030303-0303-4303-8303-030303030303",
+          "origin": "https://qa.example.org",
+          "purpose": "pair",
+          "nonce": "HPUrHhvtiiHatGS5FADCvAk4oTIXDsC7W94Mo5UpS84",
+          "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd",
+          "method": "POST",
+          "path": "/api/v1/daemon/pairings",
+          "body_sha256": "4c786874e3bab91343e0649d86f57c929c0fc15249efe2b16ccd6a647805c2a2"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjRjNzg2ODc0ZTNiYWI5MTM0M2UwNjQ5ZDg2ZjU3YzkyOWMwZmMxNTI0OWVmZTJiMTZjY2Q2YTY0NzgwNWMyYTIiLCJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJpbnN0YW5jZV9pZCI6IjAzMDMwMzAzLTAzMDMtNDMwMy04MzAzLTAzMDMwMzAzMDMwMyIsIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6IkhQVXJIaHZ0aWlIYXRHUzVGQURDdkFrNG9USVhEc0M3Vzk0TW81VXBTODQiLCJvcmlnaW4iOiJodHRwczovL3FhLmV4YW1wbGUub3JnIiwicGF0aCI6Ii9hcGkvdjEvZGFlbW9uL3BhaXJpbmdzIiwicHJvdG9jb2wiOiIxLjAuMCIsInB1cnBvc2UiOiJwYWlyIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUifQ",
+        "signature": "4tq8_hOkV360VylnO6j7CfBCSYxKVo6l5g1rdUadIKaMuzE5UTLGvvDlyAjNBMOA6vvsRUI5u-dtQdXEuhU6vw",
+        "schema": "schemas/e01.schema.json#/$defs/SignedRequest"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    },
+    {
+      "id": "signature-device-signed-by-boot-key",
+      "kind": "signature",
+      "target": "X-Qarness-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-device-1",
+        "document": {
+          "protocol": "1.0.0",
+          "runner_release": "candidate",
+          "instance_id": "03030303-0303-4303-8303-030303030303",
+          "origin": "https://qa.example.org",
+          "purpose": "pair",
+          "nonce": "HPUrHhvtiiHatGS5FADCvAk4oTIXDsC7W94Mo5UpS84",
+          "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd",
+          "method": "POST",
+          "path": "/api/v1/daemon/pairings",
+          "body_sha256": "4c786874e3bab91343e0649d86f57c929c0fc15249efe2b16ccd6a647805c2a2"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjRjNzg2ODc0ZTNiYWI5MTM0M2UwNjQ5ZDg2ZjU3YzkyOWMwZmMxNTI0OWVmZTJiMTZjY2Q2YTY0NzgwNWMyYTIiLCJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJpbnN0YW5jZV9pZCI6IjAzMDMwMzAzLTAzMDMtNDMwMy04MzAzLTAzMDMwMzAzMDMwMyIsIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6IkhQVXJIaHZ0aWlIYXRHUzVGQURDdkFrNG9USVhEc0M3Vzk0TW81VXBTODQiLCJvcmlnaW4iOiJodHRwczovL3FhLmV4YW1wbGUub3JnIiwicGF0aCI6Ii9hcGkvdjEvZGFlbW9uL3BhaXJpbmdzIiwicHJvdG9jb2wiOiIxLjAuMCIsInB1cnBvc2UiOiJwYWlyIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUifQ",
+        "signature": "MEUCIBuuOSWbCFE0LzN7myo-Lj0v2Y3GVcE3yHXnr-XXIUGwAiEAiHic5s4NkBMj-fZsovpBDAhNOPWXvu-uUkkZ791oDMI",
+        "schema": "schemas/e01.schema.json#/$defs/SignedRequest"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    },
+    {
+      "id": "signature-device-defaults-with-idempotency-key",
+      "kind": "signature",
+      "target": "X-Qarness-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-device-1",
+        "document": {
+          "protocol": "1.0.0",
+          "runner_release": "candidate",
+          "instance_id": "03030303-0303-4303-8303-030303030303",
+          "origin": "https://qa.example.org",
+          "purpose": "defaults",
+          "nonce": "HPUrHhvtiiHatGS5FADCvAk4oTIXDsC7W94Mo5UpS84",
+          "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd",
+          "method": "PUT",
+          "path": "/api/v1/daemon/defaults/tc",
+          "body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "idempotency_key": "04040404-0404-4404-8404-040404040404"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjQ0MTM2ZmEzNTViMzY3OGExMTQ2YWQxNmY3ZTg2NDllOTRmYjRmYzIxZmU3N2U4MzEwYzA2MGY2MWNhYWZmOGEiLCJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJpZGVtcG90ZW5jeV9rZXkiOiIwNDA0MDQwNC0wNDA0LTQ0MDQtODQwNC0wNDA0MDQwNDA0MDQiLCJpbnN0YW5jZV9pZCI6IjAzMDMwMzAzLTAzMDMtNDMwMy04MzAzLTAzMDMwMzAzMDMwMyIsIm1ldGhvZCI6IlBVVCIsIm5vbmNlIjoiSFBVckhodnRpaUhhdEdTNUZBREN2QWs0b1RJWERzQzdXOTRNbzVVcFM4NCIsIm9yaWdpbiI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmciLCJwYXRoIjoiL2FwaS92MS9kYWVtb24vZGVmYXVsdHMvdGMiLCJwcm90b2NvbCI6IjEuMC4wIiwicHVycG9zZSI6ImRlZmF1bHRzIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUifQ",
+        "signature": "MEUCID1cypshNkizRrJmRccyTG-2__sw_lhBoERE0eVgXJiRAiEAs_BvT8YBR_Q9gruljH3Wqw6J2tB5ecVbNQwlMVuUjSM",
+        "schema": "schemas/e01.schema.json#/$defs/SignedRequest"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": true
+      }
+    },
+    {
+      "id": "signature-boot-signed-request-ok",
+      "kind": "signature",
+      "target": "X-Qarness-Boot-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-boot-1",
+        "document": {
+          "protocol": "1.0.0",
+          "runner_release": "candidate",
+          "instance_id": "03030303-0303-4303-8303-030303030303",
+          "origin": "https://qa.example.org",
+          "purpose": "session",
+          "nonce": "HPUrHhvtiiHatGS5FADCvAk4oTIXDsC7W94Mo5UpS84",
+          "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd",
+          "method": "POST",
+          "path": "/api/v1/daemon/sessions",
+          "body_sha256": "fd4cafa31438bfbbe615794e1927e3e3de37030108f18f14dbaf6033d2913e59"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6ImZkNGNhZmEzMTQzOGJmYmJlNjE1Nzk0ZTE5MjdlM2UzZGUzNzAzMDEwOGYxOGYxNGRiYWY2MDMzZDI5MTNlNTkiLCJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJpbnN0YW5jZV9pZCI6IjAzMDMwMzAzLTAzMDMtNDMwMy04MzAzLTAzMDMwMzAzMDMwMyIsIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6IkhQVXJIaHZ0aWlIYXRHUzVGQURDdkFrNG9USVhEc0M3Vzk0TW81VXBTODQiLCJvcmlnaW4iOiJodHRwczovL3FhLmV4YW1wbGUub3JnIiwicGF0aCI6Ii9hcGkvdjEvZGFlbW9uL3Nlc3Npb25zIiwicHJvdG9jb2wiOiIxLjAuMCIsInB1cnBvc2UiOiJzZXNzaW9uIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUifQ",
+        "signature": "MEYCIQDJ_ZPbyAME7ZlPFxXDpb5LSRXEon-v-tPhkYZDH42GXgIhAIjqsQIU3pGxermi8ai-XnzSfABdYTGAwSjlGGtKvwCL",
+        "schema": "schemas/e01.schema.json#/$defs/SignedRequest"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": true
+      }
+    },
+    {
+      "id": "signature-boot-session-proof-ok",
+      "kind": "signature",
+      "target": "X-Qarness-Boot-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-boot-1",
+        "document": {
+          "protocol": "1.0.0",
+          "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+          "session_id": "04040404-0404-4404-8404-040404040404",
+          "request_id": "01010101-0101-4101-8101-010101010101",
+          "method": "POST",
+          "path": "/api/v1/daemon/heartbeat",
+          "body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "metadata_sha256": "940a617179f48cedaf9e31fe07bb583861ebee3edf13e258621a715110e3e31d"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjQ0MTM2ZmEzNTViMzY3OGExMTQ2YWQxNmY3ZTg2NDllOTRmYjRmYzIxZmU3N2U4MzEwYzA2MGY2MWNhYWZmOGEiLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIiwibWV0YWRhdGFfc2hhMjU2IjoiOTQwYTYxNzE3OWY0OGNlZGFmOWUzMWZlMDdiYjU4Mzg2MWViZWUzZWRmMTNlMjU4NjIxYTcxNTExMGUzZTMxZCIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL2FwaS92MS9kYWVtb24vaGVhcnRiZWF0IiwicHJvdG9jb2wiOiIxLjAuMCIsInJlcXVlc3RfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJzZXNzaW9uX2lkIjoiMDQwNDA0MDQtMDQwNC00NDA0LTg0MDQtMDQwNDA0MDQwNDA0In0",
+        "signature": "MEQCICK8p3TpePBFMAuWba55YSRkEu2WAXqynAmDpOPKRHQ1AiAPhZBncHEJSMtnlC65PcX_1qmcVgbuYlkGDESQgcpEow",
+        "schema": "schemas/e01.schema.json#/$defs/SessionProof"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": true
+      }
+    },
+    {
+      "id": "signature-boot-session-proof-tampered-metadata",
+      "kind": "signature",
+      "target": "X-Qarness-Boot-Signature",
+      "enforced_by": "both",
+      "input": {
+        "algorithm": "ECDSA-P256-SHA256",
+        "key": "test-p256-boot-1",
+        "document": {
+          "protocol": "1.0.0",
+          "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+          "session_id": "04040404-0404-4404-8404-040404040404",
+          "request_id": "01010101-0101-4101-8101-010101010101",
+          "method": "POST",
+          "path": "/api/v1/daemon/heartbeat",
+          "body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+          "metadata_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        },
+        "canonical_b64": "eyJib2R5X3NoYTI1NiI6IjQ0MTM2ZmEzNTViMzY3OGExMTQ2YWQxNmY3ZTg2NDllOTRmYjRmYzIxZmU3N2U4MzEwYzA2MGY2MWNhYWZmOGEiLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIiwibWV0YWRhdGFfc2hhMjU2IjoiNDQxMzZmYTM1NWIzNjc4YTExNDZhZDE2ZjdlODY0OWU5NGZiNGZjMjFmZTc3ZTgzMTBjMDYwZjYxY2FhZmY4YSIsIm1ldGhvZCI6IlBPU1QiLCJwYXRoIjoiL2FwaS92MS9kYWVtb24vaGVhcnRiZWF0IiwicHJvdG9jb2wiOiIxLjAuMCIsInJlcXVlc3RfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJzZXNzaW9uX2lkIjoiMDQwNDA0MDQtMDQwNC00NDA0LTg0MDQtMDQwNDA0MDQwNDA0In0",
+        "signature": "MEQCICK8p3TpePBFMAuWba55YSRkEu2WAXqynAmDpOPKRHQ1AiAPhZBncHEJSMtnlC65PcX_1qmcVgbuYlkGDESQgcpEow",
+        "schema": "schemas/e01.schema.json#/$defs/SessionProof"
+      },
+      "expect": {
+        "canonical_match": true,
+        "valid": false
+      }
+    }
+  ]
+}

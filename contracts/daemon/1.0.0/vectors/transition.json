@@ -1,0 +1,160 @@
+{
+  "protocol": "1.0.0",
+  "kind": "transition",
+  "vectors": [
+    {
+      "id": "transition-idle-authenticated-boot",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "idle",
+        "event": "authenticated_boot"
+      },
+      "expect": {
+        "to": "active"
+      },
+      "source": "E01 contract-tests.yaml transitions[0]"
+    },
+    {
+      "id": "transition-active-same-boot",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "active",
+        "event": "same_boot"
+      },
+      "expect": {
+        "to": "active"
+      },
+      "source": "E01 contract-tests.yaml transitions[1]"
+    },
+    {
+      "id": "transition-active-close",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "active",
+        "event": "close"
+      },
+      "expect": {
+        "to": "idle"
+      },
+      "source": "E01 contract-tests.yaml transitions[2]"
+    },
+    {
+      "id": "transition-active-other-boot",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "active",
+        "event": "other_boot"
+      },
+      "expect": {
+        "to": "probing"
+      },
+      "source": "E01 contract-tests.yaml transitions[3]"
+    },
+    {
+      "id": "transition-probing-other-boot",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "probing",
+        "event": "other_boot"
+      },
+      "expect": {
+        "to": "probing"
+      },
+      "source": "E01 contract-tests.yaml transitions[4]"
+    },
+    {
+      "id": "transition-probing-offline",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "probing",
+        "event": "offline"
+      },
+      "expect": {
+        "to": "idle"
+      },
+      "source": "E01 contract-tests.yaml transitions[5]"
+    },
+    {
+      "id": "transition-probing-confirmed-overlap",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "probing",
+        "event": "confirmed_overlap"
+      },
+      "expect": {
+        "to": "conflict"
+      },
+      "source": "E01 contract-tests.yaml transitions[6]"
+    },
+    {
+      "id": "transition-conflict-authenticated-boot",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "conflict",
+        "event": "authenticated_boot"
+      },
+      "expect": {
+        "to": null
+      },
+      "source": "E01 contract-tests.yaml transitions[7]"
+    },
+    {
+      "id": "transition-conflict-offline",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "conflict",
+        "event": "offline"
+      },
+      "expect": {
+        "to": null
+      },
+      "source": "E01 contract-tests.yaml transitions[8]"
+    },
+    {
+      "id": "transition-conflict-web-replacement",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "conflict",
+        "event": "web_replacement"
+      },
+      "expect": {
+        "to": "revoked"
+      },
+      "source": "E01 contract-tests.yaml transitions[9]"
+    },
+    {
+      "id": "transition-revoked-authenticated-boot",
+      "kind": "transition",
+      "target": "session",
+      "enforced_by": "server",
+      "input": {
+        "from": "revoked",
+        "event": "authenticated_boot"
+      },
+      "expect": {
+        "to": null
+      },
+      "source": "E01 contract-tests.yaml transitions[10]"
+    }
+  ]
+}
