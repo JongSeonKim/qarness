@@ -85,6 +85,29 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv python install "$PYTHON_VERSION"
+      - run: uv sync --locked
+      # SHA256SUMS 재계산과 비교, contracts/source에서 다시 만든 묶음과 바이트 비교,
+      # 두 contract-tests.yaml의 모든 사례(콘솔 타입 포함), 릴리스 예시, 모든 벡터(format 검사 켬)
+      - name: bundle check
+        run: uv run python -m contracts.tooling check
+      - name: deterministic archive (build twice, compare bytes)
+        run: |
+          uv run python -m contracts.tooling build --out "$RUNNER_TEMP/first"
+          uv run python -m contracts.tooling build --out "$RUNNER_TEMP/second"
+          cmp "$RUNNER_TEMP/first/contract-daemon-1.0.0.tar.gz" "$RUNNER_TEMP/second/contract-daemon-1.0.0.tar.gz"
+      - run: uv run pytest -m contract
+
   secret-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
