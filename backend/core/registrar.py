@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend import __version__
+from backend.app.console.api.setup import router as setup_router
+from backend.app.console.api.setup_limit import SetupRateLimit
 from backend.app.system.service import installation_service
 from backend.core.conf import Settings, get_settings
 from backend.core.health import router as health_router
@@ -64,7 +66,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings or get_settings()
     app.state.setup_closed = False
+    app.state.setup_rate_limit = SetupRateLimit()
     app.add_middleware(SetupGate)
     app.include_router(health_router)
     app.include_router(ready_router)
+    app.include_router(setup_router)
     return app

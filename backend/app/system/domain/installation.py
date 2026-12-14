@@ -8,7 +8,8 @@ import re
 from enum import StrEnum
 
 SETUP_SECRET_BYTES = 32
-_SETUP_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
+SETUP_SECRET_PATTERN = r'^[A-Za-z0-9_-]{43}$'
+_SETUP_SECRET = re.compile(SETUP_SECRET_PATTERN)
 
 
 class InstallationState(StrEnum):

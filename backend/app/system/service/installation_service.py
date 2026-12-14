@@ -1,9 +1,10 @@
 """설치 행 읽기와 초기화 단계의 상태 전이."""
 
 from dataclasses import dataclass
+from hmac import compare_digest
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, update
 
 from backend.app.system.domain.installation import InstallationState
 from backend.app.system.model import Installation
@@ -22,6 +23,26 @@ SECRET_REPLACED = 'setup.secret_replaced'
 class InstallationView:
     instance_id: UUID
     state: InstallationState
+
+
+@dataclass(frozen=True, slots=True)
+class SetupState:
+    state: InstallationState
+    digest: bytes | None
+
+    def matches(self, digest: bytes) -> bool:
+        return self.digest is not None and compare_digest(digest, self.digest)
+
+
+async def read_setup(session: AsyncSession, *, for_update: bool = False) -> SetupState | None:
+    """비밀을 확인하기 위한 설치 행을 읽는다. 최종 확인에서는 행 잠금을 잡는다."""
+    query = select(Installation.state, Installation.setup_digest)
+    if for_update:
+        query = query.with_for_update()
+    row = (await session.execute(query)).one_or_none()
+    if row is None:
+        return None
+    return SetupState(InstallationState(row.state), row.setup_digest)
 
 
 async def read(session: AsyncSession) -> InstallationView | None:
@@ -53,3 +74,13 @@ async def replace_digest(session: AsyncSession, installation: Installation, *, d
     installation.setup_digest = digest
     await session.flush()
     await audit_service.record(session, SECRET_REPLACED, details={'instance_id': str(installation.instance_id)})
+
+
+async def complete_setup(session: AsyncSession, *, admin_id: UUID) -> None:
+    """설치 행을 잠근 트랜잭션에서 비밀을 폐기하고 첫 관리자와 완료 감사를 기록한다."""
+    await session.execute(
+        update(Installation)
+        .where(Installation.singleton)
+        .values(state=InstallationState.closed, setup_digest=None, completed_at=func.now(), admin_id=admin_id)
+    )
+    await audit_service.record(session, 'setup.completed', subject_id=admin_id)

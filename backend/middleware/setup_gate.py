@@ -6,7 +6,7 @@
 - `POST /api/v1/console/setup`
 
 그 밖의 `/api/*`는 `409 SETUP_REQUIRED` 오류 본문으로, 나머지 경로는 `303 Location: /setup`으로 돌려보낸다.
-`closed` 뒤에는 `/setup`과 그 하위 경로를 404로 막는다.
+`closed` 뒤에는 설정 화면과 설정 API의 하위 경로를 404로 막는다.
 
 설치 상태를 알 수 없으면 상태 검사와 정적 자산은 통과시키고, API와 화면에는 503을 응답한다.
 `closed`는 되돌릴 수 없으므로 한 번 확인하면 프로세스 안에 기억한다.
@@ -89,7 +89,7 @@ class SetupGate:
             return
         state = await self._installation_state(scope['app'])
         if state == InstallationState.closed:
-            if _is_setup_page(path):
+            if _is_setup_page(path) or path.startswith(SETUP_API + '/') or (path == SETUP_API and method != 'POST'):
                 await PlainTextResponse('Not Found', status_code=404, headers=NO_STORE)(scope, receive, send)
                 return
             await self.app(scope, receive, send)
