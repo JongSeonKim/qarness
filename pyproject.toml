@@ -1,0 +1,361 @@
+[project]
+name = "qarness-web"
+version = "0.1.0"
+description = "qarness 컨트롤러 서버와 웹 화면"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+  # 스파인이 고정한 서버 버전. 서버 코드는 PR-03부터 들어온다.
+  "alembic==1.20.1",
+  # 대몬 계약 공용 라이브러리. qarness-runner가 같은 버전을 따른다.
+  # 바꿀 때는 runner 쪽과 함께 바꾼다(AGENTS.md의 공용 라이브러리 절).
+  "cryptography==51.0.1",
+  "fastapi==0.164.0",
+  "jsonschema==4.26.0",
+  # jsonschema의 format 검사 의존성. date-time(오프셋 필수)과 uri를 실제로 검사하게 한다.
+  # uuid와 email은 jsonschema 자체 검사로 충분하다.
+  "rfc3339-validator==0.1.4",
+  "rfc3986-validator==0.1.1",
+  "rfc8785==0.1.4",
+  "sqlalchemy[asyncio]==2.1.6",
+]
+
+[dependency-groups]
+dev = [
+  "basedpyright==1.40.2",
+  "import-linter==2.17",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "pytest-xdist==3.9.0",
+  "pyyaml==6.0.4",
+  "types-pyyaml==6.0.12.20261206",
+]
+lint = [
+  "pre-commit-hooks==6.0.0",
+  "prek==0.6.1",
+  "ruff==0.15.22",
+  "tombi==1.12.0",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.basedpyright]
+failOnWarnings = true
+include = ["backend", "scripts", "tests"]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend"]
+
+[tool.hatch.version]
+path = "backend/__init__.py"
+
+[tool.importlinter]
+root_package = "backend"
+exclude_type_checking_imports = false
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Application dependencies point toward the guide"
+type = "layers"
+containers = ["backend.app"]
+layers = ["console", "catalog", "guide"]
+
+[[tool.importlinter.contracts]]
+name = "User has no dependencies on other features"
+type = "forbidden"
+source_modules = ["backend.app.user"]
+forbidden_modules = [
+  "backend.app.catalog",
+  "backend.app.console",
+  "backend.app.guide",
+  "backend.app.release",
+  "backend.app.system",
+]
+
+[[tool.importlinter.contracts]]
+name = "System has no dependencies on other features"
+type = "forbidden"
+source_modules = ["backend.app.system"]
+forbidden_modules = [
+  "backend.app.catalog",
+  "backend.app.console",
+  "backend.app.guide",
+  "backend.app.release",
+  "backend.app.user",
+]
+
+[[tool.importlinter.contracts]]
+name = "Release has no dependencies on other features"
+type = "forbidden"
+source_modules = ["backend.app.release"]
+forbidden_modules = [
+  "backend.app.catalog",
+  "backend.app.console",
+  "backend.app.guide",
+  "backend.app.system",
+  "backend.app.user",
+]
+
+[[tool.importlinter.contracts]]
+name = "Common code does not import application features"
+type = "forbidden"
+source_modules = ["backend.common"]
+forbidden_modules = ["backend.app"]
+
+[[tool.importlinter.contracts]]
+name = "The server imports no contract tooling or code from another repository"
+type = "forbidden"
+source_modules = ["backend"]
+# contracts: 계약 도구(contracts.tooling)는 서버가 import하지 않는다. 서버는 묶음 파일을 데이터로 읽는다.
+# qarness_runner: runner 저장소. qarness_mcp: 옛 qarness 저장소의 로컬 MCP.
+forbidden_modules = ["contracts", "qarness_mcp", "qarness_runner"]
+
+[[tool.importlinter.contracts]]
+name = "Features keep CRUD and models within their owner"
+type = "protected"
+protected_modules = ["backend.app.*.crud", "backend.app.*.model"]
+allowed_importers = []
+# Owners and the Alembic model registry are added with the first models (PR-03).
+unmatched_ignore_imports_alerting = "none"
+ignore_imports = [
+  "backend.app.catalog.** -> backend.app.catalog.**",
+  "backend.app.console.** -> backend.app.console.**",
+  "backend.app.guide.** -> backend.app.guide.**",
+  "backend.app.release.** -> backend.app.release.**",
+  "backend.app.system.** -> backend.app.system.**",
+  "backend.app.user.** -> backend.app.user.**",
+]
+
+[[tool.importlinter.contracts]]
+name = "Routes leave input validation to schemas"
+type = "forbidden"
+source_modules = ["backend.app.*.api", "backend.app.*.api.**"]
+forbidden_modules = ["pydantic", "pydantic_core"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Domain rules are independent of schemas, persistence and services"
+type = "forbidden"
+source_modules = ["backend.app.*.domain"]
+forbidden_modules = [
+  "backend.app.*.crud",
+  "backend.app.*.model",
+  "backend.app.*.schema",
+  "backend.app.*.service",
+]
+
+[tool.pytest.ini_options]
+addopts = "-v --tb=short --strict-markers -ra -n 4 --dist=loadscope"
+filterwarnings = ["error"]
+markers = [
+  "unit: Fast unit tests with no external services",
+  "integration: Integration tests against the CI compose stack (PostgreSQL, SeaweedFS)",
+  "api: API tests using FastAPI/HTTP clients",
+  "contract: Daemon contract bundle vectors and the contract test app",
+  "isolation: Isolation checks against the old 58010 stack values",
+]
+python_classes = ["Test*"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+line-length = 120
+preview = true
+fix = true
+unsafe-fixes = true
+show-fixes = true
+required-version = ">=0.15.0"
+
+[tool.ruff.lint]
+select = [
+  "FAST",
+  "missing-type-function-argument",
+  "missing-return-type-undocumented-public-function",
+  "missing-return-type-private-function",
+  "missing-return-type-special-method",
+  "missing-return-type-static-method",
+  "missing-return-type-class-method",
+  "async-busy-wait",
+  "long-sleep-not-forever",
+  "blocking-http-call-in-async-function",
+  "blocking-http-call-httpx-in-async-function",
+  "blocking-open-call-in-async-function",
+  "blocking-path-method-in-async-function",
+  "blocking-input-in-async-function",
+  "blocking-sleep-in-async-function",
+  "suspicious-url-open-usage",
+  "boolean-type-hint-positional-argument",
+  "boolean-default-value-positional-argument",
+  "unary-prefix-increment-decrement",
+  "strip-with-multi-characters",
+  "mutable-argument-default",
+  "unused-loop-control-variable",
+  "function-call-in-default-argument",
+  "get-attr-with-constant",
+  "set-attr-with-constant",
+  "redundant-tuple-in-exception-handler",
+  "duplicate-handler-exception",
+  "cached-instance-method",
+  "loop-variable-overrides-iterator",
+  "f-string-docstring",
+  "abstract-base-class-without-abstract-method",
+  "duplicate-try-block-exception",
+  "star-arg-unpacking-after-keyword-arg",
+  "empty-method-without-abstract-decorator",
+  "mutable-contextvar-default",
+  "COM",
+  "unnecessary-generator-dict",
+  "unnecessary-list-comprehension-set",
+  "unnecessary-list-comprehension-dict",
+  "unnecessary-collection-call",
+  "unnecessary-literal-within-list-call",
+  "unnecessary-list-call",
+  "unnecessary-double-cast-or-process",
+  "unnecessary-comprehension",
+  "unnecessary-map",
+  "unnecessary-literal-within-dict-call",
+  "unnecessary-comprehension-in-call",
+  "unnecessary-dict-comprehension-for-iterable",
+  "DTZ",
+  "EXE",
+  "single-line-implicit-string-concatenation",
+  "multi-line-implicit-string-concatenation",
+  "explicit-string-concatenation",
+  "PIE",
+  "pass-statement-stub-body",
+  "non-empty-stub-body",
+  "typed-argument-default-in-stub",
+  "pass-in-class-body",
+  "ellipsis-in-non-empty-class-body",
+  "duplicate-union-member",
+  "complex-assignment-in-stub",
+  "custom-type-var-for-self",
+  "quoted-annotation-in-stub",
+  "docstring-in-stub",
+  "collections-named-tuple",
+  "type-alias-without-annotation",
+  "unnecessary-literal-union",
+  "legacy-type-comment",
+  "non-self-return-type",
+  "bad-exit-annotation",
+  "redundant-numeric-union",
+  "snake-case-type-alias",
+  "unnecessary-type-union",
+  "redundant-none-literal",
+  "duplicate-literal-member",
+  "pep484-style-positional-only-parameter",
+  "bad-quotes-multiline-string",
+  "bad-quotes-docstring",
+  "unnecessary-paren-on-raise-exception",
+  "unnecessary-return-none",
+  "superfluous-else-return",
+  "superfluous-else-raise",
+  "superfluous-else-continue",
+  "superfluous-else-break",
+  "duplicate-isinstance-call",
+  "collapsible-if",
+  "needless-bool",
+  "return-in-try-except-finally",
+  "if-else-block-instead-of-if-exp",
+  "compare-with-tuple",
+  "reimplemented-builtin",
+  "if-with-same-arms",
+  "open-file-with-context-handler",
+  "negate-equal-op",
+  "negate-not-equal-op",
+  "if-expr-with-true-false",
+  "if-expr-with-false-true",
+  "if-expr-with-twisted-arms",
+  "yoda-conditions",
+  "if-else-block-instead-of-dict-get",
+  "dict-get-with-none-default",
+  "relative-imports",
+  "TC",
+  "FLY",
+  "I",
+  "complex-structure",
+  "N",
+  "PERF",
+  "E",
+  "W",
+  "docstring-starts-with-this",
+  "undocumented-param",
+  "empty-docstring",
+  "F",
+  "PGH",
+  "compare-to-empty-string",
+  "UP",
+  "FURB",
+  "RUF",
+  "TRY",
+]
+ignore = [
+  "missing-trailing-comma",
+  "blanket-type-ignore",
+  "ambiguous-unicode-character-string",
+  "ambiguous-unicode-character-docstring",
+  "ambiguous-unicode-character-comment",
+  "asyncio-dangling-task",
+  "mutable-class-default",
+  "non-empty-init-module",
+  "error-instead-of-exception",
+  "raise-vanilla-args",
+  "raise-within-try",
+]
+
+[tool.ruff.lint.flake8-pytest-style]
+parametrize-names-type = "list"
+parametrize-values-row-type = "list"
+parametrize-values-type = "list"
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = [
+  "pydantic.BaseModel",
+  "pydantic_settings.BaseSettings",
+  "sqlalchemy.orm.DeclarativeBase",
+]
+# FastAPI reads route signatures at registration, so their annotations must import at runtime.
+runtime-evaluated-decorators = [
+  "fastapi.APIRouter.delete",
+  "fastapi.APIRouter.get",
+  "fastapi.APIRouter.patch",
+  "fastapi.APIRouter.post",
+  "fastapi.APIRouter.put",
+]
+
+[tool.ruff.lint.flake8-unused-arguments]
+ignore-variadic-names = true
+
+[tool.ruff.lint.isort]
+case-sensitive = true
+lines-between-types = 1
+order-by-type = true
+
+[tool.ruff.lint.pep8-naming]
+# SQLAlchemy calls these with the mapped class.
+classmethod-decorators = ["sqlalchemy.orm.declared_attr"]
+
+[tool.ruff.lint.pylint]
+allow-dunder-method-names = ["__tablename__", "__table_args__"]
+
+[tool.ruff.format]
+docstring-code-format = true
+preview = true
+quote-style = "single"
+
+[tool.uv]
+python-downloads = "manual"
+default-groups = ["dev", "lint"]
