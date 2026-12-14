@@ -1,10 +1,19 @@
 import pytest
 
-from tools.images import parse_index, validate_digests, validate_inspect
+from tools import images
+from tools.images import (
+    RELEASE_IMAGE_PATTERN,
+    ImageRefs,
+    parse_index,
+    validate_digests,
+    validate_inspect,
+)
 
 _INDEX = "application/vnd.oci.image.index.v1+json"
 _MANIFEST = "application/vnd.oci.image.manifest.v1+json"
-_REPOSITORY = "localhost/qarness-runner/test/daemon"
+_DOCKER_LIST = "application/vnd.docker.distribution.manifest.list.v2+json"
+_DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
+_REPOSITORY = "localhost/jongseonkim/qarness-runner/test/daemon"
 
 
 def _digest(number: int) -> str:
@@ -44,6 +53,16 @@ def test_parse_index_ignores_attestation(manifests: list[dict[str, object]]) -> 
     }
 
 
+def test_parse_docker_manifest_list(manifests: list[dict[str, object]]) -> None:
+    for manifest in manifests:
+        manifest["mediaType"] = _DOCKER_MANIFEST
+    index = {**_index(manifests), "mediaType": _DOCKER_LIST}
+    assert parse_index(index, _REPOSITORY) == {
+        "linux/arm64": f"{_REPOSITORY}@{_digest(1)}",
+        "linux/amd64": f"{_REPOSITORY}@{_digest(3)}",
+    }
+
+
 def test_parse_index_rejects_missing_and_duplicate_platforms(
     manifests: list[dict[str, object]],
 ) -> None:
@@ -59,6 +78,7 @@ def test_parse_index_rejects_nested_index_and_invalid_digest(
     original = manifests[0]
     for substitute, message in (
         ({"mediaType": _INDEX}, "must reference an image manifest"),
+        ({"mediaType": _DOCKER_LIST}, "must reference an image manifest"),
         ({"digest": "sha256:123"}, "must include a SHA-256 digest"),
     ):
         manifests[0] = {**original, **substitute}
@@ -66,21 +86,80 @@ def test_parse_index_rejects_nested_index_and_invalid_digest(
             parse_index(_index(manifests), _REPOSITORY)
 
 
-def test_validate_digests_flags_reuse_across_platforms_and_repositories() -> None:
-    data = {
+@pytest.mark.parametrize("channel", ["test", "production"])
+@pytest.mark.parametrize("role", ["daemon", "tc", "review"])
+def test_release_reference_pattern(channel: str, role: str) -> None:
+    ref = f"ghcr.io/jongseonkim/qarness-runner/{channel}/{role}@sha256:{'a' * 64}"
+    assert RELEASE_IMAGE_PATTERN.fullmatch(ref)
+    for invalid in (
+        ref.replace("ghcr.io", "localhost"),
+        ref.replace("jongseonkim/", ""),
+        ref.replace(f"/{channel}/", "/staging/"),
+        ref.replace(f"/{role}@", "/worker@"),
+        ref.replace("@sha256", ":latest@sha256"),
+        ref.replace("a" * 64, "A" * 64),
+        ref[:-1],
+    ):
+        assert RELEASE_IMAGE_PATTERN.fullmatch(invalid) is None
+
+
+def test_digests_emits_pushed_and_release_refs(
+    monkeypatch: pytest.MonkeyPatch,
+    manifests: list[dict[str, object]],
+) -> None:
+    inspected: list[str] = []
+
+    def inspect(ref: str) -> dict[str, object]:
+        inspected.append(ref)
+        return _index(manifests)
+
+    monkeypatch.setattr(images, "_raw_manifest", inspect)
+    data = images.digests("localhost", "test", "v0.1.0-abc")
+    assert inspected == [
+        f"localhost/jongseonkim/qarness-runner/test/{role}:v0.1.0-abc"
+        for role in ("daemon", "tc", "review")
+    ]
+    assert data["linux/arm64"]["daemon"] == _refs("daemon", 1)
+    assert data["linux/amd64"]["review"] == _refs("review", 3)
+
+
+def _refs(role: str, number: int) -> ImageRefs:
+    path = f"jongseonkim/qarness-runner/test/{role}@{_digest(number)}"
+    return {"pushed": f"localhost/{path}", "release": f"ghcr.io/{path}"}
+
+
+@pytest.fixture
+def digest_pairs() -> dict[str, dict[str, ImageRefs]]:
+    return {
         platform: {
-            role: f"localhost/qarness-runner/test/{role}@{_digest(index * 3 + offset)}"
+            role: _refs(role, index * 3 + offset)
             for offset, role in enumerate(("daemon", "tc", "review"))
         }
         for index, platform in enumerate(("linux/arm64", "linux/amd64"))
     }
-    refs, errors = validate_digests(data)
+
+
+def test_validate_digests_flags_reuse_across_platforms_and_repositories(
+    digest_pairs: dict[str, dict[str, ImageRefs]],
+) -> None:
+    refs, errors = validate_digests(digest_pairs)
     assert len(refs) == 6
+    assert refs["linux/arm64", "daemon"] == _refs("daemon", 0)["pushed"]
     assert errors == []
 
-    data["linux/amd64"]["review"] = f"localhost/qarness-runner/test/review@{_digest(0)}"
-    _, errors = validate_digests(data)
+    digest_pairs["linux/amd64"]["review"] = _refs("review", 0)
+    _, errors = validate_digests(digest_pairs)
     assert errors == [f"linux/amd64/review: digest {_digest(0)} is also used by linux/arm64/daemon"]
+
+
+def test_validate_digests_rejects_mismatched_release_digest(
+    digest_pairs: dict[str, dict[str, ImageRefs]],
+) -> None:
+    digest_pairs["linux/amd64"]["review"]["release"] = _refs("review", 0)["release"]
+    _, errors = validate_digests(digest_pairs)
+    assert errors == [
+        "linux/amd64/review: pushed and release references must share a path and digest"
+    ]
 
 
 def test_validate_inspect_checks_role_label() -> None:

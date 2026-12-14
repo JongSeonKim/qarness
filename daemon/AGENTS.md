@@ -48,4 +48,5 @@ docker buildx rm qarness-local
 docker rm -fv qarness-registry
 ```
 
+다이제스트 JSON의 `pushed`는 로컬 검증에 쓰고, `release`는 같은 다이제스트를 GHCR 계약 경로로 기록합니다.
 릴리스와 실행에서는 이미지를 항상 플랫폼 매니페스트 다이제스트(`registry/path@sha256:…`)로 참조합니다.

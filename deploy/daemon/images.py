@@ -7,9 +7,9 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 
-from qarness_release.images import parse_pinned_image
+from qarness_release.images import PinnedImage, parse_pinned_image
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("linux/arm64", "linux/amd64")
@@ -26,6 +26,11 @@ MANIFEST_TYPES = (
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 )
+# E05 release contract Image pattern (vault aa6b88e).
+RELEASE_IMAGE_PATTERN = re.compile(
+    r"^ghcr\.io/jongseonkim/qarness-runner/(test|production)/(daemon|tc|review)"
+    r"@sha256:[0-9a-f]{64}$"
+)
 SOURCE = "https://github.com/JongSeonKim/qarness-runner"
 PROTOCOL = "1.0.0"
 REVISION = re.compile(r"[0-9a-f]{40}")
@@ -39,6 +44,11 @@ LOCAL_HELP = r"""Local registry setup (the release reference syntax omits ports)
 """
 
 
+class ImageRefs(TypedDict):
+    pushed: str
+    release: str
+
+
 def _object(value: object) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
@@ -46,7 +56,7 @@ def _object(value: object) -> dict[str, object]:
 
 
 def _repository(registry: str, channel: str, role: str) -> str:
-    repository = f"{registry}/qarness-runner/{channel}/{role}"
+    repository = f"{registry}/jongseonkim/qarness-runner/{channel}/{role}"
     parse_pinned_image(f"{repository}@sha256:{'0' * 64}")
     if "/" in registry:
         raise ValueError("expected a registry host without a path or port")
@@ -143,12 +153,19 @@ def parse_index(index: object, repository: str) -> dict[str, str]:
     return refs
 
 
-def digests(registry: str, channel: str, tag: str) -> dict[str, dict[str, str]]:
-    refs: dict[str, dict[str, str]] = {platform: {} for platform in PLATFORMS}
+def _release_ref(pushed: PinnedImage) -> str:
+    return f"ghcr.io/{pushed.repository}@{pushed.digest}"
+
+
+def digests(registry: str, channel: str, tag: str) -> dict[str, dict[str, ImageRefs]]:
+    refs: dict[str, dict[str, ImageRefs]] = {platform: {} for platform in PLATFORMS}
     for role in DOCKERFILES:
         repository = _repository(registry, channel, role)
         for platform, ref in parse_index(_raw_manifest(f"{repository}:{tag}"), repository).items():
-            refs[platform][role] = ref
+            release = _release_ref(parse_pinned_image(ref))
+            if RELEASE_IMAGE_PATTERN.fullmatch(release) is None:
+                raise ValueError(f"{platform}/{role}: release reference violates the E05 contract")
+            refs[platform][role] = {"pushed": ref, "release": release}
     return refs
 
 
@@ -170,14 +187,24 @@ def validate_digests(document: object) -> tuple[dict[tuple[str, str], str], list
         for role in DOCKERFILES:
             name = f"{platform}/{role}"
             try:
-                ref = roles.get(role)
+                pair = _object(roles.get(role))
+                ref = pair.get("pushed")
                 if not isinstance(ref, str):
-                    raise ValueError("expected a digest-pinned image reference")
-                digest = parse_pinned_image(ref).digest
+                    raise ValueError("expected a digest-pinned pushed reference")
+                pushed = parse_pinned_image(ref)
             except ValueError as error:
                 errors.append(f"{name}: {error}")
                 continue
             refs[platform, role] = ref
+            release = pair.get("release")
+            if not isinstance(release, str) or RELEASE_IMAGE_PATTERN.fullmatch(release) is None:
+                errors.append(f"{name}: release reference violates the E05 contract")
+            elif release != _release_ref(pushed):
+                errors.append(f"{name}: pushed and release references must share a path and digest")
+            if pushed.repository.rsplit("/", 1)[-1] != role:
+                errors.append(f"{name}: pushed repository must end in /{role}")
+
+            digest = pushed.digest
             if digest in seen:
                 errors.append(f"{name}: digest {digest} is also used by {seen[digest]}")
             else:
@@ -218,7 +245,12 @@ def _check_image(ref: str, platform: str, role: str, version: str) -> list[str]:
     errors: list[str] = []
     try:
         manifest = _raw_manifest(ref)
-        if manifest.get("schemaVersion") != 2 or manifest.get("mediaType") not in MANIFEST_TYPES:
+        if (
+            manifest.get("schemaVersion") != 2
+            or manifest.get("mediaType") not in MANIFEST_TYPES
+            or not isinstance(manifest.get("config"), dict)
+            or not isinstance(manifest.get("layers"), list)
+        ):
             raise ValueError("digest must reference a platform image manifest")
         _docker("pull", "--platform", platform, ref)
     except (ValueError, OSError) as error:
@@ -291,7 +323,7 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     digests_parser = commands.add_parser(
-        "digests", help="Print pushed platform manifest references"
+        "digests", help="Print pushed and GHCR release references for each platform manifest"
     )
     for target in (build_parser, digests_parser):
         target.add_argument("--registry", required=True)
@@ -299,7 +331,9 @@ def main() -> int:
     build_parser.add_argument("--revision", required=True, type=_revision)
     build_parser.add_argument("--push", action="store_true", help="Export images to the registry")
     digests_parser.add_argument("--tag", required=True)
-    check_parser = commands.add_parser("check", help="Pull and verify pinned platform images")
+    check_parser = commands.add_parser(
+        "check", help="Pull and verify images using their pushed references"
+    )
     check_parser.add_argument("--digests", type=Path, required=True)
     args = parser.parse_args()
 
