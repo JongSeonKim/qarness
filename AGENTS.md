@@ -1,6 +1,6 @@
 # qarness-web
 
-이 저장소에서 일하는 모든 에이전트가 먼저 읽는 안내다. 저장소에는 qarness 컨트롤러 서버(`backend/`), 웹 화면(`frontend/`), 대몬과 함께 쓰는 계약 묶음(`contracts/daemon/`), 작성 MCP 자리(`tools/`)가 있다. 대몬과 관리자 앱은 별도 저장소 `qarness-runner`가 맡는다. 제품 요구 · 화면 명세 · 진행 기록은 저장소 밖의 소유자 Obsidian 볼트에 둔다.
+이 저장소에서 일하는 모든 에이전트가 먼저 읽는 안내다. 저장소에는 qarness 컨트롤러 서버(`backend/`), 웹 화면(`frontend/`), 대몬과 함께 쓰는 계약 묶음(`contracts/daemon/`), 작성 MCP 자리(`tools/`)가 있다. 대몬·Runner·워커 이미지는 별도 저장소 `qarness-runner`가 맡는다. 제품 요구 · 화면 명세 · 진행 기록은 저장소 밖의 소유자 Obsidian 볼트에 둔다.
 
 ## 지금 저장소에 있는 것
 
