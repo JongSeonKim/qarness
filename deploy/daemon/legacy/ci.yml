@@ -76,9 +76,21 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
+      - name: Allow plain HTTP for the local test registry
+        # Without a port, the engine dials https://localhost:443. Release image refs cannot carry
+        # a port, so mark only "localhost" as an insecure registry on this throwaway runner.
+        run: |
+          config=/etc/docker/daemon.json
+          current=$(sudo cat "$config" 2>/dev/null || echo '{}')
+          printf '%s' "$current" \
+            | jq '."insecure-registries" = ((."insecure-registries" // []) + ["localhost"] | unique)' \
+            | sudo tee "$config" >/dev/null
+          sudo systemctl restart docker
+          docker info --format '{{json .RegistryConfig.IndexConfigs}}' | jq -e '.localhost.Secure == false'
       - name: Start local registry
         run: |
-          docker run --detach --name qarness-registry --publish 127.0.0.1:80:5000 \
+          docker run --detach --name qarness-registry \
+            --publish 127.0.0.1:80:5000 --publish '[::1]:80:5000' \
             registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
           curl --fail --silent --show-error --retry 10 --retry-connrefused http://localhost/v2/
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
