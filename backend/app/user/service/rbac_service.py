@@ -5,10 +5,12 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from backend.app.user.domain.rbac import ROLE_PERMISSIONS, PermissionCode, RoleCode
-from backend.app.user.model import Permission, Role, RolePermission
+from backend.app.user.domain.rbac import ROLE_PERMISSIONS, PermissionCode, RoleCode, effective_permissions
+from backend.app.user.model import AccountPermission, AccountRole, Permission, Role, RolePermission
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 _PAIRS = frozenset((role.value, permission.value) for role, codes in ROLE_PERMISSIONS.items() for permission in codes)
@@ -38,3 +40,21 @@ async def seed_present(session: AsyncSession) -> bool:
         and {code.value for code in PermissionCode} <= permissions
         and pairs >= _PAIRS
     )
+
+
+async def grants_for(session: AsyncSession, account_id: UUID) -> tuple[frozenset[str], frozenset[str]]:
+    roles = select(AccountRole.role_code).where(AccountRole.account_id == account_id)
+    role_codes = frozenset(await session.scalars(roles))
+    role_grants = frozenset(
+        await session.scalars(select(RolePermission.permission_code).where(RolePermission.role_code.in_(role_codes)))
+    )
+    effects = dict(
+        (
+            await session.execute(
+                select(AccountPermission.code, AccountPermission.effect).where(
+                    AccountPermission.account_id == account_id
+                )
+            )
+        ).all()
+    )
+    return role_codes, effective_permissions(role_grants, effects)

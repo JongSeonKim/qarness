@@ -1,4 +1,4 @@
-"""단일 API 프로세스에서 첫 설정 요청에 적용하는 10분 이동 구간."""
+"""단일 API 프로세스에서 인증 요청에 적용하는 10분 이동 구간."""
 
 from collections import deque
 from math import ceil
@@ -9,7 +9,7 @@ PER_IP_LIMIT = 5
 GLOBAL_LIMIT = 30
 
 
-class SetupRateLimit:
+class RateLimit:
     def __init__(self) -> None:
         self._requests: deque[tuple[float, str]] = deque()
 

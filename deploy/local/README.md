@@ -75,3 +75,16 @@ docker compose -p qarness-web-local --env-file ~/.config/qarness-web/local/stack
 ```
 
 `down -v`는 이 스택의 DB와 증거를 지운다. 다른 프로젝트 이름(특히 `qarness-controller`)으로 실행하지 않는다.
+
+## 로컬 로그인 쿠키
+
+`POST /api/v1/console/login`은 Origin을 확인하고 응답의 `accountId`로 로그인한 계정을 알려 준다.
+`POST /api/v1/console/refresh`와 `POST /api/v1/console/logout`에는 같은 Origin과
+`X-QA-User: <accountId>`를 보낸다. 페이지를 다시 열면 `GET /api/v1/console/me`에서 현재 사용자를 확인할 수 있다.
+
+브라우저는 `__Host-qw_access`와 `__Host-qw_refresh`를 모두 `Secure`, `HttpOnly`,
+`SameSite=Strict`, `Path=/`인 호스트 전용 쿠키로 받는다. Chromium처럼 루프백 HTTP에
+`Secure` 예외를 적용하는 브라우저에서는 `http://127.0.0.1:59010` 또는
+`http://localhost:59010`에서도 로그인할 수 있다. 실제로 접속할 주소와 포트를 `QW_PUBLIC_ORIGIN`에
+설정한 뒤 같은 주소를 계속 사용한다. 루프백에서도 예외를 적용하지 않는 브라우저에서는 로컬 HTTPS를 사용한다.
+[브라우저 쿠키의 Secure 속성](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies)

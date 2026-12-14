@@ -5,13 +5,19 @@ import logging
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend import __version__
+from backend.app.console.api.auth import login_router
+from backend.app.console.api.auth import router as auth_router
 from backend.app.console.api.setup import router as setup_router
-from backend.app.console.api.setup_limit import SetupRateLimit
-from backend.app.system.service import installation_service
+from backend.app.system.service import audit_service, installation_service
+from backend.app.user.domain.jwt_codec import JwtCodec
+from backend.app.user.security.session import has_legacy_credential
+from backend.app.user.service.session_service import SessionRequiredError
+from backend.common.errors import RequestError
+from backend.common.rate_limit import RateLimit
 from backend.core.conf import Settings, get_settings
 from backend.core.health import router as health_router
 from backend.core.ready import router as ready_router
@@ -21,6 +27,8 @@ from backend.middleware.setup_gate import SetupGate
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+    from starlette.responses import JSONResponse
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +64,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         await db.dispose()
 
 
+async def handle_request_error(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestError)
+    if isinstance(exc, SessionRequiredError) and has_legacy_credential(request):
+        db: Database = request.app.state.db
+        async with db.sessions.begin() as session:
+            await audit_service.record_legacy_credential_rejected(
+                session, request.client.host if request.client else ''
+            )
+    return exc.response()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title='qarness-web',
@@ -64,11 +83,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 생성한 클라이언트가 각 동작을 라우트 함수 이름으로 부른다.
         generate_unique_id_function=lambda route: route.name,
     )
-    app.state.settings = settings or get_settings()
+    config = settings or get_settings()
+    app.state.settings = config
+    app.state.jwt_codec = JwtCodec(config)
     app.state.setup_closed = False
-    app.state.setup_rate_limit = SetupRateLimit()
+    app.state.setup_rate_limit = RateLimit()
+    app.state.login_rate_limit = RateLimit()
+    app.add_exception_handler(RequestError, handle_request_error)
     app.add_middleware(SetupGate)
     app.include_router(health_router)
     app.include_router(ready_router)
     app.include_router(setup_router)
+    app.include_router(login_router)
+    app.include_router(auth_router)
     return app
