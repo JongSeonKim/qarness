@@ -80,6 +80,7 @@ class Author:
         self.source = source
         self.e05 = source.yaml(f'{E05_DIR}/contract.yaml')
         self.e01 = source.yaml(f'{E01_DIR}/contract.yaml')
+        self.e01_tests = source.yaml(f'{E01_DIR}/contract-tests.yaml')
         self.e05_tests = source.yaml(f'{E05_DIR}/contract-tests.yaml')
         self.release: dict[str, Any] = copy.deepcopy(self.e05_tests['fixtures']['release'])
         self.manifest = sha256_hex(canonical(self.release))
@@ -639,6 +640,18 @@ class Author:
             policy={'allowlist': [row | {'enabled': False}]},
             enforced_by='server',
         )
+        vectors.extend(
+            _vector(
+                f'release-production-trust-{index + 1:02d}',
+                'release',
+                'x-release.production_trust',
+                'both',
+                {'trusted_keys': [{'key_id': key_id, 'spki_sha256': spki} for key_id, spki in entries]},
+                {'accept': ok},
+                source=f'E05 contract-tests.yaml production_trust[{index}]',
+            )
+            for index, (ok, entries) in enumerate(self.e05_tests['production_trust'])
+        )
         return vectors
 
     # ------------------------------------------------------------ http
@@ -701,51 +714,8 @@ class Author:
             }
 
         challenge = canonical(self.challenge_body())
-        upper = self.manifest.upper()
-        tampered = self.manifest[:-1] + ('0' if self.manifest[-1] != '0' else '1')
         heartbeat = canonical(self.heartbeat_body(SESSION_ID, 1))
         cases = [
-            ('challenge-ok', 'POST D/challenges', request('challenges', challenge), 201, None, ''),
-            (
-                'unsupported-protocol',
-                'POST D/challenges',
-                request('challenges', challenge, self.headers(protocol='1.1.0')),
-                409,
-                'UPDATE_REQUIRED',
-                '지원하지 않는 버전',
-            ),
-            (
-                'missing-protocol',
-                'POST D/challenges',
-                request('challenges', challenge, self.headers(protocol=None)),
-                409,
-                'UPDATE_REQUIRED',
-                '',
-            ),
-            (
-                'release-digest-tamper',
-                'POST D/challenges',
-                request('challenges', challenge, self.headers(release=tampered)),
-                409,
-                'UPDATE_REQUIRED',
-                '승인되지 않은 명세 해시',
-            ),
-            (
-                'release-digest-uppercase',
-                'POST D/challenges',
-                request('challenges', challenge, self.headers(release=upper)),
-                409,
-                'UPDATE_REQUIRED',
-                '소문자 hex만',
-            ),
-            (
-                'missing-release',
-                'POST D/challenges',
-                request('challenges', challenge, self.headers(release=None)),
-                409,
-                'UPDATE_REQUIRED',
-                '',
-            ),
             (
                 'unknown-field',
                 'POST D/challenges',
@@ -805,7 +775,27 @@ class Author:
                 '오프셋 없는 date-time',
             ),
         ]
-        vectors = []
+        target = {'required_release': self.release['runner_release'], 'install_url': self.release['install_url']}
+        approved = self.e01_tests['fixtures']['digest']
+        vectors = [
+            _vector(
+                f'http-release-headers-{index + 1:02d}',
+                'http',
+                'POST D/challenges',
+                'server',
+                {
+                    'request': request(
+                        'challenges',
+                        challenge,
+                        self.headers(protocol=protocol, release='fixture' if digest == approved else digest),
+                    )
+                },
+                {'accept': status < 300, 'status': status, 'code': code}
+                | ({'target': target} if code == 'UPDATE_REQUIRED' else {}),
+                source=f'E01 contract-tests.yaml release_headers[{index}]',
+            )
+            for index, (protocol, digest, status, code) in enumerate(self.e01_tests['release_headers'])
+        ]
         for slug, target, req, status, code, note in cases:
             expect = {'accept': status < 300, 'status': status, 'code': code}
             vector = _vector(f'http-{slug}', 'http', target, 'server', {'request': req}, expect)
@@ -855,7 +845,18 @@ class Author:
     def _session(
         self, at_s: int, status: int = 201, code: str | None = None, generation: int = 2, **auth: Json
     ) -> list[Json]:
-        boot = self.device if auth.get('boot_key') == DEVICE_KEY else self.boot
+        return [self._challenge(at_s, 'session'), self._connect(at_s, status, code, generation, **auth)]
+
+    def _connect(
+        self,
+        at_s: int,
+        status: int,
+        code: str | None,
+        generation: int = 2,
+        *,
+        boot: TestKey | None = None,
+        **auth: Json,
+    ) -> Json:
         step = {
             'at_s': at_s,
             'request': {
@@ -870,7 +871,7 @@ class Author:
         }
         if status == 201:
             step['capture'] = {'session_id': '/session_id', 'token': '/token'}
-        return [self._challenge(at_s, 'session'), step]
+        return step
 
     def _heartbeat(self, at_s: int, seq: int, status: int, code: str | None, body: Json = None, **auth: Json) -> Json:
         return {
@@ -893,7 +894,6 @@ class Author:
         }
 
     def state_vectors(self) -> list[Json]:
-        clock = '2000-01-01T00:00:00Z'
         var = {'$var': 'session_id'}
         cases: list[tuple[str, str, list[Json], str]] = [
             (
@@ -911,7 +911,7 @@ class Author:
             (
                 'pairing-nonce-expired',
                 'POST D/pairings',
-                [self._challenge(0), self._pairing(61, 401, 'INVALID_PROOF')],
+                [self._challenge(0), self._pairing(60, 401, 'INVALID_PROOF')],
                 '난수 60초 경과',
             ),
             (
@@ -954,7 +954,7 @@ class Author:
             (
                 'session-boot-key-equals-device-key',
                 'POST D/sessions',
-                self._session(0, 401, 'INVALID_PROOF', boot_key=DEVICE_KEY),
+                self._session(0, 401, 'INVALID_PROOF', boot=self.device, boot_key=DEVICE_KEY),
                 '기동 키와 기기 키가 같음',
             ),
             (
@@ -1036,13 +1036,131 @@ class Author:
                 '',
             ),
         ]
+        cases.append((
+            'heartbeat-sequence-per-session',
+            'POST D/heartbeat',
+            [
+                *self._session(0),
+                self._heartbeat(5, 2, 200, None),
+                self._close(6),
+                *self._session(7),
+                self._heartbeat(8, 1, 200, None),
+            ],
+            '첫 세션은 첫 수신 순번 2를 받고 새 세션은 1부터 받는다',
+        ))
+        vectors = [
+            self._state_vector(slug, target, steps, **({'note': note} if note else {}))
+            for slug, target, steps, note in cases
+        ]
+        return vectors + self._nonce_flows() + self._heartbeat_flows() + self._daemon_policies()
+
+    def _state_vector(self, slug: str, target: str, steps: list[Json], **extra: Json) -> Json:
+        return _vector(
+            f'state-{slug}',
+            'state',
+            target,
+            'server',
+            {'clock_start': self.fixtures()['clock_start'], 'steps': steps},
+            steps[-1]['expect'],
+            **extra,
+        )
+
+    def _nonce_flows(self) -> list[Json]:
+        fingerprint = sha256_hex(self.device.raw_public)
+        configs = {
+            'valid': {},
+            'bad_device': {'key': BOOT_KEY, 'signed_request': {'fingerprint': fingerprint}},
+            'bad_boot': {'boot_key': DEVICE_KEY},
+            'bad_binding': {'signed_request': {'fingerprint': sha256_hex(self.boot.raw_public)}},
+            'stale_generation': {'generation': 1},
+        }
         vectors = []
-        for slug, target, steps, note in cases:
-            vector = _vector(
-                f'state-{slug}', 'state', target, 'server', {'clock_start': clock, 'steps': steps}, steps[-1]['expect']
+        for index, flow in enumerate(self.e01_tests['nonce_flows']):
+            steps = [self._challenge(0, 'session')]
+            for at_ms, proof, status, code, consumed in flow:
+                step = self._connect(0, status, code, **configs[proof])
+                del step['at_s']
+                step['at_ms'] = at_ms
+                step['expect']['nonce_consumed'] = consumed
+                steps.append(step)
+            vectors.append(
+                self._state_vector(
+                    f'nonce-flow-{index + 1:02d}',
+                    'POST D/sessions',
+                    steps,
+                    source=f'E01 contract-tests.yaml nonce_flows[{index}]',
+                )
             )
-            vectors.append(vector | ({'note': note} if note else {}))
         return vectors
+
+    def _heartbeat_flows(self) -> list[Json]:
+        steps = self._session(0)
+        var = {'$var': 'session_id'}
+        for index, (rid, seq, marker, status, code, updated) in enumerate(self.e01_tests['heartbeat_flow']):
+            body = self.heartbeat_body(var, seq)
+            if marker == 'changed_field':
+                body['docker'] = {'state': 'not_ready', 'reason': 'socket_unavailable'}
+            request_id = f'05050505-0505-4505-8505-{int(rid[1:]):012d}'
+            step = self._heartbeat(index + 1, seq, status, code, body, request_id=request_id)
+            if marker == 'whitespace_only':
+                step['request']['trailing_space'] = True
+            self._heartbeat_expect(step, seq, updated=updated)
+            steps.append(step)
+        flow = self._state_vector(
+            'heartbeat-flow', 'POST D/heartbeat', steps, source='E01 contract-tests.yaml heartbeat_flow'
+        )
+
+        steps = self._session(0)
+        for index, (rid, source_body, status, code, updated) in enumerate(self.e01_tests['heartbeat_same_seq']):
+            body = source_body | {
+                'session_id': var,
+                'generation': 2,
+                'device_id': DEVICE_ID,
+                'manifest_sha256': self.manifest,
+                'runner_release': self.release['runner_release'],
+            }
+            seq = body['seq']
+            step = self._heartbeat(index + 1, seq, status, code, body, request_id=rid)
+            self._heartbeat_expect(step, seq, updated=updated)
+            steps.append(step)
+        return [
+            flow,
+            self._state_vector(
+                'heartbeat-same-seq', 'POST D/heartbeat', steps, source='E01 contract-tests.yaml heartbeat_same_seq'
+            ),
+        ]
+
+    @staticmethod
+    def _heartbeat_expect(step: Json, seq: int, *, updated: bool) -> None:
+        step['expect']['liveness_updated'] = updated
+        if step['expect']['accept']:
+            step['expect']['accepted_seq'] = seq
+
+    def _daemon_policies(self) -> list[Json]:
+        retry = [
+            _vector(
+                f'state-nonce-retry-{index + 1:02d}',
+                'state',
+                'request_validation.nonce.daemon_retry',
+                'daemon',
+                {'auth': auth, 'retries': retries, 'response': {'status': status, 'code': code}},
+                {'accept': retry},
+                source=f'E01 contract-tests.yaml nonce_retry[{index}]',
+            )
+            for index, (auth, retries, status, code, retry) in enumerate(self.e01_tests['nonce_retry'])
+        ]
+        return retry + [
+            _vector(
+                f'state-heartbeat-recovery-{index + 1:02d}',
+                'state',
+                'request_validation.heartbeat.on_sequence_conflict',
+                'daemon',
+                {'response': {'status': status, 'code': code}},
+                {'steps': steps},
+                source=f'E01 contract-tests.yaml heartbeat_recovery[{index}]',
+            )
+            for index, (status, code, steps) in enumerate(self.e01_tests['heartbeat_recovery'])
+        ]
 
     def _replayed_session(self, at_s: int) -> Json:
         step = self._session(at_s)[1]

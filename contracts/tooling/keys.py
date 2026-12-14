@@ -114,6 +114,8 @@ def load_keys(bundle: Path) -> dict[str, TestKey]:
         key = TestKey(entry['key_id'], entry['algorithm'], private, public)
         if not key.key_id.startswith('test-') or b64url_decode(entry['public_key']) != key.raw_public:
             raise ValueError(f'{key.key_id}: key_id 접두사나 공개키가 맞지 않습니다')
+        if entry['spki_sha256'] != sha256_hex(key.spki_der):
+            raise ValueError(f'{key.key_id}: SPKI 지문이 공개키와 다릅니다')
         if key.private.public_key() != key.public:
             raise ValueError(f'{key.key_id}: 개인키와 공개키가 짝이 아닙니다')
         keys[key.key_id] = key

@@ -32,6 +32,81 @@
       "detached_signatures",
       "SHA256SUMS"
     ],
+    "test_keys": {
+      "release": "test-ed25519-1",
+      "device": "test-p256-device-1",
+      "boot": "test-p256-boot-1"
+    },
+    "production_reject": [
+      "test_key_id",
+      "test_key_material"
+    ],
+    "vector_kinds": [
+      "schema",
+      "canonical",
+      "signature",
+      "release",
+      "manifest",
+      "release-files",
+      "http",
+      "state",
+      "transition"
+    ],
+    "vector_fixtures": "vectors/fixtures.json",
+    "http_json": {
+      "required_blocks": [
+        "protocol",
+        "prefix",
+        "media_type",
+        "charset",
+        "schema",
+        "required_headers",
+        "headers",
+        "auth",
+        "session_proof",
+        "error_body",
+        "errors",
+        "update_required",
+        "timing_seconds",
+        "session",
+        "routes"
+      ],
+      "session": [
+        "transition",
+        "active_conflict"
+      ],
+      "session_proof": [
+        "headers",
+        "metadata_keys",
+        "metadata_hash"
+      ],
+      "update_required": "x-release.reject",
+      "route_purpose": {
+        "POST D/pairings": "pair",
+        "POST D/pairings/{id}/claim": "claim",
+        "POST D/sessions": "session",
+        "POST D/registration/status": "registration_status",
+        "PUT D/defaults/{role}": "defaults"
+      }
+    },
+    "checksums": {
+      "unlisted_exactly": [
+        "SHA256SUMS",
+        "release/examples/release.json",
+        "release/examples/release.sig",
+        "release/examples/release.tampered.sig"
+      ],
+      "require_all_unlisted": true,
+      "listed_once": true,
+      "order": "posix_path_bytes",
+      "line": "lowercase_sha256_two_spaces_path_lf",
+      "source_record": "SOURCE.json",
+      "examples": {
+        "contract_sha256": "match",
+        "release.sig": "valid",
+        "release.tampered.sig": "invalid_signature_only"
+      }
+    },
     "contract_sha256": "SHA256(raw-bytes-of-SHA256SUMS)",
     "manifest_sha256": "SHA256(RFC8785(Release))",
     "digest_encoding": "lowercase-hex",
@@ -47,6 +122,26 @@
   },
   "x-release": {
     "algorithm": "Ed25519",
+    "production_trust": {
+      "check": [
+        "load",
+        "rotate",
+        "verify"
+      ],
+      "reject_key_id_prefix": "test-",
+      "reject_spki_match_regardless_of_key_id": true,
+      "fingerprint": "SHA256(DER(SubjectPublicKeyInfo))",
+      "encoding": "lowercase-hex",
+      "source": "release/test-keys/keys.json",
+      "require_pinned_bundle": true,
+      "recompute_from_public_keys": true,
+      "reject_entire_list_on_any_match": true,
+      "test_spki_sha256": {
+        "test-ed25519-1": "cb5b7bf32fa594128a060a6ebd9f4f9bc9e2dda6d6a169b8d0bc77aeebe0b79f",
+        "test-p256-device-1": "6746d6d1351ee962386da46eca813780c16e9737bc2f9c4755fd8ae06af7eb99",
+        "test-p256-boot-1": "827f5f9c444b4fdeedeae063dc998c1dc79846f58d19e5b613768c6622357ff1"
+      }
+    },
     "canonicalization": "RFC8785",
     "signed": "Release",
     "detached": "Signature",

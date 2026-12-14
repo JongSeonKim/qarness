@@ -1,6 +1,6 @@
 """대몬 계약 묶음 명령.
 
-uv run python -m contracts.tooling import-vault --vault <볼트 경로> --commit aa6b88e  # 로컬 전용
+uv run python -m contracts.tooling import-vault --vault <볼트 경로> --commit <볼트 커밋>  # 로컬 전용
 uv run python -m contracts.tooling generate     # contracts/source 사본에서 묶음을 다시 만든다
 uv run python -m contracts.tooling check        # 묶음 전체 검사(CI contract 작업)
 uv run python -m contracts.tooling build --out dist   # 결정적 tar.gz와 digest

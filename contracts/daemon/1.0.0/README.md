@@ -16,7 +16,7 @@ qarness 컨트롤러(qarness-web)와 대몬(qarness-runner)이 함께 쓰는 기
 | --- | --- |
 | `schemas/e05.schema.json` | `$id` `urn:qarness:contract:daemon:1.0.0:e05`. `Release`, `Signature`와 참조 타입, `x-bundle`, `x-release`(서명·GHCR 이름·이미지 검증 규칙) |
 | `schemas/e01.schema.json` | `$id` `urn:qarness:contract:daemon:1.0.0:e01`. `D/*` 입출력과 서명 대상, `Error` 등 기기 메시지 타입 |
-| `http.json` | `D/*` 경로표, 헤더 스키마, 인증 구성, 세션 증명 메타데이터 규칙, 오류 코드, `UPDATE_REQUIRED` 규칙, 시한, 세션 전이 |
+| `http.json` | `D/*` 경로표, 헤더 스키마, 인증 구성, 세션 증명 메타데이터 규칙, 오류 코드, `UPDATE_REQUIRED` 규칙, 시한, 세션 전이, 요청 검증 규칙 |
 | `vectors/` | 정상·거절 벡터와 공용 고정값. 형식은 `vectors/README.md` |
 | `release/test-keys/` | **시험 전용** 공개 키(Ed25519 릴리스 서명 키, P-256 기기·기동 키). `release/test-keys/README.md` |
 | `release/examples/` | 이 묶음 digest를 담은 test 채널 `release.json`(RFC 8785 바이트, 끝 개행 없음), 정상 `release.sig`, 변조 `release.tampered.sig` |
@@ -41,10 +41,10 @@ qarness 컨트롤러(qarness-web)와 대몬(qarness-runner)이 함께 쓰는 기
 
 ## 원본
 
-볼트 설계 계약 커밋 `aa6b88e`(E05·E01 `contract.yaml`, `contract-tests.yaml`, 아키텍처 문서)에서 만들었다. 파일별 SHA-256은 `SOURCE.json`에 있다. 같은 시점의 티켓 기준은 `1d16cbe`다.
+볼트 설계 계약 커밋 `d68f22d`(E05·E01 `contract.yaml`, `contract-tests.yaml`, 아키텍처 문서)에서 만들었다. 파일별 SHA-256은 `SOURCE.json`에 있다.
 
 qarness-web 저장소의 `contracts/source/`에 기계 판독 원본 사본을 두고, `python -m contracts.tooling generate`로 이 묶음을 다시 만든다. CI(`python -m contracts.tooling check`)는 다시 만든 결과가 이 묶음과 바이트 단위로 같은지, 두 `contract-tests.yaml`의 모든 사례가 원본 계약에서 통과하는지, 모든 벡터가 참조 판정기에서 기대대로 나오는지를 확인한다.
 
 ## 시험 키 경고
 
-`release/test-keys/`의 키는 누구나 다시 만들 수 있는 **공개 시험 키**다. key_id는 모두 `test-`로 시작한다. 운영 신뢰 목록에 넣지 않으며, 운영 설정은 `test-` key_id와 이 공개키 바이트를 모두 거절한다.
+`release/test-keys/`의 키는 누구나 다시 만들 수 있는 **공개 시험 키**다. key_id는 모두 `test-`로 시작한다. 운영 설정은 digest로 고정한 묶음의 공개키에서 SPKI DER SHA-256 지문을 다시 계산한다. 항목 하나라도 `test-`로 시작하거나 시험 지문과 일치하면 운영 신뢰 목록 전체를 거절한다.

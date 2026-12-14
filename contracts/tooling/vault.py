@@ -27,28 +27,20 @@ SOURCES = [
     (f'{E05_DIR}/contract.yaml', 'e05.schema.json의 Release·Signature와 참조 타입, x-bundle 규칙, x-release'),
     (
         f'{E05_DIR}/contract-tests.yaml',
-        'vectors/schema.json의 E05 사례, vectors/manifest.json, vectors/release-files.json',
+        'E05 스키마·릴리스·매니페스트·파일 벡터와 묶음·설정 검사',
     ),
     (
         f'{E05_DIR}/arch-epic-new-repos-launch-and-sunset.md',
         '묶음 범위, SHA256SUMS 제외 규칙, GHCR 이름, 게시 절차(해석 근거)',
     ),
     (f'{E01_DIR}/contract.yaml', 'e01.schema.json, http.json(D/* 경로, 헤더, 인증, 오류, 시한, 세션 전이)'),
-    (f'{E01_DIR}/contract-tests.yaml', 'vectors/schema.json의 E01 사례, vectors/transition.json'),
+    (f'{E01_DIR}/contract-tests.yaml', 'E01 스키마·HTTP·상태·전이 벡터'),
     (f'{E01_DIR}/arch-epic-daemon-connection-readiness.md', '서명·난수·세션 규칙(해석 근거)'),
 ]
 _REF = re.compile(r'^#/\$defs/([^/]+)')
 _ROUTE = re.compile(r'^(GET|POST|PUT|DELETE) D/(.+)$')
-# 서명 경로의 SignedRequest.purpose. 계약은 목적 열거만 정하므로 경로와의 대응을 여기서 적는다.
-_PURPOSES = {
-    'POST D/pairings': 'pair',
-    'POST D/pairings/{id}/claim': 'claim',
-    'POST D/sessions': 'session',
-    'POST D/registration/status': 'registration_status',
-    'PUT D/defaults/{role}': 'defaults',
-}
 # 콘솔 전용 타입. x-bundle.exclude의 console에 해당해 묶음 스키마에 없으므로 이 타입의 사례는 옮기지 않는다.
-CONSOLE_TYPES = frozenset({'ApprovalView', 'ConsoleView', 'InstallOption'})
+CONSOLE_TYPES = frozenset({'ApprovalView', 'ConsoleView', 'InstallOption', 'Health', 'Ready'})
 
 
 SOURCE_DIR = CONTRACTS_DIR / 'source'
@@ -145,9 +137,10 @@ def _absolute_refs(node: Json, schema_id: str) -> Json:
     return node
 
 
-def device_routes(e01: dict[str, Any]) -> list[dict[str, Json]]:
+def device_routes(e05: dict[str, Any], e01: dict[str, Any]) -> list[dict[str, Json]]:
     """E01 x-http의 D/* 행. 콘솔(C/*) 행은 묶음에 넣지 않는다."""
     prefix = e01['x-prefix']['D']
+    purposes = e05['x-bundle']['http_json']['route_purpose']
     routes: list[dict[str, Json]] = []
     for name, row in e01['x-http'].items():
         if not (match := _ROUTE.match(name)):
@@ -157,8 +150,8 @@ def device_routes(e01: dict[str, Any]) -> list[dict[str, Json]]:
             key: ({str(status): body for status, body in value.items()} if key == 'responses' else value)
             for key, value in row.items()
         }
-        if name in _PURPOSES:
-            route['purpose'] = _PURPOSES[name]
+        if name in purposes:
+            route['purpose'] = purposes[name]
         routes.append(route)
     return routes
 
@@ -174,7 +167,7 @@ def _route_types(routes: list[dict[str, Json]]) -> set[str]:
 def build_schemas(e05: dict[str, Any], e01: dict[str, Any]) -> tuple[Json, Json]:
     bundle = e05['x-bundle']
     roots = set(bundle['roots'])
-    routes = device_routes(e01)
+    routes = device_routes(e05, e01)
     header_refs = _refs(e01['x-headers'])
     e05_schema = {
         '$schema': e05['$schema'],
@@ -220,8 +213,9 @@ def build_http(e05: dict[str, Any], e01: dict[str, Any]) -> Json:
         'errors': {str(status): codes for status, codes in sorted(e01['x-errors'].items())},
         'update_required': e05['x-release']['reject'],
         'timing_seconds': e01['x-timing-seconds'],
+        'request_validation': e01['x-request-validation'],
         'session': {'transition': runtime['transition'], 'active_conflict': runtime['active_conflict']},
-        'routes': device_routes(e01),
+        'routes': device_routes(e05, e01),
     }
 
 
@@ -289,7 +283,64 @@ def check_source(source: Source) -> list[str]:  # ruff:ignore[complex-structure]
         problems.append('x-bundle.roots에 없는 타입이 있습니다')
     if not set(e01['x-runtime']['session_proof_headers']) <= set(e01['x-auth']['session']):
         problems.append('session_proof_headers가 x-auth.session에 없습니다')
-    problems += _check_registry(e05, source.yaml(f'{E05_DIR}/contract-tests.yaml'))
+    e05_tests = source.yaml(f'{E05_DIR}/contract-tests.yaml')
+    problems += _check_registry(e05, e05_tests)
+    problems += _check_setup_cases(e05, e01, e05_tests)
+    return problems
+
+
+def _setup_gate_result(gate: Json, state: str, method: str, path: str) -> tuple[int | str, str | None]:
+    public = gate['public_read']
+    if method in public['methods'] and (path in public['exact'] or path.startswith(public['prefix'])):
+        return 'pass', None
+
+    rule, api = gate[state], gate['api_paths']
+    is_api = path == api['exact'] or path.startswith(api['prefix'])
+    if state == 'pending':
+        if f'{method} {path}' in rule['allow']:
+            return 'pass', None
+        result = rule['other_api' if is_api else 'other_html']
+    elif state == 'unknown':
+        result = rule['api' if is_api else 'other']
+    else:
+        page, submit = rule['setup_html'], rule['setup_api']
+        if path == page['path'] or (page['include_descendants'] and path.startswith(page['path'] + '/')):
+            result = page
+        elif (method, path) == (submit['method'], submit['path']):
+            result = submit
+        elif path == submit['path'] or path.startswith(submit['path'] + '/'):
+            return rule['setup_api_other_methods_or_descendants'], None
+        else:
+            return 'pass', None
+    code = None if method == 'HEAD' and not gate['head_body'] else result.get('code')
+    return result['status'], result.get('location', code)
+
+
+def _check_setup_cases(e05: Json, e01: Json, tests: Json) -> list[str]:
+    """웹 전용 설정 사례를 볼트 계약에서 판정한다."""
+    from jsonschema import Draft202012Validator as V
+
+    gate = e05['x-setup-gate']
+    problems = [
+        f'E05 setup_gate[{index}]: {state} {method} {path} 기대 {(status, value)}'
+        for index, (state, method, path, status, value) in enumerate(tests['setup_gate'])
+        if _setup_gate_result(gate, state, method, path) != (status, value)
+    ]
+    route = e05['x-http']['POST /api/v1/console/setup']
+    for status, code in tests['setup_errors']:
+        codes = route['errors'].get(status)
+        if (
+            status not in route['status']
+            or code not in e05['x-errors'].get(status, [])
+            or code not in (codes if isinstance(codes, list) else [codes])
+        ):
+            problems.append(f'E05 setup_errors: {(status, code)}가 설정 경로 또는 오류 목록에 없습니다')
+    failure = gate['unknown']['api']
+    validator = V({'$defs': e01['$defs'], '$ref': '#/$defs/Error'}, format_checker=V.FORMAT_CHECKER)
+    for index, (ok, body) in enumerate(tests['unknown_api_errors']):
+        accepted = validator.is_valid(body) and all(body.get(key) == failure[key] for key in ('code', 'retryable'))
+        if accepted != ok:
+            problems.append(f'E05 unknown_api_errors[{index}]: 기대 {ok}')
     return problems
 
 

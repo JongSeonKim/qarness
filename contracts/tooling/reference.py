@@ -12,6 +12,7 @@ import re
 import uuid
 
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import TYPE_CHECKING, Any, cast
 
 import rfc8785
@@ -123,6 +124,20 @@ class ReleasePolicy:
         )
 
 
+def production_trust_allowed(entries: list[tuple[str, str]], keys: Mapping[str, TestKey], prefix: str) -> bool:
+    """운영 신뢰 목록의 모든 항목을 묶음 공개키에서 다시 계산한 SPKI 지문과 대조한다."""
+    test_spkis = {sha256_hex(key.spki_der) for key in keys.values()}
+    return all(not key_id.startswith(prefix) and fingerprint not in test_spkis for key_id, fingerprint in entries)
+
+
+def _release_trust_allowed(policy: ReleasePolicy, keys: Mapping[str, TestKey], prefix: str) -> bool:
+    try:
+        entries = [(entry['key_id'], sha256_hex(keys[entry['key']].spki_der)) for entry in policy.trusted_keys]
+    except KeyError:
+        return False
+    return production_trust_allowed(entries, keys, prefix)
+
+
 def check_release(  # ruff:ignore[complex-structure] - 계약 검사 목록을 한 곳에 나열한다
     data: bytes, signature: Json, policy: ReleasePolicy, keys: Mapping[str, TestKey], schemas: Schemas
 ) -> set[str]:
@@ -144,13 +159,11 @@ def check_release(  # ruff:ignore[complex-structure] - 계약 검사 목록을 �
 
     key_id = signature.get('key_id') if isinstance(signature, dict) else None
     sig = _decode_sig(signature.get('signature')) if isinstance(signature, dict) else None
-    test_publics = {key.raw_public for key in keys.values()}
     trusted = next((entry for entry in policy.trusted_keys if entry['key_id'] == key_id), None)
     key = keys.get(trusted['key']) if trusted else None
-    if (
-        key is None
-        or not isinstance(key_id, str)
-        or (policy.mode == 'production' and (key_id.startswith('test-') or key.raw_public in test_publics))
+    if key is None or (
+        policy.mode == 'production'
+        and not _release_trust_allowed(policy, keys, rules['production_trust']['reject_key_id_prefix'])
     ):
         failures.add('issuer')
     if (
@@ -238,7 +251,7 @@ class Reject(Exception):  # ruff:ignore[error-suffix-on-exception-name] - 응답
 class _Nonce:
     purpose: str
     fingerprint: str
-    issued_at: int
+    issued_at_ms: int
     used: bool = False
 
 
@@ -249,9 +262,10 @@ class _Session:
     generation: int
     boot_public: bytes
     manifest: str
-    issued_at: int
+    issued_at_ms: int
     last_seq: int = 0
     last_body: bytes = b''
+    last_seen_at_ms: int | None = None
     request_ids: set[str] = field(default_factory=set[str])
 
 
@@ -267,7 +281,7 @@ class ReferenceServer:
     """D/* 경로의 헤더·본문·서명·난수·세션 규칙을 흉내 내는 시험용 모델.
 
     판정 순서: 경로(404) → 프로토콜·릴리스 헤더(409 UPDATE_REQUIRED) → 본문 스키마(422 INVALID_PAYLOAD)
-    → 인증(401) → 상태(409). 벡터는 결함을 하나만 넣으므로 순서에 기대지 않는다.
+    → 인증(401) → 상태(409). 요청마다 시계와 상태 변경을 한 임계 구역에서 처리한다.
     """
 
     def __init__(self, http: Json, fixtures: Json, schemas: Schemas, keys: Mapping[str, TestKey]) -> None:
@@ -277,7 +291,8 @@ class ReferenceServer:
         self.keys = keys
         self.server = fixtures['server']
         self.clock_start = dt.datetime.fromisoformat(fixtures['clock_start'])
-        self.now = 0
+        self.now_ms = 0
+        self._request_lock = Lock()
         self.counter = 0
         self.nonces: dict[str, _Nonce] = {}
         self.sessions: dict[str, _Session] = {}
@@ -290,7 +305,9 @@ class ReferenceServer:
 
     # ---- 보조
     def _time(self, offset: int) -> str:
-        return (self.clock_start + dt.timedelta(seconds=self.now + offset)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        return (self.clock_start + dt.timedelta(milliseconds=self.now_ms, seconds=offset)).strftime(
+            '%Y-%m-%dT%H:%M:%SZ'
+        )
 
     def _random(self, label: str) -> str:
         self.counter += 1
@@ -318,7 +335,7 @@ class ReferenceServer:
             and row['contract_sha256'] == self.server['contract_sha256']
             for row in self.server['allowlist']
         )
-        if not _DIGEST.match(manifest) or not approved:
+        if not _DIGEST.fullmatch(manifest) or not approved:
             raise Reject(409, 'UPDATE_REQUIRED')
         return manifest
 
@@ -333,11 +350,11 @@ class ReferenceServer:
             raise Reject(422, 'INVALID_PAYLOAD')
         return value
 
-    def _signed(self, route: Mapping[str, Json], request: Request, body: Mapping[str, Json]) -> tuple[bytes, bytes]:
-        """SignedRequest를 재구성하고 기기 서명을 확인한다. (정규화 바이트, 기기 공개키)를 돌려준다."""
+    def _signed(self, route: Mapping[str, Json], request: Request, body: Mapping[str, Json]) -> bytes | None:
+        """기기 서명과 기동 서명(필요한 경우)이 모두 유효하면 난수를 소비한다."""
         headers = request.headers
         nonce = self.nonces.get(headers.get('x-qarness-nonce', ''))
-        if nonce is None or self.now >= nonce.issued_at + self.timing['nonce']:
+        if nonce is None or not 0 <= self.now_ms - nonce.issued_at_ms < self.timing['nonce'] * 1000:
             raise Reject(401, 'INVALID_PROOF')
         if nonce.used:
             raise Reject(401, 'NONCE_REPLAY')
@@ -373,8 +390,17 @@ class ReferenceServer:
         signature = _decode_sig(headers.get('x-qarness-signature'))
         if signature is None or not verify('ECDSA-P256-SHA256', public, data, signature):
             raise Reject(401, 'INVALID_PROOF')
+        boot = self._boot_proof(headers, body, data, public) if route['auth'] == 'key_signed' else None
         nonce.used = True
-        return data, public
+        return boot
+
+    @staticmethod
+    def _boot_proof(headers: Mapping[str, str], body: Mapping[str, Json], data: bytes, public: bytes) -> bytes:
+        boot = b64url_decode(body['boot_public_key'])
+        signature = _decode_sig(headers.get('x-qarness-boot-signature'))
+        if boot == public or signature is None or not verify('ECDSA-P256-SHA256', boot, data, signature):
+            raise Reject(401, 'INVALID_PROOF')
+        return boot
 
     def _session(self, request: Request, manifest: str) -> _Session:
         headers = request.headers
@@ -382,7 +408,7 @@ class ReferenceServer:
         session = self.sessions.get(auth.removeprefix('Bearer ')) if auth.startswith('Bearer ') else None
         if session is None:
             raise Reject(401, 'INVALID_PROOF')
-        if self.now >= session.issued_at + self.timing['session']:
+        if self.now_ms >= session.issued_at_ms + self.timing['session'] * 1000:
             raise Reject(401, 'SESSION_EXPIRED')
         request_id = headers.get('x-qarness-request-id', '')
         if not self.schemas.is_valid(f'{E01_ID}#/$defs/Id', request_id) or request_id in session.request_ids:
@@ -409,20 +435,24 @@ class ReferenceServer:
         return session
 
     # ---- 경로
-    def handle(self, at_s: int, request: Request) -> Response:
-        self.now = at_s
-        try:
-            return self._handle(request)
-        except Reject as reject:
-            body: dict[str, Json] = {
-                'code': reject.code,
-                'reason': 'rejected',
-                'retryable': reject.code == 'SESSION_IN_USE',
-            }
-            if reject.code == 'UPDATE_REQUIRED':
-                release = self.fixtures['release']
-                body['target'] = {'required_release': release['runner_release'], 'install_url': release['install_url']}
-            return Response(reject.status, body)
+    def handle(self, at_ms: int, request: Request) -> Response:
+        with self._request_lock:
+            self.now_ms = at_ms
+            try:
+                return self._handle(request)
+            except Reject as reject:
+                body: dict[str, Json] = {
+                    'code': reject.code,
+                    'reason': 'rejected',
+                    'retryable': reject.code == 'SESSION_IN_USE',
+                }
+                if reject.code == 'UPDATE_REQUIRED':
+                    release = self.fixtures['release']
+                    body['target'] = {
+                        'required_release': release['runner_release'],
+                        'install_url': release['install_url'],
+                    }
+                return Response(reject.status, body)
 
     def _handle(self, request: Request) -> Response:  # ruff:ignore[complex-structure] - 경로별 분기
         route = self._route(request)
@@ -431,8 +461,12 @@ class ReferenceServer:
         name = route['route']
         if name == 'POST D/challenges':
             nonce = self._random('nonce')
-            self.nonces[nonce] = _Nonce(body['purpose'], body['fingerprint'], self.now)
-            output = {'nonce': nonce, 'instance_id': self.server['instance_id'], 'expires_at': self._time(60)}
+            self.nonces[nonce] = _Nonce(body['purpose'], body['fingerprint'], self.now_ms)
+            output = {
+                'nonce': nonce,
+                'instance_id': self.server['instance_id'],
+                'expires_at': self._time(self.timing['nonce']),
+            }
             return Response(201, output)
         if name == 'POST D/pairings':
             self._signed(route, request, body)
@@ -442,18 +476,17 @@ class ReferenceServer:
             device = self.devices.get(body['device_id'])
             if device is None or request.headers.get('authorization') != f'Bearer {device["daemon_key"]}':
                 raise Reject(401, 'INVALID_PROOF')
-            data, public = self._signed(route, request, body)
-            boot = b64url_decode(body['boot_public_key'])
-            boot_signature = _decode_sig(request.headers.get('x-qarness-boot-signature'))
-            if boot == public or boot_signature is None or not verify('ECDSA-P256-SHA256', boot, data, boot_signature):
-                raise Reject(401, 'INVALID_PROOF')
+            boot = self._signed(route, request, body)
+            assert boot is not None  # key_signed 경로는 기동 키를 반환한다.
             if body['generation'] != device['generation']:
                 raise Reject(409, 'STALE_GENERATION')
             if body['manifest_sha256'] != manifest:
                 raise Reject(409, 'UPDATE_REQUIRED')
             token = self._random('session')
             session_id = self._uuid('session')
-            self.sessions[token] = _Session(session_id, body['device_id'], body['generation'], boot, manifest, self.now)
+            self.sessions[token] = _Session(
+                session_id, body['device_id'], body['generation'], boot, manifest, self.now_ms
+            )
             return Response(201, {'session_id': session_id, 'token': token, 'expires_at': self._time(900)})
         if name == 'POST D/heartbeat':
             session = self._session(request, manifest)
@@ -464,7 +497,9 @@ class ReferenceServer:
             replay = body['seq'] == session.last_seq and request.body == session.last_body
             if body['seq'] < session.last_seq or (body['seq'] == session.last_seq and not replay):
                 raise Reject(409, 'SEQUENCE_CONFLICT')
-            session.last_seq, session.last_body = body['seq'], request.body
+            if not replay:
+                session.last_seq, session.last_body = body['seq'], request.body
+                session.last_seen_at_ms = self.now_ms
             output = {
                 'server_time': self._time(0),
                 'accepted_seq': body['seq'],
@@ -515,6 +550,8 @@ class RequestBuilder:
     def build(self, spec: Mapping[str, Json], variables: Mapping[str, Json]) -> Request:
         spec = cast('dict[str, Json]', substitute(copy.deepcopy(dict(spec)), variables))
         body = canonical(spec['body_json']) if 'body_json' in spec else b64_decode(spec.get('body_b64', ''))
+        if spec.get('trailing_space'):
+            body += b' '
         headers = {name.lower(): value for name, value in spec.get('headers', {}).items()}
         if auth := spec.get('auth'):
             headers |= self._auth(auth, spec['method'], spec['path'], body, headers)
@@ -625,9 +662,19 @@ def _run_requests(bundle: Bundle, steps: list[Json]) -> list[str]:
     problems: list[str] = []
     for index, step in enumerate(steps):
         request = builder.build(step['request'], variables)
-        response = server.handle(step.get('at_s', 0), request)
+        token = request.headers.get('authorization', '').removeprefix('Bearer ')
+        session = server.sessions.get(token)
+        last_seen = session.last_seen_at_ms if session else None
+        response = server.handle(step.get('at_ms', step.get('at_s', 0) * 1000), request)
         expect = step['expect']
         got = {'accept': 200 <= response.status < 300, 'status': response.status, 'code': response.code}
+        for name in ('target', 'accepted_seq'):
+            if name in expect:
+                got[name] = response.body.get(name) if isinstance(response.body, dict) else None
+        if 'nonce_consumed' in expect:
+            got['nonce_consumed'] = server.nonces[request.headers['x-qarness-nonce']].used
+        if 'liveness_updated' in expect:
+            got['liveness_updated'] = session is not None and session.last_seen_at_ms != last_seen
         if got != expect:
             problems.append(f'단계 {index}: 기대 {expect}, 결과 {got}')
             break
@@ -650,6 +697,33 @@ def _run_release(bundle: Bundle, input_: Json, expect: Json) -> list[str]:
     return _compare('release', got, {'accept': expect['accept'], 'reject': sorted(expect.get('reject', []))})
 
 
+def _run_state(bundle: Bundle, vector: Json) -> list[str]:
+    input_, expect = vector['input'], vector['expect']
+    rules = bundle.http['request_validation']
+    if vector['target'] == 'request_validation.nonce.daemon_retry':
+        retry = rules['nonce']['daemon_retry']
+        allowed = (
+            input_['response'] == retry['trigger']
+            and input_['auth'] in retry['auth']
+            and input_['retries'] < retry['max_retries_per_operation']
+        )
+        return _compare('nonce_retry', allowed, expect['accept'])
+    if vector['target'] == 'request_validation.heartbeat.on_sequence_conflict':
+        recovery = rules['heartbeat']['on_sequence_conflict']
+        steps = recovery['steps'] if input_['response'] == recovery['trigger'] else []
+        return _compare('heartbeat_recovery', steps, expect['steps'])
+    return _run_requests(bundle, input_['steps'])
+
+
+def _run_release_vector(bundle: Bundle, vector: Json) -> list[str]:
+    if vector['target'] == 'x-release.production_trust':
+        trust = bundle.schemas.documents[E05_ID]['x-release']['production_trust']
+        entries = [(entry['key_id'], entry['spki_sha256']) for entry in vector['input']['trusted_keys']]
+        accepted = production_trust_allowed(entries, bundle.keys, trust['reject_key_id_prefix'])
+        return _compare('production_trust', accepted, vector['expect']['accept'])
+    return _run_release(bundle, vector['input'], vector['expect'])
+
+
 _RUNNERS: dict[str, Any] = {
     'schema': lambda b, v: _compare(
         'schema', b.schemas.is_valid(schema_ref(v['target']), v['input']), v['expect']['accept']
@@ -660,7 +734,7 @@ _RUNNERS: dict[str, Any] = {
         v['expect']['canonical_b64'],
     ),
     'signature': lambda b, v: _run_signature(b, v['input'], v['expect']),
-    'release': lambda b, v: _run_release(b, v['input'], v['expect']),
+    'release': _run_release_vector,
     'manifest': lambda b, v: _compare(
         'manifest',
         check_manifest(v['input']['reference'], b64_decode(v['input']['manifest_b64']), b.schemas),
@@ -673,7 +747,7 @@ _RUNNERS: dict[str, Any] = {
         'transition', b.http['session']['transition'][v['input']['from']].get(v['input']['event']), v['expect']['to']
     ),
     'http': lambda b, v: _run_requests(b, [{'request': v['input']['request'], 'expect': v['expect']}]),
-    'state': lambda b, v: _run_requests(b, v['input']['steps']),
+    'state': _run_state,
 }
 
 

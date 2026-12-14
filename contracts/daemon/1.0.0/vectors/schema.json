@@ -1960,6 +1960,179 @@
       "source": "E01 contract-tests.yaml cases[53]"
     },
     {
+      "id": "schema-e01-case-58",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Error",
+      "enforced_by": "daemon",
+      "input": {
+        "code": "UPDATE_REQUIRED",
+        "reason": "update",
+        "retryable": false,
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "source": "E01 contract-tests.yaml cases[57]"
+    },
+    {
+      "id": "schema-e01-case-59",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Error",
+      "enforced_by": "daemon",
+      "input": {
+        "code": "UPDATE_REQUIRED",
+        "reason": "update",
+        "retryable": false
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml cases[58]"
+    },
+    {
+      "id": "schema-e01-case-60",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Error",
+      "enforced_by": "daemon",
+      "input": {
+        "code": "UPDATE_REQUIRED",
+        "reason": "update",
+        "retryable": false,
+        "target": {
+          "required_release": "candidate"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml cases[59]"
+    },
+    {
+      "id": "schema-e01-case-61",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Error",
+      "enforced_by": "daemon",
+      "input": {
+        "code": "UPDATE_REQUIRED",
+        "reason": "update",
+        "retryable": false,
+        "target": {
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml cases[60]"
+    },
+    {
+      "id": "schema-e01-case-62",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Error",
+      "enforced_by": "daemon",
+      "input": {
+        "code": "UPDATE_REQUIRED",
+        "reason": "update",
+        "retryable": false,
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner",
+          "expected_seq": 1
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml cases[61]"
+    },
+    {
+      "id": "schema-e01-case-63",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Error",
+      "enforced_by": "daemon",
+      "input": {
+        "code": "UPDATE_REQUIRED",
+        "reason": "update",
+        "retryable": true,
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml cases[62]"
+    },
+    {
+      "id": "schema-e01-case-64",
+      "kind": "schema",
+      "target": "schemas/e01.schema.json#/$defs/Heartbeat",
+      "enforced_by": "server",
+      "input": {
+        "device_id": "01010101-0101-4101-8101-010101010101",
+        "generation": 1,
+        "session_id": "02020202-0202-4202-8202-020202020202",
+        "seq": 0,
+        "protocol": "1.0.0",
+        "runner_release": "candidate",
+        "manifest_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "integrity": "verified",
+        "providers": {
+          "codex": {
+            "login": "unknown",
+            "models": [],
+            "checked_at": "2000-01-01T00:00:00Z",
+            "quota": "unknown"
+          },
+          "claude": {
+            "login": "unknown",
+            "models": [],
+            "checked_at": "2000-01-01T00:00:00Z",
+            "quota": "unknown"
+          }
+        },
+        "roles": {
+          "tc": {
+            "revision": 0,
+            "selection": null,
+            "readiness": "unknown"
+          },
+          "review": {
+            "revision": 0,
+            "selection": null,
+            "readiness": "unknown"
+          }
+        },
+        "slots": {
+          "used": 0,
+          "total": 1,
+          "by_provider": {
+            "codex": {
+              "used": 0,
+              "total": 1
+            },
+            "claude": {
+              "used": 0,
+              "total": 1
+            }
+          }
+        },
+        "docker": {
+          "state": "ready",
+          "reason": null
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml cases[63]"
+    },
+    {
       "id": "schema-heartbeat-ok",
       "kind": "schema",
       "target": "schemas/e01.schema.json#/$defs/Heartbeat",

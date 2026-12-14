@@ -1,36 +1,36 @@
 {
   "description": "대몬 계약 묶음을 만든 볼트 설계 계약. 해시는 볼트 커밋에 있는 원본 바이트의 SHA-256이다.",
-  "vault_commit": "aa6b88e",
-  "vault_commit_sha": "aa6b88e91952e402e13e88ab6f55924d66f5e161",
+  "vault_commit": "d68f22d",
+  "vault_commit_sha": "d68f22d8c4dd506457191f5c566693ed4c5bed2b",
   "files": [
     {
       "path": "Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
-      "sha256": "55da9c4d95ded1233a9793e517a8eb66d22d851c58d092e94c69e662eadcd982",
+      "sha256": "5da81b1da85ed7388f2e881e559f72133cde6a2c4219a090c15c4d67d21ca19c",
       "use": "e05.schema.json의 Release·Signature와 참조 타입, x-bundle 규칙, x-release"
     },
     {
       "path": "Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml",
-      "sha256": "0ca8b74c566973da6106b0801b5bb1d9c6f9093bf608bad293bab16e214ecfb7",
-      "use": "vectors/schema.json의 E05 사례, vectors/manifest.json, vectors/release-files.json"
+      "sha256": "10118e3fdf472316f822b49d65e6b5ee54d385e3976c61fdbfef9964925f0c14",
+      "use": "E05 스키마·릴리스·매니페스트·파일 벡터와 묶음·설정 검사"
     },
     {
       "path": "Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset.md",
-      "sha256": "6663fa464fa28a2c9e6602a248ebdd35630397b4eea4eaaebabda9d1f47e1aca",
+      "sha256": "8eb1a018ca1ecb623c30df5f65856d2a03602e14ad6d7282c36d7418d970f662",
       "use": "묶음 범위, SHA256SUMS 제외 규칙, GHCR 이름, 게시 절차(해석 근거)"
     },
     {
       "path": "Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml",
-      "sha256": "2be1ed39ef7131c3e2f00ad0eb09110ba2a98b38e892b07f67bdb4e16ae6e54b",
+      "sha256": "279ed8e02d3ec59d8d6a34dec130133934d189d09e3e58e768ebc92286dc8c09",
       "use": "e01.schema.json, http.json(D/* 경로, 헤더, 인증, 오류, 시한, 세션 전이)"
     },
     {
       "path": "Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml",
-      "sha256": "15f5f8a362d941bcf15937936456c1625a811a5ad696defc21b69bb153f33606",
-      "use": "vectors/schema.json의 E01 사례, vectors/transition.json"
+      "sha256": "b6b952532ae982e06d4505b13cfd9fef1090f08c2cac0a7b7ce46418486a537f",
+      "use": "E01 스키마·HTTP·상태·전이 벡터"
     },
     {
       "path": "Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness.md",
-      "sha256": "2f3baab125ff870b1a4a625fa9dc1f9dee2bf9c2ac157f2042ec2c798c3be042",
+      "sha256": "59968deea3d544e59e20810c17ea5cbbe63d8e82721e33a22e63018c0928b907",
       "use": "서명·난수·세션 규칙(해석 근거)"
     }
   ]

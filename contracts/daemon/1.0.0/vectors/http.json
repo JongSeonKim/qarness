@@ -3,7 +3,7 @@
   "kind": "http",
   "vectors": [
     {
-      "id": "http-challenge-ok",
+      "id": "http-release-headers-01",
       "kind": "http",
       "target": "POST D/challenges",
       "enforced_by": "server",
@@ -23,10 +23,91 @@
         "accept": true,
         "status": 201,
         "code": null
-      }
+      },
+      "source": "E01 contract-tests.yaml release_headers[0]"
     },
     {
-      "id": "http-unsupported-protocol",
+      "id": "http-release-headers-02",
+      "kind": "http",
+      "target": "POST D/challenges",
+      "enforced_by": "server",
+      "input": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/daemon/challenges",
+          "headers": {
+            "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+            "Content-Type": "application/json"
+          },
+          "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "status": 409,
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "source": "E01 contract-tests.yaml release_headers[1]"
+    },
+    {
+      "id": "http-release-headers-03",
+      "kind": "http",
+      "target": "POST D/challenges",
+      "enforced_by": "server",
+      "input": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/daemon/challenges",
+          "headers": {
+            "X-Qarness-Protocol": "1.0.0",
+            "Content-Type": "application/json"
+          },
+          "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "status": 409,
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "source": "E01 contract-tests.yaml release_headers[2]"
+    },
+    {
+      "id": "http-release-headers-04",
+      "kind": "http",
+      "target": "POST D/challenges",
+      "enforced_by": "server",
+      "input": {
+        "request": {
+          "method": "POST",
+          "path": "/api/v1/daemon/challenges",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "status": 409,
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "source": "E01 contract-tests.yaml release_headers[3]"
+    },
+    {
+      "id": "http-release-headers-05",
       "kind": "http",
       "target": "POST D/challenges",
       "enforced_by": "server",
@@ -45,34 +126,16 @@
       "expect": {
         "accept": false,
         "status": 409,
-        "code": "UPDATE_REQUIRED"
-      },
-      "note": "지원하지 않는 버전"
-    },
-    {
-      "id": "http-missing-protocol",
-      "kind": "http",
-      "target": "POST D/challenges",
-      "enforced_by": "server",
-      "input": {
-        "request": {
-          "method": "POST",
-          "path": "/api/v1/daemon/challenges",
-          "headers": {
-            "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
-            "Content-Type": "application/json"
-          },
-          "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
         }
       },
-      "expect": {
-        "accept": false,
-        "status": 409,
-        "code": "UPDATE_REQUIRED"
-      }
+      "source": "E01 contract-tests.yaml release_headers[4]"
     },
     {
-      "id": "http-release-digest-tamper",
+      "id": "http-release-headers-06",
       "kind": "http",
       "target": "POST D/challenges",
       "enforced_by": "server",
@@ -82,7 +145,7 @@
           "path": "/api/v1/daemon/challenges",
           "headers": {
             "X-Qarness-Protocol": "1.0.0",
-            "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b00",
+            "X-Qarness-Release": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
             "Content-Type": "application/json"
           },
           "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
@@ -91,12 +154,16 @@
       "expect": {
         "accept": false,
         "status": 409,
-        "code": "UPDATE_REQUIRED"
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
       },
-      "note": "승인되지 않은 명세 해시"
+      "source": "E01 contract-tests.yaml release_headers[5]"
     },
     {
-      "id": "http-release-digest-uppercase",
+      "id": "http-release-headers-07",
       "kind": "http",
       "target": "POST D/challenges",
       "enforced_by": "server",
@@ -106,7 +173,7 @@
           "path": "/api/v1/daemon/challenges",
           "headers": {
             "X-Qarness-Protocol": "1.0.0",
-            "X-Qarness-Release": "08074CFA23D56C058642F04BBB47448FD5C39EB1AA254DC0D7CFEDCFC05B3B0F",
+            "X-Qarness-Release": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "Content-Type": "application/json"
           },
           "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
@@ -115,12 +182,16 @@
       "expect": {
         "accept": false,
         "status": 409,
-        "code": "UPDATE_REQUIRED"
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
       },
-      "note": "소문자 hex만"
+      "source": "E01 contract-tests.yaml release_headers[6]"
     },
     {
-      "id": "http-missing-release",
+      "id": "http-release-headers-08",
       "kind": "http",
       "target": "POST D/challenges",
       "enforced_by": "server",
@@ -130,6 +201,7 @@
           "path": "/api/v1/daemon/challenges",
           "headers": {
             "X-Qarness-Protocol": "1.0.0",
+            "X-Qarness-Release": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
             "Content-Type": "application/json"
           },
           "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoicGFpciJ9"
@@ -138,8 +210,13 @@
       "expect": {
         "accept": false,
         "status": 409,
-        "code": "UPDATE_REQUIRED"
-      }
+        "code": "UPDATE_REQUIRED",
+        "target": {
+          "required_release": "candidate",
+          "install_url": "https://qa.example.org/runner"
+        }
+      },
+      "source": "E01 contract-tests.yaml release_headers[7]"
     },
     {
       "id": "http-unknown-field",

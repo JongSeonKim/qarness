@@ -61,6 +61,17 @@ def test_sums_lists_every_file_except_itself_and_signed_examples() -> None:
     assert set(paths) == set(files(BUNDLE_DIR)) - UNLISTED
 
 
+def test_unlisted_file_is_detected(tmp_path: Path) -> None:
+    """릴리스 예시 디렉터리에 파일을 더해도 SHA256SUMS의 예외로 인정하지 않는다."""
+    copy_dir = tmp_path / 'bundle'
+    shutil.copytree(BUNDLE_DIR, copy_dir)
+    (copy_dir / 'release/examples/extra').touch()
+
+    report = check(copy_dir, regenerate=False)
+
+    assert any('SHA256SUMS 밖의 파일' in problem and 'release/examples/extra' in problem for problem in report.problems)
+
+
 def test_archive_is_byte_identical_and_normalized() -> None:
     """tar.gz를 두 번 만들면 바이트가 같고, 항목은 정렬·mtime 0·uid/gid 0이며 gzip 헤더에 시각과 이름이 없다."""
     first, second = build_archive(BUNDLE_DIR), build_archive(BUNDLE_DIR)
@@ -82,9 +93,14 @@ def test_checker_rejects_wrong_expectations(bundle: Bundle, kind: str) -> None:
     """참조 판정기는 기대를 뒤집은 벡터를 실패로 보고한다. 판정기가 무엇이든 통과시키지 않는다는 확인이다."""
     for vector in read_json(BUNDLE_DIR / f'vectors/{kind}.json')['vectors']:
         broken = copy.deepcopy(vector)
-        expect = broken['input']['steps'][-1]['expect'] if kind == 'state' else broken['expect']
+        if kind == 'state' and 'steps' in broken['input']:
+            expect = broken['input']['steps'][-1]['expect']
+        else:
+            expect = broken['expect']
         if 'accept' in expect:
             expect['accept'] = not expect['accept']
+        elif 'steps' in expect:
+            expect['steps'] = ['unexpected']
         elif 'to' in expect:
             expect['to'] = 'unknown'
         elif 'canonical_b64' in expect:

@@ -183,7 +183,7 @@
             }
           },
           {
-            "at_s": 61,
+            "at_s": 60,
             "request": {
               "method": "POST",
               "path": "/api/v1/daemon/pairings",
@@ -2611,6 +2611,2423 @@
         "status": 401,
         "code": "INVALID_PROOF"
       }
+    },
+    {
+      "id": "state-heartbeat-sequence-per-session",
+      "kind": "state",
+      "target": "POST D/heartbeat",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            }
+          },
+          {
+            "at_s": 5,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 2,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000002",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null
+            }
+          },
+          {
+            "at_s": 6,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions/close",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-0000000000ff",
+                "boot_key": "test-p256-boot-1"
+              },
+              "body_b64": ""
+            },
+            "expect": {
+              "accept": true,
+              "status": 204,
+              "code": null
+            }
+          },
+          {
+            "at_s": 7,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "at_s": 7,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            }
+          },
+          {
+            "at_s": 8,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 1,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000001",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accept": true,
+        "status": 200,
+        "code": null
+      },
+      "note": "첫 세션은 첫 수신 순번 2를 받고 새 세션은 1부터 받는다"
+    },
+    {
+      "id": "state-nonce-flow-01",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null,
+              "nonce_consumed": true
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            },
+            "at_ms": 59000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "NONCE_REPLAY",
+              "nonce_consumed": true
+            },
+            "at_ms": 59999
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": true
+            },
+            "at_ms": 60000
+          }
+        ]
+      },
+      "expect": {
+        "accept": false,
+        "status": 401,
+        "code": "INVALID_PROOF",
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[0]"
+    },
+    {
+      "id": "state-nonce-flow-02",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null,
+              "nonce_consumed": true
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            },
+            "at_ms": 59999
+          }
+        ]
+      },
+      "expect": {
+        "accept": true,
+        "status": 201,
+        "code": null,
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[1]"
+    },
+    {
+      "id": "state-nonce-flow-03",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 60000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 61000
+          }
+        ]
+      },
+      "expect": {
+        "accept": false,
+        "status": 401,
+        "code": "INVALID_PROOF",
+        "nonce_consumed": false
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[2]"
+    },
+    {
+      "id": "state-nonce-flow-04",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-boot-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                },
+                "signed_request": {
+                  "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 1000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null,
+              "nonce_consumed": true
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            },
+            "at_ms": 2000
+          }
+        ]
+      },
+      "expect": {
+        "accept": true,
+        "status": 201,
+        "code": null,
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[3]"
+    },
+    {
+      "id": "state-nonce-flow-05",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-device-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 1000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null,
+              "nonce_consumed": true
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            },
+            "at_ms": 2000
+          }
+        ]
+      },
+      "expect": {
+        "accept": true,
+        "status": 201,
+        "code": null,
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[4]"
+    },
+    {
+      "id": "state-nonce-flow-06",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                },
+                "signed_request": {
+                  "fingerprint": "2969c131d4dcf96395c5e8d1d9e70edce84b86709bbf6aa3f54d3905f9e1f94d"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 1000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null,
+              "nonce_consumed": true
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            },
+            "at_ms": 2000
+          }
+        ]
+      },
+      "expect": {
+        "accept": true,
+        "status": 201,
+        "code": null,
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[5]"
+    },
+    {
+      "id": "state-nonce-flow-07",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoxLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 409,
+              "code": "STALE_GENERATION",
+              "nonce_consumed": true
+            },
+            "at_ms": 1000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "NONCE_REPLAY",
+              "nonce_consumed": true
+            },
+            "at_ms": 2000
+          }
+        ]
+      },
+      "expect": {
+        "accept": false,
+        "status": 401,
+        "code": "NONCE_REPLAY",
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[6]"
+    },
+    {
+      "id": "state-nonce-flow-08",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null,
+              "nonce_consumed": true
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            },
+            "at_ms": 1000
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "NONCE_REPLAY",
+              "nonce_consumed": true
+            },
+            "at_ms": 1000
+          }
+        ]
+      },
+      "expect": {
+        "accept": false,
+        "status": 401,
+        "code": "NONCE_REPLAY",
+        "nonce_consumed": true
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[7]"
+    },
+    {
+      "id": "state-nonce-flow-09",
+      "kind": "state",
+      "target": "POST D/sessions",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-boot-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                },
+                "signed_request": {
+                  "fingerprint": "b00b44700c3d3b7996db416b9bd77a26be1cf14869ca71626c7c5bf5b0b81ddd"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 59999
+          },
+          {
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "nonce_consumed": false
+            },
+            "at_ms": 60000
+          }
+        ]
+      },
+      "expect": {
+        "accept": false,
+        "status": 401,
+        "code": "INVALID_PROOF",
+        "nonce_consumed": false
+      },
+      "source": "E01 contract-tests.yaml nonce_flows[8]"
+    },
+    {
+      "id": "state-heartbeat-flow",
+      "kind": "state",
+      "target": "POST D/heartbeat",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            }
+          },
+          {
+            "at_s": 1,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 1,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000001",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null,
+              "liveness_updated": true,
+              "accepted_seq": 1
+            }
+          },
+          {
+            "at_s": 2,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 3,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000002",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null,
+              "liveness_updated": true,
+              "accepted_seq": 3
+            }
+          },
+          {
+            "at_s": 3,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 3,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000003",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null,
+              "liveness_updated": false,
+              "accepted_seq": 3
+            }
+          },
+          {
+            "at_s": 4,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 3,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000003",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 401,
+              "code": "INVALID_PROOF",
+              "liveness_updated": false
+            }
+          },
+          {
+            "at_s": 5,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 3,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "not_ready",
+                  "reason": "socket_unavailable"
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000004",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 409,
+              "code": "SEQUENCE_CONFLICT",
+              "liveness_updated": false
+            }
+          },
+          {
+            "at_s": 6,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 3,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000005",
+                "boot_key": "test-p256-boot-1"
+              },
+              "trailing_space": true
+            },
+            "expect": {
+              "accept": false,
+              "status": 409,
+              "code": "SEQUENCE_CONFLICT",
+              "liveness_updated": false
+            }
+          },
+          {
+            "at_s": 7,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 1,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000006",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 409,
+              "code": "SEQUENCE_CONFLICT",
+              "liveness_updated": false
+            }
+          },
+          {
+            "at_s": 8,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 3,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                },
+                "providers": {
+                  "codex": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_a"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  },
+                  "claude": {
+                    "login": "authenticated",
+                    "models": [
+                      "example_b"
+                    ],
+                    "checked_at": "2000-01-01T00:00:05Z",
+                    "quota": "available"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 2,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "05050505-0505-4505-8505-000000000007",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null,
+              "liveness_updated": false,
+              "accepted_seq": 3
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accept": true,
+        "status": 200,
+        "code": null,
+        "liveness_updated": false,
+        "accepted_seq": 3
+      },
+      "source": "E01 contract-tests.yaml heartbeat_flow"
+    },
+    {
+      "id": "state-heartbeat-same-seq",
+      "kind": "state",
+      "target": "POST D/heartbeat",
+      "enforced_by": "server",
+      "input": {
+        "clock_start": "2000-01-01T00:00:00Z",
+        "steps": [
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/challenges",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJmaW5nZXJwcmludCI6ImIwMGI0NDcwMGMzZDNiNzk5NmRiNDE2YjliZDc3YTI2YmUxY2YxNDg2OWNhNzE2MjZjN2M1YmY1YjBiODFkZGQiLCJwdXJwb3NlIjoic2Vzc2lvbiJ9"
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "nonce": "/nonce"
+            }
+          },
+          {
+            "at_s": 0,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/sessions",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_b64": "eyJib290X3B1YmxpY19rZXkiOiJCRXA5ZWhVRk5xcG1PcXpoYXl2Xy1LQmZ3ODY2MWVvYktCYzdQWGFNbGlCYmZLR1Q4UnFJZFo3QTJkZnR6Skd3bm9OT1pITWNzVHZxSTNMTUlGUEk1ajAiLCJkZXZpY2VfaWQiOiIwMTAxMDEwMS0wMTAxLTQxMDEtODEwMS0wMTAxMDEwMTAxMDEiLCJnZW5lcmF0aW9uIjoyLCJtYW5pZmVzdF9zaGEyNTYiOiIwODA3NGNmYTIzZDU2YzA1ODY0MmYwNGJiYjQ3NDQ4ZmQ1YzM5ZWIxYWEyNTRkYzBkN2NmZWRjZmMwNWIzYjBmIn0=",
+              "auth": {
+                "type": "key_signed",
+                "key": "test-p256-device-1",
+                "boot_key": "test-p256-boot-1",
+                "nonce": {
+                  "$var": "nonce"
+                }
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 201,
+              "code": null
+            },
+            "capture": {
+              "session_id": "/session_id",
+              "token": "/token"
+            }
+          },
+          {
+            "at_s": 1,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 1,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "providers": {
+                  "codex": {
+                    "login": "unknown",
+                    "models": [],
+                    "checked_at": "2000-01-01T00:00:00Z",
+                    "quota": "unknown"
+                  },
+                  "claude": {
+                    "login": "unknown",
+                    "models": [],
+                    "checked_at": "2000-01-01T00:00:00Z",
+                    "quota": "unknown"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 1,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                },
+                "docker": {
+                  "state": "ready",
+                  "reason": null
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "03030303-0303-4303-8303-030303030301",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": true,
+              "status": 200,
+              "code": null,
+              "liveness_updated": true,
+              "accepted_seq": 1
+            }
+          },
+          {
+            "at_s": 2,
+            "request": {
+              "method": "POST",
+              "path": "/api/v1/daemon/heartbeat",
+              "headers": {
+                "X-Qarness-Protocol": "1.0.0",
+                "X-Qarness-Release": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "Content-Type": "application/json"
+              },
+              "body_json": {
+                "device_id": "01010101-0101-4101-8101-010101010101",
+                "generation": 2,
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "seq": 1,
+                "protocol": "1.0.0",
+                "runner_release": "candidate",
+                "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+                "integrity": "verified",
+                "providers": {
+                  "codex": {
+                    "login": "unknown",
+                    "models": [],
+                    "checked_at": "2000-01-01T00:00:00Z",
+                    "quota": "unknown"
+                  },
+                  "claude": {
+                    "login": "unknown",
+                    "models": [],
+                    "checked_at": "2000-01-01T00:00:00Z",
+                    "quota": "unknown"
+                  }
+                },
+                "roles": {
+                  "tc": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  },
+                  "review": {
+                    "revision": 0,
+                    "selection": null,
+                    "readiness": "unknown"
+                  }
+                },
+                "slots": {
+                  "used": 0,
+                  "total": 1,
+                  "by_provider": {
+                    "codex": {
+                      "used": 0,
+                      "total": 1
+                    },
+                    "claude": {
+                      "used": 0,
+                      "total": 1
+                    }
+                  }
+                },
+                "docker": {
+                  "state": "not_ready",
+                  "reason": "socket_unavailable"
+                }
+              },
+              "auth": {
+                "type": "session",
+                "token": {
+                  "$var": "token"
+                },
+                "session_id": {
+                  "$var": "session_id"
+                },
+                "request_id": "03030303-0303-4303-8303-030303030302",
+                "boot_key": "test-p256-boot-1"
+              }
+            },
+            "expect": {
+              "accept": false,
+              "status": 409,
+              "code": "SEQUENCE_CONFLICT",
+              "liveness_updated": false
+            }
+          }
+        ]
+      },
+      "expect": {
+        "accept": false,
+        "status": 409,
+        "code": "SEQUENCE_CONFLICT",
+        "liveness_updated": false
+      },
+      "source": "E01 contract-tests.yaml heartbeat_same_seq"
+    },
+    {
+      "id": "state-nonce-retry-01",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "signed",
+        "retries": 0,
+        "response": {
+          "status": 401,
+          "code": "INVALID_PROOF"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[0]"
+    },
+    {
+      "id": "state-nonce-retry-02",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "key_signed",
+        "retries": 0,
+        "response": {
+          "status": 401,
+          "code": "INVALID_PROOF"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[1]"
+    },
+    {
+      "id": "state-nonce-retry-03",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "session_signed",
+        "retries": 0,
+        "response": {
+          "status": 401,
+          "code": "INVALID_PROOF"
+        }
+      },
+      "expect": {
+        "accept": true
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[2]"
+    },
+    {
+      "id": "state-nonce-retry-04",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "signed",
+        "retries": 1,
+        "response": {
+          "status": 401,
+          "code": "INVALID_PROOF"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[3]"
+    },
+    {
+      "id": "state-nonce-retry-05",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "session",
+        "retries": 0,
+        "response": {
+          "status": 401,
+          "code": "INVALID_PROOF"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[4]"
+    },
+    {
+      "id": "state-nonce-retry-06",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "signed",
+        "retries": 0,
+        "response": {
+          "status": 401,
+          "code": "NONCE_REPLAY"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[5]"
+    },
+    {
+      "id": "state-nonce-retry-07",
+      "kind": "state",
+      "target": "request_validation.nonce.daemon_retry",
+      "enforced_by": "daemon",
+      "input": {
+        "auth": "key_signed",
+        "retries": 0,
+        "response": {
+          "status": 409,
+          "code": "UPDATE_REQUIRED"
+        }
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E01 contract-tests.yaml nonce_retry[6]"
+    },
+    {
+      "id": "state-heartbeat-recovery-01",
+      "kind": "state",
+      "target": "request_validation.heartbeat.on_sequence_conflict",
+      "enforced_by": "daemon",
+      "input": {
+        "response": {
+          "status": 409,
+          "code": "SEQUENCE_CONFLICT"
+        }
+      },
+      "expect": {
+        "steps": [
+          "pause_new_work",
+          "reauthenticate_same_boot",
+          "open_new_session",
+          "reconcile",
+          "heartbeat_seq_1"
+        ]
+      },
+      "source": "E01 contract-tests.yaml heartbeat_recovery[0]"
+    },
+    {
+      "id": "state-heartbeat-recovery-02",
+      "kind": "state",
+      "target": "request_validation.heartbeat.on_sequence_conflict",
+      "enforced_by": "daemon",
+      "input": {
+        "response": {
+          "status": 409,
+          "code": "SESSION_CONFLICT"
+        }
+      },
+      "expect": {
+        "steps": []
+      },
+      "source": "E01 contract-tests.yaml heartbeat_recovery[1]"
+    },
+    {
+      "id": "state-heartbeat-recovery-03",
+      "kind": "state",
+      "target": "request_validation.heartbeat.on_sequence_conflict",
+      "enforced_by": "daemon",
+      "input": {
+        "response": {
+          "status": 409,
+          "code": "UPDATE_REQUIRED"
+        }
+      },
+      "expect": {
+        "steps": []
+      },
+      "source": "E01 contract-tests.yaml heartbeat_recovery[2]"
+    },
+    {
+      "id": "state-heartbeat-recovery-04",
+      "kind": "state",
+      "target": "request_validation.heartbeat.on_sequence_conflict",
+      "enforced_by": "daemon",
+      "input": {
+        "response": {
+          "status": 401,
+          "code": "INVALID_PROOF"
+        }
+      },
+      "expect": {
+        "steps": []
+      },
+      "source": "E01 contract-tests.yaml heartbeat_recovery[3]"
     }
   ]
 }

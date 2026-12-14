@@ -80,6 +80,50 @@ x-http:
   "GET D/defaults/{role}": {auth: session, output: SettingView, status: [200, 401, 403, 404, 409]}
   "POST D/defaults/{role}/ack": {auth: session, input: Applied, status: [204, 401, 403, 409, 422]}
 x-timing-seconds: {code: 300, nonce: 60, claim: 60, session: 900, heartbeat: 5, unconfirmed: 10, offline: 30, provider_probe: 15, provider_stale: 30, first_session: 60}
+# D/* 경로 확인 후 적용한다. 설정 진입 제한은 웹 게이트가 먼저 처리한다.
+x-request-validation:
+  release_headers:
+    order: [route, release_headers, payload, authentication]
+    reject: [missing, protocol_mismatch, malformed_or_uppercase_digest, unapproved_combination]
+    error: {status: 409, code: UPDATE_REQUIRED, retryable: false, required_target: [required_release, install_url]}
+    target_source: approved_release_for_platform
+    unknown_platform: approved_channel_default_with_platform_selector
+    issue_challenge_on_error: false
+  nonce:
+    clock: server
+    valid_interval: 'issued_at <= now < expires_at'
+    expires_after_seconds: 60
+    precedence: [missing_or_expired, already_used, invalid_binding_or_proof, consume_once]
+    invalid: {status: 401, code: INVALID_PROOF}
+    replay: {status: 401, code: NONCE_REPLAY}
+    consume: atomic_if_unused_and_unexpired_after_all_required_proofs
+    require: {signed: [device], key_signed: [daemon_key, device, boot], session_signed: [session, device, boot]}
+    on_failed_proof: keep_until_expiry
+    on_business_rejection: remain_consumed
+    daemon_retry:
+      trigger: {status: 401, code: INVALID_PROOF}
+      auth: [signed, key_signed, session_signed]
+      max_retries_per_operation: 1
+      steps: [new_challenge, resign, retry]
+      preserve: [operation, idempotency_key_if_present]
+      fresh_session_request_id_if_present: true
+  heartbeat:
+    scope: session_id
+    sender_first_seq: 1
+    sender_increment: 1
+    allow_receive_gaps: true
+    on_sequence_conflict:
+      trigger: {status: 409, code: SEQUENCE_CONFLICT}
+      steps: [pause_new_work, reauthenticate_same_boot, open_new_session, reconcile, heartbeat_seq_1]
+      resume_after: fresh_heartbeat_accepted_and_ready
+      reuse_old_session: false
+    require_fresh_session_proof: true
+    compare: raw_body_sha256
+    higher: {status: 200, update_liveness: true}
+    equal_same: {status: 200, update_liveness: false, replay: accepted_seq}
+    equal_different: {status: 409, code: SEQUENCE_CONFLICT, update_liveness: false}
+    lower: {status: 409, code: SEQUENCE_CONFLICT, update_liveness: false}
+    reused_request_id: {status: 401, code: INVALID_PROOF, update_liveness: false}
 x-events:
   settings_changed: {scope: device_generation, data: Notice}
   daemon.defaults_changed: {scope: self, data: Invalidation}

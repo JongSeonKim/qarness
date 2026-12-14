@@ -1062,6 +1062,118 @@
         "status": 409,
         "code": "UPDATE_REQUIRED"
       }
+    },
+    {
+      "id": "release-production-trust-01",
+      "kind": "release",
+      "target": "x-release.production_trust",
+      "enforced_by": "both",
+      "input": {
+        "trusted_keys": [
+          {
+            "key_id": "release-1",
+            "spki_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ]
+      },
+      "expect": {
+        "accept": true
+      },
+      "source": "E05 contract-tests.yaml production_trust[0]"
+    },
+    {
+      "id": "release-production-trust-02",
+      "kind": "release",
+      "target": "x-release.production_trust",
+      "enforced_by": "both",
+      "input": {
+        "trusted_keys": [
+          {
+            "key_id": "test-other",
+            "spki_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          }
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml production_trust[1]"
+    },
+    {
+      "id": "release-production-trust-03",
+      "kind": "release",
+      "target": "x-release.production_trust",
+      "enforced_by": "both",
+      "input": {
+        "trusted_keys": [
+          {
+            "key_id": "release-1",
+            "spki_sha256": "cb5b7bf32fa594128a060a6ebd9f4f9bc9e2dda6d6a169b8d0bc77aeebe0b79f"
+          }
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml production_trust[2]"
+    },
+    {
+      "id": "release-production-trust-04",
+      "kind": "release",
+      "target": "x-release.production_trust",
+      "enforced_by": "both",
+      "input": {
+        "trusted_keys": [
+          {
+            "key_id": "release-1",
+            "spki_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          },
+          {
+            "key_id": "unused-alias",
+            "spki_sha256": "cb5b7bf32fa594128a060a6ebd9f4f9bc9e2dda6d6a169b8d0bc77aeebe0b79f"
+          }
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml production_trust[3]"
+    },
+    {
+      "id": "release-production-trust-05",
+      "kind": "release",
+      "target": "x-release.production_trust",
+      "enforced_by": "both",
+      "input": {
+        "trusted_keys": [
+          {
+            "key_id": "release-2",
+            "spki_sha256": "6746d6d1351ee962386da46eca813780c16e9737bc2f9c4755fd8ae06af7eb99"
+          }
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml production_trust[4]"
+    },
+    {
+      "id": "release-production-trust-06",
+      "kind": "release",
+      "target": "x-release.production_trust",
+      "enforced_by": "both",
+      "input": {
+        "trusted_keys": [
+          {
+            "key_id": "release-3",
+            "spki_sha256": "827f5f9c444b4fdeedeae063dc998c1dc79846f58d19e5b613768c6622357ff1"
+          }
+        ]
+      },
+      "expect": {
+        "accept": false
+      },
+      "source": "E05 contract-tests.yaml production_trust[5]"
     }
   ]
 }

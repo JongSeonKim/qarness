@@ -101,6 +101,13 @@ cases:
   - [InstallOption, true, &option {runnerRelease: candidate, linuxPlatform: linux/arm64, manifestSha256: *digest, installUrl: 'https://qa.example.org/runner', protocol: '1.0.0', channel: test}]
   - [InstallOption, false, {<<: *option, manifestSha256: invalid}]
   - [ConsoleView, true, {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, installations: [*option]}]
+  - [Error, true, &update {code: UPDATE_REQUIRED, reason: update, retryable: false, target: &target {required_release: candidate, install_url: 'https://qa.example.org/runner'}}]
+  - [Error, false, {code: UPDATE_REQUIRED, reason: update, retryable: false}]
+  - [Error, false, {<<: *update, target: {required_release: candidate}}]
+  - [Error, false, {<<: *update, target: {install_url: 'https://qa.example.org/runner'}}]
+  - [Error, false, {<<: *update, target: {<<: *target, expected_seq: 1}}]
+  - [Error, false, {<<: *update, retryable: true}]
+  - [Heartbeat, false, {<<: *heartbeat, docker: *ready, seq: 0}]
 transitions:
   - [idle, authenticated_boot, active]
   - [active, same_boot, active]
@@ -113,3 +120,56 @@ transitions:
   - [conflict, offline, null]
   - [conflict, web_replacement, revoked]
   - [revoked, authenticated_boot, null]
+# POST D/challenges. null은 헤더 누락이다. 승인된 digest가 하나인 채널을 사용한다.
+# protocol, manifest_sha256, status, code
+release_headers:
+  - ['1.0.0', *digest, 201, null]
+  - [null, *digest, 409, UPDATE_REQUIRED]
+  - ['1.0.0', null, 409, UPDATE_REQUIRED]
+  - [null, null, 409, UPDATE_REQUIRED]
+  - ['1.1.0', *digest, 409, UPDATE_REQUIRED]
+  - ['1.0.0', 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF', 409, UPDATE_REQUIRED]
+  - ['1.0.0', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 409, UPDATE_REQUIRED]
+  - ['1.0.0', 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 409, UPDATE_REQUIRED]
+# 묶음별로 같은 nonce를 사용한다. 경과 ms, 검증 결과, status, code, 소비 여부(누적)
+nonce_flows:
+  - [[59000, valid, 201, null, true], [59999, valid, 401, NONCE_REPLAY, true], [60000, valid, 401, INVALID_PROOF, true]]
+  - [[59999, valid, 201, null, true]]
+  - [[60000, valid, 401, INVALID_PROOF, false], [61000, valid, 401, INVALID_PROOF, false]]
+  - [[1000, bad_device, 401, INVALID_PROOF, false], [2000, valid, 201, null, true]]
+  - [[1000, bad_boot, 401, INVALID_PROOF, false], [2000, valid, 201, null, true]]
+  - [[1000, bad_binding, 401, INVALID_PROOF, false], [2000, valid, 201, null, true]]
+  - [[1000, stale_generation, 409, STALE_GENERATION, true], [2000, valid, 401, NONCE_REPLAY, true]]
+  - [[1000, valid, 201, null, true], [1000, valid, 401, NONCE_REPLAY, true]]
+  - [[59999, bad_device, 401, INVALID_PROOF, false], [60000, valid, 401, INVALID_PROOF, false]]
+# 난수를 쓰는 요청만 첫 INVALID_PROOF에서 새 challenge로 재시도한다.
+# 인증 방식, 이미 재시도한 횟수, status, code, 새 난수 발급 요청 여부
+nonce_retry:
+  - [signed, 0, 401, INVALID_PROOF, true]
+  - [key_signed, 0, 401, INVALID_PROOF, true]
+  - [session_signed, 0, 401, INVALID_PROOF, true]
+  - [signed, 1, 401, INVALID_PROOF, false]
+  - [session, 0, 401, INVALID_PROOF, false]
+  - [signed, 0, 401, NONCE_REPLAY, false]
+  - [key_signed, 0, 409, UPDATE_REQUIRED, false]
+# 같은 세션에 보낸 서버 판정 시험이다. 충돌 뒤의 요청은 상태가 그대로인지 확인하는 시험 입력이다.
+# 요청 ID, seq, 본문 바이트 표지, status, code, 마지막 수신 시각 갱신
+heartbeat_flow:
+  - [r1, 1, first, 200, null, true]
+  - [r2, 3, next, 200, null, true]
+  - [r3, 3, next, 200, null, false]
+  - [r3, 3, next, 401, INVALID_PROOF, false]
+  - [r4, 3, changed_field, 409, SEQUENCE_CONFLICT, false]
+  - [r5, 3, whitespace_only, 409, SEQUENCE_CONFLICT, false]
+  - [r6, 1, first, 409, SEQUENCE_CONFLICT, false]
+  - [r7, 3, next, 200, null, false]
+# 같은 세션에서 서로 다른 요청 ID와 유효한 서명으로 순서대로 전송한다.
+heartbeat_same_seq:
+  - [03030303-0303-4303-8303-030303030301, {<<: *heartbeat, docker: *ready}, 200, null, true]
+  - [03030303-0303-4303-8303-030303030302, {<<: *heartbeat, docker: *socket}, 409, SEQUENCE_CONFLICT, false]
+# 대몬 복구 시험. status, code, 순번 충돌 복구 절차(다른 오류는 각 오류의 규칙을 따른다)
+heartbeat_recovery:
+  - [409, SEQUENCE_CONFLICT, [pause_new_work, reauthenticate_same_boot, open_new_session, reconcile, heartbeat_seq_1]]
+  - [409, SESSION_CONFLICT, []]
+  - [409, UPDATE_REQUIRED, []]
+  - [401, INVALID_PROOF, []]

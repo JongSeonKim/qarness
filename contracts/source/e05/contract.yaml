@@ -11,6 +11,32 @@ x-bundle:
   headers_and_error_source: ../../epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
   header_schema: x-headers
   exclude: [console, setup, author_key, author_tools, release_instances, detached_signatures, SHA256SUMS]
+  test_keys:
+    release: test-ed25519-1
+    device: test-p256-device-1
+    boot: test-p256-boot-1
+  production_reject: [test_key_id, test_key_material]
+  vector_kinds: [schema, canonical, signature, release, manifest, release-files, http, state, transition]
+  vector_fixtures: vectors/fixtures.json
+  http_json:
+    required_blocks: [protocol, prefix, media_type, charset, schema, required_headers, headers, auth, session_proof, error_body, errors, update_required, timing_seconds, session, routes]
+    session: [transition, active_conflict]
+    session_proof: [headers, metadata_keys, metadata_hash]
+    update_required: x-release.reject
+    route_purpose:
+      "POST D/pairings": pair
+      "POST D/pairings/{id}/claim": claim
+      "POST D/sessions": session
+      "POST D/registration/status": registration_status
+      "PUT D/defaults/{role}": defaults
+  checksums:
+    unlisted_exactly: [SHA256SUMS, release/examples/release.json, release/examples/release.sig, release/examples/release.tampered.sig]
+    require_all_unlisted: true
+    listed_once: true
+    order: posix_path_bytes
+    line: lowercase_sha256_two_spaces_path_lf
+    source_record: SOURCE.json
+    examples: {contract_sha256: match, release.sig: valid, release.tampered.sig: invalid_signature_only}
   contract_sha256: SHA256(raw-bytes-of-SHA256SUMS)
   manifest_sha256: SHA256(RFC8785(Release))
   digest_encoding: lowercase-hex
@@ -23,26 +49,51 @@ x-bundle:
     pin: oci_manifest_digest
     verify_contents: contract_sha256
 x-setup-gate:
+  api_paths: {exact: /api, prefix: /api/}
+  head_body: false
+  error_cache_control: no-store
+  public_read:
+    before_state_lookup: true
+    methods: [GET, HEAD]
+    exact: [/ready, /health, /favicon.ico, /favicon.svg]
+    prefix: /assets/
+    static: {only_build_files: true, missing: 404, spa_fallback: false}
   pending:
-    allow: ["GET /ready", "GET /setup", "POST /api/v1/console/setup"]
-    other_api: {prefix: /api/, status: 409, code: SETUP_REQUIRED}
+    allow: ["GET /setup", "HEAD /setup", "POST /api/v1/console/setup"]
+    other_api: {status: 409, code: SETUP_REQUIRED, retryable: false}
     other_html: {status: 303, location: /setup}
     precedence: [allow, other_api, other_html]
+  unknown:
+    when: [state_read_failed, timeout, missing_installation, invalid_state]
+    cache: false
+    api: {status: 503, body: Error, code: UNAVAILABLE, retryable: true}
+    other: {status: 503}
+    precedence: [api, other]
+    redirect: false
+    setup_allowed: false
   closed:
-    setup_html: {method: GET, path: /setup, include_descendants: true, status: 404}
+    setup_html: {path: /setup, include_descendants: true, status: 404}
+    setup_api_other_methods_or_descendants: 404
     setup_api: {method: POST, path: /api/v1/console/setup, status: 409, code: SETUP_CLOSED}
 x-http:
-  "GET /setup": {auth: none, response_media: text/html, status: [200, 404]}
+  "GET /health": {auth: none, output: Health, status: [200]}
+  "HEAD /health": {auth: none, status: [200]}
   "GET /ready": {auth: none, output: Ready, status: [200, 503]}
-  "POST /api/v1/console/setup": {auth: setup_origin, input: Setup, status: [201, 403, 409, 422, 429], errors: {409: SETUP_CLOSED, 422: INVALID_PAYLOAD}}
-  "GET /api/v1/console/me/author-key": {auth: human_self, output: KeyStatus, status: [200, 401, 403, 409]}
-  "POST /api/v1/console/me/author-key": {auth: human_self, output: Issued, status: [201, 401, 403, 409]}
-  "PUT /api/v1/console/me/author-key": {auth: human_self, input: CurrentKey, output: Issued, status: [200, 401, 403, 409, 422]}
-  "DELETE /api/v1/console/me/author-key": {auth: human_self, input: CurrentKey, status: [204, 401, 403, 409, 422]}
-  "POST /api/v1/author/tools/{tool}": {auth: author, dispatch: x-author-tools, status: [200, 401, 403, 404, 409, 413, 422]}
+  "HEAD /ready": {auth: none, status: [200, 503]}
+  "GET /setup": {auth: none, response_media: text/html, status: [200, 404, 503]}
+  "HEAD /setup": {auth: none, status: [200, 404, 503]}
+  "POST /api/v1/console/setup": {auth: setup_origin, input: Setup, status: [201, 403, 409, 422, 429, 503], errors: {403: [ORIGIN_MISMATCH, INVALID_SETUP_SECRET], 409: SETUP_CLOSED, 422: INVALID_PAYLOAD, 429: RATE_LIMITED, 503: UNAVAILABLE}}
+  "GET /api/v1/console/me/author-key": {auth: human_self, output: KeyStatus, status: [200, 401, 403, 409, 503]}
+  "POST /api/v1/console/me/author-key": {auth: human_self, output: Issued, status: [201, 401, 403, 409, 503]}
+  "PUT /api/v1/console/me/author-key": {auth: human_self, input: CurrentKey, output: Issued, status: [200, 401, 403, 409, 422, 503]}
+  "DELETE /api/v1/console/me/author-key": {auth: human_self, input: CurrentKey, status: [204, 401, 403, 409, 422, 503]}
+  "POST /api/v1/author/tools/{tool}": {auth: author, dispatch: x-author-tools, status: [200, 401, 403, 404, 409, 413, 422, 503]}
 x-errors:
+  403: [ORIGIN_MISMATCH, INVALID_SETUP_SECRET]
   409: [SETUP_REQUIRED, SETUP_CLOSED]
   422: [INVALID_PAYLOAD]
+  429: [RATE_LIMITED]
+  503: [UNAVAILABLE]
 x-author-tools:
   guide_get: {args: GuideArgs, result: guide}
   project_list: {args: Page, result: project_page}
@@ -54,6 +105,20 @@ x-author-tools:
   proposal_submit: {args: Proposal, result: Pending, required_header: Idempotency-Key}
 x-release:
   algorithm: Ed25519
+  production_trust:
+    check: [load, rotate, verify]
+    reject_key_id_prefix: 'test-'
+    reject_spki_match_regardless_of_key_id: true
+    fingerprint: SHA256(DER(SubjectPublicKeyInfo))
+    encoding: lowercase-hex
+    source: release/test-keys/keys.json
+    require_pinned_bundle: true
+    recompute_from_public_keys: true
+    reject_entire_list_on_any_match: true
+    test_spki_sha256:
+      test-ed25519-1: cb5b7bf32fa594128a060a6ebd9f4f9bc9e2dda6d6a169b8d0bc77aeebe0b79f
+      test-p256-device-1: 6746d6d1351ee962386da46eca813780c16e9737bc2f9c4755fd8ae06af7eb99
+      test-p256-boot-1: 827f5f9c444b4fdeedeae063dc998c1dc79846f58d19e5b613768c6622357ff1
   canonicalization: RFC8785
   signed: Release
   detached: Signature
@@ -159,6 +224,13 @@ $defs:
     properties:
       key_id: {$ref: '#/$defs/Version'}
       signature: {type: string, pattern: '^[A-Za-z0-9_-]{86}$'}
+  Health:
+    type: object
+    additionalProperties: false
+    required: [status, buildCommit]
+    properties:
+      status: {const: ok}
+      buildCommit: {type: string}
   Ready:
     type: object
     additionalProperties: false
