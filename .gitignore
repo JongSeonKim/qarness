@@ -1,0 +1,16 @@
+# 에이전트 작업 트리
+.worktrees/
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+# 로컬 비밀과 설정. 실제 비밀은 저장소 밖(~/.config/qarness-web/)에 둔다.
+.env
+*.env
+!*.env.example
+# 기타
+.DS_Store
+*.log
+.codegraph/
