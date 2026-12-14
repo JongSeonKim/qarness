@@ -1,4 +1,4 @@
-# Verbatim from E01 arch-epic "첫 실행 전 외부 검증" (vault aa6b88e). Do not edit by hand.
+# Verbatim from E01 arch-epic "첫 실행 전 외부 검증" (vault fe40046). Do not edit by hand.
 set -eu
 OPENSSL=${OPENSSL:-openssl}
 openssl_version=$("$OPENSSL" version) || openssl_version=

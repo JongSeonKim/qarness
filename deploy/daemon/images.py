@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 from typing import TypedDict, cast
 
-from qarness_release.images import RELEASE_IMAGE_PATTERN, PinnedImage, parse_pinned_image
+from qarness_release.images import RELEASE_IMAGE_PATTERN, parse_pinned_image
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("linux/arm64", "linux/amd64")
@@ -29,14 +29,7 @@ MANIFEST_TYPES = (
 SOURCE = "https://github.com/JongSeonKim/qarness-runner"
 PROTOCOL = "1.0.0"
 REVISION = re.compile(r"[0-9a-f]{40}")
-LOCAL_HELP = r"""Local registry setup (the release reference syntax omits ports):
-  Publish the registry:2 image pinned in AGENTS.md on host port 80.
-  Use --registry localhost.
-  Docker treats localhost as an insecure HTTP registry.
-  docker buildx create --name qarness-local --driver docker-container \
-    --driver-opt network=host --buildkitd-config deploy/images/buildkitd.toml --use
-  That config enables HTTP and insecure mode for localhost in BuildKit.
-"""
+REGISTRY = "ghcr.io"
 
 
 class ImageRefs(TypedDict):
@@ -69,11 +62,12 @@ def _version() -> str:
         return cast("str", tomllib.load(project)["project"]["version"])
 
 
-def _docker(*args: str, capture: bool = True) -> str:
+def _docker(*args: str, capture: bool = True, stdin: str | None = None) -> str:
     result = subprocess.run(  # noqa: S603
         ["docker", *args],  # noqa: S607 (use Docker from PATH)
         cwd=ROOT,
         text=True,
+        input=stdin,
         stdout=subprocess.PIPE if capture else sys.stderr,
         stderr=subprocess.PIPE if capture else None,
         check=False,
@@ -84,11 +78,10 @@ def _docker(*args: str, capture: bool = True) -> str:
     return result.stdout or ""
 
 
-def build(registry: str, channel: str, revision: str, push: bool) -> None:
-    version = _version()
-    tag = f"v{version}-{revision[:12]}"
+def prepare(layouts: Path, revision: str) -> None:
+    """Build both platforms into local OCI layouts before registry isolation."""
+    layouts.mkdir(parents=True, exist_ok=True)
     for role, dockerfile in DOCKERFILES.items():
-        ref = f"{_repository(registry, channel, role)}:{tag}"
         _docker(
             "buildx",
             "build",
@@ -101,12 +94,48 @@ def build(registry: str, channel: str, revision: str, push: bool) -> None:
             "--build-arg",
             f"REVISION={revision}",
             "--build-arg",
-            f"VERSION={version}",
+            f"VERSION={_version()}",
+            "--output",
+            f"type=oci,tar=false,dest={layouts / role}",
+            ".",
+            capture=False,
+        )
+
+
+def build(registry: str, channel: str, revision: str, push: bool, layouts: Path) -> None:
+    """Assemble the prepared images with the isolated builder and export to the registry."""
+    tag = f"v{_version()}-{revision[:12]}"
+    for role in DOCKERFILES:
+        layout = layouts.resolve() / role
+        index = _object(json.loads((layout / "index.json").read_bytes()))
+        descriptors = index.get("manifests")
+        if not isinstance(descriptors, list):
+            raise ValueError(f"{role}: expected an OCI layout index")
+        roots = cast("list[object]", descriptors)
+        if len(roots) != 1:
+            raise ValueError(f"{role}: expected one multi-platform root in the OCI layout")
+        digest = _object(roots[0]).get("digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError(f"{role}: invalid OCI layout root digest")
+        repository = _repository(registry, channel, role)
+        _docker(
+            "buildx",
+            "build",
+            "--platform",
+            ",".join(PLATFORMS),
+            "--provenance=false",
+            "--sbom=false",
+            "--network=none",
+            "--build-context",
+            f"prepared=oci-layout://{layout}@{digest}",
+            "--file",
+            "-",
             "--tag",
-            ref,
+            f"{repository}:{tag}",
             *(("--push",) if push else ()),
             ".",
             capture=False,
+            stdin="FROM prepared\n",
         )
     print(tag)
 
@@ -148,19 +177,14 @@ def parse_index(index: object, repository: str) -> dict[str, str]:
     return refs
 
 
-def _release_ref(pushed: PinnedImage) -> str:
-    return f"ghcr.io/{pushed.repository}@{pushed.digest}"
-
-
 def digests(registry: str, channel: str, tag: str) -> dict[str, dict[str, ImageRefs]]:
     refs: dict[str, dict[str, ImageRefs]] = {platform: {} for platform in PLATFORMS}
     for role in DOCKERFILES:
         repository = _repository(registry, channel, role)
         for platform, ref in parse_index(_raw_manifest(f"{repository}:{tag}"), repository).items():
-            release = _release_ref(parse_pinned_image(ref))
-            if RELEASE_IMAGE_PATTERN.fullmatch(release) is None:
+            if RELEASE_IMAGE_PATTERN.fullmatch(ref) is None:
                 raise ValueError(f"{platform}/{role}: release reference violates the E05 contract")
-            refs[platform][role] = {"pushed": ref, "release": release}
+            refs[platform][role] = {"pushed": ref, "release": ref}
     return refs
 
 
@@ -194,8 +218,8 @@ def validate_digests(document: object) -> tuple[dict[tuple[str, str], str], list
             release = pair.get("release")
             if not isinstance(release, str) or RELEASE_IMAGE_PATTERN.fullmatch(release) is None:
                 errors.append(f"{name}: release reference violates the E05 contract")
-            elif release != _release_ref(pushed):
-                errors.append(f"{name}: pushed and release references must share a path and digest")
+            elif release != ref:
+                errors.append(f"{name}: pushed and release references must be identical")
             if pushed.repository.rsplit("/", 1)[-1] != role:
                 errors.append(f"{name}: pushed repository must end in /{role}")
 
@@ -236,20 +260,21 @@ def validate_inspect(document: object, platform: str, role: str, version: str) -
     return errors
 
 
-def _check_image(ref: str, platform: str, role: str, version: str) -> list[str]:
+def _check_image(ref: str, platform: str, role: str, version: str, *, pull: bool) -> list[str]:
     errors: list[str] = []
-    try:
-        manifest = _raw_manifest(ref)
-        if (
-            manifest.get("schemaVersion") != 2
-            or manifest.get("mediaType") not in MANIFEST_TYPES
-            or not isinstance(manifest.get("config"), dict)
-            or not isinstance(manifest.get("layers"), list)
-        ):
-            raise ValueError("digest must reference a platform image manifest")
-        _docker("pull", "--platform", platform, ref)
-    except (ValueError, OSError) as error:
-        return [str(error)]
+    if pull:
+        try:
+            manifest = _raw_manifest(ref)
+            if (
+                manifest.get("schemaVersion") != 2
+                or manifest.get("mediaType") not in MANIFEST_TYPES
+                or not isinstance(manifest.get("config"), dict)
+                or not isinstance(manifest.get("layers"), list)
+            ):
+                raise ValueError("digest must reference a platform image manifest")
+            _docker("pull", "--platform", platform, ref)
+        except (ValueError, OSError) as error:
+            return [str(error)]
 
     try:
         info: object = json.loads(_docker("image", "inspect", "--format", "{{json .}}", ref))
@@ -291,12 +316,14 @@ def _check_image(ref: str, platform: str, role: str, version: str) -> list[str]:
     return errors
 
 
-def check(path: Path) -> int:
+def check(path: Path, platform: str | None = None, *, pull: bool = True) -> int:
     refs, errors = validate_digests(json.loads(path.read_text(encoding="utf-8")))
     version = _version()
-    for (platform, role), ref in refs.items():
-        failures = _check_image(ref, platform, role, version)
-        name = f"{platform}/{role}"
+    for (target, role), ref in refs.items():
+        if platform is not None and target != platform:
+            continue
+        failures = _check_image(ref, target, role, version, pull=pull)
+        name = f"{target}/{role}"
         if failures:
             errors.extend(f"{name}: {failure}" for failure in failures)
         else:
@@ -307,21 +334,18 @@ def check(path: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description=__doc__, epilog=LOCAL_HELP, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    build_parser = commands.add_parser(
-        "build",
-        help="Build a two-platform index for each role",
-        epilog=LOCAL_HELP,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    prepare_parser = commands.add_parser("prepare", help="Build local multi-platform OCI layouts")
+    prepare_parser.add_argument("--layouts", type=Path, required=True)
+    prepare_parser.add_argument("--revision", required=True, type=_revision)
+    build_parser = commands.add_parser("build", help="Assemble and export prepared OCI layouts")
+    build_parser.add_argument("--layouts", type=Path, required=True)
     digests_parser = commands.add_parser(
         "digests", help="Print pushed and GHCR release references for each platform manifest"
     )
     for target in (build_parser, digests_parser):
-        target.add_argument("--registry", required=True)
+        target.add_argument("--registry", choices=(REGISTRY,), default=REGISTRY)
         target.add_argument("--channel", required=True, choices=("test",))
     build_parser.add_argument("--revision", required=True, type=_revision)
     build_parser.add_argument("--push", action="store_true", help="Export images to the registry")
@@ -330,15 +354,19 @@ def main() -> int:
         "check", help="Pull and verify images using their pushed references"
     )
     check_parser.add_argument("--digests", type=Path, required=True)
+    check_parser.add_argument("--platform", choices=PLATFORMS)
+    check_parser.add_argument("--local", action="store_true", help="Check already pulled images")
     args = parser.parse_args()
 
     try:
-        if args.command == "build":
-            build(args.registry, args.channel, args.revision, args.push)
+        if args.command == "prepare":
+            prepare(args.layouts, args.revision)
+        elif args.command == "build":
+            build(args.registry, args.channel, args.revision, args.push, args.layouts)
         elif args.command == "digests":
             print(json.dumps(digests(args.registry, args.channel, args.tag), indent=2))
         else:
-            return check(args.digests)
+            return check(args.digests, args.platform, pull=not args.local)
     except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
