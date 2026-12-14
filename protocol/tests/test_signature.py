@@ -81,7 +81,8 @@ def test_production_rejects_test_id_even_if_anchored(key: Ed25519PrivateKey) -> 
 
 
 def test_production_requires_its_own_anchor(key: Ed25519PrivateKey, tmp_path: Path) -> None:
-    sig = _sign({}, key)
+    obj = {"channel": "test"}
+    sig = _sign(obj, key)
     anchor_file = tmp_path / "anchors.json"
     public_key = key.public_key()
     entry = {
@@ -93,15 +94,15 @@ def test_production_requires_its_own_anchor(key: Ed25519PrivateKey, tmp_path: Pa
     }
     anchor_file.write_text(json.dumps({"keys": [entry]}), encoding="utf-8")
     test_anchors = load_anchors(anchor_file, "test")
-    verify({}, sig, test_anchors, "test")
+    verify(obj, sig, test_anchors, "test")
 
     anchor_file.write_text('{"keys":[]}', encoding="utf-8")
     with pytest.raises(ReleaseError) as caught:
-        verify({}, sig, load_anchors(anchor_file, "production"), "production")
+        verify(obj, sig, load_anchors(anchor_file, "production"), "production")
     assert caught.value.code == ErrorCode.ISSUER_UNKNOWN
 
     with pytest.raises(ReleaseError) as caught:
-        verify({}, sig, test_anchors, "production")
+        verify(obj, sig, test_anchors, "production")
     assert caught.value.code == ErrorCode.ISSUER_UNKNOWN
 
 
@@ -149,3 +150,20 @@ def test_parse_signature_rejects_malformed_envelopes(raw: bytes) -> None:
     with pytest.raises(ReleaseError) as caught:
         parse_signature(raw)
     assert caught.value.code == ErrorCode.MALFORMED
+
+
+@pytest.mark.parametrize(
+    "obj",
+    [{"value": 1}, [], ["channel", "test"], "test", 1, None],
+    ids=["missing-channel", "empty-array", "array", "string", "number", "null"],
+)
+@pytest.mark.parametrize("channel", ["test", "production"])
+def test_verifier_requires_an_object_manifest_with_a_channel(
+    key: Ed25519PrivateKey, obj: object, channel: Channel
+) -> None:
+    anchors = _anchors(key, channel)
+    raw = canonical_bytes(obj)
+    for manifest in (obj, raw):
+        with pytest.raises(ReleaseError) as caught:
+            verify(manifest, _sign(obj, key), anchors, channel)
+        assert caught.value.code == ErrorCode.MALFORMED

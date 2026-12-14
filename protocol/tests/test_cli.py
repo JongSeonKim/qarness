@@ -80,6 +80,16 @@ def test_sign_then_verify_from_cli(
     assert result.out == f"verified {expected}\n"
     assert result.err == ""
 
+    assert main([*args, "--expect-manifest-sha256", expected]) == 0
+    assert capsys.readouterr().out == f"verified {expected}\n"
+    assert main([*args, "--expect-manifest-sha256", "0" * 64]) == 1
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert result.err.startswith("error MANIFEST_NOT_APPROVED: ")
+    with pytest.raises(SystemExit):
+        main([*args, "--expect-manifest-sha256", expected.upper()])
+    capsys.readouterr()
+
     manifest.write_bytes(b'{"channel":"test","value":2}')
     assert main(args) == 1
     result = capsys.readouterr()

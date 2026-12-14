@@ -46,11 +46,8 @@ def verify(
     """Authenticate a release's canonical bytes against channel-specific anchors."""
     raw = manifest_bytes_or_obj if isinstance(manifest_bytes_or_obj, bytes) else None
     obj = parse_json(raw) if raw is not None else manifest_bytes_or_obj
-    manifest_channel: object = channel
     if isinstance(obj, dict):
-        fields = cast("dict[str, object]", obj).copy()
-        obj = fields
-        manifest_channel = fields.get("channel", channel)
+        obj = cast("dict[str, object]", obj).copy()
     canonical = canonical_bytes(obj)
     if raw is not None and raw != canonical:
         raise ReleaseError(ErrorCode.NON_CANONICAL, "release manifest must be RFC 8785 JSON")
@@ -66,6 +63,12 @@ def verify(
     except InvalidSignature:
         raise ReleaseError(ErrorCode.SIGNATURE_INVALID, "release signature is invalid") from None
 
-    if manifest_channel != channel:
+    # Content checks run only after the bytes are authenticated.
+    if not isinstance(obj, dict):
+        raise ReleaseError(ErrorCode.MALFORMED, "release manifest must be a JSON object")
+    fields = cast("dict[str, object]", obj)
+    if "channel" not in fields:
+        raise ReleaseError(ErrorCode.MALFORMED, "release manifest must declare its channel")
+    if fields["channel"] != channel:
         raise ReleaseError(ErrorCode.CHANNEL_MISMATCH, "manifest channel differs from verifier")
     return VerifiedRelease(hash_canonical_bytes(data), sig.key_id, data)
