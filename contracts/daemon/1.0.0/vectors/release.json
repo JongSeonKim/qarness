@@ -1,0 +1,1067 @@
+{
+  "protocol": "1.0.0",
+  "kind": "release",
+  "vectors": [
+    {
+      "id": "release-test-channel-ok",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "release-server-allowlisted",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "server",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64",
+          "allowlist": [
+            {
+              "protocol": "1.0.0",
+              "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "runner_release": "candidate",
+              "linux_platform": "linux/arm64",
+              "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+              "channel": "test",
+              "enabled": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "release-amd64-ok",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OjMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMiJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hbWQ2NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "Kg7eZKgelvuZt8QFwXlDpGtFIL6w1s6B7V0v8oj-OA2fvyekN0IcFZ5vsKXESwqYwEFuj_Ophk5AhZ21eudVDQ"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/amd64"
+        }
+      },
+      "expect": {
+        "accept": true
+      }
+    },
+    {
+      "id": "release-tampered-bytes",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoib3RoZXIiLCJ3b3JrZXJfcHJvdG9jb2wiOiIxLjAuMCJ9",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "signature"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "서명 뒤 바꾼 명세"
+    },
+    {
+      "id": "release-tampered-signature",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "w1qZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "signature"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-digest-tamper",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkMCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "signature"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "서명 뒤 대몬 이미지 digest 변조"
+    },
+    {
+      "id": "release-signature-encoding",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": ""
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "signature"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "빈 서명"
+    },
+    {
+      "id": "release-non-canonical-bytes",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "ewogICJwcm90b2NvbCI6ICIxLjAuMCIsCiAgImNvbnRyYWN0X3NoYTI1NiI6ICJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwKICAicnVubmVyX3JlbGVhc2UiOiAiY2FuZGlkYXRlIiwKICAiY2hhbm5lbCI6ICJ0ZXN0IiwKICAid29ya2VyX3Byb3RvY29sIjogIjEuMC4wIiwKICAibGludXhfcGxhdGZvcm0iOiAibGludXgvYXJtNjQiLAogICJpbWFnZXMiOiB7CiAgICAiZGFlbW9uIjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9kYWVtb25Ac2hhMjU2OmRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGQiLAogICAgInRjIjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsCiAgICAicmV2aWV3IjogImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiCiAgfSwKICAiY2xpIjogewogICAgImNvZGV4IjogInRlc3QiLAogICAgImNsYXVkZSI6ICJ0ZXN0IgogIH0sCiAgIm1vZGVscyI6IHsKICAgICJjb2RleCI6IFsKICAgICAgImV4YW1wbGVfYSIKICAgIF0sCiAgICAiY2xhdWRlIjogWwogICAgICAiZXhhbXBsZV9iIgogICAgXQogIH0sCiAgImluc3RhbGxfdXJsIjogImh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIgp9",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "FCrhGsLCantbTYevEhomIhMc4Fk-PBxE0BsGvyuezKNQtW-Etxkm8XRr_YIdOpobBmwkbaHt1mX6oI_bLa9tBA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "RFC 8785 바이트가 아닌 명세"
+    },
+    {
+      "id": "release-duplicate-key",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAiLCJjaGFubmVsIjoidGVzdCJ9",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "QPTEOUd3oE5bb2bx7NiiPQi__7QYnqToLOAHlN4iOzUqKKLK2_SncQczHrU6sDFz_lDej_mPpWrS6IUR6Xp_Aw"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "중복 키"
+    },
+    {
+      "id": "release-unknown-field",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJleHRyYV9wbGF0Zm9ybV9maWVsZCI6InVuc3VwcG9ydGVkIiwiaW1hZ2VzIjp7ImRhZW1vbiI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9kYWVtb25Ac2hhMjU2OmRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGQiLCJyZXZpZXciOiJnaGNyLmlvL2pvbmdzZW9ua2ltL3Fhcm5lc3MtcnVubmVyL3Rlc3QvcmV2aWV3QHNoYTI1NjpiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwidGMiOiJnaGNyLmlvL2pvbmdzZW9ua2ltL3Fhcm5lc3MtcnVubmVyL3Rlc3QvdGNAc2hhMjU2OmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiaW5zdGFsbF91cmwiOiJodHRwczovL3FhLmV4YW1wbGUub3JnL3J1bm5lciIsImxpbnV4X3BsYXRmb3JtIjoibGludXgvYXJtNjQiLCJtb2RlbHMiOnsiY2xhdWRlIjpbImV4YW1wbGVfYiJdLCJjb2RleCI6WyJleGFtcGxlX2EiXX0sInByb3RvY29sIjoiMS4wLjAiLCJydW5uZXJfcmVsZWFzZSI6ImNhbmRpZGF0ZSIsIndvcmtlcl9wcm90b2NvbCI6IjEuMC4wIn0=",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "yDawLkazUDNwb51NVOyKVNNNDsRSF94-oL6Ijy7cK06v2acjJxi8jZaHNGwn4M9lJ73EFJXXgBrvsG5kcTDrBA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-unsupported-version",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjEuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "ZVTijRSHTEqVFxNSS9XGJojLuIBbLucrUzFqeytBBJqyjYKYfFKKpnGY7jzzv1zSPqFbhmoq3yej6C6HRk9BBQ"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "exact_version",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-other-worker-protocol",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4xLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "qzFKqdYn_2g6fRv6Wnt516FwblSQbkJrHX6ovVo6auWZpv5QrkBvXVLq55BCiSZWzKh5SbEGS_Lol6OeuUbZBQ"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "exact_version",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-unapproved-contract-digest",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "contract_sha256"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-platform-mismatch",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/amd64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "platform"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-mutable-tag",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbjpsYXRlc3QiLCJyZXZpZXciOiJnaGNyLmlvL2pvbmdzZW9ua2ltL3Fhcm5lc3MtcnVubmVyL3Rlc3QvcmV2aWV3QHNoYTI1NjpiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiIiwidGMiOiJnaGNyLmlvL2pvbmdzZW9ua2ltL3Fhcm5lc3MtcnVubmVyL3Rlc3QvdGNAc2hhMjU2OmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiaW5zdGFsbF91cmwiOiJodHRwczovL3FhLmV4YW1wbGUub3JnL3J1bm5lciIsImxpbnV4X3BsYXRmb3JtIjoibGludXgvYXJtNjQiLCJtb2RlbHMiOnsiY2xhdWRlIjpbImV4YW1wbGVfYiJdLCJjb2RleCI6WyJleGFtcGxlX2EiXX0sInByb3RvY29sIjoiMS4wLjAiLCJydW5uZXJfcmVsZWFzZSI6ImNhbmRpZGF0ZSIsIndvcmtlcl9wcm90b2NvbCI6IjEuMC4wIn0=",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "54pC4X_M5uSEPxwykMUQ3dey-MCezKiEMmTJsAfZ77g70cdY2MtPkdIMKvL7mPgzeoOwk8-ow2VuipAuB42NBg"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_digest",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-tag-and-digest",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90YzpsYXRlc3RAc2hhMjU2OmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiaW5zdGFsbF91cmwiOiJodHRwczovL3FhLmV4YW1wbGUub3JnL3J1bm5lciIsImxpbnV4X3BsYXRmb3JtIjoibGludXgvYXJtNjQiLCJtb2RlbHMiOnsiY2xhdWRlIjpbImV4YW1wbGVfYiJdLCJjb2RleCI6WyJleGFtcGxlX2EiXX0sInByb3RvY29sIjoiMS4wLjAiLCJydW5uZXJfcmVsZWFzZSI6ImNhbmRpZGF0ZSIsIndvcmtlcl9wcm90b2NvbCI6IjEuMC4wIn0=",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "e9MgG9QA7SuMTWZMj8c2ayZH8eUy7JojaeTI76N-Ep6MxA8NsCzKU_56gwqugPPhjGcB-znqntP5gaYEAvK1AQ"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_digest",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-missing-role",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInRjIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L3RjQHNoYTI1NjphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIn0sImluc3RhbGxfdXJsIjoiaHR0cHM6Ly9xYS5leGFtcGxlLm9yZy9ydW5uZXIiLCJsaW51eF9wbGF0Zm9ybSI6ImxpbnV4L2FybTY0IiwibW9kZWxzIjp7ImNsYXVkZSI6WyJleGFtcGxlX2IiXSwiY29kZXgiOlsiZXhhbXBsZV9hIl19LCJwcm90b2NvbCI6IjEuMC4wIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUiLCJ3b3JrZXJfcHJvdG9jb2wiOiIxLjAuMCJ9",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "e4Wp1ppezUY1rG0wpOfEHB0MfBQsTdp1tQZTQ0Fbjs1PiRrJ8trkcnbl5J2_yn4YwPhGq-9MMZ3nGzoTea5dAw"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_digest",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-role-swap",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsInRjIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L3Jldmlld0BzaGEyNTY6YmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYiJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "nHRMSdgFqILefEyaBC612CUX_Yt1KahvUNbmV_juigguCd4WAPPD5Mx76YUhvg0b4BaXS6pfhH9XuysEWTvdBw"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_repository",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "tc와 review 교체"
+    },
+    {
+      "id": "release-role-reuse",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsInRjIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L3RjQHNoYTI1NjphYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIn0sImluc3RhbGxfdXJsIjoiaHR0cHM6Ly9xYS5leGFtcGxlLm9yZy9ydW5uZXIiLCJsaW51eF9wbGF0Zm9ybSI6ImxpbnV4L2FybTY0IiwibW9kZWxzIjp7ImNsYXVkZSI6WyJleGFtcGxlX2IiXSwiY29kZXgiOlsiZXhhbXBsZV9hIl19LCJwcm90b2NvbCI6IjEuMC4wIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUiLCJ3b3JrZXJfcHJvdG9jb2wiOiIxLjAuMCJ9",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "7uebAkuaFUHv4TbEudiVTM7rLE717bDiJToqepG_chrIZFCSpoFfK0VDE3kDpCA6WcMyWCxlmzASSQPuYwVmAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_repository",
+          "role",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "같은 이미지를 두 역할에"
+    },
+    {
+      "id": "release-role-digest-reuse",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "Dh4OWcNhs4_HJgHwWQ8DOmUMioviukeKzXYjEBYhL9FiAeVrVNbjJPNPrH4vOR6vD3j47zSUQ2y317g6ha3SBw"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "role"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "역할마다 다른 digest여야 한다"
+    },
+    {
+      "id": "release-other-owner",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vb3RoZXIvcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "31XAHJTxgfwA6i6Y61iSPsLPlbZQ22Jlw7aD1cWsGn4Nx6rdiibppCEjigor_j4zEIb8WItJnwCm3lOu8vREAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_repository",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-nested-path",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9uZXN0ZWQvdGNAc2hhMjU2OmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifSwiaW5zdGFsbF91cmwiOiJodHRwczovL3FhLmV4YW1wbGUub3JnL3J1bm5lciIsImxpbnV4X3BsYXRmb3JtIjoibGludXgvYXJtNjQiLCJtb2RlbHMiOnsiY2xhdWRlIjpbImV4YW1wbGVfYiJdLCJjb2RleCI6WyJleGFtcGxlX2EiXX0sInByb3RvY29sIjoiMS4wLjAiLCJydW5uZXJfcmVsZWFzZSI6ImNhbmRpZGF0ZSIsIndvcmtlcl9wcm90b2NvbCI6IjEuMC4wIn0=",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "iM1FyTXlyJHb7CxOhL8AprsmvSRao5f55-5aUUC25u6iSUlmd-wSGKUSUQcZ6Xg7_4s-lsHuQlv_mlafySfnAw"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_repository",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-channel-mix",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci9wcm9kdWN0aW9uL2RhZW1vbkBzaGEyNTY6NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "3fFGNPphDf1sSgsEsbAngCMErBuxX-dlU8pFIJOUm9XKm9re2DnToDTM20n7BTIR0fc7PlbCv4crklw_PdkZBA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "image_repository",
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "test 명세에 production 이미지"
+    },
+    {
+      "id": "release-http-install-url",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHA6Ly9xYS5leGFtcGxlLm9yZy9ydW5uZXIiLCJsaW51eF9wbGF0Zm9ybSI6ImxpbnV4L2FybTY0IiwibW9kZWxzIjp7ImNsYXVkZSI6WyJleGFtcGxlX2IiXSwiY29kZXgiOlsiZXhhbXBsZV9hIl19LCJwcm90b2NvbCI6IjEuMC4wIiwicnVubmVyX3JlbGVhc2UiOiJjYW5kaWRhdGUiLCJ3b3JrZXJfcHJvdG9jb2wiOiIxLjAuMCJ9",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "BWHuyWUNV_Jw3DsCcJFGEfqnWnHX8GWyVeH1r9TYCUyuxTIjZinP3kfcy8gZzdWfQNbVDtJBmvaiEb1MvesDAQ"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "schema"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-production-release-on-test-instance",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoicHJvZHVjdGlvbiIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci9wcm9kdWN0aW9uL2RhZW1vbkBzaGEyNTY6NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi9yZXZpZXdAc2hhMjU2OjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi90Y0BzaGEyNTY6NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "ySA4FR3GeTdkLD-dv8sQNQv-mj7GMnlD5pr6J-Uccrq_KyUG3Nrhr6T3CR7otrdQj3Ao-7DDk05KorvQANlHDw"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "channel"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-test-key-in-production-by-prefix",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoicHJvZHVjdGlvbiIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci9wcm9kdWN0aW9uL2RhZW1vbkBzaGEyNTY6NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi9yZXZpZXdAc2hhMjU2OjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi90Y0BzaGEyNTY6NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "ySA4FR3GeTdkLD-dv8sQNQv-mj7GMnlD5pr6J-Uccrq_KyUG3Nrhr6T3CR7otrdQj3Ao-7DDk05KorvQANlHDw"
+        },
+        "policy": {
+          "mode": "production",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "issuer"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "운영 신뢰 목록에 잘못 들어간 시험 키도 key_id 접두사 test-로 거절"
+    },
+    {
+      "id": "release-test-key-in-production-not-trusted",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoicHJvZHVjdGlvbiIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci9wcm9kdWN0aW9uL2RhZW1vbkBzaGEyNTY6NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi9yZXZpZXdAc2hhMjU2OjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi90Y0BzaGEyNTY6NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "release-1",
+          "signature": "ySA4FR3GeTdkLD-dv8sQNQv-mj7GMnlD5pr6J-Uccrq_KyUG3Nrhr6T3CR7otrdQj3Ao-7DDk05KorvQANlHDw"
+        },
+        "policy": {
+          "mode": "production",
+          "trusted_keys": [],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "issuer",
+          "signature"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "접두사를 바꿔도 운영 신뢰 목록에 없는 키라 거절"
+    },
+    {
+      "id": "release-test-key-bytes-in-production-trust",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoicHJvZHVjdGlvbiIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci9wcm9kdWN0aW9uL2RhZW1vbkBzaGEyNTY6NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi9yZXZpZXdAc2hhMjU2OjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvcHJvZHVjdGlvbi90Y0BzaGEyNTY6NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NTU1NSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "release-1",
+          "signature": "ySA4FR3GeTdkLD-dv8sQNQv-mj7GMnlD5pr6J-Uccrq_KyUG3Nrhr6T3CR7otrdQj3Ao-7DDk05KorvQANlHDw"
+        },
+        "policy": {
+          "mode": "production",
+          "trusted_keys": [
+            {
+              "key_id": "release-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "issuer"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "이름을 바꿔 신뢰 목록에 넣은 시험 공개키 바이트도 거절"
+    },
+    {
+      "id": "release-test-channel-on-production",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "both",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "production",
+          "trusted_keys": [],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "channel",
+          "issuer",
+          "signature"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "운영 설정은 test 채널과 시험 키를 모두 거절"
+    },
+    {
+      "id": "release-not-allowlisted",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "server",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64",
+          "allowlist": []
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "allowlist"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      },
+      "note": "승인 목록에 없는 조합"
+    },
+    {
+      "id": "release-unapproved-runner-release",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "server",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64",
+          "allowlist": [
+            {
+              "protocol": "1.0.0",
+              "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "runner_release": "other",
+              "linux_platform": "linux/arm64",
+              "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+              "channel": "test",
+              "enabled": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "allowlist"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    },
+    {
+      "id": "release-disabled-allowlist-row",
+      "kind": "release",
+      "target": "Release",
+      "enforced_by": "server",
+      "input": {
+        "release_b64": "eyJjaGFubmVsIjoidGVzdCIsImNsaSI6eyJjbGF1ZGUiOiJ0ZXN0IiwiY29kZXgiOiJ0ZXN0In0sImNvbnRyYWN0X3NoYTI1NiI6ImZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYiLCJpbWFnZXMiOnsiZGFlbW9uIjoiZ2hjci5pby9qb25nc2VvbmtpbS9xYXJuZXNzLXJ1bm5lci90ZXN0L2RhZW1vbkBzaGEyNTY6ZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsInJldmlldyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC9yZXZpZXdAc2hhMjU2OmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJ0YyI6ImdoY3IuaW8vam9uZ3Nlb25raW0vcWFybmVzcy1ydW5uZXIvdGVzdC90Y0BzaGEyNTY6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9LCJpbnN0YWxsX3VybCI6Imh0dHBzOi8vcWEuZXhhbXBsZS5vcmcvcnVubmVyIiwibGludXhfcGxhdGZvcm0iOiJsaW51eC9hcm02NCIsIm1vZGVscyI6eyJjbGF1ZGUiOlsiZXhhbXBsZV9iIl0sImNvZGV4IjpbImV4YW1wbGVfYSJdfSwicHJvdG9jb2wiOiIxLjAuMCIsInJ1bm5lcl9yZWxlYXNlIjoiY2FuZGlkYXRlIiwid29ya2VyX3Byb3RvY29sIjoiMS4wLjAifQ==",
+        "signature": {
+          "key_id": "test-ed25519-1",
+          "signature": "wlqZti4xSo05btH8C368sSc3nvr_UX6XvGmriYDIxm_HYY23upX3J3lkRlMuCbxGj9esRfw_TFbDzjrlek4RAA"
+        },
+        "policy": {
+          "mode": "test",
+          "trusted_keys": [
+            {
+              "key_id": "test-ed25519-1",
+              "key": "test-ed25519-1"
+            }
+          ],
+          "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "platform": "linux/arm64",
+          "allowlist": [
+            {
+              "protocol": "1.0.0",
+              "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "runner_release": "candidate",
+              "linux_platform": "linux/arm64",
+              "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+              "channel": "test",
+              "enabled": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "accept": false,
+        "reject": [
+          "allowlist"
+        ],
+        "status": 409,
+        "code": "UPDATE_REQUIRED"
+      }
+    }
+  ]
+}

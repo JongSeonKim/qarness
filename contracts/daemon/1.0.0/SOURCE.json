@@ -1,0 +1,37 @@
+{
+  "description": "대몬 계약 묶음을 만든 볼트 설계 계약. 해시는 볼트 커밋에 있는 원본 바이트의 SHA-256이다.",
+  "vault_commit": "aa6b88e",
+  "vault_commit_sha": "aa6b88e91952e402e13e88ab6f55924d66f5e161",
+  "files": [
+    {
+      "path": "Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
+      "sha256": "55da9c4d95ded1233a9793e517a8eb66d22d851c58d092e94c69e662eadcd982",
+      "use": "e05.schema.json의 Release·Signature와 참조 타입, x-bundle 규칙, x-release"
+    },
+    {
+      "path": "Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml",
+      "sha256": "0ca8b74c566973da6106b0801b5bb1d9c6f9093bf608bad293bab16e214ecfb7",
+      "use": "vectors/schema.json의 E05 사례, vectors/manifest.json, vectors/release-files.json"
+    },
+    {
+      "path": "Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset.md",
+      "sha256": "6663fa464fa28a2c9e6602a248ebdd35630397b4eea4eaaebabda9d1f47e1aca",
+      "use": "묶음 범위, SHA256SUMS 제외 규칙, GHCR 이름, 게시 절차(해석 근거)"
+    },
+    {
+      "path": "Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml",
+      "sha256": "2be1ed39ef7131c3e2f00ad0eb09110ba2a98b38e892b07f67bdb4e16ae6e54b",
+      "use": "e01.schema.json, http.json(D/* 경로, 헤더, 인증, 오류, 시한, 세션 전이)"
+    },
+    {
+      "path": "Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml",
+      "sha256": "15f5f8a362d941bcf15937936456c1625a811a5ad696defc21b69bb153f33606",
+      "use": "vectors/schema.json의 E01 사례, vectors/transition.json"
+    },
+    {
+      "path": "Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness.md",
+      "sha256": "2f3baab125ff870b1a4a625fa9dc1f9dee2bf9c2ac157f2042ec2c798c3be042",
+      "use": "서명·난수·세션 규칙(해석 근거)"
+    }
+  ]
+}

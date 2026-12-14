@@ -43,7 +43,7 @@ build-backend = "hatchling.build"
 
 [tool.basedpyright]
 failOnWarnings = true
-include = ["backend", "scripts", "tests"]
+include = ["backend", "contracts", "scripts", "tests"]
 pythonVersion = "3.14"
 typeCheckingMode = "standard"
 venvPath = "."
@@ -56,7 +56,7 @@ packages = ["backend"]
 path = "backend/__init__.py"
 
 [tool.importlinter]
-root_package = "backend"
+root_packages = ["backend", "contracts"]
 exclude_type_checking_imports = false
 include_external_packages = true
 
@@ -115,6 +115,13 @@ source_modules = ["backend"]
 # contracts: 계약 도구(contracts.tooling)는 서버가 import하지 않는다. 서버는 묶음 파일을 데이터로 읽는다.
 # qarness_runner: runner 저장소. qarness_mcp: 옛 qarness 저장소의 로컬 MCP.
 forbidden_modules = ["contracts", "qarness_mcp", "qarness_runner"]
+
+[[tool.importlinter.contracts]]
+name = "Contract tooling imports no server code or code from another repository"
+type = "forbidden"
+source_modules = ["contracts"]
+# 계약 도구는 묶음 파일과 공용 라이브러리만 쓴다. 서버와 runner는 같은 묶음을 각자 검증한다.
+forbidden_modules = ["backend", "qarness_mcp", "qarness_runner"]
 
 [[tool.importlinter.contracts]]
 name = "Features keep CRUD and models within their owner"

@@ -1,0 +1,55 @@
+{
+  "description": "http·state·release 벡터가 함께 쓰는 고정값. 모든 값은 합성 시험값이다.",
+  "clock_start": "2000-01-01T00:00:00Z",
+  "release": {
+    "protocol": "1.0.0",
+    "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "runner_release": "candidate",
+    "channel": "test",
+    "worker_protocol": "1.0.0",
+    "linux_platform": "linux/arm64",
+    "images": {
+      "daemon": "ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "tc": "ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "review": "ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "cli": {
+      "codex": "test",
+      "claude": "test"
+    },
+    "models": {
+      "codex": [
+        "example_a"
+      ],
+      "claude": [
+        "example_b"
+      ]
+    },
+    "install_url": "https://qa.example.org/runner"
+  },
+  "release_manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+  "daemon_key": "qwd_TESTONLYTESTONLYTESTONLYTESTONLYTESTONLYTES",
+  "server": {
+    "origin": "https://qa.example.org",
+    "instance_id": "03030303-0303-4303-8303-030303030303",
+    "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "allowlist": [
+      {
+        "protocol": "1.0.0",
+        "contract_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "runner_release": "candidate",
+        "linux_platform": "linux/arm64",
+        "manifest_sha256": "08074cfa23d56c058642f04bbb47448fd5c39eb1aa254dc0d7cfedcfc05b3b0f",
+        "channel": "test",
+        "enabled": true
+      }
+    ],
+    "devices": [
+      {
+        "device_id": "01010101-0101-4101-8101-010101010101",
+        "generation": 2,
+        "key": "test-p256-device-1"
+      }
+    ]
+  }
+}
