@@ -6,6 +6,7 @@
 - `runner/`는 실행 관리자와 컨테이너·프로바이더 어댑터를 담습니다.
 - `workers/tc/`와 `workers/review/`는 역할별 워커 이미지를 담습니다.
 - `deploy/`는 릴리스 매니페스트, 설치 패키지 빌드, 서명 도구를 담습니다.
+- `tools/`는 저장소 경계 검사 등 개발 전용 도구를 담습니다.
 - `tests/`는 테스트를 담습니다.
 
 ## 개발 명령
@@ -16,7 +17,7 @@ uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
 uv run pyright
-uv run python -m qarness_release.boundary .
+uv run python tools/boundary.py .
 ```
 
 ## 저장소 경계와 배포

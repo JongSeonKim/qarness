@@ -3,8 +3,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from qarness_release.boundary import check
 
+from tools.boundary import check
+
+ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
 DIGEST = "b" * 64
 
@@ -40,6 +42,11 @@ def write(repo: Path, name: str, text: str) -> None:
 def test_forbidden_imports(repo: Path, statement: str, module: str) -> None:
     write(repo, "module.py", f"\n{statement}\n")
     assert check(repo) == [f"module.py:2: forbidden import {module}"]
+
+
+def test_scans_dev_tools(repo: Path) -> None:
+    write(repo, "tools/helper.py", "import backend\n")
+    assert check(repo) == ["tools/helper.py:1: forbidden import backend"]
 
 
 def test_relative_imports_and_excluded_python_files(repo: Path) -> None:
@@ -153,8 +160,8 @@ def test_cli_reports_all_violations_in_one_run(repo: Path) -> None:
         "        with: {repository: someone/else}\n",
     )
 
-    result = subprocess.run(
-        [sys.executable, "-m", "qarness_release.boundary"],
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(ROOT / "tools/boundary.py")],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -172,4 +179,4 @@ def test_cli_reports_all_violations_in_one_run(repo: Path) -> None:
 
 
 def test_real_repo_passes_boundary() -> None:
-    assert check(Path(__file__).resolve().parents[2]) == []
+    assert check(ROOT) == []

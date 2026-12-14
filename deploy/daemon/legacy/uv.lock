@@ -118,6 +118,7 @@ source = { editable = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "packaging" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pyyaml" },
@@ -129,6 +130,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "packaging" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "pyyaml" },

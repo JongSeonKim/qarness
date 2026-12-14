@@ -49,7 +49,7 @@ jobs:
         with:
           version: "0.13.15"
       - run: uv sync --locked
-      - run: uv run --locked python -m qarness_release.boundary .
+      - run: uv run --locked python tools/boundary.py .
 
   secrets:
     runs-on: ubuntu-latest

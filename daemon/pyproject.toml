@@ -14,7 +14,7 @@ dependencies = []
 qarness-runner = "qarness_daemon.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pyright", "pyyaml", "types-pyyaml"]
+dev = ["packaging", "pytest", "ruff", "pyright", "pyyaml", "types-pyyaml"]
 
 [tool.hatch.build.targets.sdist]
 exclude = ["/.plans"]
@@ -33,7 +33,10 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
 [tool.pyright]
-include = ["daemon/qarness_daemon", "runner/qarness_exec", "deploy/qarness_release"]
+include = ["daemon/qarness_daemon", "runner/qarness_exec", "deploy/qarness_release", "tests", "tools"]
 typeCheckingMode = "strict"
 pythonVersion = "3.14"

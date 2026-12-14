@@ -29,6 +29,16 @@ THIS_REPO = "jongseonkim/qarness-runner"
 THIS_REPO_EXPRESSION = re.compile(r"\$\{\{\s*github\.repository\s*\}\}", re.IGNORECASE)
 
 
+def absolute_imports(tree: ast.AST) -> Iterator[tuple[str, int]]:
+    """Yield absolute import names and source line numbers."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name, node.lineno
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            yield node.module, node.lineno
+
+
 def _python_violations(root: Path) -> Iterator[str]:
     skipped = {root / ".plans", root / "tests/boundary/fixtures"}
     for directory, subdirs, files in root.walk():
@@ -47,16 +57,9 @@ def _python_violations(root: Path) -> Iterator[str]:
             except SyntaxError as error:
                 yield f"{relative}:{error.lineno or 1}: could not parse Python"
                 continue
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    modules = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-                    modules = [node.module]
-                else:
-                    continue
-                for module in modules:
-                    if module.partition(".")[0] in FORBIDDEN_IMPORTS:
-                        yield f"{relative}:{node.lineno}: forbidden import {module}"
+            for module, lineno in absolute_imports(tree):
+                if module.partition(".")[0] in FORBIDDEN_IMPORTS:
+                    yield f"{relative}:{lineno}: forbidden import {module}"
 
 
 def _tracked_path_violations(root: Path) -> Iterator[str]:

@@ -7,6 +7,7 @@
 uv sync
 uv run qarness-runner --version
 uv run pytest -q
+uv run python tools/boundary.py .
 ```
 
 개발 명령과 저장소 경계 규칙은 [AGENTS.md](AGENTS.md)를 참고하세요.
