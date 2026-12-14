@@ -1,0 +1,3 @@
+[registry."localhost"]
+  http = true
+  insecure = true
