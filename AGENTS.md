@@ -6,7 +6,10 @@
 
 | 경로 | 내용 |
 | --- | --- |
-| `backend/` | 서버 패키지. 모듈 경계 자리(`core`, `common`, `database`, `middleware`, `app/{system,release,user,guide,catalog,console}`)만 있다. 서버 코드는 다음 PR부터 들어온다 |
+| `backend/` | 서버 패키지. `main.py`(앱 진입점), `core/`(설정 `conf.py`, 앱 조립, `/health`, `/ready`), `database/`(엔진, Alembic 실행), `middleware/setup_gate.py`(초기 설정 전 진입 제한), `app/system`(설치·감사), `app/user`(계정·세션·역할·권한 모델과 시드), `alembic/versions/`(0001부터 새 이력), `scripts/`(`init_stack`, `setup_secret`). 나머지 기능 자리(`release`, `guide`, `catalog`, `console`)는 비어 있다 |
+| `deploy/local/` | 로컬 빈 스택 Compose(`qarness-web-local`)와 설정 준비 스크립트. 절차는 `deploy/local/README.md` |
+| `deploy/ci/` | 통합 시험용 Compose(`qarness-web-ci`): PostgreSQL, SeaweedFS, 미끼 버킷 |
+| `Dockerfile` | 컨트롤러 이미지(API와 초기화 명령). 빌드만 하고 게시하지 않는다 |
 | `frontend/` | Vite + React 19 + TypeScript 빈 앱. ESLint, Prettier, Vitest |
 | `contracts/daemon/1.0.0/` | 대몬 계약 묶음(스키마, `http.json`, 벡터, 시험 키, 릴리스 예시, `SHA256SUMS`). 직접 고치지 않고 아래 도구로 다시 만든다 |
 | `contracts/source/` | 묶음을 만드는 볼트 설계 계약 사본(E05·E01 `contract.yaml`, `contract-tests.yaml`)과 원본 커밋·해시(`provenance.json`) |
@@ -97,6 +100,15 @@ uv run python -m contracts.tooling check && uv run pytest -m contract   # 계약
 pnpm --dir frontend lint && pnpm --dir frontend format:check && pnpm --dir frontend typecheck && pnpm --dir frontend test
 gitleaks git . --config .gitleaks.toml --redact   # gitleaks 8.30.1
 uv run prek run --all-files                       # 위 검사 대부분을 한 번에
+```
+
+통합 시험(`integration`, `api`, `isolation`)은 CI 스택을 띄운 뒤 실행하고, 끝나면 내린다. 다른 프로젝트 이름이나 포트를 쓰지 않는다.
+
+```sh
+docker compose -p qarness-web-ci -f deploy/ci/compose.yaml up -d --wait postgres seaweedfs
+docker compose -p qarness-web-ci -f deploy/ci/compose.yaml run --rm buckets
+uv run pytest -m "integration or api or isolation"
+docker compose -p qarness-web-ci -f deploy/ci/compose.yaml down -v
 ```
 
 웹 도구는 Node 24와 `frontend/package.json`의 `packageManager`에 적힌 pnpm을 쓴다.

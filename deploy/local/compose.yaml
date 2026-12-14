@@ -1,0 +1,134 @@
+# qarness-web 로컬 빈 스택. 옛 58010 스택(qarness-controller)과 이름, 포트, 볼륨, 버킷, 비밀을 나눠 쓴다.
+#
+#   python3 deploy/local/init_config.py      # ~/.config/qarness-web/local/에 stack.env와 secrets/를 처음 한 번 만든다
+#   docker compose -p qarness-web-local --env-file ~/.config/qarness-web/local/stack.env \
+#     -f deploy/local/compose.yaml up -d --build --wait
+#
+# 비밀은 환경 변수로 넣지 않고 Compose secrets(파일)로만 넣는다. 자세한 절차는 deploy/local/README.md.
+name: qarness-web-local
+
+x-app: &app
+  image: qarness-web:${QW_IMAGE_TAG:-local}
+  pull_policy: never
+  tmpfs: ["/run/qarness-secrets:mode=0700,uid=10001,gid=10001"]
+  environment: &app-env
+    QW_INSTANCE_ID: ${QW_INSTANCE_ID:?stack.env에 QW_INSTANCE_ID를 넣으세요}
+    QW_PUBLIC_ORIGIN: ${QW_PUBLIC_ORIGIN:-http://127.0.0.1:59010}
+    QW_DATABASE_HOST: postgres
+    QW_DATABASE_PORT: "5432"
+    QW_DATABASE_USER: qarness_web
+    QW_DATABASE_NAME: qarness_web
+    QW_DATABASE_PASSWORD_FILE: /run/qarness-secrets/qw_db_password
+    QW_S3_ENDPOINT_URL: http://seaweedfs:8333
+    QW_S3_REGION: us-east-1
+    QW_S3_BUCKET: ${QW_S3_BUCKET:-qarness-web-evidence}
+    QW_S3_ACCESS_KEY_ID_FILE: /run/qarness-secrets/qw_s3_app_access_key
+    QW_S3_SECRET_ACCESS_KEY_FILE: /run/qarness-secrets/qw_s3_app_secret_key
+    QW_JWT_SIGNING_KEY_FILE: /run/qarness-secrets/qw_jwt_signing_key
+  # Compose가 /run/secrets에 넣은 비밀을 이미지 진입점이 앱 사용자(10001)만 읽는 /run/qarness-secrets 사본으로 옮긴다.
+  secrets:
+    - qw_db_password
+    - qw_s3_app_access_key
+    - qw_s3_app_secret_key
+    - qw_jwt_signing_key
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: qarness_web
+      POSTGRES_DB: qarness_web
+      POSTGRES_PASSWORD_FILE: /run/secrets/qw_db_password
+      TZ: UTC
+    secrets: [qw_db_password]
+    # 루프백에만 연다. 로컬 DB 클라이언트로 기록을 읽을 수 있다.
+    ports: ["127.0.0.1:${QW_DB_PORT:-59011}:5432"]
+    volumes: [qarness_web_pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U qarness_web -d qarness_web]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3 신원은 둘이다. qw-admin은 버킷을 만들 때만 쓰고, 앱(qw-app)은 증거 버킷 하나에만 권한이 있다.
+  # 신원 설정은 비밀 파일에서 컨테이너 안에 만들며 이미지나 저장소에 남기지 않는다.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.53
+    environment:
+      QW_S3_BUCKET: ${QW_S3_BUCKET:-qarness-web-evidence}
+    secrets: [qw_s3_admin_access_key, qw_s3_admin_secret_key, qw_s3_app_access_key, qw_s3_app_secret_key]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        umask 077
+        s=/run/secrets b="$$QW_S3_BUCKET"
+        printf '{"identities": [{"name": "qw-admin", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Admin", "Read", "Write", "List", "Tagging"]}, {"name": "qw-app", "credentials": [{"accessKey": "%s", "secretKey": "%s"}], "actions": ["Read:%s", "Write:%s", "List:%s", "Tagging:%s"]}]}' \
+          "$$(cat $$s/qw_s3_admin_access_key)" "$$(cat $$s/qw_s3_admin_secret_key)" \
+          "$$(cat $$s/qw_s3_app_access_key)" "$$(cat $$s/qw_s3_app_secret_key)" "$$b" "$$b" "$$b" "$$b" > /tmp/s3.json
+        chown seaweed:seaweed /tmp/s3.json
+        exec /entrypoint.sh server -s3 -s3.config=/tmp/s3.json -s3.autoCreateBucket=false -s3.port.iceberg=0 -s3.port.lance=0
+    ports: ["127.0.0.1:${QW_S3_PORT:-59012}:8333"]
+    volumes: [qarness_web_s3:/data]
+    healthcheck:
+      # S3 게이트웨이가 떠서 서명 없는 요청을 403으로 거절하면 건강하다.
+      test: [CMD-SHELL, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/ | grep -q 403"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  # 증거 버킷이 없으면 관리 신원으로 만든다.
+  bucket:
+    image: chrislusf/seaweedfs:4.53
+    environment:
+      QW_S3_BUCKET: ${QW_S3_BUCKET:-qarness-web-evidence}
+    secrets: [qw_s3_admin_access_key, qw_s3_admin_secret_key]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        s=/run/secrets url="http://seaweedfs:8333/$$QW_S3_BUCKET"
+        auth="$$(cat $$s/qw_s3_admin_access_key):$$(cat $$s/qw_s3_admin_secret_key)"
+        sign() { curl -s -o /dev/null -w '%{http_code}' --aws-sigv4 aws:amz:us-east-1:s3 --user "$$auth" "$$@"; }
+        code=$$(sign -I "$$url")
+        if [ "$$code" = 200 ]; then exit 0; fi
+        code=$$(sign -X PUT "$$url")
+        [ "$$code" = 200 ] || { echo "버킷을 만들지 못했습니다(HTTP $$code)" >&2; exit 1; }
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+
+  # 스키마, 시드, 설치 행을 준비한다. 다른 스택의 DB면 아무것도 쓰지 않고 실패한다.
+  init:
+    <<: *app
+    build:
+      context: ../..
+      args:
+        BUILD_COMMIT: ${QW_BUILD_COMMIT:-unknown}
+    command: [python, -m, backend.scripts.init_stack, --setup-secret-file, /run/qarness-secrets/qw_setup_secret]
+    secrets:
+      - qw_db_password
+      - qw_s3_app_access_key
+      - qw_s3_app_secret_key
+      - qw_jwt_signing_key
+      - qw_setup_secret
+    healthcheck: {disable: true}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *app
+    ports: ["127.0.0.1:${QW_API_PORT:-59010}:8000"]
+    depends_on:
+      init: {condition: service_completed_successfully}
+      bucket: {condition: service_completed_successfully}
+
+secrets:
+  qw_db_password: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/db_password"}
+  qw_jwt_signing_key: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/jwt_signing_key"}
+  qw_s3_admin_access_key: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/s3_admin_access_key"}
+  qw_s3_admin_secret_key: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/s3_admin_secret_key"}
+  qw_s3_app_access_key: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/s3_app_access_key"}
+  qw_s3_app_secret_key: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/s3_app_secret_key"}
+  qw_setup_secret: {file: "${QW_LOCAL_CONFIG_DIR:-${HOME}/.config/qarness-web/local}/secrets/setup_secret"}
+
+volumes:
+  qarness_web_pg:
+  qarness_web_s3:
