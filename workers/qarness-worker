@@ -1,0 +1,18 @@
+#!/bin/sh
+role=$1
+case "${2:-}" in
+    identify)
+        printf '{"role":"%s","worker_protocol":"1.0.0"}\n' "$role"
+        ;;
+    hold)
+        trap 'exit 0' TERM INT
+        while :; do
+            sleep 86400 &
+            wait "$!"
+        done
+        ;;
+    *)
+        printf 'usage: qarness-worker {identify|hold}\n' >&2
+        exit 2
+        ;;
+esac

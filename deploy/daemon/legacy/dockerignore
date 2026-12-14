@@ -1,0 +1,17 @@
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!daemon/
+!daemon/qarness_daemon/
+!daemon/qarness_daemon/**
+!runner/
+!runner/qarness_exec/
+!runner/qarness_exec/**
+!deploy/
+!deploy/qarness_release/
+!deploy/qarness_release/**
+!workers/
+!workers/qarness-worker
+**/__pycache__/
+**/*.pyc
