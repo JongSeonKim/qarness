@@ -61,6 +61,42 @@ async def test_closed_stack_is_ready_and_hides_setup(
         assert (await client.get('/setup')).status_code == 404
 
 
+async def test_gate_recovers_when_closed_installation_is_readable_again(
+    settings: Settings, pg: asyncpg.Connection, tmp_path: Path
+) -> None:
+    """설치 조회에 실패하면 503을 응답하고, 복구되면 설정 완료 상태의 경로 제한을 적용한다."""
+    await _initialize(settings, tmp_path)
+    await close_installation(pg)
+    api_path = '/api/v1/console/projects'
+
+    async with stack.running_app(settings) as client:
+        await pg.execute('ALTER TABLE installation RENAME COLUMN state TO unavailable_state')
+        try:
+            api = await client.get(api_path)
+            assert api.status_code == 503
+            assert api.headers['cache-control'] == 'no-store'
+            body = api.json()
+            assert body == {'code': 'UNAVAILABLE', 'reason': body['reason'], 'retryable': True}
+            assert body['reason']
+
+            for path in ('/setup', '/projects'):
+                page = await client.get(path, headers={'Accept': 'text/html'})
+                assert page.status_code == 503
+                assert page.headers['content-type'].startswith('text/html')
+                assert page.headers['cache-control'] == 'no-store'
+                assert 'location' not in page.headers
+
+            assert (await client.get('/health')).status_code == 200
+            ready = await client.get('/ready')
+            assert (ready.status_code, ready.json()) == (503, {'state': 'unavailable'})
+        finally:
+            await pg.execute('ALTER TABLE installation RENAME COLUMN unavailable_state TO state')
+
+        assert (await client.get(api_path)).status_code == 404
+        assert (await client.get('/projects')).status_code == 404
+        assert (await client.get('/setup')).text == 'Not Found'
+
+
 async def test_instance_mismatch_is_unavailable_and_blocks_startup(
     settings_for: Callable[..., Settings], tmp_path: Path
 ) -> None:

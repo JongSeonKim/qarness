@@ -10,6 +10,7 @@ name: qarness-web-local
 x-app: &app
   image: qarness-web:${QW_IMAGE_TAG:-local}
   pull_policy: never
+  tmpfs: ["/run/qarness-secrets:mode=0700,uid=10001,gid=10001"]
   environment: &app-env
     QW_INSTANCE_ID: ${QW_INSTANCE_ID:?stack.env에 QW_INSTANCE_ID를 넣으세요}
     QW_PUBLIC_ORIGIN: ${QW_PUBLIC_ORIGIN:-http://127.0.0.1:59010}

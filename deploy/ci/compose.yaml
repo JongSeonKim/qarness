@@ -10,7 +10,23 @@
 # 버킷(legacy-evidence)에만 권한이 있다. 시험은 앱 신원이 미끼 버킷에 닿지 못하는지 확인한다.
 name: qarness-web-ci
 
+# 격리 시험에서 컨트롤러 이미지 진입점을 직접 실행한다.
+x-entrypoint-test: &entrypoint-test
+  profiles: [entrypoint-test]
+  image: qarness-web:ci-entrypoint
+  build:
+    context: ../..
+  tmpfs: ["/run/qarness-secrets:mode=0700,uid=10001,gid=10001"]
+  secrets: [qw_db_password]
+
 services:
+  api:
+    <<: *entrypoint-test
+
+  init:
+    <<: *entrypoint-test
+    healthcheck: {disable: true}
+
   postgres:
     image: postgres:17
     environment:
@@ -55,6 +71,9 @@ services:
         done
     depends_on:
       seaweedfs: {condition: service_healthy}
+
+secrets:
+  qw_db_password: {file: "${QW_CI_ENTRYPOINT_TEST_SECRET:-/dev/null}"}
 
 configs:
   s3_identities:

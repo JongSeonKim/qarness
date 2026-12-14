@@ -108,6 +108,37 @@ def test_local_stack_volumes_bucket_and_secrets_are_its_own(tmp_path: Path) -> N
     )
 
 
+def test_entrypoint_copies_secrets_to_tmpfs(tmp_path: Path) -> None:
+    """CI 컨테이너의 앱 사용자가 tmpfs에 복사된 0400 비밀 파일을 읽는다."""
+    source = tmp_path / 'test-secret'
+    source.write_text('entrypoint-test-fixture', encoding='utf-8')
+    source.chmod(0o600)
+    env = os.environ | {'QW_CI_ENTRYPOINT_TEST_SECRET': str(source)}
+    compose = [
+        *_compose(),
+        '-p',
+        'qarness-web-ci',
+        '-f',
+        str(ROOT / 'deploy/ci/compose.yaml'),
+        '--profile',
+        'entrypoint-test',
+    ]
+    subprocess.run([*compose, 'build', 'api'], check=True, env=env)
+    check_mount = """
+        target=/run/qarness-secrets
+        test "$(stat -f -c '%T' "$target")" = tmpfs
+        test "$(stat -c '%a:%u:%g' "$target")" = 700:10001:10001
+        test "$(stat -c '%a:%u:%g' "$target/qw_db_password")" = 400:10001:10001
+        test "$(cat "$target/qw_db_password")" = entrypoint-test-fixture
+    """
+    for service in ('api', 'init'):
+        subprocess.run(
+            [*compose, 'run', '--rm', '--no-deps', service, 'sh', '-ec', check_mount],
+            check=True,
+            env=env,
+        )
+
+
 def test_cookie_and_token_identity_differ_from_legacy() -> None:
     """쿠키 이름과 JWT issuer·audience가 옛 스택 형식과 다르다."""
     assert {conf.ACCESS_COOKIE, conf.REFRESH_COOKIE} == {'__Host-qw_access', '__Host-qw_refresh'}
