@@ -5,10 +5,10 @@ build-backend = "hatchling.build"
 [project]
 name = "qarness-runner"
 version = "0.1.0"
-description = "qarness macOS daemon and Docker worker run manager"
+description = "qarness daemon (Linux OCI image) and Docker worker run manager"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
-dependencies = []
+dependencies = ["cryptography==51.0.1", "rfc8785==0.1.4"]
 
 [project.scripts]
 qarness-runner = "qarness_daemon.cli:main"
