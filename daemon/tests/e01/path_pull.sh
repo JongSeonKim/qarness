@@ -1,4 +1,3 @@
-# E01 arch-epic-daemon-connection-readiness.md, "OCI 설치와 자동 시작" from qarness planning repo a57da4e (formerly vault 55bfc06).
 set -eu
 platform=$(jq -er '.linux_platform' release.json)
 channel=$(jq -er '.channel | select(. == "test" or . == "production")' release.json)
@@ -20,8 +19,10 @@ do
     review) review_ref=$ref ;;
   esac
 done
-for ref in "$daemon_ref" "$tc_ref" "$review_ref"
+for role in daemon tc review
 do
+  ref=$(jq -er --arg role "$role" '.images[$role]' release.json)
   docker image pull --platform "$platform" "$ref"
   test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = "$platform"
+  test "$(docker image inspect --format '{{index .Config.Labels "org.qarness.role"}}' "$ref")" = "$role"
 done

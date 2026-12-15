@@ -120,6 +120,7 @@ for fw in iptables ip6tables; do egress_jumps "$fw" add; done
     [
         ('', '', True),
         ('after-cutover', 'post-cutover rules changed', False),
+        ('cutover-reject', 'could not verify zero non-registry packets after name cutover', False),
         ('before-upload', 'pre-upload rules changed', False),
         ('preflight-reject', 'could not verify zero non-registry packets before upload', False),
         ('cgroup', 'could not move registry client into its cgroup', False),
@@ -186,7 +187,7 @@ assert_registry_tls() {
     local probe_pid
     probe_pid=$(exec sh -c 'printf "%s\\n" "$PPID"')
     [[ $(process_cgroup "$probe_pid") == "/$client_group" ]] || fail 'TLS preflight was outside the filter'
-    [[ -e "$scratch/post-cutover-check" ]] || fail 'TLS preflight ran before the post-cutover check'
+    [[ -e "$scratch/post-cutover-counters" ]] || fail 'TLS preflight ran before the post-cutover counters'
 }
 assert_registry_clients() {
     [[ -e "$scratch/engine-ready" ]] || fail 'manifest probe ran before the resolver cache expired'
@@ -207,9 +208,8 @@ uv() {
 }
 make_release() { :; }
 external_verify() { :; }
-prepare_trust() { :; }
+prepare_install() { :; }
 counterexamples() { :; }
-trust_counterexamples() { :; }
 install_release() { :; }
 registry_summary() { :; }
 
@@ -255,12 +255,19 @@ sudo() {
                     printf '1 50 REJECT\\n'
                     return 0
                 fi
-            else
+            elif [[ -e "$scratch/preflight" ]]; then
                 [[ -e "$scratch/pre-upload-check" ]] || fail 'counters were read before the pre-upload firewall check'
                 if [[ "$failure" == preflight-reject && "$1" == iptables ]]; then
                     printf '1 50 REJECT\\n'
                     return 0
                 fi
+            else
+                [[ -e "$scratch/post-cutover-check" ]] || fail 'counters ran before the post-cutover firewall check'
+                if [[ "$failure" == cutover-reject && "$1" == iptables ]]; then
+                    printf '1 50 REJECT\\n'
+                    return 0
+                fi
+                [[ "$1" != ip6tables ]] || touch "$scratch/post-cutover-counters"
             fi
             if [[ -e "$scratch/rejected" ]]; then printf '1 50 REJECT\\n'
             else printf '0 0 REJECT\\n'; fi

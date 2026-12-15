@@ -1,0 +1,235 @@
+# E01 프로토콜 1.0.0 브라우저 승인·대몬 토큰·세션 점유 시험
+protocol: '1.0.0'
+fixtures:
+  id: &id 01010101-0101-4101-8101-010101010101
+  request: &request 02020202-0202-4202-8202-020202020202
+  digest: &digest 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+  pair: &pair {name: test, os: macOS, runtime: docker_desktop, linux_platform: linux/arm64, manifest_sha256: *digest}
+  connect: &connect {device_id: *id, generation: 1, attempt_id: *request, manifest_sha256: *digest}
+  synthetic: &synthetic 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+  time: &time '2000-01-01T00:00:00Z'
+  deadline: &deadline '2000-01-01T00:01:00Z'
+  tokenExpiry: &tokenExpiry '2000-03-31T00:00:00Z'
+  claimable: &claimable {kind: replacement, phase: claimable, deadlineAt: *deadline}
+  issued: &issued {kind: replacement, phase: issued, deadlineAt: *deadline}
+  conflict: &conflict {connection: conflict, deviceId: *id, tokenState: active, tokenExpiresAt: *tokenExpiry, pendingPairing: null, deviceName: laptop, generation: 1, lastSeenAt: *time, history: [], version: 2, os: Linux, runtime: docker_rootless, linuxPlatform: linux/amd64}
+  pending: &pending {<<: *conflict, connection: unconfirmed, generation: 2, lastSeenAt: null, tokenState: none, tokenExpiresAt: null, pendingPairing: *claimable}
+  approval: &approval {phase: awaiting_approval, name: test, os: macOS, runtime: docker_desktop, linuxPlatform: linux/arm64, code: ABCD-2345, createdAt: '2000-01-01T00:00:00Z', expiresAt: '2000-01-01T00:05:00Z', generation: 0, impactHash: *digest, previousDevice: null, running: 0, waiting: 0, reviewing: 0, waitingReview: 0}
+  previous: &previous {tokenState: active, tokenExpiresAt: *tokenExpiry, name: old, os: Linux, runtime: docker_rootless, linuxPlatform: linux/amd64, conflict: true}
+  ready: &ready {state: ready, reason: null}
+  socket: &socket {state: not_ready, reason: socket_unavailable}
+  engine: &engine {state: not_ready, reason: engine_not_running}
+  subpath: &subpath {state: not_ready, reason: volume_subpath_unsupported}
+  unknown: &unknown {state: unknown, reason: null}
+  failed: &failed {state: not_ready, reason: undetermined}
+  capacity: &capacity {used: 0, total: 1}
+  login: &login {login: unknown, models: [], checked_at: *time, quota: unknown}
+  role: &role {revision: 0, selection: null, readiness: unknown}
+  heartbeat: &heartbeat
+    device_id: *id
+    generation: 1
+    session_id: *request
+    seq: 1
+    protocol: '1.0.0'
+    runner_release: candidate
+    manifest_sha256: *digest
+    integrity: verified
+    providers: {codex: *login, claude: *login}
+    roles: {tc: *role, review: *role}
+    slots: {<<: *capacity, by_provider: {codex: *capacity, claude: *capacity}}
+  webLogin: &webLogin {login: unknown, models: [], checkedAt: *time, quota: unknown}
+  card: &card {desiredRevision: 0, appliedRevision: 0, desired: null, applied: null, state: unset, readiness: unknown, reason: null}
+  connected: &connected
+    <<: *conflict
+    connection: connected
+    runnerRelease: candidate
+    slots: *capacity
+    providers: {codex: *webLogin, claude: *webLogin}
+    roles: {tc: *card, review: *card}
+cases:
+  - [Pair, true, *pair]
+  - [Pair, true, {<<: *pair, os: Linux, runtime: docker_rootless, linux_platform: linux/amd64}]
+  - [Pair, true, {<<: *pair, os: Linux, runtime: docker_dedicated}]
+  - [Pair, false, {<<: *pair, runtime: docker_rootless}]
+  - [Pair, false, {<<: *pair, os: Linux}]
+  - [Pair, false, {<<: *pair, os: Windows}]
+  - [Pair, false, {<<: *pair, name: '  '}]
+  - [Pair, false, {<<: *pair, linux_platform: linux/386}]
+  - [Pair, false, {<<: *pair, daemon_token: dummy}]
+  - [ApprovalView, true, *approval]
+  - [ApprovalView, true, {<<: *approval, generation: 1, previousDevice: *previous}]
+  - [ApprovalView, false, {<<: *approval, previousDevice: *previous}]
+  - [ApprovalView, false, {<<: *approval, generation: 1, previousDevice: {<<: *previous, runtime: docker_desktop}}]
+  - [ApprovalView, false, {<<: *approval, runtime: docker_rootless}]
+  - [ApprovalView, true, {<<: *approval, generation: 1, previousDevice: {<<: *previous, conflict: false, tokenState: expired}}]
+  - [ApprovalView, true, {<<: *approval, generation: 1, previousDevice: {<<: *previous, conflict: false, tokenState: revoked}}]
+  - [ApprovalView, false, {<<: *approval, generation: 1, previousDevice: {<<: *previous, tokenState: unknown}}]
+  - [ApprovalView, false, {<<: *approval, phase: issued}]
+  - [ApprovalView, true, {<<: *claimable, generation: 2}]
+  - [ApprovalView, true, {<<: *issued, generation: 2}]
+  - [ApprovalView, true, {phase: activated, kind: replacement, generation: 2, deadlineAt: null}]
+  - [ApprovalView, false, {<<: *issued, generation: 2, deadlineAt: null}]
+  - [ApprovalView, false, {<<: *claimable, generation: 2, claimSecret: *synthetic}]
+  - [ApprovalView, false, {<<: *issued, generation: 2, daemonToken: *synthetic}]
+  # Connect의 버전은 헤더에만 둔다. 같은 버전이어도 본문에는 허용하지 않는다.
+  - [Connect, true, *connect]
+  - [Connect, false, {<<: *connect, protocol: '1.0.0'}]
+  - [Connect, false, {<<: *connect, protocol: '1.1.0'}]
+  - [Connect, false, {device_id: *id, generation: 1, attempt_id: *request}]
+  - [Connect, false, {device_id: *id, generation: 1, manifest_sha256: *digest}]
+  - [Connect, false, {<<: *connect, attempt_id: invalid}]
+  - [PairRef, true, {request_id: *request, code: ABCD-2345, expires_at: *time, claim_secret: *synthetic}]
+  - [Claim, true, {claim_secret: *synthetic}]
+  - [Claim, false, {code: ABCD-2345}]
+  - [Claim, false, {claim_secret: short}]
+  - [Claimed, true, {device_id: *id, generation: 1, daemon_token: *synthetic, expires_at: *time}]
+  - [Claimed, false, {device_id: *id, generation: 1, daemon_token: *synthetic}]
+  - [Session, true, {session_id: *id, token: *synthetic, expires_at: *time}]
+  - [Revoke, true, {deviceId: *id, expectedGeneration: 1}]
+  - [Revoke, false, {deviceId: *id, expectedGeneration: 0}]
+  - [Registration, true, {device_id: *id, generation: 1, state: DEVICE_REVOKED}]
+  - [Heartbeat, true, {<<: *heartbeat, docker: *ready}]
+  - [Heartbeat, true, {<<: *heartbeat, docker: *engine}]
+  - [Heartbeat, true, {<<: *heartbeat, docker: *socket}]
+  - [Heartbeat, true, {<<: *heartbeat, docker: *subpath}]
+  - [Heartbeat, true, {<<: *heartbeat, docker: *unknown}]
+  - [Heartbeat, true, {<<: *heartbeat, docker: *failed}]
+  - [Heartbeat, false, *heartbeat]
+  - [Heartbeat, false, {<<: *heartbeat, docker: {state: not_ready, reason: null}}]
+  - [Heartbeat, false, {<<: *heartbeat, docker: {state: ready, reason: socket_unavailable}}]
+  - [Heartbeat, false, {<<: *heartbeat, docker: {state: unknown, reason: engine_not_running}}]
+  - [Heartbeat, false, {<<: *heartbeat, docker: {state: not_ready, reason: image_pending}}]
+  - [Heartbeat, false, {<<: *heartbeat, docker: {<<: *socket, path: private}}]
+  - [ConsoleView, true, {<<: *connected, docker: *ready}]
+  - [ConsoleView, true, {<<: *connected, docker: *engine}]
+  - [ConsoleView, true, {<<: *connected, docker: *socket}]
+  - [ConsoleView, true, {<<: *connected, docker: *subpath}]
+  - [ConsoleView, true, {<<: *connected, docker: *unknown}]
+  - [ConsoleView, true, {<<: *connected, docker: *failed}]
+  - [ConsoleView, false, *connected]
+  - [ConsoleView, false, {<<: *connected, docker: {state: not_ready}}]
+  - [ConsoleView, false, {<<: *connected, docker: {state: not_ready, reason: arbitrary}}]
+  - [ConsoleView, true, *conflict]
+  - [ConsoleView, true, {<<: *conflict, connection: offline, tokenState: expired}]
+  - [ConsoleView, true, {<<: *conflict, connection: offline, tokenState: revoked}]
+  - [ConsoleView, true, {<<: *conflict, tokenState: expired}]
+  - [ConsoleView, false, {<<: *conflict, tokenState: revoked, tokenExpiresAt: null}]
+  - [ConsoleView, false, {<<: *conflict, tokenState: invalid}]
+  - [ConsoleView, false, {<<: *connected, docker: *ready, tokenState: expired}]
+  - [ConsoleView, false, {<<: *connected, docker: *ready, tokenState: revoked}]
+  - [ConsoleView, true, *pending]
+  - [ConsoleView, true, {<<: *pending, pendingPairing: {<<: *claimable, kind: initial}}]
+  - [ConsoleView, true, {<<: *pending, tokenState: issued, tokenExpiresAt: *tokenExpiry, pendingPairing: *issued}]
+  - [ConsoleView, false, {<<: *pending, pendingPairing: null}]
+  - [ConsoleView, false, {<<: *pending, pendingPairing: *issued}]
+  - [ConsoleView, false, {<<: *pending, tokenExpiresAt: *tokenExpiry}]
+  - [ConsoleView, false, {<<: *pending, pendingPairing: {kind: replacement, phase: claimable}}]
+  - [ConsoleView, false, {<<: *pending, pendingPairing: {<<: *claimable, phase: activated}}]
+  - [ConsoleView, false, {<<: *pending, tokenState: issued, tokenExpiresAt: *tokenExpiry, pendingPairing: null}]
+  - [ConsoleView, false, {<<: *conflict, daemonToken: *synthetic}]
+  - [ConsoleView, false, {<<: *conflict, tokenExpiresAt: null}]
+  - [ConsoleView, false, {<<: *conflict, docker: *ready}]
+  - [ConsoleView, false, {<<: *conflict, connection: offline, docker: *engine}]
+  - [ConsoleView, true, {<<: *conflict, connection: unconfirmed}]
+  - [ConsoleView, false, {<<: *conflict, deviceName: ''}]
+  - [ConsoleView, false, {<<: *conflict, lastSeenAt: null}]
+  - [ConsoleView, false, {<<: *conflict, generation: 0}]
+  - [Error, true, {code: SESSION_CONFLICT, reason: conflict, retryable: false}]
+  - [Error, false, {code: SESSION_CONFLICT, reason: conflict, retryable: true}]
+  - [Error, true, {code: SESSION_IN_USE, reason: retry, retryable: true}]
+  - [Error, false, {code: SESSION_IN_USE, reason: retry, retryable: false}]
+  - [InstallOption, true, &option {runnerRelease: candidate, linuxPlatform: linux/arm64, manifestSha256: *digest, installUrl: 'https://qa.example.org/runner', protocol: '1.0.0', channel: test}]
+  - [InstallOption, false, {<<: *option, manifestSha256: invalid}]
+  - [ConsoleView, true, &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, installations: [*option], tokenState: none, tokenExpiresAt: null, pendingPairing: null}]
+  - [ConsoleView, false, {<<: *empty, tokenState: active, tokenExpiresAt: *tokenExpiry}]
+  - [ConsoleView, false, {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, tokenExpiresAt: null, pendingPairing: null}]
+  - [Error, true, &update {code: UPDATE_REQUIRED, reason: update, retryable: false, target: &target {required_release: candidate, install_url: 'https://qa.example.org/runner'}}]
+  - [Error, false, {code: UPDATE_REQUIRED, reason: update, retryable: false}]
+  - [Error, false, {<<: *update, target: {required_release: candidate}}]
+  - [Error, false, {<<: *update, target: {install_url: 'https://qa.example.org/runner'}}]
+  - [Error, false, {<<: *update, target: {<<: *target, expected_seq: 1}}]
+  - [Error, false, {<<: *update, retryable: true}]
+  - [Heartbeat, false, {<<: *heartbeat, docker: *ready, seq: 0}]
+transitions:
+  - [idle, authenticated_connect, active]
+  - [active, renew, active]
+  - [active, close, idle]
+  - [active, competing_connect, probing]
+  - [probing, competing_connect, probing]
+  - [probing, renew, probing]
+  - [probing, close, idle]
+  - [probing, offline, idle]
+  - [probing, confirmed_overlap, conflict]
+  - [conflict, authenticated_connect, null]
+  - [conflict, offline, null]
+  - [conflict, close, null]
+  - [conflict, web_replacement, revoked]
+  - [active, revoke, revoked]
+  - [revoked, authenticated_connect, null]
+# POST D/pairings. null은 헤더 누락이다. 승인된 digest가 하나인 채널을 사용한다.
+# protocol, manifest_sha256, status, code
+release_headers:
+  - ['1.0.0', *digest, 201, null]
+  - [null, *digest, 409, UPDATE_REQUIRED]
+  - ['1.0.0', null, 409, UPDATE_REQUIRED]
+  - [null, null, 409, UPDATE_REQUIRED]
+  - ['1.1.0', *digest, 409, UPDATE_REQUIRED]
+  - ['1.0.0', 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF', 409, UPDATE_REQUIRED]
+  - ['1.0.0', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 409, UPDATE_REQUIRED]
+  - ['1.0.0', 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 409, UPDATE_REQUIRED]
+# 서버 경과 초, 승인 가능 여부. 인수 기한은 승인 시점부터 따로 센다.
+approval_window: [[299, true], [300, false]]
+# 승인 뒤 경과 초(null은 승인 전), 인수 비밀 일치, 이미 인수함, 상태, 오류
+claims:
+  - [null, true, false, 202, null]
+  - [0, false, false, 401, INVALID_CLAIM]
+  - [59, true, false, 200, null]
+  - [59, true, true, 409, PAIRING_USED]
+  - [60, true, false, 409, PAIRING_EXPIRED]
+# 발급 뒤 경과 초, 토큰 상태, 세션 개설 허용 여부
+token_lifetime:
+  - [7775999, active, true]
+  - [7776000, active, false]
+  - [1, revoked, false]
+  - [1, replaced, false]
+# 상태, 마지막 유효 신호 뒤 경과 초, 탐지 뒤 증가 신호 수, 동일 시도 재접속, 결과
+lease_connect:
+  - [idle, 0, 0, false, issued]
+  - [active, 5, 0, false, SESSION_IN_USE]
+  - [active, 10, 0, false, SESSION_IN_USE]
+  - [probing, 29, 1, true, SESSION_IN_USE]
+  - [probing, 1, 2, false, SESSION_IN_USE]
+  - [probing, 1, 2, true, SESSION_CONFLICT]
+  - [conflict, 31, 0, false, SESSION_CONFLICT]
+  - [active, 30, 0, false, issued]
+  - [probing, 30, 1, true, issued]
+# 토큰 해시·기기·세대 일치, 서버의 교체 완료, 등록 상태 응답, 이전 세대 정리 시작 허용
+cleanup:
+  - [true, true, DEVICE_REVOKED, true]
+  - [false, true, DEVICE_REVOKED, false]
+  - [true, false, INVALID_TOKEN, false]
+  - [true, true, HTTP_401, false]
+  - [true, true, HTTP_403, false]
+  - [true, false, TOKEN_EXPIRED, false]
+  - [true, false, SESSION_EXPIRED, false]
+  - [true, true, NETWORK_ERROR, false]
+# 요청 ID, seq, 본문 바이트 표지, status, code, 마지막 수신 시각 갱신
+heartbeat_flow:
+  - [r1, 1, first, 200, null, true]
+  - [r2, 3, next, 200, null, true]
+  - [r3, 3, next, 200, null, false]
+  - [r3, 3, next, 200, null, false]
+  - [r4, 3, changed_field, 409, SEQUENCE_CONFLICT, false]
+  - [r5, 3, whitespace_only, 409, SEQUENCE_CONFLICT, false]
+  - [r6, 1, first, 409, SEQUENCE_CONFLICT, false]
+  - [r7, 3, next, 200, null, false]
+# 같은 세션에서 서로 다른 요청 ID로 순서대로 전송한다.
+heartbeat_same_seq:
+  - [03030303-0303-4303-8303-030303030301, {<<: *heartbeat, docker: *ready}, 200, null, true]
+  - [03030303-0303-4303-8303-030303030302, {<<: *heartbeat, docker: *socket}, 409, SEQUENCE_CONFLICT, false]
+# 대몬 복구 시험. status, code, 순번 충돌 복구 절차(다른 오류는 각 오류의 규칙을 따른다)
+heartbeat_recovery:
+  - [409, SEQUENCE_CONFLICT, [pause_new_work, renew_current_session, reconcile, heartbeat_seq_1]]
+  - [409, SESSION_CONFLICT, []]
+  - [409, UPDATE_REQUIRED, []]
+  - [401, SESSION_EXPIRED, []]

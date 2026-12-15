@@ -10,6 +10,6 @@
 !daemon/qarness_exec/**
 !protocol/
 !protocol/pyproject.toml
-!protocol/qarness_release/
-!protocol/qarness_release/**
+!protocol/qarness_protocol/
+!protocol/qarness_protocol/**
 **/__pycache__

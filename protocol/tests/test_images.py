@@ -1,7 +1,7 @@
 import pytest
 
-from qarness_release.errors import ErrorCode, ReleaseError
-from qarness_release.images import PinnedImage, parse_pinned_image
+from qarness_protocol.errors import ErrorCode, ReleaseError
+from qarness_protocol.images import PinnedImage, parse_pinned_image
 
 pytestmark = pytest.mark.unit
 

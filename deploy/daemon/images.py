@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 from typing import TypedDict, cast
 
-from qarness_release.images import RELEASE_IMAGE_PATTERN, parse_pinned_image
+from qarness_protocol.images import RELEASE_IMAGE_PATTERN, parse_pinned_image
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ('linux/arm64', 'linux/amd64')

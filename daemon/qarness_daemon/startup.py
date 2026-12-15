@@ -11,15 +11,16 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO, cast
+from typing import TYPE_CHECKING, TextIO, cast
 from urllib.parse import urlsplit
 
 from qarness_exec.engine import CONTAINER_ID, IMAGE_ID, Engine, EngineError, json_object
-from qarness_release.canonical import parse_json
-from qarness_release.errors import ErrorCode, ReleaseError
-from qarness_release.images import release_images
+from qarness_protocol.errors import ErrorCode, ReleaseError
 
-from .trust import ReleaseApproval, verify_approved_release
+from .trust import verify_approved_release
+
+if TYPE_CHECKING:
+    from qarness_protocol.channel import Channel
 
 _RUNTIMES = {'macos': ('docker_desktop',), 'linux': ('docker_rootless', 'docker_dedicated')}
 _MANIFEST_TYPES = {
@@ -61,18 +62,16 @@ def validate_install_args(origin: str, host_os: str, runtime: str) -> None:
         raise StartupError('RUNTIME_INVALID', 'runtime is unsupported for the selected host OS')
 
 
-def read_approved_metadata(approval: ReleaseApproval) -> CheckedMetadata:
+def read_approved_metadata(expected_sha256: str, channel: Channel) -> CheckedMetadata:
     release = verify_approved_release(
-        approval,
-        Path(os.environ.get('QARNESS_RELEASE_MANIFEST', '/release/release.json')),
-        Path(os.environ.get('QARNESS_RELEASE_SIGNATURE', '/release/release.sig')),
+        Path(os.environ.get('QARNESS_RELEASE_MANIFEST', '/release/release.json')), expected_sha256, channel
     )
-    fields = cast('dict[str, object]', parse_json(release.canonical_bytes))
-    platform = fields.get('linux_platform')
+    platform = release.fields.get('linux_platform')
     if not isinstance(platform, str) or platform not in ('linux/amd64', 'linux/arm64'):
         raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'invalid release linux_platform')
-    refs = release_images(fields.get('images'), approval.channel)
-    return CheckedMetadata(release.manifest_sha256, platform, refs)
+    if release.fields.get('protocol') != '1.0.0' or release.fields.get('worker_protocol') != '1.0.0':
+        raise ReleaseError(ErrorCode.MALFORMED, 'unsupported release protocol')
+    return CheckedMetadata(release.manifest_sha256, platform, release.images)
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,8 +162,8 @@ def _idle(release: CheckedRelease) -> None:
         signal.signal(signal.SIGTERM, term)
 
 
-def start(origin: str, host_os: str, runtime: str, approval: ReleaseApproval) -> None:
-    metadata = read_approved_metadata(approval)
+def start(origin: str, host_os: str, runtime: str, expected_sha256: str, channel: Channel) -> None:
+    metadata = read_approved_metadata(expected_sha256, channel)
     validate_install_args(origin, host_os, runtime)
     engine = Engine.from_env()
     engine.ping()

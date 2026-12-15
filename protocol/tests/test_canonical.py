@@ -3,8 +3,8 @@ import struct
 
 import pytest
 
-from qarness_release.canonical import canonical_bytes, manifest_sha256, parse_json
-from qarness_release.errors import ErrorCode, ReleaseError
+from qarness_protocol.canonical import canonical_bytes, manifest_sha256, parse_json
+from qarness_protocol.errors import ErrorCode, ReleaseError
 
 pytestmark = pytest.mark.unit
 

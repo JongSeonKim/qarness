@@ -34,7 +34,7 @@
 | `backend/alembic/`, `backend/scripts/` | 마이그레이션, 초기화와 운영 명령 |
 | `backend/app/<feature>/` | 기능별 API·스키마·도메인·서비스·CRUD·모델 |
 | `frontend/` | React 콘솔 |
-| `contracts/daemon/<version>/`, `contracts/source/`, `contracts/tooling/` | 대몬 계약 묶음, 출처를 기록한 계약 원본 사본, 생성·검증 도구 |
+| `protocol/contracts/daemon/<version>/`, `protocol/contracts/source/`, `protocol/contracts/tooling/` | 대몬 계약 묶음, 출처를 기록한 계약 원본 사본, 생성·검증 도구 |
 | `deploy/` | 로컬·테스트 스택과 컨트롤러 이미지 |
 | `tools/author_mcp/` | 독립 설치 가능한 stdio MCP wheel |
 | `tests/` | 서버 및 계약 테스트 |

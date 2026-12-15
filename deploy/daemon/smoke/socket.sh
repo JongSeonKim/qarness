@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# E01 puts trust, probe, run, and interactive pairing in one fenced block. Take verbatim
-# slices and fail if a boundary moves. Only standalone socket measurements omit trust.
+# E01 puts approval, probe, run, and interactive pairing in one fenced block. Take verbatim
+# slices and fail if a boundary moves. Only standalone socket measurements omit the approval preflight.
 e01_socket_script() {
     local start=$1 stop=$2
     awk -v start="$start" -v stop="$stop" '
@@ -34,12 +34,12 @@ e01_install_prefix() (
     printf '%s\n)\n' "$block" | sh
 )
 
-trust_preflight() {
+install_preflight() {
     e01_install_prefix "$1" 'endpoint='
 }
 
 e01_start() {
-    e01_install_prefix "$1" 'if [ "$TRUST_ACTION" = install ]; then' "${2:-}"
+    e01_install_prefix "$1" 'if [ "$INSTALL_ACTION" = install ]; then' "${2:-}"
     assert_container_network qarness-daemon bridge
 }
 

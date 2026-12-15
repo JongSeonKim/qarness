@@ -1,0 +1,651 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: E01 기기 등록·준비·설정·모델 계약
+description: 경로별 자료형은 $defs를 사용한다. 모든 대몬 호출에 E05의 버전과 릴리스 헤더를 요구한다.
+# 소유자 결정, 2026-12-15
+x-protocol: "1.0.0"
+x-prefix: {D: /api/v1/daemon, C: /api/v1/console}
+x-daemon-headers: [X-Qarness-Protocol, X-Qarness-Release]
+x-headers:
+  X-Qarness-Protocol: {const: "1.0.0"}
+  X-Qarness-Release:
+    type: string
+    pattern: '^[0-9a-f]{64}$'
+    x-source: manifest_sha256
+    x-digest: SHA256(RFC8785(Release))
+    x-bind-to: [pairing, session]
+  X-Qarness-Request-Id: {$ref: '#/$defs/Id'}
+x-daemon-error-body: Error
+x-runtime:
+  supported: {macOS: [docker_desktop], Linux: [docker_rootless, docker_dedicated]}
+  platforms: [linux/arm64, linux/amd64]
+  restart: unless-stopped
+  volumes: [daemon_token, login_codex, login_claude, journal, evidence]
+  evidence_scope: volume_subpath_per_launch
+  pairing:
+    approval: authenticated_browser_and_code_comparison
+    deadline_from: {code: requested_at, claim: approved_at, first_session: issued_at}
+    cache_control: no-store
+    claim_secret: {bytes: 32, server_storage: sha256, delivery: PairRef, consume: once_on_approved_claim}
+    bind: [request_id, origin, instance_id, manifest_sha256]
+    token_delivery: once_in_claim_response
+    claim_storage: memory_only_on_daemon
+  daemon_token:
+    bytes: 32
+    encoding: base64url_unpadded
+    server_storage: sha256
+    pc_storage: {file: owner_only, backup: false, worker_access: false}
+    valid_interval: 'issued_at <= now < expires_at'
+    revoke: 'POST C/me/daemon/revoke'
+    replace: 'POST C/daemon/pairings/{id}/approve'
+    revoked_hash_only: 'POST D/registration/status'
+    cleanup_requires: [authenticated_origin, matching_revoked_hash, matching_device_and_generation, committed_replacement, DEVICE_REVOKED]
+  lease:
+    store: PostgreSQL
+    unique_active: [owner_id]
+    session_storage: memory_only
+    session_credential: {bytes: 32, encoding: base64url_unpadded, independent_of_daemon_token: true}
+    server_storage: sha256
+    validate: [account, owner_id, device_id, generation, token_active, session_id, session_active, approved_release]
+    reference: last_increasing_heartbeat_or_first_session_issue
+    expires_no_later_than: daemon_token_expiry
+    validate_heartbeat: [current_session, within_lease, increasing_seq_for_liveness]
+    duplicate_heartbeat_extends_lease: false
+    transfer: atomic_retire_and_issue
+    renew: current_session_only_preserve_lease_clock
+    close: current_session_only_when_drained
+    on_timeout: fence_old_session_and_reconcile
+    release_started_jobs_on_timeout: false
+  active_conflict:
+    wait: SESSION_IN_USE
+    confirmed: SESSION_CONFLICT
+    old_heartbeats_after_probe: 2
+    require_same_attempt_retry: true
+    freeze: [assignment, launch, settings_change]
+    recovery: web_token_replacement
+  transition:
+    active: {renew: active, competing_connect: probing, close: idle, offline: idle, web_replacement: revoked, revoke: revoked}
+    probing: {renew: probing, competing_connect: probing, confirmed_overlap: conflict, close: idle, offline: idle, web_replacement: revoked, revoke: revoked}
+    idle: {authenticated_connect: active, web_replacement: revoked, revoke: revoked}
+    conflict: {web_replacement: revoked, revoke: revoked}
+    revoked: {}
+x-auth:
+  claim: [claim_secret]
+  daemon_token: ["Authorization: Bearer <daemon_token>"]
+  registration_status: ["Authorization: Bearer <daemon_token>"]
+  session: ["Authorization: Bearer <session>", X-Qarness-Request-Id]
+  human: [cookie, Origin, X-QA-User]
+x-http:
+  "POST D/pairings": {auth: none, input: Pair, output: PairRef, status: [201, 409, 422, 429]}
+  "GET C/daemon/pairings/{id}": {auth: human, output: ApprovalView, cache_control: no-store, status: [200, 401, 409]}
+  "POST C/daemon/pairings/{id}/approve": {auth: human, input: Approval, status: [204, 401, 403, 409, 422]}
+  "POST C/daemon/pairings/{id}/cancel": {auth: human, status: [204, 401, 409]}
+  "POST D/pairings/{id}/claim": {auth: claim, input: Claim, responses: {200: Claimed, 202: null}, status: [200, 202, 401, 409, 422, 429]}
+  "POST D/sessions": {auth: daemon_token, input: Connect, output: Session, status: [201, 401, 403, 409, 422]}
+  "POST D/sessions/renew": {auth: session, output: Session, status: [200, 401, 403, 409]}
+  "POST D/sessions/close": {auth: session, status: [204, 401, 403, 409]}
+  "POST D/registration/status": {auth: registration_status, input: StatusRequest, output: Registration, status: [200, 401, 403, 409, 422]}
+  "POST C/me/daemon/revoke": {auth: human, input: Revoke, status: [204, 401, 403, 409, 422]}
+  "POST D/heartbeat": {auth: session, input: Heartbeat, output: Receipt, status: [200, 401, 403, 409, 422]}
+  "GET C/me/daemon": {auth: human, output: ConsoleView, cache_control: no-store, status: [200, 401, 403]}
+  "PUT C/me/daemon/defaults/{role}": {auth: human, input: WebChange, header: Idempotency-Key, output: WebSaved, status: [202, 401, 403, 409, 422]}
+  "PUT D/defaults/{role}": {auth: session, input: Change, header: Idempotency-Key, output: Setting, status: [202, 401, 403, 409, 422]}
+  "GET D/defaults/{role}": {auth: session, output: SettingView, status: [200, 401, 403, 404, 409]}
+  "POST D/defaults/{role}/ack": {auth: session, input: Applied, status: [204, 401, 403, 409, 422]}
+x-timing-seconds: {code: 300, daemon_token: 7776000, claim: 60, session: 900, heartbeat: 5, unconfirmed: 10, offline: 30, provider_probe: 15, provider_stale: 30, first_session: 60}
+# D/* 경로 확인 후 적용한다. 설정 진입 제한은 웹 게이트가 먼저 처리한다.
+x-request-validation:
+  release_headers:
+    order: [route, release_headers, payload, authentication]
+    reject: [missing, protocol_mismatch, malformed_or_uppercase_digest, unapproved_combination]
+    error: {status: 409, code: UPDATE_REQUIRED, retryable: false, required_target: [required_release, install_url]}
+    target_source: approved_release_for_platform
+    unknown_platform: approved_channel_default_with_platform_selector
+  claim:
+    pending: 202
+    invalid: {status: 401, code: INVALID_CLAIM}
+    expired: {status: 409, code: PAIRING_EXPIRED}
+    consumed: {status: 409, code: PAIRING_USED}
+    consume_and_issue: atomic
+  registration_status:
+    replaced: {status: 200, state: DEVICE_REVOKED}
+    token_only: {status: 401, code: INVALID_TOKEN}
+    cleanup_on_auth_error: false
+  connect:
+    existing_session: {status: 409, code: SESSION_IN_USE, retryable: true}
+    overlap: {status: 409, code: SESSION_CONFLICT, retryable: false}
+    recheck_after_poll_and_before_commit: true
+    protocol_source: X-Qarness-Protocol
+    require_matching_header_and_payload: [manifest_sha256]
+    renew_does_not_clear_conflict: true
+  heartbeat:
+    scope: session_id
+    sender_first_seq: 1
+    sender_increment: 1
+    allow_receive_gaps: true
+    on_sequence_conflict:
+      trigger: {status: 409, code: SEQUENCE_CONFLICT}
+      steps: [pause_new_work, renew_current_session, reconcile, heartbeat_seq_1]
+      resume_after: fresh_heartbeat_accepted_and_ready
+      reuse_old_session: false
+    require_current_lease: true
+    compare: raw_body_sha256
+    higher: {status: 200, update_liveness: true}
+    equal_same: {status: 200, update_liveness: false, replay: accepted_seq}
+    equal_different: {status: 409, code: SEQUENCE_CONFLICT, update_liveness: false}
+    lower: {status: 409, code: SEQUENCE_CONFLICT, update_liveness: false}
+x-events:
+  settings_changed: {scope: device_generation, data: Notice}
+  daemon.defaults_changed: {scope: self, data: Invalidation}
+  daemon.readiness_changed: {scope: self, data: Invalidation}
+x-errors:
+  401: [INVALID_CLAIM, INVALID_TOKEN, TOKEN_EXPIRED, SESSION_EXPIRED]
+  403: [DEVICE_REVOKED, WRONG_OWNER, ACCOUNT_DISABLED]
+  409: [SESSION_IN_USE, SESSION_CONFLICT, PAIRING_EXPIRED, PAIRING_USED, STALE_GENERATION, STALE_IMPACT, STALE_REVISION, APPLY_PENDING, NOT_CONNECTED, LOGIN_REQUIRED, UPDATE_REQUIRED, SEQUENCE_CONFLICT]
+  404: [NOT_FOUND]
+  422: [INVALID_MODEL, INVALID_PAYLOAD]
+  429: [RATE_LIMITED]
+$defs:
+  Error:
+    type: object
+    additionalProperties: false
+    required: [code, reason, retryable]
+    properties:
+      code: {type: string, pattern: '^[A-Z][A-Z0-9_]{0,63}$'}
+      reason: {type: string, minLength: 1, maxLength: 256}
+      retryable: {type: boolean}
+      target: {$ref: '#/$defs/ErrorTarget'}
+    allOf:
+      - if: {properties: {code: {const: SESSION_IN_USE}}}
+        then: {properties: {retryable: {const: true}}}
+      - if: {properties: {code: {const: SESSION_CONFLICT}}}
+        then: {properties: {retryable: {const: false}}}
+    if: {properties: {code: {const: UPDATE_REQUIRED}}}
+    then:
+      required: [target]
+      properties:
+        retryable: {const: false}
+        target:
+          required: [required_release, install_url]
+          not: {required: [expected_seq]}
+    else:
+      properties:
+        target: {required: [expected_seq], maxProperties: 1}
+  ErrorTarget:
+    type: object
+    additionalProperties: false
+    properties:
+      expected_seq: {$ref: '#/$defs/Positive'}
+      required_release: {$ref: '#/$defs/Version'}
+      install_url: {type: string, format: uri, pattern: '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^?#]*)?$'}
+  Id: {type: string, format: uuid}
+  Time: {type: string, format: date-time}
+  Hash: {type: string, pattern: '^[0-9a-f]{64}$'}
+  Secret: {type: string, pattern: '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'}
+  Version: {type: string, minLength: 1, maxLength: 80}
+  Role: {enum: [tc, review]}
+  Provider: {enum: [codex, claude]}
+  Model: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'}
+  Positive: {type: integer, minimum: 1}
+  Count: {type: integer, minimum: 0}
+  Code: {type: string, pattern: '^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$'}
+  Platform: {enum: [linux/arm64, linux/amd64]}
+  Host:
+    type: object
+    required: [os, runtime]
+    properties:
+      os: {enum: [macOS, Linux]}
+      runtime: {enum: [docker_desktop, docker_rootless, docker_dedicated]}
+    if: {properties: {os: {const: macOS}}}
+    then: {properties: {runtime: {const: docker_desktop}}}
+    else: {properties: {runtime: {enum: [docker_rootless, docker_dedicated]}}}
+  Pair:
+    type: object
+    allOf: [{$ref: '#/$defs/Host'}]
+    unevaluatedProperties: false
+    required: [name, os, runtime, linux_platform, manifest_sha256]
+    properties:
+      name: {type: string, minLength: 1, maxLength: 64, pattern: '\S'}
+      linux_platform: {$ref: '#/$defs/Platform'}
+      manifest_sha256: {$ref: '#/$defs/Hash'}
+  PairRef:
+    type: object
+    additionalProperties: false
+    required: [request_id, code, expires_at, claim_secret]
+    properties:
+      request_id: {$ref: '#/$defs/Id'}
+      code: {$ref: '#/$defs/Code'}
+      claim_secret: {$ref: '#/$defs/Secret'}
+      expires_at: {$ref: '#/$defs/Time'}
+  PendingPairing:
+    type: object
+    additionalProperties: false
+    required: [kind, phase, deadlineAt]
+    properties:
+      kind: {enum: [initial, replacement]}
+      phase: {enum: [claimable, issued]}
+      deadlineAt:
+        description: claimable은 인수 기한, issued는 첫 세션 기한이다.
+        $ref: '#/$defs/Time'
+  PreviousDevice:
+    type: object
+    allOf: [{$ref: '#/$defs/Host'}]
+    unevaluatedProperties: false
+    required: [name, linuxPlatform, conflict, tokenState, tokenExpiresAt]
+    properties:
+      name: {$ref: '#/$defs/Pair/properties/name'}
+      linuxPlatform: {$ref: '#/$defs/Platform'}
+      conflict: {type: boolean}
+      tokenState: {enum: [active, expired, revoked]}
+      tokenExpiresAt: {$ref: '#/$defs/Time'}
+  ApprovalView:
+    description: 승인 전에는 확인 자료를, 승인 후에는 승인한 본인에게 해당 요청의 진행 상태만 반환한다.
+    oneOf: [{$ref: '#/$defs/ApprovalPrompt'}, {$ref: '#/$defs/ApprovalProgress'}]
+  ApprovalProgress:
+    type: object
+    additionalProperties: false
+    required: [phase, kind, generation, deadlineAt]
+    properties:
+      phase: {enum: [claimable, issued, activated]}
+      kind: {$ref: '#/$defs/PendingPairing/properties/kind'}
+      generation: {$ref: '#/$defs/Positive'}
+      deadlineAt: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]}
+    if: {properties: {phase: {const: activated}}}
+    then: {properties: {deadlineAt: {type: 'null'}}}
+    else: {properties: {deadlineAt: {$ref: '#/$defs/Time'}}}
+  ApprovalPrompt:
+    type: object
+    allOf: [{$ref: '#/$defs/Host'}]
+    unevaluatedProperties: false
+    required: [phase, name, os, runtime, linuxPlatform, code, createdAt, expiresAt, generation, impactHash, previousDevice, running, waiting, reviewing, waitingReview]
+    properties:
+      phase: {const: awaiting_approval}
+      name: {type: string, maxLength: 64}
+      linuxPlatform: {$ref: '#/$defs/Platform'}
+      code: {$ref: '#/$defs/Code'}
+      createdAt: {$ref: '#/$defs/Time'}
+      expiresAt: {$ref: '#/$defs/Time'}
+      generation: {$ref: '#/$defs/Count'}
+      impactHash: {$ref: '#/$defs/Hash'}
+      previousDevice: {oneOf: [{$ref: '#/$defs/PreviousDevice'}, {type: 'null'}]}
+      running: {$ref: '#/$defs/Count'}
+      waiting: {$ref: '#/$defs/Count'}
+      reviewing: {$ref: '#/$defs/Count'}
+      waitingReview: {$ref: '#/$defs/Count'}
+    if: {properties: {generation: {const: 0}}}
+    then: {properties: {previousDevice: {type: 'null'}}}
+  Approval:
+    type: object
+    additionalProperties: false
+    required: [expectedGeneration, impactHash, replace]
+    properties:
+      expectedGeneration: {$ref: '#/$defs/Count'}
+      impactHash: {$ref: '#/$defs/Hash'}
+      replace: {type: boolean}
+  Claim:
+    type: object
+    additionalProperties: false
+    required: [claim_secret]
+    properties: {claim_secret: {$ref: '#/$defs/Secret'}}
+  Revoke:
+    type: object
+    additionalProperties: false
+    required: [deviceId, expectedGeneration]
+    properties:
+      deviceId: {$ref: '#/$defs/Id'}
+      expectedGeneration: {$ref: '#/$defs/Positive'}
+  Device:
+    type: object
+    required: [device_id, generation]
+    properties:
+      device_id: {$ref: '#/$defs/Id'}
+      generation: {$ref: '#/$defs/Positive'}
+  Claimed:
+    allOf: [{$ref: '#/$defs/Device'}]
+    unevaluatedProperties: false
+    required: [daemon_token, expires_at]
+    properties:
+      daemon_token: {$ref: '#/$defs/Secret'}
+      expires_at: {$ref: '#/$defs/Time'}
+  Connect:
+    description: 프로토콜 버전은 X-Qarness-Protocol 헤더에서만 읽는다. 본문의 manifest_sha256은 X-Qarness-Release와 일치해야 한다.
+    allOf: [{$ref: '#/$defs/Device'}]
+    unevaluatedProperties: false
+    required: [manifest_sha256, attempt_id]
+    properties:
+      manifest_sha256: {$ref: '#/$defs/Hash'}
+      attempt_id: {$ref: '#/$defs/Id'}
+  Session:
+    type: object
+    additionalProperties: false
+    required: [session_id, token, expires_at]
+    properties:
+      session_id: {$ref: '#/$defs/Id'}
+      token: {$ref: '#/$defs/Secret'}
+      expires_at: {$ref: '#/$defs/Time'}
+  Registration:
+    allOf: [{$ref: '#/$defs/Device'}]
+    unevaluatedProperties: false
+    required: [state]
+    properties:
+      state: {enum: [ACTIVE, DEVICE_REVOKED]}
+  Login:
+    type: object
+    additionalProperties: false
+    required: [login, models, checked_at, quota]
+    properties:
+      login: {enum: [authenticated, login_required, unknown]}
+      models: {type: array, maxItems: 100, uniqueItems: true, items: {$ref: '#/$defs/Model'}}
+      checked_at: {$ref: '#/$defs/Time'}
+      quota: {enum: [available, limited, unknown]}
+  Selection:
+    type: object
+    additionalProperties: false
+    required: [provider, model]
+    properties:
+      provider: {$ref: '#/$defs/Provider'}
+      model: {$ref: '#/$defs/Model'}
+  RoleState:
+    type: object
+    additionalProperties: false
+    required: [revision, selection, readiness]
+    properties:
+      revision: {$ref: '#/$defs/Count'}
+      selection: {oneOf: [{$ref: '#/$defs/Selection'}, {type: 'null'}]}
+      readiness: {enum: [ready, login_required, usage_limit, image_pending, unknown, model_unavailable]}
+    if: {properties: {revision: {const: 0}}}
+    then: {properties: {selection: {type: 'null'}, readiness: {const: unknown}}}
+    else: {properties: {selection: {$ref: '#/$defs/Selection'}}}
+  Capacity:
+    type: object
+    additionalProperties: false
+    required: [used, total]
+    properties:
+      used: {$ref: '#/$defs/Count'}
+      total: {$ref: '#/$defs/Count'}
+  Slots:
+    type: object
+    additionalProperties: false
+    required: [used, total, by_provider]
+    properties:
+      used: {$ref: '#/$defs/Count'}
+      total: {$ref: '#/$defs/Count'}
+      by_provider:
+        type: object
+        additionalProperties: false
+        required: [codex, claude]
+        properties:
+          codex: {$ref: '#/$defs/Capacity'}
+          claude: {$ref: '#/$defs/Capacity'}
+  DockerReadiness:
+    description: 이번 하트비트의 개인 엔진 관측값이다. 연결·릴리스 무결성·역할별 준비와 별도로 판정한다.
+    type: object
+    additionalProperties: false
+    required: [state, reason]
+    properties:
+      state: {enum: [ready, not_ready, unknown]}
+      reason: {enum: [engine_not_running, socket_unavailable, volume_subpath_unsupported, undetermined, null]}
+    if: {properties: {state: {const: not_ready}}}
+    then: {properties: {reason: {type: string}}}
+    else: {properties: {reason: {type: 'null'}}}
+  Heartbeat:
+    allOf: [{$ref: '#/$defs/Device'}]
+    unevaluatedProperties: false
+    required: [session_id, seq, protocol, runner_release, manifest_sha256, integrity, docker, providers, roles, slots]
+    properties:
+      session_id: {$ref: '#/$defs/Id'}
+      seq: {$ref: '#/$defs/Positive'}
+      protocol: {const: "1.0.0"}
+      runner_release: {$ref: '#/$defs/Version'}
+      manifest_sha256: {$ref: '#/$defs/Hash'}
+      integrity: {enum: [verified, checking, invalid]}
+      docker: {$ref: '#/$defs/DockerReadiness'}
+      providers:
+        type: object
+        additionalProperties: false
+        required: [codex, claude]
+        properties:
+          codex: {$ref: '#/$defs/Login'}
+          claude: {$ref: '#/$defs/Login'}
+      roles:
+        type: object
+        additionalProperties: false
+        required: [tc, review]
+        properties:
+          tc: {$ref: '#/$defs/RoleState'}
+          review: {$ref: '#/$defs/RoleState'}
+      slots: {$ref: '#/$defs/Slots'}
+  Receipt:
+    type: object
+    additionalProperties: false
+    required: [server_time, accepted_seq, desired_versions]
+    properties:
+      server_time: {$ref: '#/$defs/Time'}
+      accepted_seq: {$ref: '#/$defs/Positive'}
+      desired_versions:
+        type: object
+        additionalProperties: false
+        required: [tc, review]
+        properties:
+          tc: {$ref: '#/$defs/Count'}
+          review: {$ref: '#/$defs/Count'}
+  WebChange:
+    type: object
+    additionalProperties: false
+    required: [deviceId, generation, expectedRevision, provider, model]
+    properties:
+      deviceId: {$ref: '#/$defs/Id'}
+      generation: {$ref: '#/$defs/Positive'}
+      expectedRevision: {$ref: '#/$defs/Count'}
+      provider: {$ref: '#/$defs/Provider'}
+      model: {$ref: '#/$defs/Model'}
+  WebSaved:
+    type: object
+    additionalProperties: false
+    required: [revision, state]
+    properties:
+      revision: {$ref: '#/$defs/Positive'}
+      state: {const: pending}
+  Change:
+    allOf: [{$ref: '#/$defs/Device'}]
+    unevaluatedProperties: false
+    required: [expected_revision, provider, model]
+    properties:
+      expected_revision: {$ref: '#/$defs/Count'}
+      provider: {$ref: '#/$defs/Provider'}
+      model: {$ref: '#/$defs/Model'}
+  SettingNotice:
+    allOf: [{$ref: '#/$defs/Device'}]
+    required: [role, revision]
+    properties:
+      role: {$ref: '#/$defs/Role'}
+      revision: {$ref: '#/$defs/Positive'}
+  Setting:
+    allOf: [{$ref: '#/$defs/SettingNotice'}]
+    unevaluatedProperties: false
+    required: [selection, state]
+    properties:
+      selection: {$ref: '#/$defs/Selection'}
+      state: {enum: [pending, applied, failed]}
+  Applied:
+    allOf: [{$ref: '#/$defs/SettingNotice'}]
+    unevaluatedProperties: false
+    required: [state]
+    properties:
+      state: {enum: [applied, failed]}
+      reason: {enum: [login_required, usage_limit, model_unavailable, image_pending, local_error]}
+    if: {properties: {state: {const: failed}}}
+    then: {required: [reason]}
+    else: {not: {required: [reason]}}
+  AssignmentModel:
+    allOf: [{$ref: '#/$defs/SettingNotice'}]
+    unevaluatedProperties: false
+    required: [owner_id, job_id, assignment_no, provider, requested_model]
+    properties:
+      owner_id: {$ref: '#/$defs/Id'}
+      job_id: {$ref: '#/$defs/Id'}
+      assignment_no: {$ref: '#/$defs/Positive'}
+      provider: {$ref: '#/$defs/Provider'}
+      requested_model: {$ref: '#/$defs/Model'}
+  Observation:
+    type: object
+    additionalProperties: false
+    required: [launch_id, seq, provider, cli_version, observed_model, source]
+    properties:
+      launch_id: {$ref: '#/$defs/Id'}
+      seq: {$ref: '#/$defs/Positive'}
+      provider: {$ref: '#/$defs/Provider'}
+      cli_version: {$ref: '#/$defs/Version'}
+      observed_model: {oneOf: [{$ref: '#/$defs/Model'}, {type: 'null'}]}
+      source: {enum: [codex_thread, codex_rerouted, claude_assistant, unknown]}
+      reason: {enum: [missing, conflict, interrupted]}
+    oneOf:
+      - properties: {provider: {const: codex}, source: {enum: [codex_thread, codex_rerouted]}, observed_model: {$ref: '#/$defs/Model'}}
+        not: {required: [reason]}
+      - properties: {provider: {const: claude}, source: {const: claude_assistant}, observed_model: {$ref: '#/$defs/Model'}}
+        not: {required: [reason]}
+      - properties: {source: {const: unknown}, observed_model: {type: 'null'}}
+        required: [reason]
+  Invalidation:
+    type: object
+    required: [deviceId, generation, version]
+    additionalProperties: false
+    properties:
+      deviceId: {$ref: '#/$defs/Id'}
+      generation: {$ref: '#/$defs/Positive'}
+      version: {$ref: '#/$defs/Positive'}
+  Card:
+    type: object
+    additionalProperties: false
+    required: [desiredRevision, appliedRevision, desired, applied, state, readiness, reason]
+    properties:
+      desiredRevision: {$ref: '#/$defs/Count'}
+      appliedRevision: {$ref: '#/$defs/Count'}
+      desired: {oneOf: [{$ref: '#/$defs/Selection'}, {type: 'null'}]}
+      applied: {oneOf: [{$ref: '#/$defs/Selection'}, {type: 'null'}]}
+      state: {enum: [unset, pending, applied, failed]}
+      readiness: {$ref: '#/$defs/RoleState/properties/readiness'}
+      reason: {oneOf: [{$ref: '#/$defs/Applied/properties/reason'}, {type: 'null'}]}
+  WebLogin:
+    type: object
+    additionalProperties: false
+    required: [login, quota, models, checkedAt]
+    properties:
+      login: {$ref: '#/$defs/Login/properties/login'}
+      quota: {$ref: '#/$defs/Login/properties/quota'}
+      models: {$ref: '#/$defs/Login/properties/models'}
+      checkedAt: {$ref: '#/$defs/Time'}
+  History:
+    type: object
+    additionalProperties: false
+    required: [deviceId, name, approvedAt, revokedAt, stoppedTc, stoppedReview]
+    properties:
+      deviceId: {$ref: '#/$defs/Id'}
+      name: {type: string}
+      approvedAt: {$ref: '#/$defs/Time'}
+      revokedAt: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]}
+      stoppedTc: {$ref: '#/$defs/Count'}
+      stoppedReview: {$ref: '#/$defs/Count'}
+  InstallOption:
+    type: object
+    additionalProperties: false
+    required: [runnerRelease, linuxPlatform, manifestSha256, installUrl, protocol, channel]
+    properties:
+      runnerRelease: {$ref: '#/$defs/Version'}
+      linuxPlatform: {$ref: '#/$defs/Platform'}
+      manifestSha256: {$ref: '#/$defs/Hash'}
+      installUrl: {type: string, format: uri, pattern: '^https://'}
+      protocol: {$ref: '#/$defs/Version'}
+      channel: {enum: [test, production]}
+  ConsoleView:
+    type: object
+    additionalProperties: false
+    required: [connection, deviceId, generation, lastSeenAt, history, version, tokenState, tokenExpiresAt, pendingPairing]
+    properties:
+      connection: {enum: [none, connected, unconfirmed, offline, update_required, conflict]}
+      deviceName: {$ref: '#/$defs/Pair/properties/name'}
+      docker: {$ref: '#/$defs/DockerReadiness'}
+      installations: {type: array, uniqueItems: true, items: {$ref: '#/$defs/InstallOption'}}
+      os: {$ref: '#/$defs/Host/properties/os'}
+      runtime: {$ref: '#/$defs/Host/properties/runtime'}
+      linuxPlatform: {$ref: '#/$defs/Platform'}
+      deviceId: {oneOf: [{$ref: '#/$defs/Id'}, {type: 'null'}]}
+      tokenState:
+        description: 현재 세대 기준이다. 미발급은 none, 발급 후 첫 세션 전은 issued, 단독 폐기는 revoked다.
+        enum: [none, issued, active, expired, revoked]
+      tokenExpiresAt:
+        description: 미발급이면 null이다. 만료·단독 폐기 뒤에도 원래 만료 시각을 보존한다.
+        oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]
+      pendingPairing:
+        description: 본인이 승인한 현재 세대의 인수 또는 첫 세션 대기만 표시한다. 첫 세션이 열리면 null이다.
+        oneOf: [{$ref: '#/$defs/PendingPairing'}, {type: 'null'}]
+      generation: {$ref: '#/$defs/Count'}
+      lastSeenAt: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]}
+      version: {$ref: '#/$defs/Count'}
+      history: {type: array, items: {$ref: '#/$defs/History'}}
+      runnerRelease: {$ref: '#/$defs/Version'}
+      requiredRelease: {$ref: '#/$defs/Version'}
+      installUrl: {type: string, format: uri, pattern: '^https://'}
+      slots: {$ref: '#/$defs/Capacity'}
+      providers:
+        type: object
+        additionalProperties: false
+        required: [codex, claude]
+        properties:
+          codex: {$ref: '#/$defs/WebLogin'}
+          claude: {$ref: '#/$defs/WebLogin'}
+      roles:
+        type: object
+        additionalProperties: false
+        required: [tc, review]
+        properties:
+          tc: {$ref: '#/$defs/Card'}
+          review: {$ref: '#/$defs/Card'}
+    allOf:
+      - if: {properties: {connection: {const: none}}}
+        then:
+          properties: {deviceId: {type: 'null'}, tokenState: {const: none}, pendingPairing: {type: 'null'}}
+          not: {required: [deviceName]}
+        else:
+          allOf: [{$ref: '#/$defs/Host'}]
+          required: [deviceName, linuxPlatform]
+          properties:
+            deviceId: {$ref: '#/$defs/Id'}
+            generation: {$ref: '#/$defs/Positive'}
+      - if: {properties: {tokenState: {const: none}}}
+        then: {properties: {tokenExpiresAt: {type: 'null'}}}
+        else: {properties: {tokenExpiresAt: {$ref: '#/$defs/Time'}}}
+      - if: {properties: {pendingPairing: {type: object}}}
+        then:
+          properties: {connection: {const: unconfirmed}, lastSeenAt: {type: 'null'}}
+          if: {properties: {pendingPairing: {properties: {phase: {const: claimable}}}}}
+          then: {properties: {tokenState: {const: none}}}
+          else: {properties: {tokenState: {const: issued}}}
+        else:
+          if: {properties: {connection: {not: {const: none}}}}
+          then: {properties: {tokenState: {enum: [active, expired, revoked]}}}
+      - if: {properties: {connection: {const: connected}}}
+        then:
+          required: [runnerRelease, slots, providers, roles, docker]
+          properties: {lastSeenAt: {$ref: '#/$defs/Time'}, tokenState: {const: active}}
+        else: {not: {required: [docker]}}
+      - if: {properties: {connection: {const: conflict}}}
+        then: {properties: {lastSeenAt: {$ref: '#/$defs/Time'}}}
+      - if: {properties: {connection: {const: update_required}}}
+        then: {required: [runnerRelease, requiredRelease, installUrl]}
+  StatusRequest:
+    allOf: [{$ref: '#/$defs/Device'}]
+    unevaluatedProperties: false
+  Notice:
+    allOf: [{$ref: '#/$defs/SettingNotice'}]
+    unevaluatedProperties: false
+  SettingView:
+    oneOf:
+      - {$ref: '#/$defs/Setting'}
+      - allOf: [{$ref: '#/$defs/Device'}]
+        unevaluatedProperties: false
+        required: [role, revision, state, selection]
+        properties:
+          role: {$ref: '#/$defs/Role'}
+          revision: {const: 0}
+          state: {const: unset}
+          selection: {type: 'null'}

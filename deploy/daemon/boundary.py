@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SHARED_DEPENDENCIES = frozenset({'cryptography', 'rfc8785'})
+SHARED_DEPENDENCIES = frozenset({'cryptography', 'jsonschema', 'rfc3339-validator', 'rfc3986-validator', 'rfc8785'})
 FORBIDDEN_TOOL_IMPORTS = {
     'backend',
     'app',
@@ -62,6 +62,9 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
                 yield f'{path}:{line}: forbidden development-tool import {module}'
     if path.startswith(PRODUCT):
         yield from _dynamic_violations(path, tree)
+    for module, line in absolute_imports(tree):
+        if 'qarness_release' in module.split('.'):
+            yield f'{path}:{line}: retired package import {module}'
 
 
 def _dynamic_violations(path: str, tree: ast.AST) -> Iterator[str]:
@@ -90,9 +93,9 @@ def inside(root: Path, value: str) -> bool:
 
 
 CONTROLLER_JOBS = ('controller-checks', 'controller-tests', 'controller-image')
-CI_JOBS = ('paths', 'boundaries', 'secrets', *CONTROLLER_JOBS, 'daemon')
+CI_JOBS = ('paths', 'boundaries', 'secrets', *CONTROLLER_JOBS, 'contract-candidate', 'controller-contract', 'daemon')
 SMOKE_JOBS = {'smoke-amd64': 'linux/amd64', 'smoke-arm64': 'linux/arm64'}
-DAEMON_JOBS = ('checks', 'socket-rootless', *SMOKE_JOBS)
+DAEMON_JOBS = ('contract', 'checks', 'socket-rootless', *SMOKE_JOBS)
 PATH_OUTPUTS = ('common', 'controller', 'daemon', 'r5', 'author_mcp')
 
 
@@ -118,12 +121,21 @@ def _required_jobs(jobs: dict[str, Any], required: tuple[str, ...], relative: Pa
 
 
 def _daemon_conditions(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
+    for name in ('checks', 'socket-rootless'):
+        if jobs.get(name, {}).get('if') != 'inputs.checks':
+            yield f'{relative}: {name} must use its daemon path condition'
+    if jobs.get('contract', {}).get('if'):
+        yield f'{relative}: daemon contract must run regardless of path selection'
     for name, platform in SMOKE_JOBS.items():
         job = jobs.get(name, {})
         if job.get('env', {}).get('SMOKE_PLATFORM') != platform:
             yield f'{relative}: missing required smoke platform {platform}'
         if job.get('if') != 'inputs.r5':
             yield f'{relative}: {name} must use its R5 path condition'
+        if job.get('needs') != 'contract' or job.get('env', {}).get('QARNESS_CONTRACT_SHA256') != (
+            '${{ needs.contract.outputs.contract_sha256 }}'
+        ):
+            yield f'{relative}: {name} must use the verified candidate hash'
         steps = {(step.get('if'), step.get('run')) for step in job.get('steps', [])}
         if (
             "runner.environment == 'github-hosted'",
@@ -137,7 +149,7 @@ def _ci_conditions(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
     for output in PATH_OUTPUTS:
         if paths.get(output) != f'${{{{ steps.paths.outputs.{output} }}}}':
             yield f'{relative}: missing or invalid path output {output}'
-    for job in (*CONTROLLER_JOBS, 'daemon'):
+    for job in CONTROLLER_JOBS:
         scope = job.partition('-')[0]
         if jobs.get(job, {}).get('if') != f"needs.paths.outputs.{scope} == 'true'":
             yield f'{relative}: {job} must use its path condition'
@@ -146,11 +158,27 @@ def _ci_conditions(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
     for job in ('boundaries', 'secrets'):
         if jobs.get(job, {}).get('if') != '${{ !cancelled() }}' or jobs[job].get('needs') != 'paths':
             yield f'{relative}: {job} must run after path selection even if it failed'
+    yield from _contract_jobs(jobs, relative)
+
+
+def _contract_jobs(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
+    for name, dependency in [('contract-candidate', 'paths'), ('controller-contract', 'contract-candidate')]:
+        job = jobs.get(name, {})
+        if job.get('if') or job.get('needs') != dependency:
+            yield f'{relative}: {name} must run after {dependency} regardless of the path scope'
     daemon = jobs.get('daemon', {})
-    if daemon.get('uses') != './.github/workflows/daemon-ci.yml' or daemon.get('with', {}).get('r5') != (
-        "${{ needs.paths.outputs.r5 == 'true' }}"
+    if (
+        daemon.get('uses') != './.github/workflows/daemon-ci.yml'
+        or daemon.get('if')
+        or set(daemon.get('needs', [])) != {'paths', 'contract-candidate'}
+        or daemon.get('with')
+        != {
+            'checks': "${{ needs.paths.outputs.daemon == 'true' }}",
+            'r5': "${{ needs.paths.outputs.r5 == 'true' }}",
+            'contract_sha256': '${{ needs.contract-candidate.outputs.contract_sha256 }}',
+        }
     ):
-        yield f'{relative}: daemon CI must use the same revision and forward the R5 path decision'
+        yield f'{relative}: daemon CI must use the same revision, path decisions and candidate hash'
 
 
 def _verification_policy(workflow: dict[str, Any], relative: Path) -> Iterator[str]:
@@ -331,9 +359,11 @@ def _project_violations(root: Path, path: Path) -> Iterator[str]:
             if 'path' in item and not inside(root, str(relative.parent / item['path'])):
                 yield f'{relative}: declared dependency points outside the repository'
     if relative == Path('protocol/pyproject.toml'):
-        declared = {canonicalize_name(Requirement(spec).name) for spec in project['project']['dependencies']}
-        if unexpected := declared - SHARED_DEPENDENCIES:
-            yield f'{relative}: unapproved runtime dependencies: {", ".join(sorted(unexpected))}'
+        requirements = [Requirement(spec) for spec in project['project']['dependencies']]
+        declared = {canonicalize_name(requirement.name) for requirement in requirements}
+        if declared != SHARED_DEPENDENCIES or any(requirement.extras for requirement in requirements):
+            unexpected = ', '.join(sorted(declared - SHARED_DEPENDENCIES))
+            yield f'{relative}: shared dependency mismatch; unapproved dependencies: {unexpected}'
 
 
 def _text_violations(relative: str, content: bytes) -> Iterator[str]:

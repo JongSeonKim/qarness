@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 def package_tree(tmp_path: Path) -> Path:
     """Create isolated package roots for the production Import Linter configuration."""
-    for package in ('backend', 'qarness_daemon', 'qarness_exec', 'qarness_release'):
+    for package in ('backend', 'qarness_daemon', 'qarness_exec', 'qarness_protocol', 'qarness_release'):
         folder = tmp_path / package
         folder.mkdir()
         (folder / '__init__.py').touch()
@@ -46,11 +46,17 @@ def _lint_rejected_imports(root: Path, contract: str) -> str:
 @pytest.mark.parametrize(
     ('contract', 'chain'),
     [
-        ('controller-isolation', ('backend', 'qarness_release', 'qarness_exec.engine')),
+        ('controller-isolation', ('backend', 'qarness_protocol', 'qarness_exec.engine')),
         ('daemon-isolation', ('qarness_daemon', 'backend.database.model')),
-        ('shared-release-isolation', ('qarness_release', 'qarness_daemon.startup')),
+        ('protocol-isolation', ('qarness_protocol', 'qarness_daemon.startup')),
+        ('workspace-package-names', ('backend', 'qarness_release.signature')),
     ],
-    ids=['indirect-through-release', 'controller-db-model', 'shared-release-back-reference'],
+    ids=[
+        'indirect-through-protocol',
+        'controller-db-model',
+        'shared-protocol-back-reference',
+        'retired-release-package',
+    ],
 )
 def test_import_linter_rejects_boundary_violations(package_tree: Path, contract: str, chain: tuple[str, ...]) -> None:
     """Reject each forbidden chain with the production Import Linter configuration."""
@@ -71,7 +77,7 @@ def test_import_linter_rejects_boundary_violations(package_tree: Path, contract:
     ('directory', 'module', 'name'),
     [
         ('daemon', 'qarness_exec.engine', 'Engine'),
-        ('protocol', 'qarness_release.anchors', 'TrustAnchors'),
+        ('protocol', 'qarness_protocol.anchors', 'TrustAnchors'),
     ],
 )
 def test_import_linter_rejects_workspace_directory_names(

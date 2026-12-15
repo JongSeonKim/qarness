@@ -19,6 +19,7 @@ dependencies = [
   "pydantic-settings>=2.14.2",
   "pyjwt==2.15.1",
   "pyyaml>=6.0.3",
+  "qarness-protocol",
   "sqlakeyset>=2.0.1787969905",
   "sqlalchemy-crud-plus>=1.13.3",
   "sqlalchemy[asyncio]>=2.0.51",
@@ -33,7 +34,6 @@ dev = [
   "boto3-stubs[s3]==1.44.11",
   "httpx>=0.28.1",
   "import-linter>=2.17",
-  "jsonschema==4.26.0",
   "packaging",
   "pytest>=9.1.1",
   "pytest-asyncio==1.3.0",
@@ -66,7 +66,12 @@ packages = ["backend"]
 path = "backend/__init__.py"
 
 [tool.importlinter]
-root_packages = ["backend", "qarness_daemon", "qarness_exec", "qarness_release"]
+root_packages = [
+  "backend",
+  "qarness_daemon",
+  "qarness_exec",
+  "qarness_protocol"
+]
 exclude_type_checking_imports = false
 include_external_packages = true
 
@@ -196,23 +201,25 @@ source_modules = [
   "backend",
   "qarness_daemon",
   "qarness_exec",
-  "qarness_release"
+  "qarness_protocol"
 ]
-forbidden_modules = ["daemon", "protocol"]
+forbidden_modules = ["daemon", "protocol", "qarness_release"]
 
 [[tool.importlinter.contracts]]
-id = "shared-release-isolation"
-name = "Shared release code does not import other product packages"
+id = "protocol-isolation"
+name = "Shared protocol has no product, database, or web framework dependencies"
 type = "forbidden"
-# M3 replaces qarness_release with qarness_protocol as a workspace root.
-# The shared package's external allowlist is checked in daemon/tests/test_runtime_imports.py.
-source_modules = ["qarness_release"]
+source_modules = ["qarness_protocol"]
 forbidden_modules = [
   "backend",
+  "qarness_author_mcp",
   "qarness_daemon",
   "qarness_exec",
-  "qarness_protocol",
-  "qarness_author_mcp"
+  "asyncpg",
+  "fastapi",
+  "sqlalchemy",
+  "sqlite3",
+  "starlette",
 ]
 
 [tool.pytest.ini_options]
@@ -446,6 +453,7 @@ python-downloads = "manual"
 default-groups = ["dev", "lint"]
 
 [tool.uv.sources]
+qarness-protocol = { workspace = true }
 qarness-runner = { workspace = true }
 
 [tool.uv.workspace]

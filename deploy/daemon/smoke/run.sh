@@ -19,11 +19,10 @@ run_registry_smoke() {
     uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
     make_release
     external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
-    prepare_trust
+    prepare_install
     report "| Counterexample ($platform) | Stopped at |"
     report '| --- | --- |'
     counterexamples
-    trust_counterexamples
     install_release
     registry_summary
 }
@@ -31,15 +30,19 @@ run_registry_smoke() {
 run_isolated_registry_smoke() {
     cutover_registry "$1"
     assert_egress_hooks
+    report 'Egress counters after registry name cutover'
+    egress_counts || fail 'could not verify zero non-registry packets after name cutover'
     in_registry_client_scope verify_registry_clients
 
     # Verify host rules and counters in the parent before launching the uploader.
     assert_egress_hooks
+    report 'Egress counters before registry upload'
     egress_counts || fail 'could not verify zero non-registry packets before upload'
     daemon_owned=1
     in_registry_client_scope run_registry_smoke
 
     assert_egress_hooks
+    report 'Egress counters after registry smoke'
     egress_counts || fail 'could not verify zero non-registry packets'
     report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
 }
@@ -96,7 +99,7 @@ cleanup() {
             docker rm --force --volumes qarness-daemon >/dev/null || cleanup_failed=1
         fi
         if [[ "$mode" == --disposable-linux ]]; then
-            for volume in "${name}_"{keys,journal,evidence}; do
+            for volume in "${name}_"{token,journal,evidence}; do
                 if docker volume inspect "$volume" >/dev/null 2>&1; then
                     docker volume rm "$volume" >/dev/null || cleanup_failed=1
                 fi
@@ -144,8 +147,15 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-export OPENSSL=${OPENSSL:-openssl}
-[[ $("$OPENSSL" version) == 'OpenSSL 3.'* ]] || fail 'OpenSSL 3 is required'
+if [[ "$mode" == --disposable-linux ]]; then
+    export OPENSSL=${OPENSSL:-openssl}
+    [[ $("$OPENSSL" version) == 'OpenSSL 3.'* ]] || fail 'OpenSSL 3 is required for registry TLS'
+    contract_sha256=${QARNESS_CONTRACT_SHA256:-}
+else
+    contract_sha256=$(uv run --locked --offline python -m protocol.contracts.tooling.bundle verify)
+fi
+[[ "$contract_sha256" =~ ^[0-9a-f]{64}$ && "$contract_sha256" != "$(printf '%064d' 0)" ]] ||
+    fail 'expected a nonzero SHA-256 from the verified contract candidate'
 rev=${GITHUB_SHA:-$(git rev-parse HEAD)}
 if [[ "$mode" == --trust-only ]]; then
     platform=linux/arm64
@@ -160,11 +170,10 @@ if [[ "$mode" == --trust-only ]]; then
     check_target "$scratch/good"
     report '| Counterexample | Stopped at |'
     report '| --- | --- |'
-    signature_counterexamples
-    prepare_trust
-    trust_counterexamples
-    TRUST_ACTION=reuse trust_preflight "$scratch/good"
-    report 'E01 trust install and reuse passed.'
+    approval_counterexamples
+    prepare_install
+    INSTALL_ACTION=update install_preflight "$scratch/good"
+    report 'E01 independent approval and install/update preflight passed.'
     exit
 fi
 

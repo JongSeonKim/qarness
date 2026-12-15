@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-placeholder_contract=$(printf '%064d' 0)
-
-release_sign() {
-    local dir=$1 key=$2
-    uv run --locked --offline python deploy/daemon/release_sign.py --manifest "$dir/input.json" \
-        --key-file "$key" --key-id "$TRUSTED_KEY_ID" --channel test --out "$dir/release.sig"
-}
-
 make_release() {
-    export TRUSTED_KEY_ID="test-$name" APPROVED_CHANNEL=test
+    export APPROVED_CHANNEL=test APPROVED_PROTOCOL=1.0.0
+    export APPROVED_CONTRACT_SHA256="$contract_sha256" APPROVED_PLATFORM="$platform"
     mkdir "$scratch/good"
-    "$OPENSSL" genpkey -algorithm ED25519 -out "$scratch/release.key"
-    "$OPENSSL" pkey -in "$scratch/release.key" -pubout -out "$scratch/good/trusted.pem"
-    export TRUSTED_SPKI_SHA256
-    TRUSTED_SPKI_SHA256=$("$OPENSSL" pkey -pubin -in "$scratch/good/trusted.pem" -outform DER \
-        | "$OPENSSL" dgst -sha256 -r | cut -d ' ' -f 1)
-    jq -e --arg platform "$platform" --arg version "${tag#v}" --arg contract "$placeholder_contract" '
+    jq -e --arg platform "$platform" --arg version "${tag#v}" --arg contract "$contract_sha256" '
         {
             protocol: "1.0.0", contract_sha256: $contract, runner_release: $version,
             channel: "test", worker_protocol: "1.0.0", linux_platform: $platform,
@@ -27,18 +15,38 @@ make_release() {
             install_url: "https://example.invalid/qarness-runner"
         }
     ' "$scratch/digests.json" > "$scratch/good/input.json"
-    release_sign "$scratch/good" "$scratch/release.key"
-    export APPROVED_MANIFEST_SHA256
+    canonicalize_release "$scratch/good/input.json" "$scratch/good/release.json"
+    export PIN_FILE="$scratch/owner-approved.sha256" APPROVED_MANIFEST_SHA256
     APPROVED_MANIFEST_SHA256=$(manifest_hash "$scratch/good")
+    printf '%s\n' "$APPROVED_MANIFEST_SHA256" > "$PIN_FILE"
+    chmod 0444 "$PIN_FILE"
 }
 
-manifest_hash() {
-    "$OPENSSL" dgst -sha256 -r "$1/release.json" | cut -d ' ' -f 1
+canonicalize_release() {
+    uv run --locked --offline python - "$1" "$2" <<'PYTHON'
+import sys
+from pathlib import Path
+from qarness_protocol.canonical import canonical_bytes, parse_json
+
+source, target = map(Path, sys.argv[1:])
+target.write_bytes(canonical_bytes(parse_json(source.read_bytes())))
+PYTHON
 }
+
+manifest_hash() (
+    cd "$1" || exit
+    local hash_line
+    if command -v sha256sum >/dev/null; then
+        hash_line=$(sha256sum release.json) || exit
+    else
+        hash_line=$(shasum -a 256 release.json) || exit
+    fi
+    printf '%s\n' "${hash_line%% *}"
+)
 
 external_verify() (
-    cd "$1"
-    APPROVED_MANIFEST_SHA256=$2 sh "$repo/daemon/tests/e01/host_verify.sh"
+    cd "$1" || exit
+    PIN_FILE="${3:-$PIN_FILE}" S11_MANIFEST_SHA256="$2" sh "$repo/daemon/tests/e01/host_verify.sh"
 )
 
 path_pull() (
@@ -47,27 +55,26 @@ path_pull() (
 )
 
 # This is the selected install target in an emulated matrix entry. E01 additionally checks
-# the OS and architecture of every pulled image against the signed platform.
+# the OS and architecture of every pulled image against the approved platform.
 check_target() {
-    jq -e --arg target "$platform" --arg contract "$placeholder_contract" '
+    jq -e --arg target "$platform" --arg contract "$contract_sha256" '
         .linux_platform == $target and .protocol == "1.0.0" and .worker_protocol == "1.0.0" and
         .contract_sha256 == $contract
     ' "$1/release.json" >/dev/null
 }
 
-signed_case() {
+release_case() {
     local dir="$scratch/$1" filter=$2 ref=${3:-}
     mkdir "$dir"
-    cp "$scratch/good/trusted.pem" "$dir/trusted.pem"
-    jq -e --arg tag "$tag" --arg index "$index_digest" --arg missing "${missing_ref##*@}" --arg ref "$ref" \
+    jq -e --arg tag "$tag" --arg index "${index_digest:-}" --arg missing "${missing_ref##*@}" --arg ref "$ref" \
         "$filter" "$scratch/good/release.json" > "$dir/input.json"
-    release_sign "$dir" "$scratch/release.key"
+    canonicalize_release "$dir/input.json" "$dir/release.json"
 }
 
 reject_case() {
     local case_name=$1 expected=$2 approved=$3 actual
     local dir="$scratch/$case_name" log="$scratch/$case_name.log"
-    if ! external_verify "$dir" "$approved" > "$log" 2>&1; then
+    if ! external_verify "$dir" "$approved" "${4:-$PIN_FILE}" > "$log" 2>&1; then
         actual='E01 external verify'
     elif ! check_target "$dir" >> "$log" 2>&1; then
         actual='Host target check'
@@ -83,45 +90,42 @@ reject_case() {
     report "| $case_name | $actual |"
 }
 
-signature_counterexamples() {
-    local case_name
-    for case_name in manifest-bytes-changed bad-signature; do
-        cp -R "$scratch/good" "$scratch/$case_name"
-        case "$case_name" in
-            manifest-bytes-changed) printf '\n' >> "$scratch/$case_name/release.json" ;;
-            bad-signature)
-                jq --arg bad "$(printf '%086d' 0)" '.signature = $bad' "$scratch/good/release.sig" \
-                    > "$scratch/$case_name/release.sig"
-                ;;
-        esac
-        reject_case "$case_name" 'E01 external verify' "$APPROVED_MANIFEST_SHA256"
-    done
+approval_counterexamples() {
+    local changed="$scratch/manifest-bytes-changed" offered_update
+    cp -R "$scratch/good" "$changed"
+    printf '\n' >> "$changed/release.json"
+    reject_case manifest-bytes-changed 'E01 external verify' "$APPROVED_MANIFEST_SHA256"
 
+    release_case unapproved-update '.runner_release = "candidate-update"'
+    offered_update=$(manifest_hash "$scratch/unapproved-update")
+    reject_case unapproved-update 'E01 external verify' "$offered_update"
+    cp -R "$scratch/unapproved-update" "$scratch/s11-only"
+    reject_case s11-only 'E01 external verify' "$offered_update" "$scratch/no-owner-pin"
 }
 
 counterexamples() {
     index_digest=$(docker buildx imagetools inspect "$registry_repo/daemon:$tag" --format '{{json .Manifest}}' | jq -er '.digest | ltrimstr("sha256:")')
-    signature_counterexamples
+    approval_counterexamples
 
-    signed_case platform-mismatch '.linux_platform |= if . == "linux/amd64" then "linux/arm64" else "linux/amd64" end'
-    signed_case channel-mismatch '.channel = "production"'
-    # These jq variables are passed with --arg.
+    release_case platform-mismatch '.linux_platform |= if . == "linux/amd64" then "linux/arm64" else "linux/amd64" end'
+    release_case channel-mismatch '.channel = "production"'
+    release_case role-swap '.images.review |= sub("/review@"; "/tc@")'
     # shellcheck disable=SC2016
-    signed_case role-swap '(.images.tc | split("@")[1]) as $tc |
-        .images.review |= (split("@")[0] + "@" + $tc)'
+    release_case tag-instead-of-digest '.images.daemon |= (split("@")[0] + ":" + $tag)'
     # shellcheck disable=SC2016
-    signed_case tag-instead-of-digest '.images.daemon |= (split("@")[0] + ":" + $tag)'
+    release_case index-instead-of-manifest '.images.daemon |= (split("@")[0] + "@sha256:" + $index)'
     # shellcheck disable=SC2016
-    signed_case index-instead-of-manifest '.images.daemon |= (split("@")[0] + "@sha256:" + $index)'
-    # shellcheck disable=SC2016
-    signed_case missing-image '.images.daemon |= (split("@")[0] + "@" + $missing)'
+    release_case missing-image '.images.daemon |= (split("@")[0] + "@" + $missing)'
 
     local case_name expected
     for case_name in platform-mismatch channel-mismatch role-swap tag-instead-of-digest \
         index-instead-of-manifest missing-image; do
         expected='E01 path/index/pull'
-        if [[ "$case_name" == platform-mismatch ]]; then expected='Host target check'; fi
-        reject_case "$case_name" "$expected" "$(manifest_hash "$scratch/$case_name")"
+        if [[ "$case_name" == platform-mismatch ]]; then expected='E01 external verify'; fi
+        local pin="$scratch/$case_name.sha256" approved
+        approved=$(manifest_hash "$scratch/$case_name")
+        printf '%s\n' "$approved" > "$pin"
+        reject_case "$case_name" "$expected" "$approved" "$pin"
     done
 }
 
@@ -168,46 +172,11 @@ record_rootful_probe() {
     report "\`\`\`"
 }
 
-prepare_trust() {
-    export RELEASE_DIR="$scratch/install" TRUST_DIR="$scratch/trust-check" TRUST_ACTION=install
-    mkdir "$RELEASE_DIR"
-    chmod 755 "$RELEASE_DIR"
-    install -m 0644 "$scratch/good/"{release.json,release.sig} "$RELEASE_DIR/"
-    trust_preflight "$scratch/good"
-}
-
-reject_trust() (
-    export TRUST_DIR=$2 TRUST_ACTION=$3
-    local case_name=$1 expected_code=$4 log="$scratch/$1.log"
-    if trust_preflight "$scratch/good" > "$log" 2>&1; then
-        fail "$case_name: E01 trust preflight accepted the case"
-    fi
-    if [[ -n "$expected_code" ]]; then
-        grep -Fxq "$expected_code" "$log"
-    else
-        # The nested-directory guard exits silently, after mkdir and before writing anchors.
-        [[ -d "$TRUST_DIR" && ! -e "$TRUST_DIR/anchors.json" && ! -s "$log" ]]
-        rmdir "$TRUST_DIR"
-    fi
-    report "| $case_name | E01 trust preflight${expected_code:+ ($expected_code)} |"
-)
-
-trust_counterexamples() {
-    local wrong="$scratch/unapproved-anchor" two="$scratch/two-anchors" wrong_fp
-    mkdir "$wrong" "$two"
-    "$OPENSSL" genpkey -algorithm ED25519 -out "$scratch/unapproved.key"
-    "$OPENSSL" pkey -in "$scratch/unapproved.key" -pubout -out "$scratch/unapproved.pem"
-    wrong_fp=$("$OPENSSL" pkey -pubin -in "$scratch/unapproved.pem" -outform DER \
-        | "$OPENSSL" dgst -sha256 -r | cut -d ' ' -f 1)
-    jq --rawfile pem "$scratch/unapproved.pem" --arg fp "$wrong_fp" \
-        '.keys[0] |= (.public_key_pem = $pem | .spki_sha256 = $fp)' \
-        "$TRUST_DIR/anchors.json" > "$wrong/anchors.json"
-    jq -s '.[0].keys += [(.[1].keys[0] | .key_id += "-extra")] | .[0]' \
-        "$TRUST_DIR/anchors.json" "$wrong/anchors.json" > "$two/anchors.json"
-    chmod 0444 "$wrong/anchors.json" "$two/anchors.json"
-    reject_trust unapproved-key "$wrong" reuse TRUST_PIN_MISMATCH
-    reject_trust nested-trust-dir "$RELEASE_DIR/trust" install ''
-    reject_trust two-anchors "$two" reuse TRUST_CONFIG_INVALID
+prepare_install() {
+    export RELEASE_DIR="$scratch/install" INSTALL_ACTION=install
+    mkdir -m 0755 "$RELEASE_DIR"
+    install -m 0644 "$scratch/good/release.json" "$RELEASE_DIR/"
+    install_preflight "$scratch/good"
 }
 
 publish_image_variant() {
@@ -222,25 +191,26 @@ publish_image_variant() {
 
 reject_daemon() (
     local case_name=$1 input=$2 reason=$3
-    local approved status log="$scratch/$case_name.log"
+    local approved status code="${7:-IMAGE_REF_INVALID}" log="$scratch/$case_name.log"
     export daemon_ref=$4 platform=$5
-    export TRUST_DIR="$scratch/trust-check" TRUST_ACTION=reuse RELEASE_DIR="$scratch/$case_name-release"
+    export PIN_FILE="$scratch/$case_name.sha256" INSTALL_ACTION=update RELEASE_DIR="$scratch/$case_name-release"
     approved=$(manifest_hash "$input")
-    external_verify "$input" "$approved"
+    if [[ "$code" == MANIFEST_NOT_APPROVED ]]; then approved=$APPROVED_MANIFEST_SHA256; fi
+    printf '%s\n' "$approved" > "$PIN_FILE"
     mkdir -m 0755 "$RELEASE_DIR"
-    install -m 0644 "$input/"{release.json,release.sig} "$RELEASE_DIR/"
+    install -m 0644 "$input/release.json" "$RELEASE_DIR/"
 
     APPROVED_MANIFEST_SHA256=$approved e01_start "$input" "${6:-}"
     docker update --restart=no qarness-daemon >/dev/null
     status=$(timeout 30s docker wait qarness-daemon) || fail "$case_name: daemon did not exit"
     docker logs qarness-daemon > "$log" 2>&1
     if [[ "$status" != 1 ]] || grep -Fq '"ready"' "$log" ||
-        ! grep -Fxq "error IMAGE_REF_INVALID: $reason" "$log"; then
+        ! grep -Fxq "error $code: $reason" "$log"; then
         cat "$log" >&2
-        fail "$case_name: expected IMAGE_REF_INVALID before ready, exit status was $status"
+        fail "$case_name: expected $code before ready, exit status was $status"
     fi
     docker rm qarness-daemon >/dev/null
-    report "| $case_name | Daemon start (IMAGE_REF_INVALID, no ready) |"
+    report "| $case_name | Daemon start ($code, no ready) |"
 )
 
 daemon_counterexamples() {
@@ -249,16 +219,18 @@ daemon_counterexamples() {
     # A distinct manifest avoids the duplicate-digest check and reaches the role-label check.
     variant=$(publish_image_variant "$tc" review role-swap)
     # shellcheck disable=SC2016
-    signed_case daemon-role-swap '.images.review = $ref' "$variant"
+    release_case daemon-role-swap '.images.review = $ref' "$variant"
     check_target "$scratch/daemon-role-swap"
-    path_pull "$scratch/daemon-role-swap"
+    docker image pull --platform "$platform" "$variant"
     reject_daemon daemon-role-swap "$scratch/daemon-role-swap" \
         'review image has an incorrect role label' "$daemon_ref" "$platform"
 
-    # The platform mutation from the host rejection is correctly signed. Substitute it
-    # after the approved release's pulls to exercise the daemon's independent check.
+    # Exercise the daemon independently after the approved images have been pulled.
     reject_daemon daemon-platform-mismatch "$scratch/platform-mismatch" \
         'daemon image platform differs from release' "$daemon_ref" "$platform"
+
+    reject_daemon daemon-manifest-changed "$scratch/manifest-bytes-changed" \
+        'manifest hash differs from the approved hash' "$daemon_ref" "$platform" '' MANIFEST_NOT_APPROVED
 
     other_daemon=$(publish_image_variant "$daemon_ref" daemon digest-mismatch)
     docker image pull --platform "$platform" "$other_daemon"
@@ -270,7 +242,7 @@ daemon_counterexamples() {
 
 install_release() {
     export platform daemon_ref HOST_OS=Linux RUNTIME=docker_dedicated ORIGIN=https://example.invalid
-    export STATE_ID="$name" TRUST_DIR="$scratch/trust"
+    export STATE_ID="$name"
     daemon_ref=$(jq -er '.images.daemon' "$scratch/good/release.json")
 
     ensure_images_absent
@@ -292,7 +264,7 @@ install_release() {
         journal_starts "$first"
         docker stop qarness-daemon >/dev/null
         docker rm qarness-daemon >/dev/null
-        export TRUST_ACTION=reuse
+        export INSTALL_ACTION=update
         e01_start "$scratch/good"
         wait_ready
         second=$(docker inspect --format '{{.Id}}' qarness-daemon)

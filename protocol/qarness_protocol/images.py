@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 from .errors import ErrorCode, ReleaseError
 
 if TYPE_CHECKING:
-    from .anchors import Channel
+    from .channel import Channel
 
 _PINNED_IMAGE = re.compile(r'(?P<registry>[a-z0-9.-]+)/(?P<repository>[a-z0-9._/-]+)@(?P<digest>sha256:[0-9a-f]{64})')
 
@@ -55,3 +55,40 @@ def release_images(value: object, channel: Channel) -> dict[str, str]:
         digests.add(digest)
         images[role] = match.group()
     return images
+
+
+def verify_image_evidence(ref: str, manifest: bytes, config: bytes | None, platform: str, role: str) -> None:
+    """Verify the original OCI manifest and config bytes for a pinned role image."""
+    from .canonical import hash_canonical_bytes, parse_json
+
+    def fields(data: object) -> dict[str, object]:
+        if not isinstance(data, dict):
+            raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'expected an OCI object')
+        return cast('dict[str, object]', data)
+
+    digest = parse_pinned_image(ref).digest
+    if digest != 'sha256:' + hash_canonical_bytes(manifest):
+        raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'OCI manifest digest differs from reference')
+    document = fields(parse_json(manifest))
+    if (
+        document.get('schemaVersion') != 2
+        or document.get('mediaType')
+        not in (
+            'application/vnd.oci.image.manifest.v1+json',
+            'application/vnd.docker.distribution.manifest.v2+json',
+        )
+        or 'manifests' in document
+        or not isinstance(document.get('layers'), list)
+    ):
+        raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'expected a single platform image manifest')
+    descriptor = fields(document.get('config'))
+    if (
+        config is None
+        or descriptor.get('size') != len(config)
+        or descriptor.get('digest') != 'sha256:' + hash_canonical_bytes(config)
+    ):
+        raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'OCI config evidence differs from descriptor')
+    info = fields(parse_json(config))
+    labels = fields(fields(info.get('config')).get('Labels'))
+    if f'{info.get("os")}/{info.get("architecture")}' != platform or labels.get('org.qarness.role') != role:
+        raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'OCI platform or role differs from release')

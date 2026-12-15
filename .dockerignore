@@ -8,6 +8,8 @@
 !daemon/pyproject.toml
 !protocol/
 !protocol/pyproject.toml
+!protocol/qarness_protocol/
+!protocol/qarness_protocol/**
 !workers/
 !workers/qarness-worker
 !backend/
