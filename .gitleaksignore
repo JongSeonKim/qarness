@@ -1,0 +1,4 @@
+# Deterministic public test keys in reverted commit 1bfcd3a, absent from the current tree.
+1bfcd3ac98c5bbaafe8ead80967e82d2a54dcffc:contracts/daemon/1.0.0/release/test-keys/test-ed25519-1.private.pem:private-key:1
+1bfcd3ac98c5bbaafe8ead80967e82d2a54dcffc:contracts/daemon/1.0.0/release/test-keys/test-p256-boot-1.private.pem:private-key:1
+1bfcd3ac98c5bbaafe8ead80967e82d2a54dcffc:contracts/daemon/1.0.0/release/test-keys/test-p256-device-1.private.pem:private-key:1

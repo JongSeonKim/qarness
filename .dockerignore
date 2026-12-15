@@ -3,6 +3,12 @@
 !deploy/Dockerfile
 !pyproject.toml
 !uv.lock
+!daemon/
+!daemon/pyproject.toml
+!protocol/
+!protocol/pyproject.toml
+!workers/
+!workers/qarness-worker
 !backend/
 !backend/**
 !frontend/

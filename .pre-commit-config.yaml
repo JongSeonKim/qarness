@@ -52,7 +52,7 @@ repos:
         entry: uv run ruff check --fix --unsafe-fixes
         language: system
         types: [python]
-        exclude: ^tests/
+        exclude: ^(tests|protocol/tests|daemon/tests|deploy/daemon/tests)/
 
       - id: ruff-format
         name: ruff-format
@@ -64,29 +64,29 @@ repos:
         name: ruff-test-docstrings (enforce test docstrings via D103)
         entry: uv run ruff check --fix --unsafe-fixes --extend-select D103
         language: system
-        files: ^tests/
+        files: ^(tests|protocol/tests|daemon/tests|deploy/daemon/tests)/
         types: [python]
 
       - id: lint-imports
-        name: lint-imports (server module boundaries)
+        name: lint-imports (Python package boundaries)
         entry: uv run lint-imports
         language: system
         pass_filenames: false
         always_run: true
 
       - id: uv-lock
-        name: uv-lock (server)
+        name: uv-lock (workspace)
         entry: uv lock --check
         language: system
-        files: ^(pyproject\.toml|uv\.lock)$
+        files: ^((daemon/|protocol/)?pyproject\.toml|uv\.lock)$
         pass_filenames: false
 
       - id: ty
-        name: ty (server)
+        name: ty (workspace)
         entry: uv run ty check
         language: system
         pass_filenames: false
-        files: ^(backend|tests)/.*\.py$|^(pyproject\.toml|uv\.lock)$
+        files: ^(backend|tests|protocol|daemon|deploy/daemon)/.*\.py$|^((daemon/|protocol/)?pyproject\.toml|uv\.lock)$
 
       # Web screen. The hooks use the tools in frontend/node_modules
       # (pnpm --dir frontend install --frozen-lockfile). ESLint runs before

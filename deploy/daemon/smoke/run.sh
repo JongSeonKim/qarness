@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+repo=$(cd -- "$(dirname -- "$0")/../../.." && pwd)
+cd "$repo"
+# shellcheck source=deploy/daemon/smoke/registry.sh
+source deploy/daemon/smoke/registry.sh
+# shellcheck source=deploy/daemon/smoke/install.sh
+source deploy/daemon/smoke/install.sh
+# shellcheck source=deploy/daemon/smoke/socket.sh
+source deploy/daemon/smoke/socket.sh
+
+fail() { printf 'smoke: %s\n' "$*" >&2; exit 1; }
+report() {
+    printf '%s\n' "$*"
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
+}
+
+mode=${1:-}
+case "$mode" in
+    --disposable-linux)
+        [[ $(uname -s) == Linux ]] || fail 'full smoke requires a disposable Linux host'
+        platform=${2:?select linux/amd64 or linux/arm64}
+        case "$platform" in linux/amd64|linux/arm64) ;; *) fail "unsupported platform $platform" ;; esac
+        ;;
+    --prepare-only|--trust-only) ;;
+    *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only' ;;
+esac
+assert_default_hostname
+daemon_start=${QARNESS_SMOKE_DAEMON_START:-1}
+case "$daemon_start" in 0|1) ;; *) fail 'QARNESS_SMOKE_DAEMON_START must be 0 or 1' ;; esac
+
+scratch=$(mktemp -d /tmp/qarness-smoke.XXXXXXXX)
+suffix=$(printf '%s' "${scratch##*.}" | tr '[:upper:]' '[:lower:]')
+name="qarness-smoke-$suffix"
+prepare_builder="$name-prep"
+publisher="$name-tls"
+engine_trust=/etc/docker/certs.d/ghcr.io
+chain="QARNESS_${scratch##*.}"
+network=
+registry=
+daemon_owned=0
+
+cleanup() {
+    local rc=$? cleanup_failed=0 volume
+    trap - EXIT
+    trap '' INT TERM
+    set +e
+    if [[ "$mode" != --trust-only ]]; then
+        if [[ "$daemon_owned" == 1 ]] && docker container inspect qarness-daemon >/dev/null 2>&1; then
+            docker rm --force --volumes qarness-daemon >/dev/null || cleanup_failed=1
+        fi
+        if [[ "$mode" == --disposable-linux ]]; then
+            for volume in "${name}_"{keys,journal,evidence}; do
+                if docker volume inspect "$volume" >/dev/null 2>&1; then
+                    docker volume rm "$volume" >/dev/null || cleanup_failed=1
+                fi
+            done
+        fi
+        local builder
+        for builder in "$publisher" "$prepare_builder"; do
+            if docker buildx inspect "$builder" >/dev/null 2>&1; then
+                docker buildx rm "$builder" >/dev/null || cleanup_failed=1
+            fi
+        done
+        if [[ -n "$registry" ]]; then
+            docker rm --force --volumes "$registry" >/dev/null || cleanup_failed=1
+        fi
+        if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || cleanup_failed=1; fi
+        if [[ -f "$scratch/hosts.changed" ]]; then
+            # The current user owns the backup and tee writes to the root-owned hosts file.
+            # shellcheck disable=SC2024
+            sudo tee /etc/hosts < "$scratch/hosts.original" >/dev/null || cleanup_failed=1
+        fi
+        if [[ -f "$scratch/trust.created" ]]; then
+            sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
+        fi
+        if [[ "$rc" != 0 && -f "$scratch/iptables.OUTPUT" && -f "$scratch/ip6tables.OUTPUT" ]]; then
+            egress_counts
+        fi
+        if [[ -f "$scratch/iptables.created" || -f "$scratch/ip6tables.created" ]]; then
+            unblock_egress || cleanup_failed=1
+        fi
+    fi
+    rm -rf "$scratch" || cleanup_failed=1
+    if [[ "$cleanup_failed" == 1 ]]; then
+        printf 'smoke: cleanup failed\n' >&2
+        if [[ "$rc" == 0 ]]; then rc=1; fi
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+export OPENSSL=${OPENSSL:-openssl}
+[[ $("$OPENSSL" version) == 'OpenSSL 3.'* ]] || fail 'OpenSSL 3 is required'
+rev=${GITHUB_SHA:-$(git rev-parse HEAD)}
+if [[ "$mode" == --trust-only ]]; then
+    platform=linux/arm64
+    tag=local
+    jq -n --arg p "$platform" --arg repo "$registry_repo" '
+        {($p): {daemon: 1, tc: 2, review: 3} | with_entries(
+            .value = {release: ($repo + "/" + .key + "@sha256:" + ("0" * 63) + (.value|tostring))}
+        )}
+    ' > "$scratch/digests.json"
+    make_release
+    external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
+    check_target "$scratch/good"
+    report '| Counterexample | Stopped at |'
+    report '| --- | --- |'
+    signature_counterexamples
+    prepare_trust
+    trust_counterexamples
+    TRUST_ACTION=reuse trust_preflight "$scratch/good"
+    report 'E01 trust install and reuse passed.'
+    exit
+fi
+
+endpoint=${DOCKER_HOST:-}
+if [[ -n "${DOCKER_CONTEXT:-}" || -z "$endpoint" ]]; then
+    endpoint=$(docker context inspect "$(docker context show)" --format '{{(index .Endpoints "docker").Host}}')
+fi
+[[ "$endpoint" == unix:///* ]] || fail 'a local Unix Docker endpoint is required'
+# All registry clients start without saved auth, proxy settings, mirrors, or ambient CA overrides.
+unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH BUILDX_BUILDER BUILDX_CONFIG
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+unset SSL_CERT_FILE SSL_CERT_DIR
+client_plugins="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
+export DOCKER_HOST=$endpoint DOCKER_CONFIG="$scratch/docker"
+mkdir "$DOCKER_CONFIG"
+if ! docker buildx version >/dev/null 2>&1 && [[ -x "$client_plugins/docker-buildx" ]]; then
+    mkdir "$DOCKER_CONFIG/cli-plugins"
+    ln -s "$client_plugins/docker-buildx" "$DOCKER_CONFIG/cli-plugins/docker-buildx"
+fi
+docker buildx version
+printf '{"auths":{}}\n' > "$DOCKER_CONFIG/config.json"
+export BUILDX_BUILDER=$prepare_builder
+
+if [[ "$mode" == --disposable-linux ]]; then
+    [[ "$endpoint" == unix:///var/run/docker.sock ]] || fail 'use the disposable host Engine'
+    sudo -n true
+    if docker container inspect qarness-daemon >/dev/null 2>&1; then
+        fail 'the disposable Engine must start without qarness-daemon'
+    fi
+    docker info --format '{{json .}}' | jq -e '
+        all(.HttpProxy, .HttpsProxy; . == null or . == "") and
+        (.RegistryConfig.Mirrors | length == 0) and
+        (.RegistryConfig.IndexConfigs["ghcr.io"].Secure != false) and
+        all(.RegistryConfig.InsecureRegistryCIDRs[]; . == "127.0.0.0/8" or . == "::1/128")
+    ' >/dev/null
+    real_addresses > "$scratch/real-addresses"
+    docker pull "$registry_image"
+    docker pull "$buildkit_image"
+    if [[ $(docker version --format '{{.Server.Arch}}') == amd64 ]]; then
+        docker pull "$binfmt_image"
+        docker run --rm --pull never --network none --privileged "$binfmt_image" --install arm64
+        grep -q '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-aarch64
+    fi
+else
+    # This path does not install binfmt or add images to the local Engine.
+    docker image inspect "$buildkit_image" >/dev/null || fail 'the pinned BuildKit image must already exist locally'
+fi
+
+# Prepare all role/platform images from digest-pinned bases. The disposable builder fetches
+# Python build dependencies here, before the publisher exists, and is removed before cutover.
+docker buildx create --name "$prepare_builder" --driver docker-container \
+    --driver-opt "image=$buildkit_image" >/dev/null
+uv run --locked --offline python deploy/daemon/images.py prepare --layouts "$scratch/oci" --revision "$rev"
+docker buildx rm "$prepare_builder"
+if [[ "$mode" == --prepare-only ]]; then
+    # Exercise the same OCI input, platform selection and build frontend as the publisher.
+    docker buildx create --name "$publisher" --driver docker-container --driver-opt "image=$buildkit_image" \
+        --driver-opt network=none >/dev/null
+    BUILDX_BUILDER=$publisher uv run --locked --offline python deploy/daemon/images.py build \
+        --channel test --revision "$rev" --layouts "$scratch/oci"
+    report 'Prepared and reassembled the three multi-platform images with a networkless builder.'
+    exit
+fi
+
+issue_certificates
+registry_up
+assert_host_route
+block_egress
+map_registry
+assert_registry_tls
+unset BUILDX_BUILDER
+publisher_up
+assert_registry_clients
+export BUILDX_BUILDER=$publisher
+tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
+    --layouts "$scratch/oci" --push)
+uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
+make_release
+external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
+prepare_trust
+report "| Counterexample ($platform) | Stopped at |"
+report '| --- | --- |'
+counterexamples
+trust_counterexamples
+install_release
+registry_summary
