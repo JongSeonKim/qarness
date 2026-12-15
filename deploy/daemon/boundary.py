@@ -65,6 +65,7 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
 
 
 def _dynamic_violations(path: str, tree: ast.AST) -> Iterator[str]:
+    # Track import statements and their aliases. Arbitrary variable assignments are outside this check.
     module_aliases = {'importlib': 'importlib', 'builtins': 'builtins'}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -102,13 +103,16 @@ def _required_jobs(jobs: dict[str, Any], required: tuple[str, ...], relative: Pa
     result = jobs.get('result', {})
     if result.get('if') != 'always()' or set(result.get('needs', [])) != set(required):
         yield f'{relative}: result must always aggregate all required jobs'
+    steps = result.get('steps', [])
+    if 'continue-on-error' in result or any('continue-on-error' in step for step in steps):
+        yield f'{relative}: result and its steps must not use continue-on-error'
     workflow = 'ci' if relative.name == 'ci.yml' else 'daemon'
     if not any(
         step.get('run') == f'python3 .github/scripts/ci_results.py {workflow}'
         and not step.get('if')
         and step.get('env', {}).get('CI_NEEDS') == '${{ toJSON(needs) }}'
         and (workflow == 'ci' or step.get('env', {}).get('CI_R5') == '${{ inputs.r5 }}')
-        for step in result.get('steps', [])
+        for step in steps
     ):
         yield f'{relative}: missing required result check'
 
@@ -173,6 +177,7 @@ def _verification_policy(workflow: dict[str, Any], relative: Path) -> Iterator[s
 
 def _shell_commands(script: str) -> Iterator[list[str]]:
     # Parse literal shell words across line continuations and command separators.
+    script = re.sub(r'\$\{\{\s*github\.workspace\s*\}\}|\$\{GITHUB_WORKSPACE\}|\$GITHUB_WORKSPACE\b', '.', script)
     script = re.sub(r'\$\{\{.*?\}\}', 'ACTION_EXPRESSION', script, flags=re.DOTALL).replace('\\\n', ' ')
     for line in script.splitlines():
         words = shlex.shlex(line, posix=True, punctuation_chars=';&|()')
@@ -191,19 +196,27 @@ def _shell_commands(script: str) -> Iterator[list[str]]:
 
 def _workflow_run(root: Path, relative: Path, script: str) -> Iterator[str]:
     for command in _shell_commands(script):
-        for word in command:
-            value = word.partition('=')[2] if '=' in word else word
-            if '..' in Path(value).parts and not inside(root, value):
-                yield f'{relative}: shell path points outside the repository'
-                break
-        for index, word in enumerate(command):
-            args = command[index + 1 :]
-            if Path(word).name == 'git' and _external_git(args):
-                yield f'{relative}: external Git source in shell command'
-                break
-            if Path(word).name == 'docker' and _external_build(args):
-                yield f'{relative}: external Docker build input in shell command'
-                break
+        violation = _shell_violation(root, command)
+        if violation:
+            yield f'{relative}: {violation}'
+
+
+def _shell_violation(root: Path, command: list[str]) -> str | None:
+    for index, word in enumerate(command):
+        args = command[index + 1 :]
+        tool = Path(word).name
+        if tool == 'docker' and (build_args := _docker_build_args(args)) is not None:
+            if any(_external_build_path(root, path) for path in _docker_build_paths(build_args)):
+                return 'external Docker build input in shell command'
+            return None
+        if tool == 'git' and _external_git(args):
+            return 'external Git source in shell command'
+
+    for word in command:
+        value = word.partition('=')[2] if '=' in word else word
+        if '..' in Path(value).parts and not inside(root, value):
+            return 'shell path points outside the repository'
+    return None
 
 
 def _external_git(args: list[str]) -> bool:
@@ -230,14 +243,46 @@ def _external_git(args: list[str]) -> bool:
     return False
 
 
-def _external_build(args: list[str]) -> bool:
-    if args[:2] == ['buildx', 'build']:
-        args = args[1:]
-    if args[:1] != ['build']:
-        return False
-    return any(
-        value.startswith(('/', '~/', 'git@')) or '://' in value for arg in args[1:] if (value := arg.split('=')[-1])
-    )
+# Value-taking Docker build options. Only the context and explicit source options are checked.
+_BUILD_VALUE_OPTIONS = frozenset(
+    """
+    -f -m -o -t --add-host --allow --annotation --attest --build-arg --build-context --builder
+    --cache-from --cache-to --call --cgroup-parent --cpu-period --cpu-quota --cpu-shares --cpuset-cpus
+    --cpuset-mems --file --iidfile --isolation --label --memory --memory-swap --metadata-file --network
+    --no-cache-filter --output --platform --policy --progress --resource --secret --security-opt
+    --shm-size --ssh --tag --target --ulimit
+""".split()
+)
+
+
+def _docker_build_args(args: list[str]) -> list[str] | None:
+    if args[:2] in (['buildx', 'build'], ['buildx', 'b'], ['builder', 'build'], ['image', 'build']):
+        return args[2:]
+    return args[1:] if args[:1] == ['build'] else None
+
+
+def _docker_build_paths(args: list[str]) -> Iterator[str]:
+    words = iter(args)
+    for word in words:
+        if word == '--':
+            yield from words
+            return
+        if word == '-' or not word.startswith('-'):
+            yield word
+            continue
+        flag, separator, value = word.partition('=')
+        if not flag.startswith('--') and len(flag) > 2 and flag[:2] in _BUILD_VALUE_OPTIONS:
+            flag, separator, value = flag[:2], '=', word[2:]
+        if flag in _BUILD_VALUE_OPTIONS and not separator:
+            value = next(words, '')
+        if flag == '--build-context':
+            yield value.partition('=')[2]
+        elif flag in {'-f', '--file'}:
+            yield value
+
+
+def _external_build_path(root: Path, value: str) -> bool:
+    return value.startswith(('~/', 'git@')) or '://' in value or not (root / value).resolve().is_relative_to(root)
 
 
 def _workflow_step(root: Path, relative: Path, fields: dict[str, Any]) -> Iterator[str]:
