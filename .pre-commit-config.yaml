@@ -1,0 +1,121 @@
+default_language_version:
+    python: '>= 3.14'
+
+repos:
+  - repo: local
+    hooks:
+      - id: end-of-file-fixer
+        name: end-of-file-fixer
+        entry: uv run end-of-file-fixer
+        language: system
+        types: [text]
+
+      - id: check-json
+        name: check-json
+        entry: uv run check-json
+        language: system
+        types: [json]
+
+      - id: check-yaml
+        name: check-yaml
+        entry: uv run check-yaml
+        language: system
+        types: [yaml]
+
+      - id: check-toml
+        name: check-toml
+        entry: uv run check-toml
+        language: system
+        types: [toml]
+
+      - id: tombi-lint
+        name: tombi-lint
+        entry: uv run tombi lint --offline
+        language: system
+        files: \.toml$
+
+      - id: tombi-format
+        name: tombi-format
+        entry: uv run tombi format --offline
+        language: system
+        files: \.toml$
+
+      - id: ruff-check
+        name: ruff-check
+        entry: uv run ruff check --fix --unsafe-fixes
+        language: system
+        types: [python]
+        exclude: ^tests/
+
+      - id: ruff-format
+        name: ruff-format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+
+      - id: ruff-test-docstrings
+        name: ruff-test-docstrings (enforce test docstrings via D103)
+        entry: uv run ruff check --fix --unsafe-fixes --extend-select D103
+        language: system
+        files: ^tests/
+        types: [python]
+
+      - id: lint-imports
+        name: lint-imports (server module boundaries)
+        entry: uv run lint-imports
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: uv-lock
+        name: uv-lock (server)
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+
+      - id: basedpyright
+        name: basedpyright (server)
+        entry: uv run basedpyright -p pyproject.toml
+        language: system
+        pass_filenames: false
+        files: ^(backend|tests)/.*\.py$|^(pyproject\.toml|uv\.lock)$
+
+      # Web screen. The hooks use the tools in frontend/node_modules
+      # (pnpm --dir frontend install --frozen-lockfile). ESLint runs before
+      # Prettier so Prettier formats what the import sort rewrites.
+      - id: web-eslint
+        name: eslint (web screen)
+        entry: frontend/node_modules/.bin/eslint --fix --max-warnings 0
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js)$
+        exclude: ^frontend/(public/|src/api/schema\.gen\.ts$|src/routeTree\.gen\.ts$)
+
+      - id: web-prettier
+        name: prettier (web screen)
+        # Run inside frontend/ so Prettier resolves its plugin from there.
+        entry: bash -c 'cd frontend && exec node_modules/.bin/prettier --write --ignore-unknown "${@#frontend/}"' --
+        language: system
+        files: ^frontend/
+        exclude: ^frontend/(public/|pnpm-lock\.yaml$|.*\.md$|src/routeTree\.gen\.ts$)
+
+      - id: web-typecheck
+        name: tsc (web screen)
+        # Call tsc directly: `pnpm run` may verify and rewrite the lockfile
+        # before the lockfile hook gets to check it.
+        entry: frontend/node_modules/.bin/tsc -b frontend --noEmit
+        language: system
+        pass_filenames: false
+        files: ^frontend/(.*\.(ts|tsx)|tsconfig.*\.json|package\.json|pnpm-lock\.yaml)$
+
+      - id: web-lockfile
+        name: pnpm-lock (web screen)
+        entry: pnpm --dir frontend install --frozen-lockfile --lockfile-only --ignore-scripts
+        language: system
+        pass_filenames: false
+        files: ^frontend/(package\.json|pnpm-lock\.yaml)$
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
+    hooks:
+      - id: gitleaks
