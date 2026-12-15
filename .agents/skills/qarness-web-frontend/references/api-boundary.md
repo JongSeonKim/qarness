@@ -7,10 +7,10 @@ errors. Read the route contract and OpenAPI for credentials, headers and
 payloads. Keep credentials and one-time keys out of URLs, persistent storage
 and shared caches.
 
-Change the owning contract and backend schema first, regenerate TypeScript
-with openapi-typescript, and update callers and fixed test responses. Check
-in CI that the generated types match server OpenAPI. Never edit or widen
-generated types by hand.
+Change the owning contract and backend schema first, regenerate
+`frontend/src/api/schema.gen.ts` with `pnpm --dir frontend gen:api`, and update
+callers and fixed test responses. Check in CI that the generated types match
+server OpenAPI. Never edit or widen generated types by hand.
 
 Preserve the route's HTTP status and declared OpenAPI error type. Use stable
 codes to select the UX state and distinguish transport failures from server
