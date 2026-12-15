@@ -65,6 +65,14 @@
 | 새 로컬 스택 | `qarness-web-local` | API 59010, DB 59011, S3 59012 |
 | 새 테스트 스택 | `qarness-web-ci` | DB 59432, S3 59333 |
 
+## 브랜치와 커밋
+
+- 장기 브랜치는 `main` 하나다. 작업마다 최신 `main`에서 작업 브랜치를 만들고 PR로 `main`에 병합한다. 병합은 병합 커밋으로 하고, 병합한 브랜치와 워크트리는 지운다.
+- 작업 브랜치 이름은 `<종류>/<내용>`이다. 종류는 `feat`, `fix`, `refactor`, `test`, `docs`, `chore` 중 하나이고, 내용은 영문 소문자 kebab-case로 짧게 쓴다. 예: `feat/setup-first-admin`.
+- 작업 브랜치는 `.worktrees/` 아래 워크트리에서 다룬다. 워크트리는 `wt switch --create <브랜치>`나 paseo로 만들고, 새 워크트리는 `paseo.json`의 준비 명령(`backend/.env` 복사, Python·웹 의존성 설치, CodeGraph 색인)을 거친 뒤 쓴다.
+- PR 하나는 한 가지 목적만 담는다. 앞 PR에 의존하는 PR은 앞 PR의 브랜치를 기준으로 열고, 앞 PR이 병합되면 기준을 `main`으로 바꾼다.
+- 커밋 메시지와 PR 제목은 Conventional Commits 형식으로 쓴다. 종류와 범위는 영문, 설명은 한국어다. 예: `feat(user): 첫 관리자 설정을 한 번에 처리한다`.
+
 ## 절차 규칙
 
 - `main`에 직접 push하지 않는다. PR의 최신 SHA에 필수 CI가 모두 성공하고 소유자가 명시적으로 승인한 뒤에만 병합한다. 에이전트는 스스로 병합하지 않는다.
