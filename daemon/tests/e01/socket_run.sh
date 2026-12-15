@@ -1,3 +1,4 @@
+# E01 arch-epic-daemon-connection-readiness.md, "릴리스 신뢰키 전달" from qarness planning repo a57da4e (formerly vault 55bfc06).
 (
 set -eu
 case "$TRUST_DIR" in /*) ;; *) exit 1 ;; esac

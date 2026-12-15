@@ -27,6 +27,10 @@ e01_install_prefix() (
     cd "$1" || exit
     local block
     block=$(e01_socket_script '(' "$2") || exit
+    if [[ ${3:-} == override-hostname ]]; then
+        block=$(printf '%s\n' "$block" |
+            sed 's/^docker run -d --name qarness-daemon /docker run -d --name qarness-daemon --hostname qarness-x /')
+    fi
     printf '%s\n)\n' "$block" | sh
 )
 
@@ -35,7 +39,16 @@ trust_preflight() {
 }
 
 e01_start() {
-    e01_install_prefix "$1" 'if [ "$TRUST_ACTION" = install ]; then'
+    e01_install_prefix "$1" 'if [ "$TRUST_ACTION" = install ]; then' "${2:-}"
+}
+
+assert_default_hostname() {
+    local fixture="$repo/tests/install/socket_run.sh"
+    [[ -r "$fixture" ]] || return 1
+    if grep -Eq -- '(^|[[:space:]])-(-hostname|-uts|h)([=[:space:]]|$)' "$fixture"; then
+        printf '%s\n' 'E01 Docker run must use the default hostname and UTS namespace.' >&2
+        return 1
+    fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

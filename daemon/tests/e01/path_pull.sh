@@ -1,3 +1,4 @@
+# E01 arch-epic-daemon-connection-readiness.md, "OCI 설치와 자동 시작" from qarness planning repo a57da4e (formerly vault 55bfc06).
 set -eu
 platform=$(jq -er '.linux_platform' release.json)
 channel=$(jq -er '.channel | select(. == "test" or . == "production")' release.json)

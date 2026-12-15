@@ -46,9 +46,9 @@ tools/smoke/run.sh --disposable-linux linux/arm64
 TLS 레지스트리에 게시합니다. 게시·서명·설치에는 동일한 `ghcr.io/jongseonkim/qarness-runner/test/{role}@sha256:…`
 플랫폼 매니페스트 참조를 씁니다. 임시 키·CA와 검증된 릴리스 파일은 저장소 외부 디렉터리에만 둡니다.
 릴리스에는 R2의 `contracts.lock`이 생길 때까지 64자리 0 계약 다이제스트를 사용합니다.
-R4b1이 병합되면 `QARNESS_SMOKE_DAEMON_START=1`로 기동·워커 selftest·일지 재사용을 실행합니다.
-그전에는 소켓 검사와 컨테이너 내부 버전 조회까지 실행합니다. 스모크는 기동 명령까지만 실행하고
-E01의 대화형 `daemon connect` 줄 앞에서 멈춥니다.
+스모크는 대몬 기동, 두 워커의 격리 selftest, 동일 일지 볼륨을 사용한 재생성을 실행합니다.
+역할·플랫폼·실행 digest·hostname 반례가 `IMAGE_REF_INVALID`를 반환하고 `ready`를 출력하지 않는지 확인합니다.
+기동에는 Docker 기본 hostname을 사용하며 E01의 대화형 `daemon connect` 줄 앞에서 멈춥니다.
 
 일반 개발 머신에서는 호스트 설정 변경 없이 다음 검사를 실행할 수 있습니다. `--prepare-only`에는
 로컬 Engine에 이미 있는 고정 BuildKit 이미지와 두 플랫폼 실행 환경이 필요합니다. macOS에서는
@@ -57,8 +57,8 @@ Homebrew OpenSSL 3 경로를 `OPENSSL`로 지정합니다.
 ```sh
 tools/smoke/run.sh --trust-only
 tools/smoke/run.sh --prepare-only
-uv run python tools/vault_blocks.py /path/to/vault
+uv run python tools/vault_blocks.py "$E01_SPEC"
 ```
 
-vault 비교는 Git 저장소에서 기본 리비전 `fe40046`을 읽습니다. E01의 세 코드 블록은
+`E01_SPEC`에는 E01 설계 문서 파일 경로를 지정합니다. qarness planning repo `a57da4e`의 세 코드 블록은
 `tests/release/host_verify.sh`, `tests/install/path_pull.sh`, `tests/install/socket_run.sh`에 보관합니다.

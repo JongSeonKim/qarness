@@ -153,13 +153,20 @@ expect_registry_not_found() {
 }
 
 publisher_up() {
+    local routes
     printf '[registry."ghcr.io"]\n  ca = ["%s"]\n' "$SSL_CERT_FILE" > "$scratch/buildkitd.toml"
     docker buildx create --name "$publisher" --driver docker-container \
         --driver-opt "image=$buildkit_image" --driver-opt "network=$network" \
         --buildkitd-config "$scratch/buildkitd.toml" >/dev/null
-    docker buildx inspect --bootstrap "$publisher"
+    # Buildx inspect includes the full PEM in its output. Keep it with the temporary CA.
+    docker buildx inspect --bootstrap "$publisher" >"$scratch/publisher.log" 2>&1 ||
+        fail "isolated BuildKit failed to start"
     publisher_node="buildx_buildkit_${publisher}0"
-    [[ -z $(docker exec "$publisher_node" ip route show default) ]]
+    routes=$(docker exec "$publisher_node" ip -4 route)
+    # BusyBox ip may ignore the "show default" selector.
+    if grep -q '^default[[:space:]]' <<< "$routes"; then
+        fail "isolated BuildKit has a default route"
+    fi
     docker exec "$publisher_node" cat /etc/buildkit/certs/ghcr.io/ca.crt > "$scratch/builder-ca.crt"
     [[ $(fingerprint "$scratch/builder-ca.crt") == "$(fingerprint "$SSL_CERT_FILE")" ]]
 }
@@ -175,13 +182,18 @@ assert_registry_clients() {
     printf 'FROM %s\n' "$missing_ref" | expect_registry_not_found docker buildx build \
         --builder "$publisher" --network=none --file - "$repo"
     docker logs "$registry" > "$scratch/preflight.log" 2>&1
-    jq -Rse --arg ip "$builder_ip" --arg digest "${missing_ref##*@}" '
+    if ! jq -Rse --arg ip "$builder_ip" --arg digest "${missing_ref##*@}" '
         split("\n") | map(fromjson? | select(."http.response.status" == 404 and
           ."http.request.host" == "ghcr.io" and
           ."http.request.uri" == ("/v2/jongseonkim/qarness-runner/test/daemon/manifests/" + $digest)))
         | group_by(."http.request.remoteaddr" | startswith($ip + ":"))
         | length == 2 and (.[0] | length >= 2) and (.[1] | length >= 1)
-    ' "$scratch/preflight.log" >/dev/null
+    ' "$scratch/preflight.log" >/dev/null; then
+        jq -Rc 'fromjson? | select(."http.response.status" == 404) |
+            {remote: ."http.request.remoteaddr", host: ."http.request.host",
+             method: ."http.request.method", path: ."http.request.uri"}' "$scratch/preflight.log" >&2
+        fail "registry logs did not confirm all three client probes"
+    fi
     echo 'Engine, Buildx imagetools, and isolated BuildKit reached the TLS registry before uploads.'
 }
 

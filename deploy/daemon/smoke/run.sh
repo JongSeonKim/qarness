@@ -27,7 +27,8 @@ case "$mode" in
     --prepare-only|--trust-only) ;;
     *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only' ;;
 esac
-daemon_start=${QARNESS_SMOKE_DAEMON_START:-0}
+assert_default_hostname
+daemon_start=${QARNESS_SMOKE_DAEMON_START:-1}
 case "$daemon_start" in 0|1) ;; *) fail 'QARNESS_SMOKE_DAEMON_START must be 0 or 1' ;; esac
 
 scratch=$(mktemp -d /tmp/qarness-smoke.XXXXXXXX)
@@ -47,7 +48,7 @@ cleanup() {
     trap '' INT TERM
     set +e
     if [[ "$mode" != --trust-only ]]; then
-        if [[ "$daemon_owned" == 1 ]]; then
+        if [[ "$daemon_owned" == 1 ]] && docker container inspect qarness-daemon >/dev/null 2>&1; then
             docker rm --force --volumes qarness-daemon >/dev/null || cleanup_failed=1
         fi
         if [[ "$mode" == --disposable-linux ]]; then
@@ -183,6 +184,7 @@ registry_up
 assert_host_route
 block_egress
 map_registry
+assert_registry_tls
 unset BUILDX_BUILDER
 publisher_up
 assert_registry_clients

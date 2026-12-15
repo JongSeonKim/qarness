@@ -1,4 +1,4 @@
-# Verbatim from E01 arch-epic "첫 실행 전 외부 검증" (vault fe40046). Do not edit by hand.
+# E01 arch-epic-daemon-connection-readiness.md, "첫 실행 전 외부 검증" from qarness planning repo a57da4e (formerly vault 55bfc06).
 set -eu
 OPENSSL=${OPENSSL:-openssl}
 openssl_version=$("$OPENSSL" version) || openssl_version=

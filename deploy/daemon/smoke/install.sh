@@ -56,10 +56,10 @@ check_target() {
 }
 
 signed_case() {
-    local dir="$scratch/$1" filter=$2
+    local dir="$scratch/$1" filter=$2 ref=${3:-}
     mkdir "$dir"
     cp "$scratch/good/trusted.pem" "$dir/trusted.pem"
-    jq -e --arg tag "$tag" --arg index "$index_digest" --arg missing "${missing_ref##*@}" \
+    jq -e --arg tag "$tag" --arg index "$index_digest" --arg missing "${missing_ref##*@}" --arg ref "$ref" \
         "$filter" "$scratch/good/release.json" > "$dir/input.json"
     release_sign "$dir" "$scratch/release.key"
 }
@@ -197,16 +197,79 @@ trust_counterexamples() {
     mkdir "$wrong" "$two"
     "$OPENSSL" genpkey -algorithm ED25519 -out "$scratch/unapproved.key"
     "$OPENSSL" pkey -in "$scratch/unapproved.key" -pubout -out "$scratch/unapproved.pem"
-    jq --rawfile pem "$scratch/unapproved.pem" '.keys[0].public_key_pem = $pem'         "$TRUST_DIR/anchors.json" > "$wrong/anchors.json"
-    jq '.keys += [(.keys[0] | .key_id += "-extra")]'         "$TRUST_DIR/anchors.json" > "$two/anchors.json"
+    wrong_fp=$("$OPENSSL" pkey -pubin -in "$scratch/unapproved.pem" -outform DER \
+        | "$OPENSSL" dgst -sha256 -r | cut -d ' ' -f 1)
+    jq --rawfile pem "$scratch/unapproved.pem" --arg fp "$wrong_fp" \
+        '.keys[0] |= (.public_key_pem = $pem | .spki_sha256 = $fp)' \
+        "$TRUST_DIR/anchors.json" > "$wrong/anchors.json"
+    jq -s '.[0].keys += [(.[1].keys[0] | .key_id += "-extra")] | .[0]' \
+        "$TRUST_DIR/anchors.json" "$wrong/anchors.json" > "$two/anchors.json"
     chmod 0444 "$wrong/anchors.json" "$two/anchors.json"
     reject_trust unapproved-key "$wrong" reuse TRUST_PIN_MISMATCH
     reject_trust nested-trust-dir "$RELEASE_DIR/trust" install ''
     reject_trust two-anchors "$two" reuse TRUST_CONFIG_INVALID
 }
 
+publish_image_variant() {
+    local ref=$1 variant="$registry_repo/$2:smoke-$3" digest
+    printf 'FROM %s\nLABEL org.qarness.smoke.case=%s\n' "$ref" "$3" |
+        docker buildx build --platform "$platform" --provenance=false --sbom=false \
+            --network none --tag "$variant" --push --file - "$repo" >&2
+    digest=$(docker buildx imagetools inspect "$variant" --format '{{json .Manifest}}' |
+        jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+    printf '%s@%s\n' "${variant%:*}" "$digest"
+}
+
+reject_daemon() (
+    local case_name=$1 input=$2 reason=$3
+    local approved status log="$scratch/$case_name.log"
+    export daemon_ref=$4 platform=$5
+    export TRUST_DIR="$scratch/trust-check" TRUST_ACTION=reuse RELEASE_DIR="$scratch/$case_name-release"
+    approved=$(manifest_hash "$input")
+    external_verify "$input" "$approved"
+    mkdir -m 0755 "$RELEASE_DIR"
+    install -m 0644 "$input/"{release.json,release.sig} "$RELEASE_DIR/"
+
+    APPROVED_MANIFEST_SHA256=$approved e01_start "$input" "${6:-}"
+    docker update --restart=no qarness-daemon >/dev/null
+    status=$(timeout 30s docker wait qarness-daemon) || fail "$case_name: daemon did not exit"
+    docker logs qarness-daemon > "$log" 2>&1
+    if [[ "$status" != 1 ]] || grep -Fq '"ready"' "$log" ||
+        ! grep -Fxq "error IMAGE_REF_INVALID: $reason" "$log"; then
+        cat "$log" >&2
+        fail "$case_name: expected IMAGE_REF_INVALID before ready, exit status was $status"
+    fi
+    docker rm qarness-daemon >/dev/null
+    report "| $case_name | Daemon start (IMAGE_REF_INVALID, no ready) |"
+)
+
+daemon_counterexamples() {
+    local tc variant other_daemon
+    tc=$(jq -er '.images.tc' "$scratch/good/release.json")
+    # A distinct manifest avoids the duplicate-digest check and reaches the role-label check.
+    variant=$(publish_image_variant "$tc" review role-swap)
+    # shellcheck disable=SC2016
+    signed_case daemon-role-swap '.images.review = $ref' "$variant"
+    check_target "$scratch/daemon-role-swap"
+    path_pull "$scratch/daemon-role-swap"
+    reject_daemon daemon-role-swap "$scratch/daemon-role-swap" \
+        'review image has an incorrect role label' "$daemon_ref" "$platform"
+
+    # The platform mutation from the host rejection is correctly signed. Substitute it
+    # after the approved release's pulls to exercise the daemon's independent check.
+    reject_daemon daemon-platform-mismatch "$scratch/platform-mismatch" \
+        'daemon image platform differs from release' "$daemon_ref" "$platform"
+
+    other_daemon=$(publish_image_variant "$daemon_ref" daemon digest-mismatch)
+    docker image pull --platform "$platform" "$other_daemon"
+    reject_daemon daemon-digest-mismatch "$scratch/good" \
+        'daemon was not started from its release digest' "$other_daemon" "$platform"
+    reject_daemon daemon-hostname-override "$scratch/good" \
+        "expected Docker's default container hostname" "$daemon_ref" "$platform" override-hostname
+}
+
 install_release() {
-    export daemon_ref HOST_OS=Linux RUNTIME=docker_dedicated ORIGIN=https://example.invalid
+    export platform daemon_ref HOST_OS=Linux RUNTIME=docker_dedicated ORIGIN=https://example.invalid
     export STATE_ID="$name" TRUST_DIR="$scratch/trust"
     daemon_ref=$(jq -er '.images.daemon' "$scratch/good/release.json")
 
@@ -220,6 +283,8 @@ install_release() {
     daemon_owned=1
     if [[ "$daemon_start" == 1 ]]; then
         local first second
+        daemon_counterexamples
+        report ""
         record_rootful_probe e01_start "$scratch/good"
         wait_ready
         first=$(docker inspect --format '{{.Id}}' qarness-daemon)
