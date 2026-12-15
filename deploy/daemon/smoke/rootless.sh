@@ -68,7 +68,10 @@ printf '{"auths":{}}\n' > "$DOCKER_CONFIG/config.json"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 export DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns
 dockerd-rootless-setuptool.sh check --force
-dockerd-rootless.sh --host "$DOCKER_HOST" --data-root "$rootless_dir/data" \
+# The socket probe needs no resource limits or delegated systemd user scope.
+# Moby reports this selection as "none" for a rootless Engine.
+dockerd-rootless.sh --exec-opt native.cgroupdriver=cgroupfs \
+    --host "$DOCKER_HOST" --data-root "$rootless_dir/data" \
     --exec-root "$rootless_dir/exec" --pidfile "$rootless_dir/dockerd.pid" > "$rootless_dir/dockerd.log" 2>&1 &
 rootless_pid=$!
 for attempt in {1..30}; do
@@ -81,6 +84,7 @@ for attempt in {1..30}; do
 done
 docker info --format '{{json .SecurityOptions}}' | jq -e 'index("name=rootless") != null' >/dev/null
 docker version --format 'Rootless Engine {{.Server.Version}} ({{.Server.Os}}/{{.Server.Arch}})'
+cgroup_driver=$(docker info --format '{{.CgroupDriver}}')
 
 # Match the daemon's Python base and entrypoint used by the E01 probe. The Engine and all
 # layers are disposable and dedicated to this measurement.
@@ -101,7 +105,7 @@ if ! grep -Eq '^uid=[0-9]+ gid=[0-9]+ mode=[0-7]{4}$' "$rootless_dir/probe.log";
 fi
 {
     echo '### Rootless Docker socket probe'
-    printf '\n```text\n'
+    printf '\nCgroup driver: %s\n\n```text\n' "$cgroup_driver"
     cat "$rootless_dir/probe.log"
     printf 'Decision: %s\n```\n' "$result"
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
