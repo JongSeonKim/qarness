@@ -1,10 +1,15 @@
 """Set isolated configuration before importing the app or database engine."""
 
+import asyncio
 import os
 
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
-pytest_plugins = ('tests.fixtures.database',)
+if TYPE_CHECKING:
+    import pytest
+
+pytest_plugins = ('tests.fixtures.db',)
 
 os.environ.update(
     TEST_ENV='true',
@@ -22,3 +27,32 @@ os.environ.update(
     MIDDLEWARE_CORS='true',
 )
 os.environ.setdefault('QARNESS_WEB_TEST_RUN_ID', uuid4().hex[:16])
+
+
+_template_built = False
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Build the run template once, before xdist starts its workers."""
+    if (
+        hasattr(config, 'workerinput')
+        or config.getoption('collectonly')
+        or os.environ.get('QARNESS_WEB_TEST_POSTGRES') != '1'
+    ):
+        return
+    from tests.support.database import build_template
+
+    global _template_built
+    build_template()
+    _template_built = True
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Drop the run template after the workers finish."""
+    global _template_built
+    if hasattr(config, 'workerinput') or not _template_built:
+        return
+    from tests.support.database import drop_database, template_db_name
+
+    asyncio.run(drop_database(template_db_name()))
+    _template_built = False
