@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
     from backend.common.response.openapi import OpenAPIResponses
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.api
 
 
 @pytest.mark.parametrize('origin', ['https://web.example', 'https://untrusted.example'])

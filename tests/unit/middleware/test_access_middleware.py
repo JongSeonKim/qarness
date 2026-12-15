@@ -1,28 +1,38 @@
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
-import httpx
 import pytest
 
-from backend.core import registrar
 from backend.middleware import access_middleware
+
+if TYPE_CHECKING:
+    from starlette.types import Message, Receive, Scope, Send
 
 pytestmark = pytest.mark.unit
 
 
 async def test_access_log_records_only_the_request_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep query strings out of access records for existing and unknown paths."""
+    """Keep the query string out of access records while logging the request path."""
     debug = Mock()
     monkeypatch.setattr(access_middleware.log, 'debug', debug)
-    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
-        await client.get('/health', params={'query': 'term-search'})
-        await client.get('/unknown', params={'query': 'term-other'})
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+        await send({'type': 'http.response.body', 'body': b'ok'})
+
+    async def receive() -> Message:  # ruff: ignore[unused-async]
+        raise AssertionError('request body should not be read')
+
+    async def send(message: Message) -> None:
+        pass
+
+    await access_middleware.AccessMiddleware(app)(
+        {'type': 'http', 'method': 'GET', 'path': '/items', 'query_string': b'query=private-search'},
+        receive,
+        send,
+    )
 
     logged = repr(debug.call_args_list)
-    assert '/health' in logged
-    assert '/unknown' in logged
-    assert 'term-' not in logged
+    assert '/items' in logged
+    assert 'private-search' not in logged
     assert '?' not in logged

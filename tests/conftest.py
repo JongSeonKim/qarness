@@ -19,5 +19,6 @@ os.environ.update(
     DATABASE_NAME='qarness_web_test',
     DATABASE_ECHO='false',
     LOG_FILE_ENABLE='false',
+    MIDDLEWARE_CORS='true',
 )
 os.environ.setdefault('QARNESS_WEB_TEST_RUN_ID', uuid4().hex[:16])

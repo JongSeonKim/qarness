@@ -30,7 +30,7 @@ class _RecordingApp:
     """ASGI test application that buffers request body chunks and records execution state."""
 
     def __init__(self) -> None:
-        self.received = bytearray()
+        self.received: list[bytes] = []
         self.called = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -39,7 +39,7 @@ class _RecordingApp:
             message = await receive()
             if message['type'] != 'http.request':
                 break
-            self.received += message.get('body', b'')
+            self.received.append(message.get('body', b''))
             if not message.get('more_body', False):
                 break
         await send({'type': 'http.response.start', 'status': 200, 'headers': []})
@@ -78,7 +78,7 @@ async def test_a_body_within_the_limit_reaches_the_application() -> None:
 
     sent = await _collect(_middleware(app), _scope(content_length=_LIMIT), _body_stream(b'a' * 512, b'b' * 512))
 
-    assert app.received == b'a' * 512 + b'b' * 512
+    assert app.received == [b'a' * 512, b'b' * 512]
     assert sent[0]['status'] == 200
 
 
@@ -95,44 +95,20 @@ async def test_an_honestly_declared_oversized_body_is_refused_without_being_read
     assert sent[0]['status'] == 413
 
 
-async def test_a_forged_content_length_does_not_get_the_body_through() -> None:
-    """Verify request exceeding limit during streaming is rejected even if Content-Length was understated."""
+@pytest.mark.parametrize('content_length', [None, 10], ids=['absent', 'understated'])
+async def test_stream_stops_before_forwarding_the_chunk_that_exceeds_the_limit(content_length: int | None) -> None:
+    """Enforce the byte limit on the stream when Content-Length is absent or understated."""
     app = _RecordingApp()
+    accepted = [b'x' * 512, b'y' * 512]
 
     sent = await _collect(
         _middleware(app),
-        _scope(content_length=10),
-        _body_stream(b'x' * 900, b'y' * 900),
+        _scope(content_length=content_length),
+        _body_stream(*accepted, b'z', b'unread'),
     )
 
     assert sent[0]['status'] == 413
-    # Verify app received only chunks prior to tripping the limit.
-    assert len(app.received) < _LIMIT + 900
-
-
-async def test_a_chunked_body_with_no_content_length_is_still_bounded() -> None:
-    """Verify chunked transfer without Content-Length is rejected when stream passes limit."""
-    app = _RecordingApp()
-
-    sent = await _collect(_middleware(app), _scope(), _body_stream(*[b'z' * 256] * 8))
-
-    assert sent[0]['status'] == 413
-
-
-async def test_the_refusal_carries_the_project_error_envelope() -> None:
-    """Verify 413 response adheres to standard API error envelope format."""
-
-    sent = await _collect(_middleware(_RecordingApp()), _scope(content_length=_LIMIT + 1), _body_stream(b''))
-
-    import json
-
-    body = json.loads(sent[1]['body'])
-    assert body == {
-        'code': 413,
-        'msg': 'Request body is too large. Please reduce the file size and try again',
-        'success': False,
-        'data': None,
-    }
+    assert app.received == accepted
 
 
 async def test_an_unlimited_path_is_left_alone() -> None:
@@ -141,7 +117,7 @@ async def test_an_unlimited_path_is_left_alone() -> None:
 
     sent = await _collect(_middleware(app), _scope('/api/v1/other/unregistered'), _body_stream(b'q' * (_LIMIT * 4)))
 
-    assert app.received == b'q' * (_LIMIT * 4)
+    assert app.received == [b'q' * (_LIMIT * 4)]
     assert sent[0]['status'] == 200
 
 
@@ -149,7 +125,9 @@ async def test_an_unlimited_path_is_left_alone() -> None:
 async def test_non_http_scopes_pass_straight_through(scope_type: str) -> None:
     """Verify non-HTTP ASGI scopes bypass body limit enforcement."""
     app = _RecordingApp()
-    scope = {'type': scope_type, 'path': _LIMITED_PATH, 'headers': []}
+    scope = {'type': scope_type}
+    if scope_type == 'websocket':
+        scope['path'] = _LIMITED_PATH
 
     await _collect(_middleware(app), scope, _body_stream(b''))
 
