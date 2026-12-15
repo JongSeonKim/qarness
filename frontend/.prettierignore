@@ -1,0 +1,6 @@
+dist
+public/mockServiceWorker.js
+pnpm-lock.yaml
+*.md
+src/api/schema.gen.ts
+src/routeTree.gen.ts

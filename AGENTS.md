@@ -18,7 +18,7 @@
 | 서버·데이터 | Python, FastAPI, PostgreSQL, SQLAlchemy, Alembic |
 | 웹 | Node.js, React, TanStack Router·Query, Tailwind CSS, Radix |
 | 증거 저장·배포 | SeaweedFS의 S3 API, Docker, Compose |
-| Python 도구 | uv, hatchling, Ruff, basedpyright, Import Linter, prek, pytest |
+| Python 도구 | uv, hatchling, Ruff, ty, Import Linter, prek, pytest |
 | 웹 도구 | pnpm, Vite, ESLint, Prettier, openapi-typescript, Vitest, Testing Library, MSW |
 
 시작 버전은 스파인 「기술 스택」을 따른다. 두 저장소의 계약 검증 라이브러리는 `rfc8785==0.1.4`, `cryptography==51.0.1`, `jsonschema==4.26.0`, `rfc3339-validator==0.1.4`, `rfc3986-validator==0.1.1`로 동일하게 고정하고 `jsonschema[format]` extra는 사용하지 않는다.
