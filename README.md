@@ -1,3 +1,3 @@
-# qarness-web
+# qarness
 
-qarness 컨트롤러(서버)·웹·author MCP와 대몬 공유 프로토콜(contracts/daemon)을 담는 저장소입니다.
+qarness-web 컨트롤러와 웹 콘솔, 작성용 author MCP, 대몬과 역할별 워커, 컨트롤러와 대몬의 공용 프로토콜을 담는 개발 저장소입니다.

@@ -40,7 +40,7 @@ QARNESS_REQUIRE_OPENSSL3=1 uv run --locked pytest daemon/tests protocol/tests de
 ## 이미지와 스모크
 
 - 대몬·TC·검토 이미지는 각각 깨끗한 빌드 환경에 필요한 런타임 패키지만 설치한다. 대몬 이미지에 컨트롤러·DB·웹 패키지를 포함하지 않는다. 자격 증명과 개인 설정은 빌드 컨텍스트·CI·이미지에 넣지 않는다.
-- 기반 이미지와 외부 액션은 각각 digest와 전체 커밋 SHA로 고정한다. 역할·플랫폼·버전·리비전 라벨과 비루트 UID `10001`을 검사한다. 게시와 설치는 동일한 역할별 플랫폼 매니페스트 digest를 사용한다. `ghcr.io/jongseonkim/qarness-runner/`는 대몬 제품의 이미지 경로다.
+- 기반 이미지와 외부 액션은 각각 digest와 전체 커밋 SHA로 고정한다. 역할·플랫폼·버전·리비전 라벨과 비루트 UID `10001`을 검사한다. 게시와 설치는 동일한 역할별 플랫폼 매니페스트 digest를 사용한다. `ghcr.io/jongseonkim/qarness/`는 대몬 제품의 이미지 경로다.
 - 전체 스모크의 `--disposable-linux`는 GitHub-hosted Ubuntu VM이나 폐기 가능한 전용 Linux VM에서만 실행한다. 이 모드는 `/etc/hosts`, Docker Engine의 레지스트리 CA와 방화벽 규칙을 바꿨다가 복구한다. x86-64 VM의 ARM64 검증은 digest로 고정한 QEMU를 사용한다.
 - 전체 스모크는 전용 BuildKit과 격리된 TLS 시험 레지스트리를 사용한다. 대몬 기동, 두 워커의 격리 selftest, 같은 일지 볼륨을 쓰는 대몬 재생성을 확인한다. Docker 기본 hostname을 사용하고 `--hostname`과 `--uts`를 지정하지 않는다. 스모크 임시 파일은 저장소 밖에 둔다.
 - macOS에서는 `--trust-only`와 `--prepare-only`만 실행한다. 스크립트의 `OPENSSL`에는 OpenSSL 3 실행 파일을 지정할 수 있다. `--prepare-only`는 로컬 Engine에 고정된 BuildKit 이미지와 두 플랫폼 실행 환경을 준비한 뒤 실행한다.

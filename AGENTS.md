@@ -1,12 +1,12 @@
-# qarness-web
+# qarness
 
 ## 제품 설명
 
-`qarness-web`은 QA 회차와 TC 실행·검토·확정을 관리하는 컨트롤러 서버와 웹 콘솔, 카탈로그를 읽고 변경을 제안하는 작성 Agent용 `author` MCP를 만든다. 대몬과 역할별 워커는 사용자의 PC에서 실행·검토를 수행한다. 새 스택은 빈 데이터로 시작한다.
+개발 저장소 `qarness`(`~/VscodeProjects/qarness`, GitHub `JongSeonKim/qarness`)는 `qarness-web` 컨트롤러 서버·웹 콘솔, 작성 Agent용 `author` MCP, 대몬과 역할별 워커를 담는다. 컨트롤러와 콘솔은 QA 회차와 TC 실행·검토·확정을 관리하고, 작성 MCP는 카탈로그를 읽고 변경을 제안한다. 대몬과 워커는 사용자의 PC에서 실행·검토를 수행한다. 새 스택은 빈 데이터로 시작한다.
 
 ## 요구사항
 
-기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 출처는 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
+기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 현재 기획 기준은 `406ba3f`이며, 출처는 해당 자료를 가져온 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
 
 - 제품 범위는 `prd-qarness-web-daemon.md`, 공통 설계와 에픽별 계약·시험 벡터는 스파인 `arch-spine-qarness-web-daemon.md`의 「계약 색인」에서 찾는다. 구현과 인수는 담당 에픽·스토리 계약을 따른다.
 - 새 화면의 시각 기준은 `ux-system-qarness-web-daemon/DESIGN.md`, 상태·행동·문구는 같은 폴더의 `EXPERIENCE.md`를 따른다. Penpot 시안은 새 화면의 근거로 사용하지 않는다.
