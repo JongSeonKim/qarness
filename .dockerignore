@@ -1,0 +1,16 @@
+**
+!deploy/
+!deploy/Dockerfile
+!pyproject.toml
+!uv.lock
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/__pycache__
+backend/log

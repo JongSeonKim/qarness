@@ -1,0 +1,38 @@
+name: qarness-web-ci
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: qarness_web_test
+      POSTGRES_PASSWORD: qarness_web_test
+      POSTGRES_DB: qarness_web_test
+    ports:
+      - "127.0.0.1:59432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, qarness_web_test, -d, qarness_web_test]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.53
+    command: [mini, -dir=/data, -bucket=qarness-web-evidence, -s3.autoCreateBucket=false, -s3.config=/etc/seaweedfs/s3.json]
+    configs:
+      - source: s3_identity
+        target: /etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:59333:8333"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:8333/healthz]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+configs:
+  s3_identity:
+    file: seaweedfs-loopback.json
