@@ -1,20 +1,18 @@
 import hashlib
 import json
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 
 from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1, generate_private_key
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from qarness_release.anchors import load_anchors, spki_sha256
+from qarness_release.anchors import TrustAnchors, load_anchors, spki_sha256
 from qarness_release.errors import ErrorCode, ReleaseError
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
 
 pytestmark = pytest.mark.unit
 
@@ -101,3 +99,9 @@ def test_reject_old_raw_public_key_format(tmp_path: Path) -> None:
     with pytest.raises(ReleaseError) as caught:
         load_anchors(path, 'test')
     assert caught.value.code == ErrorCode.MALFORMED
+
+
+def test_anchor_annotations_resolve_at_runtime() -> None:
+    """Resolve the concrete annotations used by consumers that inspect the public API."""
+    assert get_type_hints(load_anchors)['path'] is Path
+    assert get_type_hints(TrustAnchors)['keys'] == Mapping[str, Ed25519PublicKey]

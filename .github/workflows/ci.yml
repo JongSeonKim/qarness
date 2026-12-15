@@ -54,6 +54,7 @@ jobs:
         env:
           QARNESS_WEB_TEST_POSTGRES: "1"
           QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"
+          QARNESS_REQUIRE_OPENSSL3: "1"
       - if: always()
         run: docker compose -f deploy/compose.ci.yml down -v
 

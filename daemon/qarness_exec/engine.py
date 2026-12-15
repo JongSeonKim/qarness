@@ -1,16 +1,14 @@
 """Minimal Docker Engine client for the daemon's local Unix socket."""
 
+import builtins  # ruff:ignore[typing-only-standard-library-import] -- Required by runtime type introspection.
 import http.client
 import json
 import os
 import re
 import socket
 
-from typing import TYPE_CHECKING, cast
+from typing import cast
 from urllib.parse import quote
-
-if TYPE_CHECKING:
-    import builtins
 
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
 CONTAINER_ID = re.compile(r'[0-9a-f]{64}')

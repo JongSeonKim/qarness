@@ -3,9 +3,13 @@
 import hashlib
 import re
 
+from collections.abc import (
+    Mapping,  # ruff:ignore[typing-only-standard-library-import] -- Required by runtime type introspection.
+)
 from dataclasses import dataclass
+from pathlib import Path  # ruff:ignore[typing-only-standard-library-import] -- Required by runtime type introspection.
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -14,10 +18,6 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat,
 from ._encoding import parse_key_id
 from .canonical import parse_json
 from .errors import ErrorCode, ReleaseError
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from pathlib import Path
 
 type Channel = Literal['test', 'production']
 CHANNELS = ('test', 'production')

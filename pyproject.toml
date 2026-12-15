@@ -189,24 +189,30 @@ source_modules = ["qarness_daemon", "qarness_exec"]
 forbidden_modules = ["backend", "qarness_author_mcp"]
 
 [[tool.importlinter.contracts]]
+id = "workspace-package-names"
+name = "Product packages import workspace members by their installed names"
+type = "forbidden"
+source_modules = [
+  "backend",
+  "qarness_daemon",
+  "qarness_exec",
+  "qarness_release"
+]
+forbidden_modules = ["daemon", "protocol"]
+
+[[tool.importlinter.contracts]]
 id = "shared-release-isolation"
-name = "Shared protocol and release code are independent of application and frameworks"
+name = "Shared release code does not import other product packages"
 type = "forbidden"
 # M3 replaces qarness_release with qarness_protocol as a workspace root.
+# The shared package's external allowlist is checked in daemon/tests/test_runtime_imports.py.
 source_modules = ["qarness_release"]
 forbidden_modules = [
   "backend",
   "qarness_daemon",
   "qarness_exec",
   "qarness_protocol",
-  "qarness_author_mcp",
-  "alembic",
-  "asyncpg",
-  "fastapi",
-  "sqlalchemy",
-  "sqlalchemy_crud_plus",
-  "starlette",
-  "uvicorn",
+  "qarness_author_mcp"
 ]
 
 [tool.pytest.ini_options]
