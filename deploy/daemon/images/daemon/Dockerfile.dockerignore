@@ -3,7 +3,6 @@
 !uv.lock
 !daemon/
 !daemon/pyproject.toml
-!daemon/README.md
 !daemon/qarness_daemon/
 !daemon/qarness_daemon/**
 !daemon/qarness_exec/

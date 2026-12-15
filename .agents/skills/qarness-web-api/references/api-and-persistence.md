@@ -13,15 +13,10 @@ the area's `openapi/` directory.
 Route names must be unique because the registrar uses them as operation IDs.
 Export the schema with `uv run python -m backend.core.export_openapi` using the
 controller settings. Use the owning contract for public shapes.
-The web OpenAPI covers console, setup and author routes. For daemon routes,
-use the published bundle pinned by immutable ORAS digest for the applicable
-protocol version. The spine's contract index locates E01/E05 and the E02
-work-message contract for its version.
-
-For daemon changes, resolve the change in the owning contract, refresh the
-tracked source copies with their planning commit, then regenerate and verify
-`contracts/daemon/<version>/` with the contract tooling. Never hand-edit a
-generated bundle or overwrite a published version.
+웹 OpenAPI는 콘솔·설정·작성 경로를 다룬다. 대몬 경로는 해당 프로토콜 버전의
+`protocol/contracts/daemon/<version>/` 묶음을 사용한다. 원본 계약은 스파인
+「계약 색인」에서 E05·E01과 대상 버전의 E02 작업 메시지 계약을 찾는다.
+계약 묶음을 바꿀 때는 [대몬 스킬](../../qarness-web-daemon/SKILL.md#공용-계약)을 따른다.
 
 ## Validation, errors and replay
 

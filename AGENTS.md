@@ -2,7 +2,7 @@
 
 ## 제품 설명
 
-`qarness-web`은 QA 회차와 TC 실행·검토·확정을 관리하는 컨트롤러 서버와 웹 콘솔, 카탈로그를 읽고 변경을 제안하는 작성 Agent용 `author` MCP를 만든다. 실행·검토는 별도 배포되는 `qarness-runner`의 대몬에 맡긴다. 새 스택은 빈 데이터로 시작하며 Runner나 레거시 소스에 의존하거나 구 데이터를 이관하지 않는다.
+`qarness-web`은 QA 회차와 TC 실행·검토·확정을 관리하는 컨트롤러 서버와 웹 콘솔, 카탈로그를 읽고 변경을 제안하는 작성 Agent용 `author` MCP를 만든다. 대몬과 역할별 워커는 사용자의 PC에서 실행·검토를 수행한다. 새 스택은 빈 데이터로 시작한다.
 
 ## 요구사항
 
@@ -21,7 +21,7 @@
 | Python 도구 | uv, hatchling, Ruff, ty, Import Linter, prek, pytest |
 | 웹 도구 | pnpm, Vite, ESLint, Prettier, openapi-typescript, Vitest, Testing Library, MSW |
 
-시작 버전은 스파인 「기술 스택」을 따른다. 두 저장소의 계약 검증 라이브러리는 `rfc8785==0.1.4`, `cryptography==51.0.1`, `jsonschema==4.26.0`, `rfc3339-validator==0.1.4`, `rfc3986-validator==0.1.1`로 동일하게 고정하고 `jsonschema[format]` extra는 사용하지 않는다.
+시작 버전은 스파인 「기술 스택」을 따른다. 계약 검증 라이브러리는 `rfc8785==0.1.4`, `cryptography==51.0.1`, `jsonschema==4.26.0`, `rfc3339-validator==0.1.4`, `rfc3986-validator==0.1.1`로 동일하게 고정하고 `jsonschema[format]` extra는 사용하지 않는다.
 
 ## 프로젝트 구조
 
@@ -35,28 +35,34 @@
 | `backend/app/<feature>/` | 기능별 API·스키마·도메인·서비스·CRUD·모델 |
 | `frontend/` | React 콘솔 |
 | `protocol/contracts/daemon/<version>/`, `protocol/contracts/source/`, `protocol/contracts/tooling/` | 대몬 계약 묶음, 출처를 기록한 계약 원본 사본, 생성·검증 도구 |
-| `deploy/` | 로컬·테스트 스택과 컨트롤러 이미지 |
+| `protocol/` | 컨트롤러와 대몬의 공용 프로토콜 검증 패키지와 시험 |
+| `daemon/` | 대몬, Runner 실행 관리자와 시험 |
+| `workers/` | TC·검토의 역할별 워커 이미지와 공용 작업 파일 |
+| `deploy/controller/`, `deploy/compose.*.yml` | 컨트롤러 이미지와 로컬·테스트 스택 |
+| `deploy/daemon/` | 대몬 이미지, 세 역할 이미지의 빌드·배포·스모크 도구 |
 | `tools/author_mcp/` | 독립 설치 가능한 stdio MCP wheel |
 | `tests/` | 서버 및 계약 테스트 |
 | `.agents/skills/`, `.claude/skills` | 개발 스킬과 이를 가리키는 심볼릭 링크 |
 
 | 모듈 | 코드 배치 기준 |
 | --- | --- |
-| `system`, `release` | 각각 설치·감사와 릴리스 검사·승인 목록 |
-| `user` | 사람 세션·권한·프로젝트 할당, 개인 키와 기기 상태·설정 |
+| `system`, `release` | 각각 설치·감사와 릴리스 명세·검사·승인 목록 |
+| `user` | 사람 세션·권한·프로젝트 할당, 작성 키, 대몬 연결과 기기 상태·설정 |
 | `guide`, `catalog` | 각각 역할 지침·증거 기준과 TC·Tool 리비전·SUT 기본값 |
 | `execution` | 회차·회차 TC·Run, 고정 컨텍스트·증거, 작업 배정과 중단 |
 | `review` | 검토·열람 기록, 사람 판단, 확인 대상과 확정 차단 |
 | `proposal` | 변경 제안과 사람 결정, 회차 확정과 첨부 고정 |
 | `console` | 웹 API의 서비스 조합과 SSE |
+| `qarness_daemon` | 서버 연결, 로컬 로그인·설정, 작업 배정·슬롯·일지 관리 |
+| `qarness_exec` | 작업별 컨테이너·프로바이더·도구 입출력·종료 관리 |
 
 에픽별 작업 범위는 스파인 「기능과 에픽 매핑」, 계층과 import 규칙은 [API 아키텍처](.agents/skills/qarness-web-api/references/architecture.md)를 따른다.
 
-## 다른 저장소와의 경계
+## 구성 요소와 다른 저장소의 경계
 
-두 저장소는 독립적으로 빌드하고 불변 digest로 고정한 계약 묶음을 공유한다. 계약 변경 시 양쪽 CI가 같은 후보 digest로 계약 시험을 통과해야 한다. 산출물과 실행 시 호환 판정은 스파인 AD-1과 E01/E05를 따른다.
+컨트롤러와 대몬은 이 저장소에서 독립적으로 빌드·게시한다. 산출물과 실행 시 호환 판정은 스파인 AD-1과 E01/E05를 따른다.
 
-`qarness-runner`와 `qarness-legacy`를 import하거나 상대 경로·서브모듈·Git 소스 의존성으로 연결하지 않는다. 옛 코드 저장소 `qarness-legacy`(`~/VscodeProjects/qarness-legacy`, `main@10eed96d`)는 읽기 전용이다. 새 요구에 맞고 구 데이터나 설치 상태 없이 독립적으로 시험할 수 있는 단위만 선별 이식한다.
+`qarness-legacy`를 import하거나 상대 경로·서브모듈·Git 소스 의존성으로 연결하지 않는다. 옛 코드 저장소 `qarness-legacy`(`~/VscodeProjects/qarness-legacy`, `main@10eed96d`)는 읽기 전용이다. 새 요구에 맞고 구 데이터나 설치 상태 없이 독립적으로 시험할 수 있는 단위만 선별 이식한다.
 
 ## 로컬 스택
 
@@ -84,7 +90,8 @@
 
 ## 개발 규칙
 
-- 서버·DB·대몬 계약·작성 MCP는 [API 스킬](.agents/skills/qarness-web-api/SKILL.md), 서버·계약 테스트는 [API 테스트 스킬](.agents/skills/qarness-web-api-test/SKILL.md)을 읽는다.
+- 서버·DB·작성 MCP는 [API 스킬](.agents/skills/qarness-web-api/SKILL.md), 서버·계약 테스트는 [API 테스트 스킬](.agents/skills/qarness-web-api-test/SKILL.md)을 읽는다.
+- `daemon/`, `protocol/`, `deploy/daemon/`, `workers/`는 [대몬 스킬](.agents/skills/qarness-web-daemon/SKILL.md)을 읽는다.
 - React 콘솔은 [프런트엔드 스킬](.agents/skills/qarness-web-frontend/SKILL.md), 콘솔 테스트는 [프런트엔드 테스트 스킬](.agents/skills/qarness-web-frontend-test/SKILL.md)을 읽는다.
 
 - 호출자와 사용자가 의존하는 동작을 가장 좁은 계층에서 테스트한다. 선언·구현·기존 테스트를 되풀이하지 않는다.

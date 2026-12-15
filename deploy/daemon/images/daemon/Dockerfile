@@ -8,7 +8,7 @@ COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /src
 ENV UV_PYTHON_DOWNLOADS=never UV_NO_CACHE=1
 COPY pyproject.toml uv.lock ./
-COPY daemon/pyproject.toml daemon/README.md ./daemon/
+COPY daemon/pyproject.toml ./daemon/
 COPY protocol/pyproject.toml ./protocol/
 RUN uv export --locked --package qarness-runner --no-default-groups --no-emit-workspace \
         --output-file /tmp/requirements.txt \
