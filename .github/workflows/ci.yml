@@ -12,6 +12,7 @@ jobs:
   paths:
     runs-on: ubuntu-latest
     outputs:
+      base_sha: ${{ steps.paths.outputs.base_sha }}
       common: ${{ steps.paths.outputs.common }}
       author_mcp: ${{ steps.paths.outputs.author_mcp }}
       controller: ${{ steps.paths.outputs.controller }}
@@ -35,6 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
@@ -43,6 +45,10 @@ jobs:
       - run: uv run --locked lint-imports
       - run: uv run --locked python -m backend.scripts.check_baseline_revision
       - run: uv run --locked python deploy/daemon/boundary.py
+      - name: Check E01 install script copies
+        env:
+          CI_BASE_SHA: ${{ needs.paths.outputs.base_sha }}
+        run: uv run --locked python deploy/daemon/vault_blocks.py --base-sha "$CI_BASE_SHA"
       - name: Check repository file formats and test docstrings
         run: |
           for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format ruff-test-docstrings; do

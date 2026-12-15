@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 SCRIPT = Path(__file__).resolve().parents[3] / '.github/scripts/ci_paths.py'
 pytestmark = pytest.mark.unit
@@ -59,16 +60,17 @@ def _select(
 @pytest.mark.parametrize(
     ['path', 'enabled'],
     [
-        ('frontend/a.ts', {'controller'}),
+        ('frontend/index.html', {'controller'}),
         ('workers/a', {'daemon', 'r5'}),
         ('protocol/a.py', {'common', 'controller', 'daemon'}),
         ('tools/author_mcp/a.py', {'author_mcp'}),
+        ('backend/main.py', {'controller'}),
         ('backend/alembic/versions/x.py', {'controller'}),
         ('deploy/seaweedfs-loopback.json', {'controller'}),
         ('.python-version', {'common', 'controller', 'daemon'}),
         ('.dockerignore', {'common', 'controller', 'daemon'}),
         ('.github/workflows/ci.yml', {'common', 'controller', 'daemon'}),
-        ('docs/x.md', set()),
+        ('docs/runner-migration.md', set()),
     ],
 )
 def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
@@ -85,6 +87,7 @@ def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
 
     assert result.returncode == 0, result.stdout
     outputs = dict(line.split('=', 1) for line in (repo / 'output').read_text().splitlines())
+    assert outputs.pop('base_sha') == before
     assert set(outputs) == {'common', 'controller', 'daemon', 'r5', 'author_mcp'}
     assert {key for key, value in outputs.items() if value == 'true'} == enabled
 
@@ -138,6 +141,7 @@ def test_manual_on_branch_selects_r5_from_earlier_commit(repo: Path, ref: str | 
 
     assert result.returncode == 0, result.stdout
     outputs = (repo / 'output').read_text().splitlines()
+    assert f'base_sha={base}' in outputs
     assert 'r5=true' in outputs
     assert 'controller=false' in outputs
     assert f'Base: `{base}` (merge-base with `origin/main`).' in (repo / 'summary').read_text()
@@ -200,3 +204,21 @@ def test_shallow_history_fails(repo: Path, tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert 'complete Git history is required' in (clone / 'summary').read_text()
+
+
+def test_e01_copy_check_always_uses_selected_base() -> None:
+    """Check that E01 runs independently of path scopes with the base selected by CI."""
+    jobs = yaml.load((SCRIPT.parents[1] / 'workflows/ci.yml').read_bytes(), Loader=yaml.BaseLoader)['jobs']
+    assert jobs['paths']['outputs']['base_sha'] == '${{ steps.paths.outputs.base_sha }}'
+    boundaries = jobs['boundaries']
+    assert boundaries['if'] == '${{ !cancelled() }}'
+    assert boundaries['needs'] == 'paths'
+    assert any(
+        step.get('with', {}).get('fetch-depth') == '0'
+        for step in boundaries['steps']
+        if step.get('uses', '').startswith('actions/checkout@')
+    )
+    (check,) = [step for step in boundaries['steps'] if 'deploy/daemon/vault_blocks.py' in step.get('run', '')]
+    assert 'if' not in check and 'continue-on-error' not in check
+    assert check['env']['CI_BASE_SHA'] == '${{ needs.paths.outputs.base_sha }}'
+    assert check['run'] == 'uv run --locked python deploy/daemon/vault_blocks.py --base-sha "$CI_BASE_SHA"'

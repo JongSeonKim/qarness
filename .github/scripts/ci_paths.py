@@ -98,6 +98,7 @@ def main() -> int:
 
     selected = scopes(paths)
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+        print(f'base_sha={before}', file=output)
         for name, enabled in selected.items():
             print(f'{name}={str(enabled).lower()}', file=output)
 
@@ -105,7 +106,10 @@ def main() -> int:
         print('### CI path selection\n', file=stream)
         print(f'- Base: `{before}`{base_note}. Target: `{head}`.', file=stream)
         print(f'- Compared paths: {len(paths)}. Common paths changed: {selected["common"]}.', file=stream)
-        print('- Always run: path selection, full-history Gitleaks, boundaries and Alembic baseline.', file=stream)
+        print(
+            '- Always run: path selection, full-history Gitleaks, boundaries, Alembic baseline and E01 copies.',
+            file=stream,
+        )
         for name, reason in (
             ('controller', 'no controller or common paths changed'),
             ('daemon', 'no daemon or common paths changed'),

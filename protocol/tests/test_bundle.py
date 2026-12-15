@@ -38,6 +38,13 @@ def _read(path: Path, name: str) -> Any:
     return json.loads((path / name).read_bytes())
 
 
+@pytest.fixture(scope='module')
+def approved_channel(candidate: tuple[Path, str]) -> Channel:
+    """Take the expected channel from the release fixture, independent of the OCI reference."""
+    path, _ = candidate
+    return _read(path, 'vectors/fixtures.json')['release']['release']['channel']
+
+
 @pytest.mark.parametrize('mutation', ['missing', 'extra', 'tampered', 'duplicate', 'order'])
 def test_rejects_invalid_checksum_list(candidate: tuple[Path, str], tmp_path: Path, mutation: str) -> None:
     """Reject missing, extra, altered, duplicated, or out-of-order checksum entries."""
@@ -78,7 +85,7 @@ def test_schema_and_canonical_vectors(candidate: tuple[Path, str]) -> None:
     )
 
 
-def test_manifest_and_release_file_vectors(candidate: tuple[Path, str]) -> None:
+def test_manifest_and_release_file_vectors(candidate: tuple[Path, str], approved_channel: Channel) -> None:
     """Check the byte-level OCI evidence and exact release artifact members."""
     path, _ = candidate
     for vector in _read(path, 'vectors/manifest.json'):
@@ -91,7 +98,7 @@ def test_manifest_and_release_file_vectors(candidate: tuple[Path, str]) -> None:
                 config,
                 fields['linux_platform'],
                 vector['role'],
-                channel='test',
+                channel=approved_channel,
             )
         except ReleaseError:
             assert not vector['accept'], vector['id']
@@ -179,7 +186,7 @@ def test_release_schema_vectors_through_consumer(candidate: tuple[Path, str], tm
 
 @pytest.mark.parametrize('change', [('ghcr.io/', 'other.invalid/'), ('/tc@', '/review@')])
 def test_image_evidence_rejects_a_different_repository_or_role(
-    candidate: tuple[Path, str], change: tuple[str, str]
+    candidate: tuple[Path, str], change: tuple[str, str], approved_channel: Channel
 ) -> None:
     """Reject a changed reference even when the original OCI bytes still match its digest."""
     path, _ = candidate
@@ -193,7 +200,7 @@ def test_image_evidence_rejects_a_different_repository_or_role(
             base64.b64decode(evidence['config_b64'], validate=True),
             evidence['linux_platform'],
             'tc',
-            channel='test',
+            channel=approved_channel,
         )
     assert caught.value.code == ErrorCode.IMAGE_REF_INVALID
 
