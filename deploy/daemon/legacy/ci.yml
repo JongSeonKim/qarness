@@ -99,6 +99,6 @@ jobs:
       - name: Install rootless Engine prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y uidmap slirp4netns "docker-ce-rootless-extras=$(dpkg-query -W -f='${Version}' docker-ce)"
+          sudo apt-get install -y apparmor iptables slirp4netns uidmap
       - name: Measure the socket inside a rootless container
         run: tools/smoke/rootless.sh
