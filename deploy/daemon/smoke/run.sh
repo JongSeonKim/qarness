@@ -70,10 +70,10 @@ cleanup() {
             docker rm --force --volumes "$registry" >/dev/null || cleanup_failed=1
         fi
         if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || cleanup_failed=1; fi
-        if [[ -f "$scratch/hosts.changed" ]]; then
-            # The current user owns the backup and tee writes to the root-owned hosts file.
+        if [[ -f "$scratch/hosts.registry" ]]; then
+            # Drop the registry alias but keep sudo's local hostname through firewall cleanup.
             # shellcheck disable=SC2024
-            sudo tee /etc/hosts < "$scratch/hosts.original" >/dev/null || cleanup_failed=1
+            sudo tee /etc/hosts < "$scratch/hosts.runner" >/dev/null || cleanup_failed=1
         fi
         if [[ -f "$scratch/trust.created" ]]; then
             sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
@@ -86,6 +86,10 @@ cleanup() {
         fi
         if [[ -f "$scratch/cgroup.created" ]]; then
             leave_client_cgroup || cleanup_failed=1
+        fi
+        if [[ -f "$scratch/hosts.changed" ]]; then
+            # shellcheck disable=SC2024
+            sudo tee /etc/hosts < "$scratch/hosts.original" >/dev/null || cleanup_failed=1
         fi
     fi
     rm -rf "$scratch" || cleanup_failed=1

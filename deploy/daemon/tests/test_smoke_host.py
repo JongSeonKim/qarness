@@ -107,7 +107,7 @@ for fw in iptables ip6tables; do egress_jumps "$fw" add; done
 
 
 def test_registry_cutover_resolves_name_only_after_mapping_and_checks_rejects(tmp_path: Path) -> None:
-    """Model DNS after the filter and require a clean counter throughout the cutover."""
+    """Model sudo DNS and a stale daemon hosts cache during registry cutover."""
     hosts = tmp_path / 'hosts'
     hosts.write_text('127.0.0.1 localhost\n')
     result = subprocess.run(
@@ -123,8 +123,24 @@ engine_trust="$scratch/trust"
 chain=QARNESS_TEST
 report() { printf '%s\\n' "$*"; }
 fail() { printf '%s\\n' "$*" >&2; exit 1; }
-enter_client_cgroup() { report 'cgroup'; }
-block_egress() { touch "$scratch/blocked"; report 'filter'; }
+hostname() { printf '%s\\n' smoke-runner; }
+enter_client_cgroup() { registry_pids=(123 456); report 'cgroup'; }
+block_egress() {
+    grep -Fxq '127.0.1.1 smoke-runner' "$hosts" || touch "$scratch/rejected"
+    ! grep -q 'ghcr.io' "$hosts" || fail 'registry name switched before egress was blocked'
+    touch "$scratch/blocked"
+    report 'filter'
+}
+sleep() {
+    [[ "$1" -ge 5 && -e "$scratch/engine-hosts-456" ]] || fail 'hosts cache wait started before engine mapping check'
+    touch "$scratch/engine-ready"
+}
+docker() {
+    if [[ ! -e "$scratch/engine-ready" ]]; then
+        touch "$scratch/rejected"
+        printf '%s\\n' 'lookup ghcr.io: operation not permitted' >&2
+    fi
+}
 getent() {
     if grep -q 'ghcr.io' "$hosts"; then
         report 'lookup' >&2
@@ -138,8 +154,24 @@ sudo() {
     case "$1" in
         test|mkdir|install) return 0 ;;
         tee)
-            [[ "$2" == -a && "$3" == "$hosts" && -e "$scratch/blocked" ]] || return 1
-            command tee -a "$hosts"
+            if [[ "$2" == -a && "$3" == "$hosts" && -e "$scratch/blocked" ]]; then
+                command tee -a "$hosts"
+            elif [[ "$2" == "$hosts" && ! -e "$scratch/blocked" ]]; then
+                command tee "$hosts"
+            else
+                return 1
+            fi
+            ;;
+        cmp)
+            [[ "$2" == -s && "$3" == "$hosts" ]] || return 1
+            grep -Fxq "$registry_ip ghcr.io" "$hosts" || return 1
+            case "$4" in
+                /proc/123/root/etc/hosts) touch "$scratch/engine-hosts-123" ;;
+                /proc/456/root/etc/hosts)
+                    [[ -e "$scratch/engine-hosts-123" ]] && touch "$scratch/engine-hosts-456"
+                    ;;
+                *) return 1 ;;
+            esac
             ;;
         iptables|ip6tables)
             if [[ -e "$scratch/rejected" ]]; then printf '1 50 REJECT\\n'; fi
@@ -149,6 +181,7 @@ sudo() {
 }
 
 cutover_registry "$hosts"
+docker image pull "$missing_ref"
 egress_counts || fail 'lookup leaked outside the trial registry'
 touch "$scratch/rejected"
 if egress_counts; then fail 'rejected packets were ignored'; fi
@@ -165,6 +198,8 @@ if egress_counts; then fail 'rejected packets were ignored'; fi
     assert result.returncode == 0, result.stderr
     assert result.stderr.splitlines() == ['lookup']
     assert '172.31.0.2 ghcr.io' in hosts.read_text()
+    assert (tmp_path / 'hosts.original').read_text() == '127.0.0.1 localhost\n'
+    assert 'ghcr.io' not in (tmp_path / 'hosts.runner').read_text()
     assert result.stdout.splitlines() == [
         'cgroup',
         'filter',

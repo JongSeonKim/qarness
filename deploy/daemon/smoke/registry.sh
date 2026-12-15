@@ -43,6 +43,7 @@ enter_client_cgroup() {
 
     client_group=$name
     output_groups=("$client_group")
+    registry_pids=()
     for process in docker containerd; do
         pid=$(systemctl show --property=MainPID --value "$process.service")
         if [[ "$process" == containerd && "$pid" == 0 ]]; then continue; fi
@@ -53,6 +54,7 @@ enter_client_cgroup() {
             [[ "$runner_group/" != "$engine_group/"* ]] || fail 'engine and runner management share a cgroup'
         done
         output_groups+=("${engine_group#/}")
+        registry_pids+=("$pid")
     done
     sudo -n mkdir "/sys/fs/cgroup/$client_group"
     touch "$scratch/cgroup.created"
@@ -199,25 +201,52 @@ assert_host_route() {
     printf 'Internal bridge route: %s\n' "$route"
 }
 
+hosts_contains_name() {
+    awk -v name="$2" '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if (tolower($i) == tolower(name)) found=1 }
+                       END { exit !found }' "$1"
+}
+
+prepare_registry_hosts() {
+    local hosts_file=$1 runner_host
+    cp "$hosts_file" "$scratch/hosts.original"
+    if hosts_contains_name "$scratch/hosts.original" ghcr.io; then
+        fail 'expected no existing ghcr.io mapping in /etc/hosts'
+    fi
+    runner_host=$(hostname)
+    [[ "$runner_host" =~ ^[a-zA-Z0-9_.-]+$ ]] || fail 'invalid runner hostname'
+    cp "$scratch/hosts.original" "$scratch/hosts.runner"
+    if ! hosts_contains_name "$scratch/hosts.runner" "$runner_host"; then
+        printf '\n127.0.1.1 %s\n' "$runner_host" >> "$scratch/hosts.runner"
+        touch "$scratch/hosts.changed"
+        # The smoke user reads the snapshot, and sudo writes the root-owned hosts file.
+        # shellcheck disable=SC2024
+        sudo tee "$hosts_file" < "$scratch/hosts.runner" >/dev/null
+    fi
+}
+
 cutover_registry() {
+    local hosts_file=$1 pid
+    prepare_registry_hosts "$hosts_file"
     enter_client_cgroup
     block_egress
-    map_registry "$1"
+    map_registry "$hosts_file"
+    for pid in "${registry_pids[@]}"; do
+        sudo cmp -s "$hosts_file" "/proc/$pid/root/etc/hosts" ||
+            fail "registry client PID $pid does not see the mapped hosts file"
+    done
+    # The Go resolver can reuse pre-cutover hosts entries for five seconds.
+    # Wait without making a request that would fall back to blocked DNS.
+    sleep 5
 }
 
 map_registry() {
     local hosts_file=$1
-    cp "$hosts_file" "$scratch/hosts.original"
-    if awk '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if ($i == "ghcr.io") found=1 }
-             END { exit !found }' "$scratch/hosts.original"; then
-        fail "expected no existing ghcr.io mapping in /etc/hosts"
-    fi
     sudo test ! -e "$engine_trust"
     sudo mkdir -p /etc/docker/certs.d
     sudo mkdir "$engine_trust"
     touch "$scratch/trust.created"
     sudo install -m 0644 "$scratch/ca.crt" "$engine_trust/ca.crt"
-    touch "$scratch/hosts.changed"
+    touch "$scratch/hosts.changed" "$scratch/hosts.registry"
     printf '\n%s ghcr.io\n' "$registry_ip" | sudo tee -a "$hosts_file" >/dev/null
     [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) == "$registry_ip" ]]
     export SSL_CERT_FILE="$scratch/ca.crt" SSL_CERT_DIR="$scratch/empty-ca-dir"
