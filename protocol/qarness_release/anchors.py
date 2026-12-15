@@ -38,9 +38,7 @@ def spki_sha256(public_key: Ed25519PublicKey) -> str:
     return hashlib.sha256(der).hexdigest()
 
 
-def _load_pinned_key(pem: object, fingerprint: object) -> Ed25519PublicKey:
-    if not isinstance(fingerprint, str) or _SPKI_FINGERPRINT.fullmatch(fingerprint) is None:
-        raise ReleaseError(ErrorCode.MALFORMED, "invalid SPKI SHA-256 fingerprint")
+def _load_public_key(pem: object) -> Ed25519PublicKey:
     if not isinstance(pem, str):
         raise ReleaseError(ErrorCode.MALFORMED, "expected a PEM SubjectPublicKeyInfo public key")
     pem = pem.strip()
@@ -58,17 +56,17 @@ def _load_pinned_key(pem: object, fingerprint: object) -> Ed25519PublicKey:
         raise ReleaseError(ErrorCode.MALFORMED, "invalid PEM public key") from None
     if not isinstance(public_key, Ed25519PublicKey):
         raise ReleaseError(ErrorCode.MALFORMED, "public key must be Ed25519")
-    if spki_sha256(public_key) != fingerprint:
-        raise ReleaseError(ErrorCode.MALFORMED, "public key does not match its SPKI fingerprint")
     return public_key
 
 
-def load_anchors(path: Path, channel: Channel) -> TrustAnchors:
-    """Read and validate a trust anchor set for the given channel."""
-    try:
-        data = path.read_bytes()
-    except OSError:
-        raise ReleaseError(ErrorCode.MALFORMED, "could not read the anchor file") from None
+@dataclass(frozen=True, slots=True)
+class AnchorEntry:
+    public_key: Ed25519PublicKey
+    fingerprint: str
+
+
+def parse_anchor_entries(data: bytes) -> dict[str, AnchorEntry]:
+    """Decode external anchor configuration, keeping its claimed fingerprints."""
     obj = parse_json(data)
     if not isinstance(obj, dict) or obj.keys() != {"keys"}:
         raise ReleaseError(ErrorCode.MALFORMED, "anchor file must contain a keys array")
@@ -76,7 +74,7 @@ def load_anchors(path: Path, channel: Channel) -> TrustAnchors:
     if not isinstance(entries, list):
         raise ReleaseError(ErrorCode.MALFORMED, "anchor file must contain a keys array")
 
-    keys: dict[str, Ed25519PublicKey] = {}
+    keys: dict[str, AnchorEntry] = {}
     for entry in cast("list[object]", entries):
         if not isinstance(entry, dict) or entry.keys() != {
             "key_id",
@@ -90,5 +88,24 @@ def load_anchors(path: Path, channel: Channel) -> TrustAnchors:
         key_id = parse_key_id(fields["key_id"])
         if key_id in keys:
             raise ReleaseError(ErrorCode.MALFORMED, "duplicate anchor key ID")
-        keys[key_id] = _load_pinned_key(fields["public_key_pem"], fields["spki_sha256"])
+        fingerprint = fields["spki_sha256"]
+        if not isinstance(fingerprint, str) or _SPKI_FINGERPRINT.fullmatch(fingerprint) is None:
+            raise ReleaseError(ErrorCode.MALFORMED, "invalid SPKI SHA-256 fingerprint")
+        keys[key_id] = AnchorEntry(_load_public_key(fields["public_key_pem"]), fingerprint)
+    return keys
+
+
+def load_anchors(path: Path, channel: Channel) -> TrustAnchors:
+    """Read and validate a trust anchor set for the given channel."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise ReleaseError(ErrorCode.MALFORMED, "could not read the anchor file") from None
+    keys: dict[str, Ed25519PublicKey] = {}
+    for key_id, entry in parse_anchor_entries(data).items():
+        if spki_sha256(entry.public_key) != entry.fingerprint:
+            raise ReleaseError(
+                ErrorCode.MALFORMED, "public key does not match its SPKI fingerprint"
+            )
+        keys[key_id] = entry.public_key
     return TrustAnchors(channel, MappingProxyType(keys))

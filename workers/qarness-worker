@@ -6,6 +6,7 @@ case "${2:-}" in
         ;;
     hold)
         trap 'exit 0' TERM INT
+        printf 'holding\n'
         while :; do
             sleep 86400 &
             wait "$!"
