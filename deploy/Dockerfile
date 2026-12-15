@@ -14,7 +14,9 @@ COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-project
+COPY daemon/pyproject.toml ./daemon/
+COPY protocol/pyproject.toml ./protocol/
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-workspace
 
 FROM python-base AS controller
 WORKDIR /app

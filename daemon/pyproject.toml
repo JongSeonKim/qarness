@@ -1,42 +1,24 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
 [project]
 name = "qarness-runner"
 version = "0.1.0"
 description = "qarness daemon (Linux OCI image) and Docker worker run manager"
 readme = "README.md"
-requires-python = ">=3.14,<3.15"
-dependencies = ["cryptography==51.0.1", "rfc8785==0.1.4"]
+requires-python = ">=3.14"
+dependencies = [
+  "cryptography==51.0.1",
+  "qarness-release",
+  "rfc8785==0.1.4",
+]
 
 [project.scripts]
 qarness-runner = "qarness_daemon.cli:main"
 
-[dependency-groups]
-dev = ["packaging", "pytest", "ruff", "pyright", "pyyaml", "types-pyyaml"]
-
-[tool.hatch.build.targets.sdist]
-exclude = ["/.plans"]
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["daemon/qarness_daemon", "runner/qarness_exec", "deploy/qarness_release"]
+packages = ["qarness_daemon", "qarness_exec"]
 
-[tool.ruff]
-target-version = "py314"
-line-length = 100
-extend-exclude = [".plans"]
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
-
-[tool.pyright]
-include = ["daemon/qarness_daemon", "runner/qarness_exec", "deploy/qarness_release", "tests", "tools"]
-typeCheckingMode = "strict"
-pythonVersion = "3.14"
+[tool.uv.sources]
+qarness-release = { workspace = true }

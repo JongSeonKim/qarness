@@ -11,13 +11,15 @@
 
 ## 개발 명령
 
+아래 명령은 `qarness-web` 저장소 루트에서 실행합니다.
+
 ```sh
 uv sync
 uv run pytest -q
 uv run ruff check .
 uv run ruff format --check .
-uv run pyright
-uv run python tools/boundary.py .
+uv run ty check
+uv run lint-imports
 ```
 
 ## 저장소 경계와 배포
@@ -38,8 +40,8 @@ ARM64는 x86-64 VM에서 다이제스트로 고정한 QEMU로 실행합니다.
 
 ```sh
 uv sync --locked
-tools/smoke/run.sh --disposable-linux linux/amd64
-tools/smoke/run.sh --disposable-linux linux/arm64
+deploy/daemon/smoke/run.sh --disposable-linux linux/amd64
+deploy/daemon/smoke/run.sh --disposable-linux linux/arm64
 ```
 
 먼저 고정한 기반 이미지로 OCI 레이아웃을 준비합니다. 이후 전용 BuildKit으로 내부 브리지의
@@ -55,10 +57,10 @@ TLS 레지스트리에 게시합니다. 게시·서명·설치에는 동일한 `
 Homebrew OpenSSL 3 경로를 `OPENSSL`로 지정합니다.
 
 ```sh
-tools/smoke/run.sh --trust-only
-tools/smoke/run.sh --prepare-only
-uv run python tools/vault_blocks.py "$E01_SPEC"
+deploy/daemon/smoke/run.sh --trust-only
+deploy/daemon/smoke/run.sh --prepare-only
+uv run python deploy/daemon/vault_blocks.py "$E01_SPEC"
 ```
 
 `E01_SPEC`에는 E01 설계 문서 파일 경로를 지정합니다. qarness planning repo `a57da4e`의 세 코드 블록은
-`tests/release/host_verify.sh`, `tests/install/path_pull.sh`, `tests/install/socket_run.sh`에 보관합니다.
+`daemon/tests/e01/`의 `host_verify.sh`, `path_pull.sh`, `socket_run.sh`에 보관합니다.

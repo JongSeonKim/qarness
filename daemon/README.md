@@ -2,11 +2,13 @@
 
 `qarness-runner`는 로컬 대몬, Docker 워커 실행 관리자, 배포 도구를 함께 버전 관리합니다.
 
+아래 명령은 `qarness-web` 저장소 루트에서 실행합니다.
+
 ```sh
 uv sync
 uv run qarness-runner --version
 uv run pytest -q
-uv run python tools/boundary.py .
+uv run lint-imports
 ```
 
 `daemon start`는 E01 설치 명령의 `--anchors /trust/anchors.json`과 설치자가 확인한
