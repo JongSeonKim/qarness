@@ -17,7 +17,8 @@ COPY pyproject.toml uv.lock ./
 COPY daemon/pyproject.toml ./daemon/
 COPY protocol/pyproject.toml ./protocol/
 COPY protocol/qarness_protocol ./protocol/qarness_protocol
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-project
+# Install the protocol wheel into the venv copied to the final image.
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-project --no-editable
 
 FROM python-base AS controller
 WORKDIR /app
