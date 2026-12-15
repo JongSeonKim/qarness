@@ -2,8 +2,8 @@
 
 - 원본은 로컬 백업 `qarness-runner-backup-20261215/qarness-runner-all.bundle`과 `refs.txt`의 refs 9개다. 소유자가 원격 저장소를 직접 삭제했다. PR 대화와 Actions 실행 기록은 유실됐다.
 - 계정 GHCR 컨테이너 패키지는 조회 결과 0건이었다. 원격 설정·Releases·포크·열린 PR·이슈가 0건이었다는 근거는 인계 메모와 E05 인계 대조 기록이다.
-- 이전 계획의 기획 기준은 `qarness@409f59e78aaa40bd24103364d8d6f3f18f28c516`이다. M1 구현은 `qarness@c81b6a2a03e8af18bc6aa361c08ded7526fc26fa`의 E05 「독립 빌드와 승격」과 스파인 「새 저장소의 최소 구조」를 대조했다.
-- M2 CI 구현은 `qarness@f2e03bca270405b7604fa349b95b12656c644104`의 E05 「독립 빌드와 승격」을 대조했다. 컨트롤러 이미지의 빌드 정의는 [deploy/controller/Dockerfile](../deploy/controller/Dockerfile), CI 진입점은 [.github/workflows/ci.yml](../.github/workflows/ci.yml)이다.
+- 이전 계획의 기획 기준은 `qarness-bmad@409f59e78aaa40bd24103364d8d6f3f18f28c516`이다. M1 구현은 `qarness-bmad@c81b6a2a03e8af18bc6aa361c08ded7526fc26fa`의 E05 「독립 빌드와 승격」과 스파인 「새 저장소의 최소 구조」를 대조했다.
+- M2 CI 구현은 `qarness-bmad@f2e03bca270405b7604fa349b95b12656c644104`의 E05 「독립 빌드와 승격」을 대조했다. 컨트롤러 이미지의 빌드 정의는 [deploy/controller/Dockerfile](../deploy/controller/Dockerfile), CI 진입점은 [.github/workflows/ci.yml](../.github/workflows/ci.yml)이다.
 - 병합 커밋 `933a83e`의 부모는 웹 `main@f0eca5b`와 경로를 재작성한 runner 브랜치 끝 7개다. 원본의 rebase 전 dangling 커밋 `afff3ad`는 범위에서 제외했다.
 - gitleaks는 원본 runner 28커밋에서 0건이었다. 통합본의 최초 탐지 3건은 기존 웹 이력의 `1bfcd3a`에서 나온 공개 합성 시험 키다. 같은 커밋의 설명에 따르면 고정 문구에서 유도한 `test-` 키로 운영에서 거절되는 값이다. `f066c4d`로 원복돼 현재 트리에는 없다. 소유자가 확인한 fingerprint 3개만 예외에 추가했고, 통합본 전체 이력 재검사는 0건이다.
 

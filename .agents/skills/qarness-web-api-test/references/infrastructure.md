@@ -7,7 +7,7 @@ read configuration or create an engine or app. Register fixture modules
 there. Keep fixtures in `tests/fixtures/`, reusable helpers in
 `tests/support/` and scenario-specific requests and assertions in tests.
 Use the dedicated test stack in
-[AGENTS.md](../../../../AGENTS.md#옛-스택-보호). Stop setup or teardown that
+[AGENTS.md](../../../../AGENTS.md#로컬-스택). Stop setup or teardown that
 would touch resources outside the current test namespace.
 
 ## Database and object isolation
