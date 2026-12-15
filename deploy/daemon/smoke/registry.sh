@@ -29,10 +29,9 @@ assert_dns_isolation() {
     fi
 }
 
-enter_client_cgroup() {
+prepare_client_scope() {
     local pid process runner_group engine_group
     local -a runner_groups=()
-    original_group=$(process_cgroup "$$")
     for process in Runner.Listener Runner.Worker; do
         pid=$(pgrep -x "$process") || fail "could not find $process"
         [[ "$pid" =~ ^[0-9]+$ && $(ps -o uid= -p "$pid" | tr -d ' ') == "$(id -u)" ]] ||
@@ -58,15 +57,20 @@ enter_client_cgroup() {
     done
     sudo -n mkdir "/sys/fs/cgroup/$client_group"
     touch "$scratch/cgroup.created"
-    printf '%s\n' "$$" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null
-    [[ $(process_cgroup "$$") == "/$client_group" ]] || fail 'smoke shell did not enter its cgroup'
     report "Runner management stays in its original cgroups (UID $(id -u))."
 }
 
-leave_client_cgroup() {
-    printf '%s\n' "$$" | sudo -n tee "/sys/fs/cgroup${original_group%/}/cgroup.procs" >/dev/null &&
-        sudo -n rmdir "/sys/fs/cgroup/$client_group"
-}
+in_registry_client_scope() (
+    trap - EXIT INT TERM
+    local pid
+    # Use the invoking shell's actual PID even when $$ still names the parent.
+    # shellcheck disable=SC2016
+    pid=$(exec sh -c 'printf "%s\n" "$PPID"')
+    # sudo and tee start outside the scope, then move this shell alone.
+    printf '%s\n' "$pid" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null
+    [[ $(process_cgroup "$pid") == "/$client_group" ]] || fail 'registry client did not enter its cgroup'
+    "$@"
+)
 
 # Install reversible jumps for the registry clients and Docker bridges only.
 egress_jump() {
@@ -201,33 +205,9 @@ assert_host_route() {
     printf 'Internal bridge route: %s\n' "$route"
 }
 
-hosts_contains_name() {
-    awk -v name="$2" '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if (tolower($i) == tolower(name)) found=1 }
-                       END { exit !found }' "$1"
-}
-
-prepare_registry_hosts() {
-    local hosts_file=$1 runner_host
-    cp "$hosts_file" "$scratch/hosts.original"
-    if hosts_contains_name "$scratch/hosts.original" ghcr.io; then
-        fail 'expected no existing ghcr.io mapping in /etc/hosts'
-    fi
-    runner_host=$(hostname)
-    [[ "$runner_host" =~ ^[a-zA-Z0-9_.-]+$ ]] || fail 'invalid runner hostname'
-    cp "$scratch/hosts.original" "$scratch/hosts.runner"
-    if ! hosts_contains_name "$scratch/hosts.runner" "$runner_host"; then
-        printf '\n127.0.1.1 %s\n' "$runner_host" >> "$scratch/hosts.runner"
-        touch "$scratch/hosts.changed"
-        # The smoke user reads the snapshot, and sudo writes the root-owned hosts file.
-        # shellcheck disable=SC2024
-        sudo tee "$hosts_file" < "$scratch/hosts.runner" >/dev/null
-    fi
-}
-
 cutover_registry() {
     local hosts_file=$1 pid
-    prepare_registry_hosts "$hosts_file"
-    enter_client_cgroup
+    prepare_client_scope
     block_egress
     map_registry "$hosts_file"
     for pid in "${registry_pids[@]}"; do
@@ -241,15 +221,25 @@ cutover_registry() {
 
 map_registry() {
     local hosts_file=$1
+    cp "$hosts_file" "$scratch/hosts.original"
+    if awk '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if (tolower($i) == "ghcr.io") found=1 }
+             END { exit !found }' "$scratch/hosts.original"; then
+        fail 'expected no existing ghcr.io mapping in /etc/hosts'
+    fi
     sudo test ! -e "$engine_trust"
     sudo mkdir -p /etc/docker/certs.d
     sudo mkdir "$engine_trust"
     touch "$scratch/trust.created"
     sudo install -m 0644 "$scratch/ca.crt" "$engine_trust/ca.crt"
-    touch "$scratch/hosts.changed" "$scratch/hosts.registry"
+    sudo cmp -s "$engine_trust/ca.crt" "$scratch/ca.crt" || fail 'Docker Engine CA differs from the job CA'
+    touch "$scratch/hosts.changed"
     printf '\n%s ghcr.io\n' "$registry_ip" | sudo tee -a "$hosts_file" >/dev/null
-    [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) == "$registry_ip" ]]
     export SSL_CERT_FILE="$scratch/ca.crt" SSL_CERT_DIR="$scratch/empty-ca-dir"
+}
+
+assert_registry_address() {
+    [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) == "$registry_ip" ]] ||
+        fail 'ghcr.io does not resolve exclusively to the trial registry'
 }
 
 fingerprint() {
@@ -310,8 +300,6 @@ publisher_up() {
 assert_registry_clients() {
     local builder_ip
     builder_ip=$(docker inspect "$publisher_node" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-    sudo cat "$engine_trust/ca.crt" > "$scratch/engine-ca.crt"
-    [[ $(fingerprint "$scratch/engine-ca.crt") == "$(fingerprint "$SSL_CERT_FILE")" ]]
 
     expect_registry_not_found docker image pull "$missing_ref"
     expect_registry_not_found docker buildx imagetools inspect --raw "$missing_ref"
@@ -362,7 +350,4 @@ registry_summary() {
         ' "$scratch/requests.json" >/dev/null
         report "Registry log recorded the test index upload and selected manifest fetch for $role ($ref)."
     done
-    assert_egress_hooks
-    egress_counts || fail 'unexpected registry client or container egress was blocked'
-    report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
 }

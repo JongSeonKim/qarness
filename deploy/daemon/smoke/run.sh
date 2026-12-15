@@ -70,11 +70,6 @@ cleanup() {
             docker rm --force --volumes "$registry" >/dev/null || cleanup_failed=1
         fi
         if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || cleanup_failed=1; fi
-        if [[ -f "$scratch/hosts.registry" ]]; then
-            # Drop the registry alias but keep sudo's local hostname through firewall cleanup.
-            # shellcheck disable=SC2024
-            sudo tee /etc/hosts < "$scratch/hosts.runner" >/dev/null || cleanup_failed=1
-        fi
         if [[ -f "$scratch/trust.created" ]]; then
             sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
         fi
@@ -85,7 +80,7 @@ cleanup() {
             unblock_egress || cleanup_failed=1
         fi
         if [[ -f "$scratch/cgroup.created" ]]; then
-            leave_client_cgroup || cleanup_failed=1
+            sudo -n rmdir "/sys/fs/cgroup/$client_group" || cleanup_failed=1
         fi
         if [[ -f "$scratch/hosts.changed" ]]; then
             # shellcheck disable=SC2024
@@ -192,25 +187,33 @@ if [[ "$mode" == --prepare-only ]]; then
     exit
 fi
 
+run_registry_smoke() {
+    assert_registry_address
+    assert_registry_tls
+    assert_registry_clients
+    export BUILDX_BUILDER=$publisher
+    tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
+        --layouts "$scratch/oci" --push)
+    uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
+    make_release
+    external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
+    prepare_trust
+    report "| Counterexample ($platform) | Stopped at |"
+    report '| --- | --- |'
+    counterexamples
+    trust_counterexamples
+    install_release
+    registry_summary
+}
+
 issue_certificates
 registry_up
 assert_host_route
 unset BUILDX_BUILDER
 publisher_up
 cutover_registry /etc/hosts
-assert_registry_tls
+daemon_owned=1
+in_registry_client_scope run_registry_smoke
 assert_egress_hooks
-assert_registry_clients
-export BUILDX_BUILDER=$publisher
-tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
-    --layouts "$scratch/oci" --push)
-uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
-make_release
-external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
-prepare_trust
-report "| Counterexample ($platform) | Stopped at |"
-report '| --- | --- |'
-counterexamples
-trust_counterexamples
-install_release
-registry_summary
+egress_counts || fail 'unexpected registry client or container egress was blocked'
+report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
