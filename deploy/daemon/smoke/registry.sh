@@ -29,10 +29,9 @@ assert_dns_isolation() {
     fi
 }
 
-enter_client_cgroup() {
+prepare_client_scope() {
     local pid process runner_group engine_group
     local -a runner_groups=()
-    original_group=$(process_cgroup "$$")
     for process in Runner.Listener Runner.Worker; do
         pid=$(pgrep -x "$process") || fail "could not find $process"
         [[ "$pid" =~ ^[0-9]+$ && $(ps -o uid= -p "$pid" | tr -d ' ') == "$(id -u)" ]] ||
@@ -43,6 +42,7 @@ enter_client_cgroup() {
 
     client_group=$name
     output_groups=("$client_group")
+    registry_pids=()
     for process in docker containerd; do
         pid=$(systemctl show --property=MainPID --value "$process.service")
         if [[ "$process" == containerd && "$pid" == 0 ]]; then continue; fi
@@ -53,18 +53,25 @@ enter_client_cgroup() {
             [[ "$runner_group/" != "$engine_group/"* ]] || fail 'engine and runner management share a cgroup'
         done
         output_groups+=("${engine_group#/}")
+        registry_pids+=("$pid")
     done
     sudo -n mkdir "/sys/fs/cgroup/$client_group"
     touch "$scratch/cgroup.created"
-    printf '%s\n' "$$" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null
-    [[ $(process_cgroup "$$") == "/$client_group" ]] || fail 'smoke shell did not enter its cgroup'
     report "Runner management stays in its original cgroups (UID $(id -u))."
 }
 
-leave_client_cgroup() {
-    printf '%s\n' "$$" | sudo -n tee "/sys/fs/cgroup${original_group%/}/cgroup.procs" >/dev/null &&
-        sudo -n rmdir "/sys/fs/cgroup/$client_group"
-}
+in_registry_client_scope() (
+    trap - EXIT INT TERM
+    local pid
+    # Use the invoking shell's actual PID even when $$ still names the parent.
+    # shellcheck disable=SC2016
+    pid=$(exec sh -c 'printf "%s\n" "$PPID"')
+    # sudo and tee start outside the scope, then move this shell alone.
+    printf '%s\n' "$pid" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null ||
+        fail 'could not move registry client into its cgroup'
+    [[ $(process_cgroup "$pid") == "/$client_group" ]] || fail 'registry client did not enter its cgroup'
+    "$@"
+)
 
 # Install reversible jumps for the registry clients and Docker bridges only.
 egress_jump() {
@@ -103,6 +110,8 @@ block_egress() {
             sudo "$fw" -w -A "$chain" -i "br-${network:0:12}" -s "$registry_ip" -p tcp --sport 443 \
                 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT
         fi
+        sudo "$fw" -w -A "$chain" -m limit --limit 4/second --limit-burst 16 \
+            -j LOG --log-prefix "$chain " --log-uid
         sudo "$fw" -w -A "$chain" -j REJECT
         egress_jumps "$fw" add
     done
@@ -117,7 +126,7 @@ assert_egress_hooks() {
         for hook in OUTPUT FORWARD; do
             count=2
             if [[ "$hook" == OUTPUT ]]; then count=${#output_groups[@]}; fi
-            rules=$(sudo "$fw" -w -S "$hook")
+            rules=$(sudo "$fw" -w -S "$hook") || fail "could not read $fw $hook rules"
             awk -v chain="$chain" -v count="$count" '
                 NR > 1 && NR <= count + 1 && $(NF - 1) == "-j" && $NF == chain { found++ }
                 END { exit found != count }
@@ -200,27 +209,40 @@ assert_host_route() {
 }
 
 cutover_registry() {
-    enter_client_cgroup
+    local hosts_file=$1 pid
+    prepare_client_scope
     block_egress
-    map_registry "$1"
+    map_registry "$hosts_file"
+    for pid in "${registry_pids[@]}"; do
+        sudo cmp -s "$hosts_file" "/proc/$pid/root/etc/hosts" ||
+            fail "registry client PID $pid does not see the mapped hosts file"
+    done
+    # The Go resolver can reuse pre-cutover hosts entries for five seconds.
+    # Wait without making a request that would fall back to blocked DNS.
+    sleep 5
 }
 
 map_registry() {
     local hosts_file=$1
     cp "$hosts_file" "$scratch/hosts.original"
-    if awk '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if ($i == "ghcr.io") found=1 }
+    if awk '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if (tolower($i) == "ghcr.io") found=1 }
              END { exit !found }' "$scratch/hosts.original"; then
-        fail "expected no existing ghcr.io mapping in /etc/hosts"
+        fail 'expected no existing ghcr.io mapping in /etc/hosts'
     fi
     sudo test ! -e "$engine_trust"
     sudo mkdir -p /etc/docker/certs.d
     sudo mkdir "$engine_trust"
     touch "$scratch/trust.created"
     sudo install -m 0644 "$scratch/ca.crt" "$engine_trust/ca.crt"
+    sudo cmp -s "$engine_trust/ca.crt" "$scratch/ca.crt" || fail 'Docker Engine CA differs from the job CA'
     touch "$scratch/hosts.changed"
     printf '\n%s ghcr.io\n' "$registry_ip" | sudo tee -a "$hosts_file" >/dev/null
-    [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) == "$registry_ip" ]]
     export SSL_CERT_FILE="$scratch/ca.crt" SSL_CERT_DIR="$scratch/empty-ca-dir"
+}
+
+assert_registry_address() {
+    [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) == "$registry_ip" ]] ||
+        fail 'ghcr.io does not resolve exclusively to the trial registry'
 }
 
 fingerprint() {
@@ -281,8 +303,6 @@ publisher_up() {
 assert_registry_clients() {
     local builder_ip
     builder_ip=$(docker inspect "$publisher_node" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-    sudo cat "$engine_trust/ca.crt" > "$scratch/engine-ca.crt"
-    [[ $(fingerprint "$scratch/engine-ca.crt") == "$(fingerprint "$SSL_CERT_FILE")" ]]
 
     expect_registry_not_found docker image pull "$missing_ref"
     expect_registry_not_found docker buildx imagetools inspect --raw "$missing_ref"
@@ -305,13 +325,31 @@ assert_registry_clients() {
 }
 
 egress_counts() {
-    local fw blocked rc=0
+    local fw rules blocked rc=0
     for fw in iptables ip6tables; do
-        blocked=$(sudo "$fw" -w -nvxL "$chain" | awk '$3 == "REJECT" {sum += $1} END {print sum+0}')
+        if ! rules=$(sudo "$fw" -w -nvxL "$chain"); then
+            printf 'smoke: could not read %s %s counters\n' "$fw" "$chain" >&2
+            rc=1
+            continue
+        fi
+        if ! blocked=$(awk '
+            $3 == "REJECT" { found=1; if ($1 !~ /^[0-9]+$/) invalid=1; sum += $1 }
+            END { if (!found || invalid) exit 1; print sum+0 }
+        ' <<< "$rules"); then
+            printf 'smoke: missing or invalid %s %s REJECT counter\n' "$fw" "$chain" >&2
+            rc=1
+            continue
+        fi
         report "$fw non-registry traffic rejected: $blocked packets."
         if [[ "$blocked" != 0 ]]; then rc=1; fi
     done
     return "$rc"
+}
+
+report_rejected_egress() {
+    # Match only this job's rate-limited packet headers, never the full kernel log.
+    sudo dmesg --color=never --time-format iso | grep -F "$chain " | tail -n 24 |
+        while IFS= read -r packet; do report "$packet"; done
 }
 
 registry_summary() {
@@ -333,7 +371,4 @@ registry_summary() {
         ' "$scratch/requests.json" >/dev/null
         report "Registry log recorded the test index upload and selected manifest fetch for $role ($ref)."
     done
-    assert_egress_hooks
-    egress_counts || fail 'unexpected registry client or container egress was blocked'
-    report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
 }

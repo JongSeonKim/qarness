@@ -280,7 +280,6 @@ install_release() {
     uv run --locked --offline python deploy/daemon/images.py check --digests "$scratch/digests.json" \
         --platform "$platform" --local
 
-    daemon_owned=1
     if [[ "$daemon_start" == 1 ]]; then
         local first second
         daemon_counterexamples

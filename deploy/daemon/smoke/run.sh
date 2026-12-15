@@ -1,4 +1,51 @@
 #!/usr/bin/env bash
+
+fail() { printf 'smoke: %s\n' "$*" >&2; exit 1; }
+report() {
+    printf '%s\n' "$*"
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
+}
+
+verify_registry_clients() {
+    assert_registry_address
+    assert_registry_tls
+    assert_registry_clients
+}
+
+run_registry_smoke() {
+    export BUILDX_BUILDER=$publisher
+    tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
+        --layouts "$scratch/oci" --push)
+    uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
+    make_release
+    external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
+    prepare_trust
+    report "| Counterexample ($platform) | Stopped at |"
+    report '| --- | --- |'
+    counterexamples
+    trust_counterexamples
+    install_release
+    registry_summary
+}
+
+run_isolated_registry_smoke() {
+    cutover_registry "$1"
+    assert_egress_hooks
+    in_registry_client_scope verify_registry_clients
+
+    # Verify host rules and counters in the parent before launching the uploader.
+    assert_egress_hooks
+    egress_counts || fail 'could not verify zero non-registry packets before upload'
+    daemon_owned=1
+    in_registry_client_scope run_registry_smoke
+
+    assert_egress_hooks
+    egress_counts || fail 'could not verify zero non-registry packets'
+    report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
+}
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
+
 set -euo pipefail
 umask 077
 
@@ -10,12 +57,6 @@ source deploy/daemon/smoke/registry.sh
 source deploy/daemon/smoke/install.sh
 # shellcheck source=deploy/daemon/smoke/socket.sh
 source deploy/daemon/smoke/socket.sh
-
-fail() { printf 'smoke: %s\n' "$*" >&2; exit 1; }
-report() {
-    printf '%s\n' "$*"
-    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
-}
 
 mode=${1:-}
 case "$mode" in
@@ -36,6 +77,7 @@ scratch=$(mktemp -d /tmp/qarness-smoke.XXXXXXXX)
 suffix=$(printf '%s' "${scratch##*.}" | tr '[:upper:]' '[:lower:]')
 name="qarness-smoke-$suffix"
 prepare_builder="$name-prep"
+prepare_network=
 publisher="$name-tls"
 engine_trust=/etc/docker/certs.d/ghcr.io
 chain="QARNESS_${scratch##*.}"
@@ -70,22 +112,25 @@ cleanup() {
             docker rm --force --volumes "$registry" >/dev/null || cleanup_failed=1
         fi
         if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || cleanup_failed=1; fi
-        if [[ -f "$scratch/hosts.changed" ]]; then
-            # The current user owns the backup and tee writes to the root-owned hosts file.
-            # shellcheck disable=SC2024
-            sudo tee /etc/hosts < "$scratch/hosts.original" >/dev/null || cleanup_failed=1
+        if [[ -n "$prepare_network" ]]; then
+            docker network rm "$prepare_network" >/dev/null || cleanup_failed=1
         fi
         if [[ -f "$scratch/trust.created" ]]; then
             sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
         fi
         if [[ "$rc" != 0 && -f "$scratch/iptables.created" && -f "$scratch/ip6tables.created" ]]; then
             egress_counts
+            report_rejected_egress
         fi
         if [[ -f "$scratch/iptables.created" || -f "$scratch/ip6tables.created" ]]; then
             unblock_egress || cleanup_failed=1
         fi
         if [[ -f "$scratch/cgroup.created" ]]; then
-            leave_client_cgroup || cleanup_failed=1
+            sudo -n rmdir "/sys/fs/cgroup/$client_group" || cleanup_failed=1
+        fi
+        if [[ -f "$scratch/hosts.changed" ]]; then
+            # shellcheck disable=SC2024
+            sudo tee /etc/hosts < "$scratch/hosts.original" >/dev/null || cleanup_failed=1
         fi
     fi
     rm -rf "$scratch" || cleanup_failed=1
@@ -168,14 +213,17 @@ else
     docker image inspect "$buildkit_image" >/dev/null || fail 'the pinned BuildKit image must already exist locally'
 fi
 
-# Prepare all role/platform images from digest-pinned bases. The disposable builder fetches
-# Python build dependencies here, before the publisher exists, and is removed before cutover.
+# Keep preparation on a separate bridge, and reserve its subnet until cleanup.
+# Late replies to the removed builder must not land on a daemon reusing its address.
+prepare_network=$(docker network create --driver bridge "$prepare_builder")
 docker buildx create --name "$prepare_builder" --driver docker-container \
-    --driver-opt "image=$buildkit_image" --driver-opt network=bridge >/dev/null
+    --driver-opt "image=$buildkit_image" --driver-opt "network=$prepare_network" >/dev/null
 docker buildx inspect --bootstrap "$prepare_builder" >/dev/null
-assert_container_network "buildx_buildkit_${prepare_builder}0" bridge
+assert_container_network "buildx_buildkit_${prepare_builder}0" "$prepare_builder" "$prepare_network"
 uv run --locked --offline python deploy/daemon/images.py prepare --layouts "$scratch/oci" --revision "$rev"
 docker buildx rm "$prepare_builder"
+[[ $(docker network inspect "$prepare_network" --format '{{len .Containers}}') == 0 ]] ||
+    fail 'the preparation bridge must be empty before registry cutover'
 if [[ "$mode" == --prepare-only ]]; then
     # Exercise the same OCI input, platform selection and build frontend as the publisher.
     docker buildx create --name "$publisher" --driver docker-container --driver-opt "image=$buildkit_image" \
@@ -193,20 +241,4 @@ registry_up
 assert_host_route
 unset BUILDX_BUILDER
 publisher_up
-cutover_registry /etc/hosts
-assert_registry_tls
-assert_egress_hooks
-assert_registry_clients
-export BUILDX_BUILDER=$publisher
-tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
-    --layouts "$scratch/oci" --push)
-uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
-make_release
-external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
-prepare_trust
-report "| Counterexample ($platform) | Stopped at |"
-report '| --- | --- |'
-counterexamples
-trust_counterexamples
-install_release
-registry_summary
+run_isolated_registry_smoke /etc/hosts
