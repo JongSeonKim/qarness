@@ -16,6 +16,13 @@ repos:
         language: system
         types: [json]
 
+      - id: frozen-alembic-revisions
+        name: frozen Alembic revisions
+        entry: uv run python -m backend.scripts.check_frozen_revisions
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: check-yaml
         name: check-yaml
         entry: uv run check-yaml

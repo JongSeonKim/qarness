@@ -51,6 +51,12 @@ lint = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.alembic]
+script_location = "%(here)s/backend/alembic"
+file_template = "%%(rev)s_%%(slug)s"
+prepend_sys_path = ["%(here)s"]
+version_locations = ["%(here)s/backend/alembic/versions"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["backend"]
 

@@ -12,7 +12,13 @@ docker compose -f deploy/compose.local.yml down
 컨트롤러는 http://127.0.0.1:59010/health 에서 확인한다. 콘솔 빌드의 정적 자산은 `/assets/`에서 제공한다.
 콘솔 페이지 진입은 E05 설치 게이트에서 연결한다.
 PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작할 때 `qarness-web-evidence` 버킷을 만든다.
-`down -v`로 내리면 DB와 S3 볼륨도 삭제된다.
+로컬 컨트롤러는 시작할 때 `alembic upgrade head`를 실행하고 성공하면 API를 띄운다.
+
+출시 전 기준 리비전 `0001`을 수정한 뒤에는 아래 명령으로 로컬 스택을 재구축한다. DB와 S3 볼륨의 로컬 데이터가 삭제된다.
+
+```sh
+docker compose -f deploy/compose.local.yml down -v && docker compose -f deploy/compose.local.yml up -d --build --wait
+```
 
 ## PostgreSQL 테스트
 

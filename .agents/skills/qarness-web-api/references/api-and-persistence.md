@@ -64,11 +64,23 @@ owning feature. Reuse those values for schema, storage constraints and
 policy. Freeze historical values inside their migration revisions.
 Preserve historical revisions and recorded snapshots as catalog rows change.
 
-Use the E05 initial schema, seed and setup contract for the new history in
-`backend/alembic/`. Keep deployed revisions and IDs immutable. Add a new
-revision for schema changes and compare a clean install and an upgrade of
-representative deployed data with model metadata, including CHECKs, foreign
-keys, partial indexes and server defaults. Verify supported downgrades and
-reject unrepresentable data before changing it. See the
-[server test setup](../../qarness-web-api-test/references/infrastructure.md)
-for disposable databases.
+Use the E05 initial schema, seed and setup contract. Inherit ORM models from
+`backend.database.base.Base` and import their modules in `backend/alembic/env.py`
+to register them for autogeneration.
+
+- Until the first production deploy, keep one revision, `0001_baseline.py`.
+  Use `uv run alembic check` against a disposable DB at the previous schema to
+  identify model changes. Edit `upgrade()` and `downgrade()` in `0001` in place
+  and [rebuild the local DB](../../../../deploy/README.md#로컬-개발).
+- At the first production deploy, run
+  `shasum -a 256 backend/alembic/versions/0001_baseline.py` and commit the digest
+  in `backend/alembic/baseline.json` under `frozen_revisions`, keyed by
+  `0001_baseline.py`. Prek and CI reject changes to or deletions of listed files.
+- After the freeze, preserve deployed revisions and append new ones with
+  `uv run alembic revision --autogenerate -m "describe change"`. Record each
+  deployed revision's filename and SHA-256 in the same manifest.
+- The PostgreSQL pytest setup upgrades a clean template DB to head and runs
+  Alembic's drift check before tests clone it. Check CHECK constraints,
+  foreign keys, partial indexes and server defaults explicitly where needed.
+  Verify supported downgrades and test upgrades with representative data.
+  See the [server test setup](../../qarness-web-api-test/references/infrastructure.md).
