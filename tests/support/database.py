@@ -14,15 +14,13 @@ from sqlalchemy.pool import NullPool
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-TEMPLATE_SUFFIX = 'template'
-
-# Pools for the per-worker test databases; many workers share one PostgreSQL server.
+# Each test database uses a small pool so workers can share one PostgreSQL server.
 POOL_SIZE = 2
 MAX_OVERFLOW = 2
 
-# PostgreSQL refuses to clone a template while another clone holds it (55006).
+# An active session on the template blocks cloning (55006).
 _OBJECT_IN_USE = '55006'
-_CLONE_RETRIES = 15
+_CLONE_RETRIES = 3
 _CLONE_BACKOFF_SECONDS = 0.15
 
 
@@ -39,17 +37,21 @@ def _env_var(name: str, value: str) -> Generator[None]:
             os.environ[name] = previous
 
 
+def _run_db_prefix() -> str:
+    run_id = os.environ['QARNESS_WEB_TEST_RUN_ID']
+    if not re.fullmatch(r'[0-9a-f]{16}', run_id):
+        msg = 'QARNESS_WEB_TEST_RUN_ID must be 16 lowercase hexadecimal digits'
+        raise RuntimeError(msg)
+    return f'qarness_web_test_test_{run_id}'
+
+
 def _require_test_database(name: str) -> str:
     """Refuse DDL on any database outside this run's test namespace."""
-    run_id = os.environ['QARNESS_WEB_TEST_RUN_ID']
-    if (
-        len(name) > 63
-        or not re.fullmatch(rf'qarness_web_test_test_{re.escape(run_id)}(_[a-zA-Z0-9_]+)?', name, flags=re.ASCII)
-        or not re.fullmatch(r'[a-zA-Z0-9_]+', run_id)
-    ):
+    prefix = _run_db_prefix()
+    if len(name) > 63 or not re.fullmatch(rf'{prefix}(_[a-zA-Z0-9_]+)?', name):
         msg = f'refusing to touch non-test database {name!r}'
         raise RuntimeError(msg)
-    return '"' + name.replace('"', '""') + '"'
+    return f'"{name}"'
 
 
 def _test_database_url() -> URL:
@@ -69,12 +71,11 @@ def _server_engine() -> AsyncEngine:
     )
 
 
-def engine_for(name: str | None = None) -> AsyncEngine:
-    """An engine with the test pool for database ``name``, or this process's database when None."""
+def engine_for(name: str) -> AsyncEngine:
+    """Create an engine with the test pool for the named database."""
     from backend.database.db import create_database_async_engine
 
     url = _test_database_url()
-    name = process_db_name() if name is None else name
     _require_test_database(name)
     return create_database_async_engine(url.set(database=name), pool_size=POOL_SIZE, max_overflow=MAX_OVERFLOW)
 
@@ -97,8 +98,7 @@ def process_db_name() -> str:
 
 def template_db_name() -> str:
     """Resolve the run's template name without changing the process's worker suffix."""
-    with _env_var('PYTEST_XDIST_WORKER', TEMPLATE_SUFFIX):
-        return process_db_name()
+    return f'{_run_db_prefix()}_template'
 
 
 async def drop_database(name: str) -> None:
@@ -115,9 +115,12 @@ async def drop_database(name: str) -> None:
 
 async def clone_template(name: str) -> None:
     """Create ``name`` as a fresh copy of the migrated template, replacing any leftover."""
-    await drop_database(name)
     quoted = _require_test_database(name)
     quoted_template = _require_test_database(template_db_name())
+    if quoted == quoted_template:
+        msg = 'refusing to replace the run template with its own clone'
+        raise RuntimeError(msg)
+    await drop_database(name)
     engine = _server_engine()
     try:
         for attempt in range(_CLONE_RETRIES):
@@ -136,55 +139,56 @@ async def clone_template(name: str) -> None:
 
 
 async def create_database(name: str) -> None:
-    """Create ``name`` as an empty database, replacing any leftover."""
+    """Create a pristine database from template0, replacing any leftover."""
+    quoted = _require_test_database(name)
     await drop_database(name)
     engine = _server_engine()
     try:
         async with engine.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE {_require_test_database(name)}'))
+            await conn.execute(text(f'CREATE DATABASE {quoted} TEMPLATE template0'))
     finally:
         await engine.dispose()
 
 
-def migrate(name: str, revision: str = 'head', *, downgrade: bool = False) -> None:
-    """Upgrade, or downgrade, test database ``name`` to ``revision`` with Alembic.
+def migrate(name: str) -> None:
+    """Upgrade the named test database to the Alembic head.
 
-    ``backend/alembic/env.py`` resolves its URL from the same environment, so
-    pointing the worker suffix at ``name`` retargets the migration. Alembic runs
-    its own event loop: call this where no loop is running, such as a worker
-    thread. Its engine is disposed on completion.
+    Without backend/alembic, an empty database is already at head. Once the
+    directory exists, missing migration assets fail setup. Alembic runs its
+    own event loop and closes its migration connections before returning.
     """
     from alembic import command
     from alembic.config import Config
 
-    from backend.core.conf import settings
     from backend.core.path_conf import ALEMBIC_VERSION_DIR
 
     _require_test_database(name)
-    prefix = f'{settings.DATABASE_NAME}_test_{os.environ["QARNESS_WEB_TEST_RUN_ID"]}_'
-    if not name.startswith(prefix):
-        msg = f'{name!r} is not addressable through the worker suffix'
-        raise RuntimeError(msg)
-    # The initial schema has yet to land. A freshly created database is already at head.
-    if not ALEMBIC_VERSION_DIR.parent.exists() and revision == 'head' and not downgrade:
+    script_location = ALEMBIC_VERSION_DIR.parent
+    if not script_location.exists():
         return
+    if not ALEMBIC_VERSION_DIR.is_dir():
+        msg = f'missing Alembic versions directory: {ALEMBIC_VERSION_DIR}'
+        raise RuntimeError(msg)
+
+    # Import backend.database.db with its real worker suffix and check the endpoint.
     _test_database_url()
-    # alembic.ini is not loaded because it also reconfigures logging inside pytest.
+    suffix = name.removeprefix(_run_db_prefix()).removeprefix('_') or 'master'
+    # Skip alembic.ini so it cannot reconfigure logging inside pytest.
     config = Config()
-    config.set_main_option('script_location', str(ALEMBIC_VERSION_DIR.parent))
+    config.set_main_option('script_location', str(script_location))
     config.set_main_option('path_separator', 'os')
-    with _env_var('PYTEST_XDIST_WORKER', name.removeprefix(prefix)):
-        if downgrade:
-            command.downgrade(config, revision)
-        else:
-            command.upgrade(config, revision)
+    with _env_var('PYTEST_XDIST_WORKER', suffix):
+        if process_db_name() != name:
+            msg = f'{name!r} is not addressable through the worker suffix'
+            raise RuntimeError(msg)
+        command.upgrade(config, 'head')
 
 
 def build_template() -> None:
     """Create an empty template database and upgrade it to the Alembic head."""
     name = template_db_name()
-    asyncio.run(create_database(name))
     try:
+        asyncio.run(create_database(name))
         migrate(name)
     except BaseException:
         asyncio.run(drop_database(name))
