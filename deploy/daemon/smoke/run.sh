@@ -2,14 +2,14 @@
 set -euo pipefail
 umask 077
 
-repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+repo=$(cd -- "$(dirname -- "$0")/../../.." && pwd)
 cd "$repo"
-# shellcheck source=tools/smoke/registry.sh
-source tools/smoke/registry.sh
-# shellcheck source=tools/smoke/install.sh
-source tools/smoke/install.sh
-# shellcheck source=tools/smoke/socket.sh
-source tools/smoke/socket.sh
+# shellcheck source=deploy/daemon/smoke/registry.sh
+source deploy/daemon/smoke/registry.sh
+# shellcheck source=deploy/daemon/smoke/install.sh
+source deploy/daemon/smoke/install.sh
+# shellcheck source=deploy/daemon/smoke/socket.sh
+source deploy/daemon/smoke/socket.sh
 
 fail() { printf 'smoke: %s\n' "$*" >&2; exit 1; }
 report() {
@@ -167,13 +167,13 @@ fi
 # Python build dependencies here, before the publisher exists, and is removed before cutover.
 docker buildx create --name "$prepare_builder" --driver docker-container \
     --driver-opt "image=$buildkit_image" >/dev/null
-uv run --locked --offline python tools/images.py prepare --layouts "$scratch/oci" --revision "$rev"
+uv run --locked --offline python deploy/daemon/images.py prepare --layouts "$scratch/oci" --revision "$rev"
 docker buildx rm "$prepare_builder"
 if [[ "$mode" == --prepare-only ]]; then
     # Exercise the same OCI input, platform selection and build frontend as the publisher.
     docker buildx create --name "$publisher" --driver docker-container --driver-opt "image=$buildkit_image" \
         --driver-opt network=none >/dev/null
-    BUILDX_BUILDER=$publisher uv run --locked --offline python tools/images.py build \
+    BUILDX_BUILDER=$publisher uv run --locked --offline python deploy/daemon/images.py build \
         --channel test --revision "$rev" --layouts "$scratch/oci"
     report 'Prepared and reassembled the three multi-platform images with a networkless builder.'
     exit
@@ -189,9 +189,9 @@ unset BUILDX_BUILDER
 publisher_up
 assert_registry_clients
 export BUILDX_BUILDER=$publisher
-tag=$(uv run --locked --offline python tools/images.py build --channel test --revision "$rev" \
+tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
     --layouts "$scratch/oci" --push)
-uv run --locked --offline python tools/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
+uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
 make_release
 external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
 prepare_trust

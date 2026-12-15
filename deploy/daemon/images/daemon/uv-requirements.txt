@@ -1,4 +1,0 @@
-# PyPI uv 0.13.15 manylinux x86_64 and manylinux_2_28 aarch64 wheels.
-uv==0.13.15 \
-    --hash=sha256:58264a947daa2a6da71cd7d63542c0cb3369e70aec905fa13d936d7c67c93b28 \
-    --hash=sha256:7f8d136d62775710dbcf4b00b784ffbee59151d6f6a68e5dc832505290fb4086

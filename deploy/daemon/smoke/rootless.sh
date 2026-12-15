@@ -5,7 +5,7 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
     echo 'The pinned rootless Engine probe requires Linux x86_64.' >&2
     exit 1
 fi
-repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+repo=$(cd -- "$(dirname -- "$0")/../../.." && pwd)
 rootless_dir=$(mktemp -d /tmp/qarness-rootless.XXXXXXXX)
 rootless_pid=
 rootless_profile=
@@ -89,14 +89,14 @@ cgroup_driver=$(docker info --format '{{.CgroupDriver}}')
 # Match the daemon's Python base and entrypoint used by the E01 probe. The Engine and all
 # layers are disposable and dedicated to this measurement.
 mkdir "$rootless_dir/context"
-awk '/^FROM .* AS python-base$/ { print "FROM " $2 }' "$repo/deploy/images/daemon/Dockerfile" \
+awk '/^FROM .* AS python-base$/ { print "FROM " $2 }' "$repo/deploy/daemon/images/daemon/Dockerfile" \
     > "$rootless_dir/context/Dockerfile"
 grep -q '^FROM .*@sha256:' "$rootless_dir/context/Dockerfile"
 printf 'RUN python -m venv --without-pip /opt/venv\nUSER 10001:10001\n' >> "$rootless_dir/context/Dockerfile"
 docker build --tag qarness-rootless-probe "$rootless_dir/context"
 platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
 result=accepted
-if ! "$repo/tools/smoke/socket.sh" Linux docker_rootless qarness-rootless-probe "$platform" \
+if ! "$repo/deploy/daemon/smoke/socket.sh" Linux docker_rootless qarness-rootless-probe "$platform" \
     > "$rootless_dir/probe.log" 2>&1; then
     result=rejected
 fi

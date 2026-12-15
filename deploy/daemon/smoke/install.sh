@@ -5,7 +5,7 @@ placeholder_contract=$(printf '%064d' 0)
 
 release_sign() {
     local dir=$1 key=$2
-    uv run --locked python tools/release_sign.py --manifest "$dir/input.json" \
+    uv run --locked python deploy/daemon/release_sign.py --manifest "$dir/input.json" \
         --key-file "$key" --key-id "$TRUSTED_KEY_ID" --channel test --out "$dir/release.sig"
 }
 
@@ -38,12 +38,12 @@ manifest_hash() {
 
 external_verify() (
     cd "$1"
-    APPROVED_MANIFEST_SHA256=$2 sh "$repo/tests/release/host_verify.sh"
+    APPROVED_MANIFEST_SHA256=$2 sh "$repo/daemon/tests/e01/host_verify.sh"
 )
 
 path_pull() (
     cd "$1"
-    sh "$repo/tests/install/path_pull.sh"
+    sh "$repo/daemon/tests/e01/path_pull.sh"
 )
 
 # This is the selected install target in an emulated matrix entry. E01 additionally checks
@@ -277,7 +277,7 @@ install_release() {
     external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
     check_target "$scratch/good"
     path_pull "$scratch/good"
-    uv run --locked --offline python tools/images.py check --digests "$scratch/digests.json" \
+    uv run --locked --offline python deploy/daemon/images.py check --digests "$scratch/digests.json" \
         --platform "$platform" --local
 
     daemon_owned=1

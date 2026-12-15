@@ -10,7 +10,7 @@ e01_socket_script() {
         active && index($0, stop) == 1 { found = 1; exit }
         active { print }
         END { if (!found) exit 1 }
-    ' "$repo/tests/install/socket_run.sh"
+    ' "$repo/daemon/tests/e01/socket_run.sh"
 }
 
 socket_probe() {
@@ -43,7 +43,7 @@ e01_start() {
 }
 
 assert_default_hostname() {
-    local fixture="$repo/tests/install/socket_run.sh"
+    local fixture="$repo/daemon/tests/e01/socket_run.sh"
     [[ -r "$fixture" ]] || return 1
     if grep -Eq -- '(^|[[:space:]])-(-hostname|-uts|h)([=[:space:]]|$)' "$fixture"; then
         printf '%s\n' 'E01 Docker run must use the default hostname and UTS namespace.' >&2
@@ -52,7 +52,7 @@ assert_default_hostname() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    repo=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+    repo=$(cd -- "$(dirname -- "$0")/../../.." && pwd)
     export HOST_OS=${1:?expected E01 HOST_OS}
     export RUNTIME=${2:?expected E01 RUNTIME}
     export daemon_ref=${3:?expected a local daemon image}
