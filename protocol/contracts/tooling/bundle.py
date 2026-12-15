@@ -18,6 +18,7 @@ VERSION = '1.0.0'
 CONTRACTS = Path(__file__).resolve().parents[1]
 DEFAULT_BUNDLE = CONTRACTS / 'daemon' / VERSION
 SOURCE = CONTRACTS / 'source'
+PINNED_CONTRACT = CONTRACTS.parent / 'qarness_protocol' / 'release-contract.json'
 SUMS = 'SHA256SUMS'
 SCHEMA = 'schema.json'
 SOURCE_FILES = {f'{epic}/{name}.yaml' for epic in ('e01', 'e05') for name in ('contract', 'contract-tests')}
@@ -241,21 +242,40 @@ def verify(directory: Path, expected_sha256: str | None = None) -> str:
     return digest
 
 
+def _runtime_contract(directory: Path, digest: str) -> bytes:
+    return (
+        canonical_bytes({
+            'protocol': VERSION,
+            'contract_sha256': digest,
+            'schema': json.loads((directory / SCHEMA).read_bytes()),
+        })
+        + b'\n'
+    )
+
+
+def adopt(directory: Path) -> str:
+    """Record the verified candidate as runtime wheel data outside the bundle."""
+    digest = verify(directory)
+    PINNED_CONTRACT.write_bytes(_runtime_contract(directory, digest))
+    return digest
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'verify'))
+    parser.add_argument('action', choices=('build', 'verify', 'adopt'))
     parser.add_argument('directory', nargs='?', type=Path, default=DEFAULT_BUNDLE)
     parser.add_argument('--github-output', action='store_true')
     args = parser.parse_args()
     try:
-        digest = (
-            build(args.directory)
-            if args.action == 'build'
-            else verify(
-                args.directory,
-                os.environ.get('EXPECTED_CONTRACT_SHA256'),
-            )
-        )
+        match args.action:
+            case 'build':
+                digest = build(args.directory)
+            case 'adopt':
+                digest = adopt(args.directory)
+            case _:
+                digest = verify(args.directory, os.environ.get('EXPECTED_CONTRACT_SHA256'))
+                if PINNED_CONTRACT.read_bytes() != _runtime_contract(args.directory, digest):
+                    raise ValueError('runtime release contract differs from the verified candidate; run adopt')
     except (OSError, ValueError) as error:
         parser.exit(1, f'contract bundle: {error}\n')
     if args.github_output:

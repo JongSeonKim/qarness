@@ -5,7 +5,7 @@ import shutil
 
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -13,10 +13,13 @@ from jsonschema import Draft202012Validator
 
 from protocol.contracts.tooling.bundle import DEFAULT_BUNDLE, SCHEMA, SUMS, verify
 from qarness_protocol.canonical import canonical_bytes, manifest_sha256
-from qarness_protocol.errors import ReleaseError
+from qarness_protocol.errors import ErrorCode, ReleaseError
 from qarness_protocol.images import verify_image_evidence
-from qarness_protocol.release import verify_manifest
+from qarness_protocol.release import CONTRACT_SHA256, PROTOCOL_VERSION, verify_manifest
 from qarness_protocol.schema import validator
+
+if TYPE_CHECKING:
+    from qarness_protocol.channel import Channel
 
 pytestmark = pytest.mark.unit
 
@@ -25,7 +28,10 @@ pytestmark = pytest.mark.unit
 def candidate() -> tuple[Path, str]:
     """Verify the same-run artifact, or the tracked bundle in local tests."""
     path = Path(os.environ.get('QARNESS_CONTRACT_BUNDLE', DEFAULT_BUNDLE))
-    return path, verify(path, os.environ.get('EXPECTED_CONTRACT_SHA256'))
+    digest = verify(path, os.environ.get('EXPECTED_CONTRACT_SHA256'))
+    assert digest == CONTRACT_SHA256
+    assert _read(path, SCHEMA)['$defs']['Release']['properties']['protocol']['const'] == PROTOCOL_VERSION
+    return path, digest
 
 
 def _read(path: Path, name: str) -> Any:
@@ -95,20 +101,20 @@ def test_manifest_and_release_file_vectors(candidate: tuple[Path, str]) -> None:
         assert (sorted(names) == sorted(files['names'])) == accepted
 
 
-def _manifest_fields(raw: bytes, pin: str | None, target: Path) -> dict[str, object]:
+def _manifest_fields(raw: bytes, pin: str | None, target: Path, channel: str = 'test') -> dict[str, object]:
+    selected = cast('Channel', channel)
     if os.environ.get('QARNESS_CONTRACT_CONSUMER') == 'daemon':
         from qarness_daemon.trust import verify_approved_release
 
         target.write_bytes(raw)
-        return verify_approved_release(target, pin, 'test').fields
-    return verify_manifest(raw, pin, 'test').fields
+        return verify_approved_release(target, pin, selected).fields
+    return verify_manifest(raw, pin, selected).fields
 
 
 def test_actual_candidate_release_trust(candidate: tuple[Path, str], tmp_path: Path) -> None:
     """Reject altered and unapproved releases against the recomputed candidate digest."""
     path, digest = candidate
     vectors = _read(path, 'vectors/release.json')
-    schema = validator(_read(path, SCHEMA), 'Release')
     base = _read(path, 'vectors/fixtures.json')['release']['release'] | {'contract_sha256': digest}
     original, updated = (canonical_bytes(doc) for doc in (base, base | {'runner_release': '1.0.1'}))
     pin = sha256(original).hexdigest()
@@ -135,23 +141,59 @@ def test_actual_candidate_release_trust(candidate: tuple[Path, str], tmp_path: P
     for name, expected in vectors['cases']:
         raw, local_pin = cases[name]
         record = base if name not in ('approved_update', 'unapproved_update') else json.loads(updated)
-        if name == 'wrong_contract':
-            record = json.loads(raw)
         observed = {'manifest_sha256': sha256(raw).hexdigest()}
         approved = {**record, 'manifest_sha256': manifest_sha256(record)}
         try:
             fields = _manifest_fields(raw, local_pin, tmp_path / 'release.json')
-        except ReleaseError:
+        except ReleaseError as error:
+            if name == 'wrong_contract':
+                assert error.code == ErrorCode.MALFORMED
             actual = False
         else:
+            assert name != 'wrong_contract', 'the verifier must reject a manifest for another contract'
             observed.update(fields)
-            actual = (
-                name != 'disabled'
-                and schema.is_valid(fields)
-                and fields['contract_sha256'] == digest
-                and all(observed[key] == approved[key] for key in vectors['allowlist'])
-            )
+            actual = name != 'disabled' and all(observed[key] == approved[key] for key in vectors['allowlist'])
         assert actual == expected, name
+
+
+def test_release_schema_vectors_through_consumer(candidate: tuple[Path, str], tmp_path: Path) -> None:
+    """Run the generated Release cases through the actual runtime verifier."""
+    path, digest = candidate
+    fixture = _read(path, 'vectors/fixtures.json')['release']['release']
+    for name, accepted, payload in _read(path, 'vectors/schema.json'):
+        if name != 'Release':
+            continue
+        if payload.get('contract_sha256') == fixture['contract_sha256']:
+            payload = {**payload, 'contract_sha256': digest}
+        raw = canonical_bytes(payload)
+        pin = sha256(raw).hexdigest()
+        channel = 'production' if payload['channel'] == 'production' else 'test'
+        try:
+            result = _manifest_fields(raw, pin, tmp_path / 'release.json', channel)
+        except ReleaseError:
+            assert not accepted, payload
+        else:
+            assert accepted and result == payload, payload
+
+
+@pytest.mark.parametrize('change', [('ghcr.io/', 'other.invalid/'), ('/tc@', '/review@')])
+def test_image_evidence_rejects_a_different_repository_or_role(
+    candidate: tuple[Path, str], change: tuple[str, str]
+) -> None:
+    """Reject a changed reference even when the original OCI bytes still match its digest."""
+    path, _ = candidate
+    evidence = _read(path, 'vectors/manifest.json')[0]['input']
+    ref = evidence['reference'].replace(*change)
+    assert ref != evidence['reference']
+    with pytest.raises(ReleaseError) as caught:
+        verify_image_evidence(
+            ref,
+            base64.b64decode(evidence['manifest_b64'], validate=True),
+            base64.b64decode(evidence['config_b64'], validate=True),
+            evidence['linux_platform'],
+            'tc',
+        )
+    assert caught.value.code == ErrorCode.IMAGE_REF_INVALID
 
 
 def test_http_vectors(candidate: tuple[Path, str]) -> None:

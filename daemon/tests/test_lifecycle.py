@@ -13,6 +13,7 @@ from qarness_daemon import startup
 from qarness_daemon.cli import main
 from qarness_exec.engine import Engine, EngineError
 from qarness_protocol.canonical import canonical_bytes
+from qarness_protocol.release import CONTRACT_SHA256, PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -131,8 +132,13 @@ class Installation:
 
     def write(self) -> None:
         manifest = canonical_bytes({
-            'protocol': '1.0.0',
-            'worker_protocol': '1.0.0',
+            'protocol': PROTOCOL_VERSION,
+            'worker_protocol': PROTOCOL_VERSION,
+            'contract_sha256': CONTRACT_SHA256,
+            'runner_release': '1.0.0',
+            'cli': {'codex': '1.0', 'claude': '1.0'},
+            'models': {'codex': ['example_a'], 'claude': ['example_b']},
+            'install_url': 'https://qarness.example/install',
             'channel': self.channel,
             'linux_platform': 'linux/arm64',
             'images': self.refs,
@@ -294,7 +300,6 @@ def test_start_requires_local_approval_before_engine_access(
     code = 'MANIFEST_NOT_APPROVED'
     if case == 'missing file':
         manifest.unlink()
-        code = 'MALFORMED'
     elif case == 'missing pin':
         del args[-2:]
         code = 'TRUST_CONFIG_INVALID'
@@ -308,6 +313,34 @@ def test_start_requires_local_approval_before_engine_access(
     assert captured.err.startswith(f'error {code}: ')
     assert not captured.out
     assert not install.engine.requests
+    assert not (install.path / 'daemon.lock').exists()
+
+
+@pytest.mark.parametrize('contract', ['0' * 64, 'a' * 64, None], ids=['zero', 'different', 'missing'])
+def test_start_requires_adopted_contract_before_engine_and_journal(
+    install: Installation,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    contract: str | None,
+) -> None:
+    """Reject even independently approved bytes for a missing or different contract before startup effects."""
+    manifest = install.path / 'release.json'
+    fields = json.loads(manifest.read_bytes())
+    if contract is None:
+        del fields['contract_sha256']
+    else:
+        fields['contract_sha256'] = contract
+    manifest.write_bytes(canonical_bytes(fields))
+    journal = install.path / 'daemon.jsonl'
+    journal.write_bytes(b'{"event":"existing"}\n')
+
+    def unexpected_engine_access() -> Engine:
+        pytest.fail('daemon opened the Engine before validating the contract')
+
+    monkeypatch.setattr(Engine, 'from_env', unexpected_engine_access)
+    assert main(install.args()) == 1
+    assert capsys.readouterr().err.startswith('error MALFORMED: ')
+    assert journal.read_bytes() == b'{"event":"existing"}\n'
     assert not (install.path / 'daemon.lock').exists()
 
 

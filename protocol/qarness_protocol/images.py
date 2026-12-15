@@ -36,17 +36,21 @@ RELEASE_IMAGE_PATTERN = re.compile(
 RELEASE_ROLES = ('daemon', 'tc', 'review')
 
 
+def _release_image(ref: object, role: str) -> re.Match[str]:
+    match = RELEASE_IMAGE_PATTERN.fullmatch(ref) if isinstance(ref, str) else None
+    if match is None or match.group(2) != role:
+        raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, f'invalid release image for {role}')
+    return match
+
+
 def release_images(value: object, channel: Channel) -> dict[str, str]:
-    """Validate each E05 Image reference against its signed channel and role."""
+    """Validate each E05 Image reference against the approved channel and role."""
     if not isinstance(value, dict) or value.keys() != set(RELEASE_ROLES):
         raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'expected daemon, tc and review images')
     images: dict[str, str] = {}
     digests: set[str] = set()
     for role in RELEASE_ROLES:
-        ref = cast('dict[str, object]', value)[role]
-        match = RELEASE_IMAGE_PATTERN.fullmatch(ref) if isinstance(ref, str) else None
-        if match is None or match.group(2) != role:
-            raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, f'invalid release image for {role}')
+        match = _release_image(cast('dict[str, object]', value)[role], role)
         if match.group(1) != channel:
             raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, f'{role} image is in a different channel')
         digest = match.group(3)
@@ -66,7 +70,7 @@ def verify_image_evidence(ref: str, manifest: bytes, config: bytes | None, platf
             raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'expected an OCI object')
         return cast('dict[str, object]', data)
 
-    digest = parse_pinned_image(ref).digest
+    digest = _release_image(ref, role).group(3)
     if digest != 'sha256:' + hash_canonical_bytes(manifest):
         raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'OCI manifest digest differs from reference')
     document = fields(parse_json(manifest))

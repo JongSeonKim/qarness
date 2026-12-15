@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, TextIO, cast
 from urllib.parse import urlsplit
 
 from qarness_exec.engine import CONTAINER_ID, IMAGE_ID, Engine, EngineError, json_object
-from qarness_protocol.errors import ErrorCode, ReleaseError
 
 from .trust import verify_approved_release
 
@@ -66,12 +65,7 @@ def read_approved_metadata(expected_sha256: str, channel: Channel) -> CheckedMet
     release = verify_approved_release(
         Path(os.environ.get('QARNESS_RELEASE_MANIFEST', '/release/release.json')), expected_sha256, channel
     )
-    platform = release.fields.get('linux_platform')
-    if not isinstance(platform, str) or platform not in ('linux/amd64', 'linux/arm64'):
-        raise ReleaseError(ErrorCode.IMAGE_REF_INVALID, 'invalid release linux_platform')
-    if release.fields.get('protocol') != '1.0.0' or release.fields.get('worker_protocol') != '1.0.0':
-        raise ReleaseError(ErrorCode.MALFORMED, 'unsupported release protocol')
-    return CheckedMetadata(release.manifest_sha256, platform, release.images)
+    return CheckedMetadata(release.manifest_sha256, cast('str', release.fields['linux_platform']), release.images)
 
 
 @dataclass(frozen=True, slots=True)
