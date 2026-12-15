@@ -120,7 +120,7 @@ repos:
         entry: pnpm --dir frontend run check:api
         language: system
         pass_filenames: false
-        files: ^(backend/.*\.py|frontend/src/api/schema\.gen\.ts)$
+        files: ^(backend/(.*\.py|\.env\.example)|pyproject\.toml|uv\.lock|frontend/(package\.json|pnpm-lock\.yaml|scripts/generate-api-types\.sh|src/api/schema\.gen\.ts))$
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
