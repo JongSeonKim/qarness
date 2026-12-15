@@ -2,17 +2,17 @@
 protocol: '1.0.0'
 fixtures:
   images: &images
-    daemon: ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-    tc: ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    review: ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    daemon: ghcr.io/jongseonkim/qarness/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    review: ghcr.io/jongseonkim/qarness/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   amd64: &amd64
-    daemon: ghcr.io/jongseonkim/qarness-runner/test/daemon@sha256:1111111111111111111111111111111111111111111111111111111111111111
-    tc: ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:2222222222222222222222222222222222222222222222222222222222222222
-    review: ghcr.io/jongseonkim/qarness-runner/test/review@sha256:3333333333333333333333333333333333333333333333333333333333333333
+    daemon: ghcr.io/jongseonkim/qarness/test/daemon@sha256:1111111111111111111111111111111111111111111111111111111111111111
+    tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:2222222222222222222222222222222222222222222222222222222222222222
+    review: ghcr.io/jongseonkim/qarness/test/review@sha256:3333333333333333333333333333333333333333333333333333333333333333
   production: &production
-    daemon: ghcr.io/jongseonkim/qarness-runner/production/daemon@sha256:4444444444444444444444444444444444444444444444444444444444444444
-    tc: ghcr.io/jongseonkim/qarness-runner/production/tc@sha256:5555555555555555555555555555555555555555555555555555555555555555
-    review: ghcr.io/jongseonkim/qarness-runner/production/review@sha256:6666666666666666666666666666666666666666666666666666666666666666
+    daemon: ghcr.io/jongseonkim/qarness/production/daemon@sha256:4444444444444444444444444444444444444444444444444444444444444444
+    tc: ghcr.io/jongseonkim/qarness/production/tc@sha256:5555555555555555555555555555555555555555555555555555555555555555
+    review: ghcr.io/jongseonkim/qarness/production/review@sha256:6666666666666666666666666666666666666666666666666666666666666666
   release: &release
     protocol: '1.0.0'
     contract_sha256: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
@@ -30,22 +30,22 @@ cases:
   - [Release, true, {<<: *release, channel: production, images: *production}]
   # 채널 전체 교환과 한 역할만 다른 채널에서 가져온 경우
   - [Release, false, {<<: *release, channel: production}]
-  - [Release, false, {<<: *release, channel: production, images: {<<: *production, tc: ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
-  - [Release, false, {<<: *release, images: {<<: *images, daemon: ghcr.io/jongseonkim/qarness-runner/production/daemon@sha256:4444444444444444444444444444444444444444444444444444444444444444}}]
+  - [Release, false, {<<: *release, channel: production, images: {<<: *production, tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, daemon: ghcr.io/jongseonkim/qarness/production/daemon@sha256:4444444444444444444444444444444444444444444444444444444444444444}}]
   # 역할별 저장소, 소유자, 경로, 태그와 digest 혼용
-  - [Release, false, {<<: *release, images: {<<: *images, review: ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}]
-  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/other/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, review: ghcr.io/jongseonkim/qarness/test/tc@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/other/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
   - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/other/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
-  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/qarness-runner/test/nested/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
-  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/qarness-runner/test/tc:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/qarness/test/nested/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/qarness/test/tc:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
   - [Release, false, {<<: *release, protocol: '1.1.0'}]
   - [Release, false, {<<: *release, linux_platform: linux/x86_64}]
   - [Release, false, {<<: *release, channel: public}]
-  - [Release, false, {<<: *release, images: {tc: ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, review: ghcr.io/jongseonkim/qarness-runner/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}]
-  - [Release, false, {<<: *release, images: {<<: *images, daemon: 'ghcr.io/jongseonkim/qarness-runner/test/daemon:latest'}}]
-  - [Release, false, {<<: *release, images: {<<: *images, tc: 'ghcr.io/jongseonkim/qarness-runner/test/tc@sha256:abc'}}]
+  - [Release, false, {<<: *release, images: {tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, review: ghcr.io/jongseonkim/qarness/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}]
+  - [Release, false, {<<: *release, images: {<<: *images, daemon: 'ghcr.io/jongseonkim/qarness/test/daemon:latest'}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: 'ghcr.io/jongseonkim/qarness/test/tc@sha256:abc'}}]
   - [Release, false, {<<: *release, images: {<<: *images, review: null}}]
-  - [Release, false, {<<: *release, images: {<<: *images, extra: 'ghcr.io/jongseonkim/qarness-runner/test/extra:latest'}}]
+  - [Release, false, {<<: *release, images: {<<: *images, extra: 'ghcr.io/jongseonkim/qarness/test/extra:latest'}}]
   - [Release, false, {<<: *release, extra_platform_field: unsupported}]
   - [Release, false, {<<: *release, contract_sha256: invalid}]
   - [Release, false, {<<: *release, install_url: 'http://qa.example.org/runner'}]
@@ -60,17 +60,17 @@ manifest_fixture:
     oci: {mediaType: application/vnd.oci.image.layer.v1.tar+gzip, size: 29, digest: sha256:a1b1b81d3d1afdb8fe119b002318c12c20934713b9754a40f702adb18a2540b9}
     docker: {mediaType: application/vnd.docker.image.rootfs.diff.tar.gzip, size: 29, digest: sha256:a1b1b81d3d1afdb8fe119b002318c12c20934713b9754a40f702adb18a2540b9}
   oci: &oci
-    descriptor: &oci_desc {mediaType: application/vnd.oci.image.config.v1+json, size: 492, digest: sha256:9c3fae533d493475bc11f08dc1f8ca32bf3da292046bbaa552c2110ce4183f0b}
-    blob: &tc_blob '{"architecture":"arm64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness-web","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"tc","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
+    descriptor: &oci_desc {mediaType: application/vnd.oci.image.config.v1+json, size: 488, digest: sha256:3fb9bde53e3319c390a546caf7db12d3983196614f3e9c87310565a0f5d8f960}
+    blob: &tc_blob '{"architecture":"arm64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"tc","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
   docker: &docker
-    descriptor: {mediaType: application/vnd.docker.container.image.v1+json, size: 492, digest: sha256:9c3fae533d493475bc11f08dc1f8ca32bf3da292046bbaa552c2110ce4183f0b}
+    descriptor: {mediaType: application/vnd.docker.container.image.v1+json, size: 488, digest: sha256:3fb9bde53e3319c390a546caf7db12d3983196614f3e9c87310565a0f5d8f960}
     blob: *tc_blob
   other_platform: &other_platform
-    descriptor: {mediaType: application/vnd.oci.image.config.v1+json, size: 492, digest: sha256:7c8cc013c60e94cae9805e2cae162bd94d9cc11ec29b9d06931fbee2fd8fa56a}
-    blob: '{"architecture":"amd64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness-web","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"tc","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
+    descriptor: {mediaType: application/vnd.oci.image.config.v1+json, size: 488, digest: sha256:55d8c5c1b73eef72b45f78551aff9b2c3277cc60e907165cfdac863bc3158327}
+    blob: '{"architecture":"amd64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"tc","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
   other_role: &other_role
-    descriptor: {mediaType: application/vnd.oci.image.config.v1+json, size: 496, digest: sha256:428aff0040bcc2d7ddf34d0729c4e3a1e6824d23c4e03dcc11784233d2020197}
-    blob: '{"architecture":"arm64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness-web","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"review","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
+    descriptor: {mediaType: application/vnd.oci.image.config.v1+json, size: 492, digest: sha256:0eb3556ad8a3bbeb246dba5af857878182d91a549eb4b1b202027133fc358fb4}
+    blob: '{"architecture":"arm64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"review","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
 # [승인 여부, 매니페스트 유형, manifests 배열 여부, {descriptor, blob} 또는 null]
 # manifest-case-NN은 1부터 아래 순서에 고정한다. 마지막 열은 매니페스트와 별도인 검증 입력이다.
 manifest_cases:

@@ -2,7 +2,7 @@
 
 `qarness-runner`는 로컬 대몬, Docker 워커 실행 관리자, 배포 도구를 함께 버전 관리합니다.
 
-아래 명령은 `qarness-web` 저장소 루트에서 실행합니다.
+아래 명령은 `JongSeonKim/qarness` 저장소 루트에서 실행합니다.
 
 ```sh
 uv sync

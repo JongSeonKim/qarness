@@ -4,7 +4,7 @@ set -euo pipefail
 registry_image=registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 buildkit_image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 binfmt_image=tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-registry_repo=ghcr.io/jongseonkim/qarness-runner/test
+registry_repo=ghcr.io/jongseonkim/qarness/test
 missing_ref="$registry_repo/daemon@sha256:$(printf '%064d' 0)"
 
 assert_disposable_host() {
@@ -312,7 +312,7 @@ assert_registry_clients() {
     if ! jq -Rse --arg ip "$builder_ip" --arg digest "${missing_ref##*@}" '
         split("\n") | map(fromjson? | select(."http.response.status" == 404 and
           ."http.request.host" == "ghcr.io" and
-          ."http.request.uri" == ("/v2/jongseonkim/qarness-runner/test/daemon/manifests/" + $digest)))
+          ."http.request.uri" == ("/v2/jongseonkim/qarness/test/daemon/manifests/" + $digest)))
         | group_by(."http.request.remoteaddr" | startswith($ip + ":"))
         | length == 2 and (.[0] | length >= 2) and (.[1] | length >= 1)
     ' "$scratch/preflight.log" >/dev/null; then
@@ -356,7 +356,7 @@ registry_summary() {
     local role ref
     docker logs "$registry" > "$scratch/registry.log" 2>&1
     jq -R 'fromjson? | select(has("http.response.status"))' "$scratch/registry.log" > "$scratch/requests.json"
-    jq -se --arg prefix '/v2/jongseonkim/qarness-runner/test/' '
+    jq -se --arg prefix '/v2/jongseonkim/qarness/test/' '
         all(.[] | select(."http.request.method" | IN("POST", "PATCH", "PUT", "DELETE"));
             (."http.request.uri" | startswith($prefix)) and ."http.request.host" == "ghcr.io")
     ' "$scratch/requests.json" >/dev/null

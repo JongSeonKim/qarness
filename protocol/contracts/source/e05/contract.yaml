@@ -5,8 +5,10 @@ x-protocol: "1.0.0"
 x-daemon-prefix: /api/v1/daemon
 x-daemon-headers: [X-Qarness-Protocol, X-Qarness-Release]
 x-bundle:
+  # 소유자 결정, 2026-12-15 · 기획 원본과 개발 묶음의 출처를 구분한다.
+  planning_repository: JongSeonKim/qarness-bmad
   source:
-    repository: JongSeonKim/qarness-web
+    repository: JongSeonKim/qarness
     package: qarness_protocol
     directory: protocol/contracts/daemon/1.0.0/
     consumers: [controller, daemon]
@@ -52,8 +54,8 @@ x-bundle:
     transport: ORAS
     purpose: release_verification
     required_for_build: false
-    candidate: 'ghcr.io/jongseonkim/qarness-web/contract-daemon:1.0.0-rc.N'
-    pull_by_digest: 'ghcr.io/jongseonkim/qarness-web/contract-daemon@sha256:{artifact_sha256}'
+    candidate: 'ghcr.io/jongseonkim/qarness/contract-daemon:1.0.0-rc.N'
+    pull_by_digest: 'ghcr.io/jongseonkim/qarness/contract-daemon@sha256:{artifact_sha256}'
     pin: oci_manifest_digest
     verify_contents: contract_sha256
 x-setup-gate:
@@ -116,7 +118,7 @@ x-release:
   canonicalization: RFC8785
   manifest: Release
   local_approval:
-    source: JongSeonKim/qarness-web
+    source: JongSeonKim/qarness
     record: owner_approved_release_record
     pin: manifest_sha256
     storage: owner_controlled_installation_file
@@ -128,21 +130,23 @@ x-release:
   allowlist_columns: [protocol, contract_sha256, runner_release, linux_platform, manifest_sha256, channel, enabled, created_by, created_at]
   required_checks: [manifest_sha256, exact_version, contract_sha256, platform, image_repository, image_manifest_type, image_digest, role, channel]
   artifact:
-    source_repository: JongSeonKim/qarness-web
+    source_repository: JongSeonKim/qarness
     version_field: runner_release
     git_tag: 'daemon-v{runner_release}'
     transport: ORAS
-    repository: 'ghcr.io/jongseonkim/qarness-runner/{channel}/release'
+    repository: 'ghcr.io/jongseonkim/qarness/{channel}/release'
     tag: '{runner_release}-{arch}'
     arch: {linux/arm64: arm64, linux/amd64: amd64}
     files_exactly: [release.json]
     publish: [runner_rfc8785, owner_approved_hash_record, owner_workflow_dispatch]
-    operator_pull: 'ghcr.io/jongseonkim/qarness-runner/{channel}/release@sha256:{artifact_sha256}'
+    operator_pull: 'ghcr.io/jongseonkim/qarness/{channel}/release@sha256:{artifact_sha256}'
     allowlist_manifest_sha256: SHA256(raw-bytes-of-release.json)
     web_runner_registry_token: false
   manifest_per_platform: true
   image_roles: [daemon, tc, review]
-  image_repository: 'ghcr.io/jongseonkim/qarness-runner/{channel}/{role}'
+  image_labels:
+    org.opencontainers.image.source: https://github.com/JongSeonKim/qarness
+  image_repository: 'ghcr.io/jongseonkim/qarness/{channel}/{role}'
   image_digest_kind: platform_manifest
   image_verification:
     before: [publish, allowlist, install, every_daemon_start]
@@ -164,7 +168,7 @@ $defs:
   Image:
     type: string
     description: 단일 플랫폼 이미지 참조다. 실제 매니페스트 유형은 x-release.image_verification으로 별도 검사한다.
-    pattern: '^ghcr\.io/jongseonkim/qarness-runner/(test|production)/(daemon|tc|review)@sha256:[0-9a-f]{64}$'
+    pattern: '^ghcr\.io/jongseonkim/qarness/(test|production)/(daemon|tc|review)@sha256:[0-9a-f]{64}$'
     not: {pattern: '\s'}
   Release:
     type: object

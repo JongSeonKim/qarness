@@ -4,7 +4,7 @@ channel=$(jq -er '.channel | select(. == "test" or . == "production")' release.j
 test "$channel" = "$APPROVED_CHANNEL"
 for role in daemon tc review
 do
-  repo="ghcr.io/jongseonkim/qarness-runner/$channel/$role"
+  repo="ghcr.io/jongseonkim/qarness/$channel/$role"
   ref=$(jq -er --arg role "$role" --arg prefix "$repo@sha256:" '
     .images[$role] | select(startswith($prefix) and
       (ltrimstr($prefix) | length == 64 and test("^[0-9a-f]{64}$")))' release.json)

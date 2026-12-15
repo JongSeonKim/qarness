@@ -28,7 +28,7 @@ ARG VERSION
 LABEL org.qarness.role="daemon" \
     org.qarness.protocol="1.0.0" \
     org.qarness.worker_protocol="1.0.0" \
-    org.opencontainers.image.source="https://github.com/JongSeonKim/qarness-web" \
+    org.opencontainers.image.source="https://github.com/JongSeonKim/qarness" \
     org.opencontainers.image.revision="${REVISION}" \
     org.opencontainers.image.version="${VERSION}"
 COPY --from=builder /opt/venv /opt/venv

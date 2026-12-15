@@ -16,7 +16,7 @@ _INDEX = 'application/vnd.oci.image.index.v1+json'
 _MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
 _DOCKER_LIST = 'application/vnd.docker.distribution.manifest.list.v2+json'
 _DOCKER_MANIFEST = 'application/vnd.docker.distribution.manifest.v2+json'
-_REPOSITORY = 'ghcr.io/jongseonkim/qarness-runner/test/daemon'
+_REPOSITORY = 'ghcr.io/jongseonkim/qarness/test/daemon'
 
 
 def _digest(number: int) -> str:
@@ -98,7 +98,7 @@ def test_parse_index_rejects_nested_index_and_invalid_digest(
 @pytest.mark.parametrize('role', ['daemon', 'tc', 'review'])
 def test_release_reference_pattern(channel: str, role: str) -> None:
     """Match digest-pinned product references for each role and channel."""
-    ref = f'ghcr.io/jongseonkim/qarness-runner/{channel}/{role}@sha256:{"a" * 64}'
+    ref = f'ghcr.io/jongseonkim/qarness/{channel}/{role}@sha256:{"a" * 64}'
     assert RELEASE_IMAGE_PATTERN.fullmatch(ref)
     for invalid in (
         ref.replace('ghcr.io', 'localhost'),
@@ -125,15 +125,13 @@ def test_digests_emits_pushed_and_release_refs(
 
     monkeypatch.setattr(images, '_raw_manifest', inspect)
     data = images.digests('ghcr.io', 'test', 'v0.1.0-abc')
-    assert inspected == [
-        f'ghcr.io/jongseonkim/qarness-runner/test/{role}:v0.1.0-abc' for role in ('daemon', 'tc', 'review')
-    ]
+    assert inspected == [f'ghcr.io/jongseonkim/qarness/test/{role}:v0.1.0-abc' for role in ('daemon', 'tc', 'review')]
     assert data['linux/arm64']['daemon'] == _refs('daemon', 1)
     assert data['linux/amd64']['review'] == _refs('review', 3)
 
 
 def _refs(role: str, number: int) -> ImageRefs:
-    path = f'jongseonkim/qarness-runner/test/{role}@{_digest(number)}'
+    path = f'jongseonkim/qarness/test/{role}@{_digest(number)}'
     return {'pushed': f'ghcr.io/{path}', 'release': f'ghcr.io/{path}'}
 
 
@@ -175,7 +173,7 @@ def test_validate_inspect_checks_role_label() -> None:
         'org.qarness.role': 'review',
         'org.qarness.protocol': '1.0.0',
         'org.qarness.worker_protocol': '1.0.0',
-        'org.opencontainers.image.source': 'https://github.com/JongSeonKim/qarness-web',
+        'org.opencontainers.image.source': 'https://github.com/JongSeonKim/qarness',
         'org.opencontainers.image.revision': 'a' * 40,
         'org.opencontainers.image.version': '0.1.0',
     }

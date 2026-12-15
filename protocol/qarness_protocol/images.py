@@ -30,7 +30,7 @@ def parse_pinned_image(ref: str) -> PinnedImage:
 
 
 RELEASE_IMAGE_PATTERN = re.compile(
-    r'ghcr\.io/jongseonkim/qarness-runner/(test|production)/(daemon|tc|review)@'
+    r'ghcr\.io/jongseonkim/qarness/(test|production)/(daemon|tc|review)@'
     r'(sha256:[0-9a-f]{64})'
 )
 RELEASE_ROLES = ('daemon', 'tc', 'review')

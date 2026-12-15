@@ -27,7 +27,7 @@ def load_sources() -> tuple[dict[str, Any], dict[str, Any]]:
     """Load the four YAML source files only after verifying the recorded bytes."""
     provenance = json.loads((SOURCE / 'SOURCE.json').read_bytes())
     if (
-        provenance['repository'] != 'JongSeonKim/qarness'
+        provenance['repository'] != 'JongSeonKim/qarness-bmad'
         or not re.fullmatch(r'[0-9a-f]{40}', provenance['commit'])
         or provenance['files'].keys() != SOURCE_FILES
     ):
@@ -135,7 +135,7 @@ def bundle_files() -> dict[str, bytes]:
     e01, e05 = (sources[f'{epic}/contract-tests.yaml'] for epic in ('e01', 'e05'))
     spec = release['x-bundle']
     expected_source = {
-        'repository': 'JongSeonKim/qarness-web',
+        'repository': 'JongSeonKim/qarness',
         'package': 'qarness_protocol',
         'directory': f'protocol/contracts/daemon/{VERSION}/',
         'consumers': ['controller', 'daemon'],

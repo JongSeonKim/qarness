@@ -36,7 +36,7 @@ SIBLING_PATH = re.compile(
 )
 PINNED_ACTION = re.compile(r'[^@\s]+@[0-9a-fA-F]{40}')
 PINNED_IMAGE = re.compile(r'docker://[^@\s]+@sha256:[0-9a-f]{64}')
-THIS_REPO = re.compile(r'jongseonkim/qarness-web|\$\{\{\s*github\.repository\s*\}\}', re.IGNORECASE)
+THIS_REPO = re.compile(r'jongseonkim/qarness|\$\{\{\s*github\.repository\s*\}\}', re.IGNORECASE)
 
 
 def absolute_imports(tree: ast.AST) -> Iterator[tuple[str, int]]:

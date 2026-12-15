@@ -16,7 +16,7 @@ pytestmark = pytest.mark.integration
 def test_verify_release_requires_approved_hash(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Only the independently approved manifest bytes pass the runner's verify command."""
     images = {
-        role: f'ghcr.io/jongseonkim/qarness-runner/test/{role}@sha256:{digit * 64}'
+        role: f'ghcr.io/jongseonkim/qarness/test/{role}@sha256:{digit * 64}'
         for role, digit in zip(('daemon', 'tc', 'review'), '123', strict=True)
     }
     manifest = tmp_path / 'release.json'

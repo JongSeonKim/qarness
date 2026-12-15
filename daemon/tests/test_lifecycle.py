@@ -150,7 +150,7 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Installation:
         monkeypatch.setenv(variable, str(tmp_path / filename))
     monkeypatch.setattr(socket, 'gethostname', lambda: _OWNER[:12])
     refs = {
-        role: f'ghcr.io/jongseonkim/qarness-runner/test/{role}@sha256:{digit * 64}'
+        role: f'ghcr.io/jongseonkim/qarness/test/{role}@sha256:{digit * 64}'
         for role, digit in zip(_ROLES, '123', strict=True)
     }
     engine = FakeEngine(refs)
