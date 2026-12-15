@@ -6,7 +6,7 @@ description: Use when building or changing the qarness-web FastAPI backend, incl
 # Scope
 
 Use this skill for work under `backend/`. The [repository guide](../../../AGENTS.md)
-locates the Obsidian spine and the owning epic and story contracts. Trace
+locates the planning repository's spine and the owning epic and story contracts. Trace
 callers and tests as they become available. Resolve contract questions against
 the owning ticket before changing a public interface.
 

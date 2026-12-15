@@ -21,7 +21,7 @@ protocol version, including E02 for work messages. Verify release
 compatibility at the contract's decision points. The daemon opens its
 HTTPS connection and waits for work by long polling.
 
-Use the vault's E01 and E05 `contract.yaml` and `contract-tests.yaml` for
+Use the planning repository's E01 and E05 `contract.yaml` and `contract-tests.yaml` for
 wire details. Generate and verify `contracts/daemon/<version>/` from the
 tracked contract source copies and tooling. Never hand-edit a generated
 bundle or overwrite a published version. The Web OpenAPI covers console,

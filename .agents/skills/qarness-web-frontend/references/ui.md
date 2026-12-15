@@ -1,7 +1,7 @@
 # Styling, Primitives, and Copy
 
-Read this when building or restyling a screen. Use the vault's `DESIGN.md`
-and `EXPERIENCE.md` in the initiative UX folder for visual and behavior rules.
+Read this when building or restyling a screen. Use `DESIGN.md`
+and `EXPERIENCE.md` in the planning repository's initiative UX folder for visual and behavior rules.
 
 ## Tailwind
 

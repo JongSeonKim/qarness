@@ -10,9 +10,9 @@
 
 ## 요구사항
 
-소유자의 Obsidian 볼트 `Project/initiative-qarness-web-daemon/`에 요구사항이 있다. 구현과 인수의 계약은 그 아래 `tickets/`의 에픽·스토리와 함께 제공된 계약 및 시험 사례다.
+요구사항은 기획 저장소 `qarness`(로컬 `~/VscodeProjects/qarness`, GitHub `JongSeonKim/qarness`)의 `Project/initiative-qarness-web-daemon/`에 있다. 구현과 인수의 계약은 그 아래 `tickets/`의 에픽·스토리와 함께 제공된 계약 및 시험 사례다. 기획 저장소는 읽기만 한다. 티켓·설계와 다르게 가야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다. 출처를 적을 때는 기획 저장소의 커밋을 쓴다. 그 이전에 Obsidian 볼트(`JongSeonKim/obsidian`)에서 받은 커밋 해시는 「볼트 이력」으로 표시한다.
 
-| 볼트 안의 문서 | 확인할 내용 |
+| 이니셔티브 폴더 안의 문서 | 확인할 내용 |
 | --- | --- |
 | `initiative-qarness-web-daemon.md`, `prd-qarness-web-daemon.md` | 제품 범위, 사용자, 출시 목표 |
 | `arch-spine-qarness-web-daemon.md` | 공통 설계, 모듈 소유권, AD-1·AD-2·AD-10, 에픽 간 경계 |
@@ -43,7 +43,7 @@
 | `backend/alembic/`, `backend/scripts/` | 새 마이그레이션 이력, 빈 스택 초기화와 운영 명령 |
 | `backend/app/<feature>/` | 기능별 `api/`, `schema/`, `domain/`, `service/`, `crud/`, `model/`. 책임이 생길 때 해당 계층을 만든다 |
 | `frontend/` | 컨트롤러 이미지에서 같은 출처로 제공하는 React 콘솔 |
-| `contracts/daemon/<version>/`, `contracts/source/`, `contracts/tooling/` | 버전별 대몬 프로토콜과 공통 시험 벡터의 배포 묶음, 볼트 계약의 원본 사본·출처, 생성·검증 도구. 생성한 묶음은 직접 고치지 않는다 |
+| `contracts/daemon/<version>/`, `contracts/source/`, `contracts/tooling/` | 버전별 대몬 프로토콜과 공통 시험 벡터의 배포 묶음, 기획 저장소 계약의 원본 사본·출처, 생성·검증 도구. 생성한 묶음은 직접 고치지 않는다 |
 | `deploy/` | 로컬 빈 스택, 테스트·CI용 스택, 정적 웹을 포함한 컨트롤러 이미지 |
 | `tools/author_mcp/` | 5.2에서 만드는 독립 설치 가능 stdio MCP wheel |
 | `tests/` | 서버 단위·API·통합 시험과 계약 검증 |
@@ -73,7 +73,7 @@
 
 `qarness-web`과 `qarness-runner`는 독립적으로 빌드한다. Runner 저장소는 Linux 플랫폼별 대몬·TC·검토 OCI 이미지와 서명한 릴리스 명세를 배포한다. 웹 저장소는 프로토콜과 공통 시험 벡터를 생성해 GHCR에 ORAS 산출물로 게시한다. 빌드와 계약 검증에서 두 저장소가 공유하는 것은 불변 digest로 고정한 계약 묶음과 위의 라이브러리 버전이다. 계약을 바꾸면 양쪽 CI가 같은 후보 digest로 계약 시험을 통과해야 한다. 실행 시 연결·재접속·배정·승인은 E01/E05 계약과 `release`의 승인 목록을 따른다.
 
-`qarness-runner`와 옛 `qarness`를 import하거나 상대 경로, 서브모듈, Git 소스 의존성으로 연결하지 않는다. 옛 저장소는 `main@10eed96d`의 읽기 전용 참고 자료다. 새 요구에 맞고 구 데이터나 설치 상태 없이 시험할 수 있는 단위만 선별 이식한다. 사람 세션, 개인 대몬 키, 개인 작성 키의 경계는 AD-2를 따른다.
+`qarness-runner`와 옛 코드 저장소 `qarness-legacy`(로컬 `~/VscodeProjects/qarness-legacy`, `main@10eed96d`)를 import하거나 상대 경로, 서브모듈, Git 소스 의존성으로 연결하지 않는다. `qarness-legacy`는 읽기 전용 참고 자료다. 이름이 같은 기획 저장소 `qarness`는 코드가 아니라 요구사항 문서를 담는다. 새 요구에 맞고 구 데이터나 설치 상태 없이 시험할 수 있는 단위만 선별 이식한다. 사람 세션, 개인 대몬 키, 개인 작성 키의 경계는 AD-2를 따른다.
 
 ## 옛 스택 보호
 

@@ -10,7 +10,7 @@ work see [qarness-web-api](../qarness-web-api/SKILL.md) and its
 [console reference](../qarness-web-api/references/web.md). For screen tests
 use [qarness-web-frontend-test](../qarness-web-frontend-test/SKILL.md).
 
-In the owner's Obsidian vault, start at
+In the planning repository `qarness` (`~/VscodeProjects/qarness`), start at
 `Project/initiative-qarness-web-daemon/ux-system-qarness-web-daemon/`.
 `DESIGN.md` owns visual rules, tokens and components. `EXPERIENCE.md`
 owns screen structure, state, actions and wording. Read the owning epic and
