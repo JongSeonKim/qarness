@@ -1,0 +1,33 @@
+---
+name: qarness-web-frontend-test
+description: Use for console tests and fixtures with Vitest, Testing Library, MSW, route rendering, or SSE.
+---
+
+# qarness-web console tests
+
+Colocate tests in `__tests__/` beside the client, rule, component or page
+they exercise. Use the app boundary for account transitions and shared route
+behavior. Keep shared test setup and helpers under `frontend/src/test/`.
+
+## Render and network boundaries
+
+- Use jsdom for component and route tests.
+- Use the real router with fresh memory history and a new QueryClient per
+  route test. Disable retries for deterministic failures.
+- Match the app's StrictMode behavior.
+- Use MSW for HTTP and set `onUnhandledRequest: 'error'`. Use fixed,
+  scenario-specific responses typed from generated OpenAPI.
+- Control SSE event order, gaps and disconnects at the transport boundary.
+  Keep the real subscription and query updates active.
+
+## Behavior to prove
+
+- Check a protected write's account and project at the request boundary.
+  Respond with the route's status, stable code and declared OpenAPI error
+  type. Assert the feedback and draft behavior specified by the UX.
+- For live data, control the order of events and in-flight reads to cover
+  stale responses, scope changes and reconnect as applicable. Use E02 for
+  stream behavior and `EXPERIENCE.md` for visible state and write blocking.
+- When changing Agent text rendering, verify the [Markdown safety rule](../qarness-web-frontend/references/ui.md).
+
+Write observable behavior in Korean test names.
