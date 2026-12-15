@@ -5,7 +5,7 @@ placeholder_contract=$(printf '%064d' 0)
 
 release_sign() {
     local dir=$1 key=$2
-    uv run --locked python deploy/daemon/release_sign.py --manifest "$dir/input.json" \
+    uv run --locked --offline python deploy/daemon/release_sign.py --manifest "$dir/input.json" \
         --key-file "$key" --key-id "$TRUSTED_KEY_ID" --channel test --out "$dir/release.sig"
 }
 

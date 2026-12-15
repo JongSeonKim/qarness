@@ -7,10 +7,94 @@ binfmt_image=tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbf
 registry_repo=ghcr.io/jongseonkim/qarness-runner/test
 missing_ref="$registry_repo/daemon@sha256:$(printf '%064d' 0)"
 
-# Block both families before replacing DNS resolution. Keep the filter in place
-# until the registry, name mapping and trust have all been removed.
+assert_disposable_host() {
+    local root=$1
+    [[ $(uname -s) == Linux ]] || fail 'full smoke requires a disposable Linux host'
+    [[ "${GITHUB_ACTIONS:-}/${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}/${ImageOS:-}" == true/github-hosted/Linux/ubuntu24 ]] ||
+        fail 'full smoke requires a GitHub-hosted Ubuntu 24.04 runner'
+    [[ ! -e "$root/.dockerenv" && ! -e "$root/run/.containerenv" ]] || fail 'full smoke requires the runner VM itself'
+}
+
+process_cgroup() {
+    local path
+    path=$(sed -n 's/^0:://p' "/proc/$1/cgroup")
+    [[ "$path" == /* && -d "/sys/fs/cgroup$path" ]] || fail "missing cgroup v2 path for PID $1"
+    printf '%s\n' "$path"
+}
+
+assert_dns_isolation() {
+    if grep -Eq '^hosts:.*[[:space:]](resolve|sss|ldap|nis|wins)([[:space:]]|$)' /etc/nsswitch.conf ||
+        [[ -S /run/nscd/socket ]]; then
+        fail 'a host name service would delegate DNS outside the registry client cgroups'
+    fi
+}
+
+enter_client_cgroup() {
+    local pid process runner_group engine_group
+    local -a runner_groups=()
+    original_group=$(process_cgroup "$$")
+    for process in Runner.Listener Runner.Worker; do
+        pid=$(pgrep -x "$process") || fail "could not find $process"
+        [[ "$pid" =~ ^[0-9]+$ && $(ps -o uid= -p "$pid" | tr -d ' ') == "$(id -u)" ]] ||
+            fail "could not identify $process under the workflow user"
+        runner_group=$(process_cgroup "$pid")
+        runner_groups+=("$runner_group")
+    done
+
+    client_group=$name
+    output_groups=("$client_group")
+    for process in docker containerd; do
+        pid=$(systemctl show --property=MainPID --value "$process.service")
+        if [[ "$process" == containerd && "$pid" == 0 ]]; then continue; fi
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] || fail "could not identify $process service"
+        engine_group=$(process_cgroup "$pid")
+        [[ "$engine_group" != / ]] || fail "$process must have a dedicated service cgroup"
+        for runner_group in "${runner_groups[@]}"; do
+            [[ "$runner_group/" != "$engine_group/"* ]] || fail 'engine and runner management share a cgroup'
+        done
+        output_groups+=("${engine_group#/}")
+    done
+    sudo -n mkdir "/sys/fs/cgroup/$client_group"
+    touch "$scratch/cgroup.created"
+    printf '%s\n' "$$" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null
+    [[ $(process_cgroup "$$") == "/$client_group" ]] || fail 'smoke shell did not enter its cgroup'
+    report "Runner management stays in its original cgroups (UID $(id -u))."
+}
+
+leave_client_cgroup() {
+    printf '%s\n' "$$" | sudo -n tee "/sys/fs/cgroup${original_group%/}/cgroup.procs" >/dev/null &&
+        sudo -n rmdir "/sys/fs/cgroup/$client_group"
+}
+
+# Install reversible jumps for the registry clients and Docker bridges only.
+egress_jump() {
+    local fw=$1 action=$2 hook=$3 id=$4
+    shift 4
+    case "$action" in
+        add)
+            sudo "$fw" -w -I "$hook" 1 "$@" -j "$chain" &&
+                touch "$scratch/$fw.$id"
+            ;;
+        check) sudo "$fw" -w -C "$hook" "$@" -j "$chain" ;;
+        remove)
+            if [[ -f "$scratch/$fw.$id" ]]; then sudo "$fw" -w -D "$hook" "$@" -j "$chain"; fi
+            ;;
+    esac
+}
+
+egress_jumps() {
+    local fw=$1 action=$2 index
+    local rc=0
+    for index in "${!output_groups[@]}"; do
+        egress_jump "$fw" "$action" OUTPUT "output.$index" -m cgroup --path "${output_groups[index]}" || rc=1
+    done
+    egress_jump "$fw" "$action" FORWARD bridge -i "br-${network:0:12}" || rc=1
+    egress_jump "$fw" "$action" FORWARD docker0 -i docker0 || rc=1
+    return "$rc"
+}
+
 block_egress() {
-    local fw hook
+    local fw
     for fw in iptables ip6tables; do
         sudo "$fw" -w -N "$chain"
         touch "$scratch/$fw.created"
@@ -20,34 +104,33 @@ block_egress() {
                 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT
         fi
         sudo "$fw" -w -A "$chain" -j REJECT
-        for hook in OUTPUT FORWARD; do
-            sudo "$fw" -w -I "$hook" 1 -j "$chain"
-            touch "$scratch/$fw.$hook"
-        done
+        egress_jumps "$fw" add
     done
     assert_egress_hooks
 }
 
 assert_egress_hooks() {
-    local fw hook rules
+    local fw hook rules count
     for fw in iptables ip6tables; do
+        egress_jumps "$fw" check || fail "$fw is missing a scoped registry isolation rule"
+        sudo "$fw" -w -C "$chain" -j REJECT || fail "$fw is missing the non-registry reject rule"
         for hook in OUTPUT FORWARD; do
+            count=2
+            if [[ "$hook" == OUTPUT ]]; then count=${#output_groups[@]}; fi
             rules=$(sudo "$fw" -w -S "$hook")
-            [[ $(sed -n '2p' <<< "$rules") == "-A $hook -j $chain" ]] ||
-                fail "$fw $hook no longer starts with the registry isolation rule"
+            awk -v chain="$chain" -v count="$count" '
+                NR > 1 && NR <= count + 1 && $(NF - 1) == "-j" && $NF == chain { found++ }
+                END { exit found != count }
+            ' <<< "$rules" || fail "$fw $hook does not start with the scoped isolation rules"
         done
     done
 }
 
 unblock_egress() {
-    local fw hook rc=0
+    local fw rc=0
     for fw in iptables ip6tables; do
         [[ -f "$scratch/$fw.created" ]] || continue
-        for hook in FORWARD OUTPUT; do
-            if [[ -f "$scratch/$fw.$hook" ]]; then
-                sudo "$fw" -w -D "$hook" -j "$chain" || rc=1
-            fi
-        done
+        egress_jumps "$fw" remove || rc=1
         sudo "$fw" -w -F "$chain" || rc=1
         sudo "$fw" -w -X "$chain" || rc=1
     done
@@ -82,7 +165,7 @@ registry_up() {
         --env REGISTRY_LOG_FORMATTER=json \
         --mount "type=bind,src=$scratch/tls,dst=/tls,readonly" "$registry_image")
     registry_ip=$(docker inspect "$registry" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-    uv run --locked python - "$registry_ip" "$bridge_subnet" <<'PY'
+    uv run --locked --offline python - "$registry_ip" "$bridge_subnet" <<'PY'
 import ipaddress
 import sys
 
@@ -155,8 +238,9 @@ expect_registry_not_found() {
 }
 
 publisher_up() {
-    local routes
-    printf '[registry."ghcr.io"]\n  ca = ["%s"]\n' "$SSL_CERT_FILE" > "$scratch/buildkitd.toml"
+    local routes image_id
+    image_id=$(docker image inspect "$buildkit_image" --format '{{.Id}}')
+    printf '[registry."ghcr.io"]\n  ca = ["%s"]\n' "$scratch/ca.crt" > "$scratch/buildkitd.toml"
     docker buildx create --name "$publisher" --driver docker-container \
         --driver-opt "image=$buildkit_image" --driver-opt "network=$network" \
         --buildkitd-config "$scratch/buildkitd.toml" >/dev/null
@@ -164,13 +248,14 @@ publisher_up() {
     docker buildx inspect --bootstrap "$publisher" >"$scratch/publisher.log" 2>&1 ||
         fail "isolated BuildKit failed to start"
     publisher_node="buildx_buildkit_${publisher}0"
+    [[ $(docker inspect "$publisher_node" --format '{{.Image}}') == "$image_id" ]]
     routes=$(docker exec "$publisher_node" ip -4 route)
     # BusyBox ip may ignore the "show default" selector.
     if grep -q '^default[[:space:]]' <<< "$routes"; then
         fail "isolated BuildKit has a default route"
     fi
     docker exec "$publisher_node" cat /etc/buildkit/certs/ghcr.io/ca.crt > "$scratch/builder-ca.crt"
-    [[ $(fingerprint "$scratch/builder-ca.crt") == "$(fingerprint "$SSL_CERT_FILE")" ]]
+    [[ $(fingerprint "$scratch/builder-ca.crt") == "$(fingerprint "$scratch/ca.crt")" ]]
 }
 
 assert_registry_clients() {
@@ -200,11 +285,13 @@ assert_registry_clients() {
 }
 
 egress_counts() {
-    local fw blocked
+    local fw blocked rc=0
     for fw in iptables ip6tables; do
         blocked=$(sudo "$fw" -w -nvxL "$chain" | awk '$3 == "REJECT" {sum += $1} END {print sum+0}')
         report "$fw non-registry traffic rejected: $blocked packets."
+        if [[ "$blocked" != 0 ]]; then rc=1; fi
     done
+    return "$rc"
 }
 
 registry_summary() {
@@ -227,6 +314,6 @@ registry_summary() {
         report "Registry log recorded the test index upload and selected manifest fetch for $role ($ref)."
     done
     assert_egress_hooks
-    egress_counts
-    report 'Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
+    egress_counts || fail 'unexpected registry client or container egress was blocked'
+    report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
 }

@@ -17,21 +17,14 @@ report() {
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
 }
 
-assert_disposable_host() {
-    [[ $(uname -s) == Linux ]] || fail 'full smoke requires a disposable Linux host'
-    [[ "${GITHUB_ACTIONS:-}/${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}/${ImageOS:-}" == true/github-hosted/Linux/ubuntu24 ]] ||
-        fail 'full smoke requires a GitHub-hosted Ubuntu 24.04 runner'
-    [[ ! -e /.dockerenv && ! -e /run/.containerenv ]] || fail 'full smoke requires the runner VM itself'
-}
-
 mode=${1:-}
 case "$mode" in
     --disposable-linux)
-        assert_disposable_host
+        assert_disposable_host /
         platform=${2:?select linux/amd64 or linux/arm64}
         case "$platform" in linux/amd64|linux/arm64) ;; *) fail "unsupported platform $platform" ;; esac
         ;;
-    --check-disposable-host) assert_disposable_host; exit ;;
+    --check-disposable-host) assert_disposable_host /; exit ;;
     --prepare-only|--trust-only) ;;
     *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only | --check-disposable-host' ;;
 esac
@@ -49,6 +42,7 @@ chain="QARNESS_${scratch##*.}"
 network=
 registry=
 daemon_owned=0
+output_groups=()
 
 cleanup() {
     local rc=$? cleanup_failed=0 volume
@@ -84,11 +78,14 @@ cleanup() {
         if [[ -f "$scratch/trust.created" ]]; then
             sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
         fi
-        if [[ "$rc" != 0 && -f "$scratch/iptables.OUTPUT" && -f "$scratch/ip6tables.OUTPUT" ]]; then
+        if [[ "$rc" != 0 && -f "$scratch/iptables.created" && -f "$scratch/ip6tables.created" ]]; then
             egress_counts
         fi
         if [[ -f "$scratch/iptables.created" || -f "$scratch/ip6tables.created" ]]; then
             unblock_egress || cleanup_failed=1
+        fi
+        if [[ -f "$scratch/cgroup.created" ]]; then
+            leave_client_cgroup || cleanup_failed=1
         fi
     fi
     rm -rf "$scratch" || cleanup_failed=1
@@ -149,6 +146,7 @@ export BUILDX_BUILDER=$prepare_builder
 if [[ "$mode" == --disposable-linux ]]; then
     [[ "$endpoint" == unix:///var/run/docker.sock ]] || fail 'use the disposable host Engine'
     sudo -n true
+    assert_dns_isolation
     if docker container inspect qarness-daemon >/dev/null 2>&1; then
         fail 'the disposable Engine must start without qarness-daemon'
     fi
@@ -189,11 +187,12 @@ fi
 issue_certificates
 registry_up
 assert_host_route
+unset BUILDX_BUILDER
+publisher_up
+enter_client_cgroup
 block_egress
 map_registry
 assert_registry_tls
-unset BUILDX_BUILDER
-publisher_up
 assert_egress_hooks
 assert_registry_clients
 export BUILDX_BUILDER=$publisher
