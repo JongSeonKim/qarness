@@ -1,9 +1,10 @@
 # qarness-runner 이전 기록
 
 - 소유자가 2026-12-15에 코드·이력 이전과 통합 CI를 마치기 전에 원격 `JongSeonKim/qarness-runner`를 직접 삭제했다. M5는 E05 「Runner 원격 저장소 삭제」에 기록된 이전 전 삭제 예외의 사후 검증이다. [기획 기준 `406ba3f`](https://github.com/JongSeonKim/qarness-bmad/commit/406ba3f90357effdfb08005d55a09bbef5231b55)
-- 로컬 원본 `~/VscodeProjects/qarness-runner`와 백업 `~/VscodeProjects/qarness-runner-backup-20261215/`은 보관 중이다. 백업에는 `qarness-runner-all.bundle`, `refs.txt`, 기존 계획 문서 두 개가 있다. 정리 여부는 소유자가 결정한다.
+- 백업 bundle `~/VscodeProjects/qarness-runner-backup-20261215/qarness-runner-all.bundle`은 보관 중이며 무결성 검사를 통과했다. 같은 디렉터리에 `refs.txt`, `commit-map.txt`, 기존 계획 문서가 있다. 원래 로컬 저장소는 `~/VscodeProjects/qarness-runner` 경로에 없으며 처리 경위는 소유자에게 확인 중이다.
 - 구 PR 대화와 Actions 실행 기록은 유실됐다. 현재 이전 결과의 근거는 아래 SHA 대응표, 기획 계약과 인계 기록, 통합 저장소의 동일 SHA CI다.
-- 구 Actions 시크릿·변수·배포 키·웹훅, Releases·포크·열린 PR·이슈가 0건이었다는 근거는 삭제 전 인계 메모와 E05 인계 대조 기록이다. 계정 GHCR 컨테이너 패키지 0건은 인계 시점의 계정 조회 결과다.
+- 구 Actions 시크릿·변수·배포 키·웹훅과 Releases·포크·열린 PR·이슈 0건은 삭제 전 인계 메모와 E05 인계 대조 기록에 근거한다. 계정 GHCR 컨테이너 패키지 0건은 인계 시점의 계정 조회 결과다.
+- 삭제 후에는 원격 전용 자격 증명·변수·배포 키·웹훅의 존재·폐기 여부와 PR 전용 커밋의 유무·내용을 독립적으로 검증할 수 없다.
 - 이전 계획의 기획 기준은 `qarness-bmad@409f59e78aaa40bd24103364d8d6f3f18f28c516`이다. M1 구현은 `qarness-bmad@c81b6a2a03e8af18bc6aa361c08ded7526fc26fa`의 E05 「독립 빌드와 승격」과 스파인 「새 저장소의 최소 구조」를 대조했다.
 - M2 CI 구현은 `qarness-bmad@f2e03bca270405b7604fa349b95b12656c644104`의 E05 「독립 빌드와 승격」을 대조했다. 컨트롤러 이미지의 빌드 정의는 [deploy/controller/Dockerfile](../deploy/controller/Dockerfile), CI 진입점은 [.github/workflows/ci.yml](../.github/workflows/ci.yml)이다.
 - 병합 커밋 `933a83e`의 부모는 웹 `main@f0eca5b`와 경로를 재작성한 runner 브랜치 끝 7개다. 원본의 rebase 전 dangling 커밋 `afff3ad`는 범위에서 제외했다.
@@ -23,6 +24,8 @@ M3 공용 계약(#28), M4 지침 통합(#27), E01 사본 검사(#29)를 포함�
 ### 백업과 전체 이력 검사
 
 백업 bundle의 SHA-256 `439dfd5d2d783513bba6b8a7aaa540d6e91211e3a53d7c29884096a0072096a4`를 기획 기록과 대조했다. 별도 임시 저장소에 모든 refs를 복원해 `git bundle verify`와 `git fsck --full`을 통과했고, 복원한 refs 9개가 bundle과 `refs.txt`에 일치했다. 복원본의 28개 원본 SHA는 아래 대응표와 일치하며, 대응하는 새 SHA 28개가 새로 가져온 `origin/main@672e936`의 조상임을 확인했다.
+
+복원본의 로컬 태그는 0건이었다. 기준 커밋 `672e936`에서 구 저장소 URL과 `ghcr.io/jongseonkim/qarness-runner/...`의 구 게시본 경로를 가리키는 활성 참조도 0건이었다.
 
 두 로컬 스캔은 CI와 같은 고정 이미지 `ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f`에서 `gitleaks git --log-opts=--all --redact`로 실행했다.
 
@@ -78,7 +81,7 @@ M3 공용 계약(#28), M4 지침 통합(#27), E01 사본 검사(#29)를 포함�
 | `deploy/images/daemon/` | `deploy/daemon/images/daemon/` | 경로 참조 수정 |
 | `workers/` | `workers/` | 그대로 |
 | `tools/smoke/` | `deploy/daemon/smoke/` | E01 사본 경로 수정. `contract_sha256` 0 해시는 M3에서 교체 |
-| `tools/images.py`, `tools/release_sign.py` | `deploy/daemon/` | 서명 보조 도구(개인 키 없음) |
+| `tools/images.py`, `tools/release_sign.py` | `deploy/daemon/` | 이미지·서명 보조 도구(개인 키 없음). M3(`1e493cc`)에서 독립 승인 해시 방식으로 전환하며 `deploy/daemon/release_sign.py`를 삭제 |
 | `tools/vault_blocks.py` | `deploy/daemon/vault_blocks.py` | M4에서 해시 기반 대조로 변경 |
 | `tests/release/host_verify.sh`, `tests/install/*.sh` | `daemon/tests/e01/` | 파일명 그대로 |
 | `tests/release/test_*.py` | `protocol/tests/` | |
