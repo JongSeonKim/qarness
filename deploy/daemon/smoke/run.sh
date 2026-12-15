@@ -36,6 +36,7 @@ scratch=$(mktemp -d /tmp/qarness-smoke.XXXXXXXX)
 suffix=$(printf '%s' "${scratch##*.}" | tr '[:upper:]' '[:lower:]')
 name="qarness-smoke-$suffix"
 prepare_builder="$name-prep"
+prepare_network=
 publisher="$name-tls"
 engine_trust=/etc/docker/certs.d/ghcr.io
 chain="QARNESS_${scratch##*.}"
@@ -70,6 +71,9 @@ cleanup() {
             docker rm --force --volumes "$registry" >/dev/null || cleanup_failed=1
         fi
         if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || cleanup_failed=1; fi
+        if [[ -n "$prepare_network" ]]; then
+            docker network rm "$prepare_network" >/dev/null || cleanup_failed=1
+        fi
         if [[ -f "$scratch/trust.created" ]]; then
             sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
         fi
@@ -168,14 +172,17 @@ else
     docker image inspect "$buildkit_image" >/dev/null || fail 'the pinned BuildKit image must already exist locally'
 fi
 
-# Prepare all role/platform images from digest-pinned bases. The disposable builder fetches
-# Python build dependencies here, before the publisher exists, and is removed before cutover.
+# Keep preparation on a separate bridge, and reserve its subnet until cleanup.
+# Late replies to the removed builder must not land on a daemon reusing its address.
+prepare_network=$(docker network create --driver bridge "$prepare_builder")
 docker buildx create --name "$prepare_builder" --driver docker-container \
-    --driver-opt "image=$buildkit_image" --driver-opt network=bridge >/dev/null
+    --driver-opt "image=$buildkit_image" --driver-opt "network=$prepare_network" >/dev/null
 docker buildx inspect --bootstrap "$prepare_builder" >/dev/null
-assert_container_network "buildx_buildkit_${prepare_builder}0" bridge
+assert_container_network "buildx_buildkit_${prepare_builder}0" "$prepare_builder" "$prepare_network"
 uv run --locked --offline python deploy/daemon/images.py prepare --layouts "$scratch/oci" --revision "$rev"
 docker buildx rm "$prepare_builder"
+[[ $(docker network inspect "$prepare_network" --format '{{len .Containers}}') == 0 ]] ||
+    fail 'the preparation bridge must be empty before registry cutover'
 if [[ "$mode" == --prepare-only ]]; then
     # Exercise the same OCI input, platform selection and build frontend as the publisher.
     docker buildx create --name "$publisher" --driver docker-container --driver-opt "image=$buildkit_image" \
