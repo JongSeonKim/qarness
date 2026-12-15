@@ -20,13 +20,30 @@ def git(*args: str) -> bytes:
     return subprocess.run(['git', *args], check=True, capture_output=True).stdout
 
 
-def changed_paths(event: str, before: str, head: str, ref: str) -> tuple[str, list[str], str]:
+def dispatch_branch_ref() -> str:
+    ref = os.environ.get('GITHUB_REF')
+    if not ref:
+        name = os.environ.get('GITHUB_REF_NAME')
+        if not name:
+            raise ValueError('workflow_dispatch requires GITHUB_REF or GITHUB_REF_NAME')
+        ref = f'refs/heads/{name}'
+
+    if not ref.startswith('refs/heads/'):
+        raise ValueError(f'workflow_dispatch requires a branch ref, got {ref!r}')
+    try:
+        git('check-ref-format', ref)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f'workflow_dispatch received an invalid branch ref: {ref!r}') from error
+    return ref
+
+
+def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str], str]:
     if git('rev-parse', '--is-shallow-repository').strip() != b'false':
         raise ValueError('complete Git history is required')
 
     base_note = ''
     if event == 'workflow_dispatch':
-        if ref == 'refs/heads/main':
+        if dispatch_branch_ref() == 'refs/heads/main':
             before = git('rev-parse', '--verify', f'{head}^1').decode().strip()
         else:
             try:
@@ -70,9 +87,8 @@ def main() -> int:
     summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
     head = os.environ['GITHUB_SHA']
     try:
-        ref = os.environ.get('GITHUB_REF') or f'refs/heads/{os.environ.get("GITHUB_REF_NAME", "")}'
         before, paths, base_note = changed_paths(
-            os.environ['GITHUB_EVENT_NAME'], os.environ.get('PUSH_BEFORE', ''), head, ref
+            os.environ['GITHUB_EVENT_NAME'], os.environ.get('PUSH_BEFORE', ''), head
         )
     except (ValueError, subprocess.CalledProcessError) as error:
         with summary.open('a', encoding='utf-8') as stream:
