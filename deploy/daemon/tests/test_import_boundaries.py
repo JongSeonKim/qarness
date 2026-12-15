@@ -70,7 +70,9 @@ def test_import_linter_rejects_boundary_violations(package_tree: Path, contract:
 
     output = _lint_rejected_imports(package_tree, contract)
     for importer, imported in itertools.pairwise(chain):
-        assert f'{importer} -> {imported}' in output
+        # External packages appear as top-level nodes in Import Linter's graph.
+        expected = imported.partition('.')[0] if contract == 'workspace-package-names' else imported
+        assert f'{importer} -> {expected}' in output
 
 
 @pytest.mark.parametrize(
