@@ -1,0 +1,24 @@
+# 개발용 Docker 스택
+
+저장소 루트에서 실행한다. 두 스택의 공개 포트는 모두 루프백에 바인딩하며 자격 증명은 로컬 전용이다.
+
+## 로컬 개발
+
+```sh
+BUILD_COMMIT="$(git rev-parse HEAD)" docker compose -f deploy/compose.local.yml up -d --build --wait
+docker compose -f deploy/compose.local.yml down
+```
+
+콘솔은 http://127.0.0.1:59010/ 에서 미리 볼 수 있다. API는 `/health`로 확인한다.
+PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작할 때 `qarness-web-evidence` 버킷을 만든다.
+`down -v`로 내리면 DB와 S3 볼륨도 삭제된다.
+
+## PostgreSQL 테스트
+
+```sh
+docker compose -f deploy/compose.ci.yml up -d --wait
+QARNESS_WEB_TEST_POSTGRES=1 uv run pytest
+docker compose -f deploy/compose.ci.yml down -v
+```
+
+테스트용 PostgreSQL은 59432, S3는 59333 포트를 사용한다. 테스트 데이터는 컨테이너가 종료될 때 사라진다.

@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "qarness-web-loopback",
+      "credentials": [
+        {
+          "accessKey": "qarness-web-loopback",
+          "secretKey": "qarness-web-loopback-s3"
+        }
+      ],
+      "actions": ["Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
