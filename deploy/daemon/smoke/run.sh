@@ -17,15 +17,23 @@ report() {
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
 }
 
+assert_disposable_host() {
+    [[ $(uname -s) == Linux ]] || fail 'full smoke requires a disposable Linux host'
+    [[ "${GITHUB_ACTIONS:-}/${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}/${ImageOS:-}" == true/github-hosted/Linux/ubuntu24 ]] ||
+        fail 'full smoke requires a GitHub-hosted Ubuntu 24.04 runner'
+    [[ ! -e /.dockerenv && ! -e /run/.containerenv ]] || fail 'full smoke requires the runner VM itself'
+}
+
 mode=${1:-}
 case "$mode" in
     --disposable-linux)
-        [[ $(uname -s) == Linux ]] || fail 'full smoke requires a disposable Linux host'
+        assert_disposable_host
         platform=${2:?select linux/amd64 or linux/arm64}
         case "$platform" in linux/amd64|linux/arm64) ;; *) fail "unsupported platform $platform" ;; esac
         ;;
+    --check-disposable-host) assert_disposable_host; exit ;;
     --prepare-only|--trust-only) ;;
-    *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only' ;;
+    *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only | --check-disposable-host' ;;
 esac
 assert_default_hostname
 daemon_start=${QARNESS_SMOKE_DAEMON_START:-1}
@@ -150,7 +158,6 @@ if [[ "$mode" == --disposable-linux ]]; then
         (.RegistryConfig.IndexConfigs["ghcr.io"].Secure != false) and
         all(.RegistryConfig.InsecureRegistryCIDRs[]; . == "127.0.0.0/8" or . == "::1/128")
     ' >/dev/null
-    real_addresses > "$scratch/real-addresses"
     docker pull "$registry_image"
     docker pull "$buildkit_image"
     if [[ $(docker version --format '{{.Server.Arch}}') == amd64 ]]; then
@@ -187,6 +194,7 @@ map_registry
 assert_registry_tls
 unset BUILDX_BUILDER
 publisher_up
+assert_egress_hooks
 assert_registry_clients
 export BUILDX_BUILDER=$publisher
 tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \

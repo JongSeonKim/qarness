@@ -7,32 +7,34 @@ binfmt_image=tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbf
 registry_repo=ghcr.io/jongseonkim/qarness-runner/test
 missing_ref="$registry_repo/daemon@sha256:$(printf '%064d' 0)"
 
-# Resolve both families before changing name resolution. A missing address family is normal.
-real_addresses() {
-    uv run --locked --offline python - <<'PYTHON'
-import socket
-
-hosts = ("ghcr.io", "pkg-containers.githubusercontent.com")
-addresses = {addr[4][0] for host in hosts for addr in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
-print(*sorted(addresses), sep="\n")
-PYTHON
-}
-
+# Block both families before replacing DNS resolution. Keep the filter in place
+# until the registry, name mapping and trust have all been removed.
 block_egress() {
-    local fw address hook
+    local fw hook
     for fw in iptables ip6tables; do
         sudo "$fw" -w -N "$chain"
         touch "$scratch/$fw.created"
-        while read -r address; do
-            if [[ "$fw" == ip6tables && "$address" != *:* ]] ||
-               [[ "$fw" == iptables && "$address" == *:* ]]; then
-                continue
-            fi
-            sudo "$fw" -w -A "$chain" -d "$address" -j REJECT
-        done < "$scratch/real-addresses"
+        if [[ "$fw" == iptables ]]; then
+            sudo "$fw" -w -A "$chain" -o "br-${network:0:12}" -d "$registry_ip" -p tcp --dport 443 -j ACCEPT
+            sudo "$fw" -w -A "$chain" -i "br-${network:0:12}" -s "$registry_ip" -p tcp --sport 443 \
+                -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT
+        fi
+        sudo "$fw" -w -A "$chain" -j REJECT
         for hook in OUTPUT FORWARD; do
             sudo "$fw" -w -I "$hook" 1 -j "$chain"
             touch "$scratch/$fw.$hook"
+        done
+    done
+    assert_egress_hooks
+}
+
+assert_egress_hooks() {
+    local fw hook rules
+    for fw in iptables ip6tables; do
+        for hook in OUTPUT FORWARD; do
+            rules=$(sudo "$fw" -w -S "$hook")
+            [[ $(sed -n '2p' <<< "$rules") == "-A $hook -j $chain" ]] ||
+                fail "$fw $hook no longer starts with the registry isolation rule"
         done
     done
 }
@@ -198,13 +200,11 @@ assert_registry_clients() {
 }
 
 egress_counts() {
-    local fw blocked blocked_total=0
+    local fw blocked
     for fw in iptables ip6tables; do
         blocked=$(sudo "$fw" -w -nvxL "$chain" | awk '$3 == "REJECT" {sum += $1} END {print sum+0}')
-        report "$fw real-GHCR egress rejects: $blocked packets."
-        blocked_total=$((blocked_total + blocked))
+        report "$fw non-registry traffic rejected: $blocked packets."
     done
-    [[ "$blocked_total" == 0 ]]
 }
 
 registry_summary() {
@@ -226,6 +226,7 @@ registry_summary() {
         ' "$scratch/requests.json" >/dev/null
         report "Registry log recorded the test index upload and selected manifest fetch for $role ($ref)."
     done
+    assert_egress_hooks
     egress_counts
     report 'Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
 }
