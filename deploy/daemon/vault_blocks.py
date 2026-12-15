@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = {
-    b'openssl_version=$("$OPENSSL" version)': 'daemon/tests/e01/host_verify.sh',
+    b'test "$S11_MANIFEST_SHA256" = "$APPROVED_MANIFEST_SHA256"': 'daemon/tests/e01/host_verify.sh',
     b'docker buildx imagetools inspect --raw "$ref"': 'daemon/tests/e01/path_pull.sh',
     b'qarness_socket_probe()': 'daemon/tests/e01/socket_run.sh',
 }
@@ -33,8 +33,6 @@ def main() -> int:
             continue
         expected = matching[0]
         actual = (ROOT / filename).read_bytes()
-        if actual.startswith(b'# E01 '):
-            actual = actual.partition(b'\n')[2]
         if expected == actual:
             print(f'OK {filename}')
             continue

@@ -10,11 +10,22 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[3] / '.github/scripts/ci_results.py'
 pytestmark = pytest.mark.unit
 
+SOURCE = '1' * 40
+DIGEST = '2' * 64
+PROOF = {'result': 'success', 'outputs': {'source_sha': SOURCE, 'contract_sha256': DIGEST}}
+
 
 def _aggregate(workflow: str, needs: dict[str, object], r5: str = 'true') -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), workflow],
-        env={**os.environ, 'CI_NEEDS': json.dumps(needs), 'CI_R5': r5},
+        env={
+            **os.environ,
+            'CI_NEEDS': json.dumps(needs),
+            'CI_R5': r5,
+            'CI_DAEMON_CHECKS': 'true',
+            'GITHUB_SHA': SOURCE,
+            'EXPECTED_CONTRACT_SHA256': DIGEST,
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -32,10 +43,12 @@ def test_selected_daemon_result_must_succeed(result: str) -> None:
         },
         'boundaries': {'result': 'success'},
         'secrets': {'result': 'success'},
+        'contract-candidate': PROOF,
+        'controller-contract': PROOF,
         **{key: {'result': 'skipped'} for key in ('controller-checks', 'controller-tests', 'controller-image')},
     }
     if result != 'missing':
-        needs['daemon'] = {'result': result}
+        needs['daemon'] = PROOF | {'result': result}
     aggregate = _aggregate('ci', needs)
 
     assert aggregate.returncode == int(result != 'success')
@@ -67,6 +80,7 @@ def test_daemon_aggregates_each_platform(r5: str, amd64: str, arm64: str, *, pas
     result = _aggregate(
         'daemon',
         {
+            'contract': PROOF,
             'checks': {'result': 'success'},
             'socket-rootless': {'result': 'success'},
             'smoke-amd64': {'result': amd64},
@@ -75,3 +89,21 @@ def test_daemon_aggregates_each_platform(r5: str, amd64: str, arm64: str, *, pas
         r5,
     )
     assert result.returncode == int(not passed), result.stdout
+
+
+@pytest.mark.parametrize('field', ['source_sha', 'contract_sha256'])
+def test_different_consumer_proof_fails(field: str) -> None:
+    """Reject success when one consumer reports the wrong SHA or digest."""
+    good = {'result': 'success'}
+    needs: dict[str, object] = dict.fromkeys(
+        ('boundaries', 'secrets', 'controller-checks', 'controller-tests', 'controller-image'), good
+    )
+    needs['paths'] = good | {
+        'outputs': dict.fromkeys(('common', 'controller', 'daemon', 'r5', 'author_mcp'), 'true'),
+    }
+    needs.update({'contract-candidate': PROOF, 'daemon': PROOF})
+    needs['controller-contract'] = good | {'outputs': {'source_sha': SOURCE, 'contract_sha256': DIGEST} | {field: ''}}
+
+    result = _aggregate('ci', needs)
+    assert result.returncode == 1
+    assert 'controller-contract: contract proof differs' in result.stdout

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 _WORKER_USER = '10001:10001'
 _OWNER_LABEL = 'org.qarness.daemon.instance'
 _PROBE = (
-    'test -e /engine || test -e /var/run/docker.sock || test -e /state/keys || '
+    'test -e /engine || test -e /var/run/docker.sock || test -e /state/token || '
     'test -e /state/journal || test -e /state/evidence || test -n "${DOCKER_HOST+x}"'
 )
 

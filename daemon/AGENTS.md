@@ -11,7 +11,7 @@
 
 ## 개발 명령
 
-아래 명령은 `qarness-web` 저장소 루트에서 실행합니다.
+아래 명령은 `JongSeonKim/qarness` 저장소 루트에서 실행합니다.
 
 ```sh
 uv sync
@@ -45,7 +45,7 @@ deploy/daemon/smoke/run.sh --disposable-linux linux/arm64
 ```
 
 먼저 고정한 기반 이미지로 OCI 레이아웃을 준비합니다. 이후 전용 BuildKit으로 내부 브리지의
-TLS 레지스트리에 게시합니다. 게시·서명·설치에는 동일한 `ghcr.io/jongseonkim/qarness-runner/test/{role}@sha256:…`
+TLS 레지스트리에 게시합니다. 게시·서명·설치에는 동일한 `ghcr.io/jongseonkim/qarness/test/{role}@sha256:…`
 플랫폼 매니페스트 참조를 씁니다. 임시 키·CA와 검증된 릴리스 파일은 저장소 외부 디렉터리에만 둡니다.
 릴리스에는 R2의 `contracts.lock`이 생길 때까지 64자리 0 계약 다이제스트를 사용합니다.
 스모크는 대몬 기동, 두 워커의 격리 selftest, 동일 일지 볼륨을 사용한 재생성을 실행합니다.
@@ -62,5 +62,5 @@ deploy/daemon/smoke/run.sh --prepare-only
 uv run python deploy/daemon/vault_blocks.py "$E01_SPEC"
 ```
 
-`E01_SPEC`에는 E01 설계 문서 파일 경로를 지정합니다. qarness planning repo `a57da4e`의 세 코드 블록은
+`E01_SPEC`에는 E01 설계 문서 파일 경로를 지정합니다. 기획 저장소 `JongSeonKim/qarness-bmad`의 `406ba3f`에 있는 세 코드 블록은
 `daemon/tests/e01/`의 `host_verify.sh`, `path_pull.sh`, `socket_run.sh`에 보관합니다.

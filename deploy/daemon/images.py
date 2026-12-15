@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 from typing import TypedDict, cast
 
-from qarness_release.images import RELEASE_IMAGE_PATTERN, parse_pinned_image
+from qarness_protocol.images import RELEASE_IMAGE_PATTERN, parse_pinned_image
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ('linux/arm64', 'linux/amd64')
@@ -27,7 +27,7 @@ MANIFEST_TYPES = (
     'application/vnd.oci.image.manifest.v1+json',
     'application/vnd.docker.distribution.manifest.v2+json',
 )
-SOURCE = 'https://github.com/JongSeonKim/qarness-web'
+SOURCE = 'https://github.com/JongSeonKim/qarness'
 PROTOCOL = '1.0.0'
 REVISION = re.compile(r'[0-9a-f]{40}')
 REGISTRY = 'ghcr.io'
@@ -46,7 +46,7 @@ def _object(value: object) -> dict[str, object]:
 
 
 def _repository(registry: str, channel: str, role: str) -> str:
-    repository = f'{registry}/jongseonkim/qarness-runner/{channel}/{role}'
+    repository = f'{registry}/jongseonkim/qarness/{channel}/{role}'
     parse_pinned_image(f'{repository}@sha256:{"0" * 64}')
     if '/' in registry:
         raise ValueError('expected a registry host without a path or port')

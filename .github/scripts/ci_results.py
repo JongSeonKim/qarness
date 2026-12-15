@@ -2,12 +2,32 @@
 
 import json
 import os
+import re
 import sys
 
 CONTROLLER = ('controller-checks', 'controller-tests', 'controller-image')
 DAEMON = ('checks', 'socket-rootless')
 SMOKE_PLATFORMS = {'smoke-amd64': 'linux/amd64', 'smoke-arm64': 'linux/arm64'}
 PATH_OUTPUTS = ('common', 'controller', 'daemon', 'r5', 'author_mcp')
+
+
+def verify_contract_outputs(needs: dict, expected_digest: str, jobs: tuple[str, ...]) -> bool:
+    source_sha = os.environ.get('GITHUB_SHA', '')
+    if not re.fullmatch(r'[0-9a-f]{40}', source_sha) or source_sha == '0' * 40:
+        print('Missing or invalid CI source SHA')
+        return False
+    if not re.fullmatch(r'[0-9a-f]{64}', expected_digest) or expected_digest == '0' * 64:
+        print('Missing or invalid candidate contract_sha256')
+        return False
+    valid = True
+    for job in jobs:
+        outputs = needs.get(job, {}).get('outputs', {})
+        if outputs.get('source_sha') != source_sha or outputs.get('contract_sha256') != expected_digest:
+            print(f'{job}: contract proof differs from the same-run source SHA or contract_sha256')
+            valid = False
+    if valid:
+        print(f'Contract proof: {source_sha} {expected_digest} ({", ".join(jobs)})')
+    return valid
 
 
 def main(workflow: str) -> int:
@@ -25,13 +45,20 @@ def main(workflow: str) -> int:
         ):
             invalid.append('common')
             print('Common changes require both controller and daemon CI')
-        expected = dict.fromkeys(('paths', 'boundaries', 'secrets'), 'success')
-        for scope, jobs in [('controller', CONTROLLER), ('daemon', ('daemon',))]:
-            expected.update(dict.fromkeys(jobs, 'success' if outputs.get(scope) == 'true' else 'skipped'))
+        proof = ('contract-candidate', 'controller-contract', 'daemon')
+        contract_sha = needs.get('contract-candidate', {}).get('outputs', {}).get('contract_sha256', '')
+        expected = dict.fromkeys(('paths', 'boundaries', 'secrets', *proof), 'success')
+        expected.update(dict.fromkeys(CONTROLLER, 'success' if outputs.get('controller') == 'true' else 'skipped'))
     else:
         r5 = os.environ.get('CI_R5')
-        invalid = [] if r5 in ('true', 'false') else ['r5']
-        expected = dict.fromkeys(DAEMON, 'success')
+        checks = os.environ.get('CI_DAEMON_CHECKS')
+        invalid = [name for name, value in [('r5', r5), ('checks', checks)] if value not in ('true', 'false')]
+        if r5 == 'true' and checks != 'true':
+            invalid.append('r5')
+        proof = ('contract',)
+        contract_sha = os.environ.get('EXPECTED_CONTRACT_SHA256', '')
+        expected = {'contract': 'success'}
+        expected.update(dict.fromkeys(DAEMON, 'success' if checks == 'true' else 'skipped'))
         expected.update(dict.fromkeys(SMOKE_PLATFORMS, 'success' if r5 == 'true' else 'skipped'))
 
     failed = bool(invalid)
@@ -40,7 +67,7 @@ def main(workflow: str) -> int:
         if actual != wanted:
             print(f'{name}: expected {wanted}, got {actual}')
             failed = True
-    return int(failed)
+    return int(failed or not verify_contract_outputs(needs, contract_sha, proof))
 
 
 if __name__ == '__main__':

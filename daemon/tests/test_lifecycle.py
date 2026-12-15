@@ -1,23 +1,19 @@
-import base64
 import fcntl
 import hashlib
 import json
 import socket
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 from urllib.parse import unquote
 
 import pytest
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-from qarness_daemon import startup, trust
+from qarness_daemon import startup
 from qarness_daemon.cli import main
 from qarness_exec.engine import Engine, EngineError
-from qarness_release.anchors import spki_sha256
-from qarness_release.canonical import canonical_bytes
+from qarness_protocol.canonical import canonical_bytes
+from qarness_protocol.release import CONTRACT_SHA256, PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -101,7 +97,7 @@ class FakeEngine(Engine):
                 'Config': {k: body[k] for k in ('User', 'Image', 'Labels')},
                 'HostConfig': body['HostConfig'],
                 'Image': _IMAGE_IDS[role],
-                'Mounts': [{'Destination': '/state/keys'}] if self.add_worker_mount else [],
+                'Mounts': [{'Destination': '/state/token'}] if self.add_worker_mount else [],
             })
         if action == 'start':
             return b''
@@ -125,54 +121,42 @@ class Installation:
     path: Path
     refs: dict[str, str]
     engine: FakeEngine
-    signer: Ed25519PrivateKey = field(default_factory=Ed25519PrivateKey.generate)
     channel: str = 'test'
-    key_id: str = 'test-r4b1'
 
     def args(self, **overrides: str) -> list[str]:
         options = {
-            'anchors': str(self.path / 'anchors.json'),
             'channel': self.channel,
-            'expect-key-id': self.key_id,
-            'expect-spki-sha256': spki_sha256(self.signer.public_key()),
             'expect-manifest-sha256': hashlib.sha256((self.path / 'release.json').read_bytes()).hexdigest(),
         } | overrides
         return [*_START, *(item for key, value in options.items() for item in (f'--{key}', value))]
 
-    def anchor(self) -> dict[str, str]:
-        return {
-            'key_id': self.key_id,
-            'spki_sha256': spki_sha256(self.signer.public_key()),
-            'public_key_pem': self.signer
-            .public_key()
-            .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
-            .decode('ascii'),
-        }
-
     def write(self) -> None:
-        (self.path / 'anchors.json').write_bytes(canonical_bytes({'keys': [self.anchor()]}))
         manifest = canonical_bytes({
+            'protocol': PROTOCOL_VERSION,
+            'worker_protocol': PROTOCOL_VERSION,
+            'contract_sha256': CONTRACT_SHA256,
+            'runner_release': '1.0.0',
+            'cli': {'codex': '1.0', 'claude': '1.0'},
+            'models': {'codex': ['example_a'], 'claude': ['example_b']},
+            'install_url': 'https://qarness.example/install',
             'channel': self.channel,
             'linux_platform': 'linux/arm64',
             'images': self.refs,
         })
         (self.path / 'release.json').write_bytes(manifest)
-        signature = base64.urlsafe_b64encode(self.signer.sign(manifest)).decode('ascii').rstrip('=')
-        (self.path / 'release.sig').write_bytes(canonical_bytes({'key_id': self.key_id, 'signature': signature}))
 
 
 @pytest.fixture
 def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Installation:
-    """Build a signed installation and replace the local engine with a fake."""
+    """Build an approved installation and replace the local engine with a fake."""
     for variable, filename in {
         'QARNESS_RELEASE_MANIFEST': 'release.json',
-        'QARNESS_RELEASE_SIGNATURE': 'release.sig',
         'QARNESS_JOURNAL_DIR': '',
     }.items():
         monkeypatch.setenv(variable, str(tmp_path / filename))
     monkeypatch.setattr(socket, 'gethostname', lambda: _OWNER[:12])
     refs = {
-        role: f'ghcr.io/jongseonkim/qarness-runner/test/{role}@sha256:{digit * 64}'
+        role: f'ghcr.io/jongseonkim/qarness/test/{role}@sha256:{digit * 64}'
         for role, digit in zip(_ROLES, '123', strict=True)
     }
     engine = FakeEngine(refs)
@@ -186,7 +170,6 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Installation:
 @pytest.mark.parametrize(
     ('case', 'code'),
     [
-        ('bad signature', 'SIGNATURE_INVALID'),
         ('non-canonical', 'NON_CANONICAL'),
         ('expected channel', 'CHANNEL_MISMATCH'),
         ('image channel', 'IMAGE_REF_INVALID'),
@@ -214,19 +197,13 @@ def test_start_rejects_invalid_installation(  # ruff:ignore[complex-structure] (
 ) -> None:
     """Reject invalid installation metadata before starting or opening the journal."""
     match case:
-        case 'bad signature':
-            manifest = install.path / 'release.json'
-            manifest.write_bytes(manifest.read_bytes().replace(b'arm64', b'amd64'))
         case 'non-canonical':
             manifest = install.path / 'release.json'
             manifest.write_bytes(manifest.read_bytes() + b'\n')
-        case 'expected channel':
-            install.key_id = 'release-r4b1'
-            install.write()
         case 'image channel':
             install.refs['tc'] = install.refs['tc'].replace('/test/', '/production/')
             install.write()
-        case 'wrong origin' | 'wrong runtime' | 'wrong manifest hash':
+        case 'wrong origin' | 'wrong runtime' | 'wrong manifest hash' | 'expected channel':
             pass
         case 'wrong repo':
             install.refs['tc'] = install.refs['tc'].replace('ghcr.io', 'localhost')
@@ -313,91 +290,57 @@ def skip_idle(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(startup, '_idle', idle)
 
 
-@pytest.mark.parametrize(
-    ('case', 'code'),
-    [
-        ('missing file', 'TRUST_CONFIG_INVALID'),
-        ('missing arg', 'TRUST_CONFIG_INVALID'),
-        ('malformed SPKI arg', 'TRUST_CONFIG_INVALID'),
-        ('malformed anchor', 'TRUST_CONFIG_INVALID'),
-        ('duplicate JSON key', 'TRUST_CONFIG_INVALID'),
-        ('multiple keys', 'TRUST_CONFIG_INVALID'),
-        ('duplicate keys', 'TRUST_CONFIG_INVALID'),
-        ('no keys', 'TRUST_CONFIG_INVALID'),
-        ('anchor key ID', 'TRUST_PIN_MISMATCH'),
-        ('expected key ID', 'TRUST_PIN_MISMATCH'),
-        ('signature key ID', 'TRUST_PIN_MISMATCH'),
-        ('computed fingerprint', 'TRUST_PIN_MISMATCH'),
-        ('claimed fingerprint', 'TRUST_PIN_MISMATCH'),
-        ('expected fingerprint', 'TRUST_PIN_MISMATCH'),
-        ('test key ID', 'TEST_KEY_IN_PRODUCTION'),
-        ('renamed test key', 'TEST_KEY_IN_PRODUCTION'),
-    ],
-)
-def test_startup_trust_fails_before_engine_access(  # ruff:ignore[complex-structure] (set up independent rejection cases)
+@pytest.mark.parametrize('case', ['missing file', 'missing pin', 'tampered bytes', 'unapproved update'])
+def test_start_requires_local_approval_before_engine_access(
+    install: Installation, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    """Refuse missing or changed release inputs before accessing the Engine."""
+    manifest = install.path / 'release.json'
+    args = install.args()
+    code = 'MANIFEST_NOT_APPROVED'
+    if case == 'missing file':
+        manifest.unlink()
+    elif case == 'missing pin':
+        del args[-2:]
+        code = 'TRUST_CONFIG_INVALID'
+    elif case == 'tampered bytes':
+        manifest.write_bytes(manifest.read_bytes() + b'\n')
+    else:
+        manifest.write_bytes(canonical_bytes(json.loads(manifest.read_bytes()) | {'runner_release': 'update'}))
+
+    assert main(args) == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith(f'error {code}: ')
+    assert not captured.out
+    assert not install.engine.requests
+    assert not (install.path / 'daemon.lock').exists()
+
+
+@pytest.mark.parametrize('contract', ['0' * 64, 'a' * 64, None], ids=['zero', 'different', 'missing'])
+def test_start_requires_adopted_contract_before_engine_and_journal(
     install: Installation,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    case: str,
-    code: str,
+    contract: str | None,
 ) -> None:
-    """Reject invalid trust inputs before reaching the engine or locking the journal."""
-    anchor_path = install.path / 'anchors.json'
-    signature_path = install.path / 'release.sig'
-    args = install.args()
-    anchor = install.anchor()
-    match case:
-        case 'missing file':
-            anchor_path.unlink()
-            signature_path.unlink()
-        case 'missing arg':
-            del args[8:10]
-        case 'malformed SPKI arg':
-            args = install.args(**{'expect-spki-sha256': 'F' * 64})
-        case 'malformed anchor':
-            anchor_path.write_bytes(canonical_bytes({'keys': [anchor | {'public_key_pem': 'none'}]}))
-        case 'duplicate JSON key':
-            anchor_path.write_bytes(b'{"keys":[],"keys":[]}')
-        case 'multiple keys':
-            anchor_path.write_bytes(canonical_bytes({'keys': [anchor, anchor | {'key_id': 'other'}]}))
-        case 'duplicate keys':
-            anchor_path.write_bytes(canonical_bytes({'keys': [anchor, anchor]}))
-        case 'no keys':
-            anchor_path.write_bytes(b'{"keys":[]}')
-        case 'anchor key ID':
-            anchor_path.write_bytes(canonical_bytes({'keys': [anchor | {'key_id': 'other'}]}))
-        case 'expected key ID':
-            args = install.args(**{'expect-key-id': 'other'})
-        case 'signature key ID':
-            signature_path.write_bytes(signature_path.read_bytes().replace(b'test-r4b1', b'other'))
-        case 'computed fingerprint':
-            other_pem = (
-                Ed25519PrivateKey
-                .generate()
-                .public_key()
-                .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
-                .decode('ascii')
-            )
-            anchor_path.write_bytes(canonical_bytes({'keys': [anchor | {'public_key_pem': other_pem}]}))
-        case 'claimed fingerprint':
-            anchor_path.write_bytes(canonical_bytes({'keys': [anchor | {'spki_sha256': '0' * 64}]}))
-        case 'expected fingerprint':
-            args = install.args(**{'expect-spki-sha256': '0' * 64})
-        case 'test key ID':
-            args = install.args(channel='production')
-        case 'renamed test key':
-            install.key_id = 'renamed'
-            install.write()
-            monkeypatch.setattr(trust, '_TEST_RELEASE_SPKI', anchor['spki_sha256'])
-            args = install.args(channel='production')
-        case _:
-            pytest.fail(f'unknown trust case {case}')
+    """Reject even independently approved bytes for a missing or different contract before startup effects."""
+    manifest = install.path / 'release.json'
+    fields = json.loads(manifest.read_bytes())
+    if contract is None:
+        del fields['contract_sha256']
+    else:
+        fields['contract_sha256'] = contract
+    manifest.write_bytes(canonical_bytes(fields))
+    journal = install.path / 'daemon.jsonl'
+    journal.write_bytes(b'{"event":"existing"}\n')
 
-    assert main(args) == 1
-    output = capsys.readouterr()
-    assert not output.out
-    assert output.err.startswith(f'error {code}: ')
-    assert install.engine.requests == []
+    def unexpected_engine_access() -> Engine:
+        pytest.fail('daemon opened the Engine before validating the contract')
+
+    monkeypatch.setattr(Engine, 'from_env', unexpected_engine_access)
+    assert main(install.args()) == 1
+    assert capsys.readouterr().err.startswith('error MALFORMED: ')
+    assert journal.read_bytes() == b'{"event":"existing"}\n'
     assert not (install.path / 'daemon.lock').exists()
 
 

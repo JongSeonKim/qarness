@@ -6,7 +6,7 @@
 
 ## 요구사항
 
-기획 저장소 `qarness`(`~/VscodeProjects/qarness`, GitHub `JongSeonKim/qarness`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 출처는 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
+기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 출처는 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
 
 - 제품 범위는 `prd-qarness-web-daemon.md`, 공통 설계와 에픽별 계약·시험 벡터는 스파인 `arch-spine-qarness-web-daemon.md`의 「계약 색인」에서 찾는다. 구현과 인수는 담당 에픽·스토리 계약을 따른다.
 - 새 화면의 시각 기준은 `ux-system-qarness-web-daemon/DESIGN.md`, 상태·행동·문구는 같은 폴더의 `EXPERIENCE.md`를 따른다. Penpot 시안은 새 화면의 근거로 사용하지 않는다.
@@ -34,7 +34,7 @@
 | `backend/alembic/`, `backend/scripts/` | 마이그레이션, 초기화와 운영 명령 |
 | `backend/app/<feature>/` | 기능별 API·스키마·도메인·서비스·CRUD·모델 |
 | `frontend/` | React 콘솔 |
-| `contracts/daemon/<version>/`, `contracts/source/`, `contracts/tooling/` | 대몬 계약 묶음, 출처를 기록한 계약 원본 사본, 생성·검증 도구 |
+| `protocol/contracts/daemon/<version>/`, `protocol/contracts/source/`, `protocol/contracts/tooling/` | 대몬 계약 묶음, 출처를 기록한 계약 원본 사본, 생성·검증 도구 |
 | `deploy/` | 로컬·테스트 스택과 컨트롤러 이미지 |
 | `tools/author_mcp/` | 독립 설치 가능한 stdio MCP wheel |
 | `tests/` | 서버 및 계약 테스트 |

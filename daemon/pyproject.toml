@@ -4,11 +4,7 @@ version = "0.1.0"
 description = "qarness daemon (Linux OCI image) and Docker worker run manager"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = [
-  "cryptography==51.0.1",
-  "qarness-release",
-  "rfc8785==0.1.4",
-]
+dependencies = ["qarness-protocol"]
 
 [project.scripts]
 qarness-runner = "qarness_daemon.cli:main"
@@ -21,4 +17,4 @@ build-backend = "hatchling.build"
 packages = ["qarness_daemon", "qarness_exec"]
 
 [tool.uv.sources]
-qarness-release = { workspace = true }
+qarness-protocol = { workspace = true }

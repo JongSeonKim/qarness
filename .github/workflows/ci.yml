@@ -117,7 +117,6 @@ jobs:
         env:
           QARNESS_WEB_TEST_POSTGRES: "1"
           QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"
-          QARNESS_REQUIRE_OPENSSL3: "1"
       - if: always()
         run: docker compose -f deploy/compose.ci.yml down -v
 
@@ -131,15 +130,66 @@ jobs:
           persist-credentials: false
       - run: docker build --file deploy/controller/Dockerfile --build-arg BUILD_COMMIT=${{ github.sha }} .
 
-  daemon:
+  contract-candidate:
     needs: paths
-    if: needs.paths.outputs.daemon == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.candidate.outputs.source_sha }}
+      contract_sha256: ${{ steps.candidate.outputs.contract_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+      - run: uv python install
+      - name: Check the tracked bundle
+        run: uv run --locked python -m protocol.contracts.tooling.bundle verify
+      - name: Generate the same-run candidate
+        id: candidate
+        run: uv run --locked python -m protocol.contracts.tooling.bundle build "$RUNNER_TEMP/contract-daemon" --github-output
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contract-daemon
+          path: ${{ runner.temp }}/contract-daemon/
+          if-no-files-found: error
+          overwrite: true
+
+  controller-contract:
+    needs: contract-candidate
+    runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.verified.outputs.source_sha }}
+      contract_sha256: ${{ steps.verified.outputs.contract_sha256 }}
+    env:
+      EXPECTED_CONTRACT_SHA256: ${{ needs.contract-candidate.outputs.contract_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: contract-daemon
+          path: ${{ runner.temp }}/contract-daemon
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+      - run: uv python install
+      - run: QARNESS_CONTRACT_BUNDLE="$RUNNER_TEMP/contract-daemon" uv run --locked pytest -n 0 protocol/tests/test_bundle.py
+      - id: verified
+        run: uv run --locked python -m protocol.contracts.tooling.bundle verify "$RUNNER_TEMP/contract-daemon" --github-output
+
+  daemon:
+    needs: [paths, contract-candidate]
     uses: ./.github/workflows/daemon-ci.yml
     with:
+      checks: ${{ needs.paths.outputs.daemon == 'true' }}
       r5: ${{ needs.paths.outputs.r5 == 'true' }}
+      contract_sha256: ${{ needs.contract-candidate.outputs.contract_sha256 }}
 
   result:
-    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, daemon]
+    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, contract-candidate, controller-contract, daemon]
     if: always()
     runs-on: ubuntu-latest
     steps:

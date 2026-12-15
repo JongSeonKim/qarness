@@ -1,0 +1,1 @@
+{"cases":[[true,["release.json"]],[false,[]],[false,["release.json","extra.txt"]],[false,["release.json","release.json"]]],"names":["release.json"]}

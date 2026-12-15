@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     # Where the built web screen is; a path relative to the repository root.
     FRONTEND_DIST_DIR: Path | None = None
     PUBLIC_ORIGIN: str = ''
-    RUNNER_IMAGE: str = 'ghcr.io/jongseonkim/qarness-runner'
+    RUNNER_IMAGE: str = 'ghcr.io/jongseonkim/qarness'
     WEB_HOST: str = '127.0.0.1'
 
     ##################################################

@@ -1,0 +1,192 @@
+# E05 담당 프로토콜 1.0.0 릴리스 벡터와 웹 전용 진입 제한 사례. digest는 합성 값이다.
+protocol: '1.0.0'
+fixtures:
+  images: &images
+    daemon: ghcr.io/jongseonkim/qarness/test/daemon@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    review: ghcr.io/jongseonkim/qarness/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  amd64: &amd64
+    daemon: ghcr.io/jongseonkim/qarness/test/daemon@sha256:1111111111111111111111111111111111111111111111111111111111111111
+    tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:2222222222222222222222222222222222222222222222222222222222222222
+    review: ghcr.io/jongseonkim/qarness/test/review@sha256:3333333333333333333333333333333333333333333333333333333333333333
+  production: &production
+    daemon: ghcr.io/jongseonkim/qarness/production/daemon@sha256:4444444444444444444444444444444444444444444444444444444444444444
+    tc: ghcr.io/jongseonkim/qarness/production/tc@sha256:5555555555555555555555555555555555555555555555555555555555555555
+    review: ghcr.io/jongseonkim/qarness/production/review@sha256:6666666666666666666666666666666666666666666666666666666666666666
+  release: &release
+    protocol: '1.0.0'
+    contract_sha256: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+    runner_release: candidate
+    channel: test
+    worker_protocol: '1.0.0'
+    linux_platform: linux/arm64
+    images: *images
+    cli: {codex: test, claude: test}
+    models: {codex: [example_a], claude: [example_b]}
+    install_url: https://qa.example.org/runner
+cases:
+  - [Release, true, *release]
+  - [Release, true, {<<: *release, linux_platform: linux/amd64, images: *amd64}]
+  - [Release, true, {<<: *release, channel: production, images: *production}]
+  # 채널 전체 교환과 한 역할만 다른 채널에서 가져온 경우
+  - [Release, false, {<<: *release, channel: production}]
+  - [Release, false, {<<: *release, channel: production, images: {<<: *production, tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, daemon: ghcr.io/jongseonkim/qarness/production/daemon@sha256:4444444444444444444444444444444444444444444444444444444444444444}}]
+  # 역할별 저장소, 소유자, 경로, 태그와 digest 혼용
+  - [Release, false, {<<: *release, images: {<<: *images, review: ghcr.io/jongseonkim/qarness/test/tc@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/other/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/other/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/qarness/test/nested/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: ghcr.io/jongseonkim/qarness/test/tc:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}}]
+  - [Release, false, {<<: *release, protocol: '1.1.0'}]
+  - [Release, false, {<<: *release, linux_platform: linux/x86_64}]
+  - [Release, false, {<<: *release, channel: public}]
+  - [Release, false, {<<: *release, images: {tc: ghcr.io/jongseonkim/qarness/test/tc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, review: ghcr.io/jongseonkim/qarness/test/review@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}}]
+  - [Release, false, {<<: *release, images: {<<: *images, daemon: 'ghcr.io/jongseonkim/qarness/test/daemon:latest'}}]
+  - [Release, false, {<<: *release, images: {<<: *images, tc: 'ghcr.io/jongseonkim/qarness/test/tc@sha256:abc'}}]
+  - [Release, false, {<<: *release, images: {<<: *images, review: null}}]
+  - [Release, false, {<<: *release, images: {<<: *images, extra: 'ghcr.io/jongseonkim/qarness/test/extra:latest'}}]
+  - [Release, false, {<<: *release, extra_platform_field: unsupported}]
+  - [Release, false, {<<: *release, contract_sha256: invalid}]
+  - [Release, false, {<<: *release, install_url: 'http://qa.example.org/runner'}]
+
+# 합성 단일 플랫폼 이미지. blob 문자열의 UTF-8 원본 바이트를 그대로 사용한다.
+# config가 null인 행은 매니페스트의 config를 생략한다. blob이 null이면 원본 증빙이 없다.
+manifest_fixture:
+  platform: linux/arm64
+  role: tc
+  layer_gzip_b64: H4sIAAAAAAAC/2NgGAWjYBSMVAAALq+17wAEAAA=
+  layers:
+    oci: {mediaType: application/vnd.oci.image.layer.v1.tar+gzip, size: 29, digest: sha256:a1b1b81d3d1afdb8fe119b002318c12c20934713b9754a40f702adb18a2540b9}
+    docker: {mediaType: application/vnd.docker.image.rootfs.diff.tar.gzip, size: 29, digest: sha256:a1b1b81d3d1afdb8fe119b002318c12c20934713b9754a40f702adb18a2540b9}
+  oci: &oci
+    descriptor: &oci_desc {mediaType: application/vnd.oci.image.config.v1+json, size: 488, digest: sha256:3fb9bde53e3319c390a546caf7db12d3983196614f3e9c87310565a0f5d8f960}
+    blob: &tc_blob '{"architecture":"arm64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"tc","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
+  docker: &docker
+    descriptor: {mediaType: application/vnd.docker.container.image.v1+json, size: 488, digest: sha256:3fb9bde53e3319c390a546caf7db12d3983196614f3e9c87310565a0f5d8f960}
+    blob: *tc_blob
+  other_platform: &other_platform
+    descriptor: {mediaType: application/vnd.oci.image.config.v1+json, size: 488, digest: sha256:55d8c5c1b73eef72b45f78551aff9b2c3277cc60e907165cfdac863bc3158327}
+    blob: '{"architecture":"amd64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"tc","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
+  other_role: &other_role
+    descriptor: {mediaType: application/vnd.oci.image.config.v1+json, size: 492, digest: sha256:0eb3556ad8a3bbeb246dba5af857878182d91a549eb4b1b202027133fc358fb4}
+    blob: '{"architecture":"arm64","config":{"Labels":{"org.opencontainers.image.revision":"1111111111111111111111111111111111111111","org.opencontainers.image.source":"https://github.com/JongSeonKim/qarness","org.opencontainers.image.version":"candidate","org.qarness.protocol":"1.0.0","org.qarness.role":"review","org.qarness.worker_protocol":"1.0.0"},"User":"10001:10001"},"os":"linux","rootfs":{"diff_ids":["sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"],"type":"layers"}}'
+# [승인 여부, 매니페스트 유형, manifests 배열 여부, {descriptor, blob} 또는 null]
+# manifest-case-NN은 1부터 아래 순서에 고정한다. 마지막 열은 매니페스트와 별도인 검증 입력이다.
+manifest_cases:
+  - [true, application/vnd.oci.image.manifest.v1+json, false, *oci]
+  - [true, application/vnd.docker.distribution.manifest.v2+json, false, *docker]
+  - [false, application/vnd.oci.image.index.v1+json, true, null]
+  - [false, application/vnd.docker.distribution.manifest.list.v2+json, true, null]
+  - [false, application/vnd.oci.image.manifest.v1+json, true, *oci]
+  - [false, application/vnd.oci.image.index.v1+json, false, *oci]
+  - [false, null, false, *oci]
+  # 08~13. config 누락, 빈 설명자, 증빙 누락, digest 불일치, 플랫폼 불일치, 역할 불일치
+  - [false, application/vnd.oci.image.manifest.v1+json, false, null]
+  - [false, application/vnd.oci.image.manifest.v1+json, false, {descriptor: {}, blob: *tc_blob}]
+  - [false, application/vnd.oci.image.manifest.v1+json, false, {descriptor: *oci_desc, blob: null}]
+  - [false, application/vnd.oci.image.manifest.v1+json, false, {descriptor: {<<: *oci_desc, digest: 'sha256:0000000000000000000000000000000000000000000000000000000000000000'}, blob: *tc_blob}]
+  - [false, application/vnd.oci.image.manifest.v1+json, false, *other_platform]
+  - [false, application/vnd.oci.image.manifest.v1+json, false, *other_role]
+# [승인 여부, 명세 ORAS 산출물의 파일 이름 목록]
+release_files:
+  - [true, [release.json]]
+  - [false, []]
+  - [false, [release.json, extra.txt]]
+  - [false, [release.json, release.json]]
+
+# 웹 전용 [설치 판정, 메서드, 경로, 게이트 결과, 본문 코드·상태 또는 리디렉션 위치]
+# pass는 해당 처리기로 위임한다. HEAD에는 본문이 없다.
+setup_gate:
+  - [pending, GET, /health, pass, null]
+  - [pending, HEAD, /health, pass, null]
+  - [pending, GET, /ready, pass, null]
+  - [pending, HEAD, /ready, pass, null]
+  - [pending, GET, /setup, pass, null]
+  - [pending, HEAD, /setup, pass, null]
+  - [pending, GET, /assets/app.js, pass, null]
+  - [pending, HEAD, /assets/styles.css, pass, null]
+  - [pending, GET, /favicon.ico, pass, null]
+  - [pending, HEAD, /favicon.svg, pass, null]
+  - [pending, POST, /api/v1/console/setup, pass, null]
+  - [pending, GET, /api/v1/console/setup, 409, SETUP_REQUIRED]
+  - [pending, HEAD, /api/v1/console/setup, 409, null]
+  - [pending, GET, /api, 409, SETUP_REQUIRED]
+  - [pending, POST, /api/v1/console/projects, 409, SETUP_REQUIRED]
+  - [pending, GET, /login, 303, /setup]
+  - [pending, HEAD, /assets-other/app.js, 303, /setup]
+  - [pending, GET, /favicon.png, 303, /setup]
+  - [pending, POST, /assets/app.js, 303, /setup]
+  - [unknown, GET, /health, pass, null]
+  - [unknown, HEAD, /health, pass, null]
+  - [unknown, GET, /ready, pass, null]
+  - [unknown, HEAD, /ready, pass, null]
+  - [unknown, GET, /setup, 503, null]
+  - [unknown, HEAD, /setup, 503, null]
+  - [unknown, GET, /login, 503, null]
+  - [unknown, GET, /assets/app.js, pass, null]
+  - [unknown, HEAD, /assets/app.js, pass, null]
+  - [unknown, GET, /favicon.ico, pass, null]
+  - [unknown, HEAD, /favicon.svg, pass, null]
+  - [unknown, POST, /health, 503, null]
+  - [unknown, GET, /assets-other/app.js, 503, null]
+  - [unknown, POST, /api/v1/console/setup, 503, UNAVAILABLE]
+  - [unknown, GET, /api, 503, UNAVAILABLE]
+  - [unknown, GET, /api/v1/console/projects, 503, UNAVAILABLE]
+  - [unknown, HEAD, /api/v1/console/projects, 503, null]
+  - [closed, GET, /ready, pass, null]
+  - [closed, HEAD, /health, pass, null]
+  - [closed, HEAD, /assets/app.js, pass, null]
+  - [closed, GET, /favicon.svg, pass, null]
+  - [closed, GET, /setup, 404, null]
+  - [closed, GET, /api/v1/console/setup, 404, null]
+  - [closed, POST, /api/v1/console/setup/extra, 404, null]
+  - [closed, HEAD, /setup/help, 404, null]
+  - [closed, POST, /api/v1/console/setup, 409, SETUP_CLOSED]
+  - [closed, GET, /setup-help, pass, null]
+  - [closed, GET, /api/v1/console/projects, pass, null]
+unknown_api_errors:
+  - [true, {code: UNAVAILABLE, reason: 설치 상태를 확인할 수 없습니다., retryable: true}]
+  - [false, {code: UNAVAILABLE, reason: 일시 장애, retryable: false}]
+  - [false, {code: SETUP_REQUIRED, reason: 설정 필요, retryable: true}]
+  - [false, {code: UNAVAILABLE, reason: '', retryable: true}]
+setup_errors:
+  - [403, ORIGIN_MISMATCH]
+  - [403, INVALID_SETUP_SECRET]
+  - [409, SETUP_CLOSED]
+  - [422, INVALID_PAYLOAD]
+  - [429, RATE_LIMITED]
+  - [503, UNAVAILABLE]
+# 필수 구성에서 항목을 하나씩 제거한다.
+bundle_members:
+  - [true, intact, null]
+  - [false, remove_kind, canonical]
+  - [false, remove_kind, transition]
+  - [false, remove_kind, manifest]
+  - [false, remove_kind, release-files]
+  - [false, remove_block, session]
+  - [false, remove_block, request_validation]
+  - [false, remove_block, lease]
+  - [false, remove_block, daemon_token]
+  - [false, remove_block, pairing]
+  - [false, remove_block, update_required]
+# 후보 목록만 자기 해시 계산에서 제외한다.
+bundle_unlisted:
+  - [true, [SHA256SUMS]]
+  - [false, []]
+  - [false, [SHA256SUMS, SHA256SUMS]]
+  - [false, [SHA256SUMS, SOURCE.json]]
+  - [false, [SHA256SUMS, release.json]]
+# 실제 후보의 로컬 설치·기동 및 서버 연결·배정 대조. 다른 승인과 섞지 않는다.
+release_trust:
+  - [intact, true]
+  - [s11_only, false]
+  - [wrong_pin, false]
+  - [changed_bytes, false]
+  - [approved_update, true]
+  - [unapproved_update, false]
+  - [changed_role, false]
+  - [wrong_platform, false]
+  - [wrong_contract, false]
+  - [wrong_protocol, false]
+  - [disabled, false]

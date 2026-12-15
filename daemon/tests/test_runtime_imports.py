@@ -45,7 +45,9 @@ def _forbidden_imports(
 
 def _dependency_policy(member: str, dependencies: frozenset[str]) -> tuple[frozenset[str], frozenset[str]]:
     if member == 'protocol':
-        return sys.stdlib_module_names | (dependencies & SHARED_DEPENDENCIES), SHARED_STDLIB_EXCLUSIONS
+        return sys.stdlib_module_names | frozenset(
+            name.replace('-', '_') for name in dependencies & SHARED_DEPENDENCIES
+        ), SHARED_STDLIB_EXCLUSIONS
 
     # A declared distribution can provide an import name that differs from its project name.
     distribution_modules = {
@@ -92,9 +94,21 @@ from http import client
 from collections.abc import Mapping
 from cryptography.exceptions import InvalidSignature
 import rfc8785
+from jsonschema import Draft202012Validator
+import rfc3339_validator
+import rfc3986_validator
 """
     allowed, excluded = _dependency_policy(
-        'protocol', frozenset({'cryptography', 'rfc8785', 'sqlakeyset', 'fastapi-pagination'})
+        'protocol',
+        frozenset({
+            'cryptography',
+            'jsonschema',
+            'rfc3339-validator',
+            'rfc3986-validator',
+            'rfc8785',
+            'sqlakeyset',
+            'fastapi-pagination',
+        }),
     )
     assert [module for module, _ in _forbidden_imports(source, allowed, excluded=excluded)] == [
         'sqlakeyset',
