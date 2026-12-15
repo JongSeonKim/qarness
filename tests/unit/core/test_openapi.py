@@ -52,6 +52,7 @@ def test_export_openapi_uses_configured_app(
         ('FASTAPI_OPENAPI_URL', '/custom/schema'),
     ):
         monkeypatch.setattr(registrar.settings, setting, path)
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     app = registrar.register_app()
     assert {route.path for route in app.routes if isinstance(route, Route)} >= {
         '/custom/docs',

@@ -13,6 +13,7 @@ dependencies = [
   "fastapi-pagination[sqlalchemy]>=0.15.15",
   "loguru==0.7.3",
   "markdown-it-py>=4.2.0",
+  "msgspec==0.21.1",
   "pwdlib[argon2]>=0.4.2",
   "pydantic>=2.13.4",
   "pydantic-settings>=2.14.2",
@@ -77,9 +78,9 @@ source_modules = [
 forbidden_modules = ["backend.app.*"]
 
 [[tool.importlinter.contracts]]
-name = "Common code does not import application features"
+name = "Common code and middleware do not import application features"
 type = "forbidden"
-source_modules = ["backend.common"]
+source_modules = ["backend.common", "backend.middleware"]
 forbidden_modules = ["backend.app"]
 
 [[tool.importlinter.contracts]]

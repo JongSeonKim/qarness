@@ -16,7 +16,11 @@ Declare settings in `backend/core/` and inject them at assembly.
 `backend/common/` cannot import `backend.app`. Enforce these boundaries
 with Import Linter, including imports under `TYPE_CHECKING`. The application
 router at `backend/app/router.py` may import each feature's `api/router.py`
-for assembly.
+for assembly. The registrar owns app-wide lifespans in
+`backend/common/lifespan.py` and installs middleware from `backend/middleware/`.
+Shared middleware can read route markers and cannot import feature modules.
+Keep CORS and body draining outside the concurrency and body limit gates.
+Set up request context before access logging and route handlers.
 
 ## Layers
 
