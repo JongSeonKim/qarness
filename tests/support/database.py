@@ -4,15 +4,9 @@ import asyncio
 import os
 import re
 
-from contextlib import contextmanager
-from typing import TYPE_CHECKING
-
 from sqlalchemy import URL, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
 
 # Each test database uses a small pool so workers can share one PostgreSQL server.
 POOL_SIZE = 2
@@ -22,19 +16,6 @@ MAX_OVERFLOW = 2
 _OBJECT_IN_USE = '55006'
 _CLONE_RETRIES = 3
 _CLONE_BACKOFF_SECONDS = 0.15
-
-
-@contextmanager
-def _env_var(name: str, value: str) -> Generator[None]:
-    previous = os.environ.get(name)
-    os.environ[name] = value
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = previous
 
 
 def _run_db_prefix() -> str:
@@ -151,37 +132,27 @@ async def create_database(name: str) -> None:
 
 
 def migrate(name: str) -> None:
-    """Upgrade the named test database to the Alembic head.
-
-    Without backend/alembic, an empty database is already at head. Once the
-    directory exists, missing migration assets fail setup. Alembic runs its
-    own event loop and closes its migration connections before returning.
-    """
+    """Upgrade the named test database and check that head matches the models."""
     from alembic import command
     from alembic.config import Config
 
-    from backend.core.path_conf import ALEMBIC_VERSION_DIR
+    from backend.core.path_conf import ALEMBIC_VERSION_DIR, PROJECT_ROOT
 
     _require_test_database(name)
     script_location = ALEMBIC_VERSION_DIR.parent
-    if not script_location.exists():
-        return
-    if not ALEMBIC_VERSION_DIR.is_dir():
-        msg = f'missing Alembic versions directory: {ALEMBIC_VERSION_DIR}'
-        raise RuntimeError(msg)
-
-    # Import backend.database.db with its real worker suffix and check the endpoint.
-    _test_database_url()
-    suffix = name.removeprefix(_run_db_prefix()).removeprefix('_') or 'master'
-    # Skip alembic.ini so it cannot reconfigure logging inside pytest.
-    config = Config()
-    config.set_main_option('script_location', str(script_location))
-    config.set_main_option('path_separator', 'os')
-    with _env_var('PYTEST_XDIST_WORKER', suffix):
-        if process_db_name() != name:
-            msg = f'{name!r} is not addressable through the worker suffix'
+    pyproject = PROJECT_ROOT / 'pyproject.toml'
+    for path in (
+        pyproject,
+        script_location / 'env.py',
+        ALEMBIC_VERSION_DIR / '0001_baseline.py',
+    ):
+        if not path.is_file():
+            msg = f'missing Alembic migration asset: {path}'
             raise RuntimeError(msg)
-        command.upgrade(config, 'head')
+
+    config = Config(toml_file=pyproject, attributes={'database_url': _test_database_url().set(database=name)})
+    command.upgrade(config, 'head')
+    command.check(config)
 
 
 def build_template() -> None:

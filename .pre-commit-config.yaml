@@ -16,6 +16,13 @@ repos:
         language: system
         types: [json]
 
+      - id: alembic-baseline-revision
+        name: Alembic baseline revision
+        entry: uv run python -m backend.scripts.check_baseline_revision
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: check-yaml
         name: check-yaml
         entry: uv run check-yaml

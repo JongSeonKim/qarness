@@ -19,6 +19,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-grou
 FROM python-base AS controller
 WORKDIR /app
 COPY --from=dependencies /app/.venv ./.venv
+COPY pyproject.toml ./
 COPY backend/ ./backend/
 COPY --from=web /web/dist ./frontend/dist
 
