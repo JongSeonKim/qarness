@@ -14,7 +14,9 @@ and register model metadata for Alembic at the infrastructure boundary.
 
 Declare settings in `backend/core/` and inject them at assembly.
 `backend/common/` cannot import `backend.app`. Enforce these boundaries
-with Import Linter, including imports under `TYPE_CHECKING`.
+with Import Linter, including imports under `TYPE_CHECKING`. The application
+router at `backend/app/router.py` may import each feature's `api/router.py`
+for assembly.
 
 ## Layers
 

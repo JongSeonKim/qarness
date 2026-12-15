@@ -2,8 +2,17 @@
 
 ## Routes and daemon bundles
 
-Set version and resource prefixes at router composition and keep resource
-paths relative in route modules. Use the owning contract for public shapes.
+Expose `router` in resource modules under `backend/app/<feature>/api/v1/<area>/`
+and keep their paths relative. Each feature's `api/router.py` defines
+`include_routers(app, *, responses)` and includes its resource routers directly
+on the app with the full versioned prefix, tags and shared `OpenAPIResponses`.
+The application router calls each feature's function. Put endpoint descriptions,
+response examples and other OpenAPI-only arguments in the matching module under
+the area's `openapi/` directory.
+
+Route names must be unique because the registrar uses them as operation IDs.
+Export the schema with `uv run python -m backend.core.export_openapi` using the
+controller settings. Use the owning contract for public shapes.
 The web OpenAPI covers console, setup and author routes. For daemon routes,
 use the published bundle pinned by immutable ORAS digest for the applicable
 protocol version. The spine's contract index locates E01/E05 and the E02
