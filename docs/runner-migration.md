@@ -1,7 +1,7 @@
 # qarness-runner 이전 기록
 
 - 소유자가 2026-12-15에 코드·이력 이전과 통합 CI를 마치기 전에 원격 `JongSeonKim/qarness-runner`를 직접 삭제했다. M5는 E05 「Runner 원격 저장소 삭제」에 기록된 이전 전 삭제 예외의 사후 검증이다. [기획 기준 `406ba3f`](https://github.com/JongSeonKim/qarness-bmad/commit/406ba3f90357effdfb08005d55a09bbef5231b55)
-- 백업 bundle `~/VscodeProjects/qarness-runner-backup-20261215/qarness-runner-all.bundle`은 보관 중이며 무결성 검사를 통과했다. 같은 디렉터리에 `refs.txt`, `commit-map.txt`, 기존 계획 문서가 있다. 원래 로컬 저장소는 `~/VscodeProjects/qarness-runner` 경로에 없으며 처리 경위는 소유자에게 확인 중이다.
+- 소유자는 이전 완료 후 원래 로컬 저장소 `~/VscodeProjects/qarness-runner`를 삭제했다. 이전 원본은 보관 중이며 무결성 검사를 통과한 백업 bundle `~/VscodeProjects/qarness-runner-backup-20261215/qarness-runner-all.bundle`로 확인한다. 같은 디렉터리에 `refs.txt`, `commit-map.txt`, 기존 계획 문서가 있다.
 - 구 PR 대화와 Actions 실행 기록은 유실됐다. 현재 이전 결과의 근거는 아래 SHA 대응표, 기획 계약과 인계 기록, 통합 저장소의 동일 SHA CI다.
 - 구 Actions 시크릿·변수·배포 키·웹훅과 Releases·포크·열린 PR·이슈 0건은 삭제 전 인계 메모와 E05 인계 대조 기록에 근거한다. 계정 GHCR 컨테이너 패키지 0건은 인계 시점의 계정 조회 결과다.
 - 삭제 후에는 원격 전용 자격 증명·변수·배포 키·웹훅의 존재·폐기 여부와 PR 전용 커밋의 유무·내용을 독립적으로 검증할 수 없다.
