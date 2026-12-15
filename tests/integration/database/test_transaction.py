@@ -1,33 +1,29 @@
 """Exercise transaction outcomes on the disposable qarness-web-ci PostgreSQL service."""
 
-import os
-
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.database.db import async_engine, get_read_db, session_transaction
+from backend.database.db import get_read_db, session_transaction
 from backend.database.rollback_cleanup import undo_if_rolled_back
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.usefixtures('disposable_postgres_database'),
-    pytest.mark.skipif(
-        os.environ.get('QARNESS_WEB_TEST_POSTGRES') != '1',
-        reason='requires disposable qarness-web-ci PostgreSQL at 127.0.0.1:59432',
-    ),
-]
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize('refused', [False, True])
-async def test_commit_outcome_controls_rollback_cleanup(*, refused: bool) -> None:
+async def test_commit_outcome_controls_rollback_cleanup(
+    isolated_db: async_sessionmaker[AsyncSession], *, refused: bool
+) -> None:
     """Keep committed side effects and undo them when a deferred constraint refuses the commit."""
     undo = Mock()
-    async with async_engine.connect() as connection, AsyncSession(bind=connection) as session:
+    async with isolated_db() as session:
         await session.execute(text('CREATE TEMP TABLE evidence (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)'))
         await session.commit()
         if refused:
@@ -47,6 +43,7 @@ async def test_commit_outcome_controls_rollback_cleanup(*, refused: bool) -> Non
         await session.commit()
 
 
+@pytest.mark.usefixtures('isolated_db')
 async def test_read_session_is_repeatable_read_and_read_only() -> None:
     """Open a consistent read-only PostgreSQL snapshot for a screen."""
     from backend.database.db import get_session_factory
