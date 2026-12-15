@@ -16,9 +16,9 @@ repos:
         language: system
         types: [json]
 
-      - id: frozen-alembic-revisions
-        name: frozen Alembic revisions
-        entry: uv run python -m backend.scripts.check_frozen_revisions
+      - id: alembic-baseline-revision
+        name: Alembic baseline revision
+        entry: uv run python -m backend.scripts.check_baseline_revision
         language: system
         pass_filenames: false
         always_run: true

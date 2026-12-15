@@ -45,5 +45,7 @@ if context.is_offline_mode():
     )
     with context.begin_transaction():
         context.run_migrations()
+elif (connection := context.config.attributes.get('connection')) is not None:
+    run_migrations(connection)
 else:
     asyncio.run(run_async_migrations())

@@ -144,8 +144,6 @@ def migrate(name: str) -> None:
     for path in (
         pyproject,
         script_location / 'env.py',
-        script_location / 'script.py.mako',
-        script_location / 'baseline.json',
         ALEMBIC_VERSION_DIR / '0001_baseline.py',
     ):
         if not path.is_file():

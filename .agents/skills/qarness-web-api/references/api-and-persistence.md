@@ -71,14 +71,12 @@ to register them for autogeneration.
 - Until the first production deploy, keep one revision, `0001_baseline.py`.
   Use `uv run alembic check` against a disposable DB at the previous schema to
   identify model changes. Edit `upgrade()` and `downgrade()` in `0001` in place
-  and [rebuild the local DB](../../../../deploy/README.md#로컬-개발).
-- At the first production deploy, run
-  `shasum -a 256 backend/alembic/versions/0001_baseline.py` and commit the digest
-  in `backend/alembic/baseline.json` under `frozen_revisions`, keyed by
-  `0001_baseline.py`. Prek and CI reject changes to or deletions of listed files.
-- After the freeze, preserve deployed revisions and append new ones with
-  `uv run alembic revision --autogenerate -m "describe change"`. Record each
-  deployed revision's filename and SHA-256 in the same manifest.
+  and [rebuild the local DB](../../../../deploy/README.md#로컬-개발). Prek and CI
+  require `0001` to be the only revision and head, with no parent.
+- At the first production deploy, freeze `0001` using the owner-approved
+  signed deployment record and introduce CI verification against that record.
+  After the freeze, preserve deployed revisions and append each new revision
+  to the previous head.
 - The PostgreSQL pytest setup upgrades a clean template DB to head and runs
   Alembic's drift check before tests clone it. Check CHECK constraints,
   foreign keys, partial indexes and server defaults explicitly where needed.
