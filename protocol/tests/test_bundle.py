@@ -91,6 +91,7 @@ def test_manifest_and_release_file_vectors(candidate: tuple[Path, str]) -> None:
                 config,
                 fields['linux_platform'],
                 vector['role'],
+                channel='test',
             )
         except ReleaseError:
             assert not vector['accept'], vector['id']
@@ -192,7 +193,28 @@ def test_image_evidence_rejects_a_different_repository_or_role(
             base64.b64decode(evidence['config_b64'], validate=True),
             evidence['linux_platform'],
             'tc',
+            channel='test',
         )
+    assert caught.value.code == ErrorCode.IMAGE_REF_INVALID
+
+
+@pytest.mark.parametrize(('approved', 'other'), [('test', 'production'), ('production', 'test')])
+def test_image_evidence_rejects_a_different_channel(
+    candidate: tuple[Path, str], approved: Channel, other: Channel
+) -> None:
+    """Verify that changing only the reference channel invalidates otherwise matching evidence."""
+    path, _ = candidate
+    vector = _read(path, 'vectors/manifest.json')[0]
+    evidence = vector['input']
+    manifest = base64.b64decode(evidence['manifest_b64'], validate=True)
+    config = base64.b64decode(evidence['config_b64'], validate=True)
+    platform, role = evidence['linux_platform'], vector['role']
+    approved_ref = evidence['reference'].replace('/test/', f'/{approved}/')
+    changed_ref = approved_ref.replace(f'/{approved}/', f'/{other}/')
+
+    verify_image_evidence(approved_ref, manifest, config, platform, role, channel=approved)
+    with pytest.raises(ReleaseError) as caught:
+        verify_image_evidence(changed_ref, manifest, config, platform, role, channel=approved)
     assert caught.value.code == ErrorCode.IMAGE_REF_INVALID
 
 
