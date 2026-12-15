@@ -11,11 +11,10 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from daemon.tests.imports import absolute_imports
+from deploy.daemon.boundary import SHARED_DEPENDENCIES, absolute_imports
 from qarness_exec.engine import Engine
 
 ROOT = Path(__file__).resolve().parents[2]
-SHARED_DEPENDENCIES = frozenset({'cryptography', 'rfc8785'})
 # Database modules and standard-library server modules, including those in client packages.
 SHARED_STDLIB_EXCLUSIONS = frozenset({
     '_dbm',

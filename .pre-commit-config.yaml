@@ -74,6 +74,13 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: repository-boundary
+        name: repository boundaries (workflows, tooling and dependencies)
+        entry: uv run python deploy/daemon/boundary.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: uv-lock
         name: uv-lock (workspace)
         entry: uv lock --check

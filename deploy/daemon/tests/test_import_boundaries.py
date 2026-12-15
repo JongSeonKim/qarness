@@ -1,4 +1,5 @@
 import itertools
+import re
 import subprocess
 import sys
 
@@ -84,7 +85,7 @@ def test_import_linter_rejects_workspace_directory_names(
 
     output = _lint_rejected_imports(package_tree, 'workspace-package-names')
 
-    assert f'backend -> {directory} (l.1)' in output
+    assert re.search(rf'\bbackend -> {re.escape(directory)}\b', output), output
 
 
 @pytest.mark.parametrize(

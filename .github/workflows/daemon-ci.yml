@@ -1,0 +1,73 @@
+name: Daemon CI
+
+on:
+  workflow_call:
+    inputs:
+      r5:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      QARNESS_REQUIRE_OPENSSL3: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+      - run: uv python install
+      - run: uv sync --locked
+      - run: openssl version | grep '^OpenSSL 3\.' && jq --version
+      - run: uv run --locked ruff check --no-fix daemon protocol deploy/daemon
+      - run: uv run --locked ruff format --check daemon protocol deploy/daemon
+      - run: uv run --locked ty check daemon protocol deploy/daemon
+      - run: uv run --locked pytest daemon/tests protocol/tests deploy/daemon/tests
+      - name: Build and verify all three role images
+        run: uv run --locked python deploy/daemon/images.py build-check --revision "$GITHUB_SHA"
+
+  smoke:
+    if: inputs.r5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    env:
+      QARNESS_SMOKE_DAEMON_START: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+      - run: uv python install
+      - run: uv sync --locked
+      - run: openssl version | grep '^OpenSSL 3\.' && jq --version
+      - name: Test host verification, install, and daemon image
+        env:
+          SMOKE_PLATFORM: ${{ matrix.platform }}
+        run: deploy/daemon/smoke/run.sh --disposable-linux "$SMOKE_PLATFORM"
+
+  socket-rootless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install rootless Engine prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apparmor iptables slirp4netns uidmap
+      - name: Measure the socket inside a rootless container
+        run: deploy/daemon/smoke/rootless.sh
