@@ -74,9 +74,9 @@ repos:
         files: ^(pyproject\.toml|uv\.lock)$
         pass_filenames: false
 
-      - id: basedpyright
-        name: basedpyright (server)
-        entry: uv run basedpyright -p pyproject.toml
+      - id: ty
+        name: ty (server)
+        entry: uv run ty check
         language: system
         pass_filenames: false
         files: ^(backend|tests)/.*\.py$|^(pyproject\.toml|uv\.lock)$

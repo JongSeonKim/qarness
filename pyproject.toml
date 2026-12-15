@@ -29,13 +29,13 @@ dynamic = ["version"]
 
 [dependency-groups]
 dev = [
-  "basedpyright==1.40.2",
   "boto3-stubs[s3]==1.44.11",
   "httpx>=0.28.1",
   "import-linter>=2.17",
   "pytest>=9.1.1",
   "pytest-asyncio==1.3.0",
   "pytest-xdist>=3.6.1",
+  "ty==1.4.0",
   "types-pyyaml>=6.0.12.20261113",
 ]
 lint = [
@@ -48,14 +48,6 @@ lint = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.basedpyright]
-failOnWarnings = true
-include = ["backend", "tests"]
-pythonVersion = "3.14"
-typeCheckingMode = "standard"
-venvPath = "."
-venv = ".venv"
 
 [tool.hatch.build.targets.wheel]
 packages = ["backend"]
@@ -385,6 +377,15 @@ allow-dunder-method-names = ["__tablename__", "__table_args__"]
 docstring-code-format = true
 preview = true
 quote-style = "single"
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+include = ["backend", "tests"]
+
+[tool.ty.terminal]
+error-on-warning = true
 
 [tool.uv]
 python-downloads = "manual"
