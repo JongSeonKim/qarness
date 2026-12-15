@@ -35,6 +35,8 @@ jobs:
           enable-cache: true
       - run: uv python install
       - run: uv sync --locked
+      - name: Check E01 install script copies
+        run: uv run --locked python deploy/daemon/vault_blocks.py
       - run: uv run --locked ruff check --no-fix daemon protocol deploy/daemon
       - run: uv run --locked ruff format --check daemon protocol deploy/daemon
       - run: uv run --locked ty check daemon protocol deploy/daemon

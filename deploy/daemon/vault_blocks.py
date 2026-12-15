@@ -1,53 +1,39 @@
-"""Diff the E01 install fixtures against the supplied architecture document."""
+"""Check the E01 install scripts against the recorded upstream block hashes."""
 
 import argparse
-import difflib
-import re
+import json
 import sys
 
+from hashlib import sha256
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = {
-    b'test "$S11_MANIFEST_SHA256" = "$APPROVED_MANIFEST_SHA256"': 'daemon/tests/e01/host_verify.sh',
-    b'docker buildx imagetools inspect --raw "$ref"': 'daemon/tests/e01/path_pull.sh',
-    b'qarness_socket_probe()': 'daemon/tests/e01/socket_run.sh',
-}
+COPIES = Path(__file__).resolve().parents[2] / 'daemon/tests/e01'
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('spec', type=Path, help='E01 architecture Markdown file')
-    args = parser.parse_args()
-    blocks = re.findall(
-        rb'^```sh\n(.*?)^```$',
-        args.spec.read_bytes(),
-        re.MULTILINE | re.DOTALL,
-    )
-    failed = False
-    for marker, filename in FIXTURES.items():
-        matching = [block for block in blocks if marker in block]
-        if len(matching) != 1:
-            print(f'{filename}: expected one matching vault block, found {len(matching)}')
+def check(copies: Path) -> int:
+    """Report missing or altered copies without accessing the planning repository."""
+    source = json.loads((copies / 'SOURCE.json').read_bytes())
+    print(f'E01 source {source["repository"]}@{source["commit"]}:{source["path"]}')
+    hashes: dict[str, str] = source['files']
+    unrecorded = sorted(path.name for path in copies.glob('*.sh') if path.name not in hashes)
+    failed = bool(unrecorded)
+    for name in unrecorded:
+        print(f'{name}: source SHA-256 is missing', file=sys.stderr)
+    for name, expected in hashes.items():
+        try:
+            actual = sha256((copies / name).read_bytes()).hexdigest()
+        except OSError as error:
+            print(f'{name}: could not read copy ({error.strerror})', file=sys.stderr)
             failed = True
             continue
-        expected = matching[0]
-        actual = (ROOT / filename).read_bytes()
-        if expected == actual:
-            print(f'OK {filename}')
-            continue
-        failed = True
-        sys.stdout.buffer.writelines(
-            difflib.diff_bytes(
-                difflib.unified_diff,
-                expected.splitlines(keepends=True),
-                actual.splitlines(keepends=True),
-                fromfile=b'E01',
-                tofile=filename.encode(),
-            )
-        )
+        if actual != expected:
+            print(f'{name}: SHA-256 mismatch (expected {expected}, got {actual})', file=sys.stderr)
+            failed = True
+        else:
+            print(f'OK {name}')
     return int(failed)
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    raise SystemExit(check(COPIES))
