@@ -109,6 +109,8 @@ block_egress() {
             sudo "$fw" -w -A "$chain" -i "br-${network:0:12}" -s "$registry_ip" -p tcp --sport 443 \
                 -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT
         fi
+        sudo "$fw" -w -A "$chain" -m limit --limit 4/second --limit-burst 16 \
+            -j LOG --log-prefix "$chain " --log-uid
         sudo "$fw" -w -A "$chain" -j REJECT
         egress_jumps "$fw" add
     done
@@ -329,6 +331,12 @@ egress_counts() {
         if [[ "$blocked" != 0 ]]; then rc=1; fi
     done
     return "$rc"
+}
+
+report_rejected_egress() {
+    # Match only this job's rate-limited packet headers, never the full kernel log.
+    sudo dmesg --color=never --time-format iso | grep -F "$chain " | tail -n 24 |
+        while IFS= read -r packet; do report "$packet"; done
 }
 
 registry_summary() {

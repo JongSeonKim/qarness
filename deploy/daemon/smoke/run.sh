@@ -75,6 +75,7 @@ cleanup() {
         fi
         if [[ "$rc" != 0 && -f "$scratch/iptables.created" && -f "$scratch/ip6tables.created" ]]; then
             egress_counts
+            report_rejected_egress
         fi
         if [[ -f "$scratch/iptables.created" || -f "$scratch/ip6tables.created" ]]; then
             unblock_egress || cleanup_failed=1
