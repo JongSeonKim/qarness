@@ -96,6 +96,7 @@ allowed_importers = []
 unmatched_ignore_imports_alerting = "none"
 ignore_imports = [
   # Application assembly imports routers.
+  "backend.app.router -> backend.app.*.api.router",
   "backend.main -> backend.app.*.api",
   "backend.main -> backend.app.*.api.**",
   "backend.core -> backend.app.*.api",
