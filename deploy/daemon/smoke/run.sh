@@ -33,8 +33,9 @@ run_isolated_registry_smoke() {
     assert_egress_hooks
     in_registry_client_scope verify_registry_clients
 
-    # Inspect host rules in the parent after preflight, before launching the uploader.
+    # Verify host rules and counters in the parent before launching the uploader.
     assert_egress_hooks
+    egress_counts || fail 'could not verify zero non-registry packets before upload'
     daemon_owned=1
     in_registry_client_scope run_registry_smoke
 

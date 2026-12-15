@@ -15,6 +15,14 @@ RUN = REGISTRY.with_name('run.sh')
 pytestmark = pytest.mark.unit
 
 
+@pytest.fixture
+def smoke_env() -> dict[str, str]:
+    """Keep simulated smoke output out of the CI job summary."""
+    env = os.environ.copy()
+    env.pop('GITHUB_STEP_SUMMARY', None)
+    return env
+
+
 @pytest.mark.parametrize(
     ['env', 'marker', 'expected'],
     [
@@ -108,16 +116,21 @@ for fw in iptables ip6tables; do egress_jumps "$fw" add; done
 
 
 @pytest.mark.parametrize(
-    ['failure', 'error'],
+    ['failure', 'error', 'uploaded'],
     [
-        ('', ''),
-        ('after-cutover', 'post-cutover rules changed'),
-        ('before-upload', 'pre-upload rules changed'),
-        ('cgroup', 'could not move registry client into its cgroup'),
+        ('', '', True),
+        ('after-cutover', 'post-cutover rules changed', False),
+        ('before-upload', 'pre-upload rules changed', False),
+        ('preflight-reject', 'could not verify zero non-registry packets before upload', False),
+        ('cgroup', 'could not move registry client into its cgroup', False),
+        ('final-read', 'could not read ip6tables', True),
+        ('final-reject', 'iptables non-registry traffic rejected: 1 packets.', True),
     ],
 )
-def test_registry_smoke_gates_upload_on_preflight_and_isolation(tmp_path: Path, failure: str, error: str) -> None:
-    """Exercise the actual production sequence and prove no upload occurs after an unsafe transition."""
+def test_registry_smoke_gates_upload_and_success_on_isolation(
+    tmp_path: Path, smoke_env: dict[str, str], failure: str, error: str, *, uploaded: bool
+) -> None:
+    """Require clean counters before upload and again before reporting success."""
     hosts = tmp_path / 'hosts'
     hosts.write_text('127.0.0.1 localhost\n')
     result = subprocess.run(
@@ -235,7 +248,20 @@ sudo() {
             esac
             ;;
         iptables|ip6tables)
-            [[ -e "$scratch/post-upload-check" ]] || fail 'counters were read before the final firewall check'
+            if [[ -e "$scratch/uploaded" ]]; then
+                [[ -e "$scratch/post-upload-check" ]] || fail 'counters were read before the final firewall check'
+                if [[ "$failure" == final-read && "$1" == ip6tables ]]; then return 4; fi
+                if [[ "$failure" == final-reject && "$1" == iptables ]]; then
+                    printf '1 50 REJECT\\n'
+                    return 0
+                fi
+            else
+                [[ -e "$scratch/pre-upload-check" ]] || fail 'counters were read before the pre-upload firewall check'
+                if [[ "$failure" == preflight-reject && "$1" == iptables ]]; then
+                    printf '1 50 REJECT\\n'
+                    return 0
+                fi
+            fi
             if [[ -e "$scratch/rejected" ]]; then printf '1 50 REJECT\\n'
             else printf '0 0 REJECT\\n'; fi
             ;;
@@ -252,21 +278,24 @@ run_isolated_registry_smoke "$hosts"
             str(hosts),
             failure,
         ],
+        env=smoke_env,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert (tmp_path / 'uploaded').exists() == (not failure), result.stderr
+    assert (tmp_path / 'uploaded').exists() == uploaded, result.stderr
+    success = 'External registry requests: 0. Real GHCR writes: 0.'
     if failure:
         assert result.returncode == 1
-        assert error in result.stderr
+        assert success not in result.stdout
+        assert error in result.stderr + result.stdout
         return
 
     assert result.returncode == 0, result.stderr
     assert result.stderr.splitlines() == ['lookup']
     assert '172.31.0.2 ghcr.io' in hosts.read_text()
     assert (tmp_path / 'hosts.original').read_text() == '127.0.0.1 localhost\n'
-    assert 'External registry requests: 0.' in result.stdout
+    assert success in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -278,7 +307,9 @@ run_isolated_registry_smoke "$hosts"
         ('2 100 REJECT', 0, ''),
     ],
 )
-def test_egress_counts_requires_successful_reject_counter_read(listing: str, exit_code: int, error: str) -> None:
+def test_egress_counts_requires_successful_reject_counter_read(
+    smoke_env: dict[str, str], listing: str, exit_code: int, error: str
+) -> None:
     """Distinguish zero rejects from a failed read, a missing row, and nonzero counts."""
     result = subprocess.run(
         [
@@ -306,6 +337,7 @@ egress_counts || exit 23
             listing,
             str(exit_code),
         ],
+        env=smoke_env,
         capture_output=True,
         text=True,
         check=False,
