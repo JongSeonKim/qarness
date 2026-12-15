@@ -9,9 +9,54 @@ import pytest
 from tests.support.database import clone_template, create_database, drop_database, engine_for, process_db_name
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Generator
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Enable the strict PostgreSQL checks only for CI-style runs."""
+    if os.environ.get('QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP') == '1':
+        config.pluginmanager.register(_PostgresRunGuard())
+
+
+class _PostgresRunGuard:
+    def __init__(self) -> None:
+        self._ran_postgres_test = False
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_makereport(self, item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+        """Identify PostgreSQL reports on workers and turn skips into failures."""
+        report = yield
+        if isinstance(item, pytest.Function) and 'postgres_enabled' in item.fixturenames:
+            if report.skipped:
+                report.outcome = 'failed'
+                vars(report).pop('wasxfail', None)
+                report.longrepr = f'PostgreSQL test was skipped: {report.longrepr}'
+            elif report.when == 'call':
+                report.user_properties.append(('postgres_test_ran', True))
+        return report
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        """Reject skips during collection of the database integration suite."""
+        if report.skipped and report.nodeid.startswith('tests/integration/database/'):
+            report.outcome = 'failed'
+            report.longrepr = f'Database integration collection was skipped: {report.longrepr}'
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Record PostgreSQL test execution from local or worker reports."""
+        if ('postgres_test_ran', True) in report.user_properties:
+            self._ran_postgres_test = True
+
+    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        """Fail an otherwise successful run if the controller saw no PostgreSQL calls."""
+        if hasattr(session.config, 'workerinput') or exitstatus != pytest.ExitCode.OK or self._ran_postgres_test:
+            return
+        reporter = session.config.pluginmanager.get_plugin('terminalreporter')
+        if reporter is not None:
+            reporter.write_sep('=', 'No PostgreSQL tests ran in strict mode', red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(scope='session')
