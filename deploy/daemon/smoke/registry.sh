@@ -67,7 +67,8 @@ in_registry_client_scope() (
     # shellcheck disable=SC2016
     pid=$(exec sh -c 'printf "%s\n" "$PPID"')
     # sudo and tee start outside the scope, then move this shell alone.
-    printf '%s\n' "$pid" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null
+    printf '%s\n' "$pid" | sudo -n tee "/sys/fs/cgroup/$client_group/cgroup.procs" >/dev/null ||
+        fail 'could not move registry client into its cgroup'
     [[ $(process_cgroup "$pid") == "/$client_group" ]] || fail 'registry client did not enter its cgroup'
     "$@"
 )
@@ -125,7 +126,7 @@ assert_egress_hooks() {
         for hook in OUTPUT FORWARD; do
             count=2
             if [[ "$hook" == OUTPUT ]]; then count=${#output_groups[@]}; fi
-            rules=$(sudo "$fw" -w -S "$hook")
+            rules=$(sudo "$fw" -w -S "$hook") || fail "could not read $fw $hook rules"
             awk -v chain="$chain" -v count="$count" '
                 NR > 1 && NR <= count + 1 && $(NF - 1) == "-j" && $NF == chain { found++ }
                 END { exit found != count }
@@ -324,9 +325,21 @@ assert_registry_clients() {
 }
 
 egress_counts() {
-    local fw blocked rc=0
+    local fw rules blocked rc=0
     for fw in iptables ip6tables; do
-        blocked=$(sudo "$fw" -w -nvxL "$chain" | awk '$3 == "REJECT" {sum += $1} END {print sum+0}')
+        if ! rules=$(sudo "$fw" -w -nvxL "$chain"); then
+            printf 'smoke: could not read %s %s counters\n' "$fw" "$chain" >&2
+            rc=1
+            continue
+        fi
+        if ! blocked=$(awk '
+            $3 == "REJECT" { found=1; if ($1 !~ /^[0-9]+$/) invalid=1; sum += $1 }
+            END { if (!found || invalid) exit 1; print sum+0 }
+        ' <<< "$rules"); then
+            printf 'smoke: missing or invalid %s %s REJECT counter\n' "$fw" "$chain" >&2
+            rc=1
+            continue
+        fi
         report "$fw non-registry traffic rejected: $blocked packets."
         if [[ "$blocked" != 0 ]]; then rc=1; fi
     done

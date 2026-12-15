@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 REGISTRY = Path(__file__).resolve().parents[1] / 'smoke/registry.sh'
+RUN = REGISTRY.with_name('run.sh')
 pytestmark = pytest.mark.unit
 
 
@@ -106,8 +107,17 @@ for fw in iptables ip6tables; do egress_jumps "$fw" add; done
     assert set(result.stdout.splitlines()) == expected
 
 
-def test_registry_cutover_resolves_name_only_after_mapping_and_checks_rejects(tmp_path: Path) -> None:
-    """Keep the admin shell outside the filter and age the daemon hosts cache before registry requests."""
+@pytest.mark.parametrize(
+    ['failure', 'error'],
+    [
+        ('', ''),
+        ('after-cutover', 'post-cutover rules changed'),
+        ('before-upload', 'pre-upload rules changed'),
+        ('cgroup', 'could not move registry client into its cgroup'),
+    ],
+)
+def test_registry_smoke_gates_upload_on_preflight_and_isolation(tmp_path: Path, failure: str, error: str) -> None:
+    """Exercise the actual production sequence and prove no upload occurs after an unsafe transition."""
     hosts = tmp_path / 'hosts'
     hosts.write_text('127.0.0.1 localhost\n')
     result = subprocess.run(
@@ -116,13 +126,17 @@ def test_registry_cutover_resolves_name_only_after_mapping_and_checks_rejects(tm
             '-ec',
             """
 source "$1"
-scratch=$2
-hosts=$3
+source "$2"
+scratch=$3
+hosts=$4
+failure=$5
 registry_ip=172.31.0.2
 engine_trust="$scratch/trust"
 chain=QARNESS_TEST
-report() { printf '%s\\n' "$*"; }
-fail() { printf '%s\\n' "$*" >&2; exit 1; }
+publisher=smoke-tls
+rev=test-revision
+platform=linux/arm64
+APPROVED_MANIFEST_SHA256=test-manifest
 admin_pid=$$
 prepare_client_scope() { client_group=smoke-clients; registry_pids=(123 456); report 'cgroup'; }
 block_egress() {
@@ -141,15 +155,51 @@ sleep() {
     [[ "$1" -ge 5 && -e "$scratch/engine-hosts-456" ]] || fail 'hosts cache wait started before engine mapping check'
     touch "$scratch/engine-ready"
 }
-registry_probe() {
-    probe_pid=$(exec sh -c 'printf "%s\\n" "$PPID"')
-    [[ $(process_cgroup "$probe_pid") == "/$client_group" ]] || fail 'registry probe was left outside the filter'
-    assert_registry_address
-    if [[ ! -e "$scratch/engine-ready" ]]; then
-        touch "$scratch/rejected"
-        printf '%s\\n' 'lookup ghcr.io: operation not permitted' >&2
+assert_egress_hooks() {
+    local check_pid
+    check_pid=$(exec sh -c 'printf "%s\\n" "$PPID"')
+    [[ "$check_pid" == "$admin_pid" ]] || fail 'firewall check must run in the parent'
+    if [[ -e "$scratch/uploaded" ]]; then
+        touch "$scratch/post-upload-check"
+    elif [[ -e "$scratch/preflight" ]]; then
+        [[ "$failure" != before-upload ]] || fail 'pre-upload rules changed'
+        touch "$scratch/pre-upload-check"
+    else
+        [[ "$failure" != after-cutover ]] || fail 'post-cutover rules changed'
+        touch "$scratch/post-cutover-check"
     fi
 }
+assert_registry_tls() {
+    local probe_pid
+    probe_pid=$(exec sh -c 'printf "%s\\n" "$PPID"')
+    [[ $(process_cgroup "$probe_pid") == "/$client_group" ]] || fail 'TLS preflight was outside the filter'
+    [[ -e "$scratch/post-cutover-check" ]] || fail 'TLS preflight ran before the post-cutover check'
+}
+assert_registry_clients() {
+    [[ -e "$scratch/engine-ready" ]] || fail 'manifest probe ran before the resolver cache expired'
+    touch "$scratch/preflight"
+}
+uv() {
+    local upload_pid upload_parent
+    if [[ "$*" == *' build '* && "${!#}" == --push ]]; then
+        upload_pid=$(exec sh -c 'printf "%s\\n" "$PPID"')
+        upload_parent=$(ps -o ppid= -p "$upload_pid" | tr -d ' ')
+        [[ $(process_cgroup "$upload_parent") == "/$client_group" ]] || fail 'upload was outside the filter'
+        [[ -e "$scratch/pre-upload-check" ]] || fail 'upload ran before the pre-upload check'
+        touch "$scratch/uploaded"
+        printf 'test-tag\\n'
+    else
+        [[ "$*" == *' digests '* ]]
+    fi
+}
+make_release() { :; }
+external_verify() { :; }
+prepare_trust() { :; }
+counterexamples() { :; }
+trust_counterexamples() { :; }
+install_release() { :; }
+registry_summary() { :; }
+
 getent() {
     if grep -q 'ghcr.io' "$hosts"; then
         report 'lookup' >&2
@@ -164,6 +214,7 @@ sudo() {
         test|mkdir|install) return 0 ;;
         -n)
             [[ "$2" == tee && "$3" == "/sys/fs/cgroup/$client_group/cgroup.procs" ]] || return 1
+            if [[ "$failure" == cgroup && -e "$scratch/preflight" ]]; then return 1; fi
             cat > "$scratch/scoped-pid"
             [[ "$(cat "$scratch/scoped-pid")" != "$admin_pid" ]] || fail 'admin shell was placed inside the filter'
             ;;
@@ -184,40 +235,87 @@ sudo() {
             esac
             ;;
         iptables|ip6tables)
-            if [[ -e "$scratch/rejected" ]]; then printf '1 50 REJECT\\n'; fi
+            [[ -e "$scratch/post-upload-check" ]] || fail 'counters were read before the final firewall check'
+            if [[ -e "$scratch/rejected" ]]; then printf '1 50 REJECT\\n'
+            else printf '0 0 REJECT\\n'; fi
             ;;
         *) return 1 ;;
     esac
 }
 
-cutover_registry "$hosts"
-in_registry_client_scope registry_probe
-[[ $(process_cgroup "$admin_pid") == /runner ]] || fail 'admin shell cannot read scoped counters without DNS'
-egress_counts || fail 'lookup leaked outside the trial registry'
-touch "$scratch/rejected"
-if egress_counts; then fail 'rejected packets were ignored'; fi
+run_isolated_registry_smoke "$hosts"
 """,
             'test-smoke',
+            str(RUN),
             str(REGISTRY),
             str(tmp_path),
             str(hosts),
+            failure,
         ],
         capture_output=True,
         text=True,
         check=False,
     )
+    assert (tmp_path / 'uploaded').exists() == (not failure), result.stderr
+    if failure:
+        assert result.returncode == 1
+        assert error in result.stderr
+        return
+
     assert result.returncode == 0, result.stderr
     assert result.stderr.splitlines() == ['lookup']
     assert '172.31.0.2 ghcr.io' in hosts.read_text()
     assert (tmp_path / 'hosts.original').read_text() == '127.0.0.1 localhost\n'
-    assert result.stdout.splitlines() == [
-        'cgroup',
-        'filter',
-        'iptables non-registry traffic rejected: 0 packets.',
-        'ip6tables non-registry traffic rejected: 0 packets.',
-        'iptables non-registry traffic rejected: 1 packets.',
-        'ip6tables non-registry traffic rejected: 1 packets.',
-    ]
+    assert 'External registry requests: 0.' in result.stdout
+
+
+@pytest.mark.parametrize(
+    ['listing', 'exit_code', 'error'],
+    [
+        ('0 0 REJECT', 0, ''),
+        ('0 0 REJECT', 4, 'could not read ip6tables'),
+        ('0 0 LOG', 0, 'missing or invalid ip6tables'),
+        ('2 100 REJECT', 0, ''),
+    ],
+)
+def test_egress_counts_requires_successful_reject_counter_read(listing: str, exit_code: int, error: str) -> None:
+    """Distinguish zero rejects from a failed read, a missing row, and nonzero counts."""
+    result = subprocess.run(
+        [
+            'bash',
+            '-ec',
+            """
+source "$1"
+source "$2"
+chain=QARNESS_TEST
+sudo() {
+    if [[ "$1" == iptables ]]; then
+        printf '0 0 REJECT\\n'
+    else
+        printf '%s\\n' "$listing"
+        return "$exit_code"
+    fi
+}
+listing=$3
+exit_code=$4
+egress_counts || exit 23
+""",
+            'test-smoke',
+            str(RUN),
+            str(REGISTRY),
+            listing,
+            str(exit_code),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (0 if (listing, exit_code) == ('0 0 REJECT', 0) else 23)
+    if error:
+        assert error in result.stderr
+        assert 'ip6tables non-registry traffic rejected:' not in result.stdout
+    else:
+        assert f'ip6tables non-registry traffic rejected: {listing.split()[0]} packets.' in result.stdout
 
 
 @pytest.mark.parametrize(

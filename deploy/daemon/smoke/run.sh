@@ -1,4 +1,50 @@
 #!/usr/bin/env bash
+
+fail() { printf 'smoke: %s\n' "$*" >&2; exit 1; }
+report() {
+    printf '%s\n' "$*"
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
+}
+
+verify_registry_clients() {
+    assert_registry_address
+    assert_registry_tls
+    assert_registry_clients
+}
+
+run_registry_smoke() {
+    export BUILDX_BUILDER=$publisher
+    tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
+        --layouts "$scratch/oci" --push)
+    uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
+    make_release
+    external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
+    prepare_trust
+    report "| Counterexample ($platform) | Stopped at |"
+    report '| --- | --- |'
+    counterexamples
+    trust_counterexamples
+    install_release
+    registry_summary
+}
+
+run_isolated_registry_smoke() {
+    cutover_registry "$1"
+    assert_egress_hooks
+    in_registry_client_scope verify_registry_clients
+
+    # Inspect host rules in the parent after preflight, before launching the uploader.
+    assert_egress_hooks
+    daemon_owned=1
+    in_registry_client_scope run_registry_smoke
+
+    assert_egress_hooks
+    egress_counts || fail 'could not verify zero non-registry packets'
+    report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
+}
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
+
 set -euo pipefail
 umask 077
 
@@ -10,12 +56,6 @@ source deploy/daemon/smoke/registry.sh
 source deploy/daemon/smoke/install.sh
 # shellcheck source=deploy/daemon/smoke/socket.sh
 source deploy/daemon/smoke/socket.sh
-
-fail() { printf 'smoke: %s\n' "$*" >&2; exit 1; }
-report() {
-    printf '%s\n' "$*"
-    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; fi
-}
 
 mode=${1:-}
 case "$mode" in
@@ -195,33 +235,9 @@ if [[ "$mode" == --prepare-only ]]; then
     exit
 fi
 
-run_registry_smoke() {
-    assert_registry_address
-    assert_registry_tls
-    assert_registry_clients
-    export BUILDX_BUILDER=$publisher
-    tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \
-        --layouts "$scratch/oci" --push)
-    uv run --locked --offline python deploy/daemon/images.py digests --channel test --tag "$tag" > "$scratch/digests.json"
-    make_release
-    external_verify "$scratch/good" "$APPROVED_MANIFEST_SHA256"
-    prepare_trust
-    report "| Counterexample ($platform) | Stopped at |"
-    report '| --- | --- |'
-    counterexamples
-    trust_counterexamples
-    install_release
-    registry_summary
-}
-
 issue_certificates
 registry_up
 assert_host_route
 unset BUILDX_BUILDER
 publisher_up
-cutover_registry /etc/hosts
-daemon_owned=1
-in_registry_client_scope run_registry_smoke
-assert_egress_hooks
-egress_counts || fail 'unexpected registry client or container egress was blocked'
-report 'External registry requests: 0. Real GHCR writes: 0. The TLS registry logged all three test uploads on the private bridge.'
+run_isolated_registry_smoke /etc/hosts
