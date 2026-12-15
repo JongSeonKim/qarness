@@ -5,7 +5,7 @@ placeholder_contract=$(printf '%064d' 0)
 
 release_sign() {
     local dir=$1 key=$2
-    uv run --locked python deploy/daemon/release_sign.py --manifest "$dir/input.json" \
+    uv run --locked --offline python deploy/daemon/release_sign.py --manifest "$dir/input.json" \
         --key-file "$key" --key-id "$TRUSTED_KEY_ID" --channel test --out "$dir/release.sig"
 }
 
@@ -305,6 +305,7 @@ install_release() {
         docker run -d --name qarness-daemon --pull never --platform "$platform" --network none \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint /bin/sleep "$daemon_ref" 300 >/dev/null
+        assert_container_network qarness-daemon none
         docker exec qarness-daemon qarness-runner --version
         report 'Daemon start, worker selftest, and journal recreation are gated by QARNESS_SMOKE_DAEMON_START.'
     fi

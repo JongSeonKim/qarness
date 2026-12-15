@@ -10,7 +10,7 @@ services:
         exec python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: deploy/controller/Dockerfile
       args:
         BUILD_COMMIT: ${BUILD_COMMIT:-dev}
     environment:

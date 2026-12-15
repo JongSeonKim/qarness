@@ -1,6 +1,7 @@
 **
 !deploy/
-!deploy/Dockerfile
+!deploy/controller/
+!deploy/controller/Dockerfile
 !pyproject.toml
 !uv.lock
 !daemon/

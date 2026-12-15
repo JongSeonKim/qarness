@@ -332,9 +332,45 @@ def check(path: Path, platform: str | None = None, *, pull: bool = True) -> int:
     return int(bool(errors))
 
 
+def build_check(revision: str) -> int:
+    """Build and verify each role on the local Engine without a registry push."""
+    platform = _docker('version', '--format', '{{.Server.Os}}/{{.Server.Arch}}').strip()
+    version = _version()
+    errors: list[str] = []
+    for role, dockerfile in DOCKERFILES.items():
+        ref = f'qarness-ci-{role}:{revision}'
+        _docker(
+            'buildx',
+            'build',
+            '--load',
+            '--platform',
+            platform,
+            '--file',
+            str(dockerfile),
+            '--tag',
+            ref,
+            '--build-arg',
+            f'REVISION={revision}',
+            '--build-arg',
+            f'VERSION={version}',
+            '.',
+            capture=False,
+        )
+        failures = _check_image(ref, platform, role, version, pull=False)
+        if failures:
+            errors.extend(f'{platform}/{role}: {failure}' for failure in failures)
+        else:
+            print(f'OK {platform}/{role}')
+    for error in errors:
+        print(f'error: {error}', file=sys.stderr)
+    return int(bool(errors))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    build_check_parser = commands.add_parser('build-check', help='Build and verify images on the local Engine')
+    build_check_parser.add_argument('--revision', required=True, type=_revision)
     prepare_parser = commands.add_parser('prepare', help='Build local multi-platform OCI layouts')
     prepare_parser.add_argument('--layouts', type=Path, required=True)
     prepare_parser.add_argument('--revision', required=True, type=_revision)
@@ -356,6 +392,8 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        if args.command == 'build-check':
+            return build_check(args.revision)
         if args.command == 'prepare':
             prepare(args.layouts, args.revision)
         elif args.command == 'build':

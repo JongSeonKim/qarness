@@ -35,6 +35,6 @@ ENV BUILD_COMMIT=$BUILD_COMMIT \
 
 USER 10001:10001
 # Verify package isolation with the controller runtime.
-RUN python -c 'from importlib.util import find_spec; present = [name for name in ("qarness_daemon", "qarness_exec") if find_spec(name)]; assert not present, present'
+RUN python -c 'from importlib.util import find_spec; present = [name for name in ("qarness_daemon", "qarness_exec", "daemon", "protocol") if find_spec(name)]; assert not present, present'
 EXPOSE 8000
 CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

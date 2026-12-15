@@ -20,12 +20,13 @@ report() {
 mode=${1:-}
 case "$mode" in
     --disposable-linux)
-        [[ $(uname -s) == Linux ]] || fail 'full smoke requires a disposable Linux host'
+        assert_disposable_host /
         platform=${2:?select linux/amd64 or linux/arm64}
         case "$platform" in linux/amd64|linux/arm64) ;; *) fail "unsupported platform $platform" ;; esac
         ;;
+    --check-disposable-host) assert_disposable_host /; exit ;;
     --prepare-only|--trust-only) ;;
-    *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only' ;;
+    *) fail 'usage: run.sh --disposable-linux {linux/amd64|linux/arm64} | --prepare-only | --trust-only | --check-disposable-host' ;;
 esac
 assert_default_hostname
 daemon_start=${QARNESS_SMOKE_DAEMON_START:-1}
@@ -41,6 +42,7 @@ chain="QARNESS_${scratch##*.}"
 network=
 registry=
 daemon_owned=0
+output_groups=()
 
 cleanup() {
     local rc=$? cleanup_failed=0 volume
@@ -76,11 +78,14 @@ cleanup() {
         if [[ -f "$scratch/trust.created" ]]; then
             sudo rm -f "$engine_trust/ca.crt" && sudo rmdir "$engine_trust" || cleanup_failed=1
         fi
-        if [[ "$rc" != 0 && -f "$scratch/iptables.OUTPUT" && -f "$scratch/ip6tables.OUTPUT" ]]; then
+        if [[ "$rc" != 0 && -f "$scratch/iptables.created" && -f "$scratch/ip6tables.created" ]]; then
             egress_counts
         fi
         if [[ -f "$scratch/iptables.created" || -f "$scratch/ip6tables.created" ]]; then
             unblock_egress || cleanup_failed=1
+        fi
+        if [[ -f "$scratch/cgroup.created" ]]; then
+            leave_client_cgroup || cleanup_failed=1
         fi
     fi
     rm -rf "$scratch" || cleanup_failed=1
@@ -141,6 +146,7 @@ export BUILDX_BUILDER=$prepare_builder
 if [[ "$mode" == --disposable-linux ]]; then
     [[ "$endpoint" == unix:///var/run/docker.sock ]] || fail 'use the disposable host Engine'
     sudo -n true
+    assert_dns_isolation
     if docker container inspect qarness-daemon >/dev/null 2>&1; then
         fail 'the disposable Engine must start without qarness-daemon'
     fi
@@ -150,7 +156,6 @@ if [[ "$mode" == --disposable-linux ]]; then
         (.RegistryConfig.IndexConfigs["ghcr.io"].Secure != false) and
         all(.RegistryConfig.InsecureRegistryCIDRs[]; . == "127.0.0.0/8" or . == "::1/128")
     ' >/dev/null
-    real_addresses > "$scratch/real-addresses"
     docker pull "$registry_image"
     docker pull "$buildkit_image"
     if [[ $(docker version --format '{{.Server.Arch}}') == amd64 ]]; then
@@ -166,13 +171,17 @@ fi
 # Prepare all role/platform images from digest-pinned bases. The disposable builder fetches
 # Python build dependencies here, before the publisher exists, and is removed before cutover.
 docker buildx create --name "$prepare_builder" --driver docker-container \
-    --driver-opt "image=$buildkit_image" >/dev/null
+    --driver-opt "image=$buildkit_image" --driver-opt network=bridge >/dev/null
+docker buildx inspect --bootstrap "$prepare_builder" >/dev/null
+assert_container_network "buildx_buildkit_${prepare_builder}0" bridge
 uv run --locked --offline python deploy/daemon/images.py prepare --layouts "$scratch/oci" --revision "$rev"
 docker buildx rm "$prepare_builder"
 if [[ "$mode" == --prepare-only ]]; then
     # Exercise the same OCI input, platform selection and build frontend as the publisher.
     docker buildx create --name "$publisher" --driver docker-container --driver-opt "image=$buildkit_image" \
         --driver-opt network=none >/dev/null
+    docker buildx inspect --bootstrap "$publisher" >/dev/null
+    assert_container_network "buildx_buildkit_${publisher}0" none
     BUILDX_BUILDER=$publisher uv run --locked --offline python deploy/daemon/images.py build \
         --channel test --revision "$rev" --layouts "$scratch/oci"
     report 'Prepared and reassembled the three multi-platform images with a networkless builder.'
@@ -182,11 +191,11 @@ fi
 issue_certificates
 registry_up
 assert_host_route
-block_egress
-map_registry
-assert_registry_tls
 unset BUILDX_BUILDER
 publisher_up
+cutover_registry /etc/hosts
+assert_registry_tls
+assert_egress_hooks
 assert_registry_clients
 export BUILDX_BUILDER=$publisher
 tag=$(uv run --locked --offline python deploy/daemon/images.py build --channel test --revision "$rev" \

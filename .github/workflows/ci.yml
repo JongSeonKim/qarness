@@ -8,12 +8,66 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  checks:
+  paths:
+    runs-on: ubuntu-latest
+    outputs:
+      common: ${{ steps.paths.outputs.common }}
+      author_mcp: ${{ steps.paths.outputs.author_mcp }}
+      controller: ${{ steps.paths.outputs.controller }}
+      daemon: ${{ steps.paths.outputs.daemon }}
+      r5: ${{ steps.paths.outputs.r5 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: paths
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 .github/scripts/ci_paths.py
+
+  boundaries:
+    needs: paths
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+      - run: uv python install
+      - run: uv run --locked lint-imports
+      - run: uv run --locked python -m backend.scripts.check_baseline_revision
+      - run: uv run --locked python deploy/daemon/boundary.py
+      - name: Check repository file formats and test docstrings
+        run: |
+          for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format ruff-test-docstrings; do
+            uv run --locked prek run "$hook" --all-files
+          done
+
+  secrets:
+    needs: paths
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan Git history with Gitleaks
+        run: |
+          docker run --rm --network none --volume "${GITHUB_WORKSPACE}:/repo:ro" \
+            --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/repo \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --log-opts=--all --redact /repo
+
+  controller-checks:
+    needs: paths
+    if: needs.paths.outputs.controller == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,10 +88,19 @@ jobs:
           cache_dependency_path: frontend/pnpm-lock.yaml
       - run: uv python install
       - run: pnpm --dir frontend install --frozen-lockfile
-      - run: uv run prek run --all-files
+      - run: uv run --locked ruff check --no-fix backend tests .github/scripts
+      - run: uv run --locked ruff format --check backend tests .github/scripts
+      - run: uv run --locked ty check backend tests .github/scripts
+      - name: Run web checks
+        run: |
+          for hook in web-eslint web-prettier web-typecheck web-lockfile web-api-types; do
+            uv run --locked prek run "$hook" --all-files
+          done
       - run: pnpm --dir frontend exec vitest run --passWithNoTests
 
-  tests:
+  controller-tests:
+    needs: paths
+    if: needs.paths.outputs.controller == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +113,7 @@ jobs:
       - run: uv python install
       - run: docker compose -f deploy/compose.ci.yml up -d --wait --wait-timeout 90
       - name: Run PostgreSQL tests and check Alembic drift
-        run: uv run pytest
+        run: uv run --locked pytest tests
         env:
           QARNESS_WEB_TEST_POSTGRES: "1"
           QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"
@@ -58,10 +121,31 @@ jobs:
       - if: always()
         run: docker compose -f deploy/compose.ci.yml down -v
 
-  image:
+  controller-image:
+    needs: paths
+    if: needs.paths.outputs.controller == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --file deploy/Dockerfile --build-arg BUILD_COMMIT=${{ github.sha }} .
+      - run: docker build --file deploy/controller/Dockerfile --build-arg BUILD_COMMIT=${{ github.sha }} .
+
+  daemon:
+    needs: paths
+    if: needs.paths.outputs.daemon == 'true'
+    uses: ./.github/workflows/daemon-ci.yml
+    with:
+      r5: ${{ needs.paths.outputs.r5 == 'true' }}
+
+  result:
+    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, daemon]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/ci_results.py ci
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
