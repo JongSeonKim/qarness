@@ -171,13 +171,17 @@ fi
 # Prepare all role/platform images from digest-pinned bases. The disposable builder fetches
 # Python build dependencies here, before the publisher exists, and is removed before cutover.
 docker buildx create --name "$prepare_builder" --driver docker-container \
-    --driver-opt "image=$buildkit_image" >/dev/null
+    --driver-opt "image=$buildkit_image" --driver-opt network=bridge >/dev/null
+docker buildx inspect --bootstrap "$prepare_builder" >/dev/null
+assert_container_network "buildx_buildkit_${prepare_builder}0" bridge
 uv run --locked --offline python deploy/daemon/images.py prepare --layouts "$scratch/oci" --revision "$rev"
 docker buildx rm "$prepare_builder"
 if [[ "$mode" == --prepare-only ]]; then
     # Exercise the same OCI input, platform selection and build frontend as the publisher.
     docker buildx create --name "$publisher" --driver docker-container --driver-opt "image=$buildkit_image" \
         --driver-opt network=none >/dev/null
+    docker buildx inspect --bootstrap "$publisher" >/dev/null
+    assert_container_network "buildx_buildkit_${publisher}0" none
     BUILDX_BUILDER=$publisher uv run --locked --offline python deploy/daemon/images.py build \
         --channel test --revision "$rev" --layouts "$scratch/oci"
     report 'Prepared and reassembled the three multi-platform images with a networkless builder.'
@@ -189,9 +193,7 @@ registry_up
 assert_host_route
 unset BUILDX_BUILDER
 publisher_up
-enter_client_cgroup
-block_egress
-map_registry
+cutover_registry /etc/hosts
 assert_registry_tls
 assert_egress_hooks
 assert_registry_clients

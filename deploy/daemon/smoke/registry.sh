@@ -153,6 +153,18 @@ issue_certificates() {
         -CAcreateserial -days 1 -extfile "$scratch/server.ext" -out "$scratch/tls/server.crt"
 }
 
+assert_container_network() {
+    local container=$1 expected=$2 network_id=${3:-}
+    if ! docker container inspect "$container" --format '{{json .}}' | jq -e \
+        --arg name "$expected" --arg id "$network_id" '
+            .HostConfig.NetworkMode as $mode |
+            ($mode == $name or ($id != "" and $mode == $id) or ($name == "bridge" and $mode == "default")) and
+            (.NetworkSettings.Networks | keys == [$name] and ($id == "" or .[$name].NetworkID == $id))
+        ' >/dev/null; then
+        fail "$container must use only the expected $expected network"
+    fi
+}
+
 registry_up() {
     local bridge_subnet
     network=$(docker network create --internal "$name")
@@ -164,6 +176,7 @@ registry_up() {
         --env REGISTRY_HTTP_TLS_KEY=/tls/server.key \
         --env REGISTRY_LOG_FORMATTER=json \
         --mount "type=bind,src=$scratch/tls,dst=/tls,readonly" "$registry_image")
+    assert_container_network "$registry" "$name" "$network"
     registry_ip=$(docker inspect "$registry" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
     uv run --locked --offline python - "$registry_ip" "$bridge_subnet" <<'PY'
 import ipaddress
@@ -186,9 +199,15 @@ assert_host_route() {
     printf 'Internal bridge route: %s\n' "$route"
 }
 
+cutover_registry() {
+    enter_client_cgroup
+    block_egress
+    map_registry "$1"
+}
+
 map_registry() {
-    [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) != "$registry_ip" ]]
-    cp /etc/hosts "$scratch/hosts.original"
+    local hosts_file=$1
+    cp "$hosts_file" "$scratch/hosts.original"
     if awk '{ sub(/#.*/, ""); for (i=2; i<=NF; i++) if ($i == "ghcr.io") found=1 }
              END { exit !found }' "$scratch/hosts.original"; then
         fail "expected no existing ghcr.io mapping in /etc/hosts"
@@ -199,7 +218,7 @@ map_registry() {
     touch "$scratch/trust.created"
     sudo install -m 0644 "$scratch/ca.crt" "$engine_trust/ca.crt"
     touch "$scratch/hosts.changed"
-    printf '\n%s ghcr.io\n' "$registry_ip" | sudo tee -a /etc/hosts >/dev/null
+    printf '\n%s ghcr.io\n' "$registry_ip" | sudo tee -a "$hosts_file" >/dev/null
     [[ $(getent ahosts ghcr.io | awk '{print $1}' | sort -u) == "$registry_ip" ]]
     export SSL_CERT_FILE="$scratch/ca.crt" SSL_CERT_DIR="$scratch/empty-ca-dir"
 }
@@ -248,6 +267,7 @@ publisher_up() {
     docker buildx inspect --bootstrap "$publisher" >"$scratch/publisher.log" 2>&1 ||
         fail "isolated BuildKit failed to start"
     publisher_node="buildx_buildkit_${publisher}0"
+    assert_container_network "$publisher_node" "$name" "$network"
     [[ $(docker inspect "$publisher_node" --format '{{.Image}}') == "$image_id" ]]
     routes=$(docker exec "$publisher_node" ip -4 route)
     # BusyBox ip may ignore the "show default" selector.

@@ -40,6 +40,7 @@ trust_preflight() {
 
 e01_start() {
     e01_install_prefix "$1" 'if [ "$TRUST_ACTION" = install ]; then' "${2:-}"
+    assert_container_network qarness-daemon bridge
 }
 
 assert_default_hostname() {

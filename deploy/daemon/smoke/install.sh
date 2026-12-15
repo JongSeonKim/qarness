@@ -305,6 +305,7 @@ install_release() {
         docker run -d --name qarness-daemon --pull never --platform "$platform" --network none \
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint /bin/sleep "$daemon_ref" 300 >/dev/null
+        assert_container_network qarness-daemon none
         docker exec qarness-daemon qarness-runner --version
         report 'Daemon start, worker selftest, and journal recreation are gated by QARNESS_SMOKE_DAEMON_START.'
     fi
