@@ -13,7 +13,7 @@ _INDEX = "application/vnd.oci.image.index.v1+json"
 _MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 _DOCKER_LIST = "application/vnd.docker.distribution.manifest.list.v2+json"
 _DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
-_REPOSITORY = "localhost/jongseonkim/qarness-runner/test/daemon"
+_REPOSITORY = "ghcr.io/jongseonkim/qarness-runner/test/daemon"
 
 
 def _digest(number: int) -> str:
@@ -114,9 +114,9 @@ def test_digests_emits_pushed_and_release_refs(
         return _index(manifests)
 
     monkeypatch.setattr(images, "_raw_manifest", inspect)
-    data = images.digests("localhost", "test", "v0.1.0-abc")
+    data = images.digests("ghcr.io", "test", "v0.1.0-abc")
     assert inspected == [
-        f"localhost/jongseonkim/qarness-runner/test/{role}:v0.1.0-abc"
+        f"ghcr.io/jongseonkim/qarness-runner/test/{role}:v0.1.0-abc"
         for role in ("daemon", "tc", "review")
     ]
     assert data["linux/arm64"]["daemon"] == _refs("daemon", 1)
@@ -125,7 +125,7 @@ def test_digests_emits_pushed_and_release_refs(
 
 def _refs(role: str, number: int) -> ImageRefs:
     path = f"jongseonkim/qarness-runner/test/{role}@{_digest(number)}"
-    return {"pushed": f"localhost/{path}", "release": f"ghcr.io/{path}"}
+    return {"pushed": f"ghcr.io/{path}", "release": f"ghcr.io/{path}"}
 
 
 @pytest.fixture
@@ -157,9 +157,7 @@ def test_validate_digests_rejects_mismatched_release_digest(
 ) -> None:
     digest_pairs["linux/amd64"]["review"]["release"] = _refs("review", 0)["release"]
     _, errors = validate_digests(digest_pairs)
-    assert errors == [
-        "linux/amd64/review: pushed and release references must share a path and digest"
-    ]
+    assert errors == ["linux/amd64/review: pushed and release references must be identical"]
 
 
 def test_validate_inspect_checks_role_label() -> None:

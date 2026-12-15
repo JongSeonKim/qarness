@@ -32,21 +32,33 @@ uv run python tools/boundary.py .
 
 ## 로컬 이미지 빌드 및 검증
 
-Docker에서 `linux/arm64`와 `linux/amd64`를 실행할 수 있도록 네이티브 환경 또는 에뮬레이션을 준비합니다. 포트 80의 로컬 HTTP 레지스트리로 테스트합니다.
+전체 스모크는 GitHub Actions Ubuntu VM 또는 폐기 가능한 전용 Linux VM에서 실행합니다.
+스크립트는 작업 중 `/etc/hosts`와 Engine의 레지스트리 CA 및 방화벽 규칙을 바꿨다가 복구합니다.
+ARM64는 x86-64 VM에서 다이제스트로 고정한 QEMU로 실행합니다.
 
 ```sh
 uv sync --locked
-docker run -d --name qarness-registry -p 127.0.0.1:80:5000 \
-  registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
-docker buildx create --name qarness-local --driver docker-container \
-  --driver-opt network=host --buildkitd-config deploy/images/buildkitd.toml
-tag=$(BUILDX_BUILDER=qarness-local uv run python tools/images.py build \
-  --registry localhost --channel test --revision "$(git rev-parse HEAD)" --push)
-uv run python tools/images.py digests --registry localhost --channel test --tag "$tag" > digests.json
-uv run python tools/images.py check --digests digests.json
-docker buildx rm qarness-local
-docker rm -fv qarness-registry
+tools/smoke/run.sh --disposable-linux linux/amd64
+tools/smoke/run.sh --disposable-linux linux/arm64
 ```
 
-다이제스트 JSON의 `pushed`는 로컬 검증에 쓰고, `release`는 같은 다이제스트를 GHCR 계약 경로로 기록합니다.
-릴리스와 실행에서는 이미지를 항상 플랫폼 매니페스트 다이제스트(`registry/path@sha256:…`)로 참조합니다.
+먼저 고정한 기반 이미지로 OCI 레이아웃을 준비합니다. 이후 전용 BuildKit으로 내부 브리지의
+TLS 레지스트리에 게시합니다. 게시·서명·설치에는 동일한 `ghcr.io/jongseonkim/qarness-runner/test/{role}@sha256:…`
+플랫폼 매니페스트 참조를 씁니다. 임시 키·CA와 검증된 릴리스 파일은 저장소 외부 디렉터리에만 둡니다.
+릴리스에는 R2의 `contracts.lock`이 생길 때까지 64자리 0 계약 다이제스트를 사용합니다.
+스모크는 대몬 기동, 두 워커의 격리 selftest, 동일 일지 볼륨을 사용한 재생성을 실행합니다.
+역할·플랫폼·실행 digest·hostname 반례가 `IMAGE_REF_INVALID`를 반환하고 `ready`를 출력하지 않는지 확인합니다.
+기동에는 Docker 기본 hostname을 사용하며 E01의 대화형 `daemon connect` 줄 앞에서 멈춥니다.
+
+일반 개발 머신에서는 호스트 설정 변경 없이 다음 검사를 실행할 수 있습니다. `--prepare-only`에는
+로컬 Engine에 이미 있는 고정 BuildKit 이미지와 두 플랫폼 실행 환경이 필요합니다. macOS에서는
+Homebrew OpenSSL 3 경로를 `OPENSSL`로 지정합니다.
+
+```sh
+tools/smoke/run.sh --trust-only
+tools/smoke/run.sh --prepare-only
+uv run python tools/vault_blocks.py "$E01_SPEC"
+```
+
+`E01_SPEC`에는 E01 설계 문서 파일 경로를 지정합니다. qarness planning repo `a57da4e`의 세 코드 블록은
+`tests/release/host_verify.sh`, `tests/install/path_pull.sh`, `tests/install/socket_run.sh`에 보관합니다.

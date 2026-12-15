@@ -15,7 +15,7 @@ uv run python tools/boundary.py .
 `daemon.jsonl`에 시작과 종료를 기록합니다. 현재 골격은 `ready`를 출력하고 종료
 신호를 기다립니다. 서버 연결은 1.1 범위입니다.
 
-E01 실행 명령은 Docker 기본 호스트 이름을 사용합니다. 대몬은 이 이름으로 자기
+E01 실행 명령은 Docker 기본 호스트 이름을 사용합니다. `--hostname`과 `--uts`는 지정하지 않습니다. 대몬은 이 이름으로 자기
 컨테이너를 조회해 전체 ID의 접두어, 최초 이미지 참조, 로컬 이미지 ID를 확인합니다.
 `docker exec qarness-daemon qarness-runner daemon selftest`도 Docker에 기록된 시작
 인자로 같은 명세를 검증한 후 격리된 TC·검토 워커의 실행과 종료를 검사합니다.

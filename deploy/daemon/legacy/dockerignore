@@ -9,6 +9,9 @@
 !runner/qarness_exec/
 !runner/qarness_exec/**
 !deploy/
+!deploy/images/
+!deploy/images/daemon/
+!deploy/images/daemon/uv-requirements.txt
 !deploy/qarness_release/
 !deploy/qarness_release/**
 !workers/
