@@ -60,16 +60,17 @@ def _select(
 @pytest.mark.parametrize(
     ['path', 'enabled'],
     [
-        ('frontend/a.ts', {'controller'}),
+        ('frontend/index.html', {'controller'}),
         ('workers/a', {'daemon', 'r5'}),
         ('protocol/a.py', {'common', 'controller', 'daemon'}),
         ('tools/author_mcp/a.py', {'author_mcp'}),
+        ('backend/main.py', {'controller'}),
         ('backend/alembic/versions/x.py', {'controller'}),
         ('deploy/seaweedfs-loopback.json', {'controller'}),
         ('.python-version', {'common', 'controller', 'daemon'}),
         ('.dockerignore', {'common', 'controller', 'daemon'}),
         ('.github/workflows/ci.yml', {'common', 'controller', 'daemon'}),
-        ('docs/x.md', set()),
+        ('docs/runner-migration.md', set()),
     ],
 )
 def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
@@ -205,22 +206,8 @@ def test_shallow_history_fails(repo: Path, tmp_path: Path) -> None:
     assert 'complete Git history is required' in (clone / 'summary').read_text()
 
 
-@pytest.mark.parametrize('path', ['backend/main.py', 'frontend/index.html', 'docs/runner-migration.md'])
-def test_e01_copy_check_runs_without_daemon_changes(repo: Path, path: str) -> None:
-    """Check E01 copies with the selected base when path selection disables daemon checks and R5."""
-    before = _git(repo, 'rev-parse', 'HEAD')
-    changed = repo / path
-    changed.parent.mkdir(parents=True, exist_ok=True)
-    changed.touch()
-    _git(repo, 'add', path)
-    _git(repo, 'commit', '-qm', 'Change non-daemon path')
-
-    result = _select(repo, 'push', before)
-    assert result.returncode == 0, result.stdout
-    outputs = dict(line.split('=', 1) for line in (repo / 'output').read_text().splitlines())
-    assert outputs['base_sha'] == before
-    assert outputs['daemon'] == outputs['r5'] == 'false'
-
+def test_e01_copy_check_always_uses_selected_base() -> None:
+    """Check that E01 runs independently of path scopes with the base selected by CI."""
     jobs = yaml.load((SCRIPT.parents[1] / 'workflows/ci.yml').read_bytes(), Loader=yaml.BaseLoader)['jobs']
     assert jobs['paths']['outputs']['base_sha'] == '${{ steps.paths.outputs.base_sha }}'
     boundaries = jobs['boundaries']

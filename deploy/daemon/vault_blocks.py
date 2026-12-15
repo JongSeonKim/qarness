@@ -50,11 +50,19 @@ def _source(data: bytes) -> tuple[str, dict[str, str]]:
 def _previous_source(copies: Path, base_sha: str) -> tuple[str, dict[str, str]] | None:
     if not re.fullmatch(r'[0-9a-f]{40}', base_sha) or base_sha == '0' * 40:
         raise ValueError('CI comparison base must be a nonzero commit SHA')
+    shallow = subprocess.check_output(['git', 'rev-parse', '--is-shallow-repository'], cwd=copies)
+    if shallow.strip() != b'false':
+        raise ValueError('complete Git history is required to verify E01 source provenance')
     entry = subprocess.check_output(
         ['git', 'ls-tree', '--full-tree', '--name-only', f'{base_sha}^{{commit}}', '--', SOURCE_RECORD], cwd=copies
     )
     if not entry:
-        # The first commit adding the record has no predecessor to compare.
+        history = subprocess.check_output(
+            ['git', 'log', '--full-history', '-1', '--format=%H', base_sha, '--', f':(top){SOURCE_RECORD}'],
+            cwd=copies,
+        )
+        if history.strip():
+            raise ValueError('E01 source record existed in the comparison history but is missing from the base')
         return None
     return _source(subprocess.check_output(['git', 'show', f'{base_sha}:{SOURCE_RECORD}'], cwd=copies))
 
