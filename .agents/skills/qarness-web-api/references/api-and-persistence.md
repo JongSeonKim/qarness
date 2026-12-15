@@ -25,6 +25,13 @@ generated bundle or overwrite a published version.
 
 ## Validation, errors and replay
 
+The registrar installs generic exception handlers and supplies the default
+OpenAPI 422 response for feature routers. Feature routes use their owning
+contract for typed error envelopes. Mark routes with `RequestBodyLimit`,
+`ExternalIoRoute` or `UncappedRoute` when their contracts require different
+request handling. The registrar collects these markers before building
+the middleware stack.
+
 - Reject NUL in values written to PostgreSQL TEXT or JSONB. Validate wire
   types and constraints from the owning route contract.
 - Map typed failures through shared HTTP handling for routes and request

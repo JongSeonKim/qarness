@@ -6,7 +6,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from typing import Self
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import Field, PositiveFloat, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from backend.core.origin import normalized_origin
@@ -45,6 +45,20 @@ class Settings(BaseSettings):
     FASTAPI_DOCS_URL: str = '/docs'
     FASTAPI_REDOC_URL: str = '/redoc'
     FASTAPI_OPENAPI_URL: str | None = '/openapi'
+    # CORS
+    MIDDLEWARE_CORS: bool = True
+    CORS_ALLOWED_ORIGINS: list[str] = [
+        'http://127.0.0.1:59010',
+        'http://localhost:5173',
+    ]
+    CORS_EXPOSE_HEADERS: list[str] = ['X-Request-ID', 'Retry-After']
+
+    # Per-worker request caps, including a separate class for external I/O.
+    REQUEST_CONCURRENCY_LIMIT: int = Field(default=64, ge=0)
+    REQUEST_CONCURRENCY_IO_LIMIT: int = Field(default=32, gt=0)
+    REQUEST_CONCURRENCY_QUEUE_LIMIT: int = Field(default=400, ge=0)
+    REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS: PositiveFloat = 1.0
+
     # Where the built web screen is; a path relative to the repository root.
     FRONTEND_DIST_DIR: Path | None = None
     PUBLIC_ORIGIN: str = ''

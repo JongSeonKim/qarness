@@ -22,3 +22,6 @@ the [transaction rules](architecture.md#transaction-ownership-and-locks).
 Build the static console into the controller image and serve it from the
 controller origin. Keep static asset handling separate from SPA navigation.
 Apply E05 `x-setup-gate` before SPA fallback and ordinary API routing.
+
+The registrar serves only build assets under `/assets/` and the two public
+favicons. Add SPA navigation at the setup-aware composition boundary.
