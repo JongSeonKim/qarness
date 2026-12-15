@@ -2,6 +2,10 @@
 
 import os
 
+from uuid import uuid4
+
+pytest_plugins = ('tests.fixtures.database',)
+
 os.environ.update(
     TEST_ENV='true',
     INSTANCE_ID='qarness-web-ci',
@@ -15,4 +19,4 @@ os.environ.update(
     DATABASE_NAME='qarness_web_test',
     DATABASE_ECHO='false',
 )
-os.environ.setdefault('QARNESS_WEB_TEST_RUN_ID', str(os.getpid()))
+os.environ.setdefault('QARNESS_WEB_TEST_RUN_ID', uuid4().hex[:16])

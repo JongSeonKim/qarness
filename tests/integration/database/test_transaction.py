@@ -2,7 +2,6 @@
 
 import os
 
-from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
@@ -14,23 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database.db import async_engine, get_read_db, session_transaction
 from backend.database.rollback_cleanup import undo_if_rolled_back
 
-if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
 pytestmark = [
     pytest.mark.integration,
+    pytest.mark.usefixtures('disposable_postgres_database'),
     pytest.mark.skipif(
         os.environ.get('QARNESS_WEB_TEST_POSTGRES') != '1',
         reason='requires disposable qarness-web-ci PostgreSQL at 127.0.0.1:59432',
     ),
 ]
-
-
-@pytest.fixture(scope='module', autouse=True)
-async def dispose_engine() -> AsyncIterator[None]:
-    """Close pooled PostgreSQL connections before the test stack stops."""
-    yield
-    await async_engine.dispose()
 
 
 @pytest.mark.parametrize('refused', [False, True])

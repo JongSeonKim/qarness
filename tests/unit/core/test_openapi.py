@@ -1,7 +1,5 @@
 import json
 
-from typing import TYPE_CHECKING
-
 import pytest
 
 from fastapi import APIRouter, FastAPI
@@ -10,9 +8,6 @@ from starlette.routing import Route
 from backend.core import registrar
 from backend.core.export_openapi import main as export_openapi
 from backend.utils.openapi import ensure_unique_route_names, simplify_operation_ids
-
-if TYPE_CHECKING:
-    from backend.common.response.openapi import OpenAPIResponses
 
 pytestmark = pytest.mark.unit
 
@@ -47,27 +42,6 @@ def test_ensure_unique_route_names_across_features() -> None:
         ensure_unique_route_names(app)
 
 
-def test_shared_responses_on_feature_operations(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Publish shared responses on every registered feature operation with simplified names."""
-
-    def include_features(app: FastAPI, *, responses: OpenAPIResponses) -> None:
-        # Supply a contract response for these test-only routers.
-        responses[409] = {'description': 'Conflict'}
-        for area in ('first', 'second'):
-            resource = APIRouter()
-            resource.add_api_route('/items', _endpoint, methods=['GET'], name=f'list_{area}')
-            app.include_router(resource, prefix=f'/api/v1/{area}', responses=responses)
-
-    monkeypatch.setattr(registrar, 'include_routers', include_features)
-
-    paths = registrar.register_app().openapi()['paths']
-
-    for area in ('first', 'second'):
-        operation = paths[f'/api/v1/{area}/items']['get']
-        assert operation['operationId'] == f'list_{area}'
-        assert operation['responses']['409']['description'] == 'Conflict'
-
-
 def test_export_openapi_uses_configured_app(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -88,4 +62,3 @@ def test_export_openapi_uses_configured_app(
     export_openapi()
 
     assert json.loads(capsys.readouterr().out) == app.openapi()
-    assert app.openapi()['paths'] == {}

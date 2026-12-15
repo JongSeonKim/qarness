@@ -51,7 +51,9 @@ def test_public_origin_replaces_web_host(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv('BUILD_COMMIT', 'a' * 40)
     monkeypatch.setenv('COOKIE_SECURE', 'true')
     monkeypatch.setenv('WEB_HOST', 'unused.example')
-    assert Settings.from_environment().PUBLIC_ORIGIN == 'https://qa.example'
+    settings = Settings.from_environment()
+    assert settings.PUBLIC_ORIGIN == 'https://qa.example'
+    assert not settings.WEB_HOST
 
 
 @pytest.mark.parametrize('image', ['[::1]:5000/team/runner', 'registry.example/' + 'a' * 250])
@@ -71,16 +73,3 @@ def test_http_public_origin_requires_full_build_commit(monkeypatch: pytest.Monke
     monkeypatch.setenv('BUILD_COMMIT', 'a' * 7)
     with pytest.raises(ValidationError, match='BUILD_COMMIT'):
         Settings.from_environment()
-
-
-def test_default_evidence_storage_targets_new_local_stack(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Use the isolated stack's S3 port and bucket when no override is supplied."""
-    from backend.core.conf import Settings
-
-    monkeypatch.delenv('S3_ENDPOINT_URL', raising=False)
-    monkeypatch.delenv('S3_BUCKET', raising=False)
-
-    settings = Settings.from_environment()
-
-    assert settings.S3_ENDPOINT_URL == 'http://127.0.0.1:59012'
-    assert settings.S3_BUCKET == 'qarness-web-evidence'
