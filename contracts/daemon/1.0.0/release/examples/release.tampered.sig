@@ -1,1 +1,0 @@
-{"key_id":"test-ed25519-1","signature":"Ym0SyvYQlhSPlGdZ8HeIOZ1rpd4KvZnZriF1ameSFKjxHn50biU_KDs7cQSlm1wbBDebR7KcyfOYQL-9zO80Bg"}

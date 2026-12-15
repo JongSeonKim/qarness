@@ -1,7 +1,0 @@
-*
-!backend/
-!deploy/docker/
-!pyproject.toml
-!uv.lock
-**/__pycache__
-**/*.pyc
