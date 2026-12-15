@@ -1,5 +1,5 @@
 {
   "worktree": {
-    "setup": "if [ -f \"$PASEO_SOURCE_CHECKOUT_PATH/backend/.env\" ]; then cp \"$PASEO_SOURCE_CHECKOUT_PATH/backend/.env\" backend/.env; fi && uv sync --locked && pnpm --dir frontend install --frozen-lockfile && codegraph init --yes ."
+    "setup": "if [ -f \"$PASEO_SOURCE_CHECKOUT_PATH/backend/.env\" ]; then cp \"$PASEO_SOURCE_CHECKOUT_PATH/backend/.env\" backend/.env; else cp backend/.env.example backend/.env; fi && uv sync --locked && pnpm --dir frontend install --frozen-lockfile && codegraph init --yes ."
   }
 }
