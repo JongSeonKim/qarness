@@ -20,12 +20,20 @@ def git(*args: str) -> bytes:
     return subprocess.run(['git', *args], check=True, capture_output=True).stdout
 
 
-def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
+def changed_paths(event: str, before: str, head: str, ref: str) -> tuple[str, list[str], str]:
     if git('rev-parse', '--is-shallow-repository').strip() != b'false':
         raise ValueError('complete Git history is required')
 
+    base_note = ''
     if event == 'workflow_dispatch':
-        before = git('rev-parse', '--verify', f'{head}^1').decode().strip()
+        if ref == 'refs/heads/main':
+            before = git('rev-parse', '--verify', f'{head}^1').decode().strip()
+        else:
+            try:
+                before = git('merge-base', 'refs/remotes/origin/main', head).decode().strip()
+            except subprocess.CalledProcessError as error:
+                raise ValueError('could not find a merge-base with origin/main') from error
+            base_note = ' (merge-base with `origin/main`)'
     elif event != 'push':
         raise ValueError(f'unsupported event: {event}')
 
@@ -37,7 +45,7 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
 
     # Treat renames as a removal and an addition, so both paths select jobs.
     paths = git('diff', '--no-renames', '--name-only', '-z', before, head, '--')
-    return before, [os.fsdecode(path) for path in paths.split(b'\0') if path]
+    return before, [os.fsdecode(path) for path in paths.split(b'\0') if path], base_note
 
 
 def scopes(paths: list[str]) -> dict[str, bool]:
@@ -62,7 +70,10 @@ def main() -> int:
     summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
     head = os.environ['GITHUB_SHA']
     try:
-        before, paths = changed_paths(os.environ['GITHUB_EVENT_NAME'], os.environ.get('PUSH_BEFORE', ''), head)
+        ref = os.environ.get('GITHUB_REF') or f'refs/heads/{os.environ.get("GITHUB_REF_NAME", "")}'
+        before, paths, base_note = changed_paths(
+            os.environ['GITHUB_EVENT_NAME'], os.environ.get('PUSH_BEFORE', ''), head, ref
+        )
     except (ValueError, subprocess.CalledProcessError) as error:
         with summary.open('a', encoding='utf-8') as stream:
             print(f'CI path selection failed: {error}', file=stream)
@@ -76,7 +87,7 @@ def main() -> int:
 
     with summary.open('a', encoding='utf-8') as stream:
         print('### CI path selection\n', file=stream)
-        print(f'- Base: `{before}`. Target: `{head}`.', file=stream)
+        print(f'- Base: `{before}`{base_note}. Target: `{head}`.', file=stream)
         print(f'- Compared paths: {len(paths)}. Common paths changed: {selected["common"]}.', file=stream)
         print('- Always run: path selection, full-history Gitleaks, boundaries and Alembic baseline.', file=stream)
         for name, reason in (

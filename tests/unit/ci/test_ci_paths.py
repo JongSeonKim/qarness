@@ -17,7 +17,7 @@ def _git(repo: Path, *args: str) -> str:
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """Create a repository with one commit for testing Git comparisons."""
-    _git(tmp_path, 'init', '--quiet')
+    _git(tmp_path, 'init', '--quiet', '--initial-branch=main')
     _git(tmp_path, 'config', 'user.name', 'CI test')
     _git(tmp_path, 'config', 'user.email', 'ci@example.invalid')
     _git(tmp_path, 'commit', '--quiet', '--allow-empty', '-m', 'Initial commit')
@@ -34,6 +34,8 @@ def _select(repo: Path, event: str, before: str = '') -> subprocess.CompletedPro
         env={
             **os.environ,
             'GITHUB_EVENT_NAME': event,
+            'GITHUB_REF': _git(repo, 'symbolic-ref', 'HEAD'),
+            'GITHUB_REF_NAME': _git(repo, 'branch', '--show-current'),
             'GITHUB_SHA': _git(repo, 'rev-parse', 'HEAD'),
             'PUSH_BEFORE': before,
             'GITHUB_OUTPUT': str(repo / 'output'),
@@ -75,14 +77,15 @@ def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
     assert {key for key, value in outputs.items() if value == 'true'} == enabled
 
 
-def test_manual_compares_first_parent_and_includes_renamed_and_deleted_paths(repo: Path) -> None:
-    """A cross-scope move and legacy removal both select work from the first-parent diff."""
+def test_manual_on_main_compares_first_parent_and_includes_renamed_and_deleted_paths(repo: Path) -> None:
+    """A manual run on main uses the first-parent diff, including moves and removals."""
     (repo / 'backend').mkdir()
     (repo / 'backend/a.py').write_text('print(1)\n')
     (repo / 'deploy/daemon/legacy').mkdir(parents=True)
     (repo / 'deploy/daemon/legacy/ci.yml').touch()
     _git(repo, 'add', '.')
     _git(repo, 'commit', '-qm', 'Add sources')
+    first_parent = _git(repo, 'rev-parse', 'HEAD')
     _git(repo, 'switch', '-c', 'change')
     (repo / 'protocol').mkdir()
     _git(repo, 'mv', 'backend/a.py', 'protocol/a.py')
@@ -94,8 +97,52 @@ def test_manual_compares_first_parent_and_includes_renamed_and_deleted_paths(rep
     result = _select(repo, 'workflow_dispatch')
 
     assert result.returncode == 0, result.stdout
-    assert 'Compared paths: 3.' in (repo / 'summary').read_text()
+    summary = (repo / 'summary').read_text()
+    assert f'Base: `{first_parent}`.' in summary
+    assert 'Compared paths: 3.' in summary
     assert 'r5=true' in (repo / 'output').read_text()
+
+
+def test_manual_on_branch_selects_r5_from_earlier_commit(repo: Path) -> None:
+    """Use the shared ancestor even when origin/main advances and the tip has no daemon changes."""
+    base = _git(repo, 'rev-parse', 'HEAD')
+    (repo / 'backend').mkdir()
+    (repo / 'backend/main_only.py').touch()
+    _git(repo, 'add', 'backend')
+    _git(repo, 'commit', '-qm', 'Advance main')
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _git(repo, 'switch', '-c', 'change', base)
+    (repo / 'daemon').mkdir()
+    (repo / 'daemon/a.py').touch()
+    _git(repo, 'add', 'daemon')
+    _git(repo, 'commit', '-qm', 'Change daemon')
+    _git(repo, 'commit', '-qm', 'Empty tip', '--allow-empty')
+
+    result = _select(repo, 'workflow_dispatch')
+
+    assert result.returncode == 0, result.stdout
+    outputs = (repo / 'output').read_text().splitlines()
+    assert 'r5=true' in outputs
+    assert 'controller=false' in outputs
+    assert f'Base: `{base}` (merge-base with `origin/main`).' in (repo / 'summary').read_text()
+
+
+@pytest.mark.parametrize('has_origin_main', [False, True], ids=['missing-main', 'unrelated-main'])
+def test_manual_on_branch_fails_without_merge_base(repo: Path, *, has_origin_main: bool) -> None:
+    """Fail branch runs without a common ancestor while a first-parent diff remains available."""
+    _git(repo, 'switch', '-c', 'change')
+    _git(repo, 'commit', '-qm', 'Branch tip', '--allow-empty')
+    if has_origin_main:
+        _git(repo, 'switch', '--orphan', 'unrelated')
+        _git(repo, 'commit', '-qm', 'Unrelated root', '--allow-empty')
+        _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        _git(repo, 'switch', 'change')
+
+    result = _select(repo, 'workflow_dispatch')
+
+    assert result.returncode == 1
+    assert 'could not find a merge-base with origin/main' in (repo / 'summary').read_text()
+    assert not (repo / 'output').exists()
 
 
 @pytest.mark.parametrize(['event', 'before'], [('push', '0' * 40), ('push', 'a' * 40), ('workflow_dispatch', '')])
