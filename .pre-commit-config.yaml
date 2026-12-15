@@ -115,6 +115,13 @@ repos:
         pass_filenames: false
         files: ^frontend/(package\.json|pnpm-lock\.yaml)$
 
+      - id: web-api-types
+        name: api types (web screen)
+        entry: pnpm --dir frontend run check:api
+        language: system
+        pass_filenames: false
+        files: ^(backend/.*\.py|frontend/src/api/schema\.gen\.ts)$
+
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
     hooks:
