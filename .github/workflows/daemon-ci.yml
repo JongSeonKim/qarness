@@ -33,17 +33,17 @@ jobs:
       - name: Build and verify all three role images
         run: uv run --locked python deploy/daemon/images.py build-check --revision "$GITHUB_SHA"
 
-  smoke:
+  smoke-amd64:
     if: inputs.r5
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [linux/amd64, linux/arm64]
     env:
       QARNESS_SMOKE_DAEMON_START: "1"
-    steps:
+      SMOKE_PLATFORM: linux/amd64
+    steps: &smoke-steps
+      - name: Require a GitHub-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -54,9 +54,17 @@ jobs:
       - run: uv sync --locked
       - run: openssl version | grep '^OpenSSL 3\.' && jq --version
       - name: Test host verification, install, and daemon image
-        env:
-          SMOKE_PLATFORM: ${{ matrix.platform }}
+        if: runner.environment == 'github-hosted'
         run: deploy/daemon/smoke/run.sh --disposable-linux "$SMOKE_PLATFORM"
+
+  smoke-arm64:
+    if: inputs.r5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      QARNESS_SMOKE_DAEMON_START: "1"
+      SMOKE_PLATFORM: linux/arm64
+    steps: *smoke-steps
 
   socket-rootless:
     runs-on: ubuntu-latest
@@ -71,3 +79,16 @@ jobs:
           sudo apt-get install -y apparmor iptables slirp4netns uidmap
       - name: Measure the socket inside a rootless container
         run: deploy/daemon/smoke/rootless.sh
+
+  result:
+    needs: [checks, socket-rootless, smoke-amd64, smoke-arm64]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/ci_results.py daemon
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+          CI_R5: ${{ inputs.r5 }}

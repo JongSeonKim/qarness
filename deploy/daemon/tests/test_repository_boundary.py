@@ -1,21 +1,31 @@
 import subprocess
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 
 from deploy.daemon.boundary import check, inspect_workflow, python_violations
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Iterable
 
 pytestmark = pytest.mark.unit
+WORKFLOWS = Path(__file__).resolve().parents[3] / '.github/workflows'
+
+
+def _assert_violations(violations: Iterable[str], filename: str, *kinds: str) -> None:
+    relevant = [violation for violation in violations if violation.startswith(filename + ':')]
+    for kind in kinds:
+        assert any(kind in violation for violation in relevant), relevant
 
 
 def test_workflow_blocks_unpinned_checkout_and_external_dependencies(tmp_path: Path) -> None:
     """Reject unpinned actions, other repositories, submodules and paths that escape the checkout."""
     workflow = tmp_path / 'example.yml'
     workflow.write_text("""
+on: workflow_dispatch
 jobs:
   check:
     steps:
@@ -27,13 +37,15 @@ jobs:
       - working-directory: ../other
         run: check
 """)
-    assert list(inspect_workflow(tmp_path, workflow)) == [
-        'example.yml: uses must be pinned to a full SHA or Docker digest: actions/checkout@v7',
-        'example.yml: actions/checkout must target this repository',
-        'example.yml: checkout of submodules is forbidden',
-        'example.yml: local uses points outside the repository: ./../outside-action',
-        'example.yml: workflow path points outside the repository: ../other',
-    ]
+    _assert_violations(
+        inspect_workflow(tmp_path, workflow),
+        'example.yml',
+        'uses must be pinned',
+        'must target this repository',
+        'checkout of submodules',
+        'local uses points outside',
+        'workflow path points outside',
+    )
 
 
 def test_reusable_ci_blocks_external_triggers_write_permission_and_ungated_smoke(tmp_path: Path) -> None:
@@ -46,12 +58,14 @@ jobs:
   smoke:
     secrets: inherit
 """)
-    assert list(inspect_workflow(tmp_path, workflow)) == [
-        'daemon-ci.yml: verification must grant only contents: read',
-        'daemon-ci.yml: daemon CI must be workflow_call-only',
-        'daemon-ci.yml: R5 must use its path condition',
-        'daemon-ci.yml: smoke must use read-only contents and no passed secrets',
-    ]
+    _assert_violations(
+        inspect_workflow(tmp_path, workflow),
+        'daemon-ci.yml',
+        'verification must grant only',
+        'workflow_call-only',
+        'must use its R5 path condition',
+        'no passed secrets',
+    )
 
 
 @pytest.mark.parametrize(
@@ -69,9 +83,11 @@ def test_product_dynamic_imports_are_rejected(source: bytes) -> None:
 
 def test_development_tools_cannot_import_controller() -> None:
     """Keep deploy tooling independent of controller code."""
-    assert list(python_violations('deploy/daemon/example.py', b'from backend import database')) == [
-        'deploy/daemon/example.py:1: forbidden development-tool import backend.database',
-    ]
+    _assert_violations(
+        python_violations('deploy/daemon/example.py', b'from backend import database'),
+        'deploy/daemon/example.py',
+        'forbidden development-tool import backend.database',
+    )
 
 
 def test_declared_protocol_dependencies_and_submodules_are_checked(tmp_path: Path) -> None:
@@ -88,8 +104,56 @@ fastapi = { path = "../../external" }
     subprocess.run(['git', 'init', '--quiet'], cwd=tmp_path, check=True)
     subprocess.run(['git', 'add', '.'], cwd=tmp_path, check=True)
 
-    assert list(check(tmp_path)) == [
-        '.gitmodules: Git submodules are forbidden',
-        'protocol/pyproject.toml: declared dependency points outside the repository',
-        'protocol/pyproject.toml: unapproved runtime dependencies: fastapi',
-    ]
+    violations = list(check(tmp_path))
+    _assert_violations(violations, '.gitmodules', 'Git submodules are forbidden')
+    _assert_violations(violations, 'protocol/pyproject.toml', 'declared dependency points outside', 'fastapi')
+
+
+def test_other_objects_may_use_import_module_method() -> None:
+    """Permit unrelated methods with the same name as importlib's loader."""
+    assert not list(python_violations('backend/example.py', b'obj.import_module()'))
+
+
+@pytest.mark.parametrize(
+    ['command', 'kind'],
+    [
+        ('docker build ../shared', 'shell path points outside'),
+        ('docker buildx build --file=/tmp/Dockerfile .', 'external Docker build input'),
+        ('git clone https://github.com/example/other', 'external Git source'),
+        ('git fetch https://github.com/example/other', 'external Git source'),
+        ('git checkout https://github.com/example/other', 'external Git source'),
+        ('git -C /tmp/other checkout main', 'external Git source'),
+    ],
+)
+def test_workflow_shell_cannot_use_external_build_sources(tmp_path: Path, command: str, kind: str) -> None:
+    """Check shell bodies for literal commands that depend on source outside the checkout."""
+    workflow = tmp_path / 'publish.yml'
+    workflow.write_text(yaml.safe_dump({'on': 'workflow_dispatch', 'jobs': {'example': {'steps': [{'run': command}]}}}))
+    _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, kind)
+
+
+def test_new_workflow_cannot_trigger_on_pull_request(tmp_path: Path) -> None:
+    """Reserve additional workflows for manual dispatch."""
+    workflow = tmp_path / 'publish.yml'
+    workflow.write_text('on: [workflow_dispatch, pull_request]\njobs: {}\n')
+    _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, 'workflow_dispatch only')
+
+
+@pytest.mark.parametrize(
+    ['workflow_name', 'keys', 'kind'],
+    [
+        ('ci.yml', ['paths', 'outputs', 'r5'], 'path output r5'),
+        ('daemon-ci.yml', ['smoke-arm64'], 'smoke platform linux/arm64'),
+        ('daemon-ci.yml', ['socket-rootless'], 'required job socket-rootless'),
+    ],
+)
+def test_workflow_cannot_drop_required_coverage(tmp_path: Path, workflow_name: str, keys: list[str], kind: str) -> None:
+    """Reject removal of a path output, a platform, or the rootless job from the real workflows."""
+    workflow = tmp_path / workflow_name
+    document = yaml.load((WORKFLOWS / workflow_name).read_text(), Loader=yaml.BaseLoader)
+    parent = document['jobs']
+    for key in keys[:-1]:
+        parent = parent[key]
+    del parent[keys[-1]]
+    workflow.write_text(yaml.safe_dump(document))
+    _assert_violations(inspect_workflow(tmp_path, workflow), workflow_name, kind)

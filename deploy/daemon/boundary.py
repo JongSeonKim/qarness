@@ -3,6 +3,7 @@
 import ast
 import os
 import re
+import shlex
 import subprocess
 import tomllib
 
@@ -60,22 +61,79 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
             if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS:
                 yield f'{path}:{line}: forbidden development-tool import {module}'
     if path.startswith(PRODUCT):
-        for module, line in absolute_imports(tree):
-            if module in {'importlib.import_module', 'importlib.*', 'builtins.__import__', 'builtins.*'}:
-                yield f'{path}:{line}: dynamic imports are forbidden in product code'
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Name) and node.id == '__import__') or (
-                isinstance(node, ast.Attribute) and node.attr in {'import_module', '__import__'}
-            ):
-                yield f'{path}:{node.lineno}: dynamic imports are forbidden in product code'
+        yield from _dynamic_violations(path, tree)
+
+
+def _dynamic_violations(path: str, tree: ast.AST) -> Iterator[str]:
+    module_aliases = {'importlib': 'importlib', 'builtins': 'builtins'}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in {'importlib', 'builtins'}:
+                    module_aliases[alias.asname or alias.name] = alias.name
+    for module, line in absolute_imports(tree):
+        if module in {'importlib.import_module', 'importlib.*', 'builtins.__import__', 'builtins.*'}:
+            yield f'{path}:{line}: dynamic imports are forbidden in product code'
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Name) and node.id == '__import__') or (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and (module_aliases.get(node.value.id), node.attr)
+            in {('importlib', 'import_module'), ('builtins', '__import__')}
+        ):
+            yield f'{path}:{node.lineno}: dynamic imports are forbidden in product code'
 
 
 def inside(root: Path, value: str) -> bool:
     return not Path(value).is_absolute() and (root / value).resolve().is_relative_to(root)
 
 
+CONTROLLER_JOBS = ('controller-checks', 'controller-tests', 'controller-image')
+CI_JOBS = ('paths', 'boundaries', 'secrets', *CONTROLLER_JOBS, 'daemon')
+SMOKE_JOBS = {'smoke-amd64': 'linux/amd64', 'smoke-arm64': 'linux/arm64'}
+DAEMON_JOBS = ('checks', 'socket-rootless', *SMOKE_JOBS)
+PATH_OUTPUTS = ('common', 'controller', 'daemon', 'r5', 'author_mcp')
+
+
+def _required_jobs(jobs: dict[str, Any], required: tuple[str, ...], relative: Path) -> Iterator[str]:
+    for name in required:
+        if name not in jobs:
+            yield f'{relative}: missing required job {name}'
+    result = jobs.get('result', {})
+    if result.get('if') != 'always()' or set(result.get('needs', [])) != set(required):
+        yield f'{relative}: result must always aggregate all required jobs'
+    workflow = 'ci' if relative.name == 'ci.yml' else 'daemon'
+    if not any(
+        step.get('run') == f'python3 .github/scripts/ci_results.py {workflow}'
+        and not step.get('if')
+        and step.get('env', {}).get('CI_NEEDS') == '${{ toJSON(needs) }}'
+        and (workflow == 'ci' or step.get('env', {}).get('CI_R5') == '${{ inputs.r5 }}')
+        for step in result.get('steps', [])
+    ):
+        yield f'{relative}: missing required result check'
+
+
+def _daemon_conditions(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
+    for name, platform in SMOKE_JOBS.items():
+        job = jobs.get(name, {})
+        if job.get('env', {}).get('SMOKE_PLATFORM') != platform:
+            yield f'{relative}: missing required smoke platform {platform}'
+        if job.get('if') != 'inputs.r5':
+            yield f'{relative}: {name} must use its R5 path condition'
+        steps = {(step.get('if'), step.get('run')) for step in job.get('steps', [])}
+        if (
+            "runner.environment == 'github-hosted'",
+            'deploy/daemon/smoke/run.sh --disposable-linux "$SMOKE_PLATFORM"',
+        ) not in steps or ("runner.environment != 'github-hosted'", 'exit 1') not in steps:
+            yield f'{relative}: {name} must run smoke only on a GitHub-hosted runner'
+
+
 def _ci_conditions(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
-    for job in ('controller-checks', 'controller-tests', 'controller-image', 'daemon'):
+    paths = jobs.get('paths', {}).get('outputs', {})
+    for output in PATH_OUTPUTS:
+        if paths.get(output) != f'${{{{ steps.paths.outputs.{output} }}}}':
+            yield f'{relative}: missing or invalid path output {output}'
+    for job in (*CONTROLLER_JOBS, 'daemon'):
         scope = job.partition('-')[0]
         if jobs.get(job, {}).get('if') != f"needs.paths.outputs.{scope} == 'true'":
             yield f'{relative}: {job} must use its path condition'
@@ -100,19 +158,90 @@ def _verification_policy(workflow: dict[str, Any], relative: Path) -> Iterator[s
     if relative.name == 'ci.yml':
         if events != {'push': {'branches': ['main']}, 'workflow_dispatch': ''}:
             yield f'{relative}: CI must run only for main pushes and workflow_dispatch'
+        yield from _required_jobs(jobs, CI_JOBS, relative)
         yield from _ci_conditions(jobs, relative)
     else:
         if not isinstance(events, dict) or set(events) != {'workflow_call'}:
             yield f'{relative}: daemon CI must be workflow_call-only'
-        if jobs.get('smoke', {}).get('if') != 'inputs.r5':
-            yield f'{relative}: R5 must use its path condition'
+        yield from _required_jobs(jobs, DAEMON_JOBS, relative)
+        yield from _daemon_conditions(jobs, relative)
 
     for name, job in jobs.items():
         if job.get('permissions', readonly) != readonly or 'secrets' in job:
             yield f'{relative}: {name} must use read-only contents and no passed secrets'
 
 
+def _shell_commands(script: str) -> Iterator[list[str]]:
+    # Parse literal shell words across line continuations and command separators.
+    script = re.sub(r'\$\{\{.*?\}\}', 'ACTION_EXPRESSION', script, flags=re.DOTALL).replace('\\\n', ' ')
+    for line in script.splitlines():
+        words = shlex.shlex(line, posix=True, punctuation_chars=';&|()')
+        words.whitespace_split = True
+        command: list[str] = []
+        for word in words:
+            if word and set(word) <= set(';&|()'):
+                if command:
+                    yield command
+                command = []
+            else:
+                command.append(word)
+        if command:
+            yield command
+
+
+def _workflow_run(root: Path, relative: Path, script: str) -> Iterator[str]:
+    for command in _shell_commands(script):
+        for word in command:
+            value = word.partition('=')[2] if '=' in word else word
+            if '..' in Path(value).parts and not inside(root, value):
+                yield f'{relative}: shell path points outside the repository'
+                break
+        for index, word in enumerate(command):
+            args = command[index + 1 :]
+            if Path(word).name == 'git' and _external_git(args):
+                yield f'{relative}: external Git source in shell command'
+                break
+            if Path(word).name == 'docker' and _external_build(args):
+                yield f'{relative}: external Docker build input in shell command'
+                break
+
+
+def _external_git(args: list[str]) -> bool:
+    for index, verb in enumerate(args):
+        if (
+            verb in {'-C', '--git-dir', '--work-tree'}
+            and index + 1 < len(args)
+            and args[index + 1].startswith(('/', '~/'))
+        ):
+            return True
+        if verb.startswith(('--git-dir=/', '--work-tree=/', '-C/')):
+            return True
+        if verb == 'clone':
+            return True
+        if verb == 'fetch':
+            operands = [arg for arg in args[index + 1 :] if not arg.startswith('-')]
+            return (
+                any(arg in {'--all', '--multiple'} for arg in args)
+                or bool(operands and operands[0] != 'origin')
+                or any('remote.origin.' in arg or 'insteadof=' in arg.lower() for arg in args[:index])
+            )
+        if verb in {'checkout', 'switch'}:
+            return any('://' in arg or arg.startswith(('git@', '/')) for arg in args[index + 1 :])
+    return False
+
+
+def _external_build(args: list[str]) -> bool:
+    if args[:2] == ['buildx', 'build']:
+        args = args[1:]
+    if args[:1] != ['build']:
+        return False
+    return any(
+        value.startswith(('/', '~/', 'git@')) or '://' in value for arg in args[1:] if (value := arg.split('=')[-1])
+    )
+
+
 def _workflow_step(root: Path, relative: Path, fields: dict[str, Any]) -> Iterator[str]:
+    yield from _workflow_run(root, relative, fields.get('run', ''))
     reference = fields.get('uses', '')
     inputs = {key.lower(): value for key, value in fields.get('with', {}).items()}
     if reference.startswith('./'):
@@ -137,6 +266,12 @@ def inspect_workflow(root: Path, path: Path) -> Iterator[str]:
     relative = path.relative_to(root)
     if path.name in {'ci.yml', 'daemon-ci.yml'}:
         yield from _verification_policy(workflow, relative)
+    else:
+        events = workflow.get('on')
+        if events not in ('workflow_dispatch', ['workflow_dispatch']) and not (
+            isinstance(events, dict) and set(events) == {'workflow_dispatch'}
+        ):
+            yield f'{relative}: additional workflows must use workflow_dispatch only'
     for job in workflow.get('jobs', {}).values():
         for fields in [job, *job.get('steps', [])]:
             yield from _workflow_step(root, relative, fields)

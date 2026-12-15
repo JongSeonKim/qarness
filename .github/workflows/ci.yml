@@ -12,6 +12,8 @@ jobs:
   paths:
     runs-on: ubuntu-latest
     outputs:
+      common: ${{ steps.paths.outputs.common }}
+      author_mcp: ${{ steps.paths.outputs.author_mcp }}
       controller: ${{ steps.paths.outputs.controller }}
       daemon: ${{ steps.paths.outputs.daemon }}
       r5: ${{ steps.paths.outputs.r5 }}
@@ -41,6 +43,11 @@ jobs:
       - run: uv run --locked lint-imports
       - run: uv run --locked python -m backend.scripts.check_baseline_revision
       - run: uv run --locked python deploy/daemon/boundary.py
+      - name: Check repository file formats and test docstrings
+        run: |
+          for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format ruff-test-docstrings; do
+            uv run --locked prek run "$hook" --all-files
+          done
 
   secrets:
     needs: paths
@@ -130,3 +137,15 @@ jobs:
     uses: ./.github/workflows/daemon-ci.yml
     with:
       r5: ${{ needs.paths.outputs.r5 == 'true' }}
+
+  result:
+    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, daemon]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/ci_results.py ci
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}

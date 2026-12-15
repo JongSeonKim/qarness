@@ -49,14 +49,19 @@ def _select(repo: Path, event: str, before: str = '') -> subprocess.CompletedPro
         ('workers/a', {'daemon', 'r5'}),
         ('protocol/a.py', {'common', 'controller', 'daemon'}),
         ('tools/author_mcp/a.py', {'author_mcp'}),
-        ('docs/a.md', set()),
+        ('backend/alembic/versions/x.py', {'controller'}),
+        ('deploy/seaweedfs-loopback.json', {'controller'}),
+        ('.python-version', {'common', 'controller', 'daemon'}),
+        ('.dockerignore', {'common', 'controller', 'daemon'}),
+        ('.github/workflows/ci.yml', {'common', 'controller', 'daemon'}),
+        ('docs/x.md', set()),
     ],
 )
 def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
     """Select all applicable jobs across the full push, even after an empty tip commit."""
     before = _git(repo, 'rev-parse', 'HEAD')
     changed = repo / path
-    changed.parent.mkdir(parents=True)
+    changed.parent.mkdir(parents=True, exist_ok=True)
     changed.touch()
     _git(repo, 'add', path)
     _git(repo, 'commit', '-qm', 'Change path')
