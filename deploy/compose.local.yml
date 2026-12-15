@@ -9,7 +9,6 @@ services:
         BUILD_COMMIT: ${BUILD_COMMIT:-dev}
     environment:
       INSTANCE_ID: qarness-web-local
-      LOCAL_SPA_PREVIEW: "true"
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
       DATABASE_USER: qarness_web

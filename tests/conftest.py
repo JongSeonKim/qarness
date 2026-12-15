@@ -23,6 +23,11 @@ os.environ.update(
     DATABASE_PASSWORD='qarness_web_test',
     DATABASE_NAME='qarness_web_test',
     DATABASE_ECHO='false',
+    S3_ENDPOINT_URL='http://127.0.0.1:59333',
+    S3_REGION='us-east-1',
+    S3_BUCKET='qarness-web-evidence',
+    S3_ACCESS_KEY_ID='qarness-web-loopback',
+    S3_SECRET_ACCESS_KEY='qarness-web-loopback-s3',
     LOG_FILE_ENABLE='false',
     MIDDLEWARE_CORS='true',
 )

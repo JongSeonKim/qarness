@@ -54,23 +54,8 @@ async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatc
         head = await client.head('/favicon.svg')
         assert head.status_code == 200
         assert head.content == b''
-        for path in ('/', '/assets/missing.js', '/assets/outside.txt', '/favicon.ico', '/index.html'):
+        for path in ('/assets/missing.js', '/assets/outside.txt', '/favicon.ico', '/index.html'):
             assert (await client.get(path)).status_code == 404
-
-
-async def test_loopback_preview_serves_the_index(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Expose the local SPA index at the root without catching unrelated paths."""
-    (tmp_path / 'index.html').write_text('<html>console</html>')
-    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
-    monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
-    monkeypatch.setattr(registrar.settings, 'LOCAL_SPA_PREVIEW', True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
-        assert (await client.get('/')).text == '<html>console</html>'
-        assert (await client.head('/')).status_code == 200
-        assert (await client.get('/api/v1/missing')).status_code == 404
-        assert (await client.get('/index.html')).status_code == 404
 
 
 async def test_readiness_reports_unknown_installation_as_unavailable(app: FastAPI) -> None:

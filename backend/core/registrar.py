@@ -33,7 +33,6 @@ from backend.utils.serializers import MsgSpecJSONResponse
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-    from pathlib import Path
 
     from starlette.requests import Request
 
@@ -130,18 +129,16 @@ def register_router(app: FastAPI) -> None:
         responses={422: {'model': RequestValidationErrorResponse, 'description': '요청 검증 실패'}},
     )
 
-    dist = (PROJECT_ROOT / (settings.FRONTEND_DIST_DIR or FRONTEND_DIST_DIR)).resolve()
-    register_static(app, dist)
-    if settings.LOCAL_SPA_PREVIEW and not settings.PUBLIC_ORIGIN:
-        register_local_spa_preview(app, dist)
+    register_static(app)
 
     # Extra
     ensure_unique_route_names(app)
     simplify_operation_ids(app)
 
 
-def register_static(app: FastAPI, dist: Path) -> None:
+def register_static(app: FastAPI) -> None:
     """Register the console build's public assets and favicons."""
+    dist = (PROJECT_ROOT / (settings.FRONTEND_DIST_DIR or FRONTEND_DIST_DIR)).resolve()
     if (assets := dist / 'assets').is_dir() and assets.resolve().is_relative_to(dist):
         app.mount('/assets', StaticFiles(directory=assets), name='assets')
 
@@ -153,18 +150,6 @@ def register_static(app: FastAPI, dist: Path) -> None:
 
     for name in ('favicon.ico', 'favicon.svg'):
         app.add_route(f'/{name}', favicon, methods=['GET', 'HEAD'], name=name)
-
-
-def register_local_spa_preview(app: FastAPI, dist: Path) -> None:
-    """Expose the built console at the loopback development stack's root."""
-
-    def preview(_request: Request) -> FileResponse:
-        index = (dist / 'index.html').resolve()
-        if not index.is_relative_to(dist) or not index.is_file():
-            raise HTTPException(status_code=404)
-        return FileResponse(index, headers={'Cache-Control': 'no-store'})
-
-    app.add_route('/', preview, methods=['GET', 'HEAD'], name='local_spa_preview')
 
 
 def register_page(app: FastAPI) -> None:

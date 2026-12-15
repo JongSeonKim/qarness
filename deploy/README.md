@@ -9,7 +9,8 @@ BUILD_COMMIT="$(git rev-parse HEAD)" docker compose -f deploy/compose.local.yml 
 docker compose -f deploy/compose.local.yml down
 ```
 
-콘솔은 http://127.0.0.1:59010/ 에서 미리 볼 수 있다. API는 `/health`로 확인한다.
+컨트롤러는 http://127.0.0.1:59010/health 에서 확인한다. 콘솔 빌드의 정적 자산은 `/assets/`에서 제공한다.
+콘솔 페이지 진입은 E05 설치 게이트에서 연결한다.
 PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작할 때 `qarness-web-evidence` 버킷을 만든다.
 `down -v`로 내리면 DB와 S3 볼륨도 삭제된다.
 
