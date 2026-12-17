@@ -7,8 +7,6 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-from backend.core.conf import settings
-
 revision: str = '0001'
 down_revision: str | None = None
 branch_labels: str | None = None
@@ -361,6 +359,9 @@ def downgrade() -> None:
 # E05 at qarness-bmad 2d4b7e1. Guide rules adapted from qarness-legacy
 # 10eed96d backend/app/guide/content/{runner,orchestrator,author,evidence-kind}.md.
 def seed_instance() -> None:
+    # Importing settings reads the deployment environment, which revision checks run without.
+    from backend.core.conf import settings
+
     op.bulk_insert(
         sa.table('instance', sa.column('singleton', sa.Boolean), sa.column('instance_id', sa.Text)),
         [{'singleton': True, 'instance_id': settings.INSTANCE_ID}],
