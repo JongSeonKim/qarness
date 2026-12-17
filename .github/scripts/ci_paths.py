@@ -68,10 +68,16 @@ def scopes(paths: list[str]) -> dict[str, bool]:
         or (path.startswith('deploy/compose.') and path.count('/') == 1)
         for path in paths
     )
+    author_mcp = any(
+        path in CONTROLLER_FILES
+        or path.startswith(('tools/author_mcp/', 'backend/', 'tests/'))
+        or path == 'deploy/compose.ci.yml'
+        for path in paths
+    )
     return {
         'common': common,
         'controller': controller or common,
-        'author_mcp': any(path.startswith('tools/author_mcp/') for path in paths),
+        'author_mcp': author_mcp or common,
     }
 
 
@@ -98,10 +104,8 @@ def main() -> int:
         print('- Always run: path selection, full-history Gitleaks, boundaries and Alembic baseline.', file=stream)
         controller = 'selected' if selected['controller'] else 'skipped (no controller or common paths changed)'
         print(f'- Controller: {controller}.', file=stream)
-        author_reason = (
-            'independent CI starts in story 5.2' if selected['author_mcp'] else 'no author MCP paths changed'
-        )
-        print(f'- Author MCP: skipped ({author_reason}).', file=stream)
+        wheel = 'selected' if selected['author_mcp'] else 'skipped (no author MCP or test controller paths changed)'
+        print(f'- Author MCP wheel: {wheel}.', file=stream)
     return 0
 
 

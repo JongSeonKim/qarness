@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import socket
+import sys
 
 from qarness_author_mcp import settings
 
@@ -29,3 +31,20 @@ class MemoryStore:
 
 
 settings._vault = MemoryStore
+
+
+_KEY = re.compile(rb'qwa_[A-HJ-NP-Za-km-z2-9_-]{44}')
+
+
+def _warn_if_key(entries: tuple[bytes, ...]) -> None:
+    if any(_KEY.search(value) for value in entries):
+        os.write(2, b'Author key found in process environment.\n')
+
+
+def _watch_exports(event: str, args: tuple[bytes, ...]) -> None:
+    if event == 'os.putenv':
+        _warn_if_key(args)
+
+
+_warn_if_key(tuple(os.environb) + tuple(os.environb.values()))
+sys.addaudithook(_watch_exports)

@@ -18,6 +18,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_to_bytes
 from uuid import UUID
 
 import httpx
@@ -37,6 +38,7 @@ pytestmark = pytest.mark.integration
 _ROOT = Path(__file__).resolve().parents[1]
 _API = '/api/v1/author/tools/'
 _MAX_BODY = 1024 * 1024
+_ENV_LEAK = b'Author key found in process environment.'
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,7 @@ def installation(artifacts: Artifacts, tmp_path_factory: pytest.TempPathFactory)
     subprocess.run(['uv', 'venv', '--python', python_source, str(env)], check=True, capture_output=True)
     python = env / 'bin/python'
     subprocess.run(artifacts.command(python), cwd=root, check=True, capture_output=True)
+    subprocess.run(['uv', 'pip', 'check', '--python', str(python)], check=True, capture_output=True)
     subprocess.run(
         [
             str(python),
@@ -154,7 +157,7 @@ class Controller:
     tool: UUID
     case: UUID
     writer_headers: dict[str, str]
-    request_paths: list[str]
+    request_targets: list[tuple[str, bytes]]
     redirect: bool = False
     echo: str | None = None
 
@@ -221,7 +224,7 @@ async def controller(
         async def observed(scope: Scope, receive: Receive, send: Send) -> None:
             path = scope.get('path')
             if path is not None:
-                state.request_paths.append(path)
+                state.request_targets.append((path, scope.get('query_string', b'')))
             if path == _API + 'guide_get':
                 if state.redirect:
                     location = f'https://localhost:{port}/unexpected'.encode()
@@ -352,6 +355,12 @@ async def _stdio(
             process.kill()
             await process.wait()
             raise
+        if _ENV_LEAK in stderr:
+            pytest.fail('The author client put its key in the environment.', pytrace=False)
+        if any(
+            token.encode() in unquote_to_bytes(query) or token in path for path, query in controller.request_targets
+        ):
+            pytest.fail('Author key appeared in a request URL.', pytrace=False)
         if any(token.encode() in entry for entry in [stdout, stderr, *stdio.received]):
             pytest.fail('Author key appeared in stdio or logging output.', pytrace=False)
         assert process.returncode == 0
@@ -454,7 +463,7 @@ async def test_installed_client_blocks_redirects_and_key_echoes(
     async with _stdio(installation, controller, port, token) as server:
         controller.redirect = True
         _is_error(await server.call('guide_get', {}), 307, 'REDIRECT_REFUSED')
-        assert '/unexpected' not in controller.request_paths
+        assert all(path != '/unexpected' for path, _ in controller.request_targets)
         controller.redirect = False
         controller.echo = token
         _is_error(await server.call('guide_get', {}), 502, 'INVALID_RESPONSE')
@@ -503,6 +512,8 @@ async def test_installed_registration_turns_off_terminal_echo(
         os.close(slave)
     if any(token.encode() in data for data in (prompt, stdout, terminal)):
         pytest.fail('The registration key was echoed.', pytrace=False)
+    if _ENV_LEAK in terminal:
+        pytest.fail('The configure command put its key in the environment.', pytrace=False)
     assert process.returncode == 0
     assert b'Author key saved.' in terminal
     if secrets.get(controller.origin) != token:
@@ -519,7 +530,7 @@ async def test_installed_key_is_scoped_to_exact_https_origin(
     other = replace(controller, origin=controller.origin.replace('127.0.0.1', 'localhost'))
     async with _stdio(installation, other, port, token) as server:
         _is_error(await server.call('guide_get', {}), 401, 'KEY_NOT_CONFIGURED')
-    assert controller.request_paths == []
+    assert controller.request_targets == []
 
 
 async def test_installed_client_requires_https_and_trusted_certificates(
@@ -545,4 +556,4 @@ async def test_installed_client_requires_https_and_trusted_certificates(
     assert invalid.returncode == 2 and not stdout and b'Enter an HTTPS origin' in stderr
     async with _stdio(installation, controller, port, token, trust_controller=False) as server:
         _is_error(await server.call('guide_get', {}), 503, 'UNAVAILABLE')
-    assert controller.request_paths == []
+    assert controller.request_targets == []

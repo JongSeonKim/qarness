@@ -18,6 +18,7 @@ def main() -> int:
         print('Common changes require controller CI')
     expected = dict.fromkeys(('paths', 'boundaries', 'secrets'), 'success')
     expected.update(dict.fromkeys(CONTROLLER, 'success' if outputs.get('controller') == 'true' else 'skipped'))
+    expected['author-mcp-wheel'] = 'success' if outputs.get('author_mcp') == 'true' else 'skipped'
 
     failed = bool(invalid) or common_requires_controller
     for name, wanted in expected.items():

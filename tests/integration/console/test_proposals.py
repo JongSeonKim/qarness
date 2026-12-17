@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import DBAPIError
 
 from backend.app.catalog import model as catalog_model
 from backend.app.catalog.service import projects, test_cases, tools
@@ -113,8 +114,11 @@ async def _seed_proposal(
     *,
     review: bool = False,
     proposal_key: str = 'P-1',
+    existing_target: tuple[UUID, str] | None = None,
 ) -> Proposal:
-    target, target_key = await _asset(db, actors, entity, head) if head is not None else (None, None)
+    target, target_key = existing_target or (
+        await _asset(db, actors, entity, head) if head is not None else (None, None)
+    )
     proposal = Proposal(
         id=uuid4(),
         project_id=actors.project,
@@ -247,6 +251,8 @@ async def _restrict(db: AsyncSession, actors: ProjectActors, state: str, token: 
             ])
     elif state == 'outside':
         await db.execute(delete(AccountProject).where(AccountProject.account_id == actors.writer))
+    elif state == 'inactive':
+        (await db.get_one(Account, actors.writer)).status = 'disabled'
     elif state in ('expired', 'restricted'):
         actor = await sessions.authenticate(db, token)
         session = await db.get_one(WebSession, actor.session.id)
@@ -381,6 +387,7 @@ async def test_decided_tab_orders_by_instant_and_filters_audit(
     async with isolated_db.begin() as db:
         first = await _seed_proposal(db, project_actors, 'tc')
         second = await _seed_proposal(db, project_actors, 'tool', proposal_key='P-2')
+        first.submitted_at = second.submitted_at + timedelta(days=1)
     headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'scope-is-per-path'}
     async with client_for_console() as client:
         for row, payload in [(first, {'decision': 'approve'}), (second, {'decision': 'reject', 'reason': '중복'})]:
@@ -429,13 +436,52 @@ async def test_detail_shows_distinct_current_and_base_snapshots(
         assert (detail['base']['revision'], detail['current']['revision']) == (1, 3)
         assert (detail['base']['purpose'], detail['current']['purpose']) == ('Baseline 1', 'Baseline 3')
         assert detail['replacement'] == _TOOL and detail['canDecide']
-        filtered = await client.get(
-            f'{API}/projects/{project_actors.project}/proposals',
-            headers=headers,
-            params={'targetId': str(proposal.target_id)},
+
+
+async def test_pending_orders_by_submission_and_filters_target(
+    project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Order pending proposals by submission and filter out proposals targeting a different TC."""
+    async with isolated_db.begin() as db:
+        latest = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1)
+        oldest = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1, proposal_key='P-2')
+        oldest.submitted_at = latest.submitted_at - timedelta(days=1)
+        assert oldest.target_id is not None and oldest.target_key is not None
+        middle = await _seed_proposal(
+            db,
+            project_actors,
+            'tc',
+            'update',
+            1,
+            proposal_key='P-3',
+            existing_target=(oldest.target_id, oldest.target_key),
         )
-        assert filtered.status_code == 200
-        assert [item['proposalId'] for item in filtered.json()['items']] == [str(proposal.id)]
+        middle.submitted_at = oldest.submitted_at + timedelta(hours=1)
+    headers = await issue_session_headers(isolated_db, project_actors.writer)
+    path = f'{API}/projects/{project_actors.project}/proposals'
+    async with client_for_console() as client:
+        page = await client.get(path, headers=headers, params={'tab': 'pending'})
+        targeted = await client.get(path, headers=headers, params={'targetId': str(oldest.target_id)})
+    assert page.status_code == targeted.status_code == 200
+    assert [row['proposalId'] for row in page.json()['items']] == [str(row.id) for row in (oldest, middle, latest)]
+    assert [row['proposalId'] for row in targeted.json()['items']] == [str(oldest.id), str(middle.id)]
+
+
+@pytest.mark.parametrize('key', ['', '   '], ids=['empty', 'whitespace'])
+async def test_decision_requires_nonblank_idempotency_key(
+    project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession], key: str
+) -> None:
+    """Reject an empty or whitespace-only key and leave the proposal pending."""
+    async with isolated_db.begin() as db:
+        proposal = await _seed_proposal(db, project_actors)
+    headers = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': key}
+    async with client_for_console() as client:
+        response = await client.post(_decision_path(proposal.id), headers=headers, json={'decision': 'approve'})
+    assert_contract_error(response, 422, 'INVALID_PAYLOAD')
+    async with isolated_db() as db:
+        assert (await db.get_one(Proposal, proposal.id)).state == 'pending'
+        assert await db.get(ProposalDecision, proposal.id) is None
+        assert await db.scalar(select(RequestReplay.proposal_id)) is None
 
 
 @pytest.mark.parametrize(
@@ -444,6 +490,7 @@ async def test_detail_shows_distinct_current_and_base_snapshots(
         ('lost_write', 403, 'FORBIDDEN'),
         ('outside', 404, 'NOT_FOUND'),
         ('expired', 401, 'SESSION_EXPIRED'),
+        ('inactive', 401, 'SESSION_EXPIRED'),
         ('restricted', 403, 'PASSWORD_CHANGE_REQUIRED'),
     ],
 )
@@ -522,6 +569,78 @@ async def test_concurrent_approvals_have_one_winner(
         assert (
             await db.scalars(select(Audit.event).where(Audit.subject_type == 'proposal'))
         ).one() == 'proposal_approved'
+
+
+async def test_concurrent_updates_of_same_tc_recheck_base_after_project_lock(
+    project_actors: ProjectActors,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Serialize approvals for two proposals on the same TC before either applies its change."""
+    async with isolated_db.begin() as db:
+        first = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1)
+        assert first.target_id is not None and first.target_key is not None
+        second = await _seed_proposal(
+            db,
+            project_actors,
+            'tc',
+            'update',
+            1,
+            proposal_key='P-2',
+            existing_target=(first.target_id, first.target_key),
+        )
+        second.replacement = _CASE | {'name': 'Alternative TC update'}
+    first_headers = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': 'first'}
+    second_headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'second'}
+    apply = decisions._apply
+    locked: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    release = asyncio.Event()
+
+    async def pause_first(db: AsyncSession, row: Proposal, actor_id: UUID) -> decisions.Applied:
+        if row.id == first.id:
+            pid = await db.scalar(text('SELECT pg_backend_pid()'))
+            assert isinstance(pid, int)
+            locked.set_result(pid)
+            await release.wait()
+        return await apply(db, row, actor_id)
+
+    monkeypatch.setattr(decisions, '_apply', pause_first)
+    async with client_for_console() as client, asyncio.TaskGroup() as group:
+        winner = group.create_task(
+            client.post(_decision_path(first.id), headers=first_headers, json={'decision': 'approve'})
+        )
+        try:
+            blocker = await asyncio.wait_for(locked, timeout=5)
+            async with isolated_db() as probe:
+                # A foreign-key check can hold KEY SHARE. Only the project write lock conflicts here.
+                with pytest.raises(DBAPIError) as lock_error:
+                    await probe.scalar(
+                        select(catalog_model.Project.id)
+                        .where(catalog_model.Project.id == project_actors.project)
+                        .with_for_update(read=True, key_share=True, nowait=True)
+                    )
+                assert getattr(lock_error.value.orig, 'sqlstate', None) == '55P03'
+            loser = group.create_task(
+                client.post(_decision_path(second.id), headers=second_headers, json={'decision': 'approve'})
+            )
+            async with isolated_db() as observer, asyncio.timeout(5):
+                while not await observer.scalar(  # ruff:ignore[async-busy-wait] - Poll the PostgreSQL lock catalog.
+                    text(
+                        'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted '
+                        'AND :blocker = ANY(pg_blocking_pids(pid)))'
+                    ),
+                    {'blocker': blocker},
+                ):
+                    await asyncio.sleep(0.01)
+        finally:
+            release.set()
+    assert winner.result().status_code == 200
+    assert_contract_error(loser.result(), 409, 'STALE_REVISION')
+    async with isolated_db() as db:
+        assert (await db.get_one(catalog_model.TestCase, first.target_id)).head_revision == 2
+        assert (await db.scalars(select(ProposalDecision.proposal_id))).one() == first.id
+        assert (await db.get_one(Proposal, second.id)).state == 'pending'
 
 
 async def test_approval_can_commit_while_submitter_revokes_key(

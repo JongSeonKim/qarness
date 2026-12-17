@@ -42,6 +42,7 @@ jobs:
       - run: uv run --locked lint-imports
       - run: uv run --locked python -m backend.scripts.check_baseline_revision
       - run: uv run --locked python tools/check_repository_boundaries.py
+      - run: uv run --locked pytest -n0 tests/unit/author/test_package_contract.py
       - name: Check repository file formats and test docstrings
         run: |
           for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format ruff-test-docstrings; do
@@ -129,8 +130,36 @@ jobs:
           persist-credentials: false
       - run: docker build --file deploy/controller/Dockerfile --build-arg BUILD_COMMIT=${{ github.sha }} .
 
+  author-mcp-wheel:
+    needs: paths
+    if: needs.paths.outputs.author_mcp == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            tools/author_mcp/*-requirements.lock
+            tools/author_mcp/requirements.lock
+      - run: uv python install
+      - run: docker compose -f deploy/compose.ci.yml up -d --wait --wait-timeout 90
+      - name: Check the installed author MCP wheel against a TLS controller
+        run: >-
+          uv run --locked pytest -n0 -p tests.conftest -p tests.integration.conftest
+          tools/author_mcp/tests/test_installed_wheel.py
+        env:
+          QARNESS_WEB_TEST_POSTGRES: "1"
+          QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"
+      - if: always()
+        run: docker compose -f deploy/compose.ci.yml down -v
+
   result:
-    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image]
+    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, author-mcp-wheel]
     if: always()
     runs-on: ubuntu-latest
     steps:
