@@ -7,14 +7,15 @@ from typing import TYPE_CHECKING
 
 from anyio import CapacityLimiter, to_thread
 
-from backend.app.user.crud import login_failures
-from backend.app.user.service import password_hash
-from backend.app.user.service.sessions import end_sessions
+from backend.app.user.crud import accounts as accounts_crud
+from backend.app.user.crud import login_failures as login_failures_crud
+from backend.app.user.service import accounts, password_hash, sessions
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from uuid import UUID
 
-    from backend.app.user.model import Account
+    from backend.app.user.domain.accounts import AccountState
     from backend.database import AsyncSession
 
 TEMPORARY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_'
@@ -39,12 +40,16 @@ async def new_temporary() -> tuple[str, str]:
     return value, await hash_password(value)
 
 
-async def replace_password(db: AsyncSession, account: Account, *, hashed: str, temporary: bool, now: datetime) -> None:
+async def replace_password(
+    db: AsyncSession, account_id: UUID, *, hashed: str, temporary: bool, now: datetime
+) -> AccountState:
+    account = await accounts_crud.read_account(db, account_id)
     account.password_hash = hashed
     account.must_change_password = temporary
     account.temporary_password_expires_at = now + TEMPORARY_TTL if temporary else None
     account.temporary_password_used_at = None
-    await end_sessions(db, account, now=now)
+    await sessions.end_sessions(db, account_id, now=now)
+    return accounts.account_state(account)
 
 
 class FailureLimit:
@@ -54,10 +59,10 @@ class FailureLimit:
 
     async def lock(self, db: AsyncSession) -> None:
         ids = {int.from_bytes(bytes.fromhex(key[:16]), signed=True) for key in (self.email_key, self.ip_key)}
-        await login_failures.lock_failure_keys(db, ids)
+        await login_failures_crud.lock_failure_keys(db, ids)
 
     async def retry_after(self, db: AsyncSession, *, now: datetime) -> int:
-        thresholds = await login_failures.failure_thresholds(
+        thresholds = await login_failures_crud.failure_thresholds(
             db,
             email_key=self.email_key,
             email_limit=5,
@@ -69,7 +74,7 @@ class FailureLimit:
         return math.ceil((unlock_at - now).total_seconds())
 
     async def record(self, db: AsyncSession, *, now: datetime) -> None:
-        await login_failures.record_failure(
+        await login_failures_crud.record_failure(
             db,
             email_key=self.email_key,
             ip_key=self.ip_key,

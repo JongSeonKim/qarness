@@ -69,6 +69,7 @@ class TestCaseStep(Base):
 class TestCaseTool(Base):
     __tablename__ = 'tc_revision_tool'
     __table_args__ = (
+        ForeignKeyConstraint(['tool_id', 'tool_revision'], ['tool_revision.tool_id', 'tool_revision.revision']),
         ForeignKeyConstraint(['tc_id', 'revision'], ['tc_revision.tc_id', 'tc_revision.revision']),
         ForeignKeyConstraint(['project_id', 'tc_id'], ['tc.project_id', 'tc.id']),
         ForeignKeyConstraint(['project_id', 'tool_id'], ['tool.project_id', 'tool.id']),
@@ -77,4 +78,5 @@ class TestCaseTool(Base):
     tc_id: Mapped[UUID] = mapped_column(primary_key=True)
     revision: Mapped[int] = mapped_column(primary_key=True)
     tool_id: Mapped[UUID] = mapped_column(primary_key=True)
+    tool_revision: Mapped[int]
     project_id: Mapped[UUID]

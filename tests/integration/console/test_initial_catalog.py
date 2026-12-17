@@ -1,16 +1,23 @@
+import json
+
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
 
-from backend.app.catalog.model import ProjectDeletion
+from sqlalchemy import select
+
+from backend.app.catalog.model import ProjectDeletion, SutTarget
+from backend.app.catalog.model import TestCaseTool as CaseTool
 from backend.app.user.model import Account
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
+from backend.core.conf import settings
 from tests.support.console_accounts import API, actor_headers, assert_contract_error, client_for_console, session_cookie
 
 if TYPE_CHECKING:
+    from pathlib import Path
     from uuid import UUID
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -25,10 +32,13 @@ async def _headers(sessions: async_sessionmaker[AsyncSession], user_id: UUID) ->
 
 
 async def test_project_prefix_and_sut_references(
-    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Protect the prefix, reserve a deleted prefix and store versioned SUT references without secrets."""
     admin = await _headers(isolated_db, administrator)
+    secret_version = uuid4()
+    monkeypatch.setattr(settings, 'SUT_SECRET_DIRECTORY', tmp_path)
+    monkeypatch.setattr(settings, 'SUT_SECRET_VERSIONS', {'QA_ACCOUNT': secret_version})
     async with isolated_db.begin() as db:
         db.add(
             ProjectDeletion(
@@ -72,12 +82,54 @@ async def test_project_prefix_and_sut_references(
         )
         assert_contract_error(invalid, 422, 'INVALID_PAYLOAD')
         assert 'synthetic fixture' not in invalid.text
-        changed = await client.post(f'{url}/sut-targets', headers=admin, json=body)
+        request_url = f'{url}/sut-targets'
+        assert_contract_error(await client.post(request_url, headers=admin, json=body), 422, 'INVALID_PAYLOAD')
+        secret = tmp_path / f'sut_{secret_version}'
+        metadata = {
+            'instanceId': settings.INSTANCE_ID,
+            'projectId': item['id'],
+            'targetName': 'default',
+            'url': target['url'],
+            'kind': 'account',
+            'version': str(secret_version),
+            'credentials': {'username': 'synthetic-user', 'password': 'synthetic-password'},
+        }
+        for mismatch in (
+            {'instanceId': 'foreign'},
+            {'projectId': str(uuid4())},
+            {'targetName': 'other'},
+            {'url': target['url'] + '/'},
+            {'kind': 'api_key'},
+            {'version': str(uuid4())},
+            {'credentials': {}},
+        ):
+            secret.write_text(json.dumps(metadata | mismatch))
+            response = await client.post(request_url, headers=admin, json=body)
+            assert_contract_error(response, 422, 'INVALID_PAYLOAD')
+            assert 'synthetic-password' not in response.text
+        secret.write_text(json.dumps(metadata))
+        changed = await client.post(request_url, headers=admin, json=body)
         assert changed.status_code == 200 and changed.json()['version'] == 1
         assert_contract_error(await client.post(f'{url}/sut-targets', headers=admin, json=body), 409, 'STALE_REVISION')
         assert (await client.get(url, headers=admin)).json()['sutTargets'] == changed.json()
         same = await client.post(f'{url}/sut-targets', headers=admin, json=body | {'expectedVersion': 1})
         assert same.json() == changed.json()
+        assert changed.json()['targets'][0]['testAccountRef'] == 'secret://QA_ACCOUNT'
+        assert str(secret_version) not in changed.text and 'synthetic-password' not in changed.text
+    async with isolated_db() as db:
+        stored = (await db.scalars(select(SutTarget))).one()
+        assert stored.test_account_ref == secret_version
+        assert stored.test_account_name == 'QA_ACCOUNT'
+    rotated = uuid4()
+    monkeypatch.setattr(settings, 'SUT_SECRET_VERSIONS', {'QA_ACCOUNT': rotated})
+    (tmp_path / f'sut_{rotated}').write_text(json.dumps(metadata | {'version': str(rotated)}))
+    async with client_for_console() as client:
+        untouched = await client.get(url, headers=admin)
+        assert untouched.json()['sutTargets']['version'] == 1
+        changed = await client.post(request_url, headers=admin, json=body | {'expectedVersion': 1})
+        assert changed.json()['version'] == 2
+    async with isolated_db() as db:
+        assert await db.scalar(select(SutTarget.test_account_ref)) == rotated
 
 
 async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
@@ -126,6 +178,12 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         case = created_case.json()
         assert (case['key'], case['revision'], case['steps'][0]['stepNo']) == ('AA-001', 1, 1)
         case_url = f'{first_url}/test-cases/{case["id"]}'
+        edit_tool = await client.put(
+            f'{first_url}/tools/{tool_id}',
+            headers=member,
+            json=tool_input | {'expectedRevision': 1, 'purpose': 'New purpose'},
+        )
+        assert edit_tool.json()['revision'] == 2
         updated = await client.put(
             case_url,
             headers=member,
@@ -145,6 +203,9 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         )
         assert (await client.put(access, headers=admin, json={'projectIds': []})).status_code == 204
         assert_contract_error(await client.get(case_url, headers=member), 404, 'NOT_FOUND')
+    async with isolated_db() as db:
+        pins = (await db.execute(select(CaseTool.revision, CaseTool.tool_revision).order_by(CaseTool.revision))).all()
+        assert pins == [(1, 1), (2, 2)]
 
 
 async def test_role_changes_preserve_an_active_admin(

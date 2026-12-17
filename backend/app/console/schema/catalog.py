@@ -47,8 +47,8 @@ class CreateProject(ProjectName):
 class ProjectView(WireOutput):
     id: UUID
     key: ProjectKey
-    name: str
-    tc_count: int
+    name: Name
+    tc_count: int = Field(ge=0)
 
 
 class TargetInput(WireModel):
@@ -65,7 +65,8 @@ class TargetInput(WireModel):
 
 
 class TargetView(WireOutput, TargetInput):
-    pass
+    kind: Literal['none', 'account', 'api_key']
+    test_account_ref: SecretReference | None
 
 
 class TargetListChange(WireModel):
@@ -80,20 +81,28 @@ class TargetListChange(WireModel):
 
 
 class TargetList(WireOutput):
-    version: int
-    targets: list[TargetView]
+    version: int = Field(ge=0)
+    targets: list[TargetView] = Field(max_length=50)
 
 
 class ProjectMember(WireOutput):
     id: UUID
     email: str
-    status: str
+    status: Literal['active', 'disabled']
 
 
 class ProjectDetail(ProjectView):
-    default_sut_urls: dict[str, str] | None
+    default_sut_urls: Annotated[dict[TargetName, SutAddress], Field(min_length=1, max_length=50)] | None
     sut_targets: TargetList | None
     accounts: list[ProjectMember]
+
+    @model_validator(mode='after')
+    def validate_management_fields(self) -> ProjectDetail:
+        if self.sut_targets is None and self.accounts:
+            raise ValueError('Account details require management fields')
+        if bool(self.sut_targets and self.sut_targets.targets) != (self.default_sut_urls is not None):
+            raise ValueError('Default addresses require SUT targets')
+        return self
 
 
 class ProjectAssignments(WireModel):
@@ -119,7 +128,7 @@ class StepInput(WireModel):
     step_no: Annotated[StrictInt, Field(ge=1)] | None = None
 
 
-class CaseInput(WireModel):
+class CaseFields(WireModel):
     name: Name
     outline_markdown: Markdown
     exclusive_run: StrictBool
@@ -127,13 +136,21 @@ class CaseInput(WireModel):
     tool_ids: list[UUID] = Field(default_factory=list, max_length=100, json_schema_extra={'uniqueItems': True})
 
     @model_validator(mode='after')
-    def unique_tools(self) -> CaseInput:
+    def unique_tools(self) -> CaseFields:
         if len(set(self.tool_ids)) != len(self.tool_ids):
             raise ValueError('Tool IDs must be unique')
         return self
 
 
-class CaseChange(CaseInput):
+class CaseInput(CaseFields):
+    @model_validator(mode='after')
+    def new_steps_only(self) -> CaseInput:
+        if any(step.step_no is not None for step in self.steps):
+            raise ValueError('A new TC cannot reuse step numbers')
+        return self
+
+
+class CaseChange(CaseFields):
     expected_revision: StrictInt = Field(ge=1)
 
 
@@ -150,22 +167,23 @@ class ToolChange(ToolInput):
 
 class CatalogItem(WireOutput):
     id: UUID
-    key: str
-    name: str
-    revision: int
+    key: Name
+    name: Name
+    revision: int = Field(ge=1)
 
 
 class StepView(WireOutput):
     title: str
     body_markdown: str
-    step_no: int
+    step_no: int = Field(ge=1)
 
 
 class CaseOutput(CatalogItem):
-    outline_markdown: str
-    exclusive_run: bool
-    steps: list[StepView]
-    tool_ids: list[UUID]
+    key: Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9]{1,11}-[0-9]{3,}$')]
+    outline_markdown: Markdown
+    exclusive_run: StrictBool
+    steps: list[StepView] = Field(min_length=1, max_length=100)
+    tool_ids: list[UUID] = Field(max_length=100, json_schema_extra={'uniqueItems': True})
 
 
 class ToolOutput(CatalogItem):

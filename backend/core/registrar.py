@@ -22,7 +22,7 @@ from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.response.response_schema import RequestValidationErrorResponse
 from backend.core import install_guide as guide_assets
-from backend.core import installation, isolation_checks, system_checks
+from backend.core import installation, isolation_checks, sut_secrets, system_checks
 from backend.core.conf import settings
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -54,7 +54,7 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
 
     task = asyncio.create_task(app.state.run_system_checks())
     rejection_task = asyncio.create_task(
-        isolation_checks.persist_rejections(async_db_session, settings.INSTANCE_ID, app.state.isolation_rejections)
+        isolation_checks.persist_rejections(async_db_session, settings.INSTANCE_ID, app.state.isolation_spool)
     )
     audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
     audit_task = (
@@ -112,11 +112,16 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         except Exception:
             # Keep public liveness and help available when the storage adapter cannot initialize.
             evidence_client = None
-    check_storage = partial(installation.check_evidence_storage, evidence_client, settings.S3_BUCKET)
+    check_storage = partial(
+        installation.check_evidence_storage, evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID
+    )
+    app.state.resolve_sut_secret = partial(
+        sut_secrets.resolve, settings.SUT_SECRET_DIRECTORY, settings.SUT_SECRET_VERSIONS, settings.INSTANCE_ID
+    )
     app.state.install_guide = install_guide.parse_install_guide(settings.INSTALL_GUIDE_URL)
     app.state.evidence_client = evidence_client
-    app.state.isolation_rejections = asyncio.Queue(maxsize=256)
-    app.state.report_isolation = partial(isolation_checks.enqueue_rejection, app.state.isolation_rejections)
+    app.state.isolation_spool = isolation_checks.instance_spool(settings.ISOLATION_SPOOL_DIR, settings.INSTANCE_ID)
+    app.state.report_isolation = partial(isolation_checks.report_rejection, app.state.isolation_spool)
     app.state.read_entry_state = partial(
         installation.read_entry_state, check_storage=check_storage, report=app.state.report_isolation
     )

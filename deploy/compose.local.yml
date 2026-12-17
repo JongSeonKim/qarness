@@ -11,6 +11,7 @@ services:
           python -c 'from secrets import token_urlsafe; print(token_urlsafe(48))' > /tmp/qarness-web-local-signing-key
         fi
         export JWT_SIGNING_KEY="$$(cat /tmp/qarness-web-local-signing-key)"
+        python -m backend.scripts.init_local_evidence
         python -m backend.scripts.migrate_local
         exec python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
     build:

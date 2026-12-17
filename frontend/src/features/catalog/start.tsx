@@ -6,6 +6,19 @@ import type { CurrentUser } from '@/api/schema.gen'
 
 import { noProject } from './project-messages'
 
+function ChecklistStatus({ complete }: { complete: boolean }) {
+  return complete ? (
+    <span className="inline-flex items-center gap-1">
+      <span aria-hidden="true" className="text-green-700">
+        ✓
+      </span>
+      완료
+    </span>
+  ) : (
+    <span>미완료</span>
+  )
+}
+
 export function StartChecklist({ user }: { user: CurrentUser }) {
   const query = useQuery(projectList(user.id))
   if (query.isPending) return <p role="status">시작 상태를 확인하는 중</p>
@@ -19,23 +32,26 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
       <h1>시작 체크리스트</h1>
       <ol className="stack">
         <li className="rounded-lg border bg-white p-4">
-          <strong>프로젝트</strong> · {first ? '완료' : '미완료'}
+          <strong>프로젝트</strong> · <ChecklistStatus complete={Boolean(first)} />
           {first ? <p>{projects.map((project) => project.name).join(', ')}</p> : <p>{noProject(user.isAdmin)}</p>}
           {!first && user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
         </li>
         <li className="rounded-lg border bg-white p-4">
-          <strong>TC</strong> · {hasCase ? '완료' : '미완료'}
+          <strong>TC</strong> · <ChecklistStatus complete={hasCase} />
           {first && !hasCase && (
-            <p>
-              이 프로젝트에 TC가 없습니다.{' '}
-              <Link to="/tcs" search={{ project: first.key }}>
-                TC 만들기
-              </Link>
-            </p>
+            <>
+              <p>
+                이 프로젝트에 TC가 없습니다.{' '}
+                <Link to="/tcs" search={{ project: first.key }}>
+                  TC 만들기
+                </Link>
+              </p>
+              <p>작성 Agent로 TC를 제안받을 수 있습니다.</p>
+            </>
           )}
         </li>
         <li className="rounded-lg border bg-white p-4">
-          <strong>실행 환경</strong> · 미완료
+          <strong>실행 환경</strong> · <ChecklistStatus complete={false} />
           <div className="flex flex-wrap items-center gap-2">
             <button disabled aria-describedby="start-device">
               실행 환경 연결하기
@@ -44,7 +60,7 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
           </div>
         </li>
         <li className="rounded-lg border bg-white p-4">
-          <strong>첫 회차</strong> · 미완료
+          <strong>첫 회차</strong> · <ChecklistStatus complete={false} />
           <div className="flex flex-wrap items-center gap-2">
             <button disabled aria-describedby="start-round">
               새 회차

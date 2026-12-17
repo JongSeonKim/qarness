@@ -18,7 +18,7 @@ from backend.common.exception.contract_failure import ContractFailureError
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from backend.app.console.schema.catalog import CaseInput, ToolInput
+    from backend.app.console.schema.catalog import CaseFields, ToolInput
     from backend.database import AsyncSession
 
 
@@ -33,7 +33,7 @@ async def require_permission(db: AsyncSession, actor: sessions.Principal, code: 
 
 async def project_for(
     db: AsyncSession, actor: sessions.Principal, project_id: UUID, *, lock: bool = False
-) -> projects.Project:
+) -> projects.ProjectRecord:
     project = await projects.read_project(db, project_id, await project_scope(db, actor), lock=lock)
     if project is None:
         raise ContractFailureError('NOT_FOUND')
@@ -49,12 +49,12 @@ async def project_view(db: AsyncSession, actor: sessions.Principal, project_id: 
     return ProjectDetail(
         id=project.id,
         name=project.name,
-        key=project.project_key,
+        key=project.key,
         tc_count=details[0].tc_count,
         default_sut_urls={item.name: item.url for item in targets.targets} or None if targets else None,
         sut_targets=targets,
         accounts=[
-            ProjectMember(id=member.id, email=member.email_norm, status=member.status)
+            ProjectMember.model_validate({'id': member.id, 'email': member.email_norm, 'status': member.status})
             for member in members
             if member.email_norm is not None
         ],
@@ -98,7 +98,7 @@ async def update_assignments(
     )
 
 
-def case_content(body: CaseInput) -> assets.CaseContent:
+def case_content(body: CaseFields) -> assets.CaseContent:
     return assets.CaseContent(
         body.name,
         body.outline_markdown,

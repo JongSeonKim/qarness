@@ -45,5 +45,13 @@ async def test_public_install_guide_vectors(
         assert f'({link.split("/")[2].split(":")[0]})' in public.text
     else:
         assert 'href=' not in public.text
-        assert '설치 도구 주소를 관리자에게 확인하세요.' in public.text
+        assert '관리자에게 설치 안내 주소를 문의하세요.' in public.text
     gate.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    'host', ['mirror.internal', 'mirror.local', 'mirror.localhost', 'mirror.home.arpa', 'HOME.ARPA']
+)
+def test_installation_address_rejects_private_domains(host: str) -> None:
+    """Keep private DNS suffixes out of public installation links."""
+    assert registrar.install_guide.parse_install_guide(f'https://{host}/download').rejected

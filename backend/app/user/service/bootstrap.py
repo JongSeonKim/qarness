@@ -3,7 +3,9 @@ from uuid import UUID, uuid4
 
 from pwdlib import PasswordHash
 
-from backend.app.user.crud import accounts, rbac
+from backend.app.user import model as user_model
+from backend.app.user.crud import accounts as accounts_crud
+from backend.app.user.crud import rbac as rbac_crud
 from backend.app.user.domain import (
     ADMIN_PERMISSIONS,
     BUILTIN_ROLES,
@@ -11,7 +13,6 @@ from backend.app.user.domain import (
     normalize_email,
     validate_password,
 )
-from backend.app.user.model import Account, AccountRole, AgentProfile
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -37,15 +38,15 @@ def validate_human_password(password: str) -> str:
 
 
 async def has_humans(db: AsyncSession) -> bool:
-    return await accounts.has_humans(db)
+    return await accounts_crud.has_humans(db)
 
 
 async def has_active_admin(db: AsyncSession) -> bool:
-    return await accounts.has_active_admin(db)
+    return await accounts_crud.has_active_admin(db)
 
 
 async def has_rbac_seed(db: AsyncSession) -> bool:
-    roles, permissions, grants = await rbac.read_seed_grants(db)
+    roles, permissions, grants = await rbac_crud.read_seed_grants(db)
     expected_grants = {('admin', code) for code in ADMIN_PERMISSIONS} | {('user', code) for code in QA_PERMISSIONS}
     return roles == BUILTIN_ROLES and permissions == ADMIN_PERMISSIONS and grants == expected_grants
 
@@ -54,9 +55,9 @@ async def add_human(
     db: AsyncSession, *, email: str, hashed_password: str, role: str, temporary_until: datetime | None = None
 ) -> UUID:
     account_id = uuid4()
-    await accounts.insert_human(
+    await accounts_crud.insert_human(
         db,
-        Account(
+        user_model.Account(
             id=account_id,
             email_norm=email,
             password_hash=hashed_password,
@@ -65,10 +66,10 @@ async def add_human(
             must_change_password=temporary_until is not None,
             temporary_password_expires_at=temporary_until,
         ),
-        AccountRole(account_id=account_id, role=role),
+        user_model.AccountRole(account_id=account_id, role=role),
         [
-            AgentProfile(id=uuid4(), owner_id=account_id, kind='tc_default', name='실행 기본'),
-            AgentProfile(id=uuid4(), owner_id=account_id, kind='review_default', name='검토 기본'),
+            user_model.AgentProfile(id=uuid4(), owner_id=account_id, kind='tc_default', name='실행 기본'),
+            user_model.AgentProfile(id=uuid4(), owner_id=account_id, kind='review_default', name='검토 기본'),
         ],
     )
     return account_id

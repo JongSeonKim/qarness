@@ -54,6 +54,8 @@ and inject them so tests can substitute them.
 
 Route modules use schemas for body, path and query validation and never import
 `pydantic` or `pydantic_core` directly. Lower layers cannot import routes.
+Services import CRUD as modules. A service does not re-export CRUD functions or ORM types or return ORM objects to other features.
+
 Services, API and domain packages do not import SQLAlchemy, including under
 `TYPE_CHECKING`. Use the `AsyncSession` type exposed by `backend.database`
 when annotating a supplied session. CRUD translates database errors into

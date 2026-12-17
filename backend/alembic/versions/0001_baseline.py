@@ -206,10 +206,11 @@ def upgrade() -> None:
         sa.Column('name', sa.Text(), nullable=False),
         sa.Column('url', sa.Text(), nullable=False),
         sa.Column('kind', sa.Text(), nullable=False),
-        sa.Column('test_account_ref', sa.Text(), nullable=True),
+        sa.Column('test_account_ref', sa.Uuid(), nullable=True),
+        sa.Column('test_account_name', sa.Text(), nullable=True),
         sa.CheckConstraint(
-            "(kind = 'none' AND test_account_ref IS NULL) OR "
-            "(kind IN ('account', 'api_key') AND test_account_ref IS NOT NULL)",
+            "(kind = 'none' AND test_account_ref IS NULL AND test_account_name IS NULL) OR "
+            "(kind IN ('account', 'api_key') AND test_account_ref IS NOT NULL AND test_account_name IS NOT NULL)",
             name='ck_sut_target_account',
         ),
         sa.CheckConstraint("name ~ '^[a-z][a-z0-9_]*$'", name='ck_sut_target_name'),
@@ -306,6 +307,7 @@ def upgrade() -> None:
         sa.Column('tc_id', sa.Uuid(), nullable=False),
         sa.Column('revision', sa.Integer(), nullable=False),
         sa.Column('tool_id', sa.Uuid(), nullable=False),
+        sa.Column('tool_revision', sa.Integer(), nullable=False),
         sa.Column('project_id', sa.Uuid(), nullable=False),
         sa.ForeignKeyConstraint(
             ['project_id', 'tc_id'],
@@ -319,6 +321,7 @@ def upgrade() -> None:
             ['tc_id', 'revision'],
             ['tc_revision.tc_id', 'tc_revision.revision'],
         ),
+        sa.ForeignKeyConstraint(['tool_id', 'tool_revision'], ['tool_revision.tool_id', 'tool_revision.revision']),
         sa.PrimaryKeyConstraint('tc_id', 'revision', 'tool_id'),
     )
     op.add_column('project', sa.Column('sut_targets_version', sa.Integer(), server_default='0', nullable=False))

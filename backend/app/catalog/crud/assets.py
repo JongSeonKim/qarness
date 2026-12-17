@@ -83,11 +83,13 @@ async def case_details(db: AsyncSession, head: TestCase, revision: int) -> tuple
     return list(steps), list(tools)
 
 
-async def has_tools(db: AsyncSession, project_id: UUID, tool_ids: tuple[UUID, ...]) -> bool:
+async def tool_revisions(db: AsyncSession, project_id: UUID, tool_ids: tuple[UUID, ...]) -> dict[UUID, int]:
     if not tool_ids:
-        return True
-    found = await db.scalars(select(Tool.id).where(Tool.project_id == project_id, Tool.id.in_(tool_ids)))
-    return set(found) == set(tool_ids)
+        return {}
+    rows = await db.execute(
+        select(Tool.id, Tool.head_revision).where(Tool.project_id == project_id, Tool.id.in_(tool_ids))
+    )
+    return dict(rows.all())
 
 
 async def insert_case_revision(

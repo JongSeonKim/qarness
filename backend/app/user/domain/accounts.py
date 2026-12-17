@@ -1,11 +1,12 @@
 import string
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from email_validator import validate_email
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
 
@@ -14,6 +15,29 @@ class AccountIdentity:
     id: UUID
     email: str
     epoch: int
+
+
+@dataclass(frozen=True, slots=True)
+class AccountSummary:
+    id: UUID
+    email_norm: str | None
+    status: str
+    session_epoch: int
+    must_change_password: bool
+    temporary_password_expires_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class AccountState(AccountSummary):
+    password_hash: str | None = field(repr=False)
+    temporary_password_used_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionState:
+    id: UUID
+    expires_at: datetime
+    scope: str
 
 
 QA_PERMISSIONS = frozenset({'console.qa.read', 'console.qa.write'})

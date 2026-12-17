@@ -1,7 +1,7 @@
 from itertools import starmap
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.catalog.domain.projects import ProjectKeyTakenError, ProjectSummary
@@ -72,18 +72,48 @@ async def list_targets(db: AsyncSession, project_id: UUID) -> list[SutTarget]:
 
 async def replace_targets(db: AsyncSession, project: Project, targets: list[Target]) -> None:
     current = await list_targets(db, project.id)
-    desired = [(target.name, target.url, target.kind, target.test_account_ref) for target in targets]
-    if [(row.name, row.url, row.kind, row.test_account_ref) for row in current] == desired:
+    desired = [
+        (
+            target.name,
+            target.url,
+            target.kind,
+            target.test_account_version,
+            target.test_account_ref.removeprefix('secret://') if target.test_account_ref is not None else None,
+        )
+        for target in targets
+    ]
+    if [(row.name, row.url, row.kind, row.test_account_ref, row.test_account_name) for row in current] == desired:
         return
     await db.execute(delete(SutTarget).where(SutTarget.project_id == project.id))
     db.add_all(
         SutTarget(
             project_id=project.id,
-            name=target.name,
-            url=target.url,
-            kind=target.kind,
-            test_account_ref=target.test_account_ref,
+            name=name,
+            url=url,
+            kind=kind,
+            test_account_ref=version,
+            test_account_name=alias,
         )
-        for target in targets
+        for name, url, kind, version, alias in desired
     )
     project.sut_targets_version += 1
+    await db.flush()
+
+
+async def rename_project(db: AsyncSession, project_id: UUID, name: str) -> bool:
+    changed = await db.scalar(
+        update(Project).where(Project.id == project_id, Project.name != name).values(name=name).returning(Project.id)
+    )
+    return changed is not None
+
+
+async def issue_case_key(db: AsyncSession, project_id: UUID) -> str:
+    prefix, number = (
+        await db.execute(
+            update(Project)
+            .where(Project.id == project_id)
+            .values(last_tc_no=Project.last_tc_no + 1)
+            .returning(Project.project_key, Project.last_tc_no)
+        )
+    ).one()
+    return f'{prefix}-{number:03}'

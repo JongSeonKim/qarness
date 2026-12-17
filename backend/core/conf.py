@@ -80,6 +80,9 @@ class Settings(BaseSettings):
         default=None, validation_alias='QARNESS_INSTALL_GUIDE_OPERATOR', repr=False
     )
     INSTALL_GUIDE_CHANGE_ID: UUID | None = Field(default=None, validation_alias='QARNESS_INSTALL_GUIDE_CHANGE_ID')
+    ISOLATION_SPOOL_DIR: Path = Path('/var/lib/qarness/isolation')
+    SUT_SECRET_DIRECTORY: Path = Path('/run/secrets')
+    SUT_SECRET_VERSIONS: dict[str, UUID] = Field(default_factory=dict)
     DEPLOYMENT_CHANNEL: Literal['test', 'production'] = 'test'
 
     ##################################################

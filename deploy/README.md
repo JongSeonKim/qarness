@@ -35,6 +35,18 @@ docker compose -p qarness-web-local -f deploy/compose.local.yml down -v && docke
 
 `0001` 동결과 동결 이후 CI 대조는 첫 운영 배포 때 소유자가 승인한 서명 배포 기록을 기준으로 도입한다.
 
+## 인스턴스 격리
+
+로컬 Compose와 CI는 전용 증거 버킷의 `.qarness/installation-id` 객체를 한 번 생성한다. 객체 본문은 줄바꿈 없는 `INSTANCE_ID` 문자열이다. 다른 환경에서는 전용 버킷을 만드는 배포 주체가 표식을 작성하고 컨트롤러에 읽기 권한을 부여한다. 진입 점검은 표식이 일치해야 통과한다.
+
+`ISOLATION_SPOOL_DIR`의 기본 경로는 `/var/lib/qarness/isolation`이다. 컨트롤러를 교체할 때도 거절 기록을 재시도할 수 있도록 쓰기 가능한 영속 저장소로 유지한다. 로컬 Compose는 `controller_state` 볼륨에 보관한다.
+
+## SUT 테스트 계정
+
+`SUT_SECRET_VERSIONS`에 웹 참조 이름과 현재 버전 UUID의 대응을 JSON 객체로 설정한다. 예를 들어 `secret://QA_ACCOUNT`에는 `QA_ACCOUNT` 키를 사용한다. `SUT_SECRET_DIRECTORY`는 기본 `/run/secrets`이며, 이 디렉터리의 `sut_<UUID>` JSON 파일을 컨트롤러에 읽기 전용으로 제공한다.
+
+파일에는 `instanceId`, `projectId`, `targetName`, `url`(주소 원문), `kind`, `version`과 `credentials`를 제공한다. `credentials`는 `account`의 경우 `username`과 `password`, `api_key`의 경우 `apiKey`를 담는다. 계정을 교체할 때는 새 UUID로 파일을 만든 뒤 대응을 변경한다. 새 SUT 저장부터 해당 UUID를 연결한다.
+
 ## 공개 설치 안내
 
 `QARNESS_INSTALL_GUIDE_URL`에 공개 HTTPS 주소를 설정하고 컨트롤러를 재시작하면 `/settings/help#s-install`에 링크와 호스트가 표시된다. 설정을 삭제하면 링크가 사라진다. 배포 환경에서 `QARNESS_INSTALL_GUIDE_OPERATOR`와 `QARNESS_INSTALL_GUIDE_CHANGE_ID`로 운영자 이름과 변경 요청 UUID를 전달할 수 있다.

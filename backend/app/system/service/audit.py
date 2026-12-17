@@ -1,11 +1,11 @@
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from backend.app.system.crud import audit
-from backend.app.system.domain.audit import AuditEvent, AuditOutcome
+from backend.app.system import model as system_model
+from backend.app.system.crud import audit as audit_crud
+from backend.app.system.domain.audit import AuditEvent, AuditOutcome, AuditRecord
 from backend.app.system.domain.audit import AuditFilter as AuditFilter
 from backend.app.system.domain.audit import AuditPosition as AuditPosition
-from backend.app.system.model import Audit
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -25,9 +25,9 @@ def record_account_event(
     reason_code: str | None = None,
     outcome: str = 'success',
 ) -> None:
-    audit.insert_event(
+    audit_crud.insert_event(
         db,
-        Audit(
+        system_model.Audit(
             id=uuid4(),
             event=event,
             source=source,
@@ -45,9 +45,9 @@ def record_project_assignments(
     db: AsyncSession, *, request_id: UUID, actor_id: UUID, subject_id: UUID, project_ids: list[UUID]
 ) -> None:
     for project_id in project_ids:
-        audit.insert_event(
+        audit_crud.insert_event(
             db,
-            Audit(
+            system_model.Audit(
                 id=uuid4(),
                 event=AuditEvent.PROJECT_ACCESS_CHANGED,
                 source='s13',
@@ -69,18 +69,34 @@ async def list_audit(
     upper_bound: datetime,
     after: AuditPosition | None,
     limit: int,
-) -> list[Audit]:
-    return await audit.list_audit(
+) -> list[AuditRecord]:
+    rows = await audit_crud.list_audit(
         db, filters, lower_bound=lower_bound, upper_bound=upper_bound, after=after, limit=limit
     )
+    return [
+        AuditRecord(
+            row.id,
+            row.at,
+            row.source,
+            row.event,
+            row.outcome,
+            row.subject_type,
+            row.request_id,
+            row.actor_id,
+            row.subject_id,
+            row.project_id,
+            row.reason_code,
+        )
+        for row in rows
+    ]
 
 
 def record_project_event(
     db: AsyncSession, *, event: AuditEvent, project_id: UUID, actor_id: UUID, request_id: UUID
 ) -> None:
-    audit.insert_event(
+    audit_crud.insert_event(
         db,
-        Audit(
+        system_model.Audit(
             id=uuid4(),
             event=event,
             source='s13',
@@ -95,9 +111,9 @@ def record_project_event(
 
 
 def record_isolation_rejection(db: AsyncSession, *, kind: str, request_id: UUID, at: datetime) -> None:
-    audit.insert_event(
+    audit_crud.insert_event(
         db,
-        Audit(
+        system_model.Audit(
             id=uuid4(),
             event='stack_isolation_rejected',
             source='system',

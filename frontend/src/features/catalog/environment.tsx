@@ -51,6 +51,7 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
                           ? '갱신 실패'
                           : '갱신 대기'}
                     </p>
+                    {data.update.phase === 'failed' && <a href="/settings/help#update-recovery">도움말 보기</a>}
                     {data.update.error && (
                       <p>
                         {data.update.error.reason} {data.update.error.action}

@@ -153,3 +153,7 @@ async def has_admin_role(db: AsyncSession, account_id: UUID) -> bool:
 async def replace_human_role(db: AsyncSession, account_id: UUID, role: str) -> None:
     await db.execute(delete(AccountRole).where(AccountRole.account_id == account_id))
     db.add(AccountRole(account_id=account_id, role=role))
+
+
+async def read_account(db: AsyncSession, account_id: UUID) -> Account:
+    return await db.get_one(Account, account_id)

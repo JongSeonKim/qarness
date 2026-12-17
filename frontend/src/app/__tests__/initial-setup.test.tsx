@@ -79,15 +79,34 @@ function show(path: string) {
   return userEvent.setup()
 }
 
-test('접근 가능한 프로젝트와 TC만 완료하고 후속 두 동작에는 이유를 연결한다', async () => {
-  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project])))
+test.each([
+  [1, '완료', '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', '이 환경에서는 아직 회차를 만들 수 없습니다.'],
+  [0, '미완료', '먼저 TC를 하나 이상 준비하세요.', '먼저 TC를 하나 이상 준비하세요.'],
+])('시작 체크리스트는 TC 수 %i에 맞춰 항목 상태와 차단 사유를 표시한다', async (tcCount, tc, device, round) => {
+  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([{ ...project, tcCount }])))
   show('/')
-  const checklist = within(await screen.findByRole('list'))
-  expect(checklist.getByText(project.name)).toBeVisible()
-  expect(checklist.getByRole('button', { name: '실행 환경 연결하기' })).toHaveAccessibleDescription(
-    '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.',
-  )
-  expect(checklist.getByRole('button', { name: '새 회차' })).toBeDisabled()
+  const list = await screen.findByRole('list')
+  expect(within(list).getAllByRole('listitem')).toHaveLength(4)
+  for (const [name, status] of [
+    ['프로젝트', '완료'],
+    ['TC', tc],
+    ['실행 환경', '미완료'],
+    ['첫 회차', '미완료'],
+  ] as const) {
+    const line = within(list).getByText(name, { exact: true }).closest('li')
+    if (!line) throw new Error(`체크리스트에 ${name} 항목이 없습니다.`)
+    expect(within(line).getByText(status, { exact: true })).toBeVisible()
+  }
+  const connect = within(list).getByRole('button', { name: '실행 환경 연결하기' })
+  const create = within(list).getByRole('button', { name: '새 회차' })
+  expect(connect).toBeDisabled()
+  expect(connect).toHaveAccessibleDescription(device)
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription(round)
+  if (tcCount === 0) {
+    expect(within(list).getByRole('link', { name: 'TC 만들기' })).toBeVisible()
+    expect(within(list).getByText('작성 Agent로 TC를 제안받을 수 있습니다.')).toBeVisible()
+  }
 })
 
 test('미할당 사용자의 시작 화면에는 프로젝트 이름이나 관리자 메뉴가 없다', async () => {
@@ -144,6 +163,12 @@ test.each([
     show('/environment')
     expect(await screen.findByText(installation)).toBeVisible()
     expect(screen.getByText(update)).toBeVisible()
+    if (result.update?.phase === 'failed') {
+      expect(screen.getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
+        'href',
+        '/settings/help#update-recovery',
+      )
+    }
     expect(screen.getByText('연결된 실행 환경이 없습니다.')).toBeVisible()
   },
 )

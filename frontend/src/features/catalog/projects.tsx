@@ -233,9 +233,6 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
   return (
     <section className="stack">
       <h1>{item.name}</h1>
-      <p>
-        TC 번호 앞글자 <strong>{item.key}</strong>
-      </p>
       <form className="stack" onSubmit={rename} key={item.name}>
         <label>
           프로젝트 이름
@@ -246,6 +243,10 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
         </div>
       </form>
       {mutation.isError && <p role="alert">{catalogError(mutation.error)}</p>}
+      <dl className="rounded-lg border bg-white p-4">
+        <dt>TC 번호 앞글자</dt>
+        <dd className="font-semibold">{item.key}</dd>
+      </dl>
       <Targets item={item} userId={userId} />
       <div>
         <Link to="/tcs" search={{ project: item.key }}>

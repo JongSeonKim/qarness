@@ -426,5 +426,5 @@ async def test_system_uses_startup_checks_across_tabs(
             assert response.json()['evidenceStorage']['errorCode'] == 'access_denied'
             assert response.json()['database']['status'] == 'connected'
     factory.assert_not_called()
-    assert storage.await_args_list == [call(evidence, registrar.settings.S3_BUCKET)] * 6
+    assert storage.await_args_list == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 6
     database.assert_awaited_once()

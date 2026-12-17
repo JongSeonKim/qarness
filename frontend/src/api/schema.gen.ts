@@ -820,8 +820,11 @@ export interface components {
             id: string;
             /** Email */
             email: string;
-            /** Status */
-            status: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
         };
         /** ProjectName */
         ProjectName: {
@@ -933,12 +936,11 @@ export interface components {
             url: string;
             /**
              * Kind
-             * @default none
              * @enum {string}
              */
             kind: "none" | "account" | "api_key";
             /** Testaccountref */
-            testAccountRef?: string | null;
+            testAccountRef: string | null;
         };
         /** TemporaryPassword */
         TemporaryPassword: {

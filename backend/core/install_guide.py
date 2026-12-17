@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 def render_help(template: str | None, guide: install_guide.GuideSetting) -> str | None:
     if template is None:
         return None
-    content = '<p>설치 도구 주소를 관리자에게 확인하세요.</p>'
+    content = '<p>관리자에게 설치 안내 주소를 문의하세요.</p>'
     if guide.url is not None and guide.host is not None:
         content = (
             f'<p><a href="{escape(guide.url, quote=True)}" target="_blank" rel="noopener noreferrer">'

@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from backend.app.catalog.service import active_project_summaries, active_projects_exist
 from backend.app.console.schema import AccessibleProject, AdminCounts, CurrentUser, LoginResult, TemporaryPassword
 from backend.app.system.service import audit, record_account_event
+from backend.app.user.service import accounts
 from backend.app.user.service.accounts import (
     AccountEmailInUseError,
     count_active_admins,
@@ -70,7 +71,7 @@ async def login(
         code = 'TEMPORARY_PASSWORD_EXPIRED'
     else:
         if account.must_change_password:
-            account.temporary_password_used_at = now
+            await accounts.consume_temporary_password(db, account.id, now)
         session = issue_session(db, account, now=now)
         record_account_event(
             db, request_id=request_id, event='login', source='web', actor_id=account.id, subject_id=account.id
@@ -154,12 +155,12 @@ async def reissue_password(
     if target.session_epoch != version:
         raise ContractFailureError('STALE_REVISION')
     now = now_utc()
-    await reset_temporary(db, target, hashed=hashed, now=now)
+    new_version = await reset_temporary(db, target.id, hashed=hashed, now=now)
     record_account_event(
         db, request_id=request_id, event='password_reset_admin', source='s13', actor_id=actor_id, subject_id=target_id
     )
     return TemporaryPassword(
-        user_id=target_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=target.session_epoch
+        user_id=target_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=new_version
     )
 
 
@@ -206,7 +207,7 @@ async def change_password(
         return ContractFailureError('TEMPORARY_PASSWORD_EXPIRED')
     if now >= principal.session.expires_at:
         return ContractFailureError('SESSION_EXPIRED')
-    await replace_password(db, account, hashed=hashed, temporary=False, now=now)
+    account = await replace_password(db, account.id, hashed=hashed, temporary=False, now=now)
     session = issue_session(db, account, now=now)
     record_account_event(
         db, request_id=request_id, event='password_changed', source='web', actor_id=account.id, subject_id=account.id

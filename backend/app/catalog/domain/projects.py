@@ -17,6 +17,10 @@ class ToolReferenceMissingError(Exception):
     """A tool reference is missing inside the project scope."""
 
 
+class InvalidSutReferenceError(Exception):
+    """The deployment could not verify the requested test account version."""
+
+
 class StaleRevisionError(Exception):
     """The caller's saved revision no longer matches the current revision."""
 
@@ -30,6 +34,7 @@ class Target:
     url: str
     kind: SutKind
     test_account_ref: str | None
+    test_account_version: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,3 +43,11 @@ class ProjectSummary:
     key: str
     name: str
     tc_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectRecord:
+    id: UUID
+    key: str
+    name: str
+    sut_targets_version: int

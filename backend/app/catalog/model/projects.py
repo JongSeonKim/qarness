@@ -25,8 +25,8 @@ class SutTarget(Base):
     __table_args__ = (
         CheckConstraint("name ~ '^[a-z][a-z0-9_]*$'", name='ck_sut_target_name'),
         CheckConstraint(
-            "(kind = 'none' AND test_account_ref IS NULL) OR "
-            "(kind IN ('account', 'api_key') AND test_account_ref IS NOT NULL)",
+            "(kind = 'none' AND test_account_ref IS NULL AND test_account_name IS NULL) OR "
+            "(kind IN ('account', 'api_key') AND test_account_ref IS NOT NULL AND test_account_name IS NOT NULL)",
             name='ck_sut_target_account',
         ),
     )
@@ -35,7 +35,8 @@ class SutTarget(Base):
     name: Mapped[str] = mapped_column(Text, primary_key=True)
     url: Mapped[str] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(Text)
-    test_account_ref: Mapped[str | None] = mapped_column(Text)
+    test_account_ref: Mapped[UUID | None]
+    test_account_name: Mapped[str | None] = mapped_column(Text)
 
 
 class ProjectDeletion(Base):

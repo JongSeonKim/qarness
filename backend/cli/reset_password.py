@@ -57,7 +57,7 @@ async def _reissue(identity: accounts.AccountIdentity, request_id: UUID) -> Rese
                 return ResetResult(4, 'ACCOUNT_DISABLED', target.id)
             if (target.email_norm, target.session_epoch) != (identity.email, identity.epoch):
                 return ResetResult(5, 'STALE_REVISION', target.id)
-            await accounts.reset_temporary(db, target, hashed=hashed, now=sessions.now_utc())
+            await accounts.reset_temporary(db, target.id, hashed=hashed, now=sessions.now_utc())
             audit.record_account_event(
                 db, request_id=request_id, event=_EVENT, source='server_cli', subject_id=target.id
             )

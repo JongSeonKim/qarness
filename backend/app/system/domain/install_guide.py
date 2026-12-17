@@ -44,6 +44,11 @@ def parse_install_guide(raw: str | None) -> GuideSetting:
     host, port, path = match.group('host', 'port', 'path')
     if len(host) > 253 or host.rsplit('.', 1)[-1].isdigit() or (port is not None and not 1 <= int(port) <= 65535):
         return GuideSetting(rejected=True)
+    if (
+        host.lower().endswith(('.internal', '.local', '.localhost', '.home.arpa', '.lan'))
+        or host.lower() == 'home.arpa'
+    ):
+        return GuideSetting(rejected=True)
     try:
         ip_address(host)
     except ValueError:

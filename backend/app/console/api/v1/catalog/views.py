@@ -24,7 +24,6 @@ from backend.app.console.schema.catalog import (
     ProjectView,
     TargetList,
     TargetListChange,
-    TargetView,
     ToolChange,
     ToolInput,
     ToolOutput,
@@ -97,7 +96,7 @@ async def create_console_project(request: Request, body: CreateProject, sessions
             actor_id=actor.account.id,
             request_id=request_id(),
         )
-        return ProjectView(id=project.id, name=project.name, key=project.project_key, tc_count=0)
+        return ProjectView(id=project.id, name=project.name, key=project.key, tc_count=0)
 
 
 @router.post('/projects/{project_id}', dependencies=[Depends(require_origin)], responses=_read_errors)
@@ -107,7 +106,7 @@ async def rename_console_project(
     async with request_transaction(sessions) as db:
         actor = await _writer(request, db, 'console.project.manage', admin=True)
         project = await catalog.project_for(db, actor, project_id, lock=True)
-        if projects.rename_project(project, name=body.name):
+        if await projects.rename_project(db, project.id, name=body.name):
             audit.record_project_event(
                 db,
                 event=audit.AuditEvent.PROJECT_UPDATED,
@@ -115,7 +114,6 @@ async def rename_console_project(
                 actor_id=actor.account.id,
                 request_id=request_id(),
             )
-        # The request session disables autoflush. Read the locked entity for its new name.
         return await catalog.project_view(db, actor, project_id)
 
 
@@ -130,7 +128,8 @@ async def replace_console_sut_targets(
         try:
             version = await projects.save_targets(
                 db,
-                project,
+                project.id,
+                resolve_secret=request.app.state.resolve_sut_secret,
                 expected_version=body.expected_version,
                 targets=[
                     projects.Target(item.name, item.url, item.kind, item.test_account_ref) for item in body.targets
@@ -138,6 +137,8 @@ async def replace_console_sut_targets(
             )
         except projects.StaleRevisionError:
             raise ContractFailureError('STALE_REVISION') from None
+        except projects.InvalidSutReferenceError:
+            raise ContractFailureError('INVALID_PAYLOAD') from None
         if version != previous:
             audit.record_project_event(
                 db,
@@ -146,13 +147,7 @@ async def replace_console_sut_targets(
                 actor_id=actor.account.id,
                 request_id=request_id(),
             )
-        return TargetList(
-            version=version,
-            targets=sorted(
-                [TargetView.model_validate(item.model_dump(by_alias=True)) for item in body.targets],
-                key=lambda item: item.name,
-            ),
-        )
+        return await catalog.target_list(db, project_id, version)
 
 
 @router.get('/permissions', responses=_read_errors)
@@ -238,9 +233,9 @@ async def create_console_test_case(
 ) -> CaseOutput:
     async with request_transaction(sessions) as db:
         actor = await _writer(request, db, 'console.qa.write')
-        project = await catalog.project_for(db, actor, project_id, lock=True)
+        await catalog.project_for(db, actor, project_id, lock=True)
         try:
-            result = await assets.create_case(db, project, catalog.case_content(body), actor_id=actor.account.id)
+            result = await assets.create_case(db, project_id, catalog.case_content(body), actor_id=actor.account.id)
         except assets.ToolReferenceMissingError:
             raise ContractFailureError('NOT_FOUND') from None
         except ValueError:
