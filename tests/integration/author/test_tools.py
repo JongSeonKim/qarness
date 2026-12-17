@@ -5,17 +5,21 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 import yaml
 
 from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import DBAPIError
 
 from backend.app.catalog import model as catalog_model
 from backend.app.catalog.service import projects, test_cases, tools
+from backend.app.guide.service import guides
 from backend.app.proposal.crud import proposals as proposal_crud
 from backend.app.proposal.model import Proposal, RequestReplay
+from backend.app.user.crud import author_keys as author_keys_crud
 from backend.app.user.model import Account, AccountPermission, AccountProject, AuthorKey
 from backend.app.user.service import add_human, author_access, sessions
 from tests.support.console_accounts import (
@@ -28,6 +32,7 @@ from tests.support.console_accounts import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -483,38 +488,143 @@ async def test_submission_requires_idempotency_key(workspace: Workspace) -> None
     assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 
-async def test_parallel_submissions_share_one_proposal(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hold the first submission open while a second request reaches the same key."""
-    inserting = asyncio.Event()
-    competing = asyncio.Event()
+async def _wait_for_blocked_transaction(db: AsyncSession, blocker: int) -> None:
+    async with asyncio.timeout(5):
+        while True:
+            waiting = await db.scalar(
+                text(
+                    'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND :blocker = ANY(pg_blocking_pids(pid)))'
+                ),
+                {'blocker': blocker},
+            )
+            if waiting:
+                return
+            await asyncio.sleep(0.01)
+
+
+async def _assert_exclusive_lock(db: AsyncSession, table: type[Account | catalog_model.Project], row_id: UUID) -> None:
+    # A shared FK lock does not make this probe fail. The writer must hold a FOR UPDATE lock.
+    query = select(table.id).where(table.id == row_id).with_for_update(read=True, key_share=True, nowait=True)
+    with pytest.raises(DBAPIError) as blocked:
+        await db.execute(query)
+    assert getattr(blocked.value.orig, 'sqlstate', None) == '55P03'
+
+
+@pytest.fixture
+async def held_submission(  # ruff:ignore[unused-async]
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Future[int], asyncio.Event]:
+    """Pause the first submission after insertion so a later transaction must actually wait."""
+    inserted: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    commit = asyncio.Event()
     original_insert = proposal_crud.insert_submission
-    original_recheck = author_access.recheck_key
 
-    async def first_write(db: AsyncSession, proposal: Proposal, replay: RequestReplay) -> None:
+    async def insert_then_wait(db: AsyncSession, proposal: Proposal, replay: RequestReplay) -> None:
         await original_insert(db, proposal, replay)
-        inserting.set()
-        await asyncio.wait_for(competing.wait(), timeout=5)
+        if not inserted.done():
+            writer_pid = await db.scalar(text('SELECT pg_backend_pid()'))
+            assert writer_pid is not None
+            inserted.set_result(writer_pid)
+            await asyncio.wait_for(commit.wait(), timeout=10)
 
-    async def reach_lock(
-        db: AsyncSession, identity: author_access.AuthorIdentity, *, lock: bool = True
-    ) -> author_access.AuthorActor:
-        if inserting.is_set():
-            competing.set()
-        return await original_recheck(db, identity, lock=lock)
+    monkeypatch.setattr(proposal_crud, 'insert_submission', insert_then_wait)
+    return inserted, commit
 
-    monkeypatch.setattr(proposal_crud, 'insert_submission', first_write)
-    monkeypatch.setattr(author_access, 'recheck_key', reach_lock)
-    async with client_for_console() as client:
-        async with asyncio.TaskGroup() as group:
-            first = group.create_task(
-                client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
-            )
-            await asyncio.wait_for(inserting.wait(), timeout=5)
-            second = group.create_task(
-                client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
-            )
+
+async def test_parallel_submissions_share_one_proposal(
+    workspace: Workspace,
+    isolated_db: async_sessionmaker[AsyncSession],
+    held_submission: tuple[asyncio.Future[int], asyncio.Event],
+) -> None:
+    """Verify both account locks while overlapping identical requests, then replay the first receipt."""
+    inserted, commit = held_submission
+    async with client_for_console() as client, asyncio.TaskGroup() as group:
+        first = group.create_task(
+            client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
+        )
+        blocker = await asyncio.wait_for(inserted, timeout=5)
+        second = group.create_task(
+            client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
+        )
+        async with isolated_db() as observer:
+            await _wait_for_blocked_transaction(observer, blocker)
+        for account_id in (workspace.owner, workspace.personal):
+            async with isolated_db() as probe:
+                await _assert_exclusive_lock(probe, Account, account_id)
+        commit.set()
+
     assert first.result().status_code == second.result().status_code == 200
     assert first.result().json() == second.result().json()
+    async with isolated_db() as db:
+        proposal = (await db.scalars(select(Proposal))).one()
+        assert str(proposal.id) == first.result().json()['proposal_id']
+        assert (await db.scalars(select(RequestReplay.proposal_id))).one() == proposal.id
+
+
+async def test_revocation_commits_before_waiting_submission(
+    workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make a previously authenticated submission wait for revocation, then reject the stale credential."""
+    revoking: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    commit = asyncio.Event()
+    original_revoke = author_keys_crud.revoke_key
+
+    async def revoke_then_wait(db: AsyncSession, key: AuthorKey, *, now: datetime) -> None:
+        await original_revoke(db, key, now=now)
+        writer_pid = await db.scalar(text('SELECT pg_backend_pid()'))
+        assert writer_pid is not None
+        revoking.set_result(writer_pid)
+        await asyncio.wait_for(commit.wait(), timeout=10)
+
+    monkeypatch.setattr(author_keys_crud, 'revoke_key', revoke_then_wait)
+    owner_headers = await issue_session_headers(isolated_db, workspace.owner)
+    async with client_for_console() as client, asyncio.TaskGroup() as group:
+        revocation = group.create_task(
+            client.request('DELETE', f'{API}/me/author-key', headers=owner_headers, json={'keyId': str(workspace.key)})
+        )
+        blocker = await asyncio.wait_for(revoking, timeout=5)
+        submission = group.create_task(
+            client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
+        )
+        async with isolated_db() as observer:
+            await _wait_for_blocked_transaction(observer, blocker)
+        commit.set()
+
+    assert revocation.result().status_code == 204
+    assert_contract_error(submission.result(), 401, 'INVALID_CREDENTIALS')
+    async with isolated_db() as db:
+        assert await db.scalar(select(Proposal.id)) is None
+        assert await db.scalar(select(RequestReplay.proposal_id)) is None
+
+
+async def test_parallel_submissions_assign_distinct_project_numbers(
+    workspace: Workspace,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    held_submission: tuple[asyncio.Future[int], asyncio.Event],
+) -> None:
+    """Overlap two authors with different keys and serialize numbering within their shared project."""
+    inserted, commit = held_submission
+    other_headers = await _vector_headers(administrator, isolated_db)
+    async with client_for_console() as client, asyncio.TaskGroup() as group:
+        first = group.create_task(
+            client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
+        )
+        blocker = await asyncio.wait_for(inserted, timeout=5)
+        second = group.create_task(
+            client.post(f'{_PATH}/proposal_submit', headers=other_headers, json=workspace.proposal())
+        )
+        async with isolated_db() as observer:
+            await _wait_for_blocked_transaction(observer, blocker)
+        async with isolated_db() as probe:
+            await _assert_exclusive_lock(probe, catalog_model.Project, workspace.project)
+        commit.set()
+
+    assert first.result().status_code == second.result().status_code == 200
+    proposal_ids = [UUID(result.result().json()['proposal_id']) for result in (first, second)]
+    async with isolated_db() as db:
+        rows = dict((await db.execute(select(Proposal.id, Proposal.proposal_key))).all())
+        assert rows == dict(zip(proposal_ids, ('P-1', 'P-2'), strict=True))
 
 
 @pytest.mark.parametrize('field', ['state', 'submitter_kind', 'author_id', 'origin_round_id'])
@@ -900,3 +1010,42 @@ async def test_author_cursor_does_not_carry_project_access(
             f'{_PATH}/tool_list', headers=workspace.headers, json=body | {'cursor': first.json()['next_cursor']}
         )
     assert_contract_error(second, 404, 'NOT_FOUND')
+
+
+async def test_author_digest_preserves_uuid_string_case(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Hash the original JSON string before the parsed UUID is canonicalized."""
+    project_id = UUID('abcdefab-abcd-4abc-8abd-abcdefabcdef')
+    async with isolated_db.begin() as db:
+        db.add(catalog_model.Project(id=project_id, project_key='QA', name='Digest fixture'))
+    headers = await _vector_headers(administrator, isolated_db)
+    payload = {
+        'project_id': str(project_id).upper(),
+        'entity': 'tool',
+        'operation': 'create',
+        'replacement': _TOOL,
+        'reason': 'Check the original UUID spelling',
+    }
+    async with client_for_console() as client:
+        first = await client.post(f'{_PATH}/proposal_submit', headers=headers, json=payload)
+        assert first.status_code == 200
+        repeated = await client.post(f'{_PATH}/proposal_submit', headers=headers, json=payload)
+        assert repeated.status_code == 200 and repeated.json() == first.json()
+        canonical = await client.post(
+            f'{_PATH}/proposal_submit', headers=headers, json=payload | {'project_id': str(project_id)}
+        )
+    assert_contract_error(canonical, 409, 'REQUEST_CHANGED')
+    async with isolated_db() as db:
+        assert (await db.scalars(select(Proposal.project_id))).one() == project_id
+        expected = sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode())
+        assert (await db.scalars(select(RequestReplay.body_digest))).one() == expected.digest()
+
+
+async def test_invalid_tool_result_is_a_server_error(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep invalid output from being reported as a caller's invalid payload."""
+
+    monkeypatch.setattr(guides, 'latest_guide', AsyncMock(return_value=(0, 'Fixture guide')))
+    async with client_for_console() as client:
+        response = await client.post(f'{_PATH}/guide_get', headers=workspace.headers, json={})
+    assert_contract_error(response, 503, 'UNAVAILABLE')
