@@ -106,7 +106,7 @@ async def test_entry_gate_is_bounded_and_refusals_are_traced(monkeypatch: pytest
     entered = asyncio.Event()
     release = asyncio.Event()
 
-    async def blocked_lookup() -> str:
+    async def blocked_lookup(**_kwargs: object) -> str:
         entered.set()
         await release.wait()
         return 'admin_required'

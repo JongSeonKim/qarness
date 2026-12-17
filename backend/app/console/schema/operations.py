@@ -7,7 +7,9 @@ from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, model_validator
 
 from backend.app.console.schema import WireModel, WireOutput
-from backend.app.system.service import AuditEvent, AuditOutcome  # ruff:ignore[typing-only-first-party-import]
+from backend.app.system.service import (
+    audit,  # ruff:ignore[typing-only-first-party-import] - Pydantic resolves audit enums.
+)
 
 type CheckStatus = Literal['connected', 'failed', 'unknown', 'stale']
 type CheckError = Literal['timeout', 'unreachable', 'access_denied', 'check_failed']
@@ -35,9 +37,9 @@ AuditCursor = Annotated[str, StringConstraints(min_length=1, max_length=1024, pa
 
 
 class AuditQuery(WireModel):
-    event: AuditEvent | None = None
+    event: audit.AuditEvent | None = None
     request_id: UUID | None = None
-    outcome: AuditOutcome | None = None
+    outcome: audit.AuditOutcome | None = None
     from_: AuditTime | None = Field(default=None, alias='from')
     to: AuditTime | None = None
     user_id: UUID | None = None
@@ -57,14 +59,14 @@ class AuditQuery(WireModel):
 class AuditItem(WireOutput):
     id: UUID
     at: datetime
-    event: AuditEvent
+    event: audit.AuditEvent
     source: Literal['server_cli', 's13', 'web', 'daemon', 'author', 'system', 'operator']
     actor_id: UUID | None
     subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'release', 'instance']
     subject_id: UUID | None
     project_id: UUID | None
     request_id: UUID
-    outcome: AuditOutcome
+    outcome: audit.AuditOutcome
     reason_code: Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9_]{0,63}$')] | None
 
 

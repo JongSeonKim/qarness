@@ -2,7 +2,10 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from backend.app.system.crud import audit
+from backend.app.system.crud.audit import list_audit as list_audit
 from backend.app.system.domain.audit import AuditEvent, AuditOutcome
+from backend.app.system.domain.audit import AuditFilter as AuditFilter
+from backend.app.system.domain.audit import AuditPosition as AuditPosition
 from backend.app.system.model import Audit
 
 if TYPE_CHECKING:

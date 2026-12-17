@@ -1,7 +1,6 @@
 import asyncio
 
 from enum import StrEnum
-from functools import cache
 from typing import TYPE_CHECKING
 
 from boto3.session import Session
@@ -14,8 +13,11 @@ from backend.core.conf import settings
 from backend.database.db import async_db_session, begin_read_snapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from mypy_boto3_s3 import S3Client
 
+    from backend.core.conf import Settings
     from backend.database import AsyncSession
 
 
@@ -47,23 +49,28 @@ async def database_state(db: AsyncSession, *, lock: bool = False) -> EntryState:
     return EntryState.ADMIN_REQUIRED
 
 
-@cache
-def evidence_client() -> S3Client:
+def create_evidence_client(config: Settings) -> S3Client | None:
     # Supply explicit credentials so startup never probes a local credential chain or instance metadata.
-    key, secret = settings.S3_ACCESS_KEY_ID, settings.S3_SECRET_ACCESS_KEY
+    key, secret = config.S3_ACCESS_KEY_ID, config.S3_SECRET_ACCESS_KEY
     if not key or not secret:
-        raise ValueError('Evidence storage credentials are required')
+        return None
     return Session().client(
         's3',
-        endpoint_url=settings.S3_ENDPOINT_URL,
-        region_name=settings.S3_REGION,
+        endpoint_url=config.S3_ENDPOINT_URL,
+        region_name=config.S3_REGION,
         aws_access_key_id=key.get_secret_value(),
         aws_secret_access_key=secret.get_secret_value(),
         config=Config(connect_timeout=1, read_timeout=1, retries={'total_max_attempts': 1}),
     )
 
 
-async def read_entry_state() -> EntryState:
+async def check_evidence_storage(storage: S3Client | None, bucket: str) -> None:
+    if storage is None:
+        raise ValueError('Evidence storage client is unavailable')
+    await asyncio.to_thread(storage.head_bucket, Bucket=bucket)
+
+
+async def read_entry_state(*, check_storage: Callable[[], Awaitable[None]]) -> EntryState:
     try:
         async with asyncio.timeout(3):
             async with async_db_session() as db:
@@ -71,8 +78,7 @@ async def read_entry_state() -> EntryState:
                 await begin_read_snapshot(db)
                 state = await database_state(db)
             if state != EntryState.UNAVAILABLE:
-                storage = evidence_client()
-                await asyncio.to_thread(storage.head_bucket, Bucket=settings.S3_BUCKET)
+                await check_storage()
     except Exception:
         # SDK and database failures can carry deployment details.
         return EntryState.UNAVAILABLE

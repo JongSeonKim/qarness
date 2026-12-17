@@ -3,7 +3,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, call
 from uuid import UUID, uuid4
 
 import httpx
@@ -17,7 +17,7 @@ from backend.app.system.model import Audit, Installation
 from backend.app.user.model import Account, AccountPermission
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
-from backend.core import registrar, system_checks
+from backend.core import installation, registrar, system_checks
 from backend.core.installation import EntryState
 from tests.support.console_accounts import (
     API,
@@ -332,31 +332,25 @@ async def test_audit_cursor_reauthorizes_after_permission_revocation(
 async def test_system_uses_startup_checks_across_tabs(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Use the same real Postgres and storage inspection result across views and reloads."""
+    """Share the injected storage client with readiness and reuse startup diagnostics across views."""
     token = await _token(isolated_db, administrator)
-    app = registrar.register_app()
-    clockwork = app.state.system_checks
-    storage = AsyncMock(wraps=system_checks.check_storage)
+    evidence = installation.create_evidence_client(registrar.settings)
+    assert evidence is not None
+    factory = Mock()
+    storage = AsyncMock(wraps=installation.check_evidence_storage)
     database = AsyncMock(wraps=system_checks.check_database)
-    monkeypatch.setattr(system_checks, 'check_storage', storage)
+    monkeypatch.setattr(installation, 'create_evidence_client', factory)
+    monkeypatch.setattr(installation, 'check_evidence_storage', storage)
     monkeypatch.setattr(system_checks, 'check_database', database)
-    storage_ready, database_ready = asyncio.Event(), asyncio.Event()
-    store_storage, store_database = clockwork._store_storage, clockwork._store_database
-
-    def publish_storage(result: system_checks.CheckResult[None]) -> None:
-        store_storage(result)
-        storage_ready.set()
-
-    def publish_database(result: system_checks.CheckResult[system_checks.DatabaseVersion]) -> None:
-        store_database(result)
-        database_ready.set()
-
-    monkeypatch.setattr(clockwork, '_store_storage', publish_storage)
-    monkeypatch.setattr(clockwork, '_store_database', publish_database)
+    app = registrar.register_app(evidence_client=evidence)
+    clockwork = app.state.system_checks
     async with app.router.lifespan_context(app):
         async with asyncio.timeout(5):
-            await asyncio.gather(storage_ready.wait(), database_ready.wait())
+            # Wait for the published snapshots, which are also what HTTP readers observe.
+            while clockwork.storage is None or clockwork.database is None:  # ruff:ignore[async-busy-wait]
+                await asyncio.sleep(0.01)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            assert (await client.head('/ready')).status_code == 200
             for _ in range(3):
                 response = await client.get(f'{API}/system', headers=session_cookie(token))
                 assert response.status_code == 200
@@ -372,5 +366,6 @@ async def test_system_uses_startup_checks_across_tabs(
             assert response.status_code == 200
             assert response.json()['evidenceStorage']['errorCode'] == 'access_denied'
             assert response.json()['database']['status'] == 'connected'
-    storage.assert_awaited_once()
+    factory.assert_not_called()
+    assert storage.await_args_list == [call(evidence, registrar.settings.S3_BUCKET)] * 6
     database.assert_awaited_once()

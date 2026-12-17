@@ -45,6 +45,13 @@ CRUD and model imports as API handlers, including under `TYPE_CHECKING`.
 | CRUD | All feature queries, locks and database writes using the supplied session |
 | Model | ORM mappings and persistence constraints |
 
+Write services as module-level functions. Callers pass sessions, timestamps and other dependencies as arguments.
+Import another feature's public service module and call through it, for example
+`from backend.app.user.service import sessions` and `sessions.issue_session(...)`.
+Keep stateless service classes and module-global service instances out of the service layer.
+Create stateful external clients, such as S3 or model API clients, once per application at assembly
+and inject them so tests can substitute them.
+
 Route modules use schemas for body, path and query validation and never import
 `pydantic` or `pydantic_core` directly. Lower layers cannot import routes.
 Services, API and domain packages do not import SQLAlchemy, including under

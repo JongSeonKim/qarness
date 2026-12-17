@@ -1,21 +1,23 @@
 import asyncio
 
-from contextlib import suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 from sqlalchemy.exc import DBAPIError
 
-from backend.app.system.service import DatabaseVersion, read_database_version
+from backend.app.system.service import installation
 from backend.common.log import log
-from backend.core.conf import settings
-from backend.core.installation import evidence_client
-from backend.database.db import async_db_session, begin_read_snapshot
+from backend.database.db import begin_read_snapshot
+from backend.utils.concurrency import run_to_completion
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from datetime import datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from backend.database import AsyncSession
 
 type CheckError = Literal['timeout', 'unreachable', 'access_denied', 'check_failed']
 
@@ -48,75 +50,92 @@ def _error_code(exc: Exception) -> CheckError:
     return 'check_failed'
 
 
-async def check_storage() -> None:
-    storage = evidence_client()
-    await asyncio.to_thread(storage.head_bucket, Bucket=settings.S3_BUCKET)
-
-
-async def check_database() -> DatabaseVersion:
-    async with async_db_session.begin() as db:
+async def check_database(sessions: async_sessionmaker[AsyncSession]) -> installation.DatabaseVersion:
+    async with sessions.begin() as db:
         await begin_read_snapshot(db)
-        return await read_database_version(db)
+        return await installation.read_database_version(db)
 
 
+@dataclass(slots=True)
 class SystemChecks:
-    def __init__(self, *, interval: float = _INTERVAL, timeout: float = _TIMEOUT) -> None:
-        self.storage: CheckResult[None] | None = None
-        self.database: CheckResult[DatabaseVersion] | None = None
-        self._interval = interval
-        self._timeout = timeout
+    storage: CheckResult[None] | None = None
+    database: CheckResult[installation.DatabaseVersion] | None = None
 
-    async def run(self) -> None:
-        async with asyncio.TaskGroup() as workers:
-            workers.create_task(self._repeat('evidenceStorage', check_storage, self._store_storage, threaded=True))
-            workers.create_task(self._repeat('database', check_database, self._store_database))
 
-    def _store_storage(self, result: CheckResult[None]) -> None:
-        self.storage = result
+async def run_checks(
+    results: SystemChecks,
+    *,
+    check_storage: Callable[[], Awaitable[None]],
+    check_database: Callable[[], Awaitable[installation.DatabaseVersion]],
+    now: Callable[[], datetime],
+    interval: float = _INTERVAL,
+    timeout: float = _TIMEOUT,
+) -> None:
+    def store_storage(result: CheckResult[None]) -> None:
+        results.storage = result
 
-    def _store_database(self, result: CheckResult[DatabaseVersion]) -> None:
-        self.database = result
+    def store_database(result: CheckResult[installation.DatabaseVersion]) -> None:
+        results.database = result
 
-    async def _repeat[T](
-        self,
-        name: str,
-        check: Callable[[], Awaitable[T]],
-        publish: Callable[[CheckResult[T]], None],
-        *,
-        threaded: bool = False,
-    ) -> None:
-        loop = asyncio.get_running_loop()
-        while True:
-            next_start = loop.time() + self._interval
-            await self._run_once(name, check, publish, threaded=threaded)
-            await asyncio.sleep(max(0, next_start - loop.time()))
+    async with asyncio.TaskGroup() as workers:
+        workers.create_task(
+            _repeat(
+                'evidenceStorage',
+                check_storage,
+                store_storage,
+                now=now,
+                interval=interval,
+                timeout=timeout,
+                threaded=True,
+            )
+        )
+        workers.create_task(
+            _repeat(
+                'database', check_database, store_database, now=now, interval=interval, timeout=timeout, threaded=False
+            )
+        )
 
-    async def _run_once[T](
-        self,
-        name: str,
-        check: Callable[[], Awaitable[T]],
-        publish: Callable[[CheckResult[T]], None],
-        *,
-        threaded: bool,
-    ) -> None:
-        task = asyncio.ensure_future(check())
+
+async def _repeat[T](
+    name: str,
+    check: Callable[[], Awaitable[T]],
+    publish: Callable[[CheckResult[T]], None],
+    *,
+    now: Callable[[], datetime],
+    interval: float,
+    timeout: float,
+    threaded: bool,
+) -> None:
+    loop = asyncio.get_running_loop()
+    while True:
+        next_start = loop.time() + interval
+        await _run_once(name, check, publish, now=now, timeout=timeout, threaded=threaded)
+        await asyncio.sleep(max(0, next_start - loop.time()))
+
+
+async def _run_once[T](
+    name: str,
+    check: Callable[[], Awaitable[T]],
+    publish: Callable[[CheckResult[T]], None],
+    *,
+    now: Callable[[], datetime],
+    timeout: float,
+    threaded: bool,
+) -> None:
+    task = asyncio.ensure_future(check())
+    try:
         try:
-            try:
-                async with asyncio.timeout(self._timeout):
-                    value = await asyncio.shield(task)
-            except Exception as exc:
-                error = _error_code(exc)
-                checked_at = datetime.now(UTC)
-                publish(CheckResult(checked_at, None, error))
-                log.warning('System check {} at {}: {}', name, checked_at, error)
-                # Wait for the synchronous SDK call to finish before starting another storage check.
-                if not threaded and not task.done():
-                    task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-            else:
-                publish(CheckResult(datetime.now(UTC), value, None))
-        finally:
-            if not task.done():
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            async with asyncio.timeout(timeout):
+                value = await asyncio.shield(task)
+        except Exception as exc:
+            error = _error_code(exc)
+            checked_at = now()
+            publish(CheckResult(checked_at, None, error))
+            log.warning('System check {} at {}: {}', name, checked_at, error)
+        else:
+            publish(CheckResult(now(), value, None))
+    finally:
+        # Let the synchronous SDK call finish before the next check or client shutdown.
+        if not threaded and not task.done():
+            task.cancel()
+        await run_to_completion(asyncio.gather(task, return_exceptions=True))
