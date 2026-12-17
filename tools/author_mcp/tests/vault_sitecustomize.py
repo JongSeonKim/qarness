@@ -6,6 +6,11 @@ import re
 import socket
 import sys
 
+from collections.abc import Iterable
+from itertools import chain
+
+import httpx
+
 from qarness_author_mcp import settings
 
 
@@ -36,15 +41,27 @@ settings._vault = MemoryStore
 _KEY = re.compile(rb'qwa_[A-HJ-NP-Za-km-z2-9_-]{44}')
 
 
-def _warn_if_key(entries: tuple[bytes, ...]) -> None:
-    if any(_KEY.search(value) for value in entries):
+def _warn_if_key(entries: Iterable[str | bytes]) -> None:
+    if any(_KEY.search(os.fsencode(value)) for value in entries):
         os.write(2, b'Author key found in process environment.\n')
 
 
-def _watch_exports(event: str, args: tuple[bytes, ...]) -> None:
+def _watch_exports(event: str, args: tuple) -> None:
     if event == 'os.putenv':
         _warn_if_key(args)
+    elif event == 'subprocess.Popen' and (env := args[3]) is not None:
+        _warn_if_key(chain(env, env.values()))
 
 
-_warn_if_key(tuple(os.environb) + tuple(os.environb.values()))
+_warn_if_key(chain(os.environ, os.environ.values()))
 sys.addaudithook(_watch_exports)
+
+
+if read_timeout := os.environ.get('QARNESS_TEST_HTTP_READ_TIMEOUT'):
+    handle_request = httpx.AsyncHTTPTransport.handle_async_request
+
+    async def _shorten_read_timeout(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        request.extensions['timeout']['read'] = float(read_timeout)
+        return await handle_request(self, request)
+
+    httpx.AsyncHTTPTransport.handle_async_request = _shorten_read_timeout

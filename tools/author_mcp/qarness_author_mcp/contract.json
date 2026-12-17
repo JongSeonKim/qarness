@@ -642,119 +642,12 @@
     "proposal_submit": {
       "input": {
         "type": "object",
-        "required": [
-          "project_id",
-          "entity",
-          "operation",
-          "replacement",
-          "reason"
-        ],
-        "properties": {
-          "project_id": {
-            "$ref": "#/$defs/Id"
-          },
-          "entity": {
-            "enum": [
-              "tc",
-              "tool"
-            ]
-          },
-          "operation": {
-            "enum": [
-              "create",
-              "update"
-            ]
-          },
-          "target_id": {
-            "$ref": "#/$defs/Id"
-          },
-          "base_revision": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "replacement": {
-            "type": "object",
-            "minProperties": 1,
-            "description": "카탈로그의 해당 정의 전체 스키마로 재검증"
-          },
-          "reason": {
-            "type": "string",
-            "pattern": "\\S"
-          }
-        },
         "allOf": [
           {
-            "if": {
-              "properties": {
-                "operation": {
-                  "const": "update"
-                }
-              }
-            },
-            "then": {
-              "required": [
-                "target_id",
-                "base_revision"
-              ]
-            },
-            "else": {
-              "not": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "target_id"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "base_revision"
-                    ]
-                  }
-                ]
-              }
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "entity": {
-                  "const": "tool"
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "replacement": {
-                  "$ref": "#/$defs/ToolInput"
-                }
-              }
-            },
-            "else": {
-              "if": {
-                "properties": {
-                  "operation": {
-                    "const": "create"
-                  }
-                }
-              },
-              "then": {
-                "properties": {
-                  "replacement": {
-                    "$ref": "#/$defs/CaseInput"
-                  }
-                }
-              },
-              "else": {
-                "properties": {
-                  "replacement": {
-                    "$ref": "#/$defs/CaseReplacement"
-                  }
-                }
-              }
-            }
+            "$ref": "#/$defs/ProposalFields"
           }
         ],
-        "additionalProperties": false
+        "unevaluatedProperties": false
       },
       "output": {
         "type": "object",

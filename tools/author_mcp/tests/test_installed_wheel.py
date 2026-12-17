@@ -112,6 +112,24 @@ def installation(artifacts: Artifacts, tmp_path_factory: pytest.TempPathFactory)
     return root, env / 'bin/qarness-author-mcp', support
 
 
+def test_wheel_harness_detects_key_passed_to_subprocess(installation: tuple[Path, Path, Path]) -> None:
+    """Observe explicit child environments even when the parent never exports the key."""
+    root, executable, support = installation
+    result = subprocess.run(
+        [
+            str(executable.with_name('python')),
+            '-c',
+            "import subprocess, sys; subprocess.run([sys.executable, '-c', 'pass'], "
+            "env={'FIXTURE_AUTHOR_KEY': 'qwa_' + 'A' * 44}, check=True)",
+        ],
+        cwd=root,
+        env={'PYTHONPATH': str(support)},
+        check=True,
+        capture_output=True,
+    )
+    assert result.stderr == _ENV_LEAK + b'\n'
+
+
 @pytest.mark.parametrize('artifact', ['wheel', 'lock'])
 @pytest.mark.parametrize('damage', ['tampered', 'missing'])
 def test_install_refuses_unverified_artifacts(artifacts: Artifacts, tmp_path: Path, artifact: str, damage: str) -> None:
@@ -398,11 +416,14 @@ async def _stdio(
     token: str,
     *,
     trust_controller: bool = True,
+    read_timeout: float | None = None,
 ) -> AsyncIterator[Stdio]:
     root, executable, support = installation
     env = _child_env(executable, support, controller, port, root)
     if not trust_controller:
         env.pop('SSL_CERT_FILE')
+    if read_timeout is not None:
+        env['QARNESS_TEST_HTTP_READ_TIMEOUT'] = str(read_timeout)
     process = await asyncio.create_subprocess_exec(
         executable,
         'serve',
@@ -625,7 +646,8 @@ async def test_installed_proposal_replay_contract(
     }
     if scenario in faults:
         controller.fault = scenario
-    async with _stdio(installation, controller, port, token) as server:
+    read_timeout = 2.0 if scenario == 'timeout' else None
+    async with _stdio(installation, controller, port, token, read_timeout=read_timeout) as server:
         first = await server.call('proposal_submit', request)
         if scenario in faults:
             _is_error(first, *faults[scenario])

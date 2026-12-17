@@ -17,11 +17,7 @@ type KeyAction = { type: 'issue' } | { type: 'rotate' | 'revoke'; keyId: string 
 export function AuthorKey({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const client = useQueryClient()
   const queryKey = ['author-key-status', userId] as const
-  const status = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => authorKeyStatus(signal),
-    retry: false,
-  })
+  const status = useQuery({ queryKey, queryFn: ({ signal }) => authorKeyStatus(signal), retry: false })
   const [action, setAction] = useState<KeyAction | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
   const [pending, setPending] = useState(false)
