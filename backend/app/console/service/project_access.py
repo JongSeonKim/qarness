@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 async def project_for(
     db: AsyncSession, actor: Principal, project_id: UUID, *, lock: bool = False
 ) -> projects.ProjectRecord:
-    scope = await user_sessions.require_project_access(db, actor, project_id)
+    scope = await user_sessions.authorized_project_scope(db, actor, project_id)
     project = await projects.read_project(db, project_id, scope, lock=lock)
     if project is None:
         raise ContractFailureError('NOT_FOUND')

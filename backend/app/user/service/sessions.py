@@ -176,7 +176,7 @@ async def project_scope(db: AsyncSession, actor: Principal) -> list[UUID] | None
     return None if actor.role == 'admin' else await assigned_projects(db, actor.account.id)
 
 
-async def require_project_access(db: AsyncSession, actor: Principal, project_id: UUID) -> list[UUID] | None:
+async def authorized_project_scope(db: AsyncSession, actor: Principal, project_id: UUID) -> list[UUID] | None:
     scope = await project_scope(db, actor)
     if scope is not None and project_id not in scope:
         raise ContractFailureError('NOT_FOUND')

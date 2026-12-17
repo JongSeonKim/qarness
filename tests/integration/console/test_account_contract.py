@@ -156,9 +156,18 @@ async def test_login_limit_vectors(
         else:
             assert_contract_error(response, status, 'RATE_LIMITED')
             assert int(response.headers['Retry-After']) == retry
+            request_id = UUID(response.headers['x-request-id'])
             async with isolated_db() as db:
                 account = await db.get_one(Account, UUID(issued['userId']))
                 assert account.temporary_password_used_at is None
+                rejected = await db.scalar(select(Audit).where(Audit.request_id == request_id))
+                assert rejected is not None
+                assert (rejected.event, rejected.source, rejected.outcome, rejected.reason_code) == (
+                    'login',
+                    'web',
+                    'rejected',
+                    'RATE_LIMITED',
+                )
 
 
 @pytest.mark.parametrize(('active', 'elapsed', 'matches', 'status', 'remaining', 'code'), _CASES['temporary_login'])

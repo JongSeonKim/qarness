@@ -60,7 +60,7 @@ SystemReader = Annotated[Principal, Depends(_permitted('console.system.read', ad
 async def _project_reader(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
     actor = await _current_actor(request, db)
     await sessions.require_permission(db, actor, 'console.qa.read')
-    await sessions.require_project_access(db, actor, project_id)
+    await sessions.authorized_project_scope(db, actor, project_id)
     return actor
 
 

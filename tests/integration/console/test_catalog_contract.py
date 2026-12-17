@@ -377,9 +377,14 @@ async def test_catalog_step_numbers(
         assert [step['stepNo'] for step in persisted.json()['steps']] == saved
 
 
+_ROLE_TARGET_REGRESSIONS = (
+    pytest.param(2, 'active', 'admin', 'user', 204, None, 1, 'other', id='demote-other-active-admin'),
+)
+
+
 @pytest.mark.parametrize(
     ('count', 'state', 'old', 'new', 'status', 'code', 'audits', 'target_kind'),
-    [(*row, 'self') if len(row) == 7 else row for row in CASES['catalog_roles']],
+    [*((*row, 'self') for row in CASES['catalog_roles']), *_ROLE_TARGET_REGRESSIONS],
 )
 async def test_catalog_roles(
     setup: CatalogSetup,
