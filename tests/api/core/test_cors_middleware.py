@@ -1,4 +1,5 @@
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -19,12 +20,15 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(origin: str, m
     allowed_origin = 'https://web.example'
     monkeypatch.setattr(registrar.settings, 'CORS_ALLOWED_ORIGINS', [allowed_origin])
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
 
-    app: FastAPI = registrar.register_app()
+    def include_fixture_route(app: FastAPI, *, responses: OpenAPIResponses) -> None:
+        @app.get('/test/error')
+        def error() -> None:
+            raise RuntimeError('unexpected failure')
 
-    @app.get('/test/error')
-    def error() -> None:
-        raise RuntimeError('unexpected failure')
+    monkeypatch.setattr(registrar, 'include_routers', include_fixture_route)
+    app = registrar.register_app()
 
     headers = {'Origin': origin}
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
@@ -56,6 +60,7 @@ async def test_route_body_limit_refusal_carries_cors(monkeypatch: pytest.MonkeyP
     origin = 'https://web.example'
     monkeypatch.setattr(registrar.settings, 'CORS_ALLOWED_ORIGINS', [origin])
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     router = APIRouter()
 
     @router.post('/items', dependencies=[Depends(RequestBodyLimit(1))])
@@ -66,6 +71,7 @@ async def test_route_body_limit_refusal_carries_cors(monkeypatch: pytest.MonkeyP
         app.include_router(router, prefix='/api/v1/example', responses=responses)
 
     monkeypatch.setattr(registrar, 'include_routers', include_routers)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='https://api.example'
     ) as client:

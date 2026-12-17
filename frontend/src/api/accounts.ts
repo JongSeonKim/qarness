@@ -1,0 +1,111 @@
+import type {
+  ChangeOwnPassword,
+  ChangeTemporaryPassword,
+  ContractError,
+  CreateUser,
+  CurrentUser,
+  Login,
+  LoginResult,
+  ReissuePassword,
+  TemporaryPassword,
+  User,
+} from './schema.gen'
+
+const tabUserKey = 'qarness-web:tab-user'
+const knownSessionKey = 'qarness-web:session-reviewed'
+
+export function mayRestoreSession() {
+  return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
+}
+
+export function noteSession(full: boolean) {
+  if (full) localStorage.setItem(knownSessionKey, 'true')
+  else localStorage.removeItem(knownSessionKey)
+}
+
+export function tabUser() {
+  return sessionStorage.getItem(tabUserKey)
+}
+
+export function clearTabUser() {
+  sessionStorage.removeItem(tabUserKey)
+  noteSession(false)
+}
+
+export class AccountError extends Error {
+  readonly code: string
+  readonly retryAfter: number
+
+  constructor(code: string, retryAfter: number) {
+    super(code)
+    this.code = code
+    this.retryAfter = retryAfter
+  }
+}
+
+export async function consoleRequest<T>(
+  path: string,
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  body?: object,
+  signal?: AbortSignal,
+): Promise<T> {
+  const headers = new Headers()
+  if (body) headers.set('Content-Type', 'application/json')
+  const user = tabUser()
+  if (method !== 'GET' && user) headers.set('X-QA-User', user)
+
+  const response = await fetch(new URL('/api/v1/console' + path, window.location.origin), {
+    credentials: 'same-origin',
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
+  })
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as ContractError | null
+    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) clearTabUser()
+    throw new AccountError(error?.code ?? 'UNAVAILABLE', Number(response.headers.get('Retry-After')) || 0)
+  }
+
+  return (response.status === 204 ? undefined : await response.json()) as T
+}
+
+export async function login(input: Login) {
+  const result = await consoleRequest<LoginResult>('/login', 'POST', input)
+  sessionStorage.setItem(tabUserKey, result.userId)
+  return result
+}
+
+export async function logout() {
+  await consoleRequest<void>('/session', 'DELETE')
+  clearTabUser()
+}
+
+export async function me(signal: AbortSignal) {
+  try {
+    const current = await consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
+    if (!signal.aborted) noteSession(true)
+    return current
+  } catch (error) {
+    if (!signal.aborted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED') {
+      noteSession(false)
+    }
+    throw error
+  }
+}
+
+export function changePassword(input: ChangeOwnPassword | ChangeTemporaryPassword) {
+  return consoleRequest<void>('/me/password', 'PUT', input)
+}
+
+export function users(signal: AbortSignal) {
+  return consoleRequest<User[]>('/users', 'GET', undefined, signal)
+}
+
+export function createUser(input: CreateUser) {
+  return consoleRequest<TemporaryPassword>('/users', 'POST', input)
+}
+
+export function reissuePassword(userId: string, input: ReissuePassword) {
+  return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
+}

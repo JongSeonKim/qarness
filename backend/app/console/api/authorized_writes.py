@@ -1,0 +1,110 @@
+from typing import Annotated
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+
+from fastapi import Depends, Request
+
+from backend.app.console.schema import ChangeOwnPassword, ChangeTemporaryPassword, CreateUser, ReissuePassword
+from backend.app.console.schema.catalog import (
+    CaseChange,
+    CaseInput,
+    ChangeRole,
+    CreateProject,
+    ProjectAssignments,
+    ProjectName,
+    TargetListChange,
+    ToolChange,
+    ToolInput,
+)
+from backend.app.user.security import AuthorizedWrite, authorize_write
+from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
+
+PasswordChange = ChangeOwnPassword | ChangeTemporaryPassword
+
+# Declare each path parameter here so FastAPI validates it before authorization,
+# even when the endpoint also needs the validated ID for its use case.
+
+
+async def _change_password(
+    request: Request, db_sessions: CurrentSessionFactory, body: PasswordChange
+) -> AuthorizedWrite[PasswordChange]:
+    return await authorize_write(request, db_sessions, body, restricted_ok=True)
+
+
+async def _create_user(
+    request: Request, db_sessions: CurrentSessionFactory, body: CreateUser
+) -> AuthorizedWrite[CreateUser]:
+    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
+
+
+async def _reissue_password(
+    request: Request, db_sessions: CurrentSessionFactory, body: ReissuePassword, user_id: UUID
+) -> AuthorizedWrite[ReissuePassword]:
+    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
+
+
+async def _create_project(
+    request: Request, db_sessions: CurrentSessionFactory, body: CreateProject
+) -> AuthorizedWrite[CreateProject]:
+    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
+
+
+async def _rename_project(
+    request: Request, db_sessions: CurrentSessionFactory, body: ProjectName, project_id: UUID
+) -> AuthorizedWrite[ProjectName]:
+    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
+
+
+async def _replace_sut_targets(
+    request: Request, db_sessions: CurrentSessionFactory, body: TargetListChange, project_id: UUID
+) -> AuthorizedWrite[TargetListChange]:
+    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
+
+
+async def _change_project_assignments(
+    request: Request, db_sessions: CurrentSessionFactory, body: ProjectAssignments, account_id: UUID
+) -> AuthorizedWrite[ProjectAssignments]:
+    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
+
+
+async def _change_role(
+    request: Request, db_sessions: CurrentSessionFactory, body: ChangeRole, account_id: UUID
+) -> AuthorizedWrite[ChangeRole]:
+    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
+
+
+async def _create_case(
+    request: Request, db_sessions: CurrentSessionFactory, body: CaseInput, project_id: UUID
+) -> AuthorizedWrite[CaseInput]:
+    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
+
+
+async def _edit_case(
+    request: Request, db_sessions: CurrentSessionFactory, body: CaseChange, project_id: UUID, item_id: UUID
+) -> AuthorizedWrite[CaseChange]:
+    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
+
+
+async def _create_tool(
+    request: Request, db_sessions: CurrentSessionFactory, body: ToolInput, project_id: UUID
+) -> AuthorizedWrite[ToolInput]:
+    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
+
+
+async def _edit_tool(
+    request: Request, db_sessions: CurrentSessionFactory, body: ToolChange, project_id: UUID, item_id: UUID
+) -> AuthorizedWrite[ToolChange]:
+    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
+
+
+ChangePasswordWrite = Annotated[AuthorizedWrite[PasswordChange], Depends(_change_password)]
+CreateUserWrite = Annotated[AuthorizedWrite[CreateUser], Depends(_create_user)]
+ReissuePasswordWrite = Annotated[AuthorizedWrite[ReissuePassword], Depends(_reissue_password)]
+CreateProjectWrite = Annotated[AuthorizedWrite[CreateProject], Depends(_create_project)]
+RenameProjectWrite = Annotated[AuthorizedWrite[ProjectName], Depends(_rename_project)]
+ReplaceSutTargetsWrite = Annotated[AuthorizedWrite[TargetListChange], Depends(_replace_sut_targets)]
+ChangeProjectAssignmentsWrite = Annotated[AuthorizedWrite[ProjectAssignments], Depends(_change_project_assignments)]
+ChangeRoleWrite = Annotated[AuthorizedWrite[ChangeRole], Depends(_change_role)]
+CreateCaseWrite = Annotated[AuthorizedWrite[CaseInput], Depends(_create_case)]
+EditCaseWrite = Annotated[AuthorizedWrite[CaseChange], Depends(_edit_case)]
+CreateToolWrite = Annotated[AuthorizedWrite[ToolInput], Depends(_create_tool)]
+EditToolWrite = Annotated[AuthorizedWrite[ToolChange], Depends(_edit_tool)]

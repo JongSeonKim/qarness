@@ -1,0 +1,21 @@
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+digest: &digest 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+cases:
+  - - InstallOption
+    - true
+    - &option
+      environmentVersion: candidate
+      linuxPlatform: platform-b
+      channel: test
+      recordUrl: https://downloads.example.org/notes/candidate
+      releaseNotes: 시험용 승인 릴리스
+  - [InstallOption, false, {<<: *option, channel: other}]
+  - [InstallOption, true, {<<: *option, environmentVersion: '버전 1'}]
+  - [InstallOption, true, {<<: *option, environmentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+  - [InstallOption, false, {<<: *option, environmentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
+  - [InstallOption, false, {<<: *option, environmentVersion: ''}]
+  - [InstallOption, false, {<<: *option, recordUrl: 'http://other.example.org/latest'}]
+  - [InstallOption, false, {<<: *option, releaseNotes: ' '}]
+  - [InstallOption, false, {<<: *option, internal: {}}]
+  - [InstallOption, false, {<<: *option, installUrl: 'https://other.example.org/'}]
+  - [InstallOption, false, {<<: *option, manifestSha256: *digest}]

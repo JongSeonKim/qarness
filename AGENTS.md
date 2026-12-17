@@ -6,7 +6,7 @@
 
 ## 요구사항
 
-기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 현재 기획 기준은 `406ba3f`이며, 출처는 해당 자료를 가져온 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
+기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 현재 기획 기준은 `2d4b7e1`이며, 출처는 해당 자료를 가져온 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
 
 - 제품 범위는 `prd-qarness-web-daemon.md`, 공통 설계와 에픽별 계약·시험 벡터는 스파인 `arch-spine-qarness-web-daemon.md`의 「계약 색인」에서 찾는다. 구현과 인수는 담당 에픽·스토리 계약을 따른다.
 - 새 화면의 시각 기준은 `ux-system-qarness-web-daemon/DESIGN.md`, 상태·행동·문구는 같은 폴더의 `EXPERIENCE.md`를 따른다. Penpot 시안은 새 화면의 근거로 사용하지 않는다.
@@ -31,8 +31,10 @@
 | --- | --- |
 | `backend/main.py`, `backend/core/` | FastAPI 진입점, 설정과 앱 조립 |
 | `backend/common/`, `backend/database/` | 공통 타입·오류·권한 평가, DB 연결·세션 |
-| `backend/alembic/`, `backend/scripts/` | 마이그레이션, 초기화와 운영 명령 |
-| `backend/app/<feature>/` | 기능별 API·스키마·도메인·서비스·CRUD·모델 |
+| `backend/cli/` | 제품 운영 명령의 진입 계층 |
+| `backend/alembic/` | DB 마이그레이션 |
+| `backend/scripts/` | 개발·인프라 스크립트 |
+| `backend/app/<feature>/` | 필요한 계층을 `api/`·`schema/`·`domain/`·`service/`·`crud/`·`model/` 패키지로 둔다. 기능 쿼리와 잠금은 소유 기능의 `crud/`에서 실행한다. |
 | `frontend/` | React 콘솔 |
 | `deploy/controller/`, `deploy/compose.*.yml` | 컨트롤러 이미지와 로컬·테스트 스택 |
 | `tools/author_mcp/` | 독립 설치 가능한 stdio MCP wheel |
@@ -41,7 +43,7 @@
 
 | 모듈 | 코드 배치 기준 |
 | --- | --- |
-| `system`, `release` | 각각 설치·감사와 릴리스 명세·검사·승인 목록 |
+| `system` | 인스턴스·감사 |
 | `user` | 사람 세션·권한·프로젝트 할당, 작성 키, 대몬 연결과 기기 상태·설정 |
 | `guide`, `catalog` | 각각 역할 지침·증거 기준과 TC·Tool 리비전·SUT 기본값 |
 | `execution` | 회차·회차 TC·Run, 고정 컨텍스트·증거, 작업 배정과 중단 |
@@ -66,17 +68,18 @@
 
 ## 브랜치와 커밋
 
-- 장기 브랜치는 `main` 하나다. 작업마다 최신 `main`에서 작업 브랜치를 만들고 PR로 `main`에 병합한다. 병합은 병합 커밋으로 하고, 병합한 브랜치와 워크트리는 지운다.
+- 기본 브랜치는 `main`이다. 에픽은 `main`에서 만든 `epic/new-repos-launch` 같은 통합 브랜치에 모은다. 병합은 병합 커밋으로 하고, 병합한 브랜치와 워크트리는 지운다.
+- 기획 번호(에픽 E0n, 스토리 n.n, 요구사항 ID)는 코드 식별자·파일 이름·브랜치 이름에 쓰지 않고, 주석·PR 본문의 출처 표기에만 쓴다. 에픽 브랜치는 `epic/<기획 에픽 폴더의 뜻을 담은 짧은 이름>`.
 - 작업 브랜치 이름은 `<종류>/<내용>`이다. 종류는 `feat`, `fix`, `refactor`, `test`, `docs`, `chore` 중 하나이고, 내용은 영문 소문자 kebab-case로 짧게 쓴다. 예: `feat/setup-first-admin`.
 - 작업 브랜치는 `.worktrees/` 아래 워크트리에서 다룬다. 워크트리는 `wt switch --create <브랜치>`나 paseo로 만들고, 새 워크트리는 `paseo.json`의 준비 명령(`backend/.env` 복사, Python·웹 의존성 설치, CodeGraph 색인)을 거친 뒤 쓴다.
-- PR 하나는 한 가지 목적만 담는다. 앞 PR에 의존하는 PR은 앞 PR의 브랜치를 기준으로 열고, 앞 PR이 병합되면 기준을 `main`으로 바꾼다.
+- PR 하나는 한 가지 목적만 담는다. 에픽 밖 작업은 최신 `main`에서 분기하고 `main`을 대상으로 PR을 연다. 에픽 작업 브랜치는 해당 에픽의 통합 브랜치에서 만들고 그 브랜치를 대상으로 PR을 연다. 앞 PR에 의존하면 그 브랜치를 기준으로 분기하고, 앞 PR이 병합되면 PR 기준을 에픽 통합 브랜치로 바꾼다.
 - 커밋 메시지와 PR 제목은 Conventional Commits 형식으로 쓴다. 종류와 범위는 영문, 설명은 한국어다. 예: `feat(user): 첫 관리자 설정을 한 번에 처리한다`.
 
 ## 절차 규칙
 
-- `main`에 직접 push하지 않는다. 소유자가 명시적으로 승인한 뒤에만 병합한다. 에이전트는 스스로 병합하지 않는다.
-- CI는 `main`의 push에서 실행한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 앞 PR에 의존하는 PR은 앞 PR이 병합되면 기준을 `main`으로 바꾼다.
-- 병합을 요청하기 전에 PR 본문에 로컬 `uv run prek run --all-files` 결과와 `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest` 결과를 기록한다.
+- `main`에 직접 push하지 않는다. 에픽 통합 브랜치에는 리뷰를 통과한 PR을 소유자가 병합한다. 에픽 완료 시 소유자 승인으로 통합 브랜치를 `main`에 병합한다. 에이전트는 스스로 병합하지 않는다.
+- CI는 `main`의 push에서 실행한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 에픽 통합 브랜치의 PR은 로컬에서 검증한다.
+- 모든 PR 본문에 로컬 `uv run prek run --all-files`, `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest`, `pnpm --dir frontend test` 결과를 기록한다.
 - `main`의 CI가 실패하면 다른 작업보다 먼저 복구한다.
 - 게시할 때마다 소유자가 대상 SHA·검사 결과·산출물 digest를 확인해 승인한다. 게시 실행은 소유자가 `main`에서 수동 `workflow_dispatch`로 시작한다. 재실행에도 새 승인이 필요하다. PR, 일반 push, 태그 push는 게시를 시작하지 않는다.
 - 소유자 승인 없이 태그·릴리스·패키지를 만들거나 변경하지 않는다. 저장소 설정도 승인 없이 변경하지 않는다.
@@ -87,5 +90,6 @@
 - React 콘솔은 [프런트엔드 스킬](.agents/skills/qarness-web-frontend/SKILL.md), 콘솔 테스트는 [프런트엔드 테스트 스킬](.agents/skills/qarness-web-frontend-test/SKILL.md)을 읽는다.
 
 - 호출자와 사용자가 의존하는 동작을 가장 좁은 계층에서 테스트한다. 선언·구현·기존 테스트를 되풀이하지 않는다.
+- 지운 기능·옛 이름이 없음을 확인하는 시험은 쓰지 않는다. 현행 계약의 동작만 시험한다.
 - Python 서식과 import 순서는 Ruff, 웹은 Prettier와 ESLint를 따른다.
 - 자격 증명과 구독 로그인 자료를 프로세스 인자·로그·에이전트 출력에 남기지 않는다. 자격 증명 파일 내용을 출력하거나 사용자 PC의 실제 설정을 바꾸지 않는다. 테스트에는 임시 설정과 합성 데이터를 쓴다.

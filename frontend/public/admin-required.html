@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>관리자 계정이 없습니다 · qarness-web</title>
+    <link rel="stylesheet" href="/assets/entry.css" />
+  </head>
+  <body class="entry">
+    <main>
+      <h1>관리자 계정이 없습니다</h1>
+      <p>서버에서 다음 명령을 실행하세요.</p>
+      <p><strong>로컬 Compose</strong></p>
+      <pre><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
+      <button type="button">명령 복사</button>
+      <p><strong>Fly.io</strong></p>
+      <pre><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users create --role admin --email owner@example.org"</code></pre>
+      <button type="button">명령 복사</button>
+      <p role="status"></p>
+      <a href="/settings/help#first-admin">첫 관리자 도움말</a>
+    </main>
+    <script>
+      const status = document.querySelector('[role="status"]')
+      for (const button of document.querySelectorAll('button')) {
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(button.previousElementSibling.textContent)
+            status.textContent = '명령을 복사했습니다.'
+          } catch {
+            status.textContent = '명령을 선택해 직접 복사하세요.'
+          }
+        })
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+web_help_alias:
+  - [/help, /settings/help, /settings/help]
+  - ['/help#s-install', /settings/help, '/settings/help#s-install']
+  - ['/help?reason=permission_denied#isolation', '/settings/help?reason=permission_denied', '/settings/help?reason=permission_denied#isolation']
+  - ['/help?route=//other.example.org#first-admin', /settings/help, '/settings/help#first-admin']
+  - ['/help?next=//other.example.org', '/settings/help?next=%2F%2Fother.example.org', '/settings/help?next=%2F%2Fother.example.org']

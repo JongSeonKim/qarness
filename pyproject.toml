@@ -28,6 +28,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.scripts]
+qarness = "backend.cli.users:main"
+
 [dependency-groups]
 dev = [
   "boto3-stubs[s3]==1.44.11",
@@ -75,13 +78,9 @@ containers = ["backend.app"]
 layers = ["console", "proposal", "review", "execution", "catalog", "guide"]
 
 [[tool.importlinter.contracts]]
-name = "System, release and user do not depend on other features"
+name = "System and user do not depend on other features"
 type = "forbidden"
-source_modules = [
-  "backend.app.system",
-  "backend.app.release",
-  "backend.app.user"
-]
+source_modules = ["backend.app.system", "backend.app.user"]
 forbidden_modules = ["backend.app.*"]
 
 [[tool.importlinter.contracts]]
@@ -91,7 +90,7 @@ source_modules = ["backend.common", "backend.middleware"]
 forbidden_modules = ["backend.app"]
 
 [[tool.importlinter.contracts]]
-name = "Cross-feature calls use the owning service and keep CRUD and models private"
+name = "Cross-feature imports leave CRUD, models and other internal layers private"
 type = "protected"
 protected_modules = [
   "backend.app.*.api",
@@ -124,8 +123,6 @@ ignore_imports = [
   "backend.app.guide.** -> backend.app.guide.**",
   "backend.app.proposal -> backend.app.proposal.**",
   "backend.app.proposal.** -> backend.app.proposal.**",
-  "backend.app.release -> backend.app.release.**",
-  "backend.app.release.** -> backend.app.release.**",
   "backend.app.review -> backend.app.review.**",
   "backend.app.review.** -> backend.app.review.**",
   "backend.app.system -> backend.app.system.**",
@@ -135,7 +132,7 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Lower layers do not import routes"
+name = "Lower layers do not import routes or CLI entry points"
 type = "forbidden"
 source_modules = [
   "backend.app.*.crud",
@@ -143,7 +140,14 @@ source_modules = [
   "backend.app.*.schema",
   "backend.app.*.service",
 ]
-forbidden_modules = ["backend.app.*.api"]
+forbidden_modules = ["backend.app.*.api", "backend.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Console services do not import HTTP or authentication dependencies"
+type = "forbidden"
+source_modules = ["backend.app.console.service"]
+forbidden_modules = ["backend.app.user.security", "fastapi", "starlette"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Routes leave input validation to schemas"
@@ -151,6 +155,26 @@ type = "forbidden"
 source_modules = ["backend.app.*.api"]
 forbidden_modules = ["pydantic", "pydantic_core"]
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Feature routes, CLI, services and domain rules do not import SQLAlchemy"
+type = "forbidden"
+source_modules = [
+  "backend.app.*.api",
+  "backend.app.*.service",
+  "backend.app.*.domain",
+  "backend.cli",
+]
+forbidden_modules = ["sqlalchemy", "sqlalchemy_crud_plus"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Feature routes and CLI access persistence through services"
+type = "forbidden"
+source_modules = ["backend.app.*.api", "backend.cli"]
+forbidden_modules = ["backend.app.*.crud", "backend.app.*.model"]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
 
 [[tool.importlinter.contracts]]
 name = "Domain rules are independent of HTTP, persistence and I/O"
@@ -167,6 +191,8 @@ forbidden_modules = [
   "boto3",
   "fastapi",
   "httpx",
+  "requests",
+  "http",
   "sqlalchemy",
   "sqlalchemy_crud_plus",
   "starlette",

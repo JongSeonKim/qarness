@@ -5,10 +5,11 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends
 from sqlalchemy import URL, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.core.conf import settings
-from backend.database.errors import is_refused_by_server
+from backend.database.errors import DatabaseOperationError, is_refused_by_server
 from backend.database.rollback_cleanup import keep_side_effects
 from backend.utils.concurrency import run_to_completion
 
@@ -66,7 +67,8 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return async_db_session
 
 
-CurrentSessionFactory = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
+type SessionFactory = async_sessionmaker[AsyncSession]
+CurrentSessionFactory = Annotated[SessionFactory, Depends(get_session_factory)]
 
 
 async def get_db() -> AsyncGenerator[AsyncSession]:
@@ -77,10 +79,29 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
 CurrentSession = Annotated[AsyncSession, Depends(get_db)]
 
 
+async def begin_read_snapshot(session: AsyncSession) -> None:
+    await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
+
+
+@asynccontextmanager
+async def open_request_session(sessions: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession]:
+    try:
+        async with sessions() as db:
+            yield db
+    except SQLAlchemyError:
+        raise DatabaseOperationError from None
+
+
+@asynccontextmanager
+async def request_transaction(sessions: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession]:
+    async with open_request_session(sessions) as db, db.begin():
+        yield db
+
+
 async def get_read_db(sessions: CurrentSessionFactory) -> AsyncGenerator[AsyncSession]:
     """Read one screen from a single PostgreSQL snapshot, after login activity has committed."""
-    async with sessions() as session, session.begin():
-        await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
+    async with request_transaction(sessions) as session:
+        await begin_read_snapshot(session)
         yield session
 
 

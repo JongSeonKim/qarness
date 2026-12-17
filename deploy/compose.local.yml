@@ -1,11 +1,17 @@
 name: qarness-web-local
 
 services:
-  api:
+  controller:
     command:
       - sh
       - -ec
       - |
+        umask 077
+        if [ ! -s /tmp/qarness-web-local-signing-key ]; then
+          python -c 'from secrets import token_urlsafe; print(token_urlsafe(48))' > /tmp/qarness-web-local-signing-key
+        fi
+        export JWT_SIGNING_KEY="$$(cat /tmp/qarness-web-local-signing-key)"
+        python -m backend.scripts.init_local_evidence
         python -m backend.scripts.migrate_local
         exec python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
     build:
@@ -15,6 +21,11 @@ services:
         BUILD_COMMIT: ${BUILD_COMMIT:-dev}
     environment:
       INSTANCE_ID: qarness-web-local
+      QARNESS_INSTALL_GUIDE_URL:
+      QARNESS_INSTALL_GUIDE_OPERATOR:
+      QARNESS_INSTALL_GUIDE_CHANGE_ID:
+      QARNESS_INSTALL_GUIDE_AUDIT_FILE: /var/lib/qarness/install-guide.jsonl
+      WEB_HOST: qarness.localhost
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
       DATABASE_USER: qarness_web
@@ -30,6 +41,8 @@ services:
         condition: service_healthy
       seaweedfs:
         condition: service_healthy
+    volumes:
+      - controller_state:/var/lib/qarness
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
       interval: 2s
@@ -73,5 +86,6 @@ configs:
     file: seaweedfs-loopback.json
 
 volumes:
+  controller_state:
   postgres_data:
   seaweedfs_data:

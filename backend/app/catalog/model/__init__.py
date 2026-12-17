@@ -1,0 +1,9 @@
+from backend.app.catalog.model.projects import Project as Project
+from backend.app.catalog.model.projects import ProjectDeletion as ProjectDeletion
+from backend.app.catalog.model.projects import SutTarget as SutTarget
+from backend.app.catalog.model.test_cases import TestCase as TestCase
+from backend.app.catalog.model.test_cases import TestCaseRevision as TestCaseRevision
+from backend.app.catalog.model.test_cases import TestCaseStep as TestCaseStep
+from backend.app.catalog.model.test_cases import TestCaseTool as TestCaseTool
+from backend.app.catalog.model.tools import Tool as Tool
+from backend.app.catalog.model.tools import ToolRevision as ToolRevision

@@ -16,6 +16,10 @@ ENV UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-project --no-editable
 
+COPY README.md ./
+COPY backend/ ./backend/
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-editable
+
 FROM python-base AS controller
 WORKDIR /app
 COPY --from=dependencies /app/.venv ./.venv
@@ -27,9 +31,12 @@ ARG BUILD_COMMIT=dev
 LABEL org.opencontainers.image.revision=$BUILD_COMMIT
 ENV BUILD_COMMIT=$BUILD_COMMIT \
     FRONTEND_DIST_DIR=/app/frontend/dist \
+    QARNESS_INSTALL_GUIDE_AUDIT_FILE=/var/lib/qarness/install-guide.jsonl \
     LOG_FILE_ENABLE=false \
     PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
+
+RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/qarness
 
 USER 10001:10001
 EXPOSE 8000

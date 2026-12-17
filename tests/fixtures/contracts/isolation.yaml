@@ -1,0 +1,10 @@
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+isolation_readiness:
+  - [own, marker_matches, 200, pass]
+  - [missing_instance, not_checked, 503, 503]
+  - [instance_id_mismatch, not_checked, 503, 503]
+  - [own, marker_missing, 503, 503]
+  - [own, marker_invalid, 503, 503]
+  - [own, marker_mismatch, 503, 503]
+  - [own, unreadable, 503, 503]
+  - [own, timeout, 503, 503]
