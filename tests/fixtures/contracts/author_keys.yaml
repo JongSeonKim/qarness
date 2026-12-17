@@ -1,4 +1,32 @@
-# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 web_generated_secrets:
   - [author_key, Issued, secret, 44, 258]
 web_secret_rejections: ['l', '1', 'I', 'O', '0', '+', '/', '=', ' ']
+
+# [메서드, 세션·요청 조건, 개인 작성 계정, 현행 키 대조, HTTP, 오류, 성공 결과 또는 무변경]
+author_key_requests:
+  - [GET, full, absent, none, 200, null, empty]
+  - [GET, full, active, none, 200, null, empty]
+  - [GET, full, active, current, 200, null, status]
+  - [POST, full, absent, none, 201, null, issued]
+  - [POST, full, active, none, 201, null, issued]
+  - [POST, full, active, current, 409, STALE_REVISION, unchanged]
+  - [PUT, full, active, current, 200, null, issued]
+  - [DELETE, full, active, current, 204, null, revoked]
+  - [PUT, full, active, other, 409, STALE_REVISION, unchanged]
+  - [DELETE, full, active, other, 409, STALE_REVISION, unchanged]
+  - [PUT, full, active, none, 409, STALE_REVISION, unchanged]
+  - [DELETE, full, absent, none, 409, STALE_REVISION, unchanged]
+  - [PUT, full, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [DELETE, full, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [GET, full, disabled, none, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]
+  - [POST, full, disabled, none, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]
+  - [PUT, full, disabled, other, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]
+  - [DELETE, full, disabled, current, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]
+  - [GET, inactive_human, disabled, none, 401, SESSION_EXPIRED, unchanged]
+  - [PUT, inactive_human, active, current, 401, SESSION_EXPIRED, unchanged]
+  - [POST, tab_mismatch, disabled, none, 403, FORBIDDEN, unchanged]
+  - [PUT, tab_mismatch, active, current, 403, FORBIDDEN, unchanged]
+  - [DELETE, wrong_origin, active, current, 403, ORIGIN_MISMATCH, unchanged]
+  - [GET, restricted, active, current, 403, PASSWORD_CHANGE_REQUIRED, unchanged]
+  - [POST, restricted, active, none, 403, PASSWORD_CHANGE_REQUIRED, unchanged]

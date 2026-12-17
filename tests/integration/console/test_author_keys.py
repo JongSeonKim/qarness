@@ -21,12 +21,13 @@ from backend.app.user.service import add_human, sessions
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 
 if TYPE_CHECKING:
+    from httpx import Response
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
 _ROUTE = f'{API}/me/author-key'
 _FIXTURES = Path(__file__).parents[2] / 'fixtures' / 'contracts'
-_SECRETS = yaml.safe_load((_FIXTURES / 'author_keys.yaml').read_text(encoding='utf-8'))
+_KEY_VECTORS = yaml.safe_load((_FIXTURES / 'author_keys.yaml').read_text(encoding='utf-8'))
 _RESTRICTED_POST = next(
     row
     for row in yaml.safe_load((_FIXTURES / 'account_review.yaml').read_text(encoding='utf-8'))['restricted_session']
@@ -34,7 +35,125 @@ _RESTRICTED_POST = next(
 )
 
 
-@pytest.mark.parametrize(('kind', 'schema', 'field', 'random_length', 'entropy'), _SECRETS['web_generated_secrets'])
+async def _send_author_key_request(
+    isolated_db: async_sessionmaker[AsyncSession],
+    owner: UUID,
+    administrator: UUID,
+    method: str,
+    request_state: str,
+    key_match: str,
+    current_id: UUID | None,
+) -> Response:
+    headers = await issue_session_headers(isolated_db, owner)
+    if request_state == 'inactive_human':
+        async with isolated_db.begin() as db:
+            (await db.get_one(Account, owner)).status = 'disabled'
+    elif request_state == 'tab_mismatch':
+        headers['X-QA-User'] = str(administrator)
+    elif request_state == 'wrong_origin':
+        headers['Origin'] = 'https://other.example.org'
+
+    body = None
+    if method in ('PUT', 'DELETE'):
+        body = {'keyId': str(current_id if key_match == 'current' else uuid4())}
+        if key_match == 'invalid_body':
+            body = {'keyId': 'invalid'}
+
+    async with client_for_console() as client:
+        return await client.request(method, _ROUTE, headers=headers, json=body)
+
+
+def _assert_author_key_response(
+    response: Response, status: int, code: str | None, outcome: str, current: KeyStatus | None
+) -> Issued | None:
+    assert response.status_code == status
+    assert response.headers['cache-control'] == 'no-store'
+    if code is not None:
+        assert_contract_error(response, status, code)
+    elif outcome == 'empty':
+        assert response.json() is None
+    elif outcome == 'status':
+        assert current is not None
+        assert response.json() == current.model_dump(by_alias=True, mode='json')
+    elif outcome == 'issued':
+        return Issued.model_validate(response.json())
+    elif outcome == 'revoked':
+        assert not response.content
+    return None
+
+
+@pytest.mark.parametrize(
+    ('method', 'request_state', 'author_status', 'key_match', 'status', 'code', 'outcome'),
+    _KEY_VECTORS['author_key_requests'],
+)
+async def test_author_key_request_contract(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    method: str,
+    request_state: str,
+    author_status: str,
+    key_match: str,
+    status: int,
+    code: str | None,
+    outcome: str,
+) -> None:
+    """Exercise each contract row through HTTP and check the persisted result."""
+    now = datetime.now(UTC)
+    personal_id = uuid4()
+    current_id = uuid4() if key_match in ('current', 'other') else None
+    prior_digest = sha256(b'fixture existing author key').digest()
+
+    async with isolated_db.begin() as db:
+        owner = await add_human(
+            db,
+            email='contract-writer@example.org',
+            hashed_password='fixture',
+            role='user',
+            temporary_until=now + timedelta(hours=1) if request_state == 'restricted' else None,
+        )
+        if author_status != 'absent':
+            db.add(Account(id=personal_id, kind='author', owner_id=owner, status=author_status))
+            await db.flush()
+        if current_id is not None:
+            db.add(AuthorKey(id=current_id, account_id=personal_id, digest=prior_digest, issued_at=now))
+
+    response = await _send_author_key_request(
+        isolated_db, owner, administrator, method, request_state, key_match, current_id
+    )
+    current = KeyStatus(key_id=current_id, issued_at=now) if current_id is not None else None
+    issued = _assert_author_key_response(response, status, code, outcome, current)
+
+    async with isolated_db() as db:
+        account = await db.scalar(select(Account).where(Account.owner_id == owner, Account.kind == 'author'))
+        keys = {key.id: key for key in await db.scalars(select(AuthorKey))}
+        expected_ids = set()
+        if issued is not None:
+            expected_ids.add(issued.key_id)
+            assert issued.key_id != current_id
+            assert account and account.status == 'active'
+            key = keys[issued.key_id]
+            assert (key.account_id, key.digest, key.revoked_at) == (
+                account.id,
+                sha256(issued.secret.encode('ascii')).digest(),
+                None,
+            )
+        elif author_status == 'absent':
+            assert account is None
+        else:
+            assert account and (account.id, account.status) == (personal_id, author_status)
+
+        if current_id is not None:
+            expected_ids.add(current_id)
+            prior = keys[current_id]
+            assert (prior.account_id, prior.digest, prior.issued_at) == (personal_id, prior_digest, now)
+            assert (prior.revoked_at is not None) == (outcome in ('issued', 'revoked'))
+        assert set(keys) == expected_ids
+        if code is not None:
+            event = await db.scalar(select(Audit.id).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+            assert event is None
+
+
+@pytest.mark.parametrize(('kind', 'schema', 'field', 'random_length', 'entropy'), _KEY_VECTORS['web_generated_secrets'])
 @pytest.mark.parametrize('role', ['user', 'admin'])
 async def test_author_key_lifecycle(
     administrator: UUID,
@@ -91,7 +210,7 @@ async def test_author_key_lifecycle(
         prefix, random_part = issue.secret.split('_', 1)
         assert prefix == 'qwa' and len(random_part) == random_length
         assert set(random_part) <= set(GENERATION_ALPHABET)
-        assert set(random_part).isdisjoint(_SECRETS['web_secret_rejections'])
+        assert set(random_part).isdisjoint(_KEY_VECTORS['web_secret_rejections'])
 
     async with isolated_db() as db:
         personal = (await db.scalars(select(Account).where(Account.owner_id == owner, Account.kind == 'author'))).one()
@@ -229,7 +348,7 @@ async def test_disabled_accounts_cannot_change_author_keys(
             personal.status = 'disabled'
         for method, body in [('POST', None), ('PUT', key), ('DELETE', key)]:
             response = await client.request(method, _ROUTE, headers=headers, json=body)
-            assert_contract_error(response, 409, 'STALE_REVISION')
+            assert_contract_error(response, 409, 'AUTHOR_ACCOUNT_DISABLED')
         async with isolated_db.begin() as db:
             (await db.get_one(Account, owner)).status = 'disabled'
         for method, body in [('GET', None), ('POST', None), ('PUT', key), ('DELETE', key)]:
