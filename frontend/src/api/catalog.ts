@@ -54,8 +54,21 @@ export const testCases = (userId: string, id: string) =>
     queryKey: ['test-cases', userId, id],
     queryFn: ({ signal }) => consoleRequest<CatalogItem[]>(`${path(id)}/test-cases`, 'GET', undefined, signal),
   })
-export const caseDetail = (id: string, item: string, signal: AbortSignal) =>
-  consoleRequest<CaseOutput>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'GET', undefined, signal)
+const revisionSearch = (revision?: number) => (revision === undefined ? '' : `?rev=${revision}`)
+export const caseDetail = (id: string, item: string, signal: AbortSignal, revision?: number) =>
+  consoleRequest<CaseOutput>(
+    `${path(id)}/test-cases/${encodeURIComponent(item)}${revisionSearch(revision)}`,
+    'GET',
+    undefined,
+    signal,
+  )
+export const toolDetail = (id: string, item: string, signal: AbortSignal, revision: number) =>
+  consoleRequest<ToolOutput>(
+    `${path(id)}/tools/${encodeURIComponent(item)}${revisionSearch(revision)}`,
+    'GET',
+    undefined,
+    signal,
+  )
 export const createCase = (id: string, input: CaseInput) =>
   consoleRequest<CaseOutput>(`${path(id)}/test-cases`, 'POST', input)
 export const editCase = (id: string, item: string, input: CaseChange) =>

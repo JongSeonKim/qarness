@@ -1,0 +1,8 @@
+# qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# [현재 리비전, 상세 조회 조건, HTTP, 응답 리비전 또는 오류]. TC·Tool 모두 같은 규칙이다.
+catalog_detail_revision:
+  - [5, {}, 200, 5]
+  - [5, {rev: 3}, 200, 3]
+  - [5, {rev: 6}, 404, NOT_FOUND]
+  - [5, {rev: 0}, 422, INVALID_PAYLOAD]
+  - [5, {rev: 1.5}, 422, INVALID_PAYLOAD]

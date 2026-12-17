@@ -38,8 +38,10 @@ async def _case_view(
     return CaseView(head.id, head.key, revision.revision, content)
 
 
-async def read_case(db: AsyncSession, project_id: UUID, case_id: UUID) -> CaseView | None:
-    row = await test_cases_crud.case_revision(db, project_id, case_id)
+async def read_case(
+    db: AsyncSession, project_id: UUID, case_id: UUID, *, revision: int | None = None
+) -> CaseView | None:
+    row = await test_cases_crud.case_revision(db, project_id, case_id, revision)
     return await _case_view(db, *row) if row is not None else None
 
 

@@ -50,9 +50,11 @@ export async function consoleRequest<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   body?: object,
   signal?: AbortSignal,
+  idempotencyKey?: string,
 ): Promise<T> {
   const headers = new Headers()
   if (body) headers.set('Content-Type', 'application/json')
+  if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
   const user = tabUser()
   if (method !== 'GET' && user) headers.set('X-QA-User', user)
 

@@ -376,6 +376,23 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
+        'proposal_decision',
+        sa.Column('proposal_id', sa.Uuid(), sa.ForeignKey('proposal.id', ondelete='CASCADE'), primary_key=True),
+        sa.Column('actor_id', sa.Uuid(), sa.ForeignKey('account.id'), nullable=False),
+        sa.Column('decided_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('rejection_reason', sa.Text(), nullable=True),
+        sa.Column('applied_id', sa.Uuid(), nullable=True),
+        sa.Column('applied_key', sa.Text(), nullable=True),
+        sa.Column('applied_revision', sa.Integer(), nullable=True),
+        sa.CheckConstraint(
+            '(rejection_reason IS NULL AND applied_id IS NOT NULL AND applied_key IS NOT NULL '
+            'AND applied_revision IS NOT NULL AND applied_revision >= 1) OR '
+            '(rejection_reason IS NOT NULL AND char_length(rejection_reason) BETWEEN 1 AND 1000 '
+            'AND applied_id IS NULL AND applied_key IS NULL AND applied_revision IS NULL)',
+            name='ck_proposal_decision_result',
+        ),
+    )
+    op.create_table(
         'request_replay',
         sa.Column('owner_id', sa.Uuid(), sa.ForeignKey('account.id'), primary_key=True),
         sa.Column('operation', sa.Text(), primary_key=True),
@@ -391,6 +408,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table('request_replay')
+    op.drop_table('proposal_decision')
     op.drop_table('proposal')
     op.drop_column('project', 'last_tc_no')
     op.drop_column('project', 'sut_targets_version')

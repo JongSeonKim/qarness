@@ -114,6 +114,16 @@ web_cases:
   - [AuditItem, false, {<<: *audit, metadata: {raw: forbidden}}]
   - [AuditItem, false, {<<: *audit, email: user@example.org}]
   - [AuditItem, false, {<<: *audit, event: project_deleted}]
+  # qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+  - [AuditItem, true, &proposalAudit {<<: *audit, event: proposal_approved, source: web, actorId: *req, subjectType: proposal, projectId: *pid}]
+  - [AuditItem, true, {<<: *proposalAudit, event: proposal_rejected}]
+  - [AuditQuery, true, {event: proposal_approved}]
+  - [AuditQuery, true, {event: proposal_rejected}]
+  - [AuditItem, false, {<<: *proposalAudit, projectId: null}]
+  - [AuditItem, false, {<<: *proposalAudit, actorId: null}]
+  - [AuditItem, false, {<<: *proposalAudit, source: author}]
+  - [AuditItem, false, {<<: *proposalAudit, event: proposal_rejected, outcome: rejected}]
+  - [AuditItem, false, {<<: *proposalAudit, rejectionReason: forbidden}]
 audit_access:
   - [admin, full, 200]
   - [admin, permission_denied, 403]

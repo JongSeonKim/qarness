@@ -55,7 +55,7 @@ class AuditItem(WireOutput):
     event: audit.AuditEvent
     source: Literal['server_cli', 's13', 'web', 'daemon', 'author', 'system', 'operator']
     actor_id: UUID | None
-    subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'instance']
+    subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'instance', 'proposal']
     subject_id: UUID | None
     project_id: UUID | None
     request_id: UUID
@@ -88,12 +88,26 @@ class AuditItem(WireOutput):
             and self.outcome == outcomes.FAILED
         ):
             raise ValueError('Invalid account event outcome')
+        proposal_event = self.event in (events.PROPOSAL_APPROVED, events.PROPOSAL_REJECTED)
+        if proposal_event != (self.subject_type == 'proposal') or (
+            proposal_event
+            and (
+                self.source != 'web'
+                or self.actor_id is None
+                or self.subject_id is None
+                or self.outcome != outcomes.SUCCESS
+                or self.reason_code is not None
+            )
+        ):
+            raise ValueError('Invalid proposal audit entry')
         project_scoped = self.event in (
             events.PROJECT_ACCESS_CHANGED,
             events.PROJECT_CREATED,
             events.PROJECT_UPDATED,
             events.PROJECT_DELETE_REJECTED,
             events.ROUND_ASSIGNEES_CHANGED,
+            events.PROPOSAL_APPROVED,
+            events.PROPOSAL_REJECTED,
         )
         if project_scoped != (self.project_id is not None):
             raise ValueError('Invalid project audit scope')

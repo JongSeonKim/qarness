@@ -81,6 +81,11 @@ class AuthorizedWrite[Body]:
     body: Body
 
 
+def _require_human_credential(request: Request) -> None:
+    if not request.cookies.get(COOKIE_NAME) and request.headers.get('authorization'):
+        raise ContractFailureError('FORBIDDEN')
+
+
 async def authorize_write[Body](
     request: Request,
     db_sessions: SessionFactory,
@@ -89,7 +94,10 @@ async def authorize_write[Body](
     permission: str | None = None,
     admin: bool = False,
     restricted_ok: bool = False,
+    human_only: bool = False,
 ) -> AuthorizedWrite[Body]:
+    if human_only:
+        _require_human_credential(request)
     async with open_request_session(db_sessions) as db:
         actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
         _require_tab_user(request, actor.account.id)
@@ -111,3 +119,19 @@ async def _logout_actor(request: Request, db: CurrentReadSession) -> SessionIden
 
 
 LogoutActor = Annotated[SessionIdentity | None, Depends(_logout_actor)]
+
+
+async def _read_proposal(request: Request, db: CurrentReadSession, proposal_id: UUID) -> Principal:
+    _require_human_credential(request)
+    actor = await _current_actor(request, db)
+    await sessions.require_permission(db, actor, 'console.qa.read')
+    return actor
+
+
+async def _read_project_proposals(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
+    _require_human_credential(request)
+    return await _project_reader(request, db, project_id)
+
+
+ProposalReader = Annotated[Principal, Depends(_read_proposal)]
+ProjectProposalsReader = Annotated[Principal, Depends(_read_project_proposals)]

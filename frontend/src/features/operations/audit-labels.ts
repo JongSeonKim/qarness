@@ -25,6 +25,8 @@ export const auditEventLabels: Record<AuditEvent, string> = {
   defaults_applied: '기본 설정 적용',
   install_guide_url_changed: '설치 안내 주소 변경',
   round_assignees_changed: '회차 담당자 변경',
+  proposal_approved: '제안 승인',
+  proposal_rejected: '제안 거절',
 }
 
 export const auditOutcomeLabels: Record<AuditOutcome, string> = {

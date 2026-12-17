@@ -12,34 +12,37 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-def _head_revisions(project_id: UUID) -> Select[TestCase, TestCaseRevision]:
+def _project_revisions(project_id: UUID, revision: int | None = None) -> Select[TestCase, TestCaseRevision]:
     return (
         select(TestCase, TestCaseRevision)
         .join(
             TestCaseRevision,
-            (TestCaseRevision.tc_id == TestCase.id) & (TestCaseRevision.revision == TestCase.head_revision),
+            (TestCaseRevision.tc_id == TestCase.id)
+            & (TestCaseRevision.revision == (TestCase.head_revision if revision is None else revision)),
         )
         .where(TestCase.project_id == project_id)
     )
 
 
 async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[TestCase, TestCaseRevision]]:
-    rows = await db.execute(_head_revisions(project_id).order_by(TestCase.key, TestCase.id))
+    rows = await db.execute(_project_revisions(project_id).order_by(TestCase.key, TestCase.id))
     return [(head, revision) for head, revision in rows]
 
 
 async def page_cases(
     db: AsyncSession, project_id: UUID, after: UUID | None, limit: int
 ) -> list[tuple[TestCase, TestCaseRevision]]:
-    query = _head_revisions(project_id)
+    query = _project_revisions(project_id)
     if after is not None:
         query = query.where(TestCase.id > after)
     rows = await db.execute(query.order_by(TestCase.id).limit(limit))
     return [(head, revision) for head, revision in rows]
 
 
-async def case_revision(db: AsyncSession, project_id: UUID, case_id: UUID) -> tuple[TestCase, TestCaseRevision] | None:
-    row = (await db.execute(_head_revisions(project_id).where(TestCase.id == case_id))).one_or_none()
+async def case_revision(
+    db: AsyncSession, project_id: UUID, case_id: UUID, revision: int | None = None
+) -> tuple[TestCase, TestCaseRevision] | None:
+    row = (await db.execute(_project_revisions(project_id, revision).where(TestCase.id == case_id))).one_or_none()
     return (row[0], row[1]) if row is not None else None
 
 
