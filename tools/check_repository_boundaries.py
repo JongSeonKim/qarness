@@ -56,6 +56,10 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
         for module, line in absolute_imports(tree):
             if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS:
                 yield f'{path}:{line}: forbidden development-tool import {module}'
+    if path.startswith('tools/author_mcp/qarness_author_mcp/'):
+        for module, line in absolute_imports(tree):
+            if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS - {'qarness_author_mcp'}:
+                yield f'{path}:{line}: forbidden author package import {module}'
     if path.startswith(PRODUCT):
         yield from _dynamic_violations(path, tree)
 

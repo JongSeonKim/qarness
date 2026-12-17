@@ -184,3 +184,10 @@ def test_required_result_cannot_ignore_failures(tmp_path: Path, level: str) -> N
     workflow.write_text(yaml.safe_dump(document))
 
     _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, 'result and its steps')
+
+
+def test_author_wheel_is_independent_of_controller_code() -> None:
+    """Apply the standalone package boundary even to a type-checking import."""
+    source = b'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from backend.app.user import service\n'
+    (violation,) = python_violations('tools/author_mcp/qarness_author_mcp/client.py', source)
+    assert 'forbidden author package import backend.app.user.service' in violation

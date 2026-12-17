@@ -1,0 +1,649 @@
+{
+  "source": "qarness-bmad d192564 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "definitions": {
+    "PageCursor": {
+      "description": "생략하거나 빈 문자열이면 첫 페이지다. 다음 페이지는 직전 응답의 UUID를 보낸다.",
+      "oneOf": [
+        {
+          "const": ""
+        },
+        {
+          "$ref": "#/$defs/Id"
+        }
+      ]
+    },
+    "Id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "project_key"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project_key": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,11}$"
+        }
+      }
+    },
+    "Cursor": {
+      "description": "다음 항목이 있으면 반환한 마지막 항목의 ID, 없으면 null이다.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Id",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Definition": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "key",
+        "revision",
+        "body"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "key": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "body": {
+          "type": "object",
+          "description": "카탈로그가 정의한 공개 필드만 직렬화"
+        }
+      }
+    },
+    "ToolInput": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ToolFields"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ToolFields": {
+      "type": "object",
+      "required": [
+        "name",
+        "purpose",
+        "requiresBrowserSession",
+        "bodyMarkdown"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/CatalogName"
+        },
+        "purpose": {
+          "$ref": "#/$defs/CatalogName"
+        },
+        "requiresBrowserSession": {
+          "type": "boolean"
+        },
+        "bodyMarkdown": {
+          "$ref": "#/$defs/CatalogMarkdown"
+        }
+      }
+    },
+    "CatalogName": {
+      "description": "앞뒤 공백을 제거한 뒤 검사한다.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "\\S",
+      "not": {
+        "pattern": "\\u0000"
+      }
+    },
+    "CatalogMarkdown": {
+      "type": "string",
+      "maxLength": 60000,
+      "not": {
+        "pattern": "\\u0000"
+      }
+    },
+    "CaseFields": {
+      "type": "object",
+      "required": [
+        "name",
+        "outlineMarkdown",
+        "exclusiveRun",
+        "steps"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/CatalogName"
+        },
+        "outlineMarkdown": {
+          "$ref": "#/$defs/CatalogMarkdown"
+        },
+        "exclusiveRun": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/StepInput"
+          }
+        },
+        "toolIds": {
+          "type": "array",
+          "default": [],
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "StepInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "bodyMarkdown"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/CatalogName"
+        },
+        "bodyMarkdown": {
+          "$ref": "#/$defs/CatalogMarkdown"
+        },
+        "stepNo": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "CaseInput": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/CaseFields"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "steps": {
+          "items": {
+            "properties": {
+              "stepNo": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    },
+    "CaseReplacement": {
+      "description": "수정 제안의 전체 정의다. 기준 리비전은 제출 인자 base_revision으로만 받는다.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/CaseFields"
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  },
+  "tools": {
+    "guide_get": {
+      "input": {
+        "type": "object",
+        "maxProperties": 0
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "revision",
+          "body"
+        ],
+        "properties": {
+          "role": {
+            "const": "author"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "body": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "project_list": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "$ref": "#/$defs/PageCursor"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 50
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/$defs/project"
+            }
+          },
+          "next_cursor": {
+            "$ref": "#/$defs/Cursor"
+          }
+        }
+      }
+    },
+    "project_get": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/$defs/Id"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "project_key"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_key": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,11}$"
+          }
+        }
+      }
+    },
+    "tool_list": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "cursor": {
+            "$ref": "#/$defs/PageCursor"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 50
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Definition"
+                }
+              ],
+              "unevaluatedProperties": false,
+              "required": [
+                "entity"
+              ],
+              "properties": {
+                "entity": {
+                  "const": "tool"
+                },
+                "body": {
+                  "$ref": "#/$defs/ToolInput"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "$ref": "#/$defs/Cursor"
+          }
+        }
+      }
+    },
+    "tool_get": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/$defs/Definition"
+          }
+        ],
+        "unevaluatedProperties": false,
+        "required": [
+          "entity"
+        ],
+        "properties": {
+          "entity": {
+            "const": "tool"
+          },
+          "body": {
+            "$ref": "#/$defs/ToolInput"
+          }
+        }
+      }
+    },
+    "tc_list": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "cursor": {
+            "$ref": "#/$defs/PageCursor"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 50
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Definition"
+                }
+              ],
+              "unevaluatedProperties": false,
+              "required": [
+                "entity"
+              ],
+              "properties": {
+                "entity": {
+                  "const": "tc"
+                },
+                "body": {
+                  "$ref": "#/$defs/CaseFields"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "$ref": "#/$defs/Cursor"
+          }
+        }
+      }
+    },
+    "tc_get": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "id"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/$defs/Definition"
+          }
+        ],
+        "unevaluatedProperties": false,
+        "required": [
+          "entity"
+        ],
+        "properties": {
+          "entity": {
+            "const": "tc"
+          },
+          "body": {
+            "$ref": "#/$defs/CaseFields"
+          }
+        }
+      }
+    },
+    "proposal_submit": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "entity",
+          "operation",
+          "replacement",
+          "reason"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "entity": {
+            "enum": [
+              "tc",
+              "tool"
+            ]
+          },
+          "operation": {
+            "enum": [
+              "create",
+              "update"
+            ]
+          },
+          "target_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "base_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "replacement": {
+            "type": "object",
+            "minProperties": 1,
+            "description": "카탈로그의 해당 정의 전체 스키마로 재검증"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "operation": {
+                  "const": "update"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "target_id",
+                "base_revision"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "target_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "base_revision"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "entity": {
+                  "const": "tool"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "replacement": {
+                  "$ref": "#/$defs/ToolInput"
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "operation": {
+                    "const": "create"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "replacement": {
+                    "$ref": "#/$defs/CaseInput"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "replacement": {
+                    "$ref": "#/$defs/CaseReplacement"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "proposal_id",
+          "state"
+        ],
+        "properties": {
+          "proposal_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "state": {
+            "const": "pending"
+          }
+        }
+      }
+    }
+  }
+}
