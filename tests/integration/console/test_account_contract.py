@@ -1,6 +1,5 @@
 import asyncio
 import io
-import os
 import re
 import sys
 
@@ -27,6 +26,7 @@ from backend.app.user.service.accounts import AccountIdentity, reset_temporary
 from backend.app.user.service.passwords import FailureLimit, replace_password
 from backend.app.user.service.sessions import end_sessions, issue_session
 from backend.cli import reset_password as cli
+from tests.support.cli import cli_environment
 from tests.support.console_accounts import (
     ADMIN_EMAIL,
     API,
@@ -412,10 +412,6 @@ class _ConsoleOutput(io.StringIO):
         return super().write(text)
 
 
-def _cli_environment(sessions: async_sessionmaker[AsyncSession]) -> dict[str, str]:
-    return os.environ | {'TEST_ENV': 'false', 'DATABASE_NAME': str(sessions.kw['bind'].url.database)}
-
-
 def _arrange_reset_fault(
     condition: str, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -490,7 +486,7 @@ async def test_reset_cli_vectors(
             email,
             '--password',
             PASSWORD,
-            env=_cli_environment(isolated_db),
+            env=cli_environment(isolated_db),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -619,7 +615,7 @@ async def test_first_admin_password_length_vectors(
         'admin',
         '--email',
         ADMIN_EMAIL,
-        env=_cli_environment(isolated_db),
+        env=cli_environment(isolated_db),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

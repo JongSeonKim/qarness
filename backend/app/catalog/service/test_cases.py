@@ -2,12 +2,13 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from backend.app.catalog import model as catalog_model
-from backend.app.catalog.crud import assets as assets_crud
 from backend.app.catalog.crud import projects as projects_crud
-from backend.app.catalog.domain.assets import CaseContent as CaseContent
-from backend.app.catalog.domain.assets import CaseView as CaseView
-from backend.app.catalog.domain.assets import Step as Step
+from backend.app.catalog.crud import test_cases as test_cases_crud
+from backend.app.catalog.crud import tools as tools_crud
 from backend.app.catalog.domain.projects import ToolReferenceMissingError as ToolReferenceMissingError
+from backend.app.catalog.domain.test_cases import CaseContent as CaseContent
+from backend.app.catalog.domain.test_cases import CaseView as CaseView
+from backend.app.catalog.domain.test_cases import Step as Step
 from backend.app.catalog.service import revisions
 
 if TYPE_CHECKING:
@@ -19,14 +20,14 @@ if TYPE_CHECKING:
 async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[UUID, str, str, int]]:
     return [
         (head.id, head.key, revision.name, revision.revision)
-        for head, revision in await assets_crud.list_cases(db, project_id)
+        for head, revision in await test_cases_crud.list_cases(db, project_id)
     ]
 
 
 async def _case_view(
     db: AsyncSession, head: catalog_model.TestCase, revision: catalog_model.TestCaseRevision
 ) -> CaseView:
-    steps, tool_ids = await assets_crud.case_details(db, head, revision.revision)
+    steps, tool_ids = await test_cases_crud.case_details(db, head, revision.revision)
     content = CaseContent(
         revision.name,
         revision.outline_markdown,
@@ -38,7 +39,7 @@ async def _case_view(
 
 
 async def read_case(db: AsyncSession, project_id: UUID, case_id: UUID) -> CaseView | None:
-    row = await assets_crud.case_revision(db, project_id, case_id)
+    row = await test_cases_crud.case_revision(db, project_id, case_id)
     return await _case_view(db, *row) if row is not None else None
 
 
@@ -58,7 +59,7 @@ async def create_case(db: AsyncSession, project_id: UUID, content: CaseContent, 
 async def update_case(
     db: AsyncSession, project_id: UUID, case_id: UUID, content: CaseContent, *, expected_revision: int, actor_id: UUID
 ) -> CaseView | None:
-    row = await assets_crud.case_revision(db, project_id, case_id)
+    row = await test_cases_crud.case_revision(db, project_id, case_id)
     if row is None:
         return None
     head, previous = row
@@ -77,7 +78,7 @@ async def update_case(
 async def _save_case(
     db: AsyncSession, head: catalog_model.TestCase, content: CaseContent, *, actor_id: UUID
 ) -> CaseView:
-    tool_revisions = await assets_crud.tool_revisions(db, head.project_id, content.tool_ids)
+    tool_revisions = await tools_crud.tool_revisions(db, head.project_id, content.tool_ids)
     if tool_revisions.keys() != set(content.tool_ids):
         raise ToolReferenceMissingError
     head.head_revision += 1
@@ -112,7 +113,7 @@ async def _save_case(
         )
         for tool_id, tool_revision in tool_revisions.items()
     ]
-    await assets_crud.insert_case_revision(db, head, revision, steps, tools)
+    await test_cases_crud.insert_case_revision(db, head, revision, steps, tools)
     return CaseView(
         head.id,
         head.key,

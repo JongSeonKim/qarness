@@ -7,22 +7,15 @@ from backend.common.exception.contract_failure import ContractFailureError
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from backend.app.user.service.sessions import Principal, SessionIdentity
+    from backend.app.user.service.sessions import Principal
     from backend.database import AsyncSession
 
 
 async def project_for(
     db: AsyncSession, actor: Principal, project_id: UUID, *, lock: bool = False
 ) -> projects.ProjectRecord:
-    project = await projects.read_project(db, project_id, await user_sessions.project_scope(db, actor), lock=lock)
+    scope = await user_sessions.require_project_access(db, actor, project_id)
+    project = await projects.read_project(db, project_id, scope, lock=lock)
     if project is None:
         raise ContractFailureError('NOT_FOUND')
     return project
-
-
-async def recheck_write_permission(
-    identity: SessionIdentity, db: AsyncSession, permission: str, *, admin: bool = False
-) -> Principal:
-    actor = await user_sessions.recheck_session(db, identity)
-    await user_sessions.require_permission(db, actor, permission, admin=admin)
-    return actor

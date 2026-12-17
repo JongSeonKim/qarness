@@ -7,7 +7,7 @@ from backend.app.console.schema.catalog import (
     CaseOutput,
     CatalogItem,
 )
-from backend.app.console.service import catalog_responses, project_access
+from backend.app.console.service import catalog_responses, project_access, write_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -37,7 +37,7 @@ async def create_test_case(
     identity: SessionIdentity, sessions: SessionFactory, project_id: UUID, body: CaseInput
 ) -> CaseOutput:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.qa.write')
+        actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
         try:
             result = await test_cases.create_case(db, project_id, _case_content(body), actor_id=actor.account.id)
@@ -56,7 +56,7 @@ async def edit_test_case(
     body: CaseChange,
 ) -> CaseOutput:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.qa.write')
+        actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
         try:
             result = await test_cases.update_case(

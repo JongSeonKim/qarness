@@ -1,7 +1,9 @@
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects as catalog_projects
 from backend.app.console.schema import TemporaryPassword, User
+from backend.app.console.service import write_access
 from backend.app.system.service import audit
 from backend.app.user.service import accounts, passwords
 from backend.app.user.service import sessions as user_sessions
@@ -22,6 +24,7 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
     from uuid import UUID
 
     from backend.app.console.schema import CreateUser, ReissuePassword
@@ -51,31 +54,20 @@ async def create_user(
 ) -> TemporaryPassword:
     actor_id = identity.account_id
     temporary, hashed = await passwords.new_temporary()
-    try:
-        async with request_transaction(sessions) as db:
-            actor = await user_sessions.recheck_session(db, identity)
-            await user_sessions.require_permission(db, actor, 'console.user.manage', admin=True)
-            return await _create_user(
-                db,
-                email=body.email,
-                projects=body.project_ids,
-                temporary=temporary,
-                hashed=hashed,
-                actor_id=actor_id,
-                request_id=event_id,
-            )
-    except ContractFailureError as exc:
-        async with request_transaction(sessions) as db:
-            audit.record_account_event(
-                db,
-                request_id=event_id,
-                source='s13',
-                event='user_created',
-                actor_id=actor_id,
-                reason_code=exc.code,
-                outcome='rejected',
-            )
-        raise
+    async with (
+        _audit_rejection(sessions, event_id, actor_id, event='user_created'),
+        request_transaction(sessions) as db,
+    ):
+        await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True)
+        return await _create_user(
+            db,
+            email=body.email,
+            projects=body.project_ids,
+            temporary=temporary,
+            hashed=hashed,
+            actor_id=actor_id,
+            request_id=event_id,
+        )
 
 
 async def reissue_password(
@@ -87,30 +79,44 @@ async def reissue_password(
 ) -> TemporaryPassword:
     actor_id = identity.account_id
     temporary, hashed = await passwords.new_temporary()
+    async with (
+        _audit_rejection(sessions, event_id, actor_id, event='password_reset_admin', subject_id=user_id),
+        request_transaction(sessions) as db,
+    ):
+        locked = await accounts.lock_accounts(db, [actor_id, user_id])
+        await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
+        return await _reissue_password(
+            db,
+            user_id,
+            locked,
+            actor_id=actor_id,
+            version=body.expected_version,
+            temporary=temporary,
+            hashed=hashed,
+            request_id=event_id,
+        )
+
+
+@asynccontextmanager
+async def _audit_rejection(
+    sessions: SessionFactory,
+    request_id: UUID,
+    actor_id: UUID,
+    *,
+    event: str,
+    subject_id: UUID | None = None,
+) -> AsyncGenerator[None]:
     try:
-        async with request_transaction(sessions) as db:
-            locked = await accounts.lock_accounts(db, [actor_id, user_id])
-            actor = await user_sessions.recheck_session(db, identity, lock=False)
-            await user_sessions.require_permission(db, actor, 'console.user.manage', admin=True)
-            return await _reissue_password(
-                db,
-                user_id,
-                locked,
-                actor_id=actor_id,
-                version=body.expected_version,
-                temporary=temporary,
-                hashed=hashed,
-                request_id=event_id,
-            )
+        yield
     except ContractFailureError as exc:
         async with request_transaction(sessions) as db:
             audit.record_account_event(
                 db,
-                request_id=event_id,
+                request_id=request_id,
                 source='s13',
-                event='password_reset_admin',
+                event=event,
                 actor_id=actor_id,
-                subject_id=user_id,
+                subject_id=subject_id,
                 reason_code=exc.code,
                 outcome='rejected',
             )

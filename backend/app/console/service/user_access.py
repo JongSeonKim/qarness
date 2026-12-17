@@ -4,9 +4,9 @@ from backend.app.catalog.service import projects as catalog_projects
 from backend.app.console.schema.catalog import (
     UserAccess,
 )
+from backend.app.console.service import write_access
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
-from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -45,8 +45,7 @@ async def write_user_access(
 ) -> None:
     async with request_transaction(sessions) as db:
         await accounts.lock_accounts(db, [identity.account_id, account_id])
-        actor = await user_sessions.recheck_session(db, identity, lock=False)
-        await user_sessions.require_permission(db, actor, 'console.user.manage', admin=True)
+        actor = await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
         await _update_assignments(
             db,
             actor_id=actor.account.id,
@@ -67,8 +66,7 @@ async def write_user_role(
         if await instance.read_instance_id(db, lock=True) is None:
             raise ContractFailureError('UNAVAILABLE')
         locked = await accounts.lock_accounts(db, [identity.account_id, account_id])
-        actor = await user_sessions.recheck_session(db, identity, lock=False)
-        await user_sessions.require_permission(db, actor, 'console.user.manage', admin=True)
+        actor = await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
         target = locked.get(account_id)
         if target is None or not await accounts.is_web_account(db, account_id):
             raise ContractFailureError('NOT_FOUND')

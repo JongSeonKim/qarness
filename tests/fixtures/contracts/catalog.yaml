@@ -60,6 +60,8 @@ catalog_roles:
   - [1, disabled, admin, user, 204, null, 1]
   - [1, active, user, admin, 204, null, 1]
   - [1, active, admin, admin, 204, null, 0]
+  # Also exercise demotion of a different active administrator.
+  - [2, active, admin, user, 204, null, 1, other]
 
 web_cases:
   - [CreateProject, true, {name: 품질, key: QA}]

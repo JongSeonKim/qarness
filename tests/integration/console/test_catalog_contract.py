@@ -377,7 +377,10 @@ async def test_catalog_step_numbers(
         assert [step['stepNo'] for step in persisted.json()['steps']] == saved
 
 
-@pytest.mark.parametrize(('count', 'state', 'old', 'new', 'status', 'code', 'audits'), CASES['catalog_roles'])
+@pytest.mark.parametrize(
+    ('count', 'state', 'old', 'new', 'status', 'code', 'audits', 'target_kind'),
+    [(*row, 'self') if len(row) == 7 else row for row in CASES['catalog_roles']],
+)
 async def test_catalog_roles(
     setup: CatalogSetup,
     isolated_db: async_sessionmaker[AsyncSession],
@@ -389,6 +392,7 @@ async def test_catalog_roles(
     status: int,
     code: str | None,
     audits: int,
+    target_kind: str,
 ) -> None:
     """Apply role changes under the last-admin rule and audit each actual change."""
     from sqlalchemy import func, select
@@ -400,7 +404,11 @@ async def test_catalog_roles(
         if old == 'admin' and state == 'active':
             target = administrator
             if count == 2:
-                await add_human(db, email='second-admin@example.org', hashed_password='fixture', role='admin')
+                other_admin = await add_human(
+                    db, email='second-admin@example.org', hashed_password='fixture', role='admin'
+                )
+                if target_kind == 'other':
+                    target = other_admin
         elif old == 'admin':
             target = await add_human(db, email='admin-target@example.org', hashed_password='fixture', role='admin')
             (await db.get_one(Account, target)).status = state

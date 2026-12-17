@@ -1,6 +1,7 @@
 import asyncio
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
@@ -85,29 +86,23 @@ async def run_checks(
     interval: float = _INTERVAL,
     timeout: float = _TIMEOUT,
 ) -> None:
-    def store_storage(result: CheckResult[None]) -> None:
-        results.storage = result
-
-    def store_database(result: CheckResult[database_service.DatabaseVersion]) -> None:
-        results.database = result
-
+    probes = (
+        ('evidenceStorage', 'storage', check_storage, True),
+        ('database', 'database', check_database, False),
+    )
     async with asyncio.TaskGroup() as workers:
-        workers.create_task(
-            _repeat(
-                'evidenceStorage',
-                check_storage,
-                store_storage,
-                now=now,
-                interval=interval,
-                timeout=timeout,
-                threaded=True,
+        for name, field, check, threaded in probes:
+            workers.create_task(
+                _repeat(
+                    name,
+                    check,
+                    partial(setattr, results, field),
+                    now=now,
+                    interval=interval,
+                    timeout=timeout,
+                    threaded=threaded,
+                )
             )
-        )
-        workers.create_task(
-            _repeat(
-                'database', check_database, store_database, now=now, interval=interval, timeout=timeout, threaded=False
-            )
-        )
 
 
 async def _repeat[T](
