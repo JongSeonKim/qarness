@@ -18,3 +18,16 @@ class KeyStatus:
 @dataclass(frozen=True, slots=True)
 class Issued(KeyStatus):
     secret: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorIdentity:
+    owner_id: UUID
+    account_id: UUID
+    key_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorActor:
+    identity: AuthorIdentity
+    role: str

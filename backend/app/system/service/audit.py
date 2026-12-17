@@ -143,3 +143,30 @@ def record_author_key(db: AsyncSession, *, event: AuditEvent, actor_id: UUID, ke
             outcome=AuditOutcome.SUCCESS,
         ),
     )
+
+
+def record_proposal_decision(
+    db: AsyncSession,
+    *,
+    approved: bool,
+    actor_id: UUID,
+    project_id: UUID,
+    proposal_id: UUID,
+    request_id: UUID,
+    decided_at: datetime,
+) -> None:
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            at=decided_at,
+            event=AuditEvent.PROPOSAL_APPROVED if approved else AuditEvent.PROPOSAL_REJECTED,
+            source='web',
+            subject_type='proposal',
+            subject_id=proposal_id,
+            actor_id=actor_id,
+            project_id=project_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+        ),
+    )

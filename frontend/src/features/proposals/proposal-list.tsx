@@ -1,0 +1,144 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+
+import { projectList } from '@/api/catalog'
+import { proposalList } from '@/api/proposals'
+
+import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
+import { type ProposalSearch, proposalSearch } from './proposal-search'
+
+export function ProposalsPage({
+  userId,
+  search,
+  change,
+}: {
+  userId: string
+  search: ProposalSearch
+  change: (next: ProposalSearch) => void
+}) {
+  const projects = useQuery(projectList(userId))
+  const project =
+    projects.data?.find(({ id }) => id === search.project) ?? (!search.project ? projects.data?.[0] : undefined)
+  const { tab, entity, submitterKind, targetId } = search
+  const proposals = useQuery({
+    ...proposalList(userId, project?.id ?? '', { tab, entity, submitterKind, targetId }),
+    enabled: !!project,
+  })
+
+  return (
+    <section className="stack">
+      <h1>제안</h1>
+      {projects.isPending && <p role="status">프로젝트를 불러오는 중</p>}
+      {projects.isError && <p role="alert">{proposalError(projects.error)}</p>}
+      {projects.data?.length === 0 && <p>접근할 수 있는 프로젝트가 없습니다.</p>}
+      {!!projects.data?.length && (
+        <div className="flex flex-wrap gap-3">
+          <label>
+            프로젝트
+            <select
+              value={project?.id ?? ''}
+              onChange={(event) => change({ ...search, project: event.target.value, targetId: undefined })}
+            >
+              {!project && <option value="">프로젝트 선택</option>}
+              {projects.data.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            대상
+            <select
+              value={entity ?? ''}
+              onChange={(event) => change({ ...search, entity: proposalSearch({ entity: event.target.value }).entity })}
+            >
+              <option value="">전체</option>
+              <option value="tc">TC</option>
+              <option value="tool">Tool</option>
+            </select>
+          </label>
+          <label>
+            제출 주체
+            <select
+              value={submitterKind ?? ''}
+              onChange={(event) =>
+                change({
+                  ...search,
+                  submitterKind: proposalSearch({ submitterKind: event.target.value }).submitterKind,
+                })
+              }
+            >
+              <option value="">전체</option>
+              <option value="author_agent">작성 Agent</option>
+              <option value="review_agent">검토 Agent</option>
+            </select>
+          </label>
+        </div>
+      )}
+      {project && (
+        <>
+          <nav aria-label="제안 상태" className="flex gap-2">
+            <button
+              type="button"
+              aria-pressed={tab !== 'decided'}
+              onClick={() => change({ ...search, tab: 'pending' })}
+            >
+              대기
+            </button>
+            <button
+              type="button"
+              aria-pressed={tab === 'decided'}
+              onClick={() => change({ ...search, tab: 'decided' })}
+            >
+              결정 완료
+            </button>
+          </nav>
+          {targetId && (
+            <button type="button" onClick={() => change({ ...search, targetId: undefined })}>
+              대상 필터 지우기
+            </button>
+          )}
+          {proposals.isPending && <p role="status">제안을 불러오는 중</p>}
+          {proposals.isError && (
+            <>
+              <p role="alert">{proposalError(proposals.error)}</p>
+              <button type="button" onClick={() => void proposals.refetch()}>
+                다시 시도
+              </button>
+            </>
+          )}
+          {proposals.data?.items.length === 0 && (
+            <p>{tab === 'decided' ? '결정된 제안이 없습니다.' : '대기 중인 제안이 없습니다.'}</p>
+          )}
+          {!!proposals.data?.items.length && (
+            <ul className="stack">
+              {proposals.data.items.map((row) => (
+                <li key={row.proposalId} className="stack rounded-md border bg-white p-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Link
+                      to="/proposals/$proposalId"
+                      params={{ proposalId: row.proposalId }}
+                      search={{ ...search, project: project.id }}
+                      className="font-semibold"
+                    >
+                      {row.proposalKey} {row.name}
+                    </Link>
+                    <span className="rounded-full bg-zinc-100 px-2 py-1 text-xs">
+                      {submitterLabels[row.submitterKind]}
+                    </span>
+                    <span>{stateLabels[row.state]}</span>
+                    <span className="muted">
+                      {entityLabels[row.entity]} {row.operation === 'create' ? '생성' : '수정'}
+                    </span>
+                  </div>
+                  <p>{row.reason}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  )
+}

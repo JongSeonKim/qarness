@@ -33,6 +33,8 @@ _SECURITY_DEPENDENCIES = {
     'ProjectItemReader',
     'ProjectManager',
     'ProjectReader',
+    'ProposalReader',
+    'ProjectProposalsReader',
     'QAReader',
     'RequireOrigin',
     'SystemReader',
@@ -40,6 +42,7 @@ _SECURITY_DEPENDENCIES = {
 }
 _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.AuthorKeyWrite',
+    'backend.app.console.api.authorized_writes.ProposalDecisionWrite',
     'backend.app.console.api.authorized_writes.IssueAuthorKeyWrite',
     'backend.app.console.api.authorized_writes.ChangePasswordWrite',
     'backend.app.console.api.authorized_writes.CreateUserWrite',

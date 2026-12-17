@@ -148,8 +148,12 @@ async def require_permission(db: AsyncSession, actor: Principal, code: str, *, a
 
 
 async def effective_permissions(db: AsyncSession, principal: Principal) -> set[str]:
-    inherited = await rbac_crud.permissions_for_role(db, principal.role)
-    overrides = await rbac_crud.permission_overrides(db, principal.account.id)
+    return await account_permissions(db, principal.account.id, principal.role)
+
+
+async def account_permissions(db: AsyncSession, account_id: UUID, role: str) -> set[str]:
+    inherited = await rbac_crud.permissions_for_role(db, role)
+    overrides = await rbac_crud.permission_overrides(db, account_id)
     return (inherited | {code for code, effect in overrides.items() if effect == 'allow'}) - {
         code for code, effect in overrides.items() if effect == 'deny'
     }
@@ -173,7 +177,11 @@ def now_utc() -> datetime:
 
 
 async def project_scope(db: AsyncSession, actor: Principal) -> list[UUID] | None:
-    return None if actor.role == 'admin' else await assigned_projects(db, actor.account.id)
+    return await account_project_scope(db, actor.account.id, actor.role)
+
+
+async def account_project_scope(db: AsyncSession, account_id: UUID, role: str) -> list[UUID] | None:
+    return None if role == 'admin' else await assigned_projects(db, account_id)
 
 
 async def authorized_project_scope(db: AsyncSession, actor: Principal, project_id: UUID) -> list[UUID] | None:

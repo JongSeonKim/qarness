@@ -1,0 +1,29 @@
+[project]
+name = "qarness-author-mcp"
+version = "0.1.0"
+description = "Independent stdio MCP client for the qarness author API"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.28.1,<1",
+  "jsonschema>=4.26,<5",
+  "keyring>=25.6,<26",
+  "mcp>=1.26,<2"
+]
+
+[project.scripts]
+qarness-author-mcp = "qarness_author_mcp.cli:main"
+
+[dependency-groups]
+build = ["hatchling==1.30.1"]
+
+[build-system]
+requires = ["hatchling==1.30.1"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["qarness_author_mcp"]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+target-version = "py312"

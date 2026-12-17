@@ -1,6 +1,7 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from backend.app.console.api.authorized_writes import CreateCaseWrite, EditCaseWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
@@ -19,9 +20,13 @@ async def list_console_test_cases(actor: ProjectReader, db: CurrentReadSession, 
 
 @router.get('/projects/{project_id}/test-cases/{item_id}', responses=CATALOG_ERRORS)
 async def read_console_test_case(
-    actor: ProjectItemReader, db: CurrentReadSession, project_id: UUID, item_id: UUID
+    actor: ProjectItemReader,
+    db: CurrentReadSession,
+    project_id: UUID,
+    item_id: UUID,
+    rev: Annotated[int | None, Query(ge=1)] = None,
 ) -> CaseOutput:
-    return await test_cases.read_test_case(db, actor, project_id, item_id)
+    return await test_cases.read_test_case(db, actor, project_id, item_id, rev)
 
 
 @router.post(

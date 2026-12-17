@@ -14,3 +14,7 @@ async def guides_at_revision(db: AsyncSession, revision: int) -> list[Guide]:
 
 async def evidence_rule_at_revision(db: AsyncSession, revision: int) -> EvidenceRule | None:
     return await db.get(EvidenceRule, revision)
+
+
+async def latest_guide(db: AsyncSession, role: str) -> Guide | None:
+    return await db.scalar(select(Guide).where(Guide.role == role).order_by(Guide.revision.desc()).limit(1))

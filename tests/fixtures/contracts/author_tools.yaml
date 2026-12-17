@@ -1,0 +1,68 @@
+# qarness-bmad d192564 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# 최초 제출이 성공한 뒤 같은 작성자·작업·키로 다시 제출한다.
+# [요청 조건, 현재 제안 상태, HTTP, 최초 접수증 또는 오류]
+author_submit_replay:
+  - [same, pending, 200, original_receipt]
+  - [same, approved, 200, original_receipt]
+  - [same, rejected, 200, original_receipt]
+  - [changed, pending, 409, REQUEST_CHANGED]
+  - [changed, approved, 409, REQUEST_CHANGED]
+  - [revoked, approved, 401, INVALID_CREDENTIALS]
+  - [lost_write, pending, 403, FORBIDDEN]
+  - [unassigned, rejected, 404, NOT_FOUND]
+
+# 세 목록 모두 같은 규칙을 적용한다. project_id는 프로젝트 내부 목록에만 붙인다.
+# [페이지 인자, HTTP, 적용 크기 또는 오류]
+author_page_args:
+  - [{}, 200, 50]
+  - [{cursor: ''}, 200, 50]
+  - [{cursor: '00000000-0000-4000-8000-00000000000a', size: 1}, 200, 1]
+  - [{size: 50}, 200, 50]
+  - [{size: 0}, 422, INVALID_PAYLOAD]
+  - [{size: 51}, 422, INVALID_PAYLOAD]
+  - [{size: 1.0}, 422, INVALID_PAYLOAD]
+  - [{size: '1'}, 422, INVALID_PAYLOAD]
+  - [{cursor: null}, 422, INVALID_PAYLOAD]
+  - [{cursor: bad}, 422, INVALID_PAYLOAD]
+
+# 현재 읽을 수 있는 ID와 커서는 UUID 하위 수치다. [보이는 ID, 커서, 크기, 반환 ID, next_cursor]
+author_pages:
+  - [[], null, 2, [], null]
+  - [[12, 10, 11], null, 2, [10, 11], 11]
+  - [[12, 10, 11], 11, 2, [12], null]
+  - [[10, 11], null, 2, [10, 11], null]
+  - [[10, 11], 11, 1, [], null]
+  - [[10, 13], 11, 2, [13], null]
+
+# size 생략. ID가 1부터 연속인 목록에서 [가시 행 수, 첫 페이지 길이, 다음 커서의 UUID 하위 수치]
+author_default_pages: [[49, 49, null], [50, 50, null], [51, 50, 50]]
+
+# 실제 수신 바이트. 정상 JSON 뒤 공백으로 크기를 맞춘다. pass는 크기 검사 통과다.
+# [전송 방법, 본문 바이트 수, 판정, 오류]
+author_body_limits:
+  - [fixed, 1048576, pass, null]
+  - [fixed, 1048577, 413, PAYLOAD_TOO_LARGE]
+  - [stream, 1048576, pass, null]
+  - [stream, 1048577, 413, PAYLOAD_TOO_LARGE]
+
+# original과 같은 소유자·도구·멱등 키를 사용한다.
+author_digest:
+  original: >-
+    {"project_id":"11111111-1111-4111-8111-111111111111","entity":"tc","operation":"update","target_id":"22222222-2222-4222-8222-222222222222","base_revision":1,"replacement":{"name":"가","outlineMarkdown":"intro","exclusiveRun":false,"steps":[{"title":"A","bodyMarkdown":"one","stepNo":2},{"title":"B","bodyMarkdown":"two","stepNo":3}]},"reason":"a b"}
+  sha256: ddb9f750e6b4bc6c0b808713fb6cc0242cc8900034b4f5fa3a5423226d96482b
+  # [원문 일부, 대체 내용, 결과]
+  variants:
+    - ['"entity":"tc","operation":"update"', '"operation": "update", "entity": "tc"', original_receipt]
+    - ['"title":"A","bodyMarkdown":"one"', '"bodyMarkdown":"one","title":"A"', original_receipt]
+    - ['"가"', '"\uac00"', original_receipt]
+    - ['"a b"', '"a  b"', REQUEST_CHANGED]
+    - ['"exclusiveRun":false', '"exclusiveRun":false,"toolIds":[]', REQUEST_CHANGED]
+    - ['"가"', '"\u1100\u1161"', REQUEST_CHANGED]
+  reversed_steps: REQUEST_CHANGED
+  # [원문 일부, 대체 내용, 새 키로 제출할 때의 오류, 성공한 키로 다시 제출할 때의 오류]
+  invalid_numbers:
+    - ['"base_revision":1', '"base_revision":1.0', INVALID_PAYLOAD, INVALID_PAYLOAD]
+    - ['"base_revision":1', '"base_revision":1e0', INVALID_PAYLOAD, INVALID_PAYLOAD]
+    - ['"base_revision":1', '"base_revision":"1"', INVALID_PAYLOAD, INVALID_PAYLOAD]
+    - ['"stepNo":2', '"stepNo":2.0', INVALID_PAYLOAD, REQUEST_CHANGED]
+    - ['"stepNo":2', '"stepNo":2e0', INVALID_PAYLOAD, REQUEST_CHANGED]

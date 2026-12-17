@@ -13,7 +13,6 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as ProposalsRouteImport } from './routes/proposals'
 import { Route as RoundsRouteImport } from './routes/rounds'
 import { Route as TcsRouteImport } from './routes/tcs'
 import { Route as ToolsRouteImport } from './routes/tools'
@@ -24,6 +23,8 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as EnvironmentIndexRouteImport } from './routes/environment/index'
 import { Route as EnvironmentProfilesRouteImport } from './routes/environment/profiles'
 import { Route as EnvironmentProvidersRouteImport } from './routes/environment/providers'
+import { Route as ProposalsIndexRouteImport } from './routes/proposals/index'
+import { Route as ProposalsProposalIdRouteImport } from './routes/proposals/$proposalId'
 import { Route as SettingsHelpRouteImport } from './routes/settings/help'
 import { Route as AdminProjectsIndexRouteImport } from './routes/admin/projects/index'
 import { Route as AdminProjectsProjectIdRouteImport } from './routes/admin/projects/$projectId'
@@ -47,11 +48,6 @@ const InboxRoute = InboxRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ProposalsRoute = ProposalsRouteImport.update({
-  id: '/proposals',
-  path: '/proposals',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RoundsRoute = RoundsRouteImport.update({
@@ -104,6 +100,16 @@ const EnvironmentProvidersRoute = EnvironmentProvidersRouteImport.update({
   path: '/environment/providers',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProposalsIndexRoute = ProposalsIndexRouteImport.update({
+  id: '/proposals/',
+  path: '/proposals/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProposalsProposalIdRoute = ProposalsProposalIdRouteImport.update({
+  id: '/proposals/$proposalId',
+  path: '/proposals/$proposalId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsHelpRoute = SettingsHelpRouteImport.update({
   id: '/settings/help',
   path: '/settings/help',
@@ -130,7 +136,6 @@ export interface FileRoutesByFullPath {
   '/account': typeof AccountRoute
   '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
-  '/proposals': typeof ProposalsRoute
   '/rounds': typeof RoundsRoute
   '/tcs': typeof TcsRoute
   '/tools': typeof ToolsRoute
@@ -140,8 +145,10 @@ export interface FileRoutesByFullPath {
   '/admin/users': typeof AdminUsersRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
+  '/proposals/$proposalId': typeof ProposalsProposalIdRoute
   '/settings/help': typeof SettingsHelpRoute
   '/environment/': typeof EnvironmentIndexRoute
+  '/proposals/': typeof ProposalsIndexRoute
   '/admin/projects/$projectId': typeof AdminProjectsProjectIdRoute
   '/admin/projects/new': typeof AdminProjectsNewRoute
   '/admin/projects/': typeof AdminProjectsIndexRoute
@@ -151,7 +158,6 @@ export interface FileRoutesByTo {
   '/account': typeof AccountRoute
   '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
-  '/proposals': typeof ProposalsRoute
   '/rounds': typeof RoundsRoute
   '/tcs': typeof TcsRoute
   '/tools': typeof ToolsRoute
@@ -161,8 +167,10 @@ export interface FileRoutesByTo {
   '/admin/users': typeof AdminUsersRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
+  '/proposals/$proposalId': typeof ProposalsProposalIdRoute
   '/settings/help': typeof SettingsHelpRoute
   '/environment': typeof EnvironmentIndexRoute
+  '/proposals': typeof ProposalsIndexRoute
   '/admin/projects/$projectId': typeof AdminProjectsProjectIdRoute
   '/admin/projects/new': typeof AdminProjectsNewRoute
   '/admin/projects': typeof AdminProjectsIndexRoute
@@ -173,7 +181,6 @@ export interface FileRoutesById {
   '/account': typeof AccountRoute
   '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
-  '/proposals': typeof ProposalsRoute
   '/rounds': typeof RoundsRoute
   '/tcs': typeof TcsRoute
   '/tools': typeof ToolsRoute
@@ -183,8 +190,10 @@ export interface FileRoutesById {
   '/admin/users': typeof AdminUsersRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
+  '/proposals/$proposalId': typeof ProposalsProposalIdRoute
   '/settings/help': typeof SettingsHelpRoute
   '/environment/': typeof EnvironmentIndexRoute
+  '/proposals/': typeof ProposalsIndexRoute
   '/admin/projects/$projectId': typeof AdminProjectsProjectIdRoute
   '/admin/projects/new': typeof AdminProjectsNewRoute
   '/admin/projects/': typeof AdminProjectsIndexRoute
@@ -196,7 +205,6 @@ export interface FileRouteTypes {
     | '/account'
     | '/inbox'
     | '/login'
-    | '/proposals'
     | '/rounds'
     | '/tcs'
     | '/tools'
@@ -206,8 +214,10 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/environment/profiles'
     | '/environment/providers'
+    | '/proposals/$proposalId'
     | '/settings/help'
     | '/environment/'
+    | '/proposals/'
     | '/admin/projects/$projectId'
     | '/admin/projects/new'
     | '/admin/projects/'
@@ -217,7 +227,6 @@ export interface FileRouteTypes {
     | '/account'
     | '/inbox'
     | '/login'
-    | '/proposals'
     | '/rounds'
     | '/tcs'
     | '/tools'
@@ -227,8 +236,10 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/environment/profiles'
     | '/environment/providers'
+    | '/proposals/$proposalId'
     | '/settings/help'
     | '/environment'
+    | '/proposals'
     | '/admin/projects/$projectId'
     | '/admin/projects/new'
     | '/admin/projects'
@@ -238,7 +249,6 @@ export interface FileRouteTypes {
     | '/account'
     | '/inbox'
     | '/login'
-    | '/proposals'
     | '/rounds'
     | '/tcs'
     | '/tools'
@@ -248,8 +258,10 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/environment/profiles'
     | '/environment/providers'
+    | '/proposals/$proposalId'
     | '/settings/help'
     | '/environment/'
+    | '/proposals/'
     | '/admin/projects/$projectId'
     | '/admin/projects/new'
     | '/admin/projects/'
@@ -260,7 +272,6 @@ export interface RootRouteChildren {
   AccountRoute: typeof AccountRoute
   InboxRoute: typeof InboxRoute
   LoginRoute: typeof LoginRoute
-  ProposalsRoute: typeof ProposalsRoute
   RoundsRoute: typeof RoundsRoute
   TcsRoute: typeof TcsRoute
   ToolsRoute: typeof ToolsRoute
@@ -270,8 +281,10 @@ export interface RootRouteChildren {
   AdminUsersRoute: typeof AdminUsersRoute
   EnvironmentProfilesRoute: typeof EnvironmentProfilesRoute
   EnvironmentProvidersRoute: typeof EnvironmentProvidersRoute
+  ProposalsProposalIdRoute: typeof ProposalsProposalIdRoute
   SettingsHelpRoute: typeof SettingsHelpRoute
   EnvironmentIndexRoute: typeof EnvironmentIndexRoute
+  ProposalsIndexRoute: typeof ProposalsIndexRoute
   AdminProjectsProjectIdRoute: typeof AdminProjectsProjectIdRoute
   AdminProjectsNewRoute: typeof AdminProjectsNewRoute
   AdminProjectsIndexRoute: typeof AdminProjectsIndexRoute
@@ -305,13 +318,6 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/proposals': {
-      id: '/proposals'
-      path: '/proposals'
-      fullPath: '/proposals'
-      preLoaderRoute: typeof ProposalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/rounds': {
@@ -384,6 +390,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EnvironmentProvidersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/proposals/': {
+      id: '/proposals/'
+      path: '/proposals'
+      fullPath: '/proposals/'
+      preLoaderRoute: typeof ProposalsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/proposals/$proposalId': {
+      id: '/proposals/$proposalId'
+      path: '/proposals/$proposalId'
+      fullPath: '/proposals/$proposalId'
+      preLoaderRoute: typeof ProposalsProposalIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/help': {
       id: '/settings/help'
       path: '/settings/help'
@@ -420,7 +440,6 @@ const rootRouteChildren: RootRouteChildren = {
   AccountRoute: AccountRoute,
   InboxRoute: InboxRoute,
   LoginRoute: LoginRoute,
-  ProposalsRoute: ProposalsRoute,
   RoundsRoute: RoundsRoute,
   TcsRoute: TcsRoute,
   ToolsRoute: ToolsRoute,
@@ -430,8 +449,10 @@ const rootRouteChildren: RootRouteChildren = {
   AdminUsersRoute: AdminUsersRoute,
   EnvironmentProfilesRoute: EnvironmentProfilesRoute,
   EnvironmentProvidersRoute: EnvironmentProvidersRoute,
+  ProposalsProposalIdRoute: ProposalsProposalIdRoute,
   SettingsHelpRoute: SettingsHelpRoute,
   EnvironmentIndexRoute: EnvironmentIndexRoute,
+  ProposalsIndexRoute: ProposalsIndexRoute,
   AdminProjectsProjectIdRoute: AdminProjectsProjectIdRoute,
   AdminProjectsNewRoute: AdminProjectsNewRoute,
   AdminProjectsIndexRoute: AdminProjectsIndexRoute,

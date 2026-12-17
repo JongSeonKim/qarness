@@ -151,7 +151,11 @@ def register_middleware(app: FastAPI) -> None:
     """
     # Install inside the entry gate so setup errors precede request-size checks.
     app.add_middleware(ContractCacheMiddleware, prefixes=app.state.contract_prefixes)
-    app.add_middleware(RequestBodyLimitMiddleware, path_limits=collect_path_limits(app.router))
+    app.add_middleware(
+        RequestBodyLimitMiddleware,
+        path_limits=collect_path_limits(app.router),
+        contract_prefixes=app.state.contract_prefixes,
+    )
 
     dist = console_dist()
     app.add_middleware(

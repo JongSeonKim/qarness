@@ -21,11 +21,13 @@ async def list_tools(db: AsyncSession, project_id: UUID) -> list[ToolView]:
 
 def _tool_view(head: catalog_model.Tool, revision: catalog_model.ToolRevision) -> ToolView:
     content = ToolContent(revision.name, revision.purpose, revision.requires_browser_session, revision.body_markdown)
-    return ToolView(head.id, head.key, revision.revision, content)
+    return ToolView(head.id, revision.name, revision.revision, content)
 
 
-async def read_tool(db: AsyncSession, project_id: UUID, tool_id: UUID) -> ToolView | None:
-    row = await tools_crud.tool_revision(db, project_id, tool_id)
+async def read_tool(
+    db: AsyncSession, project_id: UUID, tool_id: UUID, *, revision: int | None = None
+) -> ToolView | None:
+    row = await tools_crud.tool_revision(db, project_id, tool_id, revision)
     return _tool_view(*row) if row is not None else None
 
 
@@ -61,3 +63,7 @@ async def _save_tool(db: AsyncSession, head: catalog_model.Tool, content: ToolCo
     )
     await tools_crud.insert_tool_revision(db, head, revision)
     return _tool_view(head, revision)
+
+
+async def page_tools(db: AsyncSession, project_id: UUID, after: UUID | None, limit: int) -> list[ToolView]:
+    return list(starmap(_tool_view, await tools_crud.page_tools(db, project_id, after, limit)))
