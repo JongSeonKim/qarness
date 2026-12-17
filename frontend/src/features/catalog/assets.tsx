@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { type FormEvent, useState } from 'react'
+import { useState } from 'react'
 
 import {
   caseDetail,
@@ -19,6 +19,19 @@ import { formText } from '@/ui/form'
 import { noProject } from './project-messages'
 
 type Kind = 'tc' | 'tool'
+
+function AssetFormActions({ saveDisabled, onCancel }: { saveDisabled: boolean; onCancel: () => void }) {
+  return (
+    <div className="flex gap-3">
+      <button className="primary" disabled={saveDisabled}>
+        저장
+      </button>
+      <button type="button" onClick={onCancel}>
+        취소
+      </button>
+    </div>
+  )
+}
 
 function ToolForm({
   userId,
@@ -78,14 +91,7 @@ function ToolForm({
         사용 방법
         <textarea name="body" rows={5} maxLength={60000} defaultValue={current?.bodyMarkdown} />
       </label>
-      <div className="flex gap-3">
-        <button className="primary" disabled={action.isPending}>
-          저장
-        </button>
-        <button type="button" onClick={done}>
-          취소
-        </button>
-      </div>
+      <AssetFormActions saveDisabled={action.isPending} onCancel={done} />
       {action.isError && <p role="alert">{catalogError(action.error)}</p>}
     </form>
   )
@@ -128,12 +134,14 @@ function CaseForm({
       done()
     },
   })
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    action.mutate(new FormData(event.currentTarget))
-  }
   return (
-    <form className="stack rounded-lg border bg-white p-4" onSubmit={submit}>
+    <form
+      className="stack rounded-lg border bg-white p-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        action.mutate(new FormData(event.currentTarget))
+      }}
+    >
       <h2>{current ? 'TC 편집' : 'TC 만들기'}</h2>
       <label>
         이름
@@ -193,14 +201,7 @@ function CaseForm({
           ))}
         </fieldset>
       )}
-      <div className="flex gap-3">
-        <button className="primary" disabled={action.isPending || !available.isSuccess}>
-          저장
-        </button>
-        <button type="button" onClick={done}>
-          취소
-        </button>
-      </div>
+      <AssetFormActions saveDisabled={action.isPending || !available.isSuccess} onCancel={done} />
       {(action.isError || available.isError) && <p role="alert">{catalogError(action.error ?? available.error)}</p>}
     </form>
   )
@@ -220,11 +221,9 @@ function CaseEditor({
   const selected = useQuery({
     queryKey: ['test-case', userId, project.id, item],
     queryFn: ({ signal }) => caseDetail(project.id, item, signal),
-    enabled: item !== 'new',
     staleTime: 0,
     gcTime: 0,
   })
-  if (item === 'new') return <CaseForm userId={userId} project={project} done={done} />
   if (selected.isError) return <p role="alert">{catalogError(selected.error)}</p>
   if (!selected.data) return <p role="status">TC를 불러오는 중</p>
   return <CaseForm userId={userId} project={project} current={selected.data} done={done} />
@@ -236,6 +235,7 @@ function Assets({ userId, project, kind }: { userId: string; project: ProjectVie
   const definitions = useQuery({ ...tools(userId, project.id), enabled: kind === 'tool' })
   const active = kind === 'tc' ? cases : definitions
   const title = kind === 'tc' ? 'TC' : 'Tool 정의'
+  const closeEditor = () => setEditing(null)
   if (active.isError) return <p role="alert">{catalogError(active.error)}</p>
   if (!active.data) return <p role="status">목록을 불러오는 중</p>
   return (
@@ -263,17 +263,21 @@ function Assets({ userId, project, kind }: { userId: string; project: ProjectVie
         ))}
       </ul>
       {editing &&
-        (kind === 'tc' ? (
-          <CaseEditor key={editing} userId={userId} project={project} item={editing} done={() => setEditing(null)} />
+        kind === 'tc' &&
+        (editing === 'new' ? (
+          <CaseForm key={editing} userId={userId} project={project} done={closeEditor} />
         ) : (
-          <ToolForm
-            key={editing}
-            userId={userId}
-            projectId={project.id}
-            current={definitions.data?.find((tool) => tool.id === editing)}
-            done={() => setEditing(null)}
-          />
+          <CaseEditor key={editing} userId={userId} project={project} item={editing} done={closeEditor} />
         ))}
+      {editing && kind === 'tool' && (
+        <ToolForm
+          key={editing}
+          userId={userId}
+          projectId={project.id}
+          current={definitions.data?.find((tool) => tool.id === editing)}
+          done={closeEditor}
+        />
+      )}
     </>
   )
 }

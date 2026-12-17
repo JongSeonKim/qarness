@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
 from backend.app.guide.service import has_guide_seed
-from backend.app.system.service import audit, has_baseline
+from backend.app.system.service import audit, database
 from backend.app.user.service import has_active_admin, has_humans, has_rbac_seed
 from backend.common.log import log
 from backend.core.conf import settings
@@ -54,7 +54,7 @@ async def _account_state(db: AsyncSession, *, lock: bool) -> EntryState:
     global _verified_baseline
     baseline = (db.bind, settings.INSTANCE_ID)
     if lock or baseline != _verified_baseline:
-        if not (await has_baseline(db) and await has_rbac_seed(db) and await has_guide_seed(db)):
+        if not (await database.has_baseline(db) and await has_rbac_seed(db) and await has_guide_seed(db)):
             return EntryState.UNAVAILABLE
         if not lock:
             _verified_baseline = baseline

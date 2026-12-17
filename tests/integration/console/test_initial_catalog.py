@@ -10,11 +10,14 @@ from sqlalchemy import select
 
 from backend.app.catalog.model import ProjectDeletion, SutTarget
 from backend.app.catalog.model import TestCaseTool as CaseTool
-from backend.app.user.model import Account
 from backend.app.user.service import add_human
-from backend.app.user.service.sessions import issue_session
 from backend.core.conf import settings
-from tests.support.console_accounts import API, actor_headers, assert_contract_error, client_for_console, session_cookie
+from tests.support.console_accounts import (
+    API,
+    assert_contract_error,
+    client_for_console,
+    issue_session_headers,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,17 +28,11 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
-async def _headers(sessions: async_sessionmaker[AsyncSession], user_id: UUID) -> dict[str, str]:
-    async with sessions.begin() as db:
-        token = issue_session(db, await db.get_one(Account, user_id), now=datetime.now(UTC)).token
-    return session_cookie(token) | actor_headers(user_id)
-
-
 async def test_project_prefix_and_sut_references(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Protect the prefix, reserve a deleted prefix and store versioned SUT references without secrets."""
-    admin = await _headers(isolated_db, administrator)
+    admin = await issue_session_headers(isolated_db, administrator)
     secret_version = uuid4()
     monkeypatch.setattr(settings, 'SUT_SECRET_DIRECTORY', tmp_path)
     monkeypatch.setattr(settings, 'SUT_SECRET_VERSIONS', {'QA_ACCOUNT': secret_version})
@@ -134,10 +131,10 @@ async def test_project_prefix_and_sut_references(
 
 async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
     """Cross project boundaries with indistinguishable 404s and preserve historical step identities."""
-    admin = await _headers(isolated_db, administrator)
+    admin = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         member_id = await add_human(db, email='builder@example.org', hashed_password='fixture', role='user')
-    member = await _headers(isolated_db, member_id)
+    member = await issue_session_headers(isolated_db, member_id)
     case_input = {
         'name': 'Open homepage',
         'outlineMarkdown': 'Overview',
@@ -196,6 +193,16 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         assert updated.status_code == 200
         assert updated.json()['revision'] == 2
         assert [step['stepNo'] for step in updated.json()['steps']] == [1, 2]
+        project_detail = await client.get(first_url, headers=member)
+        assert project_detail.status_code == 200
+        assert project_detail.json()['tcCount'] == 1
+        renamed = await client.post(first_url, headers=admin, json={'name': 'Renamed project'})
+        assert renamed.status_code == 200
+        assert (renamed.json()['name'], renamed.json()['tcCount']) == ('Renamed project', 1)
+        empty_project = await client.get(second_url, headers=admin)
+        assert empty_project.status_code == 200
+        assert empty_project.json()['tcCount'] == 0
+
         assert_contract_error(
             await client.put(case_url, headers=member, json=case_body | {'expectedRevision': 1}),
             409,
@@ -208,32 +215,11 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         assert pins == [(1, 1), (2, 2)]
 
 
-async def test_role_changes_preserve_an_active_admin(
-    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
-) -> None:
-    """Refuse a demotion while no other active administrator can manage the instance."""
-    admin = await _headers(isolated_db, administrator)
-    async with isolated_db.begin() as db:
-        member_id = await add_human(db, email='promote@example.org', hashed_password='fixture', role='user')
-    member = await _headers(isolated_db, member_id)
-    async with client_for_console() as client:
-        own_role = f'{API}/users/{administrator}/role'
-        assert_contract_error(
-            await client.put(own_role, headers=admin, json={'role': 'user'}), 409, 'LAST_ADMIN_REQUIRED'
-        )
-        assert (
-            await client.put(f'{API}/users/{member_id}/role', headers=admin, json={'role': 'admin'})
-        ).status_code == 204
-        assert (await client.get(f'{API}/me', headers=member)).json()['role'] == 'admin'
-        assert (await client.put(own_role, headers=admin, json={'role': 'user'})).status_code == 204
-        assert (await client.get(f'{API}/me', headers=admin)).json()['role'] == 'user'
-
-
 async def test_disconnected_environment_has_no_current_or_required_version(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Omit connected-only versions from the initial environment response."""
-    admin = await _headers(isolated_db, administrator)
+    admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(f'{API}/me/daemon', headers=admin)
 

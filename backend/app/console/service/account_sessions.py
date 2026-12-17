@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects
 from backend.app.console.schema import AccessibleProject, AdminCounts, ChangeOwnPassword, CurrentUser, LoginResult
-from backend.app.system.service import record_account_event
+from backend.app.system.service import audit
 from backend.app.user.service import accounts, passwords
 from backend.app.user.service import sessions as user_sessions
 from backend.app.user.service.accounts import (
@@ -126,7 +126,7 @@ async def _login(
     now = now_utc()
     retry = await limiter.retry_after(db, now=now)
     if retry:
-        record_account_event(
+        audit.record_account_event(
             db, request_id=request_id, event='login', source='web', reason_code='RATE_LIMITED', outcome='rejected'
         )
         return ContractFailureError('RATE_LIMITED', retry_after=retry)
@@ -148,13 +148,15 @@ async def _login(
         if account.must_change_password:
             await accounts.consume_temporary_password(db, account.id, now)
         session = issue_session(db, account, now=now)
-        record_account_event(
+        audit.record_account_event(
             db, request_id=request_id, event='login', source='web', actor_id=account.id, subject_id=account.id
         )
         return LoginSuccess(LoginResult(user_id=account.id, must_change_password=account.must_change_password), session)
 
     await limiter.record(db, now=now)
-    record_account_event(db, request_id=request_id, event='login', source='web', reason_code=code, outcome='rejected')
+    audit.record_account_event(
+        db, request_id=request_id, event='login', source='web', reason_code=code, outcome='rejected'
+    )
     return ContractFailureError(code)
 
 
@@ -184,7 +186,7 @@ async def _change_password(
         code = 'INVALID_PAYLOAD'
 
     if code is not None:
-        record_account_event(
+        audit.record_account_event(
             db,
             request_id=request_id,
             event='password_changed',
@@ -203,7 +205,7 @@ async def _change_password(
         return ContractFailureError('SESSION_EXPIRED')
     account = await replace_password(db, account.id, hashed=hashed, temporary=False, now=now)
     session = issue_session(db, account, now=now)
-    record_account_event(
+    audit.record_account_event(
         db, request_id=request_id, event='password_changed', source='web', actor_id=account.id, subject_id=account.id
     )
     return session

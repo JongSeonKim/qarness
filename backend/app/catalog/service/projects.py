@@ -30,6 +30,10 @@ async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[Proj
     return await projects_crud.list_projects(db, scope)
 
 
+async def count_project_cases(db: AsyncSession, project_id: UUID) -> int:
+    return await projects_crud.count_project_cases(db, project_id)
+
+
 async def read_project(
     db: AsyncSession, project_id: UUID, scope: list[UUID] | None, *, lock: bool
 ) -> ProjectRecord | None:

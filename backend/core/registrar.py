@@ -99,7 +99,7 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         lifespan=lifespan_manager.build(),  # ty: ignore[invalid-argument-type]
     )
 
-    # Register components. Routes come before middleware, which reads their request body limits.
+    # Register routes before middleware collects their request body limits.
     register_logger()
     if evidence_client is None:
         try:

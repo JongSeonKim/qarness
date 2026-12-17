@@ -1,8 +1,11 @@
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import httpx
 
+from backend.app.user.model import Account
+from backend.app.user.service import sessions as user_sessions
 from backend.app.user.service.passwords import TEMPORARY_ALPHABET
 from backend.common.http import COOKIE_NAME
 from backend.common.response.contract_error import ContractError
@@ -11,6 +14,8 @@ from backend.core import registrar
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
     from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 ORIGIN = 'https://qarness.example.org'
 ORIGIN_HEADER = {'Origin': ORIGIN}
@@ -50,6 +55,13 @@ def actor_headers(account_id: UUID | str) -> dict[str, str]:
 def session_cookie(token: str) -> dict[str, str]:
     """Send a synthetic session token as the console cookie."""
     return {'Cookie': f'{COOKIE_NAME}={token}'}
+
+
+async def issue_session_headers(sessions: async_sessionmaker[AsyncSession], user_id: UUID) -> dict[str, str]:
+    """Issue a persisted console session and include the headers for protected writes."""
+    async with sessions.begin() as db:
+        token = user_sessions.issue_session(db, await db.get_one(Account, user_id), now=datetime.now(UTC)).token
+    return session_cookie(token) | actor_headers(user_id)
 
 
 async def create_member(
