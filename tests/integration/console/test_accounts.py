@@ -228,7 +228,7 @@ async def test_me_projects_use_live_roles_and_assignments(
 
 
 async def test_unrecognized_credentials_cannot_authenticate(administrator: UUID) -> None:
-    """Reject synthetic 58010 credentials once installation has reached ready."""
+    """Reject synthetic 58010 credentials once the instance is ready."""
     async with client_for_console() as client:
         legacy_cookies = f'qarness_access={secrets.token_urlsafe(24)}; qarness_refresh={secrets.token_urlsafe(24)}'
         assert_contract_error(await client.get(f'{API}/me', headers={'Cookie': legacy_cookies}), 401, 'SESSION_EXPIRED')
@@ -336,7 +336,7 @@ async def test_temporary_login_expiry_boundary(
     status: int,
 ) -> None:
     """Cap the restricted cookie at temporary password expiry and reject at the exact deadline."""
-    from backend.app.console.service import account_workflows as service
+    from backend.app.console.service import account_sessions as service
 
     async with client_for_console() as admin, client_for_console() as member:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200

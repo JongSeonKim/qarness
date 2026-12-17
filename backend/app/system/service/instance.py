@@ -1,9 +1,6 @@
-import re
-
 from typing import TYPE_CHECKING
 
 from backend.app.system.crud import instance as instance_crud
-from backend.app.system.domain.instance import DatabaseVersion
 
 if TYPE_CHECKING:
     from backend.database import AsyncSession
@@ -11,22 +8,3 @@ if TYPE_CHECKING:
 
 async def read_instance_id(db: AsyncSession, *, lock: bool = False) -> str | None:
     return await instance_crud.read_instance_id(db, lock=lock)
-
-
-# The E05 baseline remains the only revision until the first production deploy.
-EXPECTED_SCHEMA_REVISION = '0001'
-
-
-async def read_database_version(db: AsyncSession) -> DatabaseVersion:
-    number = await instance_crud.read_postgres_version_number(db)
-    revisions = await instance_crud.read_schema_revisions(db)
-    major, minor = divmod(number, 10000)
-    if not 10 <= major <= 999 or not 0 <= minor <= 999:
-        raise ValueError('Unexpected PostgreSQL version')
-    if len(revisions) != 1 or re.fullmatch(r'[a-zA-Z0-9_]{1,32}', revisions[0]) is None:
-        raise ValueError('Unexpected migration state')
-    return DatabaseVersion(f'{major}.{minor}', revisions[0])
-
-
-async def has_baseline(db: AsyncSession) -> bool:
-    return await instance_crud.read_schema_revisions(db) == [EXPECTED_SCHEMA_REVISION]

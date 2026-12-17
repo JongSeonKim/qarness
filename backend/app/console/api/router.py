@@ -3,9 +3,9 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter
 
 from backend.app.console.api.responses import console_errors
-from backend.app.console.api.v1 import environment
 from backend.app.console.api.v1.accounts import session, users
 from backend.app.console.api.v1.catalog import permissions, projects, test_cases, tools
+from backend.app.console.api.v1.environment import daemon
 from backend.app.console.api.v1.operations import audit, system
 from backend.app.user.security import CurrentActor  # ruff:ignore[typing-only-first-party-import]
 from backend.common.exception.contract_failure import ContractFailureError
@@ -37,7 +37,7 @@ def reject_unissued_author_credential(tool: str) -> None:
 def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
     for router in (session.router, users.router):
         app.include_router(router, prefix=settings.console_api_path, tags=['콘솔 계정'])
-    app.include_router(environment.router, prefix=settings.console_api_path, tags=['실행 환경'])
+    app.include_router(daemon.router, prefix=settings.console_api_path, tags=['실행 환경'])
     for router in (audit.router, system.router):
         app.include_router(router, prefix=settings.console_api_path, tags=['관리자 운영'])
     for router in (projects.router, permissions.router, test_cases.router, tools.router):

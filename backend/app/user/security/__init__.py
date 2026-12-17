@@ -1,8 +1,6 @@
 from dataclasses import dataclass
-from functools import partial
-from inspect import Parameter, Signature, signature
 from typing import TYPE_CHECKING, Annotated
-from uuid import UUID
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 from fastapi import Depends, Request
 
@@ -12,15 +10,13 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.common.http import COOKIE_NAME
 from backend.core.conf import settings
 from backend.core.origin import normalized_origin
-from backend.database.db import CurrentReadSession, CurrentSessionFactory, open_request_session
+from backend.database.db import CurrentReadSession, open_request_session
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
-    from types import UnionType
-
-    from fastapi.params import Depends as Dependency
 
     from backend.database import AsyncSession
+    from backend.database.db import SessionFactory
 
 _USER_HEADER = 'X-QA-User'
 
@@ -64,7 +60,8 @@ SystemReader = Annotated[Principal, Depends(_permitted('console.system.read', ad
 async def _project_reader(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
     actor = await _current_actor(request, db)
     await sessions.require_permission(db, actor, 'console.qa.read')
-    if actor.role != 'admin' and project_id not in await sessions.assigned_projects(db, actor.account.id):
+    scope = await sessions.project_scope(db, actor)
+    if scope is not None and project_id not in scope:
         raise ContractFailureError('NOT_FOUND')
     return actor
 
@@ -83,41 +80,21 @@ class AuthorizedWrite[Body]:
     body: Body
 
 
-def _writer_dependency(
-    body_schema: type | UnionType,
-    *path_ids: str,
+async def authorize_write[Body](
+    request: Request,
+    db_sessions: SessionFactory,
+    body: Body,
+    *,
     permission: str | None = None,
     admin: bool = False,
     restricted_ok: bool = False,
-) -> Dependency:
-    async def authorize(
-        request: Request, db_sessions: CurrentSessionFactory, body: object, **_path_ids: UUID
-    ) -> AuthorizedWrite[object]:
-        async with open_request_session(db_sessions) as db:
-            actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
-            _require_tab_user(request, actor.account.id)
-            if permission is not None:
-                await sessions.require_permission(db, actor, permission, admin=admin)
-        return AuthorizedWrite(actor, body)
-
-    # FastAPI validates this dependency's body and path fields before invoking it.
-    # Keeping the fields and authentication here preserves 422 before 401.
-    parameters = signature(authorize).parameters
-    authorize.__signature__ = Signature(  # ty: ignore[missing-attribute]
-        [
-            parameters['request'],
-            parameters['db_sessions'],
-            parameters['body'].replace(annotation=body_schema),
-            *(Parameter(name, Parameter.KEYWORD_ONLY, annotation=UUID) for name in path_ids),
-        ]
-    )
-    return Depends(authorize)
-
-
-PasswordWriter = partial(_writer_dependency, restricted_ok=True)
-CatalogWriter = partial(_writer_dependency, permission='console.qa.write')
-UserManagerWriter = partial(_writer_dependency, permission='console.user.manage', admin=True)
-ProjectManagerWriter = partial(_writer_dependency, permission='console.project.manage', admin=True)
+) -> AuthorizedWrite[Body]:
+    async with open_request_session(db_sessions) as db:
+        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
+        _require_tab_user(request, actor.account.id)
+        if permission is not None:
+            await sessions.require_permission(db, actor, permission, admin=admin)
+    return AuthorizedWrite(actor, body)
 
 
 async def _logout_actor(request: Request, db: CurrentReadSession) -> SessionIdentity | None:

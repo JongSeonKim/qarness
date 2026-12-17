@@ -107,7 +107,7 @@ async def authenticate(db: AsyncSession, token: str | None, *, restricted_ok: bo
     if not token or len(token) > 4096 or (session_id := _decode_session_id(token)) is None:
         raise ContractFailureError('SESSION_EXPIRED')
     row = await sessions_crud.find_session_account(db, session_id, _digest(token))
-    return _active_principal(row, restricted_ok=restricted_ok)
+    return _active_principal(row, now=now_utc(), restricted_ok=restricted_ok)
 
 
 async def recheck_session(
@@ -116,11 +116,11 @@ async def recheck_session(
     if lock:
         await accounts.lock_accounts(db, [identity.account_id])
     row = await sessions_crud.reload_session_account(db, identity.account_id, identity.session_id)
-    return _active_principal(row, restricted_ok=restricted_ok)
+    return _active_principal(row, now=now_utc(), restricted_ok=restricted_ok)
 
 
 def _active_principal(
-    row: tuple[user_model.Account, user_model.WebSession, str] | None, *, restricted_ok: bool
+    row: tuple[user_model.Account, user_model.WebSession, str] | None, *, now: datetime, restricted_ok: bool
 ) -> Principal:
     if row is None:
         raise ContractFailureError('SESSION_EXPIRED')
@@ -128,7 +128,6 @@ def _active_principal(
     restricted = session.scope == 'password_change'
     if account.must_change_password != restricted:
         raise ContractFailureError('SESSION_EXPIRED')
-    now = now_utc()
     temporary_expiry = account.temporary_password_expires_at
     if restricted_ok and temporary_expiry is not None and now >= temporary_expiry:
         raise ContractFailureError('TEMPORARY_PASSWORD_EXPIRED')
@@ -171,3 +170,7 @@ async def revoke_session(db: AsyncSession, session_id: UUID, *, now: datetime) -
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
+
+
+async def project_scope(db: AsyncSession, actor: Principal) -> list[UUID] | None:
+    return None if actor.role == 'admin' else await assigned_projects(db, actor.account.id)

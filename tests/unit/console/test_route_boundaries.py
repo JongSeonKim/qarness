@@ -12,22 +12,45 @@ _ROUTES = Path(__file__).parents[3] / 'backend/app/console/api'
 _ROUTE_METHODS = {'get', 'head', 'post', 'put', 'patch', 'delete', 'api_route'}
 _TRANSACTION_CALLS = {'commit', 'rollback', 'flush', 'begin', 'begin_nested'}
 _SESSION_TYPES = {'backend.database.db.CurrentReadSession', 'backend.database.db.CurrentSessionFactory'}
+_HTTP_IMPORTS = {
+    'backend.common.exception.contract_failure.ContractFailureError',
+    'backend.common.http.COOKIE_NAME',
+    'backend.common.http.ClientIP',
+    'backend.common.http.RequestId',
+    'backend.common.http.install_cookie',
+    'backend.common.response.contract_error.ContractError',
+    'backend.common.response.openapi.OpenAPIResponses',
+    'backend.core.audit_cursor.CurrentAuditContext',
+    'backend.core.conf.settings',
+    'backend.core.sut_secrets.CurrentSutResolver',
+    'backend.core.system_checks.CurrentSystemContext',
+}
 _SECURITY_PREFIX = 'backend.app.user.security.'
 _SECURITY_DEPENDENCIES = {
     'AuthorizedWrite',
-    'CatalogWriter',
     'CurrentActor',
     'LogoutActor',
-    'PasswordWriter',
     'ProjectItemReader',
     'ProjectManager',
-    'ProjectManagerWriter',
     'ProjectReader',
     'QAReader',
     'RequireOrigin',
     'SystemReader',
     'UserManager',
-    'UserManagerWriter',
+}
+_WRITE_DEPENDENCIES = {
+    'backend.app.console.api.write_dependencies.PasswordCommand',
+    'backend.app.console.api.write_dependencies.NewUser',
+    'backend.app.console.api.write_dependencies.Reissue',
+    'backend.app.console.api.write_dependencies.NewProject',
+    'backend.app.console.api.write_dependencies.ProjectRename',
+    'backend.app.console.api.write_dependencies.SutTargetsWrite',
+    'backend.app.console.api.write_dependencies.AssignmentsWrite',
+    'backend.app.console.api.write_dependencies.RoleWrite',
+    'backend.app.console.api.write_dependencies.NewCase',
+    'backend.app.console.api.write_dependencies.CaseEdit',
+    'backend.app.console.api.write_dependencies.NewTool',
+    'backend.app.console.api.write_dependencies.ToolEdit',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',
@@ -49,7 +72,7 @@ def test_console_routes_delegate_persistence_to_use_cases() -> None:
             for qualified, alias in _imported_names(node, package)
         ]
         for node, name, _ in imports:
-            if not _allowed_import(name, router_assembly=path == _ROUTES / 'router.py'):
+            if not _allowed_import(name, path):
                 violations.append(f'{path.name}:{node.lineno} imports {name}')
         use_cases = {
             alias
@@ -90,16 +113,22 @@ def _imported_names(node: ast.Import | ast.ImportFrom, package: str) -> list[tup
     return [(f'{module}.{alias.name}', alias.asname or alias.name) for alias in node.names]
 
 
-def _allowed_import(name: str, *, router_assembly: bool) -> bool:
+def _allowed_import(name: str, path: Path) -> bool:
+    if name == 'backend.app.user.security.authorize_write':
+        return path == _ROUTES / 'write_dependencies.py'
+    if name in _WRITE_DEPENDENCIES:
+        return True
     if name.startswith(_SECURITY_PREFIX):
         return name.removeprefix(_SECURITY_PREFIX) in _SECURITY_DEPENDENCIES
     if name == 'backend.app' or name.startswith('backend.app.'):
         return (
             any(name.startswith(prefix) for prefix in _CONSOLE_IMPORTS)
-            or (router_assembly and name.startswith('backend.app.console.api.v1.'))
+            or (path == _ROUTES / 'router.py' and name.startswith('backend.app.console.api.v1.'))
         ) and not name.endswith('.*')
     if name == 'backend.database' or name.startswith('backend.database.'):
         return name in _SESSION_TYPES
+    if name == 'backend' or name.startswith('backend.'):
+        return name in _HTTP_IMPORTS
     return True
 
 

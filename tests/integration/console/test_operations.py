@@ -16,7 +16,7 @@ from sqlalchemy import select, text, update
 
 from backend.app.catalog.model import Project
 from backend.app.console.api.v1.operations import audit as audit_route
-from backend.app.console.schema.operations import AuditItem
+from backend.app.console.schema.audit import AuditItem
 from backend.app.system.model import Audit, Instance
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.service import add_human

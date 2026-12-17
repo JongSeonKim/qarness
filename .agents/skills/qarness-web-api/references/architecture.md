@@ -33,8 +33,10 @@ interpret the cookie and tab header, enforce Origin and perform the first
 session and permission checks. They use the framework-independent session
 and permission functions in `user/service/sessions.py`. Validate body and
 path fields before authentication where the endpoint gives validation
-errors precedence. Each route invokes one console use case and sends its
-response. Keep FastAPI and `user/security/` out of console services.
+errors precedence. Console write dependencies declare their concrete body
+and path parameter types and delegate authorization to user security. Each
+route invokes one console use case and sends its response. Keep FastAPI
+and `user/security/` out of console services.
 The registrar installs shared exception handlers and cache-control middleware
 for the console and author HTTP contracts.
 

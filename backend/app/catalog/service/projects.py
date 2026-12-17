@@ -6,8 +6,9 @@ from backend.app.catalog.crud import projects as projects_crud
 from backend.app.catalog.domain.projects import PROJECT_KEY_PATTERN as PROJECT_KEY_PATTERN
 from backend.app.catalog.domain.projects import InvalidSutReferenceError as InvalidSutReferenceError
 from backend.app.catalog.domain.projects import ProjectKeyTakenError as ProjectKeyTakenError
-from backend.app.catalog.domain.projects import ProjectRecord, ProjectSummary, StaleRevisionError
+from backend.app.catalog.domain.projects import ProjectRecord, ProjectSummary
 from backend.app.catalog.domain.projects import Target as Target
+from backend.app.catalog.service import revisions
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -70,7 +71,7 @@ async def save_targets(
     project = await projects_crud.read_project(db, project_id, None, lock=True)
     assert project is not None  # The entry point holds the project lock after checking scope.
     if expected_version != project.sut_targets_version:
-        raise StaleRevisionError
+        raise revisions.StaleRevisionError
     confirmed = [
         Target(item.name, item.url, item.kind, item.test_account_ref, await resolve_secret(project_id, item))
         if item.test_account_ref is not None

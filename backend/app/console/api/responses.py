@@ -7,7 +7,7 @@ if TYPE_CHECKING:
 
 
 def console_errors(*statuses: int) -> OpenAPIResponses:
-    return {status: {'model': ContractError, 'description': '계정 요청 오류'} for status in statuses}
+    return {status: {'model': ContractError, 'description': '콘솔 요청 오류'} for status in statuses}
 
 
 CATALOG_ERRORS = console_errors(401, 403, 404, 409, 422, 503)

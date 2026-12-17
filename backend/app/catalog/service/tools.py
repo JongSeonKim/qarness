@@ -6,8 +6,8 @@ from backend.app.catalog import model as catalog_model
 from backend.app.catalog.crud import assets as assets_crud
 from backend.app.catalog.domain.assets import ToolContent as ToolContent
 from backend.app.catalog.domain.assets import ToolView as ToolView
-from backend.app.catalog.domain.projects import StaleRevisionError as StaleRevisionError
 from backend.app.catalog.domain.projects import ToolNameTakenError as ToolNameTakenError
+from backend.app.catalog.service import revisions
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -42,7 +42,7 @@ async def update_tool(
         return None
     head, revision = row
     if head.head_revision != expected_revision:
-        raise StaleRevisionError
+        raise revisions.StaleRevisionError
     before = _tool_view(head, revision)
     return before if before.content == content else await _save_tool(db, head, content, actor_id=actor_id)
 

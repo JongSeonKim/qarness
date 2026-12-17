@@ -21,10 +21,6 @@ class InvalidSutReferenceError(Exception):
     """The deployment could not verify the requested test account version."""
 
 
-class StaleRevisionError(Exception):
-    """The caller's saved revision no longer matches the current revision."""
-
-
 type SutKind = Literal['none', 'account', 'api_key']
 
 

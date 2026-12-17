@@ -4,11 +4,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 
 from backend.app.console.api.responses import console_errors
-from backend.app.console.schema.operations import AuditPage, AuditQuery
-from backend.app.console.service import operations
+from backend.app.console.schema.audit import AuditPage, AuditQuery
+from backend.app.console.service import audit
 from backend.app.user.security import SystemReader
 from backend.common.exception.contract_failure import ContractFailureError
-from backend.core.operations_context import CurrentAuditContext
+from backend.core.audit_cursor import CurrentAuditContext
 from backend.database.db import CurrentReadSession
 
 router = APIRouter()
@@ -28,7 +28,7 @@ AuditFilters = Annotated[AuditQuery, Depends(audit_query)]
 async def list_console_audit_events(
     actor: SystemReader, db: CurrentReadSession, query: AuditFilters, context: CurrentAuditContext
 ) -> AuditPage:
-    return await operations.read_audit_page(
+    return await audit.read_audit_page(
         db,
         actor.account.id,
         query,

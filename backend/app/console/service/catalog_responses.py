@@ -11,32 +11,18 @@ from backend.app.console.schema.catalog import (
     ToolOutput,
     UserAccess,
 )
-from backend.app.system.service import audit
+from backend.app.console.service import project_access
 from backend.app.user.service import accounts, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from backend.app.console.schema.catalog import CaseFields, ToolInput
     from backend.database import AsyncSession
 
 
-async def project_scope(db: AsyncSession, actor: sessions.Principal) -> list[UUID] | None:
-    return None if actor.role == 'admin' else await sessions.assigned_projects(db, actor.account.id)
-
-
-async def project_for(
-    db: AsyncSession, actor: sessions.Principal, project_id: UUID, *, lock: bool = False
-) -> projects.ProjectRecord:
-    project = await projects.read_project(db, project_id, await project_scope(db, actor), lock=lock)
-    if project is None:
-        raise ContractFailureError('NOT_FOUND')
-    return project
-
-
 async def project_view(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> ProjectDetail:
-    project = await project_for(db, actor, project_id)
+    project = await project_access.project_for(db, actor, project_id)
     details = await projects.list_projects(db, [project.id])
     manage = actor.role == 'admin' and 'console.project.manage' in await sessions.effective_permissions(db, actor)
     targets = await target_list(db, project.id, project.sut_targets_version) if manage else None
@@ -75,36 +61,6 @@ async def users_access(db: AsyncSession) -> list[UserAccess]:
         for account, role in await accounts.list_humans(db)
         if account.email_norm is not None
     ]
-
-
-async def update_assignments(
-    db: AsyncSession,
-    *,
-    actor_id: UUID,
-    target_id: UUID,
-    project_ids: list[UUID],
-    request_id: UUID,
-) -> None:
-    if not await accounts.is_web_account(db, target_id) or not await projects.active_projects_exist(db, project_ids):
-        raise ContractFailureError('NOT_FOUND')
-    changed = await accounts.replace_project_assignments(db, target_id, set(project_ids))
-    audit.record_project_assignments(
-        db, request_id=request_id, actor_id=actor_id, subject_id=target_id, project_ids=sorted(changed)
-    )
-
-
-def case_content(body: CaseFields) -> test_cases.CaseContent:
-    return test_cases.CaseContent(
-        body.name,
-        body.outline_markdown,
-        body.exclusive_run,
-        tuple(test_cases.Step(step.title, step.body_markdown, step.step_no) for step in body.steps),
-        tuple(sorted(body.tool_ids)),
-    )
-
-
-def tool_content(body: ToolInput) -> tools.ToolContent:
-    return tools.ToolContent(body.name, body.purpose, body.requires_browser_session, body.body_markdown)
 
 
 def case_output(view: test_cases.CaseView | None) -> CaseOutput:

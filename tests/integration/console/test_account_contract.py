@@ -19,7 +19,7 @@ import yaml
 from sqlalchemy import event, select, text
 from sqlalchemy.exc import OperationalError
 
-from backend.app.console.service import account_workflows as service
+from backend.app.console.service import account_sessions, user_management
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountPermission, LoginFailure, WebSession
 from backend.app.user.service import add_human, passwords, prepare_account, sessions
@@ -58,7 +58,8 @@ _IP = '127.0.0.1'
 def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Make the account operation clock advance deterministically."""
     clock = SimpleNamespace(now=_NOW)
-    monkeypatch.setattr(service, 'now_utc', lambda: clock.now)
+    monkeypatch.setattr(account_sessions, 'now_utc', lambda: clock.now)
+    monkeypatch.setattr(user_management, 'now_utc', lambda: clock.now)
     return clock
 
 
@@ -699,7 +700,7 @@ async def test_password_change_input_by_session_scope(
 async def test_password_change_requires_an_admin_to_have_been_created(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Gate the password change route while the installation is still empty."""
+    """Gate the password change route while the instance is still empty."""
     async with client_for_console() as client:
         result = await client.put(f'{API}/me/password', json={'newPassword': NEW_PASSWORD})
         assert_contract_error(result, 409, 'ADMIN_REQUIRED')

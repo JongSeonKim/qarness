@@ -1,15 +1,24 @@
+import re
+
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 
 from backend.app.catalog.model import ProjectDeletion
-from backend.app.user.model import Account, AccountPermission, AccountProject
-from backend.app.user.service import add_human
+from backend.app.console.schema import CreateUser
+from backend.app.console.schema import catalog as payloads
+from backend.app.console.service import projects, test_cases, tools, user_access, user_management
+from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, WebSession
+from backend.app.user.service import add_human, sessions
+from backend.common.exception.contract_failure import ContractFailureError
+from backend.core import registrar
 from tests.integration.console.test_initial_catalog import _headers
 from tests.support.catalog_contract import CASES, schema_adapter
-from tests.support.console_accounts import API, assert_contract_error, client_for_console
+from tests.support.console_accounts import API, ORIGIN_HEADER, assert_contract_error, client_for_console
 
 if TYPE_CHECKING:
     import httpx
@@ -397,3 +406,185 @@ async def test_catalog_roles(
             assert result.status_code == status
     async with isolated_db() as db:
         assert await db.scalar(select(func.count()).select_from(Audit).where(Audit.event == 'role_changed')) == audits
+
+
+@pytest.mark.parametrize(
+    ('operation', 'change', 'permission', 'status', 'code'),
+    [
+        ('create_project', 'deny', 'console.project.manage', 403, 'FORBIDDEN'),
+        ('rename_project', 'demote', None, 403, 'FORBIDDEN'),
+        ('replace_sut_targets', 'deny', 'console.project.manage', 403, 'FORBIDDEN'),
+        ('write_user_role', 'revoke', None, 401, 'SESSION_EXPIRED'),
+        ('write_user_role', 'deny', 'console.user.manage', 403, 'FORBIDDEN'),
+        ('write_user_role', 'demote', None, 403, 'FORBIDDEN'),
+        ('write_user_access', 'deny', 'console.user.manage', 403, 'FORBIDDEN'),
+        ('create_user', 'demote', None, 403, 'FORBIDDEN'),
+        ('edit_test_case', 'unassign', None, 404, 'NOT_FOUND'),
+        ('edit_test_case', 'deny', 'console.qa.write', 403, 'FORBIDDEN'),
+        ('edit_tool', 'unassign', None, 404, 'NOT_FOUND'),
+        ('edit_tool', 'restrict', None, 403, 'PASSWORD_CHANGE_REQUIRED'),
+    ],
+)
+async def test_write_use_cases_recheck_after_authentication(
+    setup: CatalogSetup,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    operation: str,
+    change: str,
+    permission: str | None,
+    status: int,
+    code: str,
+) -> None:
+    """Call the use case directly after changing a previously authenticated actor's access."""
+    project_id = UUID(setup.project_id)
+    actor_id = setup.member_id if change == 'unassign' else administrator
+    async with isolated_db.begin() as db:
+        if change == 'unassign':
+            db.add(AccountProject(account_id=actor_id, project_id=project_id))
+        account = await db.get_one(Account, actor_id)
+        token = sessions.issue_session(db, account, now=sessions.now_utc()).token
+
+    async with isolated_db.begin() as db:
+        actor = await sessions.authenticate(db, token)
+        identity = actor.identity
+        if change == 'deny':
+            db.add(AccountPermission(account_id=actor_id, code=permission, effect='deny'))
+        elif change == 'demote':
+            await db.delete(await db.get_one(AccountRole, (actor_id, 'admin')))
+            db.add(AccountRole(account_id=actor_id, role='user'))
+        elif change == 'revoke':
+            await sessions.revoke_session(db, identity.session_id, now=sessions.now_utc())
+        elif change == 'unassign':
+            assert project_id in (await sessions.project_scope(db, actor) or [])
+            await db.delete(await db.get_one(AccountProject, (actor_id, project_id)))
+        elif change == 'restrict':
+            # Keep the authenticated session ID while moving its persisted scope.
+            account = await db.get_one(Account, actor_id)
+            account.must_change_password = True
+            account.temporary_password_expires_at = sessions.now_utc() + timedelta(hours=1)
+            session = await db.get_one(WebSession, identity.session_id)
+            session.scope = 'password_change'
+
+    request_id = uuid4()
+    calls = {
+        'create_project': lambda: projects.create_project(
+            identity, isolated_db, payloads.CreateProject(name='Another', key='NEW'), request_id
+        ),
+        'rename_project': lambda: projects.rename_project(
+            identity, isolated_db, project_id, payloads.ProjectName(name='Renamed'), request_id
+        ),
+        'replace_sut_targets': lambda: projects.replace_sut_targets(
+            identity,
+            isolated_db,
+            project_id,
+            payloads.TargetListChange.model_validate({'expectedVersion': 0, 'targets': [_TARGET]}),
+            AsyncMock(side_effect=AssertionError('Unexpected secret resolution')),
+            request_id,
+        ),
+        'write_user_role': lambda: user_access.write_user_role(
+            identity, isolated_db, setup.member_id, payloads.ChangeRole(role='admin'), request_id
+        ),
+        'write_user_access': lambda: user_access.write_user_access(
+            identity,
+            isolated_db,
+            setup.member_id,
+            payloads.ProjectAssignments.model_validate({'projectIds': [project_id]}),
+            request_id,
+        ),
+        'create_user': lambda: user_management.create_user(
+            identity, CreateUser.model_validate({'email': 'new@example.org', 'projectIds': []}), isolated_db, request_id
+        ),
+        'edit_test_case': lambda: test_cases.edit_test_case(
+            identity,
+            isolated_db,
+            project_id,
+            UUID(setup.case_id),
+            payloads.CaseChange.model_validate(_CASE | {'name': 'Edited', 'expectedRevision': 1}),
+        ),
+        'edit_tool': lambda: tools.edit_tool(
+            identity,
+            isolated_db,
+            project_id,
+            UUID(setup.tool_id),
+            payloads.ToolChange.model_validate(_TOOL | {'purpose': 'Edited', 'expectedRevision': 1}),
+        ),
+    }
+    with pytest.raises(ContractFailureError) as error:
+        await calls[operation]()
+    assert (error.value.status, error.value.code) == (status, code)
+
+
+async def test_write_dependency_checks_permission_before_use_case(
+    setup: CatalogSetup,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject a denied project write even when the use case performs no permission check."""
+    async with isolated_db.begin() as db:
+        db.add(AccountPermission(account_id=administrator, code='console.project.manage', effect='deny'))
+    use_case = AsyncMock(side_effect=AssertionError('The dependency must stop this request'))
+    monkeypatch.setattr(projects, 'create_project', use_case)
+    async with client_for_console() as client:
+        result = await client.post(f'{API}/projects', headers=setup.admin, json={'key': 'NEW', 'name': 'Another'})
+    assert_contract_error(result, 403, 'FORBIDDEN')
+    use_case.assert_not_awaited()
+
+
+async def test_project_reader_hides_unassigned_project_before_use_case(
+    setup: CatalogSetup, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep the path reader's scope check independent of the Tool list use case."""
+    headers = await _headers(isolated_db, setup.member_id)
+    use_case = AsyncMock(side_effect=AssertionError('The dependency must stop this request'))
+    monkeypatch.setattr(tools, 'list_tools', use_case)
+    async with client_for_console() as client:
+        result = await client.get(f'{API}/projects/{setup.project_id}/tools', headers=headers)
+    assert_contract_error(result, 404, 'NOT_FOUND')
+    use_case.assert_not_awaited()
+
+
+_WRITE_PATHS = [
+    (row[0], row[2]) for row in CASES['catalog_routes'] if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
+] + [('POST C/users/{id}/temporary-password', None)]
+
+
+def test_write_path_validation_vectors_cover_registered_routes() -> None:
+    """Require an HTTP precedence vector for every console write with path parameters."""
+    app = registrar.register_app()
+    paths = {
+        (method.upper(), re.sub(r'{[^}]+}', '{}', path))
+        for path, methods in app.openapi()['paths'].items()
+        if path.startswith(API + '/') and '{' in path
+        for method in methods
+        if method in {'post', 'put', 'patch', 'delete'}
+    }
+    vectors = {
+        (method, re.sub(r'{[^}]+}', '{}', API + path))
+        for operation, _ in _WRITE_PATHS
+        for method, path in [operation.split(' C', 1)]
+    }
+    assert vectors == paths
+
+
+@pytest.mark.parametrize(('operation', 'input_schema'), _WRITE_PATHS)
+async def test_write_path_validation_before_session_authentication(
+    setup: CatalogSetup, operation: str, input_schema: str | None
+) -> None:
+    """An invalid UUID in any path slot must return 422 before the missing session returns 401."""
+    method, url, body = setup.request(operation, input_schema)
+    if input_schema is None:
+        body = {'expectedVersion': 1}
+    parts = url.split('/')
+    ids = {setup.project_id, setup.tool_id, setup.case_id, str(setup.member_id)}
+    path_slots = [index for index, part in enumerate(parts) if part in ids]
+    assert len(path_slots) == len(re.findall(r'{[^}]+}', operation))
+    async with client_for_console() as client:
+        assert_contract_error(
+            await client.request(method, url, headers=ORIGIN_HEADER, json=body), 401, 'SESSION_EXPIRED'
+        )
+        for index, part in enumerate(parts):
+            if part in ids:
+                malformed = '/'.join([*parts[:index], 'not-a-uuid', *parts[index + 1 :]])
+                result = await client.request(method, malformed, headers=ORIGIN_HEADER, json=body)
+                assert_contract_error(result, 422, 'INVALID_PAYLOAD')

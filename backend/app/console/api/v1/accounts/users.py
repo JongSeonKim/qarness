@@ -1,18 +1,16 @@
-from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter
 
 from backend.app.console.api.responses import console_errors
-from backend.app.console.schema import CreateUser, ReissuePassword, TemporaryPassword, User
+from backend.app.console.api.write_dependencies import NewUser, Reissue
+from backend.app.console.schema import TemporaryPassword, User
 from backend.app.console.service import user_management
-from backend.app.user.security import AuthorizedWrite, RequireOrigin, UserManager, UserManagerWriter
+from backend.app.user.security import RequireOrigin, UserManager
 from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter()
-NewUser = Annotated[AuthorizedWrite[CreateUser], UserManagerWriter(CreateUser)]
-Reissue = Annotated[AuthorizedWrite[ReissuePassword], UserManagerWriter(ReissuePassword, 'user_id')]
 
 
 @router.get('/users', responses=console_errors(401, 403, 409, 503))

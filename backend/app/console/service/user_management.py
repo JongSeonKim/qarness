@@ -1,17 +1,31 @@
 from typing import TYPE_CHECKING
 
-from backend.app.console.schema import User
-from backend.app.console.service import account_workflows as service
-from backend.app.system.service import audit
+from backend.app.catalog.service import active_projects_exist
+from backend.app.console.schema import TemporaryPassword, User
+from backend.app.system.service import audit, record_account_event
 from backend.app.user.service import accounts, passwords
 from backend.app.user.service import sessions as user_sessions
+from backend.app.user.service.accounts import (
+    AccountEmailInUseError,
+    create_temporary_user,
+    find_human,
+    is_web_account,
+    reset_temporary,
+)
+from backend.app.user.service.passwords import (
+    TEMPORARY_TTL,
+)
+from backend.app.user.service.sessions import (
+    now_utc,
+)
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from backend.app.console.schema import CreateUser, ReissuePassword, TemporaryPassword
+    from backend.app.console.schema import CreateUser, ReissuePassword
+    from backend.app.user.service.accounts import LockedAccounts
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
@@ -41,7 +55,7 @@ async def create_user(
         async with request_transaction(sessions) as db:
             actor = await user_sessions.recheck_session(db, identity)
             await user_sessions.require_permission(db, actor, 'console.user.manage', admin=True)
-            return await service.create_user(
+            return await _create_user(
                 db,
                 email=body.email,
                 projects=body.project_ids,
@@ -78,7 +92,7 @@ async def reissue_password(
             locked = await accounts.lock_accounts(db, [actor_id, user_id])
             actor = await user_sessions.recheck_session(db, identity, lock=False)
             await user_sessions.require_permission(db, actor, 'console.user.manage', admin=True)
-            return await service.reissue_password(
+            return await _reissue_password(
                 db,
                 user_id,
                 locked,
@@ -101,3 +115,61 @@ async def reissue_password(
                 outcome='rejected',
             )
         raise
+
+
+async def _create_user(
+    db: AsyncSession,
+    *,
+    email: str,
+    projects: list[UUID],
+    temporary: str,
+    hashed: str,
+    actor_id: UUID,
+    request_id: UUID,
+) -> TemporaryPassword:
+    if not await active_projects_exist(db, projects):
+        raise ContractFailureError('NOT_FOUND')
+    if await find_human(db, email) is not None:
+        raise ContractFailureError('EMAIL_IN_USE')
+    now = now_utc()
+    try:
+        user_id = await create_temporary_user(db, email=email, hashed=hashed, projects=projects, now=now)
+    except AccountEmailInUseError:
+        raise ContractFailureError('EMAIL_IN_USE') from None
+    record_account_event(
+        db, request_id=request_id, event='user_created', source='s13', actor_id=actor_id, subject_id=user_id
+    )
+    audit.record_project_assignments(
+        db, request_id=request_id, actor_id=actor_id, subject_id=user_id, project_ids=projects
+    )
+    return TemporaryPassword(user_id=user_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=1)
+
+
+async def _reissue_password(
+    db: AsyncSession,
+    target_id: UUID,
+    targets: LockedAccounts,
+    *,
+    actor_id: UUID,
+    version: int,
+    temporary: str,
+    hashed: str,
+    request_id: UUID,
+) -> TemporaryPassword:
+    if target_id == actor_id:
+        raise ContractFailureError('SELF_RESET_FORBIDDEN')
+    target = targets.get(target_id)
+    if target is None or not await is_web_account(db, target_id):
+        raise ContractFailureError('NOT_FOUND')
+    if target.status != 'active':
+        raise ContractFailureError('ACCOUNT_DISABLED')
+    if target.session_epoch != version:
+        raise ContractFailureError('STALE_REVISION')
+    now = now_utc()
+    new_version = await reset_temporary(db, target.id, hashed=hashed, now=now)
+    record_account_event(
+        db, request_id=request_id, event='password_reset_admin', source='s13', actor_id=actor_id, subject_id=target_id
+    )
+    return TemporaryPassword(
+        user_id=target_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=new_version
+    )

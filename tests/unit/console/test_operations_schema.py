@@ -5,19 +5,19 @@ import yaml
 
 from pydantic import BaseModel, ValidationError
 
-from backend.app.console.schema import operations
+from backend.app.console.schema import audit, system
 
 pytestmark = pytest.mark.unit
 
 _SCHEMAS = {
     model.__name__: model
     for model in (
-        operations.AuditQuery,
-        operations.AuditItem,
-        operations.AuditPage,
-        operations.SystemInfo,
-        operations.DatabaseStatus,
-        operations.EvidenceStorageStatus,
+        audit.AuditQuery,
+        audit.AuditItem,
+        audit.AuditPage,
+        system.SystemInfo,
+        system.DatabaseStatus,
+        system.EvidenceStorageStatus,
     )
 }
 _CASES = yaml.safe_load(

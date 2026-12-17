@@ -7,8 +7,8 @@ from backend.app.catalog.crud import projects as projects_crud
 from backend.app.catalog.domain.assets import CaseContent as CaseContent
 from backend.app.catalog.domain.assets import CaseView as CaseView
 from backend.app.catalog.domain.assets import Step as Step
-from backend.app.catalog.domain.projects import StaleRevisionError as StaleRevisionError
 from backend.app.catalog.domain.projects import ToolReferenceMissingError as ToolReferenceMissingError
+from backend.app.catalog.service import revisions
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -63,7 +63,7 @@ async def update_case(
         return None
     head, previous = row
     if head.head_revision != expected_revision:
-        raise StaleRevisionError
+        raise revisions.StaleRevisionError
     before = await _case_view(db, head, previous)
     if before.content == content:
         return before
