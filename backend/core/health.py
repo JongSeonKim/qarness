@@ -3,7 +3,10 @@ from typing import Literal
 from fastapi import APIRouter, Response, status
 from pydantic import BaseModel, Field
 
+from backend.core import installation
 from backend.core.conf import settings
+from backend.core.installation import EntryState
+from backend.utils.serializers import MsgSpecJSONResponse
 
 router = APIRouter(tags=['헬스체크'])
 
@@ -28,16 +31,26 @@ async def head_health() -> Response:
 class ReadinessData(BaseModel):
     """Public readiness response defined by the E05 contract."""
 
-    state: Literal['setup_required', 'ready', 'unavailable']
+    state: EntryState
 
 
-@router.get('/ready', summary='컨트롤러 준비 여부 확인', status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+def readiness_status(state: EntryState) -> int:
+    return status.HTTP_503_SERVICE_UNAVAILABLE if state == EntryState.UNAVAILABLE else status.HTTP_200_OK
+
+
+@router.get('/ready', summary='컨트롤러 준비 여부 확인', responses={503: {'model': ReadinessData}})
 async def check_readiness(response: Response) -> ReadinessData:
-    # Installation state is unknown until the setup service is wired.
+    state = await installation.read_entry_state()
+    response.status_code = readiness_status(state)
     response.headers['Cache-Control'] = 'no-store'
-    return ReadinessData(state='unavailable')
+    return ReadinessData(state=state)
 
 
-@router.head('/ready', summary='컨트롤러 준비 여부 확인', status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+@router.head('/ready', summary='컨트롤러 준비 여부 확인', responses={503: {'description': '서버 상태 확인 실패'}})
 async def head_readiness() -> Response:
-    return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, headers={'Cache-Control': 'no-store'})
+    state = await installation.read_entry_state()
+    response = MsgSpecJSONResponse(
+        {'state': state}, status_code=readiness_status(state), headers={'Cache-Control': 'no-store'}
+    )
+    response.body = b''
+    return response

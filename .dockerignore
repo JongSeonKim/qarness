@@ -3,6 +3,7 @@
 !deploy/controller/
 !deploy/controller/Dockerfile
 !pyproject.toml
+!README.md
 !uv.lock
 !backend/
 !backend/**

@@ -24,7 +24,10 @@ Set up request context before access logging and route handlers.
 
 ## Layers
 
-Add each feature layer when it has a responsibility.
+Create `api/`, `schema/`, `domain/`, `service/`, `crud/` and `model/` as
+packages within the owning feature when the layer has a responsibility.
+Keep console routes in `console/api/` and call other features through their
+public services.
 
 | Layer | Owns |
 | --- | --- |
@@ -32,11 +35,15 @@ Add each feature layer when it has a responsibility.
 | Schema | Request validation and response serialization |
 | Domain | Pure transitions, predicates and calculations with explicit inputs, including time |
 | Service | Use-case orchestration, applying domain policy, typed failures and adapter calls |
-| CRUD | Model-specific queries and locks using the supplied session |
+| CRUD | All feature queries, locks and database writes using the supplied session |
 | Model | ORM mappings and persistence constraints |
 
 Route modules use schemas for body, path and query validation and never import
 `pydantic` or `pydantic_core` directly. Lower layers cannot import routes.
+Services, API and domain packages do not import SQLAlchemy, including under
+`TYPE_CHECKING`. Use the `AsyncSession` type exposed by `backend.database`
+when annotating a supplied session. CRUD translates database errors into
+typed failures before services or API code handles them.
 Domain rules are independent of HTTP, database sessions, ORM, I/O and other
 feature layers. Test that a SQL filter agrees with its domain predicate when
 both express the same rule. Console, daemon and author requests share the
@@ -46,7 +53,7 @@ owning service where their contracts share a rule.
 
 The request or work handler owns the transaction. API composition passes
 the authenticated actor and the same request session to the relevant
-services. Services may flush. The handler commits before reporting success
+services. CRUD may flush when a service needs a database result. The handler commits before reporting success
 and owns rollback and session cleanup.
 
 Follow the spine's 「공통 규칙」 for lock order and modes, and the owning

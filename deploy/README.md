@@ -9,8 +9,14 @@ BUILD_COMMIT="$(git rev-parse HEAD)" docker compose -f deploy/compose.local.yml 
 docker compose -f deploy/compose.local.yml down
 ```
 
-컨트롤러는 http://127.0.0.1:59010/health 에서 확인한다. 콘솔 빌드의 정적 자산은 `/assets/`에서 제공한다.
-콘솔 페이지 진입은 E05 설치 게이트에서 연결한다.
+브라우저에서는 http://qarness.localhost:59010 에서 콘솔을 연다. 컨테이너 생존과 웹 진입 상태는 각각 `/health`와 `/ready`에서 확인한다.
+새 설치에서 `/ready`가 `admin_required`를 반환하면 컨트롤러에서 첫 관리자를 만든다.
+
+```sh
+docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org
+```
+
+암호는 터미널의 비표시 프롬프트에 입력한다.
 PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작할 때 `qarness-web-evidence` 버킷을 만든다.
 로컬 컨트롤러는 빈 DB에 `alembic upgrade head`를 실행하고 `0001` 파일의 SHA-256을 DB에 기록한 뒤 API를 띄운다.
 다시 시작할 때 DB의 기록이 없거나 현재 파일의 SHA-256과 다르면 기동을 중단하고 재구축 명령을 출력한다.

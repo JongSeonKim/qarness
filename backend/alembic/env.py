@@ -7,13 +7,16 @@ from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+# These imports register the feature metadata for Alembic autogeneration.
+from backend.app.guide import model as guide_models  # ruff:ignore[unused-import]
+from backend.app.system import model as system_models  # ruff:ignore[unused-import]
+from backend.app.user import model as user_models  # ruff:ignore[unused-import]
 from backend.database.base import Base
 from backend.database.db import create_database_url
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
-# Import each feature's model modules here when they are added.
 target_metadata = Base.metadata
 database_url = context.config.attributes.get('database_url') or create_database_url(
     unittest=os.environ.get('TEST_ENV') == 'true'

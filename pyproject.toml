@@ -28,6 +28,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.scripts]
+qarness = "backend.scripts.users:main"
+
 [dependency-groups]
 dev = [
   "boto3-stubs[s3]==1.44.11",
@@ -91,7 +94,7 @@ source_modules = ["backend.common", "backend.middleware"]
 forbidden_modules = ["backend.app"]
 
 [[tool.importlinter.contracts]]
-name = "Cross-feature calls use the owning service and keep CRUD and models private"
+name = "Cross-feature imports leave CRUD, models and other internal layers private"
 type = "protected"
 protected_modules = [
   "backend.app.*.api",
@@ -153,6 +156,25 @@ forbidden_modules = ["pydantic", "pydantic_core"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "Feature routes, services and domain rules do not import SQLAlchemy"
+type = "forbidden"
+source_modules = [
+  "backend.app.*.api",
+  "backend.app.*.service",
+  "backend.app.*.domain"
+]
+forbidden_modules = ["sqlalchemy", "sqlalchemy_crud_plus"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Feature routes access persistence through services"
+type = "forbidden"
+source_modules = ["backend.app.*.api"]
+forbidden_modules = ["backend.app.*.crud", "backend.app.*.model"]
+allow_indirect_imports = true
+unmatched_ignore_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
 name = "Domain rules are independent of HTTP, persistence and I/O"
 type = "forbidden"
 source_modules = ["backend.app.*.domain"]
@@ -167,6 +189,8 @@ forbidden_modules = [
   "boto3",
   "fastapi",
   "httpx",
+  "requests",
+  "http",
   "sqlalchemy",
   "sqlalchemy_crud_plus",
   "starlette",

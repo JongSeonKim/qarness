@@ -37,10 +37,6 @@ class AccessMiddleware:
             log.debug('--> Request start [{}]', path)
 
         external_io = any(pattern.fullmatch(path.rstrip('/')) for pattern in self.external_io_patterns)
-        if not external_io:
-            await self.app(scope, receive, send)
-            return
-
         status_code: int | None = None
 
         async def send_with_status(message: Message) -> None:
@@ -53,12 +49,14 @@ class AccessMiddleware:
         try:
             await self.app(scope, receive, send_with_status)
         finally:
-            log.info(
-                '<-- Request complete [{} {}] status={} elapsed_seconds={:.3f} trace_id={}',
-                scope['method'],
-                path,
-                status_code or 500,
-                perf_counter() - started,
-                get_request_trace_id(),
-            )
-        log.debug('<-- Request complete [{}] status={}', path, status_code)
+            if external_io or status_code in (409, 503):
+                log.info(
+                    '<-- Request complete [{} {}] status={} elapsed_seconds={:.3f} trace_id={}',
+                    scope['method'],
+                    path,
+                    status_code or 500,
+                    perf_counter() - started,
+                    get_request_trace_id(),
+                )
+        if external_io:
+            log.debug('<-- Request complete [{}] status={}', path, status_code)

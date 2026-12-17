@@ -77,10 +77,14 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
 CurrentSession = Annotated[AsyncSession, Depends(get_db)]
 
 
+async def begin_read_snapshot(session: AsyncSession) -> None:
+    await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
+
+
 async def get_read_db(sessions: CurrentSessionFactory) -> AsyncGenerator[AsyncSession]:
     """Read one screen from a single PostgreSQL snapshot, after login activity has committed."""
     async with sessions() as session, session.begin():
-        await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
+        await begin_read_snapshot(session)
         yield session
 
 
