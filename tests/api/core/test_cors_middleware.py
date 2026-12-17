@@ -22,11 +22,13 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(origin: str, m
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value='ready'))
 
-    app: FastAPI = registrar.register_app()
+    def include_fixture_route(app: FastAPI, *, responses: OpenAPIResponses) -> None:
+        @app.get('/test/error')
+        def error() -> None:
+            raise RuntimeError('unexpected failure')
 
-    @app.get('/test/error')
-    def error() -> None:
-        raise RuntimeError('unexpected failure')
+    monkeypatch.setattr(registrar, 'include_routers', include_fixture_route)
+    app = registrar.register_app()
 
     headers = {'Origin': origin}
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)

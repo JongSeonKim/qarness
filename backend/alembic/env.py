@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 # These imports register the feature metadata for Alembic autogeneration.
+from backend.app.catalog import model as catalog_models  # ruff:ignore[unused-import]
 from backend.app.guide import model as guide_models  # ruff:ignore[unused-import]
 from backend.app.system import model as system_models  # ruff:ignore[unused-import]
 from backend.app.user import model as user_models  # ruff:ignore[unused-import]

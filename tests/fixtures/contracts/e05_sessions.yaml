@@ -1,0 +1,19 @@
+# Source: qarness-bmad@09b0726, E05 contract-tests.yaml (me_access and logout).
+me_access:
+  - [full, 200, null]
+  - [password_change, 403, PASSWORD_CHANGE_REQUIRED]
+  - [none, 401, SESSION_EXPIRED]
+  - [expired, 401, SESSION_EXPIRED]
+  - [revoked, 401, SESSION_EXPIRED]
+  - [disabled, 401, SESSION_EXPIRED]
+logout:
+  - [full, true, match, 204, null, 1, true]
+  - [full, true, missing, 403, FORBIDDEN, 0, false]
+  - [full, true, mismatch, 403, FORBIDDEN, 0, false]
+  - [full, false, match, 403, ORIGIN_MISMATCH, 0, false]
+  - [password_change, true, missing, 204, null, 1, true]
+  - [password_change, false, missing, 403, ORIGIN_MISMATCH, 0, false]
+  - [none, true, missing, 204, null, 0, true]
+  - [none, false, missing, 403, ORIGIN_MISMATCH, 0, false]
+  - [expired, true, missing, 204, null, 0, true]
+  - [revoked, true, match, 204, null, 0, true]

@@ -25,6 +25,13 @@ def upgrade() -> None:
         sa.Column('password_hash', sa.Text(), nullable=True),
         sa.Column('status', sa.Text(), nullable=False),
         sa.Column('must_change_password', sa.Boolean(), server_default='false', nullable=False),
+        sa.Column('temporary_password_expires_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('temporary_password_used_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            'must_change_password = (temporary_password_expires_at IS NOT NULL) AND '
+            '(temporary_password_used_at IS NULL OR temporary_password_expires_at IS NOT NULL)',
+            name='ck_account_temporary_password',
+        ),
         sa.Column('session_epoch', sa.Integer(), server_default='1', nullable=False),
         sa.CheckConstraint(
             "(kind = 'human' AND owner_id IS NULL AND email_norm IS NOT NULL AND password_hash IS NOT NULL)"
@@ -122,10 +129,60 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('role', 'code'),
     )
 
+    op.create_table(
+        'project',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('project_key', sa.Text(), nullable=False),
+        sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('retired_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint("project_key ~ '^[A-Z][A-Z0-9]{1,11}$'", name='ck_project_key'),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('project_key'),
+    )
+    op.create_table(
+        'account_project',
+        sa.Column('account_id', sa.Uuid(), nullable=False),
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.ForeignKeyConstraint(['account_id'], ['account.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['project_id'], ['project.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('account_id', 'project_id'),
+    )
+    op.create_index('ix_account_project_project_id', 'account_project', ['project_id'])
+    op.create_table(
+        'session',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('account_id', sa.Uuid(), nullable=False),
+        sa.Column('digest', sa.Text(), nullable=False),
+        sa.Column('epoch', sa.Integer(), nullable=False),
+        sa.Column('scope', sa.Text(), nullable=False),
+        sa.Column('expires_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('revoked_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint("scope IN ('full', 'password_change')", name='ck_session_scope'),
+        sa.CheckConstraint('epoch >= 1', name='ck_session_epoch'),
+        sa.ForeignKeyConstraint(['account_id'], ['account.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('digest'),
+    )
+    op.create_index('ix_session_account_id', 'session', ['account_id'])
+    op.create_table(
+        'login_failure',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('email_key', sa.Text(), nullable=False),
+        sa.Column('ip_key', sa.Text(), nullable=False),
+        sa.Column('at', sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    op.create_index('ix_login_failure_at', 'login_failure', ['at'])
+    op.create_index('ix_login_failure_email_at', 'login_failure', ['email_key', 'at'])
+    op.create_index('ix_login_failure_ip_at', 'login_failure', ['ip_key', 'at'])
     seed_installation()
 
 
 def downgrade() -> None:
+    op.drop_table('login_failure')
+    op.drop_table('session')
+    op.drop_table('account_project')
+    op.drop_table('project')
     op.drop_table('role_permission')
     op.drop_table('agent_profile')
     op.drop_table('account_role')

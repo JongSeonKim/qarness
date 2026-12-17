@@ -1,7 +1,13 @@
 :root {
   color: #18181b;
   background: #fbfbfb;
-  font: 14px/1.5 "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  font:
+    14px/1.5 'Pretendard Variable',
+    Pretendard,
+    -apple-system,
+    'Apple SD Gothic Neo',
+    'Noto Sans KR',
+    sans-serif;
 }
 
 body {
@@ -63,7 +69,10 @@ pre {
   padding: 12px;
   border-radius: 6px;
   background: #f4f4f5;
-  font: 12px/1.5 "JetBrains Mono", Menlo, monospace;
+  font:
+    12px/1.5 'JetBrains Mono',
+    Menlo,
+    monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

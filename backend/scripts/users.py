@@ -12,6 +12,7 @@ from backend.app.system.service import record_admin_creation
 from backend.app.user.service import PASSWORD_MAX_LENGTH, add_human, prepare_account
 from backend.core.installation import EntryState, database_state
 from backend.database.db import async_db_session, async_engine
+from backend.scripts.reset_password import reset_password
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -55,11 +56,15 @@ def main() -> int:
     parser = CommandParser(prog='qarness')
     commands = parser.add_subparsers(required=True)
     users = commands.add_parser('users')
-    user_commands = users.add_subparsers(required=True)
+    user_commands = users.add_subparsers(dest='action', required=True)
     create = user_commands.add_parser('create')
     create.add_argument('--role', choices=('admin',), required=True)
     create.add_argument('--email', required=True)
+    reset = user_commands.add_parser('reset-password')
+    reset.add_argument('--email', required=True)
     args = parser.parse_args()
+    if args.action == 'reset-password':
+        return asyncio.run(reset_password(args.email))
     try:
         email, hashed_password = prepare_account(args.email, read_password())
     except EOFError, KeyboardInterrupt, ValueError, getpass.GetPassWarning:
