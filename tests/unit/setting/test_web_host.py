@@ -25,14 +25,10 @@ def test_web_host_rejects_external_or_malformed_destinations(host: str, monkeypa
         ('BUILD_COMMIT', 'A' * 40),
         ('BUILD_COMMIT', 'g' * 40),
         ('COOKIE_SECURE', 'false'),
-        ('RUNNER_IMAGE', 'a' * 249),
-        ('RUNNER_IMAGE', 'registry/runner@sha256:' + 'f' * 64),
-        ('RUNNER_IMAGE', 'registry/Runner'),
-        ('RUNNER_IMAGE', 'registry/runner:latest'),
     ],
 )
 def test_invalid_public_deployment(name: str, value: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Refuse settings that would produce unusable public links, cookies or image references."""
+    """Reject invalid public origins, build revisions and cookie settings."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('PUBLIC_ORIGIN', 'HTTPS://Qa.Example:443/')
@@ -56,17 +52,8 @@ def test_public_origin_replaces_web_host(monkeypatch: pytest.MonkeyPatch) -> Non
     assert not settings.WEB_HOST
 
 
-@pytest.mark.parametrize('image', ['[::1]:5000/team/runner', 'registry.example/' + 'a' * 250])
-def test_registry_image_names(image: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Accept a registry endpoint independently of the repository path length limit."""
-    from backend.core.conf import Settings
-
-    monkeypatch.setenv('RUNNER_IMAGE', image)
-    assert image == Settings.from_environment().RUNNER_IMAGE
-
-
 def test_http_public_origin_requires_full_build_commit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """HTTP deployments also need a revision that identifies their Runner image."""
+    """Require the full controller build revision for HTTP deployments."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('PUBLIC_ORIGIN', 'http://qa.example')

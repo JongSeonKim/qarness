@@ -75,7 +75,7 @@
 ## 절차 규칙
 
 - `main`에 직접 push하지 않는다. 소유자가 명시적으로 승인한 뒤에만 병합한다. 에이전트는 스스로 병합하지 않는다.
-- CI는 `main`에 병합된 뒤와 `main`의 수동 `workflow_dispatch`에서 실행한다. 앞 PR에 의존하는 PR은 앞 PR이 병합되면 기준을 `main`으로 바꾼다.
+- CI는 `main`의 push에서 실행한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 앞 PR에 의존하는 PR은 앞 PR이 병합되면 기준을 `main`으로 바꾼다.
 - 병합을 요청하기 전에 PR 본문에 로컬 `uv run prek run --all-files` 결과와 `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest` 결과를 기록한다.
 - `main`의 CI가 실패하면 다른 작업보다 먼저 복구한다.
 - 게시할 때마다 소유자가 대상 SHA·검사 결과·산출물 digest를 확인해 승인한다. 게시 실행은 소유자가 `main`에서 수동 `workflow_dispatch`로 시작한다. 재실행에도 새 승인이 필요하다. PR, 일반 push, 태그 push는 게시를 시작하지 않는다.

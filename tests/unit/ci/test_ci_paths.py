@@ -67,7 +67,7 @@ def _select(
         ('.python-version', {'common', 'controller'}),
         ('.dockerignore', {'common', 'controller'}),
         ('.github/workflows/ci.yml', {'common', 'controller'}),
-        ('docs/runner-migration.md', set()),
+        ('README.md', set()),
     ],
 )
 def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
@@ -117,44 +117,16 @@ def test_manual_on_main_compares_first_parent_and_includes_renamed_and_deleted_p
 
 
 @pytest.mark.parametrize('ref', ['refs/heads/change', None], ids=['full-ref', 'name-only'])
-def test_manual_on_branch_selects_controller_from_earlier_commit(repo: Path, ref: str | None) -> None:
-    """Use the shared ancestor even when origin/main advances and the tip has no controller changes."""
-    base = _git(repo, 'rev-parse', 'HEAD')
-    (repo / 'backend').mkdir()
-    (repo / 'backend/main_only.py').touch()
-    _git(repo, 'add', 'backend')
-    _git(repo, 'commit', '-qm', 'Advance main')
+def test_manual_on_non_main_branch_fails(repo: Path, ref: str | None) -> None:
+    """Reject a manual run on a topic branch even when it shares history with main."""
     _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-    _git(repo, 'switch', '-c', 'change', base)
-    (repo / 'frontend').mkdir()
-    (repo / 'frontend/index.html').touch()
-    _git(repo, 'add', 'frontend')
-    _git(repo, 'commit', '-qm', 'Change frontend')
-    _git(repo, 'commit', '-qm', 'Empty tip', '--allow-empty')
+    _git(repo, 'switch', '-c', 'change')
+    _git(repo, 'commit', '-qm', 'Branch tip', '--allow-empty')
 
     result = _select(repo, 'workflow_dispatch', ref=ref, ref_name='change')
 
-    assert result.returncode == 0, result.stdout
-    outputs = (repo / 'output').read_text().splitlines()
-    assert 'controller=true' in outputs
-    assert f'Base: `{base}` (merge-base with `origin/main`).' in (repo / 'summary').read_text()
-
-
-@pytest.mark.parametrize('has_origin_main', [False, True], ids=['missing-main', 'unrelated-main'])
-def test_manual_on_branch_fails_without_merge_base(repo: Path, *, has_origin_main: bool) -> None:
-    """Fail branch runs without a common ancestor while a first-parent diff remains available."""
-    _git(repo, 'switch', '-c', 'change')
-    _git(repo, 'commit', '-qm', 'Branch tip', '--allow-empty')
-    if has_origin_main:
-        _git(repo, 'switch', '--orphan', 'unrelated')
-        _git(repo, 'commit', '-qm', 'Unrelated root', '--allow-empty')
-        _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-        _git(repo, 'switch', 'change')
-
-    result = _select(repo, 'workflow_dispatch', ref='refs/heads/change')
-
     assert result.returncode == 1
-    assert 'could not find a merge-base with origin/main' in (repo / 'summary').read_text()
+    assert 'workflow_dispatch is allowed only on main' in (repo / 'summary').read_text()
     assert not (repo / 'output').exists()
 
 
