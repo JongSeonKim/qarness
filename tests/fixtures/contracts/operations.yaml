@@ -1,4 +1,4 @@
-# Source: qarness-bmad@e7054a0, E05 contract-tests.yaml.
+# qarness-bmad e7054a0 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 web_system_access:
   - [ready, admin, full, [console.system.read], 200, SystemInfo]
   - [ready, admin, full, [], 403, FORBIDDEN]

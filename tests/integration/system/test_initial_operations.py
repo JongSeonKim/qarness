@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_install_guide.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'install_guide.yaml').read_text(encoding='utf-8')
 )
 
 

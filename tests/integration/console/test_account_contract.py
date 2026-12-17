@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_account_review.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'account_review.yaml').read_text(encoding='utf-8')
 )
 _NOW = datetime.now(UTC).replace(microsecond=0)
 _IP = '127.0.0.1'
@@ -651,9 +651,7 @@ async def test_web_password_length_vectors(
 
 
 _INPUT_CASES = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_password_change_inputs.yaml').read_text(
-        encoding='utf-8'
-    )
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'password_change_inputs.yaml').read_text(encoding='utf-8')
 )['password_change_inputs']
 
 

@@ -15,7 +15,7 @@ from backend.core import system_checks
 pytestmark = pytest.mark.unit
 
 _VECTORS = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_operations.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'operations.yaml').read_text(encoding='utf-8')
 )['web_system_checks']
 _AS_OF = datetime(2026, 12, 17, tzinfo=UTC)
 _VERSION = installation.DatabaseVersion('18.1', '0001')

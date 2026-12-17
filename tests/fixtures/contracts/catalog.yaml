@@ -1,4 +1,4 @@
-# Source: qarness-bmad c6684ec E05 contract-tests.yaml (catalog, project access and related web_cases).
+# qarness-bmad c6684ec Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 catalog_routes:
   - [GET C/projects, console.qa.read, null, 200, ProjectList, []]
   - [GET C/admin/projects, console.project.manage, null, 200, ProjectList, []]

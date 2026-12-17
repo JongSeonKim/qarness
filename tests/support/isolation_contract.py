@@ -4,7 +4,7 @@ from pathlib import Path
 import yaml
 
 CASES = yaml.safe_load(
-    (Path(__file__).parents[1] / 'fixtures' / 'contracts' / 'e05_isolation.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[1] / 'fixtures' / 'contracts' / 'isolation.yaml').read_text(encoding='utf-8')
 )
 EPOCH = datetime(2026, 12, 16, tzinfo=UTC)
 

@@ -12,7 +12,7 @@ from backend.core.health import ReadinessData
 pytestmark = pytest.mark.unit
 
 _CONTRACT = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_account_web.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'account_web.yaml').read_text(encoding='utf-8')
 )
 _SCHEMAS = {
     'Ready': ReadinessData,

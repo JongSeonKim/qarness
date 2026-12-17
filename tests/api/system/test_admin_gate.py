@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.api
 
-_VECTORS_PATH = Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_admin_gate.yaml'
+_VECTORS_PATH = Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'admin_gate.yaml'
 _VECTORS = yaml.safe_load(_VECTORS_PATH.read_text(encoding='utf-8'))['admin_gate']
 _CONSOLE = '<h1>Console entry</h1>'
 _HELP = '<h1>도움말</h1>'
@@ -32,7 +32,7 @@ _HELP = '<h1>도움말</h1>'
     ('state', 'method', 'path', 'status', 'body'),
     [pytest.param(*row, id=f'{row[0]}-{row[1]}-{row[2]}') for row in _VECTORS],
 )
-async def test_e05_entry_gate_vectors(
+async def test_entry_gate_contract_vectors(
     state: str,
     method: str,
     path: str,
@@ -41,7 +41,7 @@ async def test_e05_entry_gate_vectors(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Exercise each E05 admin_gate row through the assembled HTTP application."""
+    """Exercise each admin gate contract vector through the assembled HTTP application."""
 
     def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
         def delegated_api() -> Response:

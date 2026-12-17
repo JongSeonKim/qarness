@@ -1,4 +1,4 @@
-# Source: qarness-bmad c6684ec E05 contract-tests.yaml (all isolation vectors).
+# qarness-bmad c6684ec Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 isolation_rejections:
   - [22222222-2222-4222-8222-222222222222, database_instance, false, 0]
   - [22222222-2222-4222-8222-222222222222, database_instance, true, 1]

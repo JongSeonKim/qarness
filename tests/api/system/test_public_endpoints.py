@@ -135,14 +135,14 @@ async def test_help_bypasses_installation_state_and_preserves_safe_query(
 
 
 _HELP_ALIAS_VECTORS = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_web_help_alias.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'web_help_alias.yaml').read_text(encoding='utf-8')
 )['web_help_alias']
 
 
 @pytest.mark.parametrize('state', ['admin_required', 'unavailable', 'ready'])
 @pytest.mark.parametrize('method', ['GET', 'HEAD'])
 @pytest.mark.parametrize(('path', 'location', 'browser_location'), _HELP_ALIAS_VECTORS)
-async def test_e05_help_alias_vectors(
+async def test_help_alias_contract_vectors(
     state: str, method: str, path: str, location: str, browser_location: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Redirect to the contract URL in every state and leave fragment inheritance to the browser."""
