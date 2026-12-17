@@ -28,6 +28,9 @@ dependencies = [
 ]
 dynamic = ["version"]
 
+[project.scripts]
+qarness = "backend.scripts.users:main"
+
 [dependency-groups]
 dev = [
   "boto3-stubs[s3]==1.44.11",

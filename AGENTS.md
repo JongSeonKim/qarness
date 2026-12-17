@@ -6,7 +6,7 @@
 
 ## 요구사항
 
-기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 현재 기획 기준은 `406ba3f`이며, 출처는 해당 자료를 가져온 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
+기획 저장소 `qarness-bmad`(`~/VscodeProjects/qarness-bmad`, GitHub `JongSeonKim/qarness-bmad`)의 `Project/initiative-qarness-web-daemon/`을 읽기 전용으로 사용한다. 현재 기획 기준은 `2d4b7e1`이며, 출처는 해당 자료를 가져온 기획 저장소 커밋으로 기록한다. 티켓이나 설계와 다르게 구현해야 하면 BMAD 오케스트레이터를 거쳐 PO에게 알린다.
 
 - 제품 범위는 `prd-qarness-web-daemon.md`, 공통 설계와 에픽별 계약·시험 벡터는 스파인 `arch-spine-qarness-web-daemon.md`의 「계약 색인」에서 찾는다. 구현과 인수는 담당 에픽·스토리 계약을 따른다.
 - 새 화면의 시각 기준은 `ux-system-qarness-web-daemon/DESIGN.md`, 상태·행동·문구는 같은 폴더의 `EXPERIENCE.md`를 따른다. Penpot 시안은 새 화면의 근거로 사용하지 않는다.

@@ -1,4 +1,5 @@
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -46,6 +47,7 @@ async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', dist)
+    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value='ready'))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
     ) as client:
@@ -68,3 +70,59 @@ async def test_readiness_reports_unknown_installation_as_unavailable(app: FastAP
     assert get.json() == {'state': 'unavailable'}
     assert head.content == b''
     assert get.headers['cache-control'] == head.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize(
+    ('state', 'status', 'code'), [('admin_required', 409, 'ADMIN_REQUIRED'), ('unavailable', 503, 'UNAVAILABLE')]
+)
+async def test_gate_blocks_api_before_routing_or_body_validation(
+    state: str, status: int, code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Apply the installation gate before request processing on both API path forms."""
+    from backend.common.response.contract_error import ContractError
+
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value=state))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
+    ) as client:
+        exact = await client.get('/api')
+        invalid = await client.post('/api/v1/console/login', content=b'not JSON')
+        head = await client.head('/api/v1/console/login')
+        preflight = await client.options(
+            '/api/v1/console/login',
+            headers={'Origin': 'http://127.0.0.1:59010', 'Access-Control-Request-Method': 'POST'},
+        )
+        other = await client.post('/settings/help')
+    assert exact.status_code == invalid.status_code == head.status_code == preflight.status_code == status
+    error = ContractError.model_validate(invalid.json())
+    assert error.code == code
+    assert error.retryable == (status == 503)
+    assert head.content == b''
+    assert head.headers['cache-control'] == 'no-store'
+    assert other.status_code == (404 if status == 409 else 503)
+
+
+async def test_help_bypasses_installation_state_and_preserves_safe_query(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Keep public help reachable without storage and ignore the reserved route query key."""
+    state = AsyncMock(side_effect=AssertionError('Public help queried installation'))
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
+    monkeypatch.setattr(registrar.installation, 'read_entry_state', state)
+    (tmp_path / 'help.html').write_text('<h1>도움말</h1>')
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
+    ) as client:
+        page = await client.get('/settings/help?installGuideUrl=https://other.example.org')
+        head = await client.head('/settings/help')
+        alias = await client.get('/help?route=//other.example.org&next=//other.example.org')
+    assert page.status_code == head.status_code == 200
+    assert page.text == '<h1>도움말</h1>'
+    assert head.content == b''
+    assert 'set-cookie' not in page.headers
+    assert alias.status_code == 308
+    assert alias.headers['location'] == '/settings/help?next=%2F%2Fother.example.org'
+    assert alias.content == b''
+    state.assert_not_awaited()

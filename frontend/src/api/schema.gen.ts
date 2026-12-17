@@ -45,6 +45,11 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * EntryState
+         * @enum {string}
+         */
+        EntryState: "admin_required" | "ready" | "unavailable";
+        /**
          * HealthData
          * @description Public liveness response defined by the E05 contract.
          */
@@ -66,11 +71,7 @@ export interface components {
          * @description Public readiness response defined by the E05 contract.
          */
         ReadinessData: {
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "setup_required" | "ready" | "unavailable";
+            state: components["schemas"]["EntryState"];
         };
     };
     responses: never;
@@ -79,6 +80,7 @@ export interface components {
     headers: never;
     pathItems: never;
 }
+export type EntryState = components['schemas']['EntryState'];
 export type HealthData = components['schemas']['HealthData'];
 export type ReadinessData = components['schemas']['ReadinessData'];
 export type $defs = Record<string, never>;
@@ -133,6 +135,15 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadinessData"];
+                };
+            };
+            /** @description Service Unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -153,13 +164,20 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            503: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description 서버 상태 확인 실패 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

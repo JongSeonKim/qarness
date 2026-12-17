@@ -1,4 +1,5 @@
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -42,6 +43,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
             raise RuntimeError(_SERVER_DETAIL)
 
     monkeypatch.setattr(registrar, 'include_routers', include_routers)
+    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value='ready'))
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     return registrar.register_app()
 

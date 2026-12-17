@@ -1,7 +1,7 @@
 name: qarness-web-local
 
 services:
-  api:
+  controller:
     command:
       - sh
       - -ec
@@ -15,6 +15,7 @@ services:
         BUILD_COMMIT: ${BUILD_COMMIT:-dev}
     environment:
       INSTANCE_ID: qarness-web-local
+      WEB_HOST: qarness.localhost
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
       DATABASE_USER: qarness_web

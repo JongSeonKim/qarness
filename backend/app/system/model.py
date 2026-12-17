@@ -1,0 +1,34 @@
+from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.database.base import Base
+
+
+class Installation(Base):
+    __tablename__ = 'installation'
+    __table_args__ = (CheckConstraint('singleton', name='ck_installation_singleton'),)
+
+    singleton: Mapped[bool] = mapped_column(Boolean, primary_key=True)
+    instance_id: Mapped[str] = mapped_column(Text)
+
+
+class Audit(Base):
+    __tablename__ = 'audit'
+    __table_args__ = (Index('ix_audit_at_id', 'at', 'id'),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID | None]
+    event: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text)
+    subject_type: Mapped[str | None] = mapped_column(Text)
+    subject_id: Mapped[UUID | None]
+    project_id: Mapped[UUID | None] = mapped_column(index=True)
+    request_id: Mapped[UUID] = mapped_column(index=True)
+    outcome: Mapped[str] = mapped_column(Text)
+    reason_code: Mapped[str | None] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    details: Mapped[dict[str, object]] = mapped_column('metadata', JSONB, server_default='{}')

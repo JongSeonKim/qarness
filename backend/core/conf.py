@@ -103,8 +103,6 @@ class Settings(BaseSettings):
     JWT_SESSION_MAX_DAYS: int = Field(default=30, ge=7, le=90)
     API_TOKEN_LAST_USED_THROTTLE_SECONDS: int = Field(default=60, ge=0)
     COOKIE_SECURE: bool = False
-    INITIAL_ADMIN_EMAIL: str | None = None
-    INITIAL_ADMIN_PASSWORD: SecretStr | None = Field(default=None, repr=False)
 
     @property
     def console_api_path(self) -> str:
@@ -146,11 +144,6 @@ class Settings(BaseSettings):
         if not address.is_loopback or '%' in host:
             raise ValueError('WEB_HOST requires a loopback hostname or address')
         return display_address(str(address), None)
-
-    @field_validator('INITIAL_ADMIN_EMAIL', 'INITIAL_ADMIN_PASSWORD', mode='before')
-    @classmethod
-    def empty_credential(cls, value: object) -> object:
-        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator('JWT_PREVIOUS_SIGNING_KEY', mode='before')
     @classmethod

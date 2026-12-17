@@ -16,6 +16,10 @@ ENV UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-project --no-editable
 
+COPY README.md ./
+COPY backend/ ./backend/
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-editable
+
 FROM python-base AS controller
 WORKDIR /app
 COPY --from=dependencies /app/.venv ./.venv
