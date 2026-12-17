@@ -1,4 +1,4 @@
-# qarness-bmad f3b1c4d Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad b6dcac1 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # [인증 조건, 도구 이름, 접근 조건, HTTP, 오류 코드]. 요청 크기와 본문은 유효하다.
 # wrong_prefix는 임의 문자열과 사람 세션 값을 각각 Bearer로 보낸다. 다른 자격으로 재인증하지 않는다.
 author_tool_access:
@@ -18,6 +18,16 @@ author_tool_access:
   - [valid, tool_get, missing_resource, 404, NOT_FOUND]
   - [valid, guide_get, allowed, 200, null]
   - [valid, proposal_submit, allowed, 200, null]
+
+# [서버 실패 지점, 계약 일치, HTTP, 오류 코드, 재시도 가능 여부]. wheel은 일치하는 세 값을 그대로 전달한다.
+author_server_errors:
+  - [response_model, true, 500, INTERNAL, false]
+  - [serialization, true, 500, INTERNAL, false]
+  - [response_model, false, 503, UNAVAILABLE, true]
+  - [serialization, false, 500, INTERNAL, true]
+  - [serialization, false, 503, UNAVAILABLE, false]
+  - [unavailable, true, 503, UNAVAILABLE, true]
+  - [unavailable, false, 503, UNAVAILABLE, false]
 
 # 최초 제출이 성공한 뒤 같은 작성자·작업·키로 다시 제출한다.
 # [요청 조건, 현재 제안 상태, HTTP, 최초 접수증 또는 오류]

@@ -33,7 +33,7 @@ def _contract_failure(exc: ContractFailureError) -> JSONResponse:
         headers['WWW-Authenticate'] = 'Bearer realm="author"'
     error = ContractError(
         code=exc.code,
-        reason=exc.code.replace('_', ' ').capitalize(),
+        reason='Unable to complete the request.' if exc.code == 'INTERNAL' else exc.code.replace('_', ' ').capitalize(),
         retryable=exc.status in (429, 503),
     )
     return MsgSpecJSONResponse(error.model_dump(), status_code=exc.status, headers=headers)

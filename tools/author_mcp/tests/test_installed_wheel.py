@@ -163,7 +163,7 @@ class Controller:
     echo: str | None = None
     submissions: list[tuple[str, dict]] | None = None
     transform: Callable[[dict], dict] | None = None
-    fault: str | None = None
+    fault: str | tuple[int, dict] | None = None
 
 
 @pytest.fixture
@@ -313,7 +313,7 @@ async def _send_upstream_response(
     send: Send,
     released: asyncio.Event,
     *,
-    fault: str | None,
+    fault: str | tuple[int, dict] | None,
     transform: Callable[[dict], dict] | None,
 ) -> None:
     status = messages[0]['status']
@@ -325,8 +325,12 @@ async def _send_upstream_response(
         await send(messages[0])
         return
     data = json.loads(b''.join(message.get('body', b'') for message in messages[1:]))
-    if fault == 'unavailable':
-        status, data = 503, {'code': 'UNAVAILABLE'}
+    if isinstance(fault, tuple):
+        status, data = fault
+    elif fault == 'unavailable':
+        status, data = 503, {'code': 'UNAVAILABLE', 'retryable': True}
+    elif fault == 'internal_after_fix':
+        status, data = 500, {'code': 'INTERNAL', 'retryable': False}
     elif fault == 'invalid_response':
         data = {'state': 'pending'}
     elif transform is not None:
@@ -608,6 +612,7 @@ async def test_installed_proposal_replay_contract(
         'response_lost': (503, 'UNAVAILABLE'),
         'unavailable': (503, 'UNAVAILABLE'),
         'invalid_response': (502, 'INVALID_RESPONSE'),
+        'internal_after_fix': (500, 'INTERNAL'),
     }
     if scenario in faults:
         controller.fault = scenario
@@ -695,6 +700,37 @@ async def test_installed_output_projection_contract(
             _is_error(result, 502, outcome)
         (text,) = result['content']
         assert json.loads(text['text']) == result['structuredContent']
+
+
+@pytest.mark.parametrize(
+    ('stage', 'matches', 'status', 'code', 'retryable'),
+    yaml.safe_load(
+        (_ROOT.parents[1] / 'tests' / 'fixtures' / 'contracts' / 'author_tools.yaml').read_text(encoding='utf-8')
+    )['author_server_errors'],
+)
+async def test_installed_server_error_contract(
+    installation: tuple[Path, Path, Path],
+    controller: Controller,
+    vault: tuple[int, dict[str, str]],
+    stage: str,
+    *,
+    matches: bool,
+    status: int,
+    code: str,
+    retryable: bool,
+) -> None:
+    """Preserve the server's supported error triples and reject inconsistent wire values."""
+    _, token = await _issue(controller)
+    port, secrets = vault
+    secrets[controller.origin] = token
+    controller.fault = status, {'code': code, 'retryable': retryable, 'reason': 'Upstream detail'}
+    async with _stdio(installation, controller, port, token) as server:
+        result = await server.call('guide_get', {})
+    if matches or (stage == 'response_model' and (status, code, retryable) == (503, 'UNAVAILABLE', True)):
+        # The client sees the wire values and cannot infer the server's failing stage.
+        _is_error(result, status, code)
+    else:
+        _is_error(result, 502, 'INVALID_RESPONSE')
 
 
 def _read_terminal(master: int) -> bytes:

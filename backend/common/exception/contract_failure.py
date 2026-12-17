@@ -19,6 +19,7 @@ _STATUS: dict[str, int] = {
     'REQUEST_CHANGED': 409,
     'INVALID_PAYLOAD': 422,
     'RATE_LIMITED': 429,
+    'INTERNAL': 500,
     'UNAVAILABLE': 503,
 }
 

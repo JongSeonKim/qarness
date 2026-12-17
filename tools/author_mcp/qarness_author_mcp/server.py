@@ -32,6 +32,7 @@ _ERROR_CODES = {
     409: {'ADMIN_REQUIRED', 'REQUEST_CHANGED', 'STALE_REVISION'},
     413: {'PAYLOAD_TOO_LARGE'},
     422: {'INVALID_PAYLOAD'},
+    500: {'INTERNAL'},
     503: {'UNAVAILABLE'},
 }
 
@@ -57,6 +58,11 @@ def _http_error(response: httpx.Response) -> types.CallToolResult:
     except ValueError:
         content = None
     code = content.get('code') if isinstance(content, dict) else None
+    if status in (500, 503):
+        retryable = content.get('retryable') if isinstance(content, dict) else None
+        if not isinstance(code, str) or code not in _ERROR_CODES[status] or retryable is not (status == 503):
+            return _failure(502, 'INVALID_RESPONSE')
+        return _result({'status': status, 'code': code, 'retryable': retryable}, error=True)
     if not isinstance(code, str) or code not in _ERROR_CODES.get(status, ()):
         code = 'UNEXPECTED_RESPONSE'
     return _failure(status, code)

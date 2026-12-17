@@ -1,5 +1,5 @@
 {
-  "source": "qarness-bmad f3b1c4d Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
+  "source": "qarness-bmad b6dcac1 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "definitions": {
     "PageCursor": {

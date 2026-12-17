@@ -1,9 +1,7 @@
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, ValidationError
-
-from backend.common.exception.contract_failure import ContractFailureError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
 
 class AuthorModel(BaseModel):
@@ -58,11 +56,6 @@ class Results[T: (ProjectResult, Definition)](AuthorModel):
     items: list[T] = Field(max_length=50)
     next_cursor: UUID | None
 
-    @classmethod
-    def from_rows(cls, rows: list[T], size: int) -> Self:
-        cursor = rows[size - 1].id if len(rows) > size else None
-        return build_result(cls, items=rows[:size], next_cursor=cursor)
-
 
 class Pending(AuthorModel):
     proposal_id: UUID
@@ -70,17 +63,3 @@ class Pending(AuthorModel):
 
 
 type ToolResult = Guide | ProjectResult | Definition | Results[ProjectResult] | Results[Definition] | Pending
-
-
-def parse_arguments[T: AuthorModel](model: type[T], payload: dict[str, object]) -> T:
-    try:
-        return model.model_validate(payload)
-    except ValidationError:
-        raise ContractFailureError('INVALID_PAYLOAD') from None
-
-
-def build_result[T: AuthorModel](model: type[T], **fields: object) -> T:
-    try:
-        return model.model_validate(fields)
-    except ValidationError:
-        raise ContractFailureError('UNAVAILABLE') from None

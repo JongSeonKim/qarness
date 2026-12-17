@@ -2,6 +2,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from backend.app.author.schema import tools as schema
 from backend.app.catalog.service import definitions, projects, test_cases, tools
 from backend.app.guide.service import guides
@@ -25,7 +27,7 @@ async def dispatch(
     idempotency_key: str | None,
 ) -> schema.ToolResult:
     if tool == 'proposal_submit':
-        return schema.build_result(
+        return build_result(
             schema.Pending,
             proposal_id=await submissions.submit(factory, actor, payload, idempotency_key, now=datetime.now(UTC)),
         )
@@ -35,21 +37,19 @@ async def dispatch(
         await begin_read_snapshot(db)
         fresh_actor = await author_access.recheck_key(db, actor.identity, lock=False)
         if tool == 'guide_get':
-            schema.parse_arguments(schema.GuideArgs, payload)
+            parse_arguments(schema.GuideArgs, payload)
             guide = await guides.latest_guide(db, 'author')
             if guide is None:
                 raise ContractFailureError('UNAVAILABLE')
             revision, body = guide
-            return schema.build_result(schema.Guide, revision=revision, body=body)
+            return build_result(schema.Guide, revision=revision, body=body)
         scope = await author_access.project_scope(db, fresh_actor)
         if tool == 'project_list':
-            args = schema.parse_arguments(schema.Page, payload)
+            args = parse_arguments(schema.Page, payload)
             rows = await projects.page_projects(db, scope, _after(args.cursor), args.size + 1)
-            return schema.Results[schema.ProjectResult].from_rows(
-                [
-                    schema.build_result(schema.ProjectResult, id=id_, project_key=key, name=name)
-                    for id_, key, name in rows
-                ],
+            return page_result(
+                schema.Results[schema.ProjectResult],
+                [build_result(schema.ProjectResult, id=id_, project_key=key, name=name) for id_, key, name in rows],
                 args.size,
             )
         return await _project_tool(db, tool, payload, scope)
@@ -59,21 +59,23 @@ async def _project_tool(
     db: AsyncSession, tool: str, payload: dict[str, object], scope: list[UUID] | None
 ) -> schema.ProjectResult | schema.Definition | schema.Results[schema.Definition]:
     if tool == 'project_get':
-        args = schema.parse_arguments(schema.Project, payload)
+        args = parse_arguments(schema.Project, payload)
         project = await _project(db, args.project_id, scope)
-        return schema.build_result(schema.ProjectResult, id=project.id, project_key=project.key, name=project.name)
+        return build_result(schema.ProjectResult, id=project.id, project_key=project.key, name=project.name)
     if tool in ('tool_list', 'tc_list'):
-        page = schema.parse_arguments(schema.ProjectPage, payload)
+        page = parse_arguments(schema.ProjectPage, payload)
         await _project(db, page.project_id, scope)
         after = _after(page.cursor)
         if tool == 'tc_list':
             cases = await test_cases.page_cases(db, page.project_id, after, page.size + 1)
-            return schema.Results[schema.Definition].from_rows(
-                [_case(item, page.project_id) for item in cases], page.size
+            return page_result(
+                schema.Results[schema.Definition], [_case(item, page.project_id) for item in cases], page.size
             )
         rows = await tools.page_tools(db, page.project_id, after, page.size + 1)
-        return schema.Results[schema.Definition].from_rows([_tool(item, page.project_id) for item in rows], page.size)
-    asset = schema.parse_arguments(schema.Asset, payload)
+        return page_result(
+            schema.Results[schema.Definition], [_tool(item, page.project_id) for item in rows], page.size
+        )
+    asset = parse_arguments(schema.Asset, payload)
     await _project(db, asset.project_id, scope)
     if tool == 'tc_get':
         item = await test_cases.read_case(db, asset.project_id, asset.id)
@@ -98,7 +100,7 @@ def _after(cursor: str) -> UUID | None:
 
 
 def _case(case: test_cases.CaseView, project_id: UUID) -> schema.Definition:
-    return schema.build_result(
+    return build_result(
         schema.Definition,
         entity='tc',
         id=case.id,
@@ -110,7 +112,7 @@ def _case(case: test_cases.CaseView, project_id: UUID) -> schema.Definition:
 
 
 def _tool(tool: tools.ToolView, project_id: UUID) -> schema.Definition:
-    return schema.build_result(
+    return build_result(
         schema.Definition,
         entity='tool',
         id=tool.id,
@@ -119,3 +121,24 @@ def _tool(tool: tools.ToolView, project_id: UUID) -> schema.Definition:
         revision=tool.revision,
         body=definitions.tool_body(tool),
     )
+
+
+def parse_arguments[T: schema.AuthorModel](model: type[T], payload: dict[str, object]) -> T:
+    try:
+        return model.model_validate(payload)
+    except ValidationError:
+        raise ContractFailureError('INVALID_PAYLOAD') from None
+
+
+def build_result[T: schema.AuthorModel](model: type[T], **fields: object) -> T:
+    try:
+        return model.model_validate(fields, strict=True)
+    except ValidationError:
+        raise ContractFailureError('INTERNAL') from None
+
+
+def page_result[T: (schema.ProjectResult, schema.Definition)](
+    model: type[schema.Results[T]], rows: list[T], size: int
+) -> schema.Results[T]:
+    cursor = rows[size - 1].id if len(rows) > size else None
+    return build_result(model, items=rows[:size], next_cursor=cursor)
