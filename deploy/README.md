@@ -27,13 +27,33 @@ PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작�
 로컬 컨트롤러는 빈 DB에 `alembic upgrade head`를 실행하고 `0001` 파일의 SHA-256을 DB에 기록한 뒤 API를 띄운다.
 다시 시작할 때 DB의 기록이 없거나 현재 파일의 SHA-256과 다르면 기동을 중단하고 재구축 명령을 출력한다.
 
-출시 전 기준 리비전 `0001`을 수정한 뒤에는 아래 명령으로 로컬 스택을 재구축한다. DB와 S3 볼륨의 로컬 데이터가 삭제된다.
+출시 전 기준 리비전 `0001`을 수정한 뒤에는 아래 명령으로 로컬 스택을 재구축한다. DB, S3, 배포 저널 볼륨의 로컬 데이터가 삭제된다.
 
 ```sh
 docker compose -p qarness-web-local -f deploy/compose.local.yml down -v && docker compose -p qarness-web-local -f deploy/compose.local.yml up -d --build --wait
 ```
 
 `0001` 동결과 동결 이후 CI 대조는 첫 운영 배포 때 소유자가 승인한 서명 배포 기록을 기준으로 도입한다.
+
+## 인스턴스 격리
+
+로컬 Compose와 CI는 전용 증거 버킷의 `.qarness/installation-id` 객체를 한 번 생성한다. 객체 본문은 줄바꿈 없는 `INSTANCE_ID` 문자열이다. 다른 환경에서는 전용 버킷을 만드는 배포 주체가 표식을 작성하고 컨트롤러에 읽기 권한을 부여한다. 진입 점검은 표식이 일치해야 통과한다.
+
+`ISOLATION_SPOOL_DIR`의 기본 경로는 `/var/lib/qarness/isolation`이다. 컨트롤러를 교체할 때도 거절 기록을 재시도할 수 있도록 쓰기 가능한 영속 저장소로 유지한다. 로컬 Compose는 `controller_state` 볼륨에 보관한다.
+
+컨트롤러는 단일 API 프로세스로 실행한다. 같은 저널을 쓰는 다른 프로세스가 있으면 기동을 중단한다. 거절을 사유별 UTC 60초 창에 집계하고, 응답과 독립적으로 저널 파일 네 개(각 2 MiB)에 동기화한다. 파일마다 최대 1,440개 창을 보존하며, 상한을 넘긴 구간은 억제로 기록한다. 재기동 뒤에는 저널에 동기화된 첫 건을 복원하고 동기화가 끝나지 않았던 구간은 확인 불가로 남긴다. 컨트롤러는 자기 DB를 확인한 뒤 감사와 함께 재전송한다.
+
+## SUT 테스트 계정
+
+`SUT_SECRET_VERSIONS`에 웹 참조 이름과 현재 버전 UUID의 대응을 JSON 객체로 설정한다. 예를 들어 `secret://QA_ACCOUNT`에는 `QA_ACCOUNT` 키를 사용한다. `SUT_SECRET_DIRECTORY`는 기본 `/run/secrets`이며, 이 디렉터리의 `sut_<UUID>` JSON 파일을 컨트롤러에 읽기 전용으로 제공한다.
+
+파일에는 `instanceId`, `projectId`, `targetName`, `url`(주소 원문), `kind`, `version`과 `credentials`를 제공한다. `credentials`는 `account`의 경우 `username`과 `password`, `api_key`의 경우 `apiKey`를 담는다. 계정을 교체할 때는 새 UUID로 파일을 만든 뒤 대응을 변경한다. 새 SUT 저장부터 해당 UUID를 연결한다.
+
+## 공개 설치 안내
+
+`QARNESS_INSTALL_GUIDE_URL`에 공개 HTTPS 주소를 설정하고 컨트롤러를 재시작하면 `/settings/help#s-install`에 링크와 호스트가 표시된다. 설정을 삭제하면 링크가 사라진다. 배포 환경에서 `QARNESS_INSTALL_GUIDE_OPERATOR`와 `QARNESS_INSTALL_GUIDE_CHANGE_ID`로 운영자 이름과 변경 요청 UUID를 전달할 수 있다.
+
+컨트롤러는 참조용 지문과 변경 결과를 `QARNESS_INSTALL_GUIDE_AUDIT_FILE`에 추가하고 DB가 준비되면 S13 감사에 반영한다. 로컬 Compose는 `controller_state` 볼륨에 파일을 보관한다. 배포에서 컨트롤러를 교체하더라도 재시도할 수 있도록 해당 경로를 쓰기 가능한 영속 저장소에 유지한다.
 
 ## PostgreSQL 테스트
 

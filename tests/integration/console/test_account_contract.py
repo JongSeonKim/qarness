@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_account_review.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'account_review.yaml').read_text(encoding='utf-8')
 )
 _NOW = datetime.now(UTC).replace(microsecond=0)
 _IP = '127.0.0.1'
@@ -264,7 +264,7 @@ async def test_reissue_vectors(
             db.add(AccountPermission(account_id=actor.id, code='console.user.manage', effect='allow'))
         issued = issue_session(db, actor, now=_NOW)
         if actor_role == 'revoked':
-            await end_sessions(db, actor, now=_NOW)
+            await end_sessions(db, actor.id, now=_NOW)
         actor_id = actor.id
 
     async with client_for_console() as client:
@@ -349,7 +349,7 @@ async def test_own_password_change_vectors(
         token = issue_session(db, owner, now=_NOW).token
         if current == 'admin_reset':
             _, hashed = prepare_account(ADMIN_EMAIL, 'Reset fixture 7!')
-            await reset_temporary(db, owner, hashed=hashed, now=_NOW)
+            await reset_temporary(db, owner.id, hashed=hashed, now=_NOW)
         if current == 'rate_limited':
             _failure_counts(db, email=ADMIN_EMAIL, email_hits=5, ip_hits=0, email_seconds=0, ip_seconds=0)
         before = _fingerprint(owner)
@@ -429,7 +429,7 @@ def _arrange_reset_fault(
                     other.email_norm = 'changed@example.org'
                 else:
                     _, hashed = prepare_account(ADMIN_EMAIL, NEW_PASSWORD)
-                    await replace_password(db, other, hashed=hashed, temporary=condition != 'change_won', now=_NOW)
+                    await replace_password(db, other.id, hashed=hashed, temporary=condition != 'change_won', now=_NOW)
             return await reissue(identity, request_id)
 
         monkeypatch.setattr(cli, '_reissue', finish_other_request)
@@ -567,7 +567,7 @@ async def test_reset_race_vectors(
             async with isolated_db.begin() as db:
                 disabled = await db.get_one(Account, target_id, with_for_update=True)
                 disabled.status = 'disabled'
-                await end_sessions(db, disabled, now=_NOW)
+                await end_sessions(db, disabled.id, now=_NOW)
 
         if second == 'change':
             response = await client.put(
@@ -651,9 +651,7 @@ async def test_web_password_length_vectors(
 
 
 _INPUT_CASES = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_password_change_inputs.yaml').read_text(
-        encoding='utf-8'
-    )
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'password_change_inputs.yaml').read_text(encoding='utf-8')
 )['password_change_inputs']
 
 

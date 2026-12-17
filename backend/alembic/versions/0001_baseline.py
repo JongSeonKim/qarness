@@ -62,6 +62,13 @@ def upgrade() -> None:
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default='{}', nullable=False),
         sa.PrimaryKeyConstraint('id'),
     )
+    op.create_index(
+        'uq_audit_install_guide_request',
+        'audit',
+        ['event', 'request_id'],
+        unique=True,
+        postgresql_where=sa.text("event = 'install_guide_url_changed'"),
+    )
     op.create_index('ix_audit_at_id', 'audit', ['at', 'id'])
     op.create_index('ix_audit_request_at_id', 'audit', ['request_id', 'at', 'id'])
     op.create_index('ix_audit_project_at_id', 'audit', ['project_id', 'at', 'id'])
@@ -177,10 +184,195 @@ def upgrade() -> None:
     op.create_index('ix_login_failure_at', 'login_failure', ['at'])
     op.create_index('ix_login_failure_email_at', 'login_failure', ['email_key', 'at'])
     op.create_index('ix_login_failure_ip_at', 'login_failure', ['ip_key', 'at'])
+    op.create_table(
+        'project_deletion',
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.Column('project_key', sa.Text(), nullable=False),
+        sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('deleted_user_id', sa.Uuid(), nullable=False),
+        sa.Column('deleted_time', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('counts', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column('evidence_bytes', sa.BigInteger(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ['deleted_user_id'],
+            ['account.id'],
+        ),
+        sa.PrimaryKeyConstraint('project_id'),
+        sa.UniqueConstraint('project_key'),
+    )
+    op.create_table(
+        'sut_target',
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('url', sa.Text(), nullable=False),
+        sa.Column('kind', sa.Text(), nullable=False),
+        sa.Column('test_account_ref', sa.Uuid(), nullable=True),
+        sa.Column('test_account_name', sa.Text(), nullable=True),
+        sa.CheckConstraint(
+            "(kind = 'none' AND test_account_ref IS NULL AND test_account_name IS NULL) OR "
+            "(kind IN ('account', 'api_key') AND test_account_ref IS NOT NULL AND test_account_name IS NOT NULL)",
+            name='ck_sut_target_account',
+        ),
+        sa.CheckConstraint("name ~ '^[a-z][a-z0-9_]*$'", name='ck_sut_target_name'),
+        sa.ForeignKeyConstraint(
+            ['project_id'],
+            ['project.id'],
+        ),
+        sa.PrimaryKeyConstraint('project_id', 'name'),
+    )
+    op.create_table(
+        'tc',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.Column('key', sa.Text(), nullable=False),
+        sa.Column('head_revision', sa.Integer(), nullable=False),
+        sa.Column('last_step_no', sa.Integer(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ['project_id'],
+            ['project.id'],
+        ),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('project_id', 'id'),
+        sa.UniqueConstraint('project_id', 'key'),
+    )
+    op.create_table(
+        'tool',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.Column('key', sa.Text(), nullable=False),
+        sa.Column('head_revision', sa.Integer(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ['project_id'],
+            ['project.id'],
+        ),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('project_id', 'id'),
+        sa.UniqueConstraint('project_id', 'key'),
+    )
+    op.create_table(
+        'tc_revision',
+        sa.Column('tc_id', sa.Uuid(), nullable=False),
+        sa.Column('revision', sa.Integer(), nullable=False),
+        sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('outline_markdown', sa.Text(), nullable=False),
+        sa.Column('exclusive_run', sa.Boolean(), nullable=False),
+        sa.Column('created_by', sa.Uuid(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ['created_by'],
+            ['account.id'],
+        ),
+        sa.ForeignKeyConstraint(
+            ['tc_id'],
+            ['tc.id'],
+        ),
+        sa.PrimaryKeyConstraint('tc_id', 'revision'),
+    )
+    op.create_table(
+        'tool_revision',
+        sa.Column('tool_id', sa.Uuid(), nullable=False),
+        sa.Column('revision', sa.Integer(), nullable=False),
+        sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('purpose', sa.Text(), nullable=False),
+        sa.Column('requires_browser_session', sa.Boolean(), nullable=False),
+        sa.Column('body_markdown', sa.Text(), nullable=False),
+        sa.Column('created_by', sa.Uuid(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ['created_by'],
+            ['account.id'],
+        ),
+        sa.ForeignKeyConstraint(
+            ['tool_id'],
+            ['tool.id'],
+        ),
+        sa.PrimaryKeyConstraint('tool_id', 'revision'),
+    )
+    op.create_table(
+        'tc_revision_step',
+        sa.Column('tc_id', sa.Uuid(), nullable=False),
+        sa.Column('revision', sa.Integer(), nullable=False),
+        sa.Column('position', sa.Integer(), nullable=False),
+        sa.Column('step_no', sa.Integer(), nullable=False),
+        sa.Column('title', sa.Text(), nullable=False),
+        sa.Column('body_markdown', sa.Text(), nullable=False),
+        sa.CheckConstraint('position > 0 AND step_no > 0', name='ck_tc_revision_step_position'),
+        sa.ForeignKeyConstraint(
+            ['tc_id', 'revision'],
+            ['tc_revision.tc_id', 'tc_revision.revision'],
+        ),
+        sa.PrimaryKeyConstraint('tc_id', 'revision', 'position'),
+        sa.UniqueConstraint('tc_id', 'revision', 'step_no'),
+    )
+    op.create_table(
+        'tc_revision_tool',
+        sa.Column('tc_id', sa.Uuid(), nullable=False),
+        sa.Column('revision', sa.Integer(), nullable=False),
+        sa.Column('tool_id', sa.Uuid(), nullable=False),
+        sa.Column('tool_revision', sa.Integer(), nullable=False),
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ['project_id', 'tc_id'],
+            ['tc.project_id', 'tc.id'],
+        ),
+        sa.ForeignKeyConstraint(
+            ['project_id', 'tool_id'],
+            ['tool.project_id', 'tool.id'],
+        ),
+        sa.ForeignKeyConstraint(
+            ['tc_id', 'revision'],
+            ['tc_revision.tc_id', 'tc_revision.revision'],
+        ),
+        sa.ForeignKeyConstraint(['tool_id', 'tool_revision'], ['tool_revision.tool_id', 'tool_revision.revision']),
+        sa.PrimaryKeyConstraint('tc_id', 'revision', 'tool_id'),
+    )
+    op.add_column('project', sa.Column('sut_targets_version', sa.Integer(), server_default='0', nullable=False))
+    op.add_column('project', sa.Column('last_tc_no', sa.Integer(), server_default='0', nullable=False))
+    op.create_table(
+        'release_check',
+        sa.Column('request_id', sa.Uuid(), nullable=False),
+        sa.Column('kind', sa.Text(), nullable=False),
+        sa.Column('target', sa.Text(), nullable=False),
+        sa.Column('window_start', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('window_end', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('phase', sa.Text(), nullable=False),
+        sa.Column('checked_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('count', sa.BigInteger(), nullable=True),
+        sa.CheckConstraint(
+            "kind IN ('legacy_cookie', 'author_credential', 'database_instance', 'evidence_bucket')",
+            name='ck_release_check_kind',
+        ),
+        sa.CheckConstraint(
+            "(kind, target) IN (('legacy_cookie', 'web_session'), ('author_credential', 'author_api'), "
+            "('database_instance', 'controller_db'), ('evidence_bucket', 'evidence_store'))",
+            name='ck_release_check_target',
+        ),
+        sa.CheckConstraint(
+            "(phase = 'first' AND count IS NOT NULL AND count = 1) OR "
+            "(phase = 'repeat' AND count IS NOT NULL AND count > 0) OR (phase = 'suppressed' AND count IS NULL)",
+            name='ck_release_check_phase_count',
+        ),
+        sa.CheckConstraint(
+            'window_end > window_start AND MOD(EXTRACT(EPOCH FROM window_start), 60) = 0 '
+            'AND MOD(EXTRACT(EPOCH FROM window_end), 60) = 0 '
+            "AND (phase = 'suppressed' OR window_end = window_start + INTERVAL '60 seconds')",
+            name='ck_release_check_window',
+        ),
+        sa.PrimaryKeyConstraint('kind', 'target', 'window_start', 'phase'),
+    )
     seed_installation()
 
 
 def downgrade() -> None:
+    op.drop_table('release_check')
+    op.drop_column('project', 'last_tc_no')
+    op.drop_column('project', 'sut_targets_version')
+    op.drop_table('tc_revision_tool')
+    op.drop_table('tc_revision_step')
+    op.drop_table('tool_revision')
+    op.drop_table('tc_revision')
+    op.drop_table('tool')
+    op.drop_table('tc')
+    op.drop_table('sut_target')
+    op.drop_table('project_deletion')
     op.drop_table('login_failure')
     op.drop_table('session')
     op.drop_table('account_project')

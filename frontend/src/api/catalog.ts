@@ -1,0 +1,95 @@
+import { queryOptions } from '@tanstack/react-query'
+
+import { AccountError, consoleRequest } from './accounts'
+import type {
+  CaseChange,
+  CaseInput,
+  CaseOutput,
+  CatalogItem,
+  ChangeRole,
+  CreateProject,
+  ProjectDetail,
+  ProjectView,
+  TargetList,
+  TargetListChange,
+  ToolChange,
+  ToolInput,
+  ToolOutput,
+  UserAccess,
+} from './schema.gen'
+
+const path = (id: string) => `/projects/${encodeURIComponent(id)}`
+export const projectList = (userId: string) =>
+  queryOptions({
+    queryKey: ['projects', userId],
+    queryFn: ({ signal }) => consoleRequest<ProjectView[]>('/projects', 'GET', undefined, signal),
+  })
+export const managedProjects = (userId: string) =>
+  queryOptions({
+    queryKey: ['projects', userId, 'managed'],
+    queryFn: ({ signal }) => consoleRequest<ProjectView[]>('/admin/projects', 'GET', undefined, signal),
+  })
+
+export const projectDetail = (userId: string, id: string) =>
+  queryOptions({
+    queryKey: ['project-detail', userId, id],
+    queryFn: ({ signal }) => consoleRequest<ProjectDetail>(path(id), 'GET', undefined, signal),
+  })
+export const createProject = (body: CreateProject) => consoleRequest<ProjectView>('/projects', 'POST', body)
+export const renameProject = (id: string, name: string) => consoleRequest<ProjectDetail>(path(id), 'POST', { name })
+export const saveTargets = (id: string, body: TargetListChange) =>
+  consoleRequest<TargetList>(`${path(id)}/sut-targets`, 'POST', body)
+export const accessList = (userId: string) =>
+  queryOptions({
+    queryKey: ['user-access', userId],
+    queryFn: ({ signal }) => consoleRequest<UserAccess[]>('/permissions', 'GET', undefined, signal),
+  })
+export const saveRole = (id: string, role: ChangeRole['role']) =>
+  consoleRequest<void>(`/users/${encodeURIComponent(id)}/role`, 'PUT', { role })
+export const saveAccess = (id: string, projectIds: string[]) =>
+  consoleRequest<void>(`/users/${encodeURIComponent(id)}/projects`, 'PUT', { projectIds })
+
+export const testCases = (userId: string, id: string) =>
+  queryOptions({
+    queryKey: ['test-cases', userId, id],
+    queryFn: ({ signal }) => consoleRequest<CatalogItem[]>(`${path(id)}/test-cases`, 'GET', undefined, signal),
+  })
+export const caseDetail = (id: string, item: string, signal: AbortSignal) =>
+  consoleRequest<CaseOutput>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'GET', undefined, signal)
+export const createCase = (id: string, input: CaseInput) =>
+  consoleRequest<CaseOutput>(`${path(id)}/test-cases`, 'POST', input)
+export const editCase = (id: string, item: string, input: CaseChange) =>
+  consoleRequest<CaseOutput>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'PUT', input)
+export const tools = (userId: string, id: string) =>
+  queryOptions({
+    queryKey: ['tools', userId, id],
+    queryFn: ({ signal }) => consoleRequest<ToolOutput[]>(`${path(id)}/tools`, 'GET', undefined, signal),
+  })
+export const createTool = (id: string, input: ToolInput) =>
+  consoleRequest<ToolOutput>(`${path(id)}/tools`, 'POST', input)
+export const editTool = (id: string, item: string, input: ToolChange) =>
+  consoleRequest<ToolOutput>(`${path(id)}/tools/${encodeURIComponent(item)}`, 'PUT', input)
+
+export function catalogError(error: unknown) {
+  if (error instanceof AccountError) {
+    switch (error.code) {
+      case 'NOT_FOUND':
+        return '프로젝트 또는 항목을 찾을 수 없습니다.'
+      case 'FORBIDDEN':
+        return '이 화면에 접근할 권한이 없습니다.'
+      case 'STALE_REVISION':
+        return '다른 곳에서 변경했습니다. 입력을 확인하고 최신 내용을 불러오세요.'
+      case 'PROJECT_KEY_TAKEN':
+        return '이미 사용했거나 사용 중인 TC 번호 앞글자입니다.'
+      case 'LAST_ADMIN_REQUIRED':
+        return '활성 관리자가 한 명 이상 있어야 합니다.'
+      case 'TOOL_NAME_TAKEN':
+        return '이 프로젝트에 같은 이름의 Tool 정의가 있습니다.'
+      case 'INVALID_PAYLOAD':
+        return '입력한 값을 확인하세요.'
+      case 'SESSION_EXPIRED':
+        return '로그인 세션이 만료되었습니다.'
+    }
+  }
+  return '요청을 완료하지 못했습니다. 다시 시도하세요.'
+}

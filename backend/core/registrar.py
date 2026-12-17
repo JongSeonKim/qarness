@@ -16,11 +16,13 @@ from starlette_context.plugins import RequestIdPlugin
 
 from backend import __version__
 from backend.app.router import include_routers
+from backend.app.system.service import install_guide
 from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.response.response_schema import RequestValidationErrorResponse
-from backend.core import installation, system_checks
+from backend.core import install_guide as guide_assets
+from backend.core import installation, isolation_checks, sut_secrets, system_checks
 from backend.core.conf import settings
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -48,15 +50,45 @@ if TYPE_CHECKING:
 @asynccontextmanager
 async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     """Run controller probes during the application lifespan and close the database pool at shutdown."""
-    from backend.database.db import async_engine
+    from backend.database.db import async_db_session, async_engine
 
-    task = asyncio.create_task(app.state.run_system_checks())
+    recorder = app.state.isolation_recorder
     try:
-        yield
+        await recorder.initialize()
+        task = asyncio.create_task(app.state.run_system_checks())
+        writer_task = asyncio.create_task(recorder.run_writer())
+        rejection_task = asyncio.create_task(
+            isolation_checks.run_replay(async_db_session, settings.INSTANCE_ID, recorder)
+        )
+        audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
+        audit_task = (
+            None
+            if audit_file is None
+            else asyncio.create_task(
+                guide_assets.sync_deployments(
+                    async_db_session,
+                    audit_file,
+                    app.state.install_guide,
+                    instance_id=settings.INSTANCE_ID,
+                    operator=settings.INSTALL_GUIDE_OPERATOR,
+                    request_id=settings.INSTALL_GUIDE_CHANGE_ID,
+                )
+            )
+        )
+        try:
+            yield
+        finally:
+            for worker in (audit_task, task, rejection_task):
+                if worker is not None:
+                    worker.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await worker
+            recorder.stop()
+            with suppress(TimeoutError):
+                async with asyncio.timeout(3):
+                    await writer_task
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        recorder.close()
         if app.state.evidence_client is not None:
             app.state.evidence_client.close()
         await async_engine.dispose()
@@ -85,9 +117,21 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         except Exception:
             # Keep public liveness and help available when the storage adapter cannot initialize.
             evidence_client = None
-    check_storage = partial(installation.check_evidence_storage, evidence_client, settings.S3_BUCKET)
+    check_storage = partial(
+        installation.check_evidence_storage, evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID
+    )
+    app.state.resolve_sut_secret = partial(
+        sut_secrets.resolve, settings.SUT_SECRET_DIRECTORY, settings.SUT_SECRET_VERSIONS, settings.INSTANCE_ID
+    )
+    app.state.install_guide = install_guide.parse_install_guide(settings.INSTALL_GUIDE_URL)
     app.state.evidence_client = evidence_client
-    app.state.read_entry_state = partial(installation.read_entry_state, check_storage=check_storage)
+    app.state.isolation_recorder = isolation_checks.IsolationRecorder(
+        settings.ISOLATION_SPOOL_DIR, settings.INSTANCE_ID, now=partial(datetime.now, UTC)
+    )
+    app.state.report_isolation = app.state.isolation_recorder.report
+    app.state.read_entry_state = partial(
+        installation.read_entry_state, check_storage=check_storage, report=app.state.report_isolation
+    )
     app.state.system_checks = system_checks.SystemChecks()
     app.state.run_system_checks = partial(
         system_checks.run_checks,
@@ -127,7 +171,7 @@ def register_middleware(app: FastAPI) -> None:
         admin_page=read_page(dist, 'admin-required.html')
         or ('<h1>관리자 계정이 없습니다</h1><a href="/settings/help#first-admin">첫 관리자 도움말</a>'),
         unavailable_page=read_page(dist, 'unavailable.html') or '<h1>서버 상태를 확인할 수 없습니다</h1>',
-        help_page=read_page(dist, 'help.html'),
+        help_page=guide_assets.render_help(read_page(dist, 'help.html'), app.state.install_guide),
     )
 
     external_io_paths = collect_external_io_paths(app.router)

@@ -1,4 +1,4 @@
-# Source: qarness-bmad@e7054a0, E05 contract-tests.yaml (admin_gate).
+# qarness-bmad e7054a0 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # [진입 상태, 메서드, 경로, HTTP 상태 또는 위임, 본문 코드·상태·화면]. pass는 다음 처리기에 위임한다.
 admin_gate:
   - [admin_required, PUT, /api/v1/console/me/password, 409, ADMIN_REQUIRED]

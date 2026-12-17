@@ -36,7 +36,7 @@ const roster: User[] = [
     version: 1,
   },
 ]
-const server = setupServer()
+const server = setupServer(http.get(endpoint('/projects'), () => HttpResponse.json([])))
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())
@@ -45,6 +45,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup()
   sessionStorage.clear()
+  localStorage.clear()
   server.resetHandlers()
 })
 afterAll(() => {

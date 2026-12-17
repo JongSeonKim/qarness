@@ -1,4 +1,4 @@
-# Source: qarness-bmad@09b0726, E05 contract-tests.yaml (me_access and logout).
+# qarness-bmad 09b0726 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 me_access:
   - [full, 200, null]
   - [password_change, 403, PASSWORD_CHANGE_REQUIRED]

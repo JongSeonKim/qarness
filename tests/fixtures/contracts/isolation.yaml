@@ -1,0 +1,69 @@
+# qarness-bmad c6684ec Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+isolation_rejections:
+  - [22222222-2222-4222-8222-222222222222, database_instance, false, 0]
+  - [22222222-2222-4222-8222-222222222222, database_instance, true, 1]
+  - [22222222-2222-4222-8222-222222222222, database_instance, true, 1]
+  - [11111111-1111-4111-8111-111111111111, database_instance, true, 1]
+  - [22222222-2222-4222-8222-222222222222, evidence_bucket, true, 2]
+  - [11111111-1111-4111-8111-111111111111, legacy_cookie, true, 3]
+  - [11111111-1111-4111-8111-111111111111, author_credential, true, 4]
+
+isolation_credentials:
+  - [401, /api/v1/console/me, [qarness_access, qarness_refresh], false, [legacy_cookie]]
+  - [401, /api/v1/console/projects, [qarness_refresh], false, [legacy_cookie]]
+  - [401, /api/v1/author/tools/guide_get, [qarness_access], true, [legacy_cookie, author_credential]]
+  - [401, /api/v1/console/me, [], true, []]
+  - [200, /api/v1/console/me, [qarness_access], false, []]
+  - [403, /api/v1/author/tools/guide_get, [], true, []]
+
+isolation_readiness:
+  - [installation_id_mismatch, not_checked, 503, database_instance]
+  - [own, marker_matches, 200, null]
+  - [own, marker_missing, 503, evidence_bucket]
+  - [own, marker_invalid, 503, evidence_bucket]
+  - [own, marker_mismatch, 503, evidence_bucket]
+  - [own, unreadable, 503, evidence_bucket]
+  - [own, timeout, 503, evidence_bucket]
+
+isolation_arrivals:
+  - [0, legacy_cookie, 22222222-2222-4222-8222-222222222222, 10000]
+  - [100, database_instance, 11111111-1111-4111-8111-111111111111, 1]
+  - [101, database_instance, 33333333-3333-4333-8333-333333333333, 99]
+  - [59999, legacy_cookie, 11111111-1111-4111-8111-111111111111, 1]
+  - [60000, legacy_cookie, 33333333-3333-4333-8333-333333333333, 1]
+  - [60001, evidence_bucket, 22222222-2222-4222-8222-222222222222, 2]
+  - [120000, author_credential, 11111111-1111-4111-8111-111111111111, 1]
+
+isolation_windows:
+  - [0, legacy_cookie, 22222222-2222-4222-8222-222222222222, 1, 10000]
+  - [0, database_instance, 11111111-1111-4111-8111-111111111111, 1, 99]
+  - [60, legacy_cookie, 33333333-3333-4333-8333-333333333333, 1, null]
+  - [60, evidence_bucket, 22222222-2222-4222-8222-222222222222, 1, 1]
+  - [120, author_credential, 11111111-1111-4111-8111-111111111111, 1, null]
+
+isolation_pressure:
+  - [writer, 2, 2, null, null, 0]
+  - [writer, 5, 2, 120, 300, 1]
+  - [database, 1440, 1440, null, null, 0]
+  - [database, 1441, 1440, 86400, 86460, 1]
+  - [database, 4320, 1440, 86400, 259200, 1]
+
+isolation_restart:
+  - [before_first_sync, 0, null, unknown]
+  - [after_first_sync, 1, null, present]
+  - [after_repeat_sync, 1, 9, present]
+  - [after_commit_before_ack, 1, 9, present]
+
+isolation_coverage:
+  - [quiet, verified, false, false, zero, pass]
+  - [quiet, verified, true, false, present, fail]
+  - [denial_probe, verified, true, false, present, pass]
+  - [denial_probe, verified, false, false, zero, fail]
+  - [quiet, open, false, false, unknown, hold]
+  - [quiet, pending, false, false, unknown, hold]
+  - [quiet, suppressed, false, false, unknown, hold]
+  - [quiet, unverified, false, false, unknown, hold]
+  - [quiet, unverified, true, false, present, fail]
+  - [denial_probe, unverified, true, false, present, hold]
+  - [quiet, verified, false, true, zero, fail]
+  - [denial_probe, suppressed, false, true, unknown, fail]

@@ -7,6 +7,7 @@ from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnec
 
 from backend.app.system.service import installation
 from backend.common.log import log
+from backend.core.installation import EvidenceBucketOwnerMismatchError
 from backend.database.db import begin_read_snapshot
 from backend.database.errors import classify_probe_failure
 from backend.utils.concurrency import run_to_completion
@@ -35,6 +36,8 @@ class CheckResult[T]:
 def _error_code(exc: Exception) -> CheckError:
     if isinstance(exc, (TimeoutError, ConnectTimeoutError, ReadTimeoutError)):
         return 'timeout'
+    if isinstance(exc, EvidenceBucketOwnerMismatchError):
+        return 'access_denied'
     if isinstance(exc, ClientError):
         response = exc.response
         if response.get('ResponseMetadata', {}).get('HTTPStatusCode') in (401, 403):

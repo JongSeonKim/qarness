@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 _VECTORS = yaml.safe_load(
-    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_sessions.yaml').read_text(encoding='utf-8')
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'sessions.yaml').read_text(encoding='utf-8')
 )
 
 

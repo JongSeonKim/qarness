@@ -54,3 +54,18 @@ class AuditFilter:
 class AuditPosition:
     at: datetime
     id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AuditRecord:
+    id: UUID
+    at: datetime
+    source: str
+    event: str
+    outcome: str
+    subject_type: str | None
+    request_id: UUID
+    actor_id: UUID | None
+    subject_id: UUID | None
+    project_id: UUID | None
+    reason_code: str | None

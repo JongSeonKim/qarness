@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
@@ -92,3 +92,68 @@ async def lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = Fal
 
 def assign_projects(db: AsyncSession, account_id: UUID, project_ids: list[UUID]) -> None:
     db.add_all(AccountProject(account_id=account_id, project_id=project_id) for project_id in project_ids)
+
+
+async def project_members(db: AsyncSession, project_id: UUID) -> list[Account]:
+    return list(
+        await db.scalars(
+            select(Account)
+            .join(AccountProject, AccountProject.account_id == Account.id)
+            .join(AccountRole, AccountRole.account_id == Account.id)
+            .where(Account.kind == 'human', AccountRole.role == 'user', AccountProject.project_id == project_id)
+            .order_by(Account.id)
+        )
+    )
+
+
+async def replace_project_assignments(db: AsyncSession, account_id: UUID, project_ids: set[UUID]) -> set[UUID]:
+    current = set(await db.scalars(select(AccountProject.project_id).where(AccountProject.account_id == account_id)))
+    removed = current - project_ids
+    if removed:
+        await db.execute(
+            delete(AccountProject).where(
+                AccountProject.account_id == account_id, AccountProject.project_id.in_(removed)
+            )
+        )
+    assign_projects(db, account_id, sorted(project_ids - current))
+    return current ^ project_ids
+
+
+async def all_project_assignments(db: AsyncSession) -> dict[UUID, list[UUID]]:
+    result: dict[UUID, list[UUID]] = {}
+    for account_id, project_id in await db.execute(
+        select(AccountProject.account_id, AccountProject.project_id).order_by(AccountProject.project_id)
+    ):
+        result.setdefault(account_id, []).append(project_id)
+    return result
+
+
+async def list_builtin_profiles(db: AsyncSession, account_id: UUID) -> list[AgentProfile]:
+    return list(
+        await db.scalars(
+            select(AgentProfile)
+            .where(AgentProfile.owner_id == account_id, AgentProfile.kind.in_(('tc_default', 'review_default')))
+            .order_by(AgentProfile.kind.desc())
+        )
+    )
+
+
+async def has_admin_role(db: AsyncSession, account_id: UUID) -> bool:
+    return bool(
+        await db.scalar(
+            select(
+                select(AccountRole.account_id)
+                .where(AccountRole.account_id == account_id, AccountRole.role == 'admin')
+                .exists()
+            )
+        )
+    )
+
+
+async def replace_human_role(db: AsyncSession, account_id: UUID, role: str) -> None:
+    await db.execute(delete(AccountRole).where(AccountRole.account_id == account_id))
+    db.add(AccountRole(account_id=account_id, role=role))
+
+
+async def read_account(db: AsyncSession, account_id: UUID) -> Account:
+    return await db.get_one(Account, account_id)

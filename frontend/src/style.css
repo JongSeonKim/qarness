@@ -22,7 +22,9 @@
   label {
     @apply grid gap-1.5 font-medium;
   }
-  input:not([type='checkbox']) {
+  input:not([type='checkbox']),
+  textarea,
+  select {
     @apply w-full rounded-md border border-zinc-300 bg-white px-3 py-2 font-normal;
   }
   button {
@@ -70,4 +72,32 @@
   .dialog-content {
     @apply fixed top-1/2 left-1/2 z-20 w-[calc(100%-2rem)] max-w-[440px] -translate-x-1/2 -translate-y-1/2 rounded-[10px] border border-zinc-200 bg-white p-6;
   }
+}
+
+#public-help {
+  @apply mx-auto flex w-full max-w-4xl flex-col gap-6;
+}
+
+#help-fallback {
+  @apply p-6;
+}
+
+#public-help section {
+  @apply flex flex-col gap-3;
+}
+
+#public-help h2 {
+  @apply text-lg font-semibold;
+}
+
+#public-help pre {
+  @apply overflow-x-auto rounded-md bg-zinc-100 p-3 text-sm;
+}
+
+#public-help dd + dt {
+  @apply mt-3;
+}
+
+#public-help dt {
+  @apply font-semibold;
 }

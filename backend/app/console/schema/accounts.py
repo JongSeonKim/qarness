@@ -2,7 +2,16 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from backend.app.user.service import PASSWORD_MAX_LENGTH, normalize_human_email, validate_human_password
@@ -72,6 +81,12 @@ class User(WireOutput):
     expires_at: datetime | None
     version: int
 
+    @model_validator(mode='after')
+    def validate_password_expiry(self) -> User:
+        if self.must_change_password != (self.expires_at is not None):
+            raise ValueError('Only a temporary password has an expiry')
+        return self
+
 
 class TemporaryPassword(WireOutput):
     user_id: UUID
@@ -98,3 +113,14 @@ class CurrentUser(WireOutput):
     all_projects_access: bool
     accessible_projects: list[AccessibleProject]
     admin_counts: AdminCounts | None
+
+    @model_validator(mode='after')
+    def validate_project_access(self) -> CurrentUser:
+        admin = self.role == 'admin'
+        if self.is_admin != admin or self.all_projects_access != admin or (self.admin_counts is not None) != admin:
+            raise ValueError('Account flags and admin counts must match the role')
+        if admin and self.accessible_projects:
+            raise ValueError('Administrators access every project without an assignment list')
+        if len({project.id for project in self.accessible_projects}) != len(self.accessible_projects):
+            raise ValueError('Accessible projects must be unique')
+        return self

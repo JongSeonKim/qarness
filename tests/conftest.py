@@ -45,9 +45,11 @@ def pytest_configure(config: pytest.Config) -> None:
         or os.environ.get('QARNESS_WEB_TEST_POSTGRES') != '1'
     ):
         return
+    from backend.scripts.init_local_evidence import provision
     from tests.support.database import build_template
 
     global _template_built
+    provision()
     build_template()
     _template_built = True
 

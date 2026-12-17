@@ -12,6 +12,16 @@ import type {
 } from './schema.gen'
 
 const tabUserKey = 'qarness-web:tab-user'
+const knownSessionKey = 'qarness-web:session-reviewed'
+
+export function mayRestoreSession() {
+  return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
+}
+
+export function noteSession(full: boolean) {
+  if (full) localStorage.setItem(knownSessionKey, 'true')
+  else localStorage.removeItem(knownSessionKey)
+}
 
 export function tabUser() {
   return sessionStorage.getItem(tabUserKey)
@@ -19,6 +29,7 @@ export function tabUser() {
 
 export function clearTabUser() {
   sessionStorage.removeItem(tabUserKey)
+  noteSession(false)
 }
 
 export class AccountError extends Error {
@@ -70,8 +81,17 @@ export async function logout() {
   clearTabUser()
 }
 
-export function me(signal: AbortSignal) {
-  return consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
+export async function me(signal: AbortSignal) {
+  try {
+    const current = await consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
+    if (!signal.aborted) noteSession(true)
+    return current
+  } catch (error) {
+    if (!signal.aborted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED') {
+      noteSession(false)
+    }
+    throw error
+  }
 }
 
 export function changePassword(input: ChangeOwnPassword | ChangeTemporaryPassword) {

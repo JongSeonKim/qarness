@@ -1,7 +1,7 @@
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Text, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,6 +19,13 @@ class Installation(Base):
 class Audit(Base):
     __tablename__ = 'audit'
     __table_args__ = (
+        Index(
+            'uq_audit_install_guide_request',
+            'event',
+            'request_id',
+            unique=True,
+            postgresql_where=text("event = 'install_guide_url_changed'"),
+        ),
         Index('ix_audit_at_id', 'at', 'id'),
         Index('ix_audit_request_at_id', 'request_id', 'at', 'id'),
         Index('ix_audit_project_at_id', 'project_id', 'at', 'id'),

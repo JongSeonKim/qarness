@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from mypy_boto3_s3 import S3Client
 
+    from backend.app.release.service import checks
     from backend.core.conf import Settings
     from backend.database import AsyncSession
 
@@ -32,9 +33,20 @@ class EntryState(StrEnum):
     UNAVAILABLE = 'unavailable'
 
 
+EVIDENCE_INSTANCE_MARKER = '.qarness/installation-id'
+
+
+class EvidenceBucketOwnerMismatchError(Exception):
+    """The bucket has a marker for another installation."""
+
+
 async def database_state(db: AsyncSession, *, lock: bool = False) -> EntryState:
     if await read_installation(db, lock=lock) != settings.INSTANCE_ID:
         return EntryState.UNAVAILABLE
+    return await _account_state(db, lock=lock)
+
+
+async def _account_state(db: AsyncSession, *, lock: bool) -> EntryState:
     global _verified_baseline
     baseline = (db.bind, settings.INSTANCE_ID)
     if lock or baseline != _verified_baseline:
@@ -64,23 +76,52 @@ def create_evidence_client(config: Settings) -> S3Client | None:
     )
 
 
-async def check_evidence_storage(storage: S3Client | None, bucket: str) -> None:
+def _check_evidence_marker(storage: S3Client, bucket: str, instance_id: str) -> None:
+    response = storage.get_object(Bucket=bucket, Key=EVIDENCE_INSTANCE_MARKER)
+    body = response['Body']
+    try:
+        marker = body.read(4097).decode('utf-8')
+    finally:
+        body.close()
+    if not marker or len(marker.encode()) > 4096:
+        raise ValueError('Evidence installation marker is invalid')
+    if marker != instance_id:
+        raise EvidenceBucketOwnerMismatchError
+
+
+async def check_evidence_storage(storage: S3Client | None, bucket: str, instance_id: str) -> None:
     if storage is None:
         raise ValueError('Evidence storage client is unavailable')
-    await asyncio.to_thread(storage.head_bucket, Bucket=bucket)
+    await asyncio.to_thread(_check_evidence_marker, storage, bucket, instance_id)
 
 
-async def read_entry_state(*, check_storage: Callable[[], Awaitable[None]]) -> EntryState:
+async def read_entry_state(
+    *,
+    check_storage: Callable[[], Awaitable[None]],
+    report: Callable[[checks.RejectionKind], None] | None = None,
+) -> EntryState:
+    rejection: checks.RejectionKind | None = None
+    checking_bucket = False
     try:
         async with asyncio.timeout(3):
             async with async_db_session() as db:
                 # The account/admin/initialization checks must observe the same committed snapshot.
                 await begin_read_snapshot(db)
-                state = await database_state(db)
+                instance_id = await read_installation(db)
+                if instance_id != settings.INSTANCE_ID:
+                    state = EntryState.UNAVAILABLE
+                    if instance_id is not None:
+                        rejection = 'database_instance'
+                else:
+                    state = await _account_state(db, lock=False)
             if state != EntryState.UNAVAILABLE:
+                checking_bucket = True
                 await check_storage()
     except Exception:
         # SDK and database failures can carry deployment details.
-        return EntryState.UNAVAILABLE
-    else:
-        return state
+        if checking_bucket:
+            rejection = 'evidence_bucket'
+        state = EntryState.UNAVAILABLE
+    if rejection is not None and report is not None:
+        report(rejection)
+    return state

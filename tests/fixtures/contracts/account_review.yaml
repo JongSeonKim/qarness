@@ -1,4 +1,4 @@
-# Source: qarness-bmad@09b0726, E05 contract-tests.yaml.
+# qarness-bmad 09b0726 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 password_length:
   - [7, 2, 422, INVALID_PAYLOAD]
   - [8, 0, 204, null]
