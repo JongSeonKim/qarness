@@ -1,5 +1,5 @@
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -60,14 +60,19 @@ async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatc
             assert (await client.get(path)).status_code == 404
 
 
-async def test_readiness_reports_unknown_installation_as_unavailable(app: FastAPI) -> None:
-    """Fail closed while installation state cannot be read."""
+async def test_readiness_reports_unknown_installation_as_unavailable(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail closed on an unexpected error from the installation adapter."""
+    failure = Mock(side_effect=KeyError('private configuration detail'))
+    monkeypatch.setattr(registrar.installation, 'async_db_session', failure)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         get = await client.get('/ready')
         head = await client.head('/ready')
 
     assert get.status_code == head.status_code == 503
     assert get.json() == {'state': 'unavailable'}
+    assert failure.call_count == 2
     assert head.content == b''
     assert get.headers['cache-control'] == head.headers['cache-control'] == 'no-store'
 
@@ -117,12 +122,12 @@ async def test_help_bypasses_installation_state_and_preserves_safe_query(
     ) as client:
         page = await client.get('/settings/help?installGuideUrl=https://other.example.org')
         head = await client.head('/settings/help')
-        alias = await client.get('/help?route=//other.example.org&next=//other.example.org')
+        alias = await client.get('/help?%72oute=//other.example.org&next=//other.example.org&value=%2f+%20')
     assert page.status_code == head.status_code == 200
     assert page.text == '<h1>도움말</h1>'
     assert head.content == b''
     assert 'set-cookie' not in page.headers
     assert alias.status_code == 308
-    assert alias.headers['location'] == '/settings/help?next=%2F%2Fother.example.org'
+    assert alias.headers['location'] == '/settings/help?next=//other.example.org&value=%2f+%20'
     assert alias.content == b''
     state.assert_not_awaited()

@@ -11,6 +11,7 @@ from backend.app.user.domain import (
     normalize_email,
     validate_password,
 )
+from backend.app.user.domain import PASSWORD_MAX_LENGTH as PASSWORD_MAX_LENGTH
 from backend.app.user.model import Account, AccountRole, AgentProfile, Permission, Role, RolePermission
 
 if TYPE_CHECKING:
@@ -42,11 +43,8 @@ async def has_rbac_seed(db: AsyncSession) -> bool:
     roles = set(await db.scalars(select(Role.code)))
     permissions = set(await db.scalars(select(Permission.code)))
     grants = {(role, code) for role, code in await db.execute(select(RolePermission.role, RolePermission.code))}
-    return (
-        roles >= BUILTIN_ROLES
-        and permissions >= ADMIN_PERMISSIONS
-        and {('admin', code) for code in ADMIN_PERMISSIONS} | {('user', code) for code in QA_PERMISSIONS} <= grants
-    )
+    expected_grants = {('admin', code) for code in ADMIN_PERMISSIONS} | {('user', code) for code in QA_PERMISSIONS}
+    return roles == BUILTIN_ROLES and permissions == ADMIN_PERMISSIONS and grants == expected_grants
 
 
 async def add_human(db: AsyncSession, *, email: str, hashed_password: str, role: str) -> UUID:

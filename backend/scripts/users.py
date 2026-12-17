@@ -9,7 +9,7 @@ from typing import Never
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.system.service import record_admin_creation
-from backend.app.user.service import add_human, prepare_account
+from backend.app.user.service import PASSWORD_MAX_LENGTH, add_human, prepare_account
 from backend.core.installation import EntryState, database_state
 from backend.database.db import async_db_session, async_engine
 
@@ -22,7 +22,7 @@ class CommandParser(argparse.ArgumentParser):
 
 def read_password() -> str:
     if not sys.stdin.isatty():
-        line = sys.stdin.buffer.readline().decode('utf-8')
+        line = sys.stdin.buffer.readline(PASSWORD_MAX_LENGTH * 4 + 2).decode('utf-8')
         return line.removesuffix('\r\n') if line.endswith('\r\n') else line.removesuffix('\n')
     with warnings.catch_warnings():
         warnings.simplefilter('error', getpass.GetPassWarning)

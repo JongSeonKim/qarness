@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from fastapi_pagination import add_pagination
 from starlette.exceptions import HTTPException
-from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import FileResponse, Response
 from starlette.staticfiles import StaticFiles
 from starlette_context.middleware import RawContextMiddleware
@@ -29,7 +28,7 @@ from backend.middleware.concurrency_limit_middleware import (
     collect_external_io_paths,
     collect_uncapped_paths,
 )
-from backend.middleware.cors_middleware import cors_options, select_cors_policy
+from backend.middleware.cors_middleware import EntryAwareCORSMiddleware, cors_options, select_cors_policy
 from backend.middleware.entry_gate_middleware import EntryGateMiddleware
 from backend.utils.openapi import ensure_unique_route_names, simplify_operation_ids
 from backend.utils.serializers import MsgSpecJSONResponse
@@ -89,29 +88,8 @@ def register_middleware(app: FastAPI) -> None:
     :param app: FastAPI application instance
     :return:
     """
-    # Access log
-    app.add_middleware(AccessMiddleware, external_io_paths=collect_external_io_paths(app.router))
-
-    # ContextVar. Every request gets a trace id issued here; a client's X-Request-ID is never used or validated.
-    app.add_middleware(RawContextMiddleware, plugins=[RequestIdPlugin(force_new_uuid=True)])
-
-    # Request body gate. Enforced before parsing while allowing CORS headers on 413 responses.
+    # Install inside the entry gate so setup errors precede request-size checks.
     app.add_middleware(RequestBodyLimitMiddleware, path_limits=collect_path_limits(app.router))
-
-    # Request concurrency cap. Inside CORS so preflights skip it and its 503 carries CORS headers; outside
-    # the request handlers so their work runs within the cap.
-    app.add_middleware(
-        RequestConcurrencyLimitMiddleware,
-        limit=settings.REQUEST_CONCURRENCY_LIMIT,
-        external_io_limit=settings.REQUEST_CONCURRENCY_IO_LIMIT,
-        queue_limit=settings.REQUEST_CONCURRENCY_QUEUE_LIMIT,
-        queue_timeout=settings.REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS,
-        external_io_paths=collect_external_io_paths(app.router),
-        uncapped_paths=collect_uncapped_paths(app.router),
-    )
-
-    if settings.MIDDLEWARE_CORS:
-        app.add_middleware(CORSMiddleware, **cors_options(select_cors_policy()))
 
     dist = console_dist()
     app.add_middleware(
@@ -123,8 +101,23 @@ def register_middleware(app: FastAPI) -> None:
         help_page=read_page(dist, 'help.html'),
     )
 
-    # Drain bodies on both entry-gate and application refusals before starting the response.
+    external_io_paths = collect_external_io_paths(app.router)
+    app.add_middleware(
+        RequestConcurrencyLimitMiddleware,
+        limit=settings.REQUEST_CONCURRENCY_LIMIT,
+        external_io_limit=settings.REQUEST_CONCURRENCY_IO_LIMIT,
+        queue_limit=settings.REQUEST_CONCURRENCY_QUEUE_LIMIT,
+        queue_timeout=settings.REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS,
+        external_io_paths=external_io_paths,
+        uncapped_paths=collect_uncapped_paths(app.router),
+    )
+    app.add_middleware(AccessMiddleware, external_io_paths=external_io_paths)
+    app.add_middleware(RawContextMiddleware, plugins=[RequestIdPlugin(force_new_uuid=True)])
+
+    # Drain unread bodies on gate, concurrency, and application refusals.
     app.add_middleware(RequestBodyDrainMiddleware)
+    if settings.MIDDLEWARE_CORS:
+        app.add_middleware(EntryAwareCORSMiddleware, **cors_options(select_cors_policy()))
 
 
 def register_router(app: FastAPI) -> None:

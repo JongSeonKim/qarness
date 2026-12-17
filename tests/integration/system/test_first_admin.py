@@ -1,8 +1,11 @@
 import asyncio
 import os
+import pty
+import select as io_select
 import sys
 
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import httpx
@@ -25,21 +28,24 @@ _CLI = Path(sys.executable).with_name('qarness')
 _PASSWORD = b'Fixture line 7!\n'
 
 
+def _cli_environment(sessions: async_sessionmaker[AsyncSession]) -> dict[str, str]:
+    return os.environ | {
+        'TEST_ENV': 'false',
+        'DATABASE_NAME': str(sessions.kw['bind'].url.database),
+        'INSTANCE_ID': registrar.settings.INSTANCE_ID,
+    }
+
+
 async def _run_cli(
     sessions: async_sessionmaker[AsyncSession],
     *args: str,
     password: bytes = _PASSWORD,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[int | None, bytes]:
-    bound = sessions.kw['bind']
-    env = os.environ | {
-        'TEST_ENV': 'false',
-        'DATABASE_NAME': str(bound.url.database),
-        'INSTANCE_ID': registrar.settings.INSTANCE_ID,
-    }
     process = await asyncio.create_subprocess_exec(
         _CLI,
         *args,
-        env=env,
+        env=_cli_environment(sessions) | (extra_env or {}),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -54,6 +60,111 @@ async def _run_cli(
     return process.returncode, output
 
 
+async def _wait_for_installation_waiters(sessions: async_sessionmaker[AsyncSession]) -> None:
+    async with asyncio.timeout(4), sessions() as observer:
+        while True:
+            await observer.execute(text('SELECT pg_stat_clear_snapshot()'))
+            waiting = await observer.scalar(
+                text(
+                    'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() '
+                    "AND wait_event_type = 'Lock' AND query LIKE 'SELECT installation.%FOR UPDATE'"
+                )
+            )
+            if waiting == 2:
+                return
+            await asyncio.sleep(0.02)
+
+
+def _read_tty_prompt(master: int, output: bytearray, prompt: bytes) -> None:
+    deadline = monotonic() + 5
+    while prompt not in output:
+        remaining = max(deadline - monotonic(), 0)
+        if not io_select.select([master], [], [], remaining)[0]:
+            raise TimeoutError(f'CLI did not display {prompt!r}')
+        output.extend(os.read(master, 4096))
+
+
+async def test_first_admin_uses_hidden_tty_prompt(isolated_db: async_sessionmaker[AsyncSession]) -> None:
+    """Create the first admin through a real terminal without echoing either password input."""
+    master, slave = pty.openpty()
+    output = bytearray()
+    process = None
+    try:
+        process = await asyncio.create_subprocess_exec(
+            _CLI,
+            'users',
+            'create',
+            '--role',
+            'admin',
+            '--email',
+            'owner@example.org',
+            env=_cli_environment(isolated_db),
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            start_new_session=True,
+        )
+        await asyncio.to_thread(_read_tty_prompt, master, output, b'Password: ')
+        os.write(master, _PASSWORD)
+        await asyncio.to_thread(_read_tty_prompt, master, output, b'Confirm password: ')
+        os.write(master, _PASSWORD)
+        await asyncio.to_thread(_read_tty_prompt, master, output, b'First administrator created.')
+        async with asyncio.timeout(5):
+            assert await process.wait() == 0
+    finally:
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+        os.close(slave)
+        os.close(master)
+
+    assert _PASSWORD.strip() not in output
+    async with isolated_db() as db:
+        assert (await db.scalars(select(Account.email_norm))).one() == 'owner@example.org'
+
+
+@pytest.mark.parametrize(
+    ('args', 'password', 'extra_env'),
+    [
+        pytest.param(('--role', 'user'), _PASSWORD, {}, id='non-admin-role'),
+        pytest.param(('--password', 'synthetic-argv-value'), b'', {}, id='password-argument'),
+        pytest.param((), b'', {'INITIAL_ADMIN_PASSWORD': 'Synthetic env 7!'}, id='password-environment'),
+        pytest.param(('--email', 'invalid-email'), _PASSWORD, {}, id='invalid-email'),
+        pytest.param((), b'Ab1!\n', {}, id='short-password'),
+        pytest.param((), b'invalid 7!\n', {}, id='missing-uppercase'),
+        pytest.param((), b'Invalid word!\n', {}, id='missing-digit'),
+        pytest.param((), b'Invalid word 7\n', {}, id='missing-punctuation'),
+        pytest.param((), b'Fixture 7!' + b'x' * 1024 + b'\n', {}, id='overlong-password'),
+    ],
+)
+async def test_first_admin_rejects_invalid_inputs_without_echo(
+    isolated_db: async_sessionmaker[AsyncSession],
+    args: tuple[str, ...],
+    password: bytes,
+    extra_env: dict[str, str],
+) -> None:
+    """Reject unsupported credential sources and invalid input before creating an account."""
+    status, output = await _run_cli(
+        isolated_db,
+        'users',
+        'create',
+        '--role',
+        'admin',
+        '--email',
+        'owner@example.org',
+        *args,
+        password=password,
+        extra_env=extra_env,
+    )
+    assert status == 2
+    assert b'synthetic-argv-value' not in output
+    assert b'Synthetic env 7!' not in output
+    if password:
+        assert password.strip() not in output
+    async with isolated_db() as db:
+        assert await db.scalar(select(Account.id)) is None
+
+
 async def test_empty_installation_and_concurrent_cli(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -64,17 +175,15 @@ async def test_empty_installation_and_concurrent_cli(
     ) as client:
         assert (await client.get('/ready')).json() == {'state': 'admin_required'}
         assert '관리자 계정이 없습니다' in (await client.get('/admin/users')).text
-        assert (
-            await _run_cli(
-                isolated_db, 'users', 'create', '--role', 'admin', '--email', 'owner@example.org', password=b''
-            )
-        )[0] == 2
-        responses = await asyncio.gather(
-            *(
-                _run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', email)
-                for email in ('OWNER@example.org', 'other@example.org')
-            )
-        )
+        async with asyncio.TaskGroup() as tasks:
+            async with isolated_db.begin() as blocker:
+                await blocker.execute(text('SELECT singleton FROM installation FOR UPDATE'))
+                contenders = [
+                    tasks.create_task(_run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', email))
+                    for email in ('OWNER@example.org', 'other@example.org')
+                ]
+                await _wait_for_installation_waiters(isolated_db)
+        responses = [task.result() for task in contenders]
         assert {status for status, _ in responses} == {0, 3}
         assert all(_PASSWORD.strip() not in output for _, output in responses)
         assert (await client.get('/ready')).json() == {'state': 'ready'}

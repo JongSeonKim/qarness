@@ -15,6 +15,7 @@ async def read_installation(db: AsyncSession, *, lock: bool = False) -> str | No
 
 
 async def has_baseline(db: AsyncSession) -> bool:
+    # E05 freezes 0001 at first production deployment; prek requires it to be the sole revision until then.
     return (await db.scalars(text('SELECT version_num FROM alembic_version'))).all() == ['0001']
 
 
