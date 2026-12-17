@@ -121,6 +121,42 @@ async def test_isolation_pressure_vectors(
     recorder.close()
 
 
+async def test_suppression_ends_only_at_the_next_window_boundary(tmp_path: Path) -> None:
+    """Keep new requests suppressed for the rest of the minute after the writer recovers."""
+    recorder = IsolationRecorder(tmp_path, 'test', now=lambda: EPOCH)
+    await recorder.initialize()
+    state = recorder.kinds['legacy_cookie']
+    try:
+        # The stalled writer has room for two windows. The third starts suppression.
+        for seconds in (0, 60, 120):
+            recorder.observe('legacy_cookie', minute(seconds), uuid4())
+        await recorder.flush(minute(120))
+
+        # The writer has drained both windows by the middle of the suppressed minute.
+        await recorder.flush(minute(150))
+        recorder.observe('legacy_cookie', minute(151), uuid4())
+        last_in_window = minute(180) - timedelta(microseconds=1)
+        recorder.observe('legacy_cookie', last_in_window, uuid4())
+        await recorder.flush(last_in_window)
+        assert [row.window_start for _, row in state.records() if row.phase == 'first'] == [EPOCH, minute(60)]
+        assert all(row.phase != 'suppressed' for _, row in state.records())
+
+        resumed = uuid4()
+        recorder.observe('legacy_cookie', minute(180), resumed)
+        await recorder.flush(minute(180))
+        assert [
+            (row.phase, row.window_start, row.window_end, row.count)
+            for _, row in state.records()
+            if row.window_start >= minute(120)
+        ] == [
+            ('suppressed', minute(120), minute(180), None),
+            ('first', minute(180), minute(240), 1),
+        ]
+        assert next(row.request_id for _, row in state.records() if row.window_start == minute(180)) == resumed
+    finally:
+        recorder.close()
+
+
 @pytest.mark.parametrize(('purpose', 'state', 'first', 'crossed', 'presence', 'result'), CASES['isolation_coverage'])
 def test_isolation_verification_outcome(
     purpose: Purpose, state: Coverage, *, first: bool, crossed: bool, presence: str, result: str
