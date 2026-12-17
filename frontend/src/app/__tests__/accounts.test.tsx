@@ -10,7 +10,15 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { tabUser } from '@/api/accounts'
-import type { ContractError, CurrentUser, LoginResult, TemporaryPassword, User } from '@/api/schema.gen'
+import type {
+  ContractError,
+  CurrentUser,
+  Issued,
+  KeyStatus,
+  LoginResult,
+  TemporaryPassword,
+  User,
+} from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -243,4 +251,96 @@ test('다른 탭에서 계정을 바꾸면 현재 탭 쓰기를 새 계정으로
   expect(await form.findByRole('alert')).toHaveTextContent('권한이 없습니다')
   await waitFor(() => expect(sent).toHaveBeenCalledExactlyOnceWith(adminId))
   expect(tabUser()).toBe(adminId)
+})
+
+test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 뒤에만 결과를 닫는다', async () => {
+  const member: CurrentUser = {
+    ...fullAdmin,
+    id: memberId,
+    email: 'writer@example.org',
+    role: 'user',
+    isAdmin: false,
+    allProjectsAccess: false,
+    adminCounts: null,
+  }
+  const first: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: '2026-12-18T00:00:00Z',
+    secret: 'qwa_' + 'A'.repeat(44),
+  }
+  const second: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: '2026-12-18T01:00:00Z',
+    secret: 'qwa_' + 'b'.repeat(44),
+  }
+  let current: KeyStatus | null = null
+  const keyPath = endpoint('/me/author-key')
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(member)),
+    http.get(keyPath, () => HttpResponse.json(current)),
+    http.post(keyPath, async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(memberId)
+      expect(await request.text()).toBe('')
+      current = { keyId: first.keyId, issuedAt: first.issuedAt }
+      return HttpResponse.json(first, { status: 201 })
+    }),
+    http.put(keyPath, async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(memberId)
+      expect(await request.json()).toEqual({ keyId: first.keyId })
+      current = { keyId: second.keyId, issuedAt: second.issuedAt }
+      return HttpResponse.json(second)
+    }),
+    http.delete(keyPath, async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(memberId)
+      expect(await request.json()).toEqual({ keyId: second.keyId })
+      current = null
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/', client)
+  const topBar = await screen.findByRole('navigation', { name: '계정' })
+  await input.click(within(topBar).getByRole('link', { name: member.email }))
+
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  const issued = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
+  expect(issued.getByText(first.secret)).toBeVisible()
+  const acknowledgement = issued.getByRole('checkbox', { name: '복사했거나 전달했습니다' })
+  const close = issued.getByRole('button', { name: '닫기' })
+  expect(close).toBeDisabled()
+  await input.click(issued.getByRole('button', { name: '결과 창 닫기' }))
+  expect(acknowledgement).toHaveFocus()
+  await input.keyboard('{Escape}')
+  expect(issued.getByText(first.secret)).toBeVisible()
+  expect(issued.getByRole('status')).toHaveTextContent('복사했거나 전달했는지 확인하세요.')
+  await input.click(issued.getByRole('button', { name: '작성 키 복사' }))
+  expect(await navigator.clipboard.readText()).toBe(first.secret)
+  expect(acknowledgement).not.toBeChecked()
+  await input.click(acknowledgement)
+  await waitFor(() => expect(close).toBeEnabled())
+  await input.click(close)
+  expect(screen.queryByText(first.secret)).not.toBeInTheDocument()
+  expect(await within(panel).findByText(first.keyId)).toBeVisible()
+  expect(client.getQueryData(['author-key-status', memberId])).toEqual({ keyId: first.keyId, issuedAt: first.issuedAt })
+
+  await input.click(within(panel).getByRole('button', { name: '교체' }))
+  const rotate = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  expect(rotate.getByText(first.keyId)).toBeVisible()
+  await input.click(rotate.getByRole('button', { name: '교체' }))
+  const rotated = within(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' }))
+  expect(rotated.getByText(second.secret)).toBeVisible()
+  expect(rotated.getByText('작성 Agent MCP를 다시 연결하세요.')).toBeVisible()
+  await input.click(rotated.getByRole('checkbox'))
+  const closeRotated = rotated.getByRole('button', { name: '닫기' })
+  await waitFor(() => expect(closeRotated).toBeEnabled())
+  await input.click(closeRotated)
+  expect(screen.queryByText(second.secret)).not.toBeInTheDocument()
+
+  await input.click(within(panel).getByRole('button', { name: '폐기' }))
+  const revoke = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  expect(revoke.getByText(second.keyId)).toBeVisible()
+  await input.click(revoke.getByRole('button', { name: '폐기' }))
+  expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
 })

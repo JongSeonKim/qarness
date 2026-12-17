@@ -127,3 +127,19 @@ def record_admin_creation(db: AsyncSession, account_id: UUID) -> None:
             outcome='success',
         ),
     )
+
+
+def record_author_key(db: AsyncSession, *, event: AuditEvent, actor_id: UUID, key_id: UUID, request_id: UUID) -> None:
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            event=event,
+            source='web',
+            subject_type='author_key',
+            subject_id=key_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+        ),
+    )

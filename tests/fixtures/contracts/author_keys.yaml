@@ -1,0 +1,4 @@
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+web_generated_secrets:
+  - [author_key, Issued, secret, 44, 258]
+web_secret_rejections: ['l', '1', 'I', 'O', '0', '+', '/', '=', ' ']

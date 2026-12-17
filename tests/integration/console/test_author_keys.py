@@ -1,0 +1,297 @@
+import asyncio
+import math
+
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+import pytest
+import yaml
+
+from sqlalchemy import select, text
+
+from backend.app.console.schema.author_keys import Issued, KeyStatus
+from backend.app.console.service import author_keys as console_keys
+from backend.app.system.model import Audit
+from backend.app.user.domain.generated_secrets import GENERATION_ALPHABET
+from backend.app.user.model import Account, AccountRole, AuthorKey
+from backend.app.user.service import add_human, sessions
+from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+pytestmark = pytest.mark.integration
+_ROUTE = f'{API}/me/author-key'
+_FIXTURES = Path(__file__).parents[2] / 'fixtures' / 'contracts'
+_SECRETS = yaml.safe_load((_FIXTURES / 'author_keys.yaml').read_text(encoding='utf-8'))
+_RESTRICTED_POST = next(
+    row
+    for row in yaml.safe_load((_FIXTURES / 'account_review.yaml').read_text(encoding='utf-8'))['restricted_session']
+    if row[0] == f'POST {_ROUTE}'
+)
+
+
+@pytest.mark.parametrize(('kind', 'schema', 'field', 'random_length', 'entropy'), _SECRETS['web_generated_secrets'])
+@pytest.mark.parametrize('role', ['user', 'admin'])
+async def test_author_key_lifecycle(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    kind: str,
+    schema: str,
+    field: str,
+    random_length: int,
+    entropy: int,
+    role: str,
+) -> None:
+    """Keep the digest, audit and personal account consistent through issue, rotate and revoke."""
+    assert (kind, schema, field) == ('author_key', 'Issued', 'secret')
+    assert len(set(GENERATION_ALPHABET)) == len(GENERATION_ALPHABET) == 59
+    assert random_length * math.log2(len(GENERATION_ALPHABET)) >= entropy
+    async with isolated_db.begin() as db:
+        owner = (
+            administrator
+            if role == 'admin'
+            else await add_human(db, email='writer@example.org', hashed_password='fixture', role=role)
+        )
+        daemon_id = uuid4()
+        db.add(Account(id=daemon_id, kind='daemon', owner_id=owner, status='active', session_epoch=7))
+    headers = await issue_session_headers(isolated_db, owner)
+
+    async with client_for_console() as client:
+        initial = await client.get(_ROUTE, headers=headers)
+        assert initial.status_code == 200 and initial.json() is None
+        created = await client.post(_ROUTE, headers=headers)
+        assert created.status_code == 201
+        first = Issued.model_validate(created.json())
+        assert_contract_error(await client.post(_ROUTE, headers=headers), 409, 'STALE_REVISION')
+        status = await client.get(_ROUTE, headers=headers)
+        assert status.status_code == 200
+        assert status.json() == KeyStatus(key_id=first.key_id, issued_at=first.issued_at).model_dump(
+            by_alias=True, mode='json'
+        )
+        stale = await client.put(_ROUTE, headers=headers, json={'keyId': str(uuid4())})
+        assert_contract_error(stale, 409, 'STALE_REVISION')
+        rotated = await client.put(_ROUTE, headers=headers, json={'keyId': str(first.key_id)})
+        assert rotated.status_code == 200
+        second = Issued.model_validate(rotated.json())
+        assert first.key_id != second.key_id and first.secret != second.secret
+        stale = await client.request('DELETE', _ROUTE, headers=headers, json={'keyId': str(first.key_id)})
+        assert_contract_error(stale, 409, 'STALE_REVISION')
+        revoked = await client.request('DELETE', _ROUTE, headers=headers, json={'keyId': str(second.key_id)})
+        assert revoked.status_code == 204 and not revoked.content
+        cleared = await client.get(_ROUTE, headers=headers)
+        assert cleared.status_code == 200 and cleared.json() is None
+        for response in (initial, created, status, rotated, revoked, cleared):
+            assert response.headers['cache-control'] == 'no-store'
+
+    for issue in (first, second):
+        prefix, random_part = issue.secret.split('_', 1)
+        assert prefix == 'qwa' and len(random_part) == random_length
+        assert set(random_part) <= set(GENERATION_ALPHABET)
+        assert set(random_part).isdisjoint(_SECRETS['web_secret_rejections'])
+
+    async with isolated_db() as db:
+        personal = (await db.scalars(select(Account).where(Account.owner_id == owner, Account.kind == 'author'))).one()
+        assert (await db.get_one(AccountRole, (personal.id, 'agent'))).role == 'agent'
+        rows = {key.id: key for key in await db.scalars(select(AuthorKey))}
+        assert set(rows) == {first.key_id, second.key_id}
+        for issue in (first, second):
+            row = rows[issue.key_id]
+            assert (row.account_id, row.digest) == (personal.id, sha256(issue.secret.encode('ascii')).digest())
+            assert row.revoked_at is not None
+        daemon = await db.get_one(Account, daemon_id)
+        assert (daemon.status, daemon.session_epoch) == ('active', 7)
+        assert await sessions.authenticate(db, headers['Cookie'].partition('=')[2])
+        for response, event, key_id in [
+            (created, 'author_key_issued', first.key_id),
+            (rotated, 'author_key_rotated', second.key_id),
+            (revoked, 'author_key_revoked', second.key_id),
+        ]:
+            entry = (
+                await db.scalars(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+            ).one()
+            assert (entry.event, entry.source, entry.actor_id, entry.subject_type, entry.subject_id, entry.outcome) == (
+                event,
+                'web',
+                owner,
+                'author_key',
+                key_id,
+                'success',
+            )
+            assert not entry.details
+
+
+@pytest.mark.parametrize(
+    ('method_path', 'current', 'status', 'code'),
+    [
+        _RESTRICTED_POST,
+        [f'GET {_ROUTE}', True, 403, 'PASSWORD_CHANGE_REQUIRED'],
+        [f'PUT {_ROUTE}', True, 403, 'PASSWORD_CHANGE_REQUIRED'],
+        [f'DELETE {_ROUTE}', True, 403, 'PASSWORD_CHANGE_REQUIRED'],
+    ],
+)
+async def test_restricted_sessions_cannot_manage_author_keys(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    method_path: str,
+    *,
+    current: bool,
+    status: int,
+    code: str,
+) -> None:
+    """Apply the restricted-session contract to the actual key routes."""
+    async with isolated_db.begin() as db:
+        owner = await add_human(
+            db,
+            email='temporary-writer@example.org',
+            hashed_password='fixture',
+            role='user',
+            temporary_until=datetime.now(UTC) + timedelta(hours=1),
+        )
+    headers = await issue_session_headers(isolated_db, owner if current else administrator)
+    method, path = method_path.split()
+    payload = {'keyId': str(uuid4())} if method in ('PUT', 'DELETE') else None
+    async with client_for_console() as client:
+        response = await client.request(method, path, headers=headers, json=payload)
+    assert_contract_error(response, status, code)
+
+
+@pytest.mark.parametrize('method', ['POST', 'PUT', 'DELETE'])
+@pytest.mark.parametrize(
+    ('boundary', 'code'),
+    [('foreign-tab', 'FORBIDDEN'), ('missing-tab', 'FORBIDDEN'), ('foreign-origin', 'ORIGIN_MISMATCH')],
+)
+async def test_admin_cannot_write_keys_for_another_tab(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    method: str,
+    boundary: str,
+    code: str,
+) -> None:
+    """Check the Origin and the tab account before applying any key mutation."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    if boundary == 'foreign-tab':
+        headers['X-QA-User'] = str(uuid4())
+    elif boundary == 'missing-tab':
+        headers.pop('X-QA-User')
+    else:
+        headers['Origin'] = 'https://other.example.org'
+    body = {'keyId': str(uuid4())} if method != 'POST' else None
+    async with client_for_console() as client:
+        response = await client.request(method, _ROUTE, headers=headers, json=body)
+    assert_contract_error(response, 403, code)
+
+
+async def test_administrator_cannot_manage_another_owners_key(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Keep each key owner-scoped even when another caller is an administrator."""
+    async with isolated_db.begin() as db:
+        owner = await add_human(db, email='other-writer@example.org', hashed_password='fixture', role='user')
+    owner_headers = await issue_session_headers(isolated_db, owner)
+    admin_headers = await issue_session_headers(isolated_db, administrator)
+
+    async with client_for_console() as client:
+        issued = await client.post(_ROUTE, headers=owner_headers)
+        assert issued.status_code == 201
+        owner_key_id = issued.json()['keyId']
+        forbidden = await client.post(_ROUTE, headers=admin_headers, json={'userId': str(owner)})
+        assert_contract_error(forbidden, 403, 'FORBIDDEN')
+        issued = await client.post(_ROUTE, headers=admin_headers)
+        assert issued.status_code == 201
+        admin_key_id = issued.json()['keyId']
+        for method in ('PUT', 'DELETE'):
+            response = await client.request(method, _ROUTE, headers=admin_headers, json={'keyId': owner_key_id})
+            assert_contract_error(response, 409, 'STALE_REVISION')
+        for headers, expected in ((owner_headers, owner_key_id), (admin_headers, admin_key_id)):
+            status = await client.get(_ROUTE, headers=headers)
+            assert status.status_code == 200 and status.json()['keyId'] == expected
+
+
+async def test_disabled_accounts_cannot_change_author_keys(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Reject changes from a disabled personal account and invalidate a disabled human's session."""
+    async with isolated_db.begin() as db:
+        owner = await add_human(db, email='disabled-writer@example.org', hashed_password='fixture', role='user')
+    headers = await issue_session_headers(isolated_db, owner)
+    async with client_for_console() as client:
+        created = await client.post(_ROUTE, headers=headers)
+        assert created.status_code == 201
+        key = {'keyId': created.json()['keyId']}
+        async with isolated_db.begin() as db:
+            personal = (
+                await db.scalars(select(Account).where(Account.owner_id == owner, Account.kind == 'author'))
+            ).one()
+            personal.status = 'disabled'
+        for method, body in [('POST', None), ('PUT', key), ('DELETE', key)]:
+            response = await client.request(method, _ROUTE, headers=headers, json=body)
+            assert_contract_error(response, 409, 'STALE_REVISION')
+        async with isolated_db.begin() as db:
+            (await db.get_one(Account, owner)).status = 'disabled'
+        for method, body in [('GET', None), ('POST', None), ('PUT', key), ('DELETE', key)]:
+            response = await client.request(method, _ROUTE, headers=headers, json=body)
+            assert_contract_error(response, 401, 'SESSION_EXPIRED')
+
+
+@pytest.mark.parametrize('change', ['revoke-session', 'disable-account'])
+async def test_key_write_rechecks_session_after_dependency(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """Apply a session or account change between the dependency and the write transaction."""
+    issue = console_keys.issue
+
+    async def change_then_issue(
+        identity: sessions.SessionIdentity, factory: async_sessionmaker[AsyncSession], request_id: UUID
+    ) -> Issued:
+        async with isolated_db.begin() as db:
+            if change == 'revoke-session':
+                await sessions.revoke_session(db, identity.session_id, now=datetime.now(UTC))
+            else:
+                (await db.get_one(Account, administrator)).status = 'disabled'
+        return await issue(identity, factory, request_id)
+
+    monkeypatch.setattr(console_keys, 'issue', change_then_issue)
+    async with client_for_console() as client:
+        response = await client.post(_ROUTE, headers=await issue_session_headers(isolated_db, administrator))
+    assert_contract_error(response, 401, 'SESSION_EXPIRED')
+    async with isolated_db() as db:
+        assert not (await db.scalars(select(AuthorKey))).all()
+
+
+async def test_concurrent_rotations_have_one_winner(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Serialize rotations so only one request may spend the current key ID."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as first, client_for_console() as second:
+        issued = await first.post(_ROUTE, headers=headers)
+        assert issued.status_code == 201
+        key = {'keyId': issued.json()['keyId']}
+        results = await asyncio.gather(*(client.put(_ROUTE, headers=headers, json=key) for client in (first, second)))
+        winner, loser = sorted(results, key=lambda reply: reply.status_code)
+        assert winner.status_code == 200
+        assert_contract_error(loser, 409, 'STALE_REVISION')
+        assert (await first.get(_ROUTE, headers=headers)).json()['keyId'] == winner.json()['keyId']
+
+
+async def test_rotation_rolls_back_if_audit_cannot_commit(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Keep the old key active when the required rotation audit cannot be stored."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+        created = await client.post(_ROUTE, headers=headers)
+        assert created.status_code == 201
+        key = {'keyId': created.json()['keyId']}
+        async with isolated_db.begin() as db:
+            await db.execute(text("ALTER TABLE audit ADD CHECK (event <> 'author_key_rotated')"))
+        response = await client.put(_ROUTE, headers=headers, json=key)
+        assert_contract_error(response, 503, 'UNAVAILABLE')
+        assert (await client.get(_ROUTE, headers=headers)).json()['keyId'] == key['keyId']

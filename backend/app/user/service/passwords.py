@@ -9,6 +9,7 @@ from anyio import CapacityLimiter, to_thread
 
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.crud import login_failures as login_failures_crud
+from backend.app.user.domain.generated_secrets import GENERATION_ALPHABET
 from backend.app.user.service import accounts, password_hash, sessions
 
 if TYPE_CHECKING:
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
     from backend.app.user.domain.accounts import AccountState
     from backend.database import AsyncSession
 
-TEMPORARY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_'
+TEMPORARY_ALPHABET = GENERATION_ALPHABET
 TEMPORARY_TTL = timedelta(hours=24)
 _FAILURE_WINDOW = timedelta(minutes=10)
 # Use the same Argon2 path for unknown emails and passwords that cannot authenticate.

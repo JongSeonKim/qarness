@@ -4,6 +4,7 @@ from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 from fastapi import Depends, Request
 
 from backend.app.console.schema import ChangeOwnPassword, ChangeTemporaryPassword, CreateUser, ReissuePassword
+from backend.app.console.schema.author_keys import CurrentKey
 from backend.app.console.schema.catalog import (
     CaseChange,
     CaseInput,
@@ -16,6 +17,7 @@ from backend.app.console.schema.catalog import (
     ToolInput,
 )
 from backend.app.user.security import AuthorizedWrite, authorize_write
+from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
 
 PasswordChange = ChangeOwnPassword | ChangeTemporaryPassword
@@ -108,3 +110,20 @@ CreateCaseWrite = Annotated[AuthorizedWrite[CaseInput], Depends(_create_case)]
 EditCaseWrite = Annotated[AuthorizedWrite[CaseChange], Depends(_edit_case)]
 CreateToolWrite = Annotated[AuthorizedWrite[ToolInput], Depends(_create_tool)]
 EditToolWrite = Annotated[AuthorizedWrite[ToolChange], Depends(_edit_tool)]
+
+
+async def _issue_author_key(request: Request, db_sessions: CurrentSessionFactory) -> AuthorizedWrite[None]:
+    command = await authorize_write(request, db_sessions, None)
+    if await request.body():
+        raise ContractFailureError('FORBIDDEN')
+    return command
+
+
+async def _write_author_key(
+    request: Request, db_sessions: CurrentSessionFactory, body: CurrentKey
+) -> AuthorizedWrite[CurrentKey]:
+    return await authorize_write(request, db_sessions, body)
+
+
+IssueAuthorKeyWrite = Annotated[AuthorizedWrite[None], Depends(_issue_author_key)]
+AuthorKeyWrite = Annotated[AuthorizedWrite[CurrentKey], Depends(_write_author_key)]
