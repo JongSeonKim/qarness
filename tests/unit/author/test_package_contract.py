@@ -83,8 +83,12 @@ def test_wheel_contract_matches_server_models(
     """Compare request fields and validate serialized server results with the bundled schemas."""
     request = _TOOLS[name]['input']
     server_input = input_type.model_json_schema()
-    assert request.get('properties', {}).keys() == server_input.get('properties', {}).keys()
-    assert set(request.get('required', [])) == set(server_input.get('required', []))
+    request_fields = request
+    if name == 'proposal_submit':
+        (proposal_fields,) = request['allOf']
+        request_fields = _DEFINITIONS[proposal_fields['$ref'].removeprefix('#/$defs/')]
+    assert request_fields.get('properties', {}).keys() == server_input.get('properties', {}).keys()
+    assert set(request_fields.get('required', [])) == set(server_input.get('required', []))
     request_validator = Draft202012Validator({'$defs': _DEFINITIONS, **request}, format_checker=FormatChecker())
     input_type.model_validate(payload)
     request_validator.validate(payload)

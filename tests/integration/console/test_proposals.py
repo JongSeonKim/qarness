@@ -251,8 +251,6 @@ async def _restrict(db: AsyncSession, actors: ProjectActors, state: str, token: 
             ])
     elif state == 'outside':
         await db.execute(delete(AccountProject).where(AccountProject.account_id == actors.writer))
-    elif state == 'inactive':
-        (await db.get_one(Account, actors.writer)).status = 'disabled'
     elif state in ('expired', 'restricted'):
         actor = await sessions.authenticate(db, token)
         session = await db.get_one(WebSession, actor.session.id)
@@ -490,7 +488,6 @@ async def test_decision_requires_nonblank_idempotency_key(
         ('lost_write', 403, 'FORBIDDEN'),
         ('outside', 404, 'NOT_FOUND'),
         ('expired', 401, 'SESSION_EXPIRED'),
-        ('inactive', 401, 'SESSION_EXPIRED'),
         ('restricted', 403, 'PASSWORD_CHANGE_REQUIRED'),
     ],
 )
@@ -571,6 +568,70 @@ async def test_concurrent_approvals_have_one_winner(
         ).one() == 'proposal_approved'
 
 
+async def _wait_for_lock_waiter(db: AsyncSession, blocker: int) -> None:
+    async with asyncio.timeout(5):
+        while not await db.scalar(  # ruff:ignore[async-busy-wait] - Poll the PostgreSQL lock catalog.
+            text('SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND :blocker = ANY(pg_blocking_pids(pid)))'),
+            {'blocker': blocker},
+        ):
+            await asyncio.sleep(0.01)
+
+
+async def test_decision_holds_actor_lock_until_commit(
+    project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Serialize a decision with deactivation and reject later decisions from that session."""
+    async with isolated_db.begin() as db:
+        first = await _seed_proposal(db, project_actors)
+        second = await _seed_proposal(db, project_actors, proposal_key='P-2')
+    headers = await issue_session_headers(isolated_db, project_actors.writer)
+    decide = decisions.decide
+    locked: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    release = asyncio.Event()
+
+    async def hold_after_authorization(db: AsyncSession, *args, **kwargs) -> decisions.DecisionReceipt:
+        # Pause before proposal writes or foreign-key checks acquire their own locks.
+        blocker = await db.scalar(text('SELECT pg_backend_pid()'))
+        assert isinstance(blocker, int)
+        locked.set_result(blocker)
+        await release.wait()
+        return await decide(db, *args, **kwargs)
+
+    async def deactivate() -> None:
+        async with isolated_db.begin() as db:
+            (await db.get_one(Account, project_actors.writer)).status = 'disabled'
+
+    monkeypatch.setattr(decisions, 'decide', hold_after_authorization)
+    async with client_for_console() as client:
+        async with asyncio.TaskGroup() as group:
+            approval = group.create_task(
+                client.post(
+                    _decision_path(first.id),
+                    headers=headers | {'Idempotency-Key': 'before-deactivation'},
+                    json={'decision': 'approve'},
+                )
+            )
+            try:
+                blocker = await asyncio.wait_for(locked, timeout=5)
+                group.create_task(deactivate())
+                async with isolated_db() as observer:
+                    await _wait_for_lock_waiter(observer, blocker)
+            finally:
+                release.set()
+        assert approval.result().status_code == 200
+        later = await client.post(
+            _decision_path(second.id),
+            headers=headers | {'Idempotency-Key': 'after-deactivation'},
+            json={'decision': 'approve'},
+        )
+    assert_contract_error(later, 401, 'SESSION_EXPIRED')
+    async with isolated_db() as db:
+        assert (await db.get_one(Proposal, first.id)).state == 'approved'
+        assert (await db.get_one(Proposal, second.id)).state == 'pending'
+        assert (await db.get_one(ProposalDecision, first.id)).actor_id == project_actors.writer
+        assert await db.get(ProposalDecision, second.id) is None
+
+
 async def test_concurrent_updates_of_same_tc_recheck_base_after_project_lock(
     project_actors: ProjectActors,
     administrator: UUID,
@@ -624,15 +685,8 @@ async def test_concurrent_updates_of_same_tc_recheck_base_after_project_lock(
             loser = group.create_task(
                 client.post(_decision_path(second.id), headers=second_headers, json={'decision': 'approve'})
             )
-            async with isolated_db() as observer, asyncio.timeout(5):
-                while not await observer.scalar(  # ruff:ignore[async-busy-wait] - Poll the PostgreSQL lock catalog.
-                    text(
-                        'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted '
-                        'AND :blocker = ANY(pg_blocking_pids(pid)))'
-                    ),
-                    {'blocker': blocker},
-                ):
-                    await asyncio.sleep(0.01)
+            async with isolated_db() as observer:
+                await _wait_for_lock_waiter(observer, blocker)
         finally:
             release.set()
     assert winner.result().status_code == 200
