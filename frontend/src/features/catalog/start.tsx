@@ -46,7 +46,9 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
                   TC 만들기
                 </Link>
               </p>
-              <p>작성 Agent로 TC를 제안받을 수 있습니다.</p>
+              <p>
+                작성 Agent로 TC를 제안받으려면 <Link to="/account">계정 설정</Link>의 작성 키가 필요합니다.
+              </p>
             </>
           )}
         </li>

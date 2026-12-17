@@ -105,7 +105,9 @@ test.each([
   expect(create).toHaveAccessibleDescription(round)
   if (tcCount === 0) {
     expect(within(list).getByRole('link', { name: 'TC 만들기' })).toBeVisible()
-    expect(within(list).getByText('작성 Agent로 TC를 제안받을 수 있습니다.')).toBeVisible()
+    const authorGuide = within(list).getByText(/작성 Agent로 TC를 제안받으려면/)
+    expect(authorGuide).toHaveTextContent('작성 Agent로 TC를 제안받으려면 계정 설정의 작성 키가 필요합니다.')
+    expect(within(authorGuide).getByRole('link', { name: '계정 설정' })).toHaveAttribute('href', '/account')
   }
 })
 
