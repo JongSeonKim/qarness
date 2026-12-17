@@ -84,3 +84,9 @@ async def save_targets(
     ]
     await projects_crud.replace_targets(db, project, confirmed)
     return project.sut_targets_version
+
+
+async def page_projects(
+    db: AsyncSession, scope: list[UUID] | None, after: UUID | None, limit: int
+) -> list[tuple[UUID, str, str]]:
+    return await projects_crud.page_projects(db, scope, after, limit)

@@ -28,6 +28,16 @@ async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[TestCase,
     return [(head, revision) for head, revision in rows]
 
 
+async def page_cases(
+    db: AsyncSession, project_id: UUID, after: UUID | None, limit: int
+) -> list[tuple[TestCase, TestCaseRevision]]:
+    query = _head_revisions(project_id)
+    if after is not None:
+        query = query.where(TestCase.id > after)
+    rows = await db.execute(query.order_by(TestCase.id).limit(limit))
+    return [(head, revision) for head, revision in rows]
+
+
 async def case_revision(db: AsyncSession, project_id: UUID, case_id: UUID) -> tuple[TestCase, TestCaseRevision] | None:
     row = (await db.execute(_head_revisions(project_id).where(TestCase.id == case_id))).one_or_none()
     return (row[0], row[1]) if row is not None else None

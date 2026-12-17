@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from backend.app.user.model import Account, AccountRole, AuthorKey
 
@@ -39,3 +40,29 @@ async def revoke_key(db: AsyncSession, key: AuthorKey, *, now: datetime) -> None
     key.revoked_at = now
     # Flush the revocation before a rotation inserts the next active key.
     await db.flush()
+
+
+async def find_key_identity(
+    db: AsyncSession, *, digest: bytes | None = None, key_id: UUID | None = None
+) -> tuple[UUID, UUID, UUID, str] | None:
+    owner = aliased(Account)
+    query = (
+        select(owner.id, Account.id, AuthorKey.id, AccountRole.role)
+        .select_from(AuthorKey)
+        .join(Account, Account.id == AuthorKey.account_id)
+        .join(owner, owner.id == Account.owner_id)
+        .join(AccountRole, AccountRole.account_id == owner.id)
+        .where(
+            Account.kind == 'author',
+            Account.status == 'active',
+            owner.kind == 'human',
+            owner.status == 'active',
+            AccountRole.role.in_(('admin', 'user')),
+            AuthorKey.revoked_at.is_(None),
+        )
+        .order_by(AccountRole.role)
+        .limit(1)
+    )
+    query = query.where(AuthorKey.id == key_id) if key_id is not None else query.where(AuthorKey.digest == digest)
+    row = (await db.execute(query)).first()
+    return (row[0], row[1], row[2], row[3]) if row is not None else None

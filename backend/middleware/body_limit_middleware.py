@@ -15,8 +15,10 @@ from fastapi.routing import iter_route_contexts
 from msgspec import json
 from starlette.routing import compile_path
 
+from backend.common.response.contract_error import ContractError
 from backend.common.response.response_code import StandardResponseCode
 from backend.common.response.response_schema import error_envelope
+from backend.middleware.contract_cache_middleware import uses_console_contract
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -61,9 +63,12 @@ class _RequestBodyTooLargeError(Exception):
 class RequestBodyLimitMiddleware:
     """Enforce request body byte limits for configured route paths before parsing."""
 
-    def __init__(self, app: ASGIApp, *, path_limits: Mapping[str, int]) -> None:
+    def __init__(
+        self, app: ASGIApp, *, path_limits: Mapping[str, int], contract_prefixes: tuple[str, ...] = ()
+    ) -> None:
         self.app = app
         self.path_limits = dict(path_limits)
+        self.contract_prefixes = contract_prefixes
         self._dynamic_path_limits = tuple(
             (compile_path(path)[0], limit) for path, limit in self.path_limits.items() if '{' in path
         )
@@ -76,7 +81,7 @@ class RequestBodyLimitMiddleware:
 
         declared = self._declared_body_length(scope)
         if declared is not None and declared > limit:
-            await self._refuse(send)
+            await self._refuse(scope, send)
             return
 
         received = 0
@@ -110,10 +115,10 @@ class RequestBodyLimitMiddleware:
             if response_started:
                 # The downstream application responded prematurely; avoid corrupting ASGI stream.
                 raise
-            await self._refuse(send)
+            await self._refuse(scope, send)
             return
         if overflowed and not response_started:
-            await self._refuse(send)
+            await self._refuse(scope, send)
 
     def _path_limit(self, path: str) -> int | None:
         """Resolve a configured limit for a concrete path or route template."""
@@ -136,25 +141,29 @@ class RequestBodyLimitMiddleware:
                     return None
         return None
 
-    @staticmethod
-    async def _refuse(send: Send) -> None:
+    async def _refuse(self, scope: Scope, send: Send) -> None:
         """Send 413 Payload Too Large response envelope.
 
         Executes before route matching, context initialization, and locale negotiation,
         using default locale formatting and omitting trace context.
         """
-        body = json.encode(
-            error_envelope(
+        contract = uses_console_contract(scope, self.contract_prefixes)
+        if contract:
+            payload = ContractError(
+                code='PAYLOAD_TOO_LARGE', reason='Request body is too large', retryable=False
+            ).model_dump()
+        else:
+            payload = error_envelope(
                 code=StandardResponseCode.HTTP_413,
                 msg='Request body is too large. Please reduce the file size and try again',
             )
-        )
+        body = json.encode(payload)
+        headers = [(b'content-type', b'application/json'), (b'content-length', str(len(body)).encode())]
+        if contract:
+            headers.append((b'cache-control', b'no-store'))
         await send({
             'type': 'http.response.start',
             'status': StandardResponseCode.HTTP_413,
-            'headers': [
-                (b'content-type', b'application/json'),
-                (b'content-length', str(len(body)).encode()),
-            ],
+            'headers': headers,
         })
         await send({'type': 'http.response.body', 'body': body})
