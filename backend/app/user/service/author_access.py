@@ -10,7 +10,7 @@ from backend.app.user.domain.author_keys import AuthorActor as AuthorActor
 from backend.app.user.domain.author_keys import AuthorIdentity as AuthorIdentity
 from backend.app.user.domain.generated_secrets import GENERATION_ALPHABET
 from backend.app.user.service import sessions
-from backend.common.exception.contract_failure import ContractFailureError
+from backend.common.exception.contract_failure import AuthorCredentialsError, ContractFailureError
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -21,15 +21,11 @@ _KEY_PATTERN = re.compile(rf'{AUTHOR_KEY_PREFIX}[{re.escape(GENERATION_ALPHABET)
 
 
 async def authenticate(db: AsyncSession, token: str | None) -> AuthorActor:
-    if not token:
-        raise ContractFailureError('INVALID_CREDENTIALS')
-    if not token.startswith(AUTHOR_KEY_PREFIX):
-        raise ContractFailureError('FORBIDDEN')
-    if not _KEY_PATTERN.fullmatch(token):
-        raise ContractFailureError('INVALID_CREDENTIALS')
+    if not token or not _KEY_PATTERN.fullmatch(token):
+        raise AuthorCredentialsError
     row = await author_keys_crud.find_key_identity(db, digest=sha256(token.encode('ascii')).digest())
     if row is None:
-        raise ContractFailureError('INVALID_CREDENTIALS')
+        raise AuthorCredentialsError
     owner_id, account_id, key_id, role = row
     return AuthorActor(AuthorIdentity(owner_id, account_id, key_id), role)
 
@@ -39,10 +35,10 @@ async def recheck_key(db: AsyncSession, identity: AuthorIdentity, *, lock: bool 
         await accounts_crud.lock_accounts(db, [identity.owner_id])
         account = await author_keys_crud.personal_account(db, identity.owner_id, lock=True)
         if account is None or account.id != identity.account_id:
-            raise ContractFailureError('INVALID_CREDENTIALS')
+            raise AuthorCredentialsError
     row = await author_keys_crud.find_key_identity(db, key_id=identity.key_id)
     if row is None or row[:3] != (identity.owner_id, identity.account_id, identity.key_id):
-        raise ContractFailureError('INVALID_CREDENTIALS')
+        raise AuthorCredentialsError
     return AuthorActor(identity, row[3])
 
 

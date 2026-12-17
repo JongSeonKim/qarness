@@ -5,29 +5,33 @@ import contextlib
 import json
 import os
 import pty
-import select
 import shutil
 import socket
 import ssl
 import subprocess
 import sys
 import termios
+import uuid
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
+from select import select as select_terminal
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
 import uvicorn
+import yaml
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.app.catalog.service import projects, test_cases, tools
+from backend.app.proposal.model import Proposal
 from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
 from backend.core import registrar
@@ -157,6 +161,9 @@ class Controller:
     request_paths: list[str]
     redirect: bool = False
     echo: str | None = None
+    submissions: list[tuple[str, dict]] | None = None
+    transform: Callable[[dict], dict] | None = None
+    fault: str | None = None
 
 
 @pytest.fixture
@@ -218,6 +225,8 @@ async def controller(
             [],
         )
 
+        released = asyncio.Event()
+
         async def observed(scope: Scope, receive: Receive, send: Send) -> None:
             path = scope.get('path')
             if path is not None:
@@ -239,7 +248,7 @@ async def controller(
                         'body': json.dumps({'revision': 1, 'role': 'author', 'body': state.echo}).encode(),
                     })
                     return
-            await app(scope, receive, send)
+            await _observe_upstream(app, state, released, scope, receive, send)
 
         ready = asyncio.Event()
 
@@ -264,7 +273,66 @@ async def controller(
                 await asyncio.wait_for(ready.wait(), timeout=5)
                 yield state
             finally:
+                released.set()
                 server.should_exit = True
+
+
+async def _observe_upstream(
+    app: ASGIApp, state: Controller, released: asyncio.Event, scope: Scope, receive: Receive, send: Send
+) -> None:
+    body = bytearray()
+    proposal = scope.get('path') == _API + 'proposal_submit'
+
+    async def record_request() -> Message:
+        message = await receive()
+        if state.submissions is not None and proposal and message['type'] == 'http.request':
+            body.extend(message.get('body', b''))
+            if not message.get('more_body'):
+                header = dict(scope.get('headers', ())).get(b'idempotency-key', b'').decode('ascii')
+                state.submissions.append((header, json.loads(body)))
+        return message
+
+    transform, state.transform = state.transform, None
+    fault, state.fault = state.fault, None
+    if transform is None and fault is None:
+        await app(scope, record_request, send)
+        return
+
+    messages: list[Message] = []
+
+    async def capture(message: Message) -> None:  # ruff:ignore[unused-async]
+        messages.append(message)
+
+    # The real controller must commit before the test changes or drops its response.
+    await app(scope, record_request, capture)
+    await _send_upstream_response(messages, send, released, fault=fault, transform=transform)
+
+
+async def _send_upstream_response(
+    messages: list[Message],
+    send: Send,
+    released: asyncio.Event,
+    *,
+    fault: str | None,
+    transform: Callable[[dict], dict] | None,
+) -> None:
+    status = messages[0]['status']
+    assert status == 200
+    if fault == 'timeout':
+        await released.wait()
+        return
+    if fault == 'response_lost':
+        await send(messages[0])
+        return
+    data = json.loads(b''.join(message.get('body', b'') for message in messages[1:]))
+    if fault == 'unavailable':
+        status, data = 503, {'code': 'UNAVAILABLE'}
+    elif fault == 'invalid_response':
+        data = {'state': 'pending'}
+    elif transform is not None:
+        data = transform(data)
+    await send({'type': 'http.response.start', 'status': status, 'headers': [(b'content-type', b'application/json')]})
+    await send({'type': 'http.response.body', 'body': json.dumps(data).encode()})
 
 
 def _child_env(executable: Path, support: Path, controller: Controller, port: int, root: Path) -> dict[str, str]:
@@ -294,7 +362,7 @@ class Stdio:
         self.number += 1
         await self._write({'id': self.number, 'method': method, 'params': params})
         assert self.process.stdout
-        line = await asyncio.wait_for(self.process.stdout.readline(), timeout=10)
+        line = await asyncio.wait_for(self.process.stdout.readline(), timeout=20)
         self.received.append(line)
         response = json.loads(line)
         assert response['id'] == self.number
@@ -372,6 +440,7 @@ def _arguments(controller: Controller) -> dict[str, Any]:
         'proposal_submit': project
         | {
             'entity': 'tool',
+            'idempotency_key': str(uuid.uuid4()),
             'operation': 'create',
             'reason': 'Improve coverage',
             'replacement': {
@@ -460,8 +529,176 @@ async def test_installed_client_blocks_redirects_and_key_echoes(
         _is_error(await server.call('guide_get', {}), 502, 'INVALID_RESPONSE')
 
 
+_VECTORS = yaml.safe_load(
+    (_ROOT.parents[1] / 'tests' / 'fixtures' / 'contracts' / 'author_mcp.yaml').read_text(encoding='utf-8')
+)
+
+
+@pytest.mark.parametrize(
+    ('key', 'body', 'outcome', 'added'), [row[1:] for row in _VECTORS['mcp_submit'] if row[0] == 'initial']
+)
+async def test_installed_proposal_rejects_invalid_input_before_http(
+    installation: tuple[Path, Path, Path],
+    controller: Controller,
+    vault: tuple[int, dict[str, str]],
+    isolated_db: async_sessionmaker[AsyncSession],
+    key: str,
+    body: str,
+    outcome: str,
+    added: int,
+) -> None:
+    """Reject invalid UUIDv4 keys and unknown proposal fields without an HTTP request."""
+    _, token = await _issue(controller)
+    port, secrets = vault
+    secrets[controller.origin] = token
+    controller.submissions = submissions = []
+    request = _arguments(controller)['proposal_submit']
+    if key == 'omitted':
+        del request['idempotency_key']
+    elif key != 'same':
+        request['idempotency_key'] = {
+            'blank': '  ',
+            'malformed': 'invalid',
+            'wrong_version': 'ba3d1685-ca69-1acc-9e47-14d0aeeffda1',
+        }[key]
+    if body == 'unknown_field':
+        request['unrecognized'] = True
+    elif body == 'unknown_step_field':
+        case = deepcopy(_VECTORS['mcp_bodies']['tc'])
+        case['steps'][0]['unrecognized'] = True
+        request |= {'entity': 'tc', 'replacement': case}
+    async with _stdio(installation, controller, port, token) as server:
+        _is_error(await server.call('proposal_submit', request), 422, outcome)
+    assert submissions == []
+    async with isolated_db() as db:
+        assert await db.scalar(select(func.count(Proposal.id))) == added
+
+
+def _wire_submission(request: dict) -> tuple[str, dict]:
+    return request['idempotency_key'], {name: value for name, value in request.items() if name != 'idempotency_key'}
+
+
+@pytest.mark.parametrize(
+    ('scenario', 'key', 'body', 'outcome', 'added'), [row for row in _VECTORS['mcp_submit'] if row[0] != 'initial']
+)
+async def test_installed_proposal_replay_contract(
+    installation: tuple[Path, Path, Path],
+    controller: Controller,
+    vault: tuple[int, dict[str, str]],
+    isolated_db: async_sessionmaker[AsyncSession],
+    scenario: str,
+    key: str,
+    body: str,
+    outcome: str,
+    added: int,
+) -> None:
+    """Send the caller's key as a header and verify retries against a real committed proposal."""
+    _, token = await _issue(controller)
+    port, secrets = vault
+    secrets[controller.origin] = token
+    controller.submissions = submissions = []
+    request = _arguments(controller)['proposal_submit'] | {'replacement': _VECTORS['mcp_bodies']['tool']}
+    retry = request.copy()
+    if key == 'new':
+        retry['idempotency_key'] = str(uuid.uuid4())
+    if body == 'changed':
+        retry['reason'] = 'Changed reason'
+    faults = {
+        'timeout': (503, 'UNAVAILABLE'),
+        'response_lost': (503, 'UNAVAILABLE'),
+        'unavailable': (503, 'UNAVAILABLE'),
+        'invalid_response': (502, 'INVALID_RESPONSE'),
+    }
+    if scenario in faults:
+        controller.fault = scenario
+    async with _stdio(installation, controller, port, token) as server:
+        first = await server.call('proposal_submit', request)
+        if scenario in faults:
+            _is_error(first, *faults[scenario])
+        else:
+            assert not first['isError']
+        assert submissions == [_wire_submission(request)]
+        async with isolated_db() as db:
+            original = (await db.scalars(select(Proposal.id))).one()
+        if scenario != 'stdio_restart':
+            again = await server.call('proposal_submit', retry)
+    if scenario == 'stdio_restart':
+        async with _stdio(installation, controller, port, token) as restarted:
+            await restarted.request('tools/list', {})
+            again = await restarted.call('proposal_submit', retry)
+
+    assert submissions[-1] == _wire_submission(retry)
+    assert len(submissions) == 2
+    if outcome == 'REQUEST_CHANGED':
+        _is_error(again, 409, outcome)
+    else:
+        assert not again['isError']
+        receipt = again['structuredContent']
+        assert receipt['state'] == 'pending'
+        assert (UUID(receipt['proposal_id']) == original) == (outcome == 'original_receipt')
+    async with isolated_db() as db:
+        assert await db.scalar(select(func.count(Proposal.id))) == 1 + added
+
+
+_REMOVE = object()
+_OUTPUT_CHANGES = {
+    'extra_root': (('unknown',), {'text': 'unrecognized'}),
+    'extra_item': (('unknown',), ['unrecognized']),
+    'extra_body': (('body', 'unknown'), 'unrecognized'),
+    'extra_step': (('body', 'steps', 0, 'unknown'), 'unrecognized'),
+    'missing_name': (('body', 'name'), _REMOVE),
+    'bad_step': (('body', 'steps', 0, 'stepNo'), '1'),
+    'float_revision': (('revision',), 1.0),
+    'bad_boolean': (('body', 'requiresBrowserSession'), 'false'),
+    'missing_body': (('body',), _REMOVE),
+    'bad_cursor': (('next_cursor',), 'invalid'),
+    'bad_state': (('state',), 'approved'),
+    'reflected_key_in_extra': (('body', 'unknown'), None),
+}
+
+
+def _change_output(data: dict, variation: str, token: str) -> dict:
+    path, value = _OUTPUT_CHANGES[variation]
+    node = data if path[0] == 'next_cursor' else data.get('items', [data])[0]
+    for segment in path[:-1]:
+        node = node[segment]
+    if value is _REMOVE:
+        del node[path[-1]]
+    else:
+        node[path[-1]] = [{'nested': token}] if variation == 'reflected_key_in_extra' else value
+    return data
+
+
+@pytest.mark.parametrize(('tool', 'variation', 'outcome'), _VECTORS['mcp_output'])
+async def test_installed_output_projection_contract(
+    installation: tuple[Path, Path, Path],
+    controller: Controller,
+    vault: tuple[int, dict[str, str]],
+    tool: str,
+    variation: str,
+    outcome: str,
+) -> None:
+    """Apply the same schema projection to MCP text and structured results."""
+    _, token = await _issue(controller)
+    port, secrets = vault
+    secrets[controller.origin] = token
+    request = _arguments(controller)[tool]
+    async with _stdio(installation, controller, port, token) as server:
+        expected = await server.call(tool, request)
+        assert not expected['isError']
+        controller.transform = lambda data: _change_output(data, variation, token)
+        result = await server.call(tool, request)
+        if outcome == 'projected':
+            assert not result['isError']
+            assert result['structuredContent'] == expected['structuredContent']
+        else:
+            _is_error(result, 502, outcome)
+        (text,) = result['content']
+        assert json.loads(text['text']) == result['structuredContent']
+
+
 def _read_terminal(master: int) -> bytes:
-    if not select.select([master], [], [], 5)[0]:
+    if not select_terminal([master], [], [], 5)[0]:
         pytest.fail('Expected the CLI to use the terminal.', pytrace=False)
     return os.read(master, 4096)
 

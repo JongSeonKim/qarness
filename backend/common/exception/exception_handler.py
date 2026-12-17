@@ -6,7 +6,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 from uvicorn.protocols.http.h11_impl import STATUS_PHRASES
 
-from backend.common.exception.contract_failure import ContractFailureError
+from backend.common.exception.contract_failure import AuthorCredentialsError, ContractFailureError
 from backend.common.exception.errors import BaseExceptionError
 from backend.common.response.contract_error import ContractError
 from backend.common.response.response_code import (
@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
 def _contract_failure(exc: ContractFailureError) -> JSONResponse:
     headers = {'Retry-After': str(exc.retry_after)} if exc.retry_after else {}
+    if isinstance(exc, AuthorCredentialsError):
+        headers['WWW-Authenticate'] = 'Bearer realm="author"'
     error = ContractError(
         code=exc.code,
         reason=exc.code.replace('_', ' ').capitalize(),

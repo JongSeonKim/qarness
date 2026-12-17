@@ -1,5 +1,5 @@
 {
-  "source": "qarness-bmad d192564 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
+  "source": "qarness-bmad f3b1c4d Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract.yaml",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "definitions": {
     "PageCursor": {
@@ -49,6 +49,25 @@
           "type": "null"
         }
       ]
+    },
+    "tool": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Definition"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": [
+        "entity"
+      ],
+      "properties": {
+        "entity": {
+          "const": "tool"
+        },
+        "body": {
+          "$ref": "#/$defs/ToolInput"
+        }
+      }
     },
     "Definition": {
       "type": "object",
@@ -127,6 +146,30 @@
         "pattern": "\\u0000"
       }
     },
+    "tc": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Definition"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": [
+        "entity"
+      ],
+      "properties": {
+        "entity": {
+          "const": "tc"
+        },
+        "body": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CaseFields"
+            }
+          ],
+          "unevaluatedProperties": false
+        }
+      }
+    },
     "CaseFields": {
       "type": "object",
       "required": [
@@ -162,8 +205,7 @@
             "$ref": "#/$defs/Id"
           }
         }
-      },
-      "additionalProperties": false
+      }
     },
     "StepInput": {
       "type": "object",
@@ -187,6 +229,121 @@
           "minimum": 1
         }
       }
+    },
+    "ProposalFields": {
+      "type": "object",
+      "required": [
+        "project_id",
+        "entity",
+        "operation",
+        "replacement",
+        "reason"
+      ],
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "entity": {
+          "enum": [
+            "tc",
+            "tool"
+          ]
+        },
+        "operation": {
+          "enum": [
+            "create",
+            "update"
+          ]
+        },
+        "target_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "base_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "replacement": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "카탈로그의 해당 정의 전체 스키마로 재검증"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "update"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "target_id",
+              "base_revision"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "base_revision"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "entity": {
+                "const": "tool"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "replacement": {
+                "$ref": "#/$defs/ToolInput"
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "operation": {
+                  "const": "create"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "replacement": {
+                  "$ref": "#/$defs/CaseInput"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "replacement": {
+                  "$ref": "#/$defs/CaseReplacement"
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "CaseInput": {
       "allOf": [
@@ -351,23 +508,7 @@
             "type": "array",
             "maxItems": 50,
             "items": {
-              "allOf": [
-                {
-                  "$ref": "#/$defs/Definition"
-                }
-              ],
-              "unevaluatedProperties": false,
-              "required": [
-                "entity"
-              ],
-              "properties": {
-                "entity": {
-                  "const": "tool"
-                },
-                "body": {
-                  "$ref": "#/$defs/ToolInput"
-                }
-              }
+              "$ref": "#/$defs/tool"
             }
           },
           "next_cursor": {
@@ -394,7 +535,6 @@
         }
       },
       "output": {
-        "type": "object",
         "allOf": [
           {
             "$ref": "#/$defs/Definition"
@@ -448,23 +588,7 @@
             "type": "array",
             "maxItems": 50,
             "items": {
-              "allOf": [
-                {
-                  "$ref": "#/$defs/Definition"
-                }
-              ],
-              "unevaluatedProperties": false,
-              "required": [
-                "entity"
-              ],
-              "properties": {
-                "entity": {
-                  "const": "tc"
-                },
-                "body": {
-                  "$ref": "#/$defs/CaseFields"
-                }
-              }
+              "$ref": "#/$defs/tc"
             }
           },
           "next_cursor": {
@@ -491,7 +615,6 @@
         }
       },
       "output": {
-        "type": "object",
         "allOf": [
           {
             "$ref": "#/$defs/Definition"
@@ -506,7 +629,12 @@
             "const": "tc"
           },
           "body": {
-            "$ref": "#/$defs/CaseFields"
+            "allOf": [
+              {
+                "$ref": "#/$defs/CaseFields"
+              }
+            ],
+            "unevaluatedProperties": false
           }
         }
       }
@@ -514,7 +642,6 @@
     "proposal_submit": {
       "input": {
         "type": "object",
-        "additionalProperties": false,
         "required": [
           "project_id",
           "entity",
@@ -626,7 +753,8 @@
               }
             }
           }
-        ]
+        ],
+        "additionalProperties": false
       },
       "output": {
         "type": "object",
@@ -643,6 +771,27 @@
             "const": "pending"
           }
         }
+      }
+    }
+  },
+  "mcp_proposal": {
+    "type": "object",
+    "allOf": [
+      {
+        "$ref": "#/$defs/ProposalFields"
+      }
+    ],
+    "unevaluatedProperties": false,
+    "required": [
+      "idempotency_key"
+    ],
+    "properties": {
+      "idempotency_key": {
+        "description": "호출자가 제안 한 건에 한 번 생성하는 UUIDv4. 재호출 때 같은 값을 보낸다.",
+        "type": "string",
+        "format": "uuid",
+        "maxLength": 36,
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
       }
     }
   }

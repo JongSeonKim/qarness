@@ -154,6 +154,55 @@ async def test_author_reads_contract_fields(workspace: Workspace, tool: str) -> 
         }
 
 
+@pytest.mark.parametrize(('credential', 'tool', 'access', 'status', 'code'), _VECTORS['author_tool_access'])
+async def test_author_tool_access_contract(
+    workspace: Workspace,
+    isolated_db: async_sessionmaker[AsyncSession],
+    credential: str,
+    tool: str,
+    access: str,
+    status: int,
+    code: str | None,
+) -> None:
+    """Authenticate before tool policy and challenge only on credential failures."""
+    session = await issue_session_headers(isolated_db, workspace.owner) if credential == 'wrong_prefix' else {}
+    headers = workspace.headers | session
+    authorizations = {
+        'missing': [None],
+        'other_scheme': ['Basic synthetic'],
+        'empty': ['Bearer'],
+        'wrong_prefix': ['Bearer synthetic', 'Bearer ' + session.get('Cookie', '').partition('=')[2]],
+        'malformed_key': ['Bearer qwa_short'],
+        'unknown_key': ['Bearer qwa_' + 'A' * 44],
+    }.get(credential, [headers['Authorization']])
+    async with isolated_db.begin() as db:
+        await _change_access(db, workspace, credential)
+        await _change_access(db, workspace, access)
+        if access == 'lost_read':
+            db.add(AccountPermission(account_id=workspace.owner, code='console.qa.read', effect='deny'))
+    body = {}
+    if tool == 'proposal_submit':
+        body = workspace.proposal()
+    elif tool in ('tc_list', 'tc_get', 'tool_get'):
+        body = {'project_id': str(workspace.outside if access == 'unassigned' else workspace.project)}
+        if tool.endswith('_get'):
+            body['id'] = str(uuid4() if access == 'missing_resource' else workspace.case.id)
+    async with client_for_console() as client:
+        for authorization in authorizations:
+            if authorization is None:
+                headers.pop('Authorization', None)
+            else:
+                headers['Authorization'] = authorization
+            response = await client.post(f'{_PATH}/{tool}', headers=headers, json=body)
+            assert response.status_code == status
+            if code is not None:
+                assert_contract_error(response, status, code)
+            assert response.headers.get('www-authenticate') == ('Bearer realm="author"' if status == 401 else None)
+    if code is not None:
+        async with isolated_db() as db:
+            assert await db.scalar(select(Proposal.id)) is None
+
+
 @pytest.mark.parametrize('tool', ['project_get', 'tool_list', 'tool_get', 'tc_list', 'tc_get', 'proposal_submit'])
 async def test_author_project_scope(workspace: Workspace, tool: str) -> None:
     """Hide unassigned projects even for a directly invoked endpoint."""
@@ -184,7 +233,7 @@ async def test_direct_http_cannot_elevate_authority(workspace: Workspace, tool: 
     ('condition', 'status', 'code'),
     [
         ('missing', 401, 'INVALID_CREDENTIALS'),
-        ('wrong-kind', 403, 'FORBIDDEN'),
+        ('wrong-kind', 401, 'INVALID_CREDENTIALS'),
         ('unknown-key', 401, 'INVALID_CREDENTIALS'),
         ('disabled-owner', 401, 'INVALID_CREDENTIALS'),
         ('disabled-author', 401, 'INVALID_CREDENTIALS'),
@@ -331,6 +380,7 @@ async def test_replay_contract(
         assert second.json() == receipt == {'proposal_id': str(proposal_id), 'state': 'pending'}
     else:
         assert_contract_error(second, status, outcome)
+        assert second.headers.get('www-authenticate') == ('Bearer realm="author"' if status == 401 else None)
     async with isolated_db() as db:
         row = (await db.scalars(select(Proposal))).one()
         assert (row.id, row.state, row.author_id, row.submitter_kind, row.origin_round_id) == (
@@ -395,6 +445,7 @@ async def test_submission_rechecks_in_transaction(
     async with client_for_console() as client:
         result = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
     assert_contract_error(result, status, code)
+    assert result.headers.get('www-authenticate') == ('Bearer realm="author"' if status == 401 else None)
     async with isolated_db() as db:
         assert not (await db.scalars(select(Proposal.id))).all()
         assert not (await db.scalars(select(RequestReplay.proposal_id))).all()

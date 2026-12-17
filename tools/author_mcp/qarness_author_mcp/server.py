@@ -2,9 +2,7 @@ import asyncio
 import json
 import ssl
 
-from hashlib import sha256
 from importlib.metadata import version
-from uuid import uuid4
 
 import httpx
 
@@ -12,7 +10,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from .contract import CONTRACT, INPUTS, OUTPUTS
+from .contract import CONTRACT, INPUTS, project_output
 from .settings import ConfigurationError, read_key
 
 _MAX_BODY = 1024 * 1024
@@ -25,7 +23,7 @@ _DESCRIPTIONS = {
     'tool_get': 'Read a Tool definition and its current revision.',
     'tc_list': 'List test cases in a project.',
     'tc_get': 'Read a test case and its current revision.',
-    'proposal_submit': 'Submit a whole TC or Tool replacement for human decision.',
+    'proposal_submit': 'Submit a whole TC or Tool replacement. Reuse its caller-generated idempotency key for retries.',
 }
 _ERROR_CODES = {
     401: {'INVALID_CREDENTIALS'},
@@ -64,13 +62,13 @@ def _http_error(response: httpx.Response) -> types.CallToolResult:
     return _failure(status, code)
 
 
-async def _invoke(
-    client: httpx.AsyncClient, origin: str, name: str, arguments: dict, idempotency_key: str
-) -> types.CallToolResult:
+async def _invoke(client: httpx.AsyncClient, origin: str, name: str, arguments: dict) -> types.CallToolResult:
     if name not in CONTRACT:
         return _failure(403, 'FORBIDDEN')
+    submission = name == 'proposal_submit'
+    body = {key: value for key, value in arguments.items() if key != 'idempotency_key'} if submission else arguments
     try:
-        payload = json.dumps(arguments, ensure_ascii=True, separators=(',', ':'), allow_nan=False).encode()
+        payload = json.dumps(body, ensure_ascii=True, separators=(',', ':'), allow_nan=False).encode()
         if len(payload) > _MAX_BODY:
             return _failure(413, 'PAYLOAD_TOO_LARGE')
         if not INPUTS[name].is_valid(arguments):
@@ -86,8 +84,8 @@ async def _invoke(
     if token.encode('ascii') in payload:
         return _failure(422, 'INVALID_PAYLOAD')
     headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json', 'Accept': 'application/json'}
-    if name == 'proposal_submit':
-        headers['Idempotency-Key'] = idempotency_key
+    if submission:
+        headers['Idempotency-Key'] = arguments['idempotency_key']
     request = httpx.Request('POST', origin + _TOOLS_PATH + name, headers=headers, content=payload)
     return await _send(client, request, name, token)
 
@@ -98,13 +96,10 @@ async def _send(client: httpx.AsyncClient, request: httpx.Request, name: str, to
         if response.status_code != 200:
             return _http_error(response)
         data = response.json()
-        if (
-            not isinstance(data, dict)
-            or token in json.dumps(data, ensure_ascii=True)
-            or not OUTPUTS[name].is_valid(data)
-        ):
+        if not isinstance(data, dict) or token in json.dumps(data, ensure_ascii=True):
             return _failure(502, 'INVALID_RESPONSE')
-        return _result(data)
+        projected = project_output(name, data)
+        return _result(projected) if projected is not None else _failure(502, 'INVALID_RESPONSE')
     except httpx.RequestError:
         return _failure(503, 'UNAVAILABLE')
     except (ValueError, RecursionError):
@@ -113,8 +108,6 @@ async def _send(client: httpx.AsyncClient, request: httpx.Request, name: str, to
 
 async def serve(origin: str) -> None:
     server = Server('qarness-author-mcp', version=version('qarness-author-mcp'))
-    # A request ID is only unique inside a stdio session.
-    session_id = uuid4().hex
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:  # ruff:ignore[unused-async]
@@ -137,8 +130,7 @@ async def serve(origin: str) -> None:
         async def call_tool(name: str, arguments: dict) -> types.CallToolResult:
             # Do not let the SDK format a validation exception with untrusted values.
             try:
-                request = json.dumps([session_id, server.request_context.request_id], separators=(',', ':'))
-                return await _invoke(client, origin, name, arguments, sha256(request.encode()).hexdigest())
+                return await _invoke(client, origin, name, arguments)
             except Exception:
                 return _failure(503, 'UNAVAILABLE')
 

@@ -29,3 +29,8 @@ class ContractFailureError(Exception):
         self.code = code
         self.status = _STATUS[code]
         self.retry_after = retry_after
+
+
+class AuthorCredentialsError(ContractFailureError):
+    def __init__(self) -> None:
+        super().__init__('INVALID_CREDENTIALS')
