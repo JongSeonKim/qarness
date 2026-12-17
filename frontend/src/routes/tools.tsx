@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { useSession } from '@/app/session'
-import { CatalogPage } from '@/features/catalog/assets'
+import { CatalogPage } from '@/features/catalog/catalog-page'
 
 export const Route = createFileRoute('/tools')({
   validateSearch: (search: Record<string, unknown>) => ({

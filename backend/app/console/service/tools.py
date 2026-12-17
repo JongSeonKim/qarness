@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import revisions, tools
-from backend.app.console.service import catalog_responses, project_access
+from backend.app.console.service import catalog_responses, project_access, write_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -32,7 +32,7 @@ async def create_tool(
     identity: SessionIdentity, sessions: SessionFactory, project_id: UUID, body: ToolInput
 ) -> ToolOutput:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.qa.write')
+        actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
         try:
             result = await tools.create_tool(db, project_id, _tool_content(body), actor_id=actor.account.id)
@@ -49,7 +49,7 @@ async def edit_tool(
     body: ToolChange,
 ) -> ToolOutput:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.qa.write')
+        actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
         try:
             result = await tools.update_tool(

@@ -26,9 +26,9 @@ from backend.core.entry_gate import EntryState
 from tests.support.console_accounts import (
     API,
     ORIGIN,
-    actor_headers,
     assert_contract_error,
     client_for_console,
+    issue_session_headers,
     session_cookie,
 )
 
@@ -40,11 +40,6 @@ _CASES = yaml.safe_load(
     (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'operations.yaml').read_text(encoding='utf-8')
 )
 _AT = datetime.now(UTC) - timedelta(days=1)
-
-
-async def _token(sessions: async_sessionmaker[AsyncSession], user_id: UUID) -> str:
-    async with sessions.begin() as db:
-        return issue_session(db, await db.get_one(Account, user_id), now=datetime.now(UTC)).token
 
 
 async def _audit_reader(db: AsyncSession, role: str, session: str, permissions: list[str]) -> str:
@@ -177,9 +172,9 @@ async def test_audit_filter_vectors(
     async with isolated_db.begin() as db:
         for row in (first, second):
             db.add(Audit(**row.model_dump(), details={'fixture': 'private-metadata-sentinel'}))
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
-        response = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+        response = await client.get(f'{API}/audit-events', params=params, headers=headers)
     assert response.status_code == 200
     assert {row['id'] for row in response.json()['items']} == {
         str(row.id) for row, expected in ((first, include_cli), (second, include_access)) if expected
@@ -204,12 +199,10 @@ async def test_audit_default_period_and_retained_request_lookup(
             _event(at=now, request_id=request),
             _event(at=start - timedelta(days=3650), request_id=request),
         ])
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
-        recent = await client.get(f'{API}/audit-events', headers=session_cookie(token))
-        retained = await client.get(
-            f'{API}/audit-events', params={'requestId': str(request)}, headers=session_cookie(token)
-        )
+        recent = await client.get(f'{API}/audit-events', headers=headers)
+        retained = await client.get(f'{API}/audit-events', params={'requestId': str(request)}, headers=headers)
     assert [datetime.fromisoformat(row['at']) for row in recent.json()['items']] == [
         start + timedelta(microseconds=1),
         start,
@@ -226,12 +219,12 @@ async def test_audit_database_failure_is_sanitized(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Keep database errors in the typed HTTP envelope when the audit query fails after the gate."""
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         await db.execute(text('ALTER TABLE audit RENAME COLUMN reason_code TO private_fixture_detail'))
 
     async with client_for_console() as client:
-        result = await client.get(f'{API}/audit-events', headers=session_cookie(token))
+        result = await client.get(f'{API}/audit-events', headers=headers)
 
     assert_contract_error(result, 503, 'UNAVAILABLE')
     assert result.headers['cache-control'] == 'no-store'
@@ -248,11 +241,11 @@ async def test_account_creation_audits_assignments_separately(
             Project(id=first, project_key='AA', name='First'),
             Project(id=second, project_key='BB', name='Second'),
         ])
-    cookies = session_cookie(await _token(isolated_db, administrator))
+    headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         created = await client.post(
             f'{API}/users',
-            headers=cookies | actor_headers(administrator),
+            headers=headers,
             json={'email': 'assignee@example.org', 'projectIds': [str(first), str(second)]},
         )
         assert created.status_code == 201
@@ -269,7 +262,7 @@ async def test_account_creation_audits_assignments_separately(
             ),
             (request | {'projectId': str(first)}, {('project_access_changed', str(first))}),
         ):
-            result = await client.get(f'{API}/audit-events', params=query, headers=cookies)
+            result = await client.get(f'{API}/audit-events', params=query, headers=headers)
             assert result.status_code == 200
             rows = result.json()['items']
             assert {(row['event'], row['projectId']) for row in rows} == expected
@@ -281,11 +274,11 @@ async def test_audit_period_vectors(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], days: int, status: int
 ) -> None:
     """Accept positive intervals up to ninety days."""
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(
             f'{API}/audit-events',
-            headers=session_cookie(token),
+            headers=headers,
             params={
                 'from': _AT.isoformat().replace('+00:00', 'Z'),
                 'to': (_AT + timedelta(days=days)).isoformat().replace('+00:00', 'Z'),
@@ -314,9 +307,9 @@ async def test_audit_rejects_invalid_filters(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], params: httpx.QueryParams
 ) -> None:
     """Reject unsupported fields, noncanonical times, malformed values and ambiguous duplicates."""
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
-        response = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+        response = await client.get(f'{API}/audit-events', params=params, headers=headers)
         assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 
@@ -333,10 +326,10 @@ async def test_audit_cursors(
     second = UUID(int=1)
     async with isolated_db.begin() as db:
         db.add_all([_event(row_id=first), _event(row_id=second)])
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     params = {'limit': '1'}
     async with client_for_console() as client:
-        initial = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+        initial = await client.get(f'{API}/audit-events', params=params, headers=headers)
         assert initial.status_code == 200
         assert initial.json()['items'][0]['id'] == str(first)
         cursor = initial.json()['nextCursor']
@@ -348,12 +341,12 @@ async def test_audit_cursors(
             params['limit'] = '2'
         elif change == 'admin':
             async with isolated_db.begin() as db:
-                token = await _audit_reader(db, 'admin', 'full', ['console.system.read'])
+                headers = session_cookie(await _audit_reader(db, 'admin', 'full', ['console.system.read']))
         elif change == 'instance':
             async with isolated_db.begin() as db:
                 await db.execute(update(Instance).values(instance_id='qarness-web-ci-another'))
             monkeypatch.setattr(registrar.settings, 'INSTANCE_ID', 'qarness-web-ci-another')
-            token = await _token(isolated_db, administrator)
+            headers = await issue_session_headers(isolated_db, administrator)
         elif change == 'tamper':
             params['cursor'] = ('A' if cursor[0] != 'A' else 'B') + cursor[1:]
         else:
@@ -364,9 +357,9 @@ async def test_audit_cursors(
             evidence.get_object.side_effect = lambda **_: {'Body': BytesIO(registrar.settings.INSTANCE_ID.encode())}
             other_app = registrar.register_app(evidence_client=evidence)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=other_app), base_url=ORIGIN) as other:
-                result = await other.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+                result = await other.get(f'{API}/audit-events', params=params, headers=headers)
         else:
-            result = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+            result = await client.get(f'{API}/audit-events', params=params, headers=headers)
 
     if status == 200:
         assert result.status_code == 200
@@ -380,18 +373,18 @@ async def test_audit_cursor_reauthorizes_after_permission_revocation(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Refuse a valid continuation once its original reader loses the permission."""
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         db.add_all([_event(), _event()])
     async with client_for_console() as client:
-        first = await client.get(f'{API}/audit-events', params={'limit': 1}, headers=session_cookie(token))
+        first = await client.get(f'{API}/audit-events', params={'limit': 1}, headers=headers)
         assert first.status_code == 200 and first.json()['nextCursor']
         async with isolated_db.begin() as db:
             db.add(AccountPermission(account_id=administrator, code='console.system.read', effect='deny'))
         second = await client.get(
             f'{API}/audit-events',
             params={'limit': 1, 'cursor': first.json()['nextCursor']},
-            headers=session_cookie(token),
+            headers=headers,
         )
     assert_contract_error(second, 403, 'FORBIDDEN')
 
@@ -400,7 +393,7 @@ async def test_system_uses_startup_checks_across_tabs(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Share the injected storage client with readiness and reuse startup diagnostics across views."""
-    token = await _token(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     evidence = storage.create_evidence_client(registrar.settings)
     assert evidence is not None
     factory = Mock()
@@ -419,7 +412,7 @@ async def test_system_uses_startup_checks_across_tabs(
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
             assert (await client.head('/ready')).status_code == 200
             for _ in range(3):
-                response = await client.get(f'{API}/system', headers=session_cookie(token))
+                response = await client.get(f'{API}/system', headers=headers)
                 assert response.status_code == 200
                 info = response.json()
                 assert info['database']['status'] == 'connected'
@@ -428,7 +421,7 @@ async def test_system_uses_startup_checks_across_tabs(
                 assert info['evidenceStorage']['usedBytes'] is None
 
             clockwork.storage = system_checks.CheckResult(datetime.now(UTC), None, 'access_denied')
-            response = await client.get(f'{API}/system', headers=session_cookie(token))
+            response = await client.get(f'{API}/system', headers=headers)
             assert response.status_code == 200
             assert response.json()['evidenceStorage']['errorCode'] == 'access_denied'
             assert response.json()['database']['status'] == 'connected'

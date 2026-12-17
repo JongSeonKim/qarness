@@ -17,6 +17,7 @@ from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, AgentProfile, RolePermission
 from backend.core import registrar
 from backend.scripts.migrate_local import migrate
+from tests.support.cli import cli_environment
 from tests.support.console_accounts import client_for_console
 from tests.support.database import engine_for
 
@@ -29,14 +30,6 @@ _CLI = Path(sys.executable).with_name('qarness')
 _PASSWORD = b'Fixture line 7!\n'
 
 
-def _cli_environment(sessions: async_sessionmaker[AsyncSession]) -> dict[str, str]:
-    return os.environ | {
-        'TEST_ENV': 'false',
-        'DATABASE_NAME': str(sessions.kw['bind'].url.database),
-        'INSTANCE_ID': registrar.settings.INSTANCE_ID,
-    }
-
-
 async def _run_cli(
     sessions: async_sessionmaker[AsyncSession],
     *args: str,
@@ -46,7 +39,7 @@ async def _run_cli(
     process = await asyncio.create_subprocess_exec(
         _CLI,
         *args,
-        env=_cli_environment(sessions) | (extra_env or {}),
+        env=cli_environment(sessions) | (extra_env or {}),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -99,7 +92,7 @@ async def test_first_admin_uses_hidden_tty_prompt(isolated_db: async_sessionmake
             'admin',
             '--email',
             'owner@example.org',
-            env=_cli_environment(isolated_db),
+            env=cli_environment(isolated_db),
             stdin=slave,
             stdout=slave,
             stderr=slave,

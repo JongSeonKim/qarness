@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,8 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import open_request_session, request_transaction
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+    from datetime import datetime
     from uuid import UUID
 
     from backend.app.console.schema import ChangeTemporaryPassword, Login
@@ -38,12 +41,25 @@ class LoginSuccess:
     session: IssuedSession
 
 
-async def login_console(body: Login, sessions: SessionFactory, ip: str, event_id: UUID) -> LoginSuccess:
+class _CommitBeforeRejectError(ContractFailureError):
+    """A rejection whose transaction must commit before the error leaves the use case."""
+
+
+@asynccontextmanager
+async def _session_transaction(sessions: SessionFactory) -> AsyncGenerator[AsyncSession]:
+    rejection = None
     async with request_transaction(sessions) as db:
-        result = await _login(db, body, ip=ip, request_id=event_id)
-    if isinstance(result, ContractFailureError):
-        raise result
-    return result
+        try:
+            yield db
+        except _CommitBeforeRejectError as exc:
+            rejection = exc
+    if rejection is not None:
+        raise rejection
+
+
+async def login_console(body: Login, sessions: SessionFactory, ip: str, event_id: UUID) -> LoginSuccess:
+    async with _session_transaction(sessions) as db:
+        return await _login(db, body, ip=ip, request_id=event_id)
 
 
 async def current_user(db: AsyncSession, principal: user_sessions.Principal) -> CurrentUser:
@@ -94,23 +110,21 @@ async def change_password(
         email = actor.account.email_norm
     hashed = await passwords.hash_password(body.new_password)
     limiter = passwords.FailureLimit(email, ip) if isinstance(body, ChangeOwnPassword) and email else None
-    async with request_transaction(sessions) as db:
+    async with _session_transaction(sessions) as db:
         if limiter is not None:
             await limiter.lock(db)
         principal = await user_sessions.recheck_session(db, identity, restricted_ok=True)
         _require_password_input(body, restricted=principal.restricted)
-        result = await _change_password(
+        return await _change_password(
             db,
             principal,
             current_password=body.current_password if isinstance(body, ChangeOwnPassword) else None,
             new_password=body.new_password,
             hashed=hashed,
             limiter=limiter,
+            started_at=now_utc(),
             request_id=event_id,
         )
-    if isinstance(result, ContractFailureError):
-        raise result
-    return result
 
 
 def _require_password_input(body: ChangeOwnPassword | ChangeTemporaryPassword, *, restricted: bool) -> None:
@@ -118,9 +132,7 @@ def _require_password_input(body: ChangeOwnPassword | ChangeTemporaryPassword, *
         raise ContractFailureError('INVALID_PAYLOAD')
 
 
-async def _login(
-    db: AsyncSession, credentials: Login, *, ip: str, request_id: UUID
-) -> LoginSuccess | ContractFailureError:
+async def _login(db: AsyncSession, credentials: Login, *, ip: str, request_id: UUID) -> LoginSuccess:
     limiter = FailureLimit(credentials.email, ip)
     await limiter.lock(db)
     now = now_utc()
@@ -129,7 +141,7 @@ async def _login(
         audit.record_account_event(
             db, request_id=request_id, event='login', source='web', reason_code='RATE_LIMITED', outcome='rejected'
         )
-        return ContractFailureError('RATE_LIMITED', retry_after=retry)
+        raise _CommitBeforeRejectError('RATE_LIMITED', retry_after=retry)
 
     account = await find_human(db, credentials.email, lock=True)
     active = (
@@ -157,7 +169,7 @@ async def _login(
     audit.record_account_event(
         db, request_id=request_id, event='login', source='web', reason_code=code, outcome='rejected'
     )
-    return ContractFailureError(code)
+    raise _CommitBeforeRejectError(code)
 
 
 async def _change_password(
@@ -168,24 +180,24 @@ async def _change_password(
     new_password: str,
     hashed: str,
     limiter: FailureLimit | None,
+    started_at: datetime,
     request_id: UUID,
-) -> IssuedSession | ContractFailureError:
+) -> IssuedSession:
     account = principal.account
-    now = now_utc()
-    code = None
-    retry = 0
-    if limiter is not None:
-        retry = await limiter.retry_after(db, now=now)
-        if retry:
-            code = 'RATE_LIMITED'
-        elif not await verify_password(current_password or '', account.password_hash):
-            code = 'INVALID_CREDENTIALS'
-            await limiter.record(db, now=now_utc())
-
-    if code is None and await verify_password(new_password, account.password_hash):
+    retry = await limiter.retry_after(db, now=started_at) if limiter is not None else 0
+    if retry:
+        code = 'RATE_LIMITED'
+    elif limiter is not None and not await verify_password(current_password or '', account.password_hash):
+        code = 'INVALID_CREDENTIALS'
+    elif await verify_password(new_password, account.password_hash):
         code = 'INVALID_PAYLOAD'
+    else:
+        code = None
 
+    now = now_utc()
     if code is not None:
+        if code == 'INVALID_CREDENTIALS' and limiter is not None:
+            await limiter.record(db, now=now)
         audit.record_account_event(
             db,
             request_id=request_id,
@@ -196,13 +208,12 @@ async def _change_password(
             reason_code=code,
             outcome='rejected',
         )
-        return ContractFailureError(code, retry_after=retry)
+        raise _CommitBeforeRejectError(code, retry_after=retry)
 
-    now = now_utc()
     if account.temporary_password_expires_at is not None and now >= account.temporary_password_expires_at:
-        return ContractFailureError('TEMPORARY_PASSWORD_EXPIRED')
+        raise _CommitBeforeRejectError('TEMPORARY_PASSWORD_EXPIRED')
     if now >= principal.session.expires_at:
-        return ContractFailureError('SESSION_EXPIRED')
+        raise _CommitBeforeRejectError('SESSION_EXPIRED')
     account = await replace_password(db, account.id, hashed=hashed, temporary=False, now=now)
     session = issue_session(db, account, now=now)
     audit.record_account_event(

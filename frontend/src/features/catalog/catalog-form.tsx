@@ -1,0 +1,53 @@
+import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+
+import { catalogError } from '@/api/catalog'
+
+export function CatalogForm({
+  title,
+  save,
+  refresh,
+  done,
+  saveDisabled = false,
+  loadError,
+  children,
+}: {
+  title: string
+  save: (form: FormData) => Promise<unknown>
+  refresh: QueryKey[]
+  done: () => void
+  saveDisabled?: boolean
+  loadError?: Error | null
+  children: ReactNode
+}) {
+  const client = useQueryClient()
+  const action = useMutation({
+    mutationFn: save,
+    onSuccess: async () => {
+      await Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
+      done()
+    },
+  })
+  const error = action.error ?? loadError
+  return (
+    <form
+      className="stack rounded-lg border bg-white p-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        action.mutate(new FormData(event.currentTarget))
+      }}
+    >
+      <h2>{title}</h2>
+      {children}
+      <div className="flex gap-3">
+        <button className="primary" disabled={action.isPending || saveDisabled}>
+          저장
+        </button>
+        <button type="button" onClick={done}>
+          취소
+        </button>
+      </div>
+      {error && <p role="alert">{catalogError(error)}</p>}
+    </form>
+  )
+}

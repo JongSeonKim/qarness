@@ -3,10 +3,10 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from backend.app.catalog import model as catalog_model
-from backend.app.catalog.crud import assets as assets_crud
-from backend.app.catalog.domain.assets import ToolContent as ToolContent
-from backend.app.catalog.domain.assets import ToolView as ToolView
+from backend.app.catalog.crud import tools as tools_crud
 from backend.app.catalog.domain.projects import ToolNameTakenError as ToolNameTakenError
+from backend.app.catalog.domain.tools import ToolContent as ToolContent
+from backend.app.catalog.domain.tools import ToolView as ToolView
 from backend.app.catalog.service import revisions
 
 if TYPE_CHECKING:
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 async def list_tools(db: AsyncSession, project_id: UUID) -> list[ToolView]:
-    return list(starmap(_tool_view, await assets_crud.list_tools(db, project_id)))
+    return list(starmap(_tool_view, await tools_crud.list_tools(db, project_id)))
 
 
 def _tool_view(head: catalog_model.Tool, revision: catalog_model.ToolRevision) -> ToolView:
@@ -25,7 +25,7 @@ def _tool_view(head: catalog_model.Tool, revision: catalog_model.ToolRevision) -
 
 
 async def read_tool(db: AsyncSession, project_id: UUID, tool_id: UUID) -> ToolView | None:
-    row = await assets_crud.tool_revision(db, project_id, tool_id)
+    row = await tools_crud.tool_revision(db, project_id, tool_id)
     return _tool_view(*row) if row is not None else None
 
 
@@ -37,7 +37,7 @@ async def create_tool(db: AsyncSession, project_id: UUID, content: ToolContent, 
 async def update_tool(
     db: AsyncSession, project_id: UUID, tool_id: UUID, content: ToolContent, *, expected_revision: int, actor_id: UUID
 ) -> ToolView | None:
-    row = await assets_crud.tool_revision(db, project_id, tool_id)
+    row = await tools_crud.tool_revision(db, project_id, tool_id)
     if row is None:
         return None
     head, revision = row
@@ -59,5 +59,5 @@ async def _save_tool(db: AsyncSession, head: catalog_model.Tool, content: ToolCo
         body_markdown=content.body_markdown,
         created_by=actor_id,
     )
-    await assets_crud.insert_tool_revision(db, head, revision)
+    await tools_crud.insert_tool_revision(db, head, revision)
     return _tool_view(head, revision)

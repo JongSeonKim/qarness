@@ -60,18 +60,19 @@ SystemReader = Annotated[Principal, Depends(_permitted('console.system.read', ad
 async def _project_reader(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
     actor = await _current_actor(request, db)
     await sessions.require_permission(db, actor, 'console.qa.read')
-    scope = await sessions.project_scope(db, actor)
-    if scope is not None and project_id not in scope:
-        raise ContractFailureError('NOT_FOUND')
+    await sessions.authorized_project_scope(db, actor, project_id)
     return actor
 
 
-async def _project_item_reader(request: Request, db: CurrentReadSession, project_id: UUID, item_id: UUID) -> Principal:
+async def _read_project_with_item_id(
+    request: Request, db: CurrentReadSession, project_id: UUID, item_id: UUID
+) -> Principal:
+    # FastAPI validates both path IDs before running the shared authorization.
     return await _project_reader(request, db, project_id)
 
 
 ProjectReader = Annotated[Principal, Depends(_project_reader)]
-ProjectItemReader = Annotated[Principal, Depends(_project_item_reader)]
+ProjectItemReader = Annotated[Principal, Depends(_read_project_with_item_id)]
 
 
 @dataclass(frozen=True, slots=True)

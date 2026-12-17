@@ -11,7 +11,7 @@ from backend.app.console.schema.catalog import (
     TargetList,
     TargetListChange,
 )
-from backend.app.console.service import catalog_responses, project_access
+from backend.app.console.service import catalog_responses, project_access, write_access
 from backend.app.system.service import audit
 from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -50,7 +50,7 @@ async def create_project(
     identity: SessionIdentity, sessions: SessionFactory, body: CreateProject, event_id: UUID
 ) -> ProjectView:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
+        actor = await write_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
         try:
             project = await catalog_projects.create_project(db, key=body.key, name=body.name)
         except catalog_projects.ProjectKeyTakenError:
@@ -73,7 +73,7 @@ async def rename_project(
     event_id: UUID,
 ) -> ProjectDetail:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
+        actor = await write_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
         project = await project_access.project_for(db, actor, project_id, lock=True)
         if await catalog_projects.rename_project(db, project.id, name=body.name):
             project = replace(project, name=body.name)
@@ -96,7 +96,7 @@ async def replace_sut_targets(
     event_id: UUID,
 ) -> TargetList:
     async with request_transaction(sessions) as db:
-        actor = await project_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
+        actor = await write_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
         project = await project_access.project_for(db, actor, project_id, lock=True)
         previous = project.sut_targets_version
         try:
