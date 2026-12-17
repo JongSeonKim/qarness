@@ -23,9 +23,6 @@ export const auditEventLabels: Record<AuditEvent, string> = {
   session_conflict: '세션 충돌',
   defaults_saved: '기본 설정 저장',
   defaults_applied: '기본 설정 적용',
-  release_checked: '릴리스 검사',
-  release_approved: '릴리스 승인',
-  release_disabled: '릴리스 승인 철회',
   install_guide_url_changed: '설치 안내 주소 변경',
   round_assignees_changed: '회차 담당자 변경',
 }

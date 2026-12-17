@@ -27,9 +27,6 @@ class AuditEvent(StrEnum):
     SESSION_CONFLICT = 'session_conflict'
     DEFAULTS_SAVED = 'defaults_saved'
     DEFAULTS_APPLIED = 'defaults_applied'
-    RELEASE_CHECKED = 'release_checked'
-    RELEASE_APPROVED = 'release_approved'
-    RELEASE_DISABLED = 'release_disabled'
     INSTALL_GUIDE_URL_CHANGED = 'install_guide_url_changed'
     ROUND_ASSIGNEES_CHANGED = 'round_assignees_changed'
 

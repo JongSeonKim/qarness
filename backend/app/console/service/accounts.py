@@ -23,7 +23,6 @@ from backend.app.user.service.sessions import (
     IssuedSession,
     Principal,
     assigned_projects,
-    effective_permissions,
     issue_session,
     now_utc,
 )
@@ -99,11 +98,6 @@ async def current_user(db: AsyncSession, principal: Principal) -> CurrentUser:
         ],
         admin_counts=AdminCounts(active_admin_count=await count_active_admins(db)) if admin else None,
     )
-
-
-async def require_user_manager(db: AsyncSession, principal: Principal) -> None:
-    if principal.role != 'admin' or 'console.user.manage' not in await effective_permissions(db, principal):
-        raise ContractFailureError('FORBIDDEN')
 
 
 async def create_user(

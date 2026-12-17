@@ -90,10 +90,10 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('role', 'revision'),
     )
     op.create_table(
-        'installation',
+        'instance',
         sa.Column('singleton', sa.Boolean(), nullable=False),
         sa.Column('instance_id', sa.Text(), nullable=False),
-        sa.CheckConstraint('singleton', name='ck_installation_singleton'),
+        sa.CheckConstraint('singleton', name='ck_instance_singleton'),
         sa.PrimaryKeyConstraint('singleton'),
     )
     op.create_table('permission', sa.Column('code', sa.Text(), nullable=False), sa.PrimaryKeyConstraint('code'))
@@ -326,43 +326,10 @@ def upgrade() -> None:
     )
     op.add_column('project', sa.Column('sut_targets_version', sa.Integer(), server_default='0', nullable=False))
     op.add_column('project', sa.Column('last_tc_no', sa.Integer(), server_default='0', nullable=False))
-    op.create_table(
-        'release_check',
-        sa.Column('request_id', sa.Uuid(), nullable=False),
-        sa.Column('kind', sa.Text(), nullable=False),
-        sa.Column('target', sa.Text(), nullable=False),
-        sa.Column('window_start', sa.DateTime(timezone=True), nullable=False),
-        sa.Column('window_end', sa.DateTime(timezone=True), nullable=False),
-        sa.Column('phase', sa.Text(), nullable=False),
-        sa.Column('checked_at', sa.DateTime(timezone=True), nullable=False),
-        sa.Column('count', sa.BigInteger(), nullable=True),
-        sa.CheckConstraint(
-            "kind IN ('legacy_cookie', 'author_credential', 'database_instance', 'evidence_bucket')",
-            name='ck_release_check_kind',
-        ),
-        sa.CheckConstraint(
-            "(kind, target) IN (('legacy_cookie', 'web_session'), ('author_credential', 'author_api'), "
-            "('database_instance', 'controller_db'), ('evidence_bucket', 'evidence_store'))",
-            name='ck_release_check_target',
-        ),
-        sa.CheckConstraint(
-            "(phase = 'first' AND count IS NOT NULL AND count = 1) OR "
-            "(phase = 'repeat' AND count IS NOT NULL AND count > 0) OR (phase = 'suppressed' AND count IS NULL)",
-            name='ck_release_check_phase_count',
-        ),
-        sa.CheckConstraint(
-            'window_end > window_start AND MOD(EXTRACT(EPOCH FROM window_start), 60) = 0 '
-            'AND MOD(EXTRACT(EPOCH FROM window_end), 60) = 0 '
-            "AND (phase = 'suppressed' OR window_end = window_start + INTERVAL '60 seconds')",
-            name='ck_release_check_window',
-        ),
-        sa.PrimaryKeyConstraint('kind', 'target', 'window_start', 'phase'),
-    )
-    seed_installation()
+    seed_instance()
 
 
 def downgrade() -> None:
-    op.drop_table('release_check')
     op.drop_column('project', 'last_tc_no')
     op.drop_column('project', 'sut_targets_version')
     op.drop_table('tc_revision_tool')
@@ -383,7 +350,7 @@ def downgrade() -> None:
     op.drop_table('account_permission')
     op.drop_table('role')
     op.drop_table('permission')
-    op.drop_table('installation')
+    op.drop_table('instance')
     op.drop_table('guide')
     op.drop_table('evidence_rule')
     op.drop_index('ix_audit_at_id', table_name='audit')
@@ -393,9 +360,9 @@ def downgrade() -> None:
 
 # E05 at qarness-bmad 2d4b7e1. Guide rules adapted from qarness-legacy
 # 10eed96d backend/app/guide/content/{runner,orchestrator,author,evidence-kind}.md.
-def seed_installation() -> None:
+def seed_instance() -> None:
     op.bulk_insert(
-        sa.table('installation', sa.column('singleton', sa.Boolean), sa.column('instance_id', sa.Text)),
+        sa.table('instance', sa.column('singleton', sa.Boolean), sa.column('instance_id', sa.Text)),
         [{'singleton': True, 'instance_id': settings.INSTANCE_ID}],
     )
     roles = ('admin', 'user', 'agent')

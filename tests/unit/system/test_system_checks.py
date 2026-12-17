@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from backend.app.console.service import operations
-from backend.app.system.service import installation
+from backend.app.system.service import instance
 from backend.core import system_checks
 
 pytestmark = pytest.mark.unit
@@ -18,7 +18,7 @@ _VECTORS = yaml.safe_load(
     (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'operations.yaml').read_text(encoding='utf-8')
 )['web_system_checks']
 _AS_OF = datetime(2026, 12, 17, tzinfo=UTC)
-_VERSION = installation.DatabaseVersion('18.1', '0001')
+_VERSION = instance.DatabaseVersion('18.1', '0001')
 
 
 @pytest.mark.parametrize(('age', 'error', 'status', 'reported_error'), _VECTORS)
@@ -57,7 +57,7 @@ async def test_timed_out_storage_does_not_overlap_or_delay_database() -> None:
 
     checks = system_checks.SystemChecks()
 
-    def database() -> installation.DatabaseVersion:
+    def database() -> instance.DatabaseVersion:
         if checks.storage is not None:
             event = checked_during_timeout if checks.storage.error == 'timeout' else checked_after_recovery
             event.set()
@@ -103,7 +103,7 @@ async def test_default_check_schedule_and_deadline(monkeypatch: pytest.MonkeyPat
         storage_starts.append(clock)
         await asyncio.sleep(0)
 
-    async def database() -> installation.DatabaseVersion:
+    async def database() -> instance.DatabaseVersion:
         database_starts.append(clock)
         await can_finish.wait()
         return _VERSION

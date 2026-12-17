@@ -24,7 +24,7 @@ async def test_public_install_guide_vectors(
     monkeypatch.setattr(registrar.settings, 'INSTALL_GUIDE_URL', value)
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     gate = AsyncMock(side_effect=AssertionError('unexpected installation lookup'))
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', gate)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', gate)
     app = registrar.register_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         public = await client.get('/settings/help')

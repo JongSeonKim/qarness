@@ -3,48 +3,51 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from backend.app.console.api.v1.accounts.contract import AccountRoute, account_errors
-from backend.app.console.api.v1.accounts.security import principal_for
+from backend.app.console.api.responses import account_errors
 from backend.app.console.schema.operations import AuditPage, AuditQuery, SystemInfo
 from backend.app.console.service import operations
-from backend.app.user.service import sessions
+from backend.app.user.security import SystemReader
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.conf import settings
 from backend.database.db import CurrentReadSession
 
-router = APIRouter(route_class=AccountRoute)
+router = APIRouter()
 
 
-async def require_system_reader(request: Request, db: CurrentReadSession) -> sessions.Principal:
-    actor = await principal_for(request, db)
-    if actor.role != 'admin' or 'console.system.read' not in await sessions.effective_permissions(db, actor):
-        raise ContractFailureError('FORBIDDEN')
-    return actor
+def audit_query(request: Request, query: Annotated[AuditQuery, Query()]) -> AuditQuery:
+    params = request.query_params
+    if len(params) != len(params.multi_items()):
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return query
 
 
-SystemReader = Annotated[sessions.Principal, Depends(require_system_reader)]
+AuditFilters = Annotated[AuditQuery, Depends(audit_query)]
+
+
+def _cursor_key() -> bytes | None:
+    signing_key = settings.JWT_SIGNING_KEY
+    return signing_key.get_secret_value().encode() if signing_key is not None else None
+
+
+AuditCursorKey = Annotated[bytes | None, Depends(_cursor_key)]
 
 
 @router.get('/audit-events', responses=account_errors(401, 403, 409, 422, 503))
 async def list_console_audit_events(
-    request: Request, actor: SystemReader, db: CurrentReadSession, query: Annotated[AuditQuery, Query()]
+    actor: SystemReader, db: CurrentReadSession, query: AuditFilters, cursor_key: AuditCursorKey
 ) -> AuditPage:
-    params = request.query_params
-    if len(params) != len(params.multi_items()):
-        raise ContractFailureError('INVALID_PAYLOAD')
-    signing_key = settings.JWT_SIGNING_KEY
     return await operations.read_audit_page(
         db,
         actor.account.id,
         query,
         now=datetime.now(UTC),
         instance_id=settings.INSTANCE_ID,
-        cursor_key=signing_key.get_secret_value().encode() if signing_key is not None else None,
+        cursor_key=cursor_key,
     )
 
 
-@router.get('/system', dependencies=[Depends(require_system_reader)], responses=account_errors(401, 403, 409, 503))
-async def read_console_system(request: Request) -> SystemInfo:
+@router.get('/system', responses=account_errors(401, 403, 409, 503))
+async def read_console_system(request: Request, _actor: SystemReader) -> SystemInfo:
     return operations.read_system_info(
         request.app.state.system_checks, as_of=datetime.now(UTC), channel=settings.DEPLOYMENT_CHANNEL
     )

@@ -48,7 +48,7 @@ async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', dist)
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value='ready'))
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
     ) as client:
@@ -66,7 +66,7 @@ async def test_readiness_reports_unknown_installation_as_unavailable(
 ) -> None:
     """Fail closed on an unexpected error from the installation adapter."""
     failure = Mock(side_effect=KeyError('private configuration detail'))
-    monkeypatch.setattr(registrar.installation, 'async_db_session', failure)
+    monkeypatch.setattr(registrar.entry_gate, 'async_db_session', failure)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         get = await client.get('/ready')
         head = await client.head('/ready')
@@ -88,7 +88,7 @@ async def test_gate_blocks_api_before_routing_or_body_validation(
     from backend.common.response.contract_error import ContractError
 
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value=state))
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
     ) as client:
@@ -116,7 +116,7 @@ async def test_help_bypasses_installation_state_and_preserves_safe_query(
     state = AsyncMock(side_effect=AssertionError('Public help queried installation'))
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', state)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', state)
     (tmp_path / 'help.html').write_text('<h1>도움말</h1>')
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
@@ -147,7 +147,7 @@ async def test_help_alias_contract_vectors(
 ) -> None:
     """Redirect to the contract URL in every state and leave fragment inheritance to the browser."""
     lookup = AsyncMock(return_value=state)
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', lookup)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', lookup)
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
@@ -179,7 +179,7 @@ async def test_html_preflight_obeys_entry_gate(state: str, status: int, monkeypa
     """Apply the entry state to CORS preflights on HTML routes."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'MIDDLEWARE_CORS', True)
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value=state))
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
     ) as client:

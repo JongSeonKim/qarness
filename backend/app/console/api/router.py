@@ -1,32 +1,30 @@
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 
+from backend.app.console.api.responses import account_errors
 from backend.app.console.api.v1.accounts import session, users
-from backend.app.console.api.v1.accounts.contract import AccountRoute, account_errors
-from backend.app.console.api.v1.accounts.security import principal_for
 from backend.app.console.api.v1.catalog import views as catalog
 from backend.app.console.api.v1.operations import environment, views
+from backend.app.user.security import CurrentActor  # ruff:ignore[typing-only-first-party-import]
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.conf import settings
-from backend.database.db import CurrentReadSession  # ruff:ignore[typing-only-first-party-import]
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from backend.common.response.openapi import OpenAPIResponses
 
-_boundary = APIRouter(route_class=AccountRoute)
+_boundary = APIRouter()
 
 
 @_boundary.api_route('/{path:path}', methods=['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], include_in_schema=False)
-async def guard_unimplemented_console_route(request: Request, db: CurrentReadSession) -> None:
+def guard_unimplemented_console_route(_actor: CurrentActor) -> None:
     # Preserve the session boundary for reserved console URLs before their features land.
-    await principal_for(request, db)
     raise ContractFailureError('NOT_FOUND')
 
 
-_author = APIRouter(route_class=AccountRoute)
+_author = APIRouter()
 
 
 @_author.post('/tools/{tool}', responses=account_errors(401, 409, 503))

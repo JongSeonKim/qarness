@@ -16,9 +16,9 @@ import yaml
 from sqlalchemy import select, text, update
 
 from backend.app.catalog.model import Project
-from backend.app.console.api.v1.accounts.security import COOKIE_NAME
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, WebSession
+from backend.app.user.security import COOKIE_NAME
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
 from tests.support.console_accounts import (
@@ -227,7 +227,7 @@ async def test_me_projects_use_live_roles_and_assignments(
         assert updated.json()['adminCounts'] == {'activeAdminCount': 2}
 
 
-async def test_legacy_cookie_and_key_cannot_authenticate(administrator: UUID) -> None:
+async def test_unrecognized_credentials_cannot_authenticate(administrator: UUID) -> None:
     """Reject synthetic 58010 credentials once installation has reached ready."""
     async with client_for_console() as client:
         legacy_cookies = f'qarness_access={secrets.token_urlsafe(24)}; qarness_refresh={secrets.token_urlsafe(24)}'

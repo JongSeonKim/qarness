@@ -16,13 +16,12 @@ from sqlalchemy import select, text, update
 from backend.app.catalog.model import Project
 from backend.app.console.api.v1.operations import views
 from backend.app.console.schema.operations import AuditItem
-from backend.app.release.service import checks
-from backend.app.system.model import Audit, Installation
+from backend.app.system.model import Audit, Instance
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
-from backend.core import installation, isolation_checks, registrar, system_checks
-from backend.core.installation import EntryState
+from backend.core import registrar, storage, system_checks
+from backend.core.entry_gate import EntryState
 from tests.support.console_accounts import (
     API,
     ORIGIN,
@@ -34,8 +33,6 @@ from tests.support.console_accounts import (
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-    from backend.app.release.domain.checks import Phase
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
@@ -89,7 +86,7 @@ async def test_operations_permissions(
 ) -> None:
     """Apply entry, active human session, role and effective permission checks to both views."""
     if entry != 'ready':
-        monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value=EntryState(entry)))
+        monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=EntryState(entry)))
     async with isolated_db.begin() as db:
         token = await _audit_reader(db, role, session, permissions)
     async with client_for_console() as client:
@@ -353,7 +350,7 @@ async def test_audit_cursors(
                 token = await _audit_reader(db, 'admin', 'full', ['console.system.read'])
         elif change == 'instance':
             async with isolated_db.begin() as db:
-                await db.execute(update(Installation).values(instance_id='qarness-web-ci-another'))
+                await db.execute(update(Instance).values(instance_id='qarness-web-ci-another'))
             monkeypatch.setattr(registrar.settings, 'INSTANCE_ID', 'qarness-web-ci-another')
             token = await _token(isolated_db, administrator)
         elif change == 'tamper':
@@ -396,13 +393,13 @@ async def test_system_uses_startup_checks_across_tabs(
 ) -> None:
     """Share the injected storage client with readiness and reuse startup diagnostics across views."""
     token = await _token(isolated_db, administrator)
-    evidence = installation.create_evidence_client(registrar.settings)
+    evidence = storage.create_evidence_client(registrar.settings)
     assert evidence is not None
     factory = Mock()
-    storage = AsyncMock(wraps=installation.check_evidence_storage)
+    storage_probe = AsyncMock(wraps=storage.check_evidence_storage)
     database = AsyncMock(wraps=system_checks.check_database)
-    monkeypatch.setattr(installation, 'create_evidence_client', factory)
-    monkeypatch.setattr(installation, 'check_evidence_storage', storage)
+    monkeypatch.setattr(storage, 'create_evidence_client', factory)
+    monkeypatch.setattr(storage, 'check_evidence_storage', storage_probe)
     monkeypatch.setattr(system_checks, 'check_database', database)
     app = registrar.register_app(evidence_client=evidence)
     clockwork = app.state.system_checks
@@ -417,7 +414,7 @@ async def test_system_uses_startup_checks_across_tabs(
                 response = await client.get(f'{API}/system', headers=session_cookie(token))
                 assert response.status_code == 200
                 info = response.json()
-                assert info['approvedReleases'] == []
+                assert 'approvedReleases' not in info
                 assert info['database']['status'] == 'connected'
                 assert info['database']['schemaRevision'] == '0001'
                 assert info['evidenceStorage']['status'] == 'connected'
@@ -429,29 +426,8 @@ async def test_system_uses_startup_checks_across_tabs(
             assert response.json()['evidenceStorage']['errorCode'] == 'access_denied'
             assert response.json()['database']['status'] == 'connected'
     factory.assert_not_called()
-    assert storage.await_args_list == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 6
-    database.assert_awaited_once()
-
-
-@pytest.mark.parametrize('phase', ['first', 'suppressed'])
-async def test_isolation_events_are_hidden_from_s13(
-    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], phase: Phase
-) -> None:
-    """Withhold internal isolation rows from the unfiltered list, lookup by ID, and public filters."""
-    at = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=1)
-    request_id = uuid4()
-    row = checks.RejectionRecord(
-        'legacy_cookie', request_id, at, at + timedelta(minutes=1), phase, at, 1 if phase == 'first' else None
+    assert (
+        storage_probe.await_args_list
+        == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 6
     )
-    assert await isolation_checks.store_rejections(isolated_db, registrar.settings.INSTANCE_ID, [row])
-    headers = session_cookie(await _token(isolated_db, administrator))
-    event = 'stack_isolation_rejected' if phase == 'first' else 'stack_isolation_suppressed'
-    async with client_for_console() as client:
-        url = f'{API}/audit-events'
-        listing = await client.get(url, headers=headers)
-        lookup = await client.get(url, headers=headers, params={'requestId': str(request_id)})
-        filtered = await client.get(url, headers=headers, params={'event': event})
-    assert listing.status_code == lookup.status_code == 200
-    assert all(item['requestId'] != str(request_id) for item in listing.json()['items'])
-    assert lookup.json()['items'] == []
-    assert_contract_error(filtered, 422, 'INVALID_PAYLOAD')
+    database.assert_awaited_once()

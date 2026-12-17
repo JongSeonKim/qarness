@@ -26,11 +26,6 @@ async def project_scope(db: AsyncSession, actor: sessions.Principal) -> list[UUI
     return None if actor.role == 'admin' else await sessions.assigned_projects(db, actor.account.id)
 
 
-async def require_permission(db: AsyncSession, actor: sessions.Principal, code: str, *, admin: bool = False) -> None:
-    if (admin and actor.role != 'admin') or code not in await sessions.effective_permissions(db, actor):
-        raise ContractFailureError('FORBIDDEN')
-
-
 async def project_for(
     db: AsyncSession, actor: sessions.Principal, project_id: UUID, *, lock: bool = False
 ) -> projects.ProjectRecord:

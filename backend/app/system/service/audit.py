@@ -108,37 +108,3 @@ def record_project_event(
             outcome=AuditOutcome.SUCCESS,
         ),
     )
-
-
-def record_isolation_rejection(
-    db: AsyncSession,
-    *,
-    kind: str,
-    target: str,
-    request_id: UUID,
-    at: datetime,
-    window_start: datetime,
-    window_end: datetime,
-    phase: str,
-    count: int | None,
-) -> None:
-    audit_crud.insert_event(
-        db,
-        system_model.Audit(
-            id=uuid4(),
-            event='stack_isolation_suppressed' if phase == 'suppressed' else 'stack_isolation_rejected',
-            source='system',
-            subject_type='instance',
-            request_id=request_id,
-            outcome=AuditOutcome.REJECTED,
-            reason_code=kind.upper(),
-            at=at,
-            details={
-                'target': target,
-                'window_start': window_start.isoformat(),
-                'window_end': window_end.isoformat(),
-                'phase': phase,
-                'count': count,
-            },
-        ),
-    )

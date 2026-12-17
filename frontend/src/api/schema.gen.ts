@@ -425,18 +425,11 @@ export interface components {
             /** Activeadmincount */
             activeAdminCount: number;
         };
-        /** ApprovedRelease */
-        ApprovedRelease: {
-            /** Linuxplatform */
-            linuxPlatform: string;
-            /** Runnerrelease */
-            runnerRelease: string;
-        };
         /**
          * AuditEvent
          * @enum {string}
          */
-        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "session_conflict" | "defaults_saved" | "defaults_applied" | "release_checked" | "release_approved" | "release_disabled" | "install_guide_url_changed" | "round_assignees_changed";
+        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "session_conflict" | "defaults_saved" | "defaults_applied" | "install_guide_url_changed" | "round_assignees_changed";
         /** AuditItem */
         AuditItem: {
             /**
@@ -894,8 +887,6 @@ export interface components {
              */
             state: "ready";
             channel: components["schemas"]["DeploymentChannel"];
-            /** Approvedreleases */
-            approvedReleases: components["schemas"]["ApprovedRelease"][];
             evidenceStorage: components["schemas"]["EvidenceStorageStatus"];
             database: components["schemas"]["DatabaseStatus"];
         };
@@ -1164,7 +1155,6 @@ export interface components {
 }
 export type AccessibleProject = components['schemas']['AccessibleProject'];
 export type AdminCounts = components['schemas']['AdminCounts'];
-export type ApprovedRelease = components['schemas']['ApprovedRelease'];
 export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];

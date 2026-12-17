@@ -2,14 +2,14 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select, text
 
-from backend.app.system.model import Installation
+from backend.app.system.model import Instance
 
 if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
 async def read_instance_id(db: AsyncSession, *, lock: bool = False) -> str | None:
-    stmt = select(Installation.instance_id).where(Installation.singleton.is_(True))
+    stmt = select(Instance.instance_id).where(Instance.singleton.is_(True))
     return await db.scalar(stmt.with_for_update() if lock else stmt)
 
 

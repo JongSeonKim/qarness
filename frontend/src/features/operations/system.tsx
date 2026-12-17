@@ -90,19 +90,6 @@ function SystemCards({ info }: { info: SystemInfo }) {
             <Metric name="진입 상태">준비 완료</Metric>
             <Metric name="채널">{info.channel === 'production' ? '운영' : '테스트'}</Metric>
             <Metric name="조회 기준 시각">{checkedTime(info.asOf)}</Metric>
-            <Metric name="플랫폼별 승인 버전">
-              {info.approvedReleases.length > 0 ? (
-                <ul>
-                  {info.approvedReleases.map((release) => (
-                    <li key={release.linuxPlatform}>
-                      {release.linuxPlatform} · {release.runnerRelease}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                '승인 버전 없음'
-              )}
-            </Metric>
           </dl>
         </Card>
         <Card title="증거 저장소">

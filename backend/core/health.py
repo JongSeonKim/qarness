@@ -4,7 +4,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 
 from backend.core.conf import settings
-from backend.core.installation import EntryState
+from backend.core.entry_gate import EntryState
 from backend.utils.serializers import MsgSpecJSONResponse
 
 router = APIRouter(tags=['헬스체크'])

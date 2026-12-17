@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from backend.app.console.api.v1.accounts.security import COOKIE_NAME
+from backend.app.user.security import COOKIE_NAME
 from backend.app.user.service.passwords import TEMPORARY_ALPHABET
 from backend.common.response.contract_error import ContractError
 from backend.core import registrar

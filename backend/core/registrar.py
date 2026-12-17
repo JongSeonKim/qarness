@@ -21,8 +21,8 @@ from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.response.response_schema import RequestValidationErrorResponse
+from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
-from backend.core import installation, isolation_checks, sut_secrets, system_checks
 from backend.core.conf import settings
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -34,6 +34,7 @@ from backend.middleware.concurrency_limit_middleware import (
     collect_external_io_paths,
     collect_uncapped_paths,
 )
+from backend.middleware.contract_cache_middleware import ContractCacheMiddleware
 from backend.middleware.cors_middleware import EntryAwareCORSMiddleware, cors_options, select_cors_policy
 from backend.middleware.entry_gate_middleware import EntryGateMiddleware
 from backend.utils.openapi import ensure_unique_route_names, simplify_operation_ids
@@ -52,43 +53,30 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     """Run controller probes during the application lifespan and close the database pool at shutdown."""
     from backend.database.db import async_db_session, async_engine
 
-    recorder = app.state.isolation_recorder
-    try:
-        await recorder.initialize()
-        task = asyncio.create_task(app.state.run_system_checks())
-        writer_task = asyncio.create_task(recorder.run_writer())
-        rejection_task = asyncio.create_task(
-            isolation_checks.run_replay(async_db_session, settings.INSTANCE_ID, recorder)
-        )
-        audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
-        audit_task = (
-            None
-            if audit_file is None
-            else asyncio.create_task(
-                guide_assets.sync_deployments(
-                    async_db_session,
-                    audit_file,
-                    app.state.install_guide,
-                    instance_id=settings.INSTANCE_ID,
-                    operator=settings.INSTALL_GUIDE_OPERATOR,
-                    request_id=settings.INSTALL_GUIDE_CHANGE_ID,
-                )
+    task = asyncio.create_task(app.state.run_system_checks())
+    audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
+    audit_task = (
+        None
+        if audit_file is None
+        else asyncio.create_task(
+            guide_assets.sync_deployments(
+                async_db_session,
+                audit_file,
+                app.state.install_guide,
+                instance_id=settings.INSTANCE_ID,
+                operator=settings.INSTALL_GUIDE_OPERATOR,
+                request_id=settings.INSTALL_GUIDE_CHANGE_ID,
             )
         )
-        try:
-            yield
-        finally:
-            for worker in (audit_task, task, rejection_task):
-                if worker is not None:
-                    worker.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await worker
-            recorder.stop()
-            with suppress(TimeoutError):
-                async with asyncio.timeout(3):
-                    await writer_task
+    )
+    try:
+        yield
     finally:
-        recorder.close()
+        for worker in (audit_task, task):
+            if worker is not None:
+                worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker
         if app.state.evidence_client is not None:
             app.state.evidence_client.close()
         await async_engine.dispose()
@@ -113,25 +101,17 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     register_logger()
     if evidence_client is None:
         try:
-            evidence_client = installation.create_evidence_client(settings)
+            evidence_client = storage.create_evidence_client(settings)
         except Exception:
             # Keep public liveness and help available when the storage adapter cannot initialize.
             evidence_client = None
-    check_storage = partial(
-        installation.check_evidence_storage, evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID
-    )
+    check_storage = partial(storage.check_evidence_storage, evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID)
     app.state.resolve_sut_secret = partial(
         sut_secrets.resolve, settings.SUT_SECRET_DIRECTORY, settings.SUT_SECRET_VERSIONS, settings.INSTANCE_ID
     )
     app.state.install_guide = install_guide.parse_install_guide(settings.INSTALL_GUIDE_URL)
     app.state.evidence_client = evidence_client
-    app.state.isolation_recorder = isolation_checks.IsolationRecorder(
-        settings.ISOLATION_SPOOL_DIR, settings.INSTANCE_ID, now=partial(datetime.now, UTC)
-    )
-    app.state.report_isolation = app.state.isolation_recorder.report
-    app.state.read_entry_state = partial(
-        installation.read_entry_state, check_storage=check_storage, report=app.state.report_isolation
-    )
+    app.state.read_entry_state = partial(entry_gate.read_entry_state, check_storage=check_storage)
     app.state.system_checks = system_checks.SystemChecks()
     app.state.run_system_checks = partial(
         system_checks.run_checks,
@@ -140,6 +120,7 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),
     )
+    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author')
     register_router(app)
     register_middleware(app)
     register_page(app)
@@ -162,6 +143,7 @@ def register_middleware(app: FastAPI) -> None:
     :return:
     """
     # Install inside the entry gate so setup errors precede request-size checks.
+    app.add_middleware(ContractCacheMiddleware, prefixes=app.state.contract_prefixes)
     app.add_middleware(RequestBodyLimitMiddleware, path_limits=collect_path_limits(app.router))
 
     dist = console_dist()

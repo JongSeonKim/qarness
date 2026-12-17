@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, model_validator
+from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
 from backend.app.console.schema import WireModel, WireOutput
 from backend.app.system.service import (
@@ -178,24 +178,9 @@ class DatabaseStatus(SystemCheck):
         return self
 
 
-class ApprovedRelease(WireOutput):
-    linux_platform: str = Field(pattern=r'\S')
-    runner_release: str = Field(min_length=1, max_length=80)
-
-
-def _ordered_platforms(releases: list[ApprovedRelease]) -> list[ApprovedRelease]:
-    platforms = [release.linux_platform for release in releases]
-    if platforms != sorted(set(platforms)):
-        raise ValueError('Platform identifiers must be sorted and unique')
-    return releases
-
-
 class SystemInfo(WireOutput):
     as_of: UtcOutput
     state: Literal['ready'] = 'ready'
     channel: DeploymentChannel
-    approved_releases: Annotated[
-        list[ApprovedRelease], AfterValidator(_ordered_platforms), Field(json_schema_extra={'uniqueItems': True})
-    ]
     evidence_storage: EvidenceStorageStatus
     database: DatabaseStatus

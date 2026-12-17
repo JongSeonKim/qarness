@@ -25,9 +25,26 @@ _CASES = yaml.safe_load(
 )['web_cases']
 
 
-@pytest.mark.parametrize(
-    ('schema', 'valid', 'payload'), [(_SCHEMAS[name], valid, data) for name, valid, data in _CASES]
-)
+# Keep source vectors intact pending the revised planning contract.
+# Drop vectors dedicated to retired fields and events and project the retained system fields.
+_releases = _CASES[0][2]['approvedReleases']
+_retired_events = {'release_checked', 'release_approved', 'release_disabled'}
+_vectors = []
+for name, valid, data in _CASES:
+    if name == 'SystemInfo':
+        if (
+            data['approvedReleases'] != _releases
+            and set(data) == set(_CASES[0][2])
+            and data['evidenceStorage'] == _CASES[0][2]['evidenceStorage']
+        ):
+            continue
+        data = {key: value for key, value in data.items() if key != 'approvedReleases'}
+    if name == 'AuditQuery' and data.get('event') in _retired_events:
+        continue
+    _vectors.append((_SCHEMAS[name], valid, data))
+
+
+@pytest.mark.parametrize(('schema', 'valid', 'payload'), _vectors)
 def test_operations_web_schema_vectors(schema: type[BaseModel], *, valid: bool, payload: dict[str, object]) -> None:
     """Validate the request and nested response contract against all S13 schema examples."""
     if valid:

@@ -8,9 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from backend.database.base import Base
 
 
-class Installation(Base):
-    __tablename__ = 'installation'
-    __table_args__ = (CheckConstraint('singleton', name='ck_installation_singleton'),)
+class Instance(Base):
+    __tablename__ = 'instance'
+    __table_args__ = (CheckConstraint('singleton', name='ck_instance_singleton'),)
 
     singleton: Mapped[bool] = mapped_column(Boolean, primary_key=True)
     instance_id: Mapped[str] = mapped_column(Text)

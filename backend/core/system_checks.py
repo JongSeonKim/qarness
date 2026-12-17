@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING, Literal
 
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 
-from backend.app.system.service import installation
+from backend.app.system.service import instance
 from backend.common.log import log
-from backend.core.installation import EvidenceBucketOwnerMismatchError
+from backend.core.storage import EvidenceBucketOwnerMismatchError
 from backend.database.db import begin_read_snapshot
 from backend.database.errors import classify_probe_failure
 from backend.utils.concurrency import run_to_completion
@@ -50,23 +50,23 @@ def _error_code(exc: Exception) -> CheckError:
     return 'check_failed'
 
 
-async def check_database(sessions: async_sessionmaker[AsyncSession]) -> installation.DatabaseVersion:
+async def check_database(sessions: async_sessionmaker[AsyncSession]) -> instance.DatabaseVersion:
     async with sessions.begin() as db:
         await begin_read_snapshot(db)
-        return await installation.read_database_version(db)
+        return await instance.read_database_version(db)
 
 
 @dataclass(slots=True)
 class SystemChecks:
     storage: CheckResult[None] | None = None
-    database: CheckResult[installation.DatabaseVersion] | None = None
+    database: CheckResult[instance.DatabaseVersion] | None = None
 
 
 async def run_checks(
     results: SystemChecks,
     *,
     check_storage: Callable[[], Awaitable[None]],
-    check_database: Callable[[], Awaitable[installation.DatabaseVersion]],
+    check_database: Callable[[], Awaitable[instance.DatabaseVersion]],
     now: Callable[[], datetime],
     interval: float = _INTERVAL,
     timeout: float = _TIMEOUT,
@@ -74,7 +74,7 @@ async def run_checks(
     def store_storage(result: CheckResult[None]) -> None:
         results.storage = result
 
-    def store_database(result: CheckResult[installation.DatabaseVersion]) -> None:
+    def store_database(result: CheckResult[instance.DatabaseVersion]) -> None:
         results.database = result
 
     async with asyncio.TaskGroup() as workers:

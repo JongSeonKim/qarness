@@ -67,7 +67,8 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return async_db_session
 
 
-CurrentSessionFactory = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
+type SessionFactory = async_sessionmaker[AsyncSession]
+CurrentSessionFactory = Annotated[SessionFactory, Depends(get_session_factory)]
 
 
 async def get_db() -> AsyncGenerator[AsyncSession]:

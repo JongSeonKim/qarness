@@ -14,7 +14,7 @@ from backend.app.console.schema.operations import (
     EvidenceStorageStatus,
     SystemInfo,
 )
-from backend.app.system.service import audit, installation
+from backend.app.system.service import audit, instance
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
@@ -122,7 +122,6 @@ def read_system_info(checks: SystemChecks, *, as_of: datetime, channel: Deployme
     return SystemInfo(
         as_of=as_of,
         channel=channel,
-        approved_releases=[],
         evidence_storage=EvidenceStorageStatus(
             status=storage_status,
             checked_at=storage_time,
@@ -136,6 +135,6 @@ def read_system_info(checks: SystemChecks, *, as_of: datetime, channel: Deployme
             error_code=db_error,
             engine_version=version.engine_version if version else None,
             schema_revision=version.schema_revision if version else None,
-            expected_revision=installation.EXPECTED_SCHEMA_REVISION,
+            expected_revision=instance.EXPECTED_SCHEMA_REVISION,
         ),
     )
