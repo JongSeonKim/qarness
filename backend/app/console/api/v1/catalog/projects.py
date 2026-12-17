@@ -2,8 +2,8 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from backend.app.console.api.authorized_writes import CreateProjectWrite, RenameProjectWrite, ReplaceSutTargetsWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
-from backend.app.console.api.write_dependencies import NewProject, ProjectRename, SutTargetsWrite
 from backend.app.console.schema.catalog import (
     ProjectDetail,
     ProjectView,
@@ -40,14 +40,14 @@ async def read_console_project(actor: ProjectReader, db: CurrentReadSession, pro
 
 @router.post('/projects', status_code=201, dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
 async def create_console_project(
-    command: NewProject, sessions: CurrentSessionFactory, event_id: RequestId
+    command: CreateProjectWrite, sessions: CurrentSessionFactory, event_id: RequestId
 ) -> ProjectView:
     return await projects.create_project(command.actor.identity, sessions, command.body, event_id)
 
 
 @router.post('/projects/{project_id}', dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
 async def rename_console_project(
-    command: ProjectRename,
+    command: RenameProjectWrite,
     sessions: CurrentSessionFactory,
     project_id: UUID,
     event_id: RequestId,
@@ -57,7 +57,7 @@ async def rename_console_project(
 
 @router.post('/projects/{project_id}/sut-targets', dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
 async def replace_console_sut_targets(
-    command: SutTargetsWrite,
+    command: ReplaceSutTargetsWrite,
     sessions: CurrentSessionFactory,
     project_id: UUID,
     resolve_secret: CurrentSutResolver,

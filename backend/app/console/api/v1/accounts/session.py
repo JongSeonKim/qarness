@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Response
 
+from backend.app.console.api.authorized_writes import ChangePasswordWrite
 from backend.app.console.api.responses import console_errors
-from backend.app.console.api.write_dependencies import PasswordCommand
 from backend.app.console.schema import CurrentUser, Login, LoginResult
 from backend.app.console.service import account_sessions
 from backend.app.user.security import CurrentActor, LogoutActor, RequireOrigin
@@ -39,7 +39,7 @@ async def logout_console(response: Response, actor: LogoutActor, sessions: Curre
 )
 async def change_console_password(
     response: Response,
-    command: PasswordCommand,
+    command: ChangePasswordWrite,
     sessions: CurrentSessionFactory,
     ip: ClientIP,
     event_id: RequestId,

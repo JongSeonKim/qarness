@@ -5,13 +5,13 @@ from fastapi import Depends, Request
 
 
 @dataclass(frozen=True, slots=True)
-class AuditContext:
+class AuditCursorSettings:
     instance_id: str
     cursor_key: bytes | None = field(repr=False)
 
 
-def _audit_context(request: Request) -> AuditContext:
-    return request.app.state.audit_context
+def _audit_cursor_settings(request: Request) -> AuditCursorSettings:
+    return request.app.state.audit_cursor_settings
 
 
-CurrentAuditContext = Annotated[AuditContext, Depends(_audit_context)]
+CurrentAuditCursorSettings = Annotated[AuditCursorSettings, Depends(_audit_cursor_settings)]

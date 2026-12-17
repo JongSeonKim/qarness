@@ -2,8 +2,8 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from backend.app.console.api.authorized_writes import CreateToolWrite, EditToolWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
-from backend.app.console.api.write_dependencies import NewTool, ToolEdit
 from backend.app.console.schema.catalog import ToolOutput
 from backend.app.console.service import tools
 from backend.app.user.security import ProjectItemReader, ProjectReader, RequireOrigin
@@ -25,12 +25,14 @@ async def read_console_tool(
 
 
 @router.post('/projects/{project_id}/tools', status_code=201, dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
-async def create_console_tool(command: NewTool, sessions: CurrentSessionFactory, project_id: UUID) -> ToolOutput:
+async def create_console_tool(
+    command: CreateToolWrite, sessions: CurrentSessionFactory, project_id: UUID
+) -> ToolOutput:
     return await tools.create_tool(command.actor.identity, sessions, project_id, command.body)
 
 
 @router.put('/projects/{project_id}/tools/{item_id}', dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
 async def edit_console_tool(
-    command: ToolEdit, sessions: CurrentSessionFactory, project_id: UUID, item_id: UUID
+    command: EditToolWrite, sessions: CurrentSessionFactory, project_id: UUID, item_id: UUID
 ) -> ToolOutput:
     return await tools.edit_tool(command.actor.identity, sessions, project_id, item_id, command.body)

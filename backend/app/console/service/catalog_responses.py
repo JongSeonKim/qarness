@@ -9,7 +9,6 @@ from backend.app.console.schema.catalog import (
     TargetList,
     TargetView,
     ToolOutput,
-    UserAccess,
 )
 from backend.app.console.service import project_access
 from backend.app.user.service import accounts, sessions
@@ -47,20 +46,6 @@ async def target_list(db: AsyncSession, project_id: UUID, version: int) -> Targe
     return TargetList(
         version=version, targets=[TargetView.model_validate(target, from_attributes=True) for target in targets]
     )
-
-
-async def users_access(db: AsyncSession) -> list[UserAccess]:
-    memberships = await accounts.all_project_assignments(db)
-    return [
-        UserAccess(
-            id=account.id,
-            email=account.email_norm,
-            role='admin' if role == 'admin' else 'user',
-            project_ids=memberships.get(account.id, []),
-        )
-        for account, role in await accounts.list_humans(db)
-        if account.email_norm is not None
-    ]
 
 
 def case_output(view: test_cases.CaseView | None) -> CaseOutput:

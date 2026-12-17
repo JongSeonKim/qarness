@@ -531,6 +531,17 @@ async def test_write_dependency_checks_permission_before_use_case(
     use_case.assert_not_awaited()
 
 
+@pytest.mark.parametrize('resource', ['test-cases', 'tools'])
+async def test_admin_catalog_list_rejects_missing_project(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], resource: str
+) -> None:
+    """Reject a missing project for an administrator with access to all existing projects."""
+    headers = await _headers(isolated_db, administrator)
+    async with client_for_console() as client:
+        response = await client.get(f'{API}/projects/{uuid4()}/{resource}', headers=headers)
+    assert_contract_error(response, 404, 'NOT_FOUND')
+
+
 async def test_project_reader_hides_unassigned_project_before_use_case(
     setup: CatalogSetup, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2,8 +2,8 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from backend.app.console.api.authorized_writes import CreateUserWrite, ReissuePasswordWrite
 from backend.app.console.api.responses import console_errors
-from backend.app.console.api.write_dependencies import NewUser, Reissue
 from backend.app.console.schema import TemporaryPassword, User
 from backend.app.console.service import user_management
 from backend.app.user.security import RequireOrigin, UserManager
@@ -25,7 +25,7 @@ async def list_console_users(_actor: UserManager, db: CurrentReadSession) -> lis
     responses=console_errors(401, 403, 404, 409, 422, 503),
 )
 async def create_console_user(
-    command: NewUser, sessions: CurrentSessionFactory, event_id: RequestId
+    command: CreateUserWrite, sessions: CurrentSessionFactory, event_id: RequestId
 ) -> TemporaryPassword:
     return await user_management.create_user(command.actor.identity, command.body, sessions, event_id)
 
@@ -36,7 +36,7 @@ async def create_console_user(
     responses=console_errors(401, 403, 404, 409, 422, 503),
 )
 async def reissue_console_password(
-    command: Reissue,
+    command: ReissuePasswordWrite,
     user_id: UUID,
     sessions: CurrentSessionFactory,
     event_id: RequestId,

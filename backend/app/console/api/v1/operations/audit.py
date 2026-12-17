@@ -8,7 +8,7 @@ from backend.app.console.schema.audit import AuditPage, AuditQuery
 from backend.app.console.service import audit
 from backend.app.user.security import SystemReader
 from backend.common.exception.contract_failure import ContractFailureError
-from backend.core.audit_cursor import CurrentAuditContext
+from backend.core.audit_cursor import CurrentAuditCursorSettings
 from backend.database.db import CurrentReadSession
 
 router = APIRouter()
@@ -26,13 +26,13 @@ AuditFilters = Annotated[AuditQuery, Depends(audit_query)]
 
 @router.get('/audit-events', responses=console_errors(401, 403, 409, 422, 503))
 async def list_console_audit_events(
-    actor: SystemReader, db: CurrentReadSession, query: AuditFilters, context: CurrentAuditContext
+    actor: SystemReader, db: CurrentReadSession, query: AuditFilters, cursor_settings: CurrentAuditCursorSettings
 ) -> AuditPage:
     return await audit.read_audit_page(
         db,
         actor.account.id,
         query,
         now=datetime.now(UTC),
-        instance_id=context.instance_id,
-        cursor_key=context.cursor_key,
+        instance_id=cursor_settings.instance_id,
+        cursor_key=cursor_settings.cursor_key,
     )

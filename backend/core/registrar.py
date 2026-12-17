@@ -23,7 +23,7 @@ from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.response.response_schema import RequestValidationErrorResponse
 from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
-from backend.core.audit_cursor import AuditContext
+from backend.core.audit_cursor import AuditCursorSettings
 from backend.core.conf import settings
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -116,7 +116,7 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     app.state.read_entry_state = partial(entry_gate.read_entry_state, check_storage=check_storage)
     checks = system_checks.SystemChecks()
     signing_key = settings.JWT_SIGNING_KEY
-    app.state.audit_context = AuditContext(
+    app.state.audit_cursor_settings = AuditCursorSettings(
         settings.INSTANCE_ID, signing_key.get_secret_value().encode() if signing_key is not None else None
     )
     app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)

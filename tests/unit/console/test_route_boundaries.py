@@ -20,7 +20,7 @@ _HTTP_IMPORTS = {
     'backend.common.http.install_cookie',
     'backend.common.response.contract_error.ContractError',
     'backend.common.response.openapi.OpenAPIResponses',
-    'backend.core.audit_cursor.CurrentAuditContext',
+    'backend.core.audit_cursor.CurrentAuditCursorSettings',
     'backend.core.conf.settings',
     'backend.core.sut_secrets.CurrentSutResolver',
     'backend.core.system_checks.CurrentSystemContext',
@@ -39,18 +39,18 @@ _SECURITY_DEPENDENCIES = {
     'UserManager',
 }
 _WRITE_DEPENDENCIES = {
-    'backend.app.console.api.write_dependencies.PasswordCommand',
-    'backend.app.console.api.write_dependencies.NewUser',
-    'backend.app.console.api.write_dependencies.Reissue',
-    'backend.app.console.api.write_dependencies.NewProject',
-    'backend.app.console.api.write_dependencies.ProjectRename',
-    'backend.app.console.api.write_dependencies.SutTargetsWrite',
-    'backend.app.console.api.write_dependencies.AssignmentsWrite',
-    'backend.app.console.api.write_dependencies.RoleWrite',
-    'backend.app.console.api.write_dependencies.NewCase',
-    'backend.app.console.api.write_dependencies.CaseEdit',
-    'backend.app.console.api.write_dependencies.NewTool',
-    'backend.app.console.api.write_dependencies.ToolEdit',
+    'backend.app.console.api.authorized_writes.ChangePasswordWrite',
+    'backend.app.console.api.authorized_writes.CreateUserWrite',
+    'backend.app.console.api.authorized_writes.ReissuePasswordWrite',
+    'backend.app.console.api.authorized_writes.CreateProjectWrite',
+    'backend.app.console.api.authorized_writes.RenameProjectWrite',
+    'backend.app.console.api.authorized_writes.ReplaceSutTargetsWrite',
+    'backend.app.console.api.authorized_writes.ChangeProjectAssignmentsWrite',
+    'backend.app.console.api.authorized_writes.ChangeRoleWrite',
+    'backend.app.console.api.authorized_writes.CreateCaseWrite',
+    'backend.app.console.api.authorized_writes.EditCaseWrite',
+    'backend.app.console.api.authorized_writes.CreateToolWrite',
+    'backend.app.console.api.authorized_writes.EditToolWrite',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',
@@ -115,7 +115,7 @@ def _imported_names(node: ast.Import | ast.ImportFrom, package: str) -> list[tup
 
 def _allowed_import(name: str, path: Path) -> bool:
     if name == 'backend.app.user.security.authorize_write':
-        return path == _ROUTES / 'write_dependencies.py'
+        return path == _ROUTES / 'authorized_writes.py'
     if name in _WRITE_DEPENDENCIES:
         return True
     if name.startswith(_SECURITY_PREFIX):

@@ -1,7 +1,9 @@
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects as catalog_projects
-from backend.app.console.service import catalog_responses
+from backend.app.console.schema.catalog import (
+    UserAccess,
+)
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
 from backend.app.user.service import sessions as user_sessions
@@ -14,7 +16,6 @@ if TYPE_CHECKING:
     from backend.app.console.schema.catalog import (
         ChangeRole,
         ProjectAssignments,
-        UserAccess,
     )
     from backend.app.user.service.sessions import SessionIdentity
     from backend.database import AsyncSession
@@ -22,7 +23,17 @@ if TYPE_CHECKING:
 
 
 async def read_user_access(db: AsyncSession) -> list[UserAccess]:
-    return await catalog_responses.users_access(db)
+    memberships = await accounts.all_project_assignments(db)
+    return [
+        UserAccess(
+            id=account.id,
+            email=account.email_norm,
+            role='admin' if role == 'admin' else 'user',
+            project_ids=memberships.get(account.id, []),
+        )
+        for account, role in await accounts.list_humans(db)
+        if account.email_norm is not None
+    ]
 
 
 async def write_user_access(

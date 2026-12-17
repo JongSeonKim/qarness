@@ -24,7 +24,7 @@ async def project_for(
     return project
 
 
-async def recheck_writer(
+async def recheck_write_permission(
     identity: SessionIdentity, db: AsyncSession, permission: str, *, admin: bool = False
 ) -> Principal:
     actor = await user_sessions.recheck_session(db, identity)
