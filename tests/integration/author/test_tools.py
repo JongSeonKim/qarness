@@ -221,6 +221,7 @@ async def test_author_authentication(
         ('project_list', {'size': 51}),
         ('project_list', {'size': True}),
         ('project_list', {'cursor': None}),
+        ('project_list', {'cursor': '0' * 32}),
         ('project_list', {'cursor': 'x' * 513}),
         ('project_get', {}),
         ('tool_list', {'project_id': 'bad'}),
@@ -628,3 +629,279 @@ async def test_replay_storage_failure_rolls_back_submission(
     assert retried.status_code == 200
     async with isolated_db() as db:
         assert (await db.scalars(select(Proposal.proposal_key))).one() == 'P-1'
+
+
+_PAGE_TOOLS = ('project_list', 'tool_list', 'tc_list')
+_VECTOR_PROJECT = UUID('11111111-1111-4111-8111-111111111111')
+_VECTOR_CASE = UUID('22222222-2222-4222-8222-222222222222')
+
+
+def _page_id(suffix: int) -> UUID:
+    return UUID(int=UUID('00000000-0000-4000-8000-000000000000').int + suffix)
+
+
+async def _vector_headers(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> dict[str, str]:
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/me/author-key', headers=await issue_session_headers(isolated_db, administrator)
+        )
+    assert response.status_code == 201
+    return {'Authorization': f'Bearer {response.json()["secret"]}', 'Idempotency-Key': 'vector-submit'}
+
+
+async def _seed_page(db: AsyncSession, actor: UUID, listing: str, ids: list[int]) -> dict[str, str]:
+    if listing == 'project_list':
+        db.add_all(catalog_model.Project(id=_page_id(id_), project_key=f'P{id_}', name='Fixture') for id_ in ids)
+        return {}
+    db.add(catalog_model.Project(id=_VECTOR_PROJECT, project_key='QA', name='Fixture'))
+    await db.flush()
+    if listing == 'tool_list':
+        db.add_all(
+            catalog_model.Tool(id=_page_id(id_), project_id=_VECTOR_PROJECT, key=f'Tool {id_}', head_revision=1)
+            for id_ in ids
+        )
+        await db.flush()
+        db.add_all(
+            catalog_model.ToolRevision(
+                tool_id=_page_id(id_),
+                revision=1,
+                name=f'Tool {id_}',
+                purpose='page cursor',
+                requires_browser_session=False,
+                body_markdown='',
+                created_by=actor,
+            )
+            for id_ in ids
+        )
+    else:
+        await _seed_cases(db, actor, [(_page_id(id_), f'QA-{id_:03}') for id_ in ids], step_numbers=(1,))
+    return {'project_id': str(_VECTOR_PROJECT)}
+
+
+async def _seed_cases(
+    db: AsyncSession, actor: UUID, items: list[tuple[UUID, str]], *, step_numbers: tuple[int, ...]
+) -> None:
+    db.add_all(
+        catalog_model.TestCase(
+            id=id_, project_id=_VECTOR_PROJECT, key=key, head_revision=1, last_step_no=max(step_numbers)
+        )
+        for id_, key in items
+    )
+    await db.flush()
+    db.add_all(
+        catalog_model.TestCaseRevision(
+            tc_id=id_, revision=1, name='Original', outline_markdown='Original', exclusive_run=False, created_by=actor
+        )
+        for id_, _ in items
+    )
+    await db.flush()
+    db.add_all(
+        catalog_model.TestCaseStep(
+            tc_id=id_, revision=1, position=position, step_no=number, title='Step', body_markdown=''
+        )
+        for id_, _ in items
+        for position, number in enumerate(step_numbers, 1)
+    )
+
+
+@pytest.mark.parametrize('listing', _PAGE_TOOLS)
+@pytest.mark.parametrize(('args', 'status', 'expected'), _VECTORS['author_page_args'])
+async def test_author_page_argument_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    listing: str,
+    args: dict[str, object],
+    status: int,
+    expected: int | str,
+) -> None:
+    """Apply the argument table to all three lists and verify the effective page size."""
+    headers = await _vector_headers(administrator, isolated_db)
+    async with isolated_db.begin() as db:
+        scope = await _seed_page(db, administrator, listing, list(range(1, 52)))
+    async with client_for_console() as client:
+        response = await client.post(f'{_PATH}/{listing}', headers=headers, json=scope | args)
+    if isinstance(expected, str):
+        assert_contract_error(response, status, expected)
+    else:
+        assert response.status_code == status
+        assert len(response.json()['items']) == expected
+
+
+@pytest.mark.parametrize('listing', _PAGE_TOOLS)
+@pytest.mark.parametrize(('visible', 'after', 'size', 'expected', 'cursor'), _VECTORS['author_pages'])
+async def test_author_page_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    listing: str,
+    visible: list[int],
+    after: int | None,
+    size: int,
+    expected: list[int],
+    cursor: int | None,
+) -> None:
+    """Apply UUID ordering, strict lower bounds and next-cursor rules at the HTTP boundary."""
+    headers = await _vector_headers(administrator, isolated_db)
+    async with isolated_db.begin() as db:
+        scope = await _seed_page(db, administrator, listing, visible)
+    args: dict[str, object] = scope | {'size': size}
+    if after is not None:
+        args['cursor'] = str(_page_id(after))
+    async with client_for_console() as client:
+        response = await client.post(f'{_PATH}/{listing}', headers=headers, json=args)
+    assert response.status_code == 200
+    page = response.json()
+    assert [row['id'] for row in page['items']] == [str(_page_id(id_)) for id_ in expected]
+    assert page['next_cursor'] == (str(_page_id(cursor)) if cursor is not None else None)
+
+
+@pytest.mark.parametrize('listing', _PAGE_TOOLS)
+@pytest.mark.parametrize(('visible', 'size', 'cursor'), _VECTORS['author_default_pages'])
+async def test_author_default_page_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    listing: str,
+    visible: int,
+    size: int,
+    cursor: int | None,
+) -> None:
+    """Set a cursor only when the default 50-item page leaves another visible item."""
+    headers = await _vector_headers(administrator, isolated_db)
+    async with isolated_db.begin() as db:
+        args = await _seed_page(db, administrator, listing, list(range(1, visible + 1)))
+    async with client_for_console() as client:
+        response = await client.post(f'{_PATH}/{listing}', headers=headers, json=args)
+    assert response.status_code == 200
+    page = response.json()
+    assert [row['id'] for row in page['items']] == [str(_page_id(id_)) for id_ in range(1, size + 1)]
+    assert page['next_cursor'] == (str(_page_id(cursor)) if cursor is not None else None)
+
+
+async def _vector_stream(body: bytes) -> AsyncIterator[bytes]:
+    yield body[:_MAX_BODY]
+    await asyncio.sleep(0)
+    yield body[_MAX_BODY:]
+
+
+@pytest.mark.parametrize(('transfer', 'size', 'expected', 'code'), _VECTORS['author_body_limits'])
+async def test_author_body_limit_vectors(
+    workspace: Workspace, transfer: str, size: int, expected: str | int, code: str | None
+) -> None:
+    """Enforce the byte boundary for every allowed tool, with either transport mode."""
+    project = {'project_id': str(workspace.project)}
+    payloads = {
+        'guide_get': {},
+        'project_get': project,
+        'project_list': {},
+        'tool_list': project,
+        'tc_list': project,
+        'tool_get': project | {'id': str(workspace.tool.id)},
+        'tc_get': project | {'id': str(workspace.case.id)},
+        'proposal_submit': workspace.proposal(),
+    }
+    headers = workspace.headers | {'Content-Type': 'application/json'}
+    async with client_for_console() as client:
+        for tool, args in payloads.items():
+            content = json.dumps(args).encode().ljust(size, b' ')
+            response = await client.post(
+                f'{_PATH}/{tool}', headers=headers, content=_vector_stream(content) if transfer == 'stream' else content
+            )
+            if code:
+                assert expected == 413
+                assert_contract_error(response, expected, code)
+                assert response.json()['retryable'] is False
+            else:
+                assert expected == 'pass' and response.status_code == 200
+
+
+@pytest.fixture
+async def digest_headers(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> dict[str, str]:
+    """Seed the exact fixed project and TC IDs referenced by the digest vectors."""
+    headers = await _vector_headers(administrator, isolated_db)
+    async with isolated_db.begin() as db:
+        db.add(catalog_model.Project(id=_VECTOR_PROJECT, project_key='QA', name='Fixture'))
+        await db.flush()
+        await _seed_cases(db, administrator, [(_VECTOR_CASE, 'QA-001')], step_numbers=(2, 3))
+    return headers | {'Content-Type': 'application/json'}
+
+
+_DIGEST = _VECTORS['author_digest']
+
+
+async def test_author_digest_exact_bytes(
+    digest_headers: dict[str, str], isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Match the planned digest byte for byte, including ASCII escaping of Korean text."""
+    async with client_for_console() as client:
+        first = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, content=_DIGEST['original'])
+    assert first.status_code == 200
+    async with isolated_db() as db:
+        row = (await db.scalars(select(RequestReplay))).one()
+        assert row.body_digest.hex() == _DIGEST['sha256']
+
+
+@pytest.mark.parametrize(('before', 'after', 'expected'), _DIGEST['variants'])
+async def test_author_digest_variants(digest_headers: dict[str, str], before: str, after: str, expected: str) -> None:
+    """Apply each raw JSON rewrite without losing significant strings or field presence."""
+    raw: str = _DIGEST['original']
+    assert before in raw
+    async with client_for_console() as client:
+        first = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, content=raw)
+        assert first.status_code == 200
+        replayed = await client.post(
+            f'{_PATH}/proposal_submit', headers=digest_headers, content=raw.replace(before, after)
+        )
+    if expected == 'original_receipt':
+        assert replayed.status_code == 200 and replayed.json() == first.json()
+    else:
+        assert_contract_error(replayed, 409, expected)
+
+
+async def test_author_digest_array_order(digest_headers: dict[str, str]) -> None:
+    """Treat a change in step order as a change in the submitted definition."""
+    raw = _DIGEST['original']
+    body = json.loads(raw)
+    body['replacement']['steps'].reverse()
+    async with client_for_console() as client:
+        first = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, content=raw)
+        assert first.status_code == 200
+        replayed = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, json=body)
+    assert_contract_error(replayed, 409, _DIGEST['reversed_steps'])
+
+
+@pytest.mark.parametrize(('before', 'after', 'fresh_code', 'replay_code'), _DIGEST['invalid_numbers'])
+async def test_author_digest_integer_tokens(
+    digest_headers: dict[str, str], before: str, after: str, fresh_code: str, replay_code: str
+) -> None:
+    """Do not coerce strings, decimals or exponents into integer revision or step numbers."""
+    raw: str = _DIGEST['original']
+    assert before in raw
+    modified = raw.replace(before, after)
+    async with client_for_console() as client:
+        first = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, content=raw)
+        assert first.status_code == 200
+        fresh = await client.post(
+            f'{_PATH}/proposal_submit', headers=digest_headers | {'Idempotency-Key': 'fresh-vector'}, content=modified
+        )
+        replayed = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, content=modified)
+    assert_contract_error(fresh, 422, fresh_code)
+    assert_contract_error(replayed, 409 if replay_code == 'REQUEST_CHANGED' else 422, replay_code)
+
+
+async def test_author_cursor_does_not_carry_project_access(
+    workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Reauthorize project access when a previously issued cursor is sent for the next page."""
+    async with isolated_db.begin() as db:
+        await tools.create_tool(
+            db, workspace.project, tools.ToolContent('Another tool', 'Pagination', False, ''), actor_id=workspace.owner
+        )
+    body = {'project_id': str(workspace.project), 'size': 1}
+    async with client_for_console() as client:
+        first = await client.post(f'{_PATH}/tool_list', headers=workspace.headers, json=body)
+        assert first.status_code == 200 and first.json()['next_cursor']
+        async with isolated_db.begin() as db:
+            await _change_access(db, workspace, 'unassigned')
+        second = await client.post(
+            f'{_PATH}/tool_list', headers=workspace.headers, json=body | {'cursor': first.json()['next_cursor']}
+        )
+    assert_contract_error(second, 404, 'NOT_FOUND')

@@ -13,7 +13,9 @@ class GuideArgs(AuthorModel):
 
 
 class Page(AuthorModel):
-    cursor: Annotated[str, StringConstraints(max_length=512)] = ''
+    cursor: Annotated[
+        str, StringConstraints(pattern=r'^(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?$')
+    ] = ''
     size: StrictInt = Field(default=50, ge=1, le=50)
 
 
@@ -52,11 +54,11 @@ class Definition(AuthorModel):
 
 class Results[T: (ProjectResult, Definition)](AuthorModel):
     items: list[T] = Field(max_length=50)
-    next_cursor: Annotated[str, StringConstraints(max_length=512)] | None
+    next_cursor: UUID | None
 
     @classmethod
     def from_rows(cls, rows: list[T], size: int) -> Self:
-        cursor = str(rows[size - 1].id) if len(rows) > size else None
+        cursor = rows[size - 1].id if len(rows) > size else None
         return cls(items=rows[:size], next_cursor=cursor)
 
 
