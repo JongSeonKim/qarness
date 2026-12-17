@@ -90,5 +90,6 @@
 - React 콘솔은 [프런트엔드 스킬](.agents/skills/qarness-web-frontend/SKILL.md), 콘솔 테스트는 [프런트엔드 테스트 스킬](.agents/skills/qarness-web-frontend-test/SKILL.md)을 읽는다.
 
 - 호출자와 사용자가 의존하는 동작을 가장 좁은 계층에서 테스트한다. 선언·구현·기존 테스트를 되풀이하지 않는다.
+- 지운 기능·옛 이름이 없음을 확인하는 시험은 쓰지 않는다. 현행 계약의 동작만 시험한다.
 - Python 서식과 import 순서는 Ruff, 웹은 Prettier와 ESLint를 따른다.
 - 자격 증명과 구독 로그인 자료를 프로세스 인자·로그·에이전트 출력에 남기지 않는다. 자격 증명 파일 내용을 출력하거나 사용자 PC의 실제 설정을 바꾸지 않는다. 테스트에는 임시 설정과 합성 데이터를 쓴다.

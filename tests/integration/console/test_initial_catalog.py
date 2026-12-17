@@ -241,4 +241,4 @@ async def test_disconnected_environment_has_no_current_or_required_version(
     payload = response.json()
     assert payload['connection'] == 'none'
     assert payload['installations'] == []
-    assert {'environmentVersion', 'requiredVersion', 'runnerRelease', 'requiredRelease'}.isdisjoint(payload)
+    assert {'environmentVersion', 'requiredVersion'}.isdisjoint(payload)

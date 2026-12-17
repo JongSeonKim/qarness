@@ -422,7 +422,6 @@ async def test_system_uses_startup_checks_across_tabs(
                 response = await client.get(f'{API}/system', headers=session_cookie(token))
                 assert response.status_code == 200
                 info = response.json()
-                assert 'approvedReleases' not in info
                 assert info['database']['status'] == 'connected'
                 assert info['database']['schemaRevision'] == '0001'
                 assert info['evidenceStorage']['status'] == 'connected'

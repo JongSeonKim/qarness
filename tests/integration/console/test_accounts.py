@@ -2,7 +2,6 @@ import asyncio
 import os
 import pty
 import re
-import secrets
 import sys
 
 from datetime import UTC, datetime, timedelta
@@ -225,20 +224,6 @@ async def test_me_projects_use_live_roles_and_assignments(
         updated = await member.get(f'{API}/me')
         assert updated.json()['accessibleProjects'] == []
         assert updated.json()['adminCounts'] == {'activeAdminCount': 2}
-
-
-async def test_unrecognized_credentials_cannot_authenticate(administrator: UUID) -> None:
-    """Reject synthetic 58010 credentials once the instance is ready."""
-    async with client_for_console() as client:
-        legacy_cookies = f'qarness_access={secrets.token_urlsafe(24)}; qarness_refresh={secrets.token_urlsafe(24)}'
-        assert_contract_error(await client.get(f'{API}/me', headers={'Cookie': legacy_cookies}), 401, 'SESSION_EXPIRED')
-        assert_contract_error(
-            await client.post(
-                '/api/v1/author/tools/guide_get', headers={'Authorization': f'Bearer {secrets.token_urlsafe(24)}'}
-            ),
-            401,
-            'SESSION_EXPIRED',
-        )
 
 
 async def test_login_limit_is_shared_by_normalized_email(administrator: UUID) -> None:
