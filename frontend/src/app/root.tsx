@@ -1,7 +1,8 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { logout, tabUser } from '@/api/accounts'
+import { HelpContent } from '@/app/help'
 import { useSession } from '@/app/session'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { SignIn } from '@/features/accounts/sign-in'
@@ -19,6 +20,20 @@ export function Root() {
     } catch {
       setLogoutError(true)
     }
+  }
+
+  const help = path === '/settings/help'
+  useEffect(() => {
+    if (!help) return
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) void refresh()
+    }
+    window.addEventListener('pageshow', restore)
+    return () => window.removeEventListener('pageshow', restore)
+  }, [help, refresh])
+
+  if (help && (session.isPending || session.isError || session.data.state !== 'full')) {
+    return document.getElementById('help-fallback')?.querySelector('#public-help') ? null : <HelpContent />
   }
 
   if (session.isPending)
@@ -65,18 +80,24 @@ export function Root() {
       <header className="top-bar">
         <nav aria-label="콘솔">
           <Link to="/">qarness-web</Link>
-          {user.isAdmin && (
-            <span className="flex flex-wrap items-center gap-3" role="group" aria-label="관리자">
-              <Link to="/admin/users">사용자</Link>
-              <Link to="/admin/audit">감사 기록</Link>
-              <Link to="/admin/system">시스템 정보</Link>
-            </span>
-          )}
         </nav>
         <nav aria-label="계정">
-          <a href="/settings/help" aria-label="도움말" title="도움말">
-            ?
-          </a>
+          <Link
+            to="/settings/help"
+            aria-label="도움말"
+            className="group relative"
+            aria-current={help ? 'page' : undefined}
+          >
+            <span aria-hidden="true" className="grid size-6 place-items-center rounded-full border">
+              ?
+            </span>
+            <span
+              aria-hidden="true"
+              className="absolute top-full right-0 z-10 hidden w-max rounded bg-zinc-900 px-2 py-1 text-white group-hover:block group-focus-visible:block"
+            >
+              도움말
+            </span>
+          </Link>
           <Link to="/account">{user.email}</Link>
           {tabUser() === user.id ? (
             <button type="button" onClick={() => void endSession()}>
@@ -88,9 +109,47 @@ export function Root() {
         </nav>
       </header>
       {logoutError && <p role="alert">로그아웃하지 못했습니다. 다시 시도하세요.</p>}
-      <main className="content">
-        <Outlet />
-      </main>
+      <div className="mx-auto grid max-w-[1440px] md:grid-cols-[11rem_minmax(0,1fr)]">
+        <nav
+          aria-label="사이드바"
+          className="flex flex-wrap gap-4 border-b p-4 text-sm md:flex-col md:border-r md:border-b-0"
+        >
+          <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="작업">
+            <Link to="/" activeOptions={{ exact: true }}>
+              홈
+            </Link>
+            <Link to="/inbox">받은 일</Link>
+            <Link to="/rounds">회차</Link>
+            <Link to="/proposals">제안</Link>
+          </div>
+          <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="테스트 자산">
+            <Link to="/tcs" search={{ project: undefined }}>
+              TC
+            </Link>
+            <Link to="/tools" search={{ project: undefined }}>
+              Tool 정의
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="내 환경">
+            <Link to="/environment">실행 환경</Link>
+            <Link to="/environment/providers">프로바이더</Link>
+            <Link to="/environment/profiles">Agent 프로필</Link>
+            <Link to="/account">계정 설정</Link>
+          </div>
+          {user.isAdmin && (
+            <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="관리자">
+              <Link to="/admin/projects">프로젝트</Link>
+              <Link to="/admin/users">사용자</Link>
+              <Link to="/admin/permissions">권한</Link>
+              <Link to="/admin/audit">감사 기록</Link>
+              <Link to="/admin/system">시스템 정보</Link>
+            </div>
+          )}
+        </nav>
+        <main className="content w-full min-w-0">
+          <Outlet />
+        </main>
+      </div>
     </>
   )
 }

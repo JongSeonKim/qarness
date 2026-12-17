@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, createUser, reissuePassword, users } from '@/api/accounts'
+import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { formText } from '@/ui/form'
 
@@ -16,6 +17,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const queryKey = ['users', userId] as const
   const roster = useQuery({ queryKey, queryFn: ({ signal }) => users(signal), retry: false })
   const [intent, setIntent] = useState<Intent | null>(null)
+  const projects = useQuery({ ...projectList(userId), enabled: intent?.type === 'create', retry: false })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
@@ -33,14 +35,16 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!intent || intent.type === 'result') return
-    const email = intent.type === 'create' ? formText(new FormData(event.currentTarget), 'email') : intent.user.email
+    const form = new FormData(event.currentTarget)
+    const email = intent.type === 'create' ? formText(form, 'email') : intent.user.email
+    const projectIds = form.getAll('project').map(String)
     setPending(true)
     setError('')
     setNotice('')
     try {
       const value =
         intent.type === 'create'
-          ? await createUser({ email })
+          ? await createUser(projectIds.length ? { email, projectIds } : { email })
           : await reissuePassword(intent.user.userId, { expectedVersion: intent.user.version })
       open({ type: 'result', action: intent.type, value, email })
       void queryClient.invalidateQueries({ queryKey })
@@ -217,6 +221,17 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                         이메일
                         <input type="email" name="email" required maxLength={254} />
                       </label>
+                      {!!projects.data?.length && (
+                        <fieldset>
+                          <legend>접근할 프로젝트 (선택)</legend>
+                          {projects.data.map((project) => (
+                            <label key={project.id} className="flex items-center gap-2">
+                              <input type="checkbox" name="project" value={project.id} />
+                              {project.name}
+                            </label>
+                          ))}
+                        </fieldset>
+                      )}
                     </>
                   ) : (
                     <>

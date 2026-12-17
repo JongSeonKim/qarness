@@ -143,6 +143,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/me/daemon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Initial Environment */
+        get: operations["read_initial_environment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/audit-events": {
         parameters: {
             query?: never;
@@ -170,6 +187,199 @@ export interface paths {
         /** Read Console System */
         get: operations["read_console_system"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Console Projects */
+        get: operations["list_console_projects"];
+        put?: never;
+        /** Create Console Project */
+        post: operations["create_console_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/admin/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Console Managed Projects */
+        get: operations["list_console_managed_projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Console Project */
+        get: operations["read_console_project"];
+        put?: never;
+        /** Rename Console Project */
+        post: operations["rename_console_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/sut-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace Console Sut Targets */
+        post: operations["replace_console_sut_targets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Console User Access */
+        get: operations["read_console_user_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/users/{account_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write Console User Access */
+        put: operations["write_console_user_access"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/users/{account_id}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Write Console User Role */
+        put: operations["write_console_user_role"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/test-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Console Test Cases */
+        get: operations["list_console_test_cases"];
+        put?: never;
+        /** Create Console Test Case */
+        post: operations["create_console_test_case"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/test-cases/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Console Test Case */
+        get: operations["read_console_test_case"];
+        /** Edit Console Test Case */
+        put: operations["edit_console_test_case"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Console Tools */
+        get: operations["list_console_tools"];
+        put?: never;
+        /** Create Console Tool */
+        post: operations["create_console_tool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/tools/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Console Tool */
+        get: operations["read_console_tool"];
+        /** Edit Console Tool */
+        put: operations["edit_console_tool"];
         post?: never;
         delete?: never;
         options?: never;
@@ -277,12 +487,99 @@ export interface components {
             /** Nextcursor */
             nextCursor: string | null;
         };
+        /** BlockedExecution */
+        BlockedExecution: {
+            /**
+             * State
+             * @default blocked
+             * @constant
+             */
+            state: "blocked";
+            /**
+             * Reason
+             * @default not_connected
+             * @constant
+             */
+            reason: "not_connected";
+        };
+        /** CaseChange */
+        CaseChange: {
+            /** Name */
+            name: string;
+            /** Outlinemarkdown */
+            outlineMarkdown: string;
+            /** Exclusiverun */
+            exclusiveRun: boolean;
+            /** Steps */
+            steps: components["schemas"]["StepInput"][];
+            /** Toolids */
+            toolIds?: string[];
+            /** Expectedrevision */
+            expectedRevision: number;
+        };
+        /** CaseInput */
+        CaseInput: {
+            /** Name */
+            name: string;
+            /** Outlinemarkdown */
+            outlineMarkdown: string;
+            /** Exclusiverun */
+            exclusiveRun: boolean;
+            /** Steps */
+            steps: components["schemas"]["StepInput"][];
+            /** Toolids */
+            toolIds?: string[];
+        };
+        /** CaseOutput */
+        CaseOutput: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Outlinemarkdown */
+            outlineMarkdown: string;
+            /** Exclusiverun */
+            exclusiveRun: boolean;
+            /** Steps */
+            steps: components["schemas"]["StepView"][];
+            /** Toolids */
+            toolIds: string[];
+        };
+        /** CatalogItem */
+        CatalogItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+        };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
             /** Newpassword */
             newPassword: string;
             /** Currentpassword */
             currentPassword: string;
+        };
+        /** ChangeRole */
+        ChangeRole: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "user";
         };
         /** ChangeTemporaryPassword */
         ChangeTemporaryPassword: {
@@ -304,6 +601,13 @@ export interface components {
             reason: string;
             /** Retryable */
             retryable: boolean;
+        };
+        /** CreateProject */
+        CreateProject: {
+            /** Name */
+            name: string;
+            /** Key */
+            key: string;
         };
         /** CreateUser */
         CreateUser: {
@@ -365,6 +669,51 @@ export interface components {
          * @enum {string}
          */
         EntryState: "admin_required" | "ready" | "unavailable";
+        /** EnvironmentView */
+        EnvironmentView: {
+            /**
+             * Connection
+             * @default none
+             * @constant
+             */
+            connection: "none";
+            /** Deviceid */
+            deviceId?: null;
+            /**
+             * Generation
+             * @default 0
+             * @constant
+             */
+            generation: 0;
+            /** Lastseenat */
+            lastSeenAt?: null;
+            /**
+             * History
+             * @default []
+             */
+            history: unknown[];
+            /**
+             * Version
+             * @default 0
+             * @constant
+             */
+            version: 0;
+            /** Pendingpairing */
+            pendingPairing?: null;
+            /** Installations */
+            installations: components["schemas"]["InstallOption"][];
+            tcExecution: components["schemas"]["BlockedExecution"];
+            update: components["schemas"]["UpdateStatus"] | null;
+            /**
+             * Sourcematch
+             * @default unknown
+             * @constant
+             */
+            sourceMatch: "unknown";
+            providers: components["schemas"]["Providers"];
+            /** Profiles */
+            profiles: components["schemas"]["UnsetProfile"][];
+        };
         /** EvidenceStorageStatus */
         EvidenceStorageStatus: {
             status: components["schemas"]["CheckStatus"];
@@ -400,6 +749,22 @@ export interface components {
              */
             buildCommit: string;
         };
+        /** InstallOption */
+        InstallOption: {
+            /** Runnerrelease */
+            runnerRelease: string;
+            /** Linuxplatform */
+            linuxPlatform: string;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "test" | "production";
+            /** Recordurl */
+            recordUrl: string;
+            /** Releasenotes */
+            releaseNotes: string;
+        };
         /** Login */
         Login: {
             /**
@@ -420,6 +785,68 @@ export interface components {
             /** Mustchangepassword */
             mustChangePassword: boolean;
         };
+        /** ProjectAssignments */
+        ProjectAssignments: {
+            /** Projectids */
+            projectIds: string[];
+        };
+        /** ProjectDetail */
+        ProjectDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Tccount */
+            tcCount: number;
+            /** Defaultsuturls */
+            defaultSutUrls: {
+                [key: string]: string;
+            } | null;
+            sutTargets: components["schemas"]["TargetList"] | null;
+            /** Accounts */
+            accounts: components["schemas"]["ProjectMember"][];
+        };
+        /** ProjectMember */
+        ProjectMember: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Status */
+            status: string;
+        };
+        /** ProjectName */
+        ProjectName: {
+            /** Name */
+            name: string;
+        };
+        /** ProjectView */
+        ProjectView: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Tccount */
+            tcCount: number;
+        };
+        /** Providers */
+        Providers: {
+            codex: components["schemas"]["UnobservedProvider"];
+            claude: components["schemas"]["UnobservedProvider"];
+        };
         /**
          * ReadinessData
          * @description Public readiness response defined by the E05 contract.
@@ -431,6 +858,24 @@ export interface components {
         ReissuePassword: {
             /** Expectedversion */
             expectedVersion: number;
+        };
+        /** StepInput */
+        StepInput: {
+            /** Title */
+            title: string;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+            /** Stepno */
+            stepNo?: number | null;
+        };
+        /** StepView */
+        StepView: {
+            /** Title */
+            title: string;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+            /** Stepno */
+            stepNo: number;
         };
         /** SystemInfo */
         SystemInfo: {
@@ -451,6 +896,50 @@ export interface components {
             evidenceStorage: components["schemas"]["EvidenceStorageStatus"];
             database: components["schemas"]["DatabaseStatus"];
         };
+        /** TargetInput */
+        TargetInput: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "none" | "account" | "api_key";
+            /** Testaccountref */
+            testAccountRef?: string | null;
+        };
+        /** TargetList */
+        TargetList: {
+            /** Version */
+            version: number;
+            /** Targets */
+            targets: components["schemas"]["TargetView"][];
+        };
+        /** TargetListChange */
+        TargetListChange: {
+            /** Expectedversion */
+            expectedVersion: number;
+            /** Targets */
+            targets: components["schemas"]["TargetInput"][];
+        };
+        /** TargetView */
+        TargetView: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+            /**
+             * Kind
+             * @default none
+             * @enum {string}
+             */
+            kind: "none" | "account" | "api_key";
+            /** Testaccountref */
+            testAccountRef?: string | null;
+        };
         /** TemporaryPassword */
         TemporaryPassword: {
             /**
@@ -467,6 +956,146 @@ export interface components {
             expiresAt: string;
             /** Version */
             version: number;
+        };
+        /** ToolChange */
+        ToolChange: {
+            /** Name */
+            name: string;
+            /** Purpose */
+            purpose: string;
+            /** Requiresbrowsersession */
+            requiresBrowserSession: boolean;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+            /** Expectedrevision */
+            expectedRevision: number;
+        };
+        /** ToolInput */
+        ToolInput: {
+            /** Name */
+            name: string;
+            /** Purpose */
+            purpose: string;
+            /** Requiresbrowsersession */
+            requiresBrowserSession: boolean;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+        };
+        /** ToolOutput */
+        ToolOutput: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Purpose */
+            purpose: string;
+            /** Requiresbrowsersession */
+            requiresBrowserSession: boolean;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+        };
+        /** UnobservedProvider */
+        UnobservedProvider: {
+            /**
+             * Installation
+             * @default unknown
+             * @constant
+             */
+            installation: "unknown";
+            /** Cliversion */
+            cliVersion?: null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Revision
+             * @default 0
+             * @constant
+             */
+            revision: 0;
+            /**
+             * Login
+             * @default unknown
+             * @constant
+             */
+            login: "unknown";
+            /**
+             * Quota
+             * @default unknown
+             * @constant
+             */
+            quota: "unknown";
+            /**
+             * Models
+             * @default []
+             */
+            models: unknown[];
+            /** Efforts */
+            efforts: {
+                [key: string]: string[];
+            };
+            /** Checkedat */
+            checkedAt?: null;
+        };
+        /** UnsetProfile */
+        UnsetProfile: {
+            /**
+             * Profileid
+             * Format: uuid
+             */
+            profileId: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tc_default" | "review_default";
+            /**
+             * State
+             * @default unset
+             * @constant
+             */
+            state: "unset";
+            /**
+             * Desiredrevision
+             * @default 0
+             * @constant
+             */
+            desiredRevision: 0;
+            /**
+             * Appliedrevision
+             * @default 0
+             * @constant
+             */
+            appliedRevision: 0;
+            /** Desired */
+            desired?: null;
+            /** Applied */
+            applied?: null;
+        };
+        /** UpdateProblem */
+        UpdateProblem: {
+            /** Reason */
+            reason: string;
+            /** Action */
+            action: string;
+        };
+        /** UpdateStatus */
+        UpdateStatus: {
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "idle" | "in_progress" | "failed";
+            error: components["schemas"]["UpdateProblem"] | null;
         };
         /** User */
         User: {
@@ -493,6 +1122,23 @@ export interface components {
             expiresAt: string | null;
             /** Version */
             version: number;
+        };
+        /** UserAccess */
+        UserAccess: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "user";
+            /** Projectids */
+            projectIds: string[];
         };
         /** ValidationError */
         ValidationError: {
@@ -521,26 +1167,55 @@ export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
 export type AuditPage = components['schemas']['AuditPage'];
+export type BlockedExecution = components['schemas']['BlockedExecution'];
+export type CaseChange = components['schemas']['CaseChange'];
+export type CaseInput = components['schemas']['CaseInput'];
+export type CaseOutput = components['schemas']['CaseOutput'];
+export type CatalogItem = components['schemas']['CatalogItem'];
 export type ChangeOwnPassword = components['schemas']['ChangeOwnPassword'];
+export type ChangeRole = components['schemas']['ChangeRole'];
 export type ChangeTemporaryPassword = components['schemas']['ChangeTemporaryPassword'];
 export type CheckError = components['schemas']['CheckError'];
 export type CheckStatus = components['schemas']['CheckStatus'];
 export type ContractError = components['schemas']['ContractError'];
+export type CreateProject = components['schemas']['CreateProject'];
 export type CreateUser = components['schemas']['CreateUser'];
 export type CurrentUser = components['schemas']['CurrentUser'];
 export type DatabaseStatus = components['schemas']['DatabaseStatus'];
 export type DeploymentChannel = components['schemas']['DeploymentChannel'];
 export type EntryState = components['schemas']['EntryState'];
+export type EnvironmentView = components['schemas']['EnvironmentView'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
 export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
+export type InstallOption = components['schemas']['InstallOption'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
+export type ProjectAssignments = components['schemas']['ProjectAssignments'];
+export type ProjectDetail = components['schemas']['ProjectDetail'];
+export type ProjectMember = components['schemas']['ProjectMember'];
+export type ProjectName = components['schemas']['ProjectName'];
+export type ProjectView = components['schemas']['ProjectView'];
+export type Providers = components['schemas']['Providers'];
 export type ReadinessData = components['schemas']['ReadinessData'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
+export type StepInput = components['schemas']['StepInput'];
+export type StepView = components['schemas']['StepView'];
 export type SystemInfo = components['schemas']['SystemInfo'];
+export type TargetInput = components['schemas']['TargetInput'];
+export type TargetList = components['schemas']['TargetList'];
+export type TargetListChange = components['schemas']['TargetListChange'];
+export type TargetView = components['schemas']['TargetView'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
+export type ToolChange = components['schemas']['ToolChange'];
+export type ToolInput = components['schemas']['ToolInput'];
+export type ToolOutput = components['schemas']['ToolOutput'];
+export type UnobservedProvider = components['schemas']['UnobservedProvider'];
+export type UnsetProfile = components['schemas']['UnsetProfile'];
+export type UpdateProblem = components['schemas']['UpdateProblem'];
+export type UpdateStatus = components['schemas']['UpdateStatus'];
 export type User = components['schemas']['User'];
+export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];
 export type $defs = Record<string, never>;
 export interface operations {
@@ -1109,6 +1784,62 @@ export interface operations {
             };
         };
     };
+    read_initial_environment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentView"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
     list_console_audit_events: {
         parameters: {
             query?: {
@@ -1222,6 +1953,1326 @@ export interface operations {
             };
             /** @description 계정 요청 오류 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    list_console_projects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectView"][];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    create_console_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProject"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectView"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    list_console_managed_projects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectView"][];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_console_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    rename_console_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectName"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    replace_console_sut_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TargetListChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetList"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_console_user_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAccess"][];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    write_console_user_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectAssignments"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    write_console_user_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeRole"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    list_console_test_cases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"][];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    create_console_test_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOutput"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_console_test_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOutput"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    edit_console_test_case: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseOutput"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    list_console_tools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOutput"][];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    create_console_tool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOutput"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_console_tool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOutput"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    edit_console_tool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOutput"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, or_, select, tuple_
+from sqlalchemy import and_, or_, select, text, tuple_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import defer
 
@@ -61,3 +62,24 @@ async def list_audit(
         return list(await db.scalars(query.order_by(Audit.at.desc(), Audit.id.desc()).limit(limit)))
     except SQLAlchemyError:
         raise DatabaseOperationError from None
+
+
+async def insert_install_guide_event(db: AsyncSession, entry: Audit) -> None:
+    stmt = (
+        insert(Audit)
+        .values(
+            id=entry.id,
+            event=entry.event,
+            source=entry.source,
+            subject_type=entry.subject_type,
+            subject_id=entry.subject_id,
+            request_id=entry.request_id,
+            outcome=entry.outcome,
+            reason_code=entry.reason_code,
+            at=entry.at,
+        )
+        .on_conflict_do_nothing(
+            index_elements=[Audit.event, Audit.request_id], index_where=text("event = 'install_guide_url_changed'")
+        )
+    )
+    await db.execute(stmt)

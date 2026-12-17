@@ -1,12 +1,17 @@
+from itertools import starmap
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
-from backend.app.catalog.model import Project
+from backend.app.catalog.domain.projects import ProjectKeyTakenError, ProjectSummary
+from backend.app.catalog.model import Project, ProjectDeletion, SutTarget, TestCase
+from backend.database.errors import is_unique_violation
 
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from backend.app.catalog.domain.projects import Target
     from backend.database import AsyncSession
 
 
@@ -30,3 +35,55 @@ async def list_active_project_summaries(db: AsyncSession, project_ids: list[UUID
             .order_by(Project.name, Project.id)
         )
     ]
+
+
+async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectSummary]:
+    tc_count = select(func.count()).where(TestCase.project_id == Project.id).correlate(Project).scalar_subquery()
+    query = select(Project.id, Project.project_key, Project.name, tc_count).where(Project.retired_at.is_(None))
+    if scope is not None:
+        query = query.where(Project.id.in_(scope))
+    return list(starmap(ProjectSummary, await db.execute(query.order_by(Project.name, Project.id))))
+
+
+async def read_project(db: AsyncSession, project_id: UUID, scope: list[UUID] | None, *, lock: bool) -> Project | None:
+    query = select(Project).where(Project.id == project_id, Project.retired_at.is_(None))
+    if scope is not None:
+        query = query.where(Project.id.in_(scope))
+    return await db.scalar(query.with_for_update() if lock else query)
+
+
+async def insert_project(db: AsyncSession, project: Project) -> None:
+    # Creation and future deletion use this lock when checking the prefix reservation.
+    await db.execute(select(func.pg_advisory_xact_lock(0x7161726E657373)))
+    if await db.scalar(select(ProjectDeletion.project_id).where(ProjectDeletion.project_key == project.project_key)):
+        raise ProjectKeyTakenError
+    db.add(project)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if not is_unique_violation(exc):
+            raise
+        raise ProjectKeyTakenError from None
+
+
+async def list_targets(db: AsyncSession, project_id: UUID) -> list[SutTarget]:
+    return list(await db.scalars(select(SutTarget).where(SutTarget.project_id == project_id).order_by(SutTarget.name)))
+
+
+async def replace_targets(db: AsyncSession, project: Project, targets: list[Target]) -> None:
+    current = await list_targets(db, project.id)
+    desired = [(target.name, target.url, target.kind, target.test_account_ref) for target in targets]
+    if [(row.name, row.url, row.kind, row.test_account_ref) for row in current] == desired:
+        return
+    await db.execute(delete(SutTarget).where(SutTarget.project_id == project.id))
+    db.add_all(
+        SutTarget(
+            project_id=project.id,
+            name=target.name,
+            url=target.url,
+            kind=target.kind,
+            test_account_ref=target.test_account_ref,
+        )
+        for target in targets
+    )
+    project.sut_targets_version += 1

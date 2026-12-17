@@ -27,13 +27,19 @@ PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작�
 로컬 컨트롤러는 빈 DB에 `alembic upgrade head`를 실행하고 `0001` 파일의 SHA-256을 DB에 기록한 뒤 API를 띄운다.
 다시 시작할 때 DB의 기록이 없거나 현재 파일의 SHA-256과 다르면 기동을 중단하고 재구축 명령을 출력한다.
 
-출시 전 기준 리비전 `0001`을 수정한 뒤에는 아래 명령으로 로컬 스택을 재구축한다. DB와 S3 볼륨의 로컬 데이터가 삭제된다.
+출시 전 기준 리비전 `0001`을 수정한 뒤에는 아래 명령으로 로컬 스택을 재구축한다. DB, S3, 배포 저널 볼륨의 로컬 데이터가 삭제된다.
 
 ```sh
 docker compose -p qarness-web-local -f deploy/compose.local.yml down -v && docker compose -p qarness-web-local -f deploy/compose.local.yml up -d --build --wait
 ```
 
 `0001` 동결과 동결 이후 CI 대조는 첫 운영 배포 때 소유자가 승인한 서명 배포 기록을 기준으로 도입한다.
+
+## 공개 설치 안내
+
+`QARNESS_INSTALL_GUIDE_URL`에 공개 HTTPS 주소를 설정하고 컨트롤러를 재시작하면 `/settings/help#s-install`에 링크와 호스트가 표시된다. 설정을 삭제하면 링크가 사라진다. 배포 환경에서 `QARNESS_INSTALL_GUIDE_OPERATOR`와 `QARNESS_INSTALL_GUIDE_CHANGE_ID`로 운영자 이름과 변경 요청 UUID를 전달할 수 있다.
+
+컨트롤러는 참조용 지문과 변경 결과를 `QARNESS_INSTALL_GUIDE_AUDIT_FILE`에 추가하고 DB가 준비되면 S13 감사에 반영한다. 로컬 Compose는 `controller_state` 볼륨에 파일을 보관한다. 배포에서 컨트롤러를 교체하더라도 재시도할 수 있도록 해당 경로를 쓰기 가능한 영속 저장소에 유지한다.
 
 ## PostgreSQL 테스트
 

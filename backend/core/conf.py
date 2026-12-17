@@ -5,6 +5,7 @@ from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self
+from uuid import UUID
 
 from pydantic import Field, PositiveFloat, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,6 +74,12 @@ class Settings(BaseSettings):
     # The source revision the running code was built from, reported by /status. The image bakes in the value
     # its build was given; a process run from a checkout sets it in its environment.
     BUILD_COMMIT: str = Field(min_length=1)
+    INSTALL_GUIDE_URL: str | None = Field(default=None, validation_alias='QARNESS_INSTALL_GUIDE_URL', repr=False)
+    INSTALL_GUIDE_AUDIT_FILE: Path | None = Field(default=None, validation_alias='QARNESS_INSTALL_GUIDE_AUDIT_FILE')
+    INSTALL_GUIDE_OPERATOR: str | None = Field(
+        default=None, validation_alias='QARNESS_INSTALL_GUIDE_OPERATOR', repr=False
+    )
+    INSTALL_GUIDE_CHANGE_ID: UUID | None = Field(default=None, validation_alias='QARNESS_INSTALL_GUIDE_CHANGE_ID')
     DEPLOYMENT_CHANNEL: Literal['test', 'production'] = 'test'
 
     ##################################################

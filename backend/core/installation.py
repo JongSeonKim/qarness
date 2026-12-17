@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from mypy_boto3_s3 import S3Client
 
+    from backend.app.release.service import checks
     from backend.core.conf import Settings
     from backend.database import AsyncSession
 
@@ -32,8 +33,12 @@ class EntryState(StrEnum):
     UNAVAILABLE = 'unavailable'
 
 
-async def database_state(db: AsyncSession, *, lock: bool = False) -> EntryState:
+async def database_state(
+    db: AsyncSession, *, lock: bool = False, report: Callable[[checks.RejectionKind], None] | None = None
+) -> EntryState:
     if await read_installation(db, lock=lock) != settings.INSTANCE_ID:
+        if report is not None:
+            report('database_instance')
         return EntryState.UNAVAILABLE
     global _verified_baseline
     baseline = (db.bind, settings.INSTANCE_ID)
@@ -70,15 +75,22 @@ async def check_evidence_storage(storage: S3Client | None, bucket: str) -> None:
     await asyncio.to_thread(storage.head_bucket, Bucket=bucket)
 
 
-async def read_entry_state(*, check_storage: Callable[[], Awaitable[None]]) -> EntryState:
+async def read_entry_state(
+    *, check_storage: Callable[[], Awaitable[None]], report: Callable[[checks.RejectionKind], None] | None = None
+) -> EntryState:
     try:
         async with asyncio.timeout(3):
             async with async_db_session() as db:
                 # The account/admin/initialization checks must observe the same committed snapshot.
                 await begin_read_snapshot(db)
-                state = await database_state(db)
+                state = await database_state(db, report=report)
             if state != EntryState.UNAVAILABLE:
-                await check_storage()
+                try:
+                    await check_storage()
+                except Exception:
+                    if report is not None:
+                        report('evidence_bucket')
+                    return EntryState.UNAVAILABLE
     except Exception:
         # SDK and database failures can carry deployment details.
         return EntryState.UNAVAILABLE

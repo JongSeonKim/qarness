@@ -20,6 +20,10 @@ services:
         BUILD_COMMIT: ${BUILD_COMMIT:-dev}
     environment:
       INSTANCE_ID: qarness-web-local
+      QARNESS_INSTALL_GUIDE_URL:
+      QARNESS_INSTALL_GUIDE_OPERATOR:
+      QARNESS_INSTALL_GUIDE_CHANGE_ID:
+      QARNESS_INSTALL_GUIDE_AUDIT_FILE: /var/lib/qarness/install-guide.jsonl
       WEB_HOST: qarness.localhost
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"
@@ -36,6 +40,8 @@ services:
         condition: service_healthy
       seaweedfs:
         condition: service_healthy
+    volumes:
+      - controller_state:/var/lib/qarness
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
       interval: 2s
@@ -79,5 +85,6 @@ configs:
     file: seaweedfs-loopback.json
 
 volumes:
+  controller_state:
   postgres_data:
   seaweedfs_data:

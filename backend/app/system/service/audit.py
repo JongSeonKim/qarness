@@ -73,3 +73,38 @@ async def list_audit(
     return await audit.list_audit(
         db, filters, lower_bound=lower_bound, upper_bound=upper_bound, after=after, limit=limit
     )
+
+
+def record_project_event(
+    db: AsyncSession, *, event: AuditEvent, project_id: UUID, actor_id: UUID, request_id: UUID
+) -> None:
+    audit.insert_event(
+        db,
+        Audit(
+            id=uuid4(),
+            event=event,
+            source='s13',
+            subject_type='project',
+            subject_id=project_id,
+            project_id=project_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+        ),
+    )
+
+
+def record_isolation_rejection(db: AsyncSession, *, kind: str, request_id: UUID, at: datetime) -> None:
+    audit.insert_event(
+        db,
+        Audit(
+            id=uuid4(),
+            event='stack_isolation_rejected',
+            source='system',
+            subject_type='instance',
+            request_id=request_id,
+            outcome=AuditOutcome.REJECTED,
+            reason_code=kind.upper(),
+            at=at,
+        ),
+    )
