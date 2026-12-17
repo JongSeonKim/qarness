@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 import operator
 import os
 import struct
@@ -10,9 +11,12 @@ from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 import msgspec
 
+from backend.utils.concurrency import run_to_completion
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+    from typing import BinaryIO
 
 FILE_BYTES = 2 * 1024 * 1024
 WINDOW_LIMIT = 1440
@@ -61,29 +65,41 @@ def _decode(frame: bytes, index: int) -> tuple[int, Slot] | None:
         return None
 
 
-def _load(path: Path) -> tuple[dict[int, tuple[int, Slot]], bool]:
+class JournalLockedError(RuntimeError):
+    """A different process already owns the journal."""
+
+
+def _open_locked(path: Path) -> BinaryIO:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        descriptor = os.open(path, os.O_RDWR)
-    with os.fdopen(descriptor, 'r+b') as file:
-        size = os.fstat(file.fileno()).st_size
-        if size > FILE_BYTES:
-            raise OSError('Isolation journal exceeds its fixed size')
-        if size < FILE_BYTES:
-            file.seek(size)
-            file.write(bytes(FILE_BYTES - size))
-            file.flush()
-            os.fsync(file.fileno())
-            for directory in (path.parent, path.parent.parent, path.parent.parent.parent):
-                directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
-        file.seek(0)
-        data = file.read(FILE_BYTES)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise JournalLockedError('Isolation journal is already locked by another controller process') from None
+        return os.fdopen(descriptor, 'r+b')
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _load(file: BinaryIO, path: Path) -> tuple[dict[int, tuple[int, Slot]], bool]:
+    size = os.fstat(file.fileno()).st_size
+    if size > FILE_BYTES:
+        raise OSError('Isolation journal exceeds its fixed size')
+    if size < FILE_BYTES:
+        file.seek(size)
+        file.write(bytes(FILE_BYTES - size))
+        file.flush()
+        os.fsync(file.fileno())
+        for directory in (path.parent, path.parent.parent, path.parent.parent.parent):
+            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+    file.seek(0)
+    data = file.read(FILE_BYTES)
 
     result: dict[int, tuple[int, Slot]] = {}
     damaged = False
@@ -107,17 +123,16 @@ def _load(path: Path) -> tuple[dict[int, tuple[int, Slot]], bool]:
     return result, damaged
 
 
-def _sync_slot(path: Path, index: int, generation: int, entry: Slot) -> None:
+def _sync_slot(file: BinaryIO, index: int, generation: int, entry: Slot) -> None:
     payload = msgspec.msgpack.encode(entry)
     header = struct.pack('!QH', generation, len(payload))
     frame = _HEADER.pack(generation, len(payload), zlib.crc32(header + payload)) + payload
     if len(frame) > _FRAME_BYTES:
         raise ValueError('Isolation journal entry exceeds its slot')
     offset = (index * 2 + generation % 2) * _FRAME_BYTES
-    with path.open('r+b', buffering=0) as file:
-        if os.pwrite(file.fileno(), frame.ljust(_FRAME_BYTES, b'\0'), offset) != _FRAME_BYTES:
-            raise OSError('Incomplete isolation journal write')
-        os.fsync(file.fileno())
+    if os.pwrite(file.fileno(), frame.ljust(_FRAME_BYTES, b'\0'), offset) != _FRAME_BYTES:
+        raise OSError('Incomplete isolation journal write')
+    os.fsync(file.fileno())
 
 
 class Journal:
@@ -127,17 +142,40 @@ class Journal:
         self.path = path
         self.notify = notify
         self.slots: dict[int, tuple[int, Slot]] = {}
+        self._file: BinaryIO | None = None
+        self._sync: asyncio.Future[None] | None = None
 
     async def load(self) -> bool:
-        self.slots, damaged = await asyncio.to_thread(_load, self.path)
+        if self._file is None:
+            self._file = await run_to_completion(
+                asyncio.to_thread(_open_locked, self.path), on_cancelled=lambda file: file.close()
+            )
+        self.slots, damaged = await run_to_completion(asyncio.to_thread(_load, self._file, self.path))
         return damaged
+
+    def close(self) -> None:
+        file, self._file = self._file, None
+        if file is None:
+            return
+        if self._sync is not None and not self._sync.done():
+            # A shutdown timeout leaves the lock with an fsync that is still running.
+            def close_after_sync(sync: asyncio.Future[None]) -> None:
+                file.close()
+                if not sync.cancelled():
+                    sync.exception()
+
+            self._sync.add_done_callback(close_after_sync)
+        else:
+            file.close()
 
     def get(self, index: int) -> Slot:
         return self.slots.get(index, (0, None))[1]
 
     async def put(self, index: int, entry: Slot) -> None:
         generation = self.slots.get(index, (0, None))[0] + 1
-        await asyncio.to_thread(_sync_slot, self.path, index, generation, entry)
+        assert self._file is not None
+        self._sync = asyncio.get_running_loop().run_in_executor(None, _sync_slot, self._file, index, generation, entry)
+        await asyncio.shield(self._sync)
         self.slots[index] = generation, entry
         self.notify()
 

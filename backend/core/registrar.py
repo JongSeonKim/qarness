@@ -52,43 +52,43 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     """Run controller probes during the application lifespan and close the database pool at shutdown."""
     from backend.database.db import async_db_session, async_engine
 
-    task = asyncio.create_task(app.state.run_system_checks())
     recorder = app.state.isolation_recorder
-    await recorder.initialize()
-    writer_task = asyncio.create_task(recorder.run_writer())
-    rejection_task = asyncio.create_task(isolation_checks.run_replay(async_db_session, settings.INSTANCE_ID, recorder))
-    audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
-    audit_task = (
-        None
-        if audit_file is None
-        else asyncio.create_task(
-            guide_assets.sync_deployments(
-                async_db_session,
-                audit_file,
-                app.state.install_guide,
-                instance_id=settings.INSTANCE_ID,
-                operator=settings.INSTALL_GUIDE_OPERATOR,
-                request_id=settings.INSTALL_GUIDE_CHANGE_ID,
+    try:
+        await recorder.initialize()
+        task = asyncio.create_task(app.state.run_system_checks())
+        writer_task = asyncio.create_task(recorder.run_writer())
+        rejection_task = asyncio.create_task(
+            isolation_checks.run_replay(async_db_session, settings.INSTANCE_ID, recorder)
+        )
+        audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
+        audit_task = (
+            None
+            if audit_file is None
+            else asyncio.create_task(
+                guide_assets.sync_deployments(
+                    async_db_session,
+                    audit_file,
+                    app.state.install_guide,
+                    instance_id=settings.INSTANCE_ID,
+                    operator=settings.INSTALL_GUIDE_OPERATOR,
+                    request_id=settings.INSTALL_GUIDE_CHANGE_ID,
+                )
             )
         )
-    )
-    try:
-        yield
+        try:
+            yield
+        finally:
+            for worker in (audit_task, task, rejection_task):
+                if worker is not None:
+                    worker.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await worker
+            recorder.stop()
+            with suppress(TimeoutError):
+                async with asyncio.timeout(3):
+                    await writer_task
     finally:
-        if audit_task is not None:
-            audit_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await audit_task
-        task.cancel()
-        rejection_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-        with suppress(asyncio.CancelledError):
-            await rejection_task
-        recorder.stop()
-        with suppress(TimeoutError):
-            async with asyncio.timeout(3):
-                await writer_task
+        recorder.close()
         if app.state.evidence_client is not None:
             app.state.evidence_client.close()
         await async_engine.dispose()

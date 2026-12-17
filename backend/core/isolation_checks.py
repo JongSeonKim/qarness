@@ -332,6 +332,10 @@ class IsolationRecorder:
             except OSError:
                 state.write_failed(now)
 
+    def close(self) -> None:
+        for state in self.kinds.values():
+            state.journal.close()
+
     async def flush(self, now: datetime, *, stopping: bool = False) -> None:
         for state in self.kinds.values():
             try:

@@ -9,7 +9,7 @@ import pytest
 
 from backend.app.release.service import checks
 from backend.core.isolation_checks import IsolationRecorder
-from backend.core.isolation_journal import CHECKPOINT, FILE_BYTES, Checkpoint
+from backend.core.isolation_journal import CHECKPOINT, Checkpoint, Journal
 from tests.support.isolation_contract import CASES, EPOCH, minute
 
 if TYPE_CHECKING:
@@ -41,6 +41,7 @@ async def test_arrival_immediately_journals_only_the_first(
     assert [(row.request_id, row.checked_at, row.phase, row.count) for row in records] == [
         (UUID(request_id), point, 'first', 1)
     ]
+    recorder.close()
 
 
 @pytest.mark.parametrize(('start', 'kind', 'first_id', 'first_count', 'repeat_count'), CASES['isolation_windows'])
@@ -61,6 +62,7 @@ async def test_window_vectors(
     )
     if repeat_count is not None:
         assert rows[-1].checked_at == minute(start + 60)
+    recorder.close()
 
 
 @pytest.mark.parametrize(('blocked', 'windows', 'retained', 'start', 'end', 'markers'), CASES['isolation_pressure'])
@@ -113,7 +115,10 @@ async def test_isolation_pressure_vectors(
     await recorder.flush(other_at)
     assert len(list(recorder.kinds['legacy_cookie'].records())) == 1
     files = await asyncio.to_thread(lambda: list(tmp_path.rglob('*.journal')))
-    assert len(files) == 4 and sum(path.stat().st_size for path in files) == FILE_BYTES * 4
+    sizes = [path.stat().st_size for path in files]
+    assert sizes == [2 * 1024 * 1024] * 4
+    assert sum(sizes) == 8 * 1024 * 1024
+    recorder.close()
 
 
 @pytest.mark.parametrize(('purpose', 'state', 'first', 'crossed', 'presence', 'result'), CASES['isolation_coverage'])
@@ -132,6 +137,7 @@ async def test_first_owner_restored_inside_same_window(tmp_path: Path) -> None:
     first.observe('legacy_cookie', EPOCH, owner)
     await first.flush(EPOCH)
     first.observe('legacy_cookie', minute(1), uuid4())  # Lost before the repeat sync.
+    first.close()
     recovered = IsolationRecorder(tmp_path, 'test', now=lambda: minute(2))
     await recovered.initialize()
     recovered.observe('legacy_cookie', minute(3), uuid4())
@@ -146,6 +152,7 @@ async def test_first_owner_restored_inside_same_window(tmp_path: Path) -> None:
         state.coverage(int(EPOCH.timestamp()), minute(60), database_verified=True, database_suppressed=False)
         == 'unverified'
     )
+    recovered.close()
 
 
 async def test_torn_repeat_preserves_the_synced_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,12 +176,14 @@ async def test_torn_repeat_preserves_the_synced_first(tmp_path: Path, monkeypatc
         patch.setattr(os, 'pwrite', tear_repeat)
         await recorder.flush(minute(60))
 
+    recorder.close()
     recovered = IsolationRecorder(tmp_path, 'test', now=lambda: minute(61))
     await recovered.initialize()
     rows = [row for _, row in recovered.kinds['legacy_cookie'].records()]
     assert [(row.request_id, row.phase, row.count) for row in rows] == [(owner, 'first', 1)]
     checkpoint = recovered.kinds['legacy_cookie'].journal.get(CHECKPOINT)
     assert isinstance(checkpoint, Checkpoint) and checkpoint.unverified
+    recovered.close()
 
 
 async def test_replay_retry_caps_delay_at_sixty_seconds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,3 +202,16 @@ async def test_replay_retry_caps_delay_at_sixty_seconds(tmp_path: Path, monkeypa
     with pytest.raises(asyncio.CancelledError):
         await isolation_checks.run_replay(AsyncMock(), 'test', recorder)
     assert retries == [1, 2, 4, 8, 16, 32, 60, 60, 1]
+
+
+async def test_journal_refuses_a_file_over_two_mib(tmp_path: Path) -> None:
+    """Keep the 2 MiB cap independent of the implementation's sizing constant."""
+    file = tmp_path / 'legacy_cookie.journal'
+    with file.open('wb') as existing:
+        existing.truncate(2 * 1024 * 1024 + 1)
+    journal = Journal(file, notify=lambda: None)
+    try:
+        with pytest.raises(OSError, match='exceeds its fixed size'):
+            await journal.load()
+    finally:
+        journal.close()
