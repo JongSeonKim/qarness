@@ -29,6 +29,13 @@ packages within the owning feature when the layer has a responsibility.
 Keep console routes in `console/api/` and call other features through their
 public services.
 
+Keep product operator commands in `backend/cli/` and development and infrastructure
+scripts, including local migration and baseline checks, in `backend/scripts/`.
+The CLI is an entry layer alongside the API. CLI handlers parse arguments, call
+public feature services, and map typed failures to exit codes and terminal output.
+They use shared transaction helpers and follow the same restrictions on SQLAlchemy,
+CRUD and model imports as API handlers, including under `TYPE_CHECKING`.
+
 | Layer | Owns |
 | --- | --- |
 | API | Routes, authentication dependencies, service calls and response contracts |

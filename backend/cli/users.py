@@ -6,13 +6,12 @@ import warnings
 
 from typing import Never
 
-from sqlalchemy.exc import SQLAlchemyError
-
-from backend.app.system.service import record_admin_creation
-from backend.app.user.service import PASSWORD_MAX_LENGTH, AccountEmailInUseError, add_human, prepare_account
+from backend.app.system.service import installation
+from backend.app.user import service as user_service
+from backend.cli.reset_password import reset_password
 from backend.core.installation import EntryState, database_state
-from backend.database.db import async_db_session, async_engine
-from backend.scripts.reset_password import reset_password
+from backend.database.db import async_db_session, async_engine, request_transaction
+from backend.database.errors import DatabaseOperationError
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -23,7 +22,7 @@ class CommandParser(argparse.ArgumentParser):
 
 def read_password() -> str:
     if not sys.stdin.isatty():
-        line = sys.stdin.buffer.readline(PASSWORD_MAX_LENGTH * 4 + 2).decode('utf-8')
+        line = sys.stdin.buffer.readline(user_service.PASSWORD_MAX_LENGTH * 4 + 2).decode('utf-8')
         return line.removesuffix('\r\n') if line.endswith('\r\n') else line.removesuffix('\n')
     with warnings.catch_warnings():
         warnings.simplefilter('error', getpass.GetPassWarning)
@@ -35,16 +34,18 @@ def read_password() -> str:
 
 async def create_admin(email: str, hashed_password: str) -> int:
     try:
-        async with async_db_session.begin() as db:
+        async with request_transaction(async_db_session) as db:
             async with asyncio.timeout(5):
                 state = await database_state(db, lock=True)
                 if state == EntryState.READY:
                     return 3
                 if state != EntryState.ADMIN_REQUIRED:
                     return 1
-                account_id = await add_human(db, email=email, hashed_password=hashed_password, role='admin')
-                record_admin_creation(db, account_id)
-    except OSError, SQLAlchemyError, AccountEmailInUseError:
+                account_id = await user_service.add_human(
+                    db, email=email, hashed_password=hashed_password, role='admin'
+                )
+                installation.record_admin_creation(db, account_id)
+    except OSError, DatabaseOperationError, user_service.AccountEmailInUseError:
         return 1
     else:
         return 0
@@ -66,7 +67,7 @@ def main() -> int:
     if args.action == 'reset-password':
         return asyncio.run(reset_password(args.email))
     try:
-        email, hashed_password = prepare_account(args.email, read_password())
+        email, hashed_password = user_service.prepare_account(args.email, read_password())
     except EOFError, KeyboardInterrupt, ValueError, getpass.GetPassWarning:
         print('Invalid email or password input.', file=sys.stderr)
         return 2

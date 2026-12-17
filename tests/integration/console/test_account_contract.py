@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.exc import OperationalError
 
 from backend.app.console.service import accounts as service
@@ -25,7 +25,7 @@ from backend.app.user.service import add_human, prepare_account
 from backend.app.user.service.accounts import AccountIdentity, reset_temporary
 from backend.app.user.service.passwords import FailureLimit, replace_password
 from backend.app.user.service.sessions import end_sessions, issue_session
-from backend.scripts import reset_password as cli
+from backend.cli import reset_password as cli
 from tests.support.console_accounts import (
     ADMIN_EMAIL,
     API,
@@ -41,9 +41,8 @@ from tests.support.console_accounts import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
-
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
@@ -399,24 +398,6 @@ class _ConsoleOutput(io.StringIO):
         return super().write(text)
 
 
-class _CommitUnknown:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
-        self.sessions = sessions
-
-    def __call__(self) -> AsyncSession:
-        return self.sessions()
-
-    @asynccontextmanager
-    async def begin(self) -> AsyncGenerator[AsyncSession]:
-        async with self.sessions.begin() as db:
-            yield db
-        raise OperationalError(None, None, OSError('synthetic connection loss at COMMIT'))
-
-
-def _failure() -> OperationalError:
-    return OperationalError(None, None, OSError('synthetic connection loss'))
-
-
 def _cli_environment(sessions: async_sessionmaker[AsyncSession]) -> dict[str, str]:
     return os.environ | {'TEST_ENV': 'false', 'DATABASE_NAME': str(sessions.kw['bind'].url.database)}
 
@@ -425,9 +406,19 @@ def _arrange_reset_fault(
     condition: str, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if condition == 'db_failure':
-        monkeypatch.setattr(cli, '_read_target', AsyncMock(side_effect=_failure()))
+        fault = OperationalError(None, None, OSError('synthetic connection loss'))
+        monkeypatch.setattr(cli, 'database_state', AsyncMock(side_effect=fault))
     elif condition == 'commit_unknown':
-        monkeypatch.setattr(cli, 'async_db_session', _CommitUnknown(isolated_db))
+
+        def lose_commit_reply(_session: Session) -> None:
+            raise OperationalError(None, None, OSError('synthetic connection loss at COMMIT'))
+
+        def open_session() -> AsyncSession:
+            db = isolated_db()
+            event.listen(db.sync_session, 'after_commit', lose_commit_reply, once=True)
+            return db
+
+        monkeypatch.setattr(cli, 'async_db_session', open_session)
     elif condition in ('reset_won', 'reissue_won', 'change_won', 'target_changed'):
         reissue = cli._reissue
 
