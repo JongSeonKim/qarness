@@ -227,3 +227,18 @@ async def test_role_changes_preserve_an_active_admin(
         assert (await client.get(f'{API}/me', headers=member)).json()['role'] == 'admin'
         assert (await client.put(own_role, headers=admin, json={'role': 'user'})).status_code == 204
         assert (await client.get(f'{API}/me', headers=admin)).json()['role'] == 'user'
+
+
+async def test_disconnected_environment_has_no_current_or_required_version(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Omit connected-only versions from the initial environment response."""
+    admin = await _headers(isolated_db, administrator)
+    async with client_for_console() as client:
+        response = await client.get(f'{API}/me/daemon', headers=admin)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload['connection'] == 'none'
+    assert payload['installations'] == []
+    assert {'environmentVersion', 'requiredVersion', 'runnerRelease', 'requiredRelease'}.isdisjoint(payload)

@@ -454,7 +454,7 @@ export interface components {
              * Subjecttype
              * @enum {string}
              */
-            subjectType: "user" | "project" | "round" | "device" | "author_key" | "release" | "instance";
+            subjectType: "user" | "project" | "round" | "device" | "author_key" | "instance";
             /** Subjectid */
             subjectId: string | null;
             /** Projectid */
@@ -744,8 +744,8 @@ export interface components {
         };
         /** InstallOption */
         InstallOption: {
-            /** Runnerrelease */
-            runnerRelease: string;
+            /** Environmentversion */
+            environmentVersion: string;
             /** Linuxplatform */
             linuxPlatform: string;
             /**

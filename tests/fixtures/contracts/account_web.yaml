@@ -1,4 +1,4 @@
-# qarness-bmad 1bf32d6 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # The author key definitions come from contract.yaml in the same directory and commit.
 # Author keys have a contract schema before their 5.2 HTTP implementation.
 web_cases:

@@ -1,14 +1,15 @@
 import asyncio
 
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from backend.app.guide.service import has_guide_seed
 from backend.app.system.service import has_admin_creation, has_baseline
 from backend.app.user.service import has_active_admin, has_humans, has_rbac_seed
 from backend.common.log import log
 from backend.core.conf import settings
-from backend.core.instance import matches_instance
+from backend.core.instance import instance_mismatch
+from backend.core.storage import evidence_failure_reason
 from backend.database.db import async_db_session, begin_read_snapshot
 
 if TYPE_CHECKING:
@@ -18,17 +19,21 @@ if TYPE_CHECKING:
 
 
 # Each worker checks immutable baseline data once for its configured database.
-# A different bind or installation ID must pass its own checks.
+# A different bind or instance ID must pass its own checks.
 _verified_baseline: tuple[object, str] | None = None
 
 
-_warnings: set[str] = set()
+type IsolationResource = Literal['database', 'evidence_bucket']
+
+_warned_resources: set[IsolationResource] = set()
 
 
-def _warn_once(reason: str) -> None:
-    if reason not in _warnings:
-        _warnings.add(reason)
-        log.bind(reason=reason).warning('Entry blocked by instance verification: {}', reason)
+def _warn_once(resource: IsolationResource, reason: str) -> None:
+    if resource not in _warned_resources:
+        _warned_resources.add(resource)
+        log.bind(event='instance_isolation_failed', resource=resource, reason=reason).warning(
+            'instance_isolation_failed resource={} reason={}', resource, reason
+        )
 
 
 class EntryState(StrEnum):
@@ -38,10 +43,10 @@ class EntryState(StrEnum):
 
 
 async def database_state(db: AsyncSession, *, lock: bool = False) -> EntryState:
-    if not await matches_instance(db, lock=lock):
-        _warn_once('database_instance')
+    if reason := await instance_mismatch(db, lock=lock):
+        _warn_once('database', reason)
         return EntryState.UNAVAILABLE
-    _warnings.discard('database_instance')
+    _warned_resources.discard('database')
     return await _account_state(db, lock=lock)
 
 
@@ -70,9 +75,9 @@ async def read_entry_state(*, check_storage: Callable[[], Awaitable[None]]) -> E
             if state != EntryState.UNAVAILABLE:
                 checking_bucket = True
                 await check_storage()
-                _warnings.discard('evidence_bucket')
-    except Exception:
+                _warned_resources.discard('evidence_bucket')
+    except Exception as exc:
         if checking_bucket:
-            _warn_once('evidence_bucket')
+            _warn_once('evidence_bucket', evidence_failure_reason(exc))
         return EntryState.UNAVAILABLE
     return state

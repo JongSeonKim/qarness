@@ -1,9 +1,10 @@
 import asyncio
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from boto3.session import Session
 from botocore.config import Config
+from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -15,7 +16,25 @@ EVIDENCE_INSTANCE_MARKER = '.qarness/installation-id'
 
 
 class EvidenceBucketOwnerMismatchError(Exception):
-    """The bucket has a marker for another installation."""
+    """The bucket has a marker for another instance."""
+
+
+class InvalidEvidenceBucketMarkerError(ValueError):
+    """The bucket marker is empty or exceeds the size limit."""
+
+
+def evidence_failure_reason(
+    exc: Exception,
+) -> Literal['marker_missing', 'marker_invalid', 'marker_mismatch', 'unreadable', 'timeout']:
+    if isinstance(exc, (TimeoutError, ConnectTimeoutError, ReadTimeoutError)):
+        return 'timeout'
+    if isinstance(exc, EvidenceBucketOwnerMismatchError):
+        return 'marker_mismatch'
+    if isinstance(exc, (InvalidEvidenceBucketMarkerError, UnicodeDecodeError)):
+        return 'marker_invalid'
+    if isinstance(exc, ClientError) and exc.response.get('Error', {}).get('Code') in {'NoSuchKey', 'NotFound', '404'}:
+        return 'marker_missing'
+    return 'unreadable'
 
 
 def create_evidence_client(config: Settings) -> S3Client | None:
@@ -37,12 +56,12 @@ def _check_evidence_marker(storage: S3Client, bucket: str, instance_id: str) -> 
     response = storage.get_object(Bucket=bucket, Key=EVIDENCE_INSTANCE_MARKER)
     body = response['Body']
     try:
-        marker = body.read(4097).decode('utf-8')
+        raw_marker = body.read(4097)
     finally:
         body.close()
-    if not marker or len(marker.encode()) > 4096:
-        raise ValueError('Evidence installation marker is invalid')
-    if marker != instance_id:
+    if not 1 <= len(raw_marker) <= 4096:
+        raise InvalidEvidenceBucketMarkerError
+    if raw_marker.decode('utf-8') != instance_id:
         raise EvidenceBucketOwnerMismatchError
 
 

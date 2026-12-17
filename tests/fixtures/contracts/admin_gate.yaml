@@ -1,4 +1,4 @@
-# qarness-bmad e7054a0 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # [진입 상태, 메서드, 경로, HTTP 상태 또는 위임, 본문 코드·상태·화면]. pass는 다음 처리기에 위임한다.
 admin_gate:
   - [admin_required, PUT, /api/v1/console/me/password, 409, ADMIN_REQUIRED]
@@ -22,8 +22,6 @@ admin_gate:
   - [admin_required, GET, /help/private, 200, admin_required]
   - [admin_required, GET, /helpful, 200, admin_required]
   - [admin_required, GET, /api/help, 409, ADMIN_REQUIRED]
-  - [admin_required, GET, /settings, 200, admin_required]
-  - [admin_required, GET, /settings/projects/new, 200, admin_required]
   - [admin_required, GET, /admin/help, 200, admin_required]
   - [admin_required, GET, /settings/help/private, 200, admin_required]
   - [admin_required, GET, /settings/helpful, 200, admin_required]
@@ -75,8 +73,6 @@ admin_gate:
   - [unavailable, GET, /environment/profiles, 503, null]
   - [unavailable, POST, /help, 503, null]
   - [unavailable, GET, /help/private, 503, null]
-  - [unavailable, GET, /settings/account, 503, null]
-  - [unavailable, GET, /settings/audit, 503, null]
   - [unavailable, GET, /api/help, 503, UNAVAILABLE]
   - [unavailable, GET, /login, 503, null]
   - [unavailable, GET, /assets-other/app.js, 503, null]

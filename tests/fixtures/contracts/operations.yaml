@@ -1,4 +1,4 @@
-# qarness-bmad e7054a0 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 web_system_access:
   - [ready, admin, full, [console.system.read], 200, SystemInfo]
   - [ready, admin, full, [], 403, FORBIDDEN]
@@ -28,9 +28,6 @@ web_system_example: &system_info
   state: ready
   asOf: '2026-12-17T04:00:15Z'
   channel: production
-  approvedReleases:
-    - &system_target {linuxPlatform: platform-a, runnerRelease: '1.0.2'}
-    - {linuxPlatform: platform-b, runnerRelease: '1.0.1'}
   evidenceStorage: &storage
     status: connected
     checkedAt: &system_checked '2026-12-17T04:00:00Z'
@@ -49,18 +46,13 @@ web_system_example: &system_info
     lastBackupAt: null
 web_cases:
   - [SystemInfo, true, *system_info]
-  - [SystemInfo, true, {<<: *system_info, approvedReleases: [], evidenceStorage: {<<: *storage, usedBytes: 0, lastWriteAt: null}}]
+  - [SystemInfo, true, {<<: *system_info, evidenceStorage: {<<: *storage, usedBytes: 0, lastWriteAt: null}}]
   - [SystemInfo, true, {<<: *system_info, evidenceStorage: {<<: *storage, usedBytes: null, lastWriteAt: null}}]
   - [SystemInfo, true, {<<: *system_info, evidenceStorage: {<<: *storage, status: failed, errorCode: timeout, usedBytes: null, lastWriteAt: null}}]
   - [SystemInfo, true, {<<: *system_info, database: {<<: *db, status: unknown, checkedAt: null, engineVersion: null, schemaRevision: null}}]
   - [SystemInfo, true, {<<: *system_info, database: {<<: *db, status: stale, checkedAt: '2026-12-17T03:58:45Z', engineVersion: null, schemaRevision: null}}]
   - [SystemInfo, false, {<<: *system_info, state: unavailable}]
-  - [SystemInfo, false, {<<: *system_info, approvedReleases: [*system_target, *system_target]}]
-  - [SystemInfo, false, {<<: *system_info, approvedReleases: [{<<: *system_target, linuxPlatform: ' '}]}]
-  - [SystemInfo, true, {<<: *system_info, approvedReleases: [{<<: *system_target, runnerRelease: '버전 1'}]}]
-  - [SystemInfo, false, {<<: *system_info, approvedReleases: [{<<: *system_target, runnerRelease: ''}]}]
-  - [SystemInfo, true, {<<: *system_info, approvedReleases: &platforms [*system_target, {<<: *system_target, linuxPlatform: platform-b}, {<<: *system_target, linuxPlatform: platform-c}]}]
-  - [SystemInfo, false, {<<: *system_info, approvedReleases: [{<<: *system_target, recordUrl: 'https://example.org'}]}]
+  - [SystemInfo, false, {<<: *system_info, channel: other}]
   - [SystemInfo, false, {<<: *system_info, installGuideUrl: 'https://example.org'}]
   - [SystemInfo, false, {<<: *system_info, credentials: forbidden}]
   - [SystemInfo, false, {<<: *system_info, database: {<<: *db, dsn: forbidden}}]
@@ -80,9 +72,6 @@ web_cases:
   - [EvidenceStorageStatus, false, {<<: *storage, freeBytes: 0}]
   - [EvidenceStorageStatus, false, {<<: *storage, lastWriteAt: null}]
   - [AuditQuery, true, {}]
-  - [AuditQuery, true, {event: release_checked}]
-  - [AuditQuery, true, {event: release_approved}]
-  - [AuditQuery, true, {event: release_disabled}]
   - [AuditQuery, true, {requestId: &req '22222222-2222-4222-8222-222222222222', event: login, outcome: rejected, userId: &uid '11111111-1111-4111-8111-111111111111'}]
   - [AuditQuery, true, {from: '2026-12-01T00:00:00Z', to: '2026-12-15T00:00:00Z', projectId: &pid '33333333-3333-4333-8333-333333333333', limit: 100}]
   - [AuditQuery, false, {from: '2026-12-01T00:00:00Z'}]

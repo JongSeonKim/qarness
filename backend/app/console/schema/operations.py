@@ -71,7 +71,7 @@ class AuditItem(WireOutput):
     event: audit.AuditEvent
     source: Literal['server_cli', 's13', 'web', 'daemon', 'author', 'system', 'operator']
     actor_id: UUID | None
-    subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'release', 'instance']
+    subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'instance']
     subject_id: UUID | None
     project_id: UUID | None
     request_id: UUID
