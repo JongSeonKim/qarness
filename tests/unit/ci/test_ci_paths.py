@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 SCRIPT = Path(__file__).resolve().parents[3] / '.github/scripts/ci_paths.py'
 pytestmark = pytest.mark.unit
@@ -61,16 +60,14 @@ def _select(
     ['path', 'enabled'],
     [
         ('frontend/index.html', {'controller'}),
-        ('workers/a', {'daemon', 'r5'}),
-        ('protocol/a.py', {'common', 'controller', 'daemon'}),
         ('tools/author_mcp/a.py', {'author_mcp'}),
         ('backend/main.py', {'controller'}),
         ('backend/alembic/versions/x.py', {'controller'}),
         ('deploy/seaweedfs-loopback.json', {'controller'}),
-        ('.python-version', {'common', 'controller', 'daemon'}),
-        ('.dockerignore', {'common', 'controller', 'daemon'}),
-        ('.github/workflows/ci.yml', {'common', 'controller', 'daemon'}),
-        ('docs/runner-migration.md', set()),
+        ('.python-version', {'common', 'controller'}),
+        ('.dockerignore', {'common', 'controller'}),
+        ('.github/workflows/ci.yml', {'common', 'controller'}),
+        ('README.md', set()),
     ],
 )
 def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
@@ -87,8 +84,7 @@ def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
 
     assert result.returncode == 0, result.stdout
     outputs = dict(line.split('=', 1) for line in (repo / 'output').read_text().splitlines())
-    assert outputs.pop('base_sha') == before
-    assert set(outputs) == {'common', 'controller', 'daemon', 'r5', 'author_mcp'}
+    assert set(outputs) == {'common', 'controller', 'author_mcp'}
     assert {key for key, value in outputs.items() if value == 'true'} == enabled
 
 
@@ -99,15 +95,14 @@ def test_manual_on_main_compares_first_parent_and_includes_renamed_and_deleted_p
     """A manual run on main uses the first-parent diff, including moves and removals."""
     (repo / 'backend').mkdir()
     (repo / 'backend/a.py').write_text('print(1)\n')
-    (repo / 'deploy/daemon').mkdir(parents=True)
-    (repo / 'deploy/daemon/obsolete.yml').touch()
+    (repo / 'docs').mkdir(parents=True)
+    (repo / 'docs/obsolete.md').touch()
     _git(repo, 'add', '.')
     _git(repo, 'commit', '-qm', 'Add sources')
     first_parent = _git(repo, 'rev-parse', 'HEAD')
     _git(repo, 'switch', '-c', 'change')
-    (repo / 'protocol').mkdir()
-    _git(repo, 'mv', 'backend/a.py', 'protocol/a.py')
-    _git(repo, 'rm', 'deploy/daemon/obsolete.yml')
+    _git(repo, 'mv', 'backend/a.py', 'docs/a.py')
+    _git(repo, 'rm', 'docs/obsolete.md')
     _git(repo, 'commit', '-qm', 'Move and remove sources')
     _git(repo, 'switch', '-')
     _git(repo, 'merge', '--no-ff', '--no-edit', 'change')
@@ -118,50 +113,20 @@ def test_manual_on_main_compares_first_parent_and_includes_renamed_and_deleted_p
     summary = (repo / 'summary').read_text()
     assert f'Base: `{first_parent}`.' in summary
     assert 'Compared paths: 3.' in summary
-    assert 'r5=true' in (repo / 'output').read_text()
+    assert 'controller=true' in (repo / 'output').read_text()
 
 
 @pytest.mark.parametrize('ref', ['refs/heads/change', None], ids=['full-ref', 'name-only'])
-def test_manual_on_branch_selects_r5_from_earlier_commit(repo: Path, ref: str | None) -> None:
-    """Use the shared ancestor even when origin/main advances and the tip has no daemon changes."""
-    base = _git(repo, 'rev-parse', 'HEAD')
-    (repo / 'backend').mkdir()
-    (repo / 'backend/main_only.py').touch()
-    _git(repo, 'add', 'backend')
-    _git(repo, 'commit', '-qm', 'Advance main')
+def test_manual_on_non_main_branch_fails(repo: Path, ref: str | None) -> None:
+    """Reject a manual run on a topic branch even when it shares history with main."""
     _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-    _git(repo, 'switch', '-c', 'change', base)
-    (repo / 'daemon').mkdir()
-    (repo / 'daemon/a.py').touch()
-    _git(repo, 'add', 'daemon')
-    _git(repo, 'commit', '-qm', 'Change daemon')
-    _git(repo, 'commit', '-qm', 'Empty tip', '--allow-empty')
+    _git(repo, 'switch', '-c', 'change')
+    _git(repo, 'commit', '-qm', 'Branch tip', '--allow-empty')
 
     result = _select(repo, 'workflow_dispatch', ref=ref, ref_name='change')
 
-    assert result.returncode == 0, result.stdout
-    outputs = (repo / 'output').read_text().splitlines()
-    assert f'base_sha={base}' in outputs
-    assert 'r5=true' in outputs
-    assert 'controller=false' in outputs
-    assert f'Base: `{base}` (merge-base with `origin/main`).' in (repo / 'summary').read_text()
-
-
-@pytest.mark.parametrize('has_origin_main', [False, True], ids=['missing-main', 'unrelated-main'])
-def test_manual_on_branch_fails_without_merge_base(repo: Path, *, has_origin_main: bool) -> None:
-    """Fail branch runs without a common ancestor while a first-parent diff remains available."""
-    _git(repo, 'switch', '-c', 'change')
-    _git(repo, 'commit', '-qm', 'Branch tip', '--allow-empty')
-    if has_origin_main:
-        _git(repo, 'switch', '--orphan', 'unrelated')
-        _git(repo, 'commit', '-qm', 'Unrelated root', '--allow-empty')
-        _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-        _git(repo, 'switch', 'change')
-
-    result = _select(repo, 'workflow_dispatch', ref='refs/heads/change')
-
     assert result.returncode == 1
-    assert 'could not find a merge-base with origin/main' in (repo / 'summary').read_text()
+    assert 'workflow_dispatch is allowed only on main' in (repo / 'summary').read_text()
     assert not (repo / 'output').exists()
 
 
@@ -204,21 +169,3 @@ def test_shallow_history_fails(repo: Path, tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert 'complete Git history is required' in (clone / 'summary').read_text()
-
-
-def test_e01_copy_check_always_uses_selected_base() -> None:
-    """Check that E01 runs independently of path scopes with the base selected by CI."""
-    jobs = yaml.load((SCRIPT.parents[1] / 'workflows/ci.yml').read_bytes(), Loader=yaml.BaseLoader)['jobs']
-    assert jobs['paths']['outputs']['base_sha'] == '${{ steps.paths.outputs.base_sha }}'
-    boundaries = jobs['boundaries']
-    assert boundaries['if'] == '${{ !cancelled() }}'
-    assert boundaries['needs'] == 'paths'
-    assert any(
-        step.get('with', {}).get('fetch-depth') == '0'
-        for step in boundaries['steps']
-        if step.get('uses', '').startswith('actions/checkout@')
-    )
-    (check,) = [step for step in boundaries['steps'] if 'deploy/daemon/vault_blocks.py' in step.get('run', '')]
-    assert 'if' not in check and 'continue-on-error' not in check
-    assert check['env']['CI_BASE_SHA'] == '${{ needs.paths.outputs.base_sha }}'
-    assert check['run'] == 'uv run --locked python deploy/daemon/vault_blocks.py --base-sha "$CI_BASE_SHA"'

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 
-from deploy.daemon.boundary import check, inspect_workflow, python_violations
+from tools.check_repository_boundaries import check, inspect_workflow, python_violations
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -48,21 +48,21 @@ jobs:
     )
 
 
-def test_reusable_ci_blocks_external_triggers_and_write_permission(tmp_path: Path) -> None:
-    """Require a read-only caller and a reusable entry point."""
-    workflow = tmp_path / 'daemon-ci.yml'
+def test_ci_blocks_unapproved_triggers_and_write_permission(tmp_path: Path) -> None:
+    """Require read-only access and approved CI triggers."""
+    workflow = tmp_path / 'ci.yml'
     workflow.write_text("""
-on: [workflow_call, push]
+on: [pull_request, push]
 permissions: {contents: read, packages: write}
 jobs:
-  smoke-amd64:
+  controller-image:
     secrets: inherit
 """)
     _assert_violations(
         inspect_workflow(tmp_path, workflow),
-        'daemon-ci.yml',
+        'ci.yml',
         'verification must grant only',
-        'workflow_call-only',
+        'CI must run only for main pushes and workflow_dispatch',
         'no passed secrets',
     )
 
@@ -77,27 +77,23 @@ jobs:
 )
 def test_product_dynamic_imports_are_rejected(source: bytes) -> None:
     """Keep product imports visible to Import Linter, including the common aliased forms."""
-    assert 'dynamic imports are forbidden' in next(python_violations('daemon/qarness_daemon/example.py', source))
+    assert 'dynamic imports are forbidden' in next(python_violations('backend/example.py', source))
 
 
 def test_development_tools_cannot_import_controller() -> None:
     """Keep deploy tooling independent of controller code."""
     _assert_violations(
-        python_violations('deploy/daemon/example.py', b'from backend import database'),
-        'deploy/daemon/example.py',
+        python_violations('tools/example.py', b'from backend import database'),
+        'tools/example.py',
         'forbidden development-tool import backend.database',
     )
 
 
-def test_declared_protocol_dependencies_and_submodules_are_checked(tmp_path: Path) -> None:
-    """Reject an unused, unapproved dependency and a submodule declaration."""
-    protocol = tmp_path / 'protocol'
-    protocol.mkdir()
-    (protocol / 'pyproject.toml').write_text("""
-[project]
-dependencies = ["cryptography==51.0.1", "fastapi; sys_platform == 'linux'"]
+def test_declared_external_dependencies_and_submodules_are_checked(tmp_path: Path) -> None:
+    """Reject a dependency outside the checkout and a submodule declaration."""
+    (tmp_path / 'pyproject.toml').write_text("""
 [tool.uv.sources]
-fastapi = { path = "../../external" }
+external = { path = "../external" }
 """)
     (tmp_path / '.gitmodules').touch()
     subprocess.run(['git', 'init', '--quiet'], cwd=tmp_path, check=True)
@@ -105,7 +101,7 @@ fastapi = { path = "../../external" }
 
     violations = list(check(tmp_path))
     _assert_violations(violations, '.gitmodules', 'Git submodules are forbidden')
-    _assert_violations(violations, 'protocol/pyproject.toml', 'declared dependency points outside', 'fastapi')
+    _assert_violations(violations, 'pyproject.toml', 'declared dependency points outside')
 
 
 def test_other_objects_may_use_import_module_method() -> None:
@@ -145,13 +141,12 @@ def test_new_workflow_cannot_trigger_on_pull_request(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ['workflow_name', 'keys', 'kind'],
     [
-        ('ci.yml', ['paths', 'outputs', 'r5'], 'path output r5'),
-        ('daemon-ci.yml', ['smoke-arm64'], 'smoke platform linux/arm64'),
-        ('daemon-ci.yml', ['socket-rootless'], 'required job socket-rootless'),
+        ('ci.yml', ['paths', 'outputs', 'controller'], 'path output controller'),
+        ('ci.yml', ['controller-tests'], 'required job controller-tests'),
     ],
 )
 def test_workflow_cannot_drop_required_coverage(tmp_path: Path, workflow_name: str, keys: list[str], kind: str) -> None:
-    """Reject removal of a path output, a platform, or the rootless job from the real workflows."""
+    """Reject removal of a required path output or controller job from CI."""
     workflow = tmp_path / workflow_name
     document = yaml.load((WORKFLOWS / workflow_name).read_text(), Loader=yaml.BaseLoader)
     parent = document['jobs']
@@ -178,28 +173,14 @@ def test_workflow_accepts_build_arguments_and_in_repo_sources(tmp_path: Path, co
     assert not list(inspect_workflow(tmp_path, workflow))
 
 
-@pytest.mark.parametrize('job', ['smoke-amd64', 'smoke-arm64'])
-def test_reusable_ci_cannot_drop_smoke_path_condition(tmp_path: Path, job: str) -> None:
-    """Reject removal of only the path condition from either platform's job."""
-    workflow = tmp_path / 'daemon-ci.yml'
-    document = yaml.load((WORKFLOWS / workflow.name).read_text(), Loader=yaml.BaseLoader)
-    del document['jobs'][job]['if']
-    workflow.write_text(yaml.safe_dump(document))
-
-    violations = list(inspect_workflow(tmp_path, workflow))
-    _assert_violations(violations, workflow.name, f'{job} must use its R5 path condition')
-    assert len(violations) == 1
-
-
-@pytest.mark.parametrize('workflow_name', ['ci.yml', 'daemon-ci.yml'])
 @pytest.mark.parametrize('level', ['job', 'step'])
-def test_required_result_cannot_ignore_failures(tmp_path: Path, workflow_name: str, level: str) -> None:
+def test_required_result_cannot_ignore_failures(tmp_path: Path, level: str) -> None:
     """Protect the required aggregate job and its steps from masked failures."""
-    workflow = tmp_path / workflow_name
-    document = yaml.load((WORKFLOWS / workflow_name).read_text(), Loader=yaml.BaseLoader)
+    workflow = tmp_path / 'ci.yml'
+    document = yaml.load((WORKFLOWS / workflow.name).read_text(), Loader=yaml.BaseLoader)
     result = document['jobs']['result']
     target = result if level == 'job' else result['steps'][-1]
     target['continue-on-error'] = True
     workflow.write_text(yaml.safe_dump(document))
 
-    _assert_violations(inspect_workflow(tmp_path, workflow), workflow_name, 'result and its steps')
+    _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, 'result and its steps')

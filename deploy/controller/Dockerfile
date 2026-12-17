@@ -14,10 +14,6 @@ COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
-COPY daemon/pyproject.toml ./daemon/
-COPY protocol/pyproject.toml ./protocol/
-COPY protocol/qarness_protocol ./protocol/qarness_protocol
-# Install the protocol wheel into the venv copied to the final image.
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-default-groups --no-install-project --no-editable
 
 FROM python-base AS controller
@@ -36,7 +32,5 @@ ENV BUILD_COMMIT=$BUILD_COMMIT \
     PYTHONUNBUFFERED=1
 
 USER 10001:10001
-# Verify package isolation with the controller runtime.
-RUN python -c 'from importlib.util import find_spec; present = [name for name in ("qarness_daemon", "qarness_exec", "qarness_release", "daemon", "protocol") if find_spec(name)]; assert not present and find_spec("qarness_protocol"), present'
 EXPOSE 8000
 CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

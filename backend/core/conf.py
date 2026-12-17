@@ -62,7 +62,6 @@ class Settings(BaseSettings):
     # Where the built web screen is; a path relative to the repository root.
     FRONTEND_DIST_DIR: Path | None = None
     PUBLIC_ORIGIN: str = ''
-    RUNNER_IMAGE: str = 'ghcr.io/jongseonkim/qarness'
     WEB_HOST: str = '127.0.0.1'
 
     ##################################################
@@ -123,24 +122,6 @@ class Settings(BaseSettings):
         if origin is None:
             raise ValueError('PUBLIC_ORIGIN requires an HTTP(S) origin')
         return origin
-
-    @field_validator('RUNNER_IMAGE')
-    @classmethod
-    def runner_image(cls, value: str) -> str:
-        part = r'[a-z0-9]+(?:(?:[.]|_{1,2}|-+)[a-z0-9]+)*'
-        label = r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?'
-        registry = rf'(?:{label}(?:\.{label})*|\[[a-f0-9:]+\])(?::[0-9]+)?'
-        first, slash, remainder = value.partition('/')
-        domain, path = 'docker.io', value
-        if slash and (first == 'localhost' or '.' in first or ':' in first):
-            domain, path = first, remainder
-        if domain in {'docker.io', 'index.docker.io'} and '/' not in path:
-            path = f'library/{path}'
-        if len(path) > 255:
-            raise ValueError('RUNNER_IMAGE repository path exceeds 255 characters')
-        if not re.fullmatch(registry, domain) or not re.fullmatch(rf'(?:{part}/)*{part}', path):
-            raise ValueError('RUNNER_IMAGE requires a lowercase image name without a tag')
-        return value
 
     @model_validator(mode='after')
     def validate_public_deployment(self) -> Self:

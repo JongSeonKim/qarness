@@ -5,8 +5,6 @@ See [AGENTS.md](../../../../AGENTS.md#프로젝트-구조) and the spine's
 
 ## Package boundaries
 
-컨트롤러와 대몬 사이의 import 경계는 [대몬 스킬](../../qarness-web-daemon/SKILL.md#패키지-경계)을 따른다.
-
 Feature dependencies run from `console` through `proposal`, `review`,
 `execution`, and `catalog` to `guide`. `execution` never imports `review`.
 `system`, `release`, and `user` are independent of other features. `user`
