@@ -1,5 +1,5 @@
 from typing import TYPE_CHECKING
-from urllib.parse import unquote_to_bytes
+from urllib.parse import unquote_to_bytes, urlencode
 
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import get_route_path
@@ -16,8 +16,21 @@ _NO_STORE = {'Cache-Control': 'no-store'}
 _PUBLIC = frozenset({'/health', '/ready', '/favicon.svg', '/favicon.ico'})
 
 
-def is_api_path(path: str) -> bool:
+def _is_api_path(path: str) -> bool:
     return path == '/api' or path.startswith('/api/')
+
+
+def _help_location(raw_query: bytes) -> str:
+    pairs: list[tuple[bytes, bytes]] = []
+    for part in raw_query.split(b'&'):
+        if not part:
+            continue
+        name, _, value = part.partition(b'=')
+        name = unquote_to_bytes(name.replace(b'+', b' '))
+        if name != b'route':
+            pairs.append((name, unquote_to_bytes(value.replace(b'+', b' '))))
+    query = urlencode(pairs)
+    return f'/settings/help?{query}' if query else '/settings/help'
 
 
 class EntryGateMiddleware:
@@ -66,18 +79,13 @@ class EntryGateMiddleware:
                 return Response(status_code=404, headers=_NO_STORE)
             return HTMLResponse(self.help_page, headers=_NO_STORE)
         if path == '/help':
-            query = b'&'.join(
-                part
-                for part in scope['query_string'].split(b'&')
-                if unquote_to_bytes(part.partition(b'=')[0]) != b'route'
-            ).decode('latin-1')
-            location = f'/settings/help?{query}' if query else '/settings/help'
+            location = _help_location(scope['query_string'])
             return Response(status_code=308, headers={**_NO_STORE, 'Location': location})
         return None
 
     def blocked_response(self, path: str, *, is_read: bool, admin_required: bool) -> Response:
         status = 409 if admin_required else 503
-        if is_api_path(path):
+        if _is_api_path(path):
             error = ContractError(
                 code='ADMIN_REQUIRED' if admin_required else 'UNAVAILABLE',
                 reason='관리자 계정이 없습니다.' if admin_required else '서버 상태를 확인할 수 없습니다.',

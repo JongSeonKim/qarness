@@ -7,10 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 from starlette.datastructures import Headers
 from starlette.middleware.cors import CORSMiddleware
-from starlette.routing import get_route_path
 
 from backend.core.conf import settings
-from backend.middleware.entry_gate_middleware import is_api_path
 
 if TYPE_CHECKING:
     from starlette.types import Receive, Scope, Send
@@ -52,10 +50,10 @@ def cors_options(policy: CorsPolicy) -> dict[str, Any]:
 
 
 class EntryAwareCORSMiddleware(CORSMiddleware):
-    """Apply CORS to API preflights after the same entry checks as other API methods."""
+    """Apply the entry gate before answering CORS preflights."""
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope['type'] == 'http' and scope['method'] == 'OPTIONS' and is_api_path(get_route_path(scope)):
+        if scope['type'] == 'http' and scope['method'] == 'OPTIONS':
             headers = Headers(scope=scope)
             if 'origin' in headers and 'access-control-request-method' in headers:
                 scope['entry_preflight_response'] = self.preflight_response(request_headers=headers)

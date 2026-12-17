@@ -1,15 +1,16 @@
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+import yaml
 
 from backend.core import registrar
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from fastapi import FastAPI
+    from starlette.types import Receive, Scope, Send
 
 pytestmark = pytest.mark.api
 
@@ -128,6 +129,62 @@ async def test_help_bypasses_installation_state_and_preserves_safe_query(
     assert head.content == b''
     assert 'set-cookie' not in page.headers
     assert alias.status_code == 308
-    assert alias.headers['location'] == '/settings/help?next=//other.example.org&value=%2f+%20'
+    assert alias.headers['location'] == '/settings/help?next=%2F%2Fother.example.org&value=%2F++'
     assert alias.content == b''
     state.assert_not_awaited()
+
+
+_HELP_ALIAS_VECTORS = yaml.safe_load(
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_web_help_alias.yaml').read_text(encoding='utf-8')
+)['web_help_alias']
+
+
+@pytest.mark.parametrize('state', ['admin_required', 'unavailable', 'ready'])
+@pytest.mark.parametrize('method', ['GET', 'HEAD'])
+@pytest.mark.parametrize(('path', 'location', 'browser_location'), _HELP_ALIAS_VECTORS)
+async def test_e05_help_alias_vectors(
+    state: str, method: str, path: str, location: str, browser_location: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Redirect to the contract URL in every state and leave fragment inheritance to the browser."""
+    lookup = AsyncMock(return_value=state)
+    monkeypatch.setattr(registrar.installation, 'read_entry_state', lookup)
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
+    ) as client:
+        response = await client.request(method, path)
+    assert response.status_code == 308
+    assert response.headers['location'] == location
+    assert '#' not in response.headers['location']
+    _, separator, fragment = path.partition('#')
+    assert response.headers['location'] + separator + fragment == browser_location
+    assert response.content == b''
+    lookup.assert_not_awaited()
+
+
+async def test_help_alias_percent_encodes_raw_non_ascii_query_bytes(app: FastAPI) -> None:
+    """Preserve the bytes of UTF-8 and undecodable input when encoding the redirect query."""
+
+    async def raw_query(scope: Scope, receive: Receive, send: Send) -> None:
+        await app({**scope, 'query_string': b'value=\xed\x95\x9c\xff&route=discard'}, receive, send)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=raw_query), base_url='http://test') as client:
+        response = await client.get('/help')
+    assert response.status_code == 308
+    assert response.headers['location'] == '/settings/help?value=%ED%95%9C%FF'
+
+
+@pytest.mark.parametrize(('state', 'status'), [('admin_required', 404), ('unavailable', 503), ('ready', 200)])
+async def test_html_preflight_obeys_entry_gate(state: str, status: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apply the entry state to CORS preflights on HTML routes."""
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.settings, 'MIDDLEWARE_CORS', True)
+    monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value=state))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
+    ) as client:
+        response = await client.options(
+            '/account', headers={'Origin': 'http://127.0.0.1:59010', 'Access-Control-Request-Method': 'GET'}
+        )
+    assert response.status_code == status
+    assert response.headers['access-control-allow-origin'] == 'http://127.0.0.1:59010'

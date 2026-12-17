@@ -255,3 +255,22 @@ async def test_readiness_rejects_another_instance_or_missing_bucket(
 
     monkeypatch.setattr(registrar.settings, 'S3_BUCKET', 'qarness-web-ci-missing-bucket')
     assert await read_entry_state() == EntryState.UNAVAILABLE
+
+
+@pytest.mark.parametrize(('role', 'permission'), [('agent', 'console.qa.read'), ('user', 'console.user.manage')])
+async def test_readiness_rejects_excess_seed_grants(
+    role: str, permission: str, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Reject unauthorized role grants even when an active administrator exists."""
+    from backend.core.installation import EntryState, read_entry_state
+
+    status, _ = await _run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', 'owner@example.org')
+    assert status == 0
+    async with isolated_db.begin() as db:
+        db.add(RolePermission(role=role, code=permission))
+
+    assert await read_entry_state() == EntryState.UNAVAILABLE
+
+    async with isolated_db.begin() as db:
+        await db.delete(await db.get_one(RolePermission, (role, permission)))
+    assert await read_entry_state() == EntryState.READY
