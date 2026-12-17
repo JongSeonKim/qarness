@@ -5,6 +5,7 @@ from backend.app.catalog.service import active_project_summaries, active_project
 from backend.app.console.schema import AccessibleProject, AdminCounts, CurrentUser, LoginResult, TemporaryPassword
 from backend.app.system.service import record_account_event
 from backend.app.user.service.accounts import (
+    AccountEmailInUseError,
     count_active_admins,
     create_temporary_user,
     find_human,
@@ -30,10 +31,9 @@ from backend.common.exception.contract_failure import ContractFailureError
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from backend.app.console.schema import Login
     from backend.app.user.service.accounts import LockedAccounts
+    from backend.database import AsyncSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +120,10 @@ async def create_user(
     if await find_human(db, email) is not None:
         raise ContractFailureError('EMAIL_IN_USE')
     now = now_utc()
-    user_id = await create_temporary_user(db, email=email, hashed=hashed, projects=projects, now=now)
+    try:
+        user_id = await create_temporary_user(db, email=email, hashed=hashed, projects=projects, now=now)
+    except AccountEmailInUseError:
+        raise ContractFailureError('EMAIL_IN_USE') from None
     record_account_event(
         db, request_id=request_id, event='user_created', source='s13', actor_id=actor_id, subject_id=user_id
     )

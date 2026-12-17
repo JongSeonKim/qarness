@@ -34,29 +34,3 @@ def record_admin_creation(db: AsyncSession, account_id: UUID) -> None:
             outcome='success',
         ),
     )
-
-
-def record_account_event(
-    db: AsyncSession,
-    *,
-    request_id: UUID,
-    event: str,
-    source: str,
-    actor_id: UUID | None = None,
-    subject_id: UUID | None = None,
-    reason_code: str | None = None,
-    outcome: str = 'success',
-) -> None:
-    db.add(
-        Audit(
-            id=uuid4(),
-            event=event,
-            source=source,
-            actor_id=actor_id,
-            subject_type='user',
-            subject_id=subject_id,
-            request_id=request_id,
-            outcome=outcome,
-            reason_code=reason_code,
-        )
-    )

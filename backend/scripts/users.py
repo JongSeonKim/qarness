@@ -9,7 +9,7 @@ from typing import Never
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.system.service import record_admin_creation
-from backend.app.user.service import PASSWORD_MAX_LENGTH, add_human, prepare_account
+from backend.app.user.service import PASSWORD_MAX_LENGTH, AccountEmailInUseError, add_human, prepare_account
 from backend.core.installation import EntryState, database_state
 from backend.database.db import async_db_session, async_engine
 from backend.scripts.reset_password import reset_password
@@ -44,7 +44,7 @@ async def create_admin(email: str, hashed_password: str) -> int:
                     return 1
                 account_id = await add_human(db, email=email, hashed_password=hashed_password, role='admin')
                 record_admin_creation(db, account_id)
-    except OSError, SQLAlchemyError:
+    except OSError, SQLAlchemyError, AccountEmailInUseError:
         return 1
     else:
         return 0

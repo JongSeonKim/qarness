@@ -19,7 +19,7 @@ import yaml
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 
-from backend.app.console import service
+from backend.app.console.service import accounts as service
 from backend.app.user.model import Account, AccountPermission, LoginFailure, WebSession
 from backend.app.user.service import add_human, prepare_account
 from backend.app.user.service.accounts import AccountIdentity, reset_temporary

@@ -4,12 +4,13 @@ import sys
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
-from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.system.service import record_account_event
 from backend.app.user.service import normalize_human_email
 from backend.app.user.service.accounts import (
     AccountIdentity,
+    AccountLockBusyError,
     find_human,
     is_web_account,
     lock_accounts,
@@ -70,9 +71,7 @@ async def _reissue(identity: AccountIdentity, request_id: UUID) -> ResetResult:
             await reset_temporary(db, target, hashed=hashed, now=now_utc())
             record_account_event(db, request_id=request_id, event=_EVENT, source='server_cli', subject_id=target.id)
         return ResetResult(0, 'RESET', identity.id, secret)
-    except DBAPIError as exc:
-        if getattr(exc.orig, 'sqlstate', None) != '55P03':
-            raise
+    except AccountLockBusyError:
         return ResetResult(5, 'LOCK_BUSY', identity.id)
 
 

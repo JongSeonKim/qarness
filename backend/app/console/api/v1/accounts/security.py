@@ -11,9 +11,9 @@ from backend.utils.trace_id import get_request_trace_id
 
 if TYPE_CHECKING:
     from fastapi import Response
-    from sqlalchemy.ext.asyncio import AsyncSession
 
     from backend.app.user.service.sessions import IssuedSession, Principal
+    from backend.database import AsyncSession
 
 COOKIE_NAME = '__Host-qarness-web-session'
 USER_HEADER = 'X-QA-User'

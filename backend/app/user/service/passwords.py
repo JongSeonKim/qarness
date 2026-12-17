@@ -4,21 +4,18 @@ import secrets
 from datetime import timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 from anyio import CapacityLimiter, to_thread
-from sqlalchemy import delete, func, select
 
-from backend.app.user.model import LoginFailure
+from backend.app.user.crud import login_failures
 from backend.app.user.service import password_hash
 from backend.app.user.service.sessions import end_sessions
 
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     from backend.app.user.model import Account
+    from backend.database import AsyncSession
 
 TEMPORARY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_'
 TEMPORARY_TTL = timedelta(hours=24)
@@ -57,24 +54,25 @@ class FailureLimit:
 
     async def lock(self, db: AsyncSession) -> None:
         ids = {int.from_bytes(bytes.fromhex(key[:16]), signed=True) for key in (self.email_key, self.ip_key)}
-        for identifier in sorted(ids):
-            await db.execute(select(func.pg_advisory_xact_lock(identifier)))
+        await login_failures.lock_failure_keys(db, ids)
 
     async def retry_after(self, db: AsyncSession, *, now: datetime) -> int:
-        cutoff = now - _FAILURE_WINDOW
-        unlock_at = now
-        for column, key, limit in ((LoginFailure.email_key, self.email_key, 5), (LoginFailure.ip_key, self.ip_key, 30)):
-            threshold_hit = await db.scalar(
-                select(LoginFailure.at)
-                .where(column == key, LoginFailure.at > cutoff)
-                .order_by(LoginFailure.at.desc())
-                .offset(limit - 1)
-                .limit(1)
-            )
-            if threshold_hit is not None:
-                unlock_at = max(unlock_at, threshold_hit + _FAILURE_WINDOW)
+        thresholds = await login_failures.failure_thresholds(
+            db,
+            email_key=self.email_key,
+            email_limit=5,
+            ip_key=self.ip_key,
+            ip_limit=30,
+            cutoff=now - _FAILURE_WINDOW,
+        )
+        unlock_at = max((threshold + _FAILURE_WINDOW for threshold in thresholds), default=now)
         return math.ceil((unlock_at - now).total_seconds())
 
     async def record(self, db: AsyncSession, *, now: datetime) -> None:
-        await db.execute(delete(LoginFailure).where(LoginFailure.at <= now - _FAILURE_WINDOW))
-        db.add(LoginFailure(id=uuid4(), email_key=self.email_key, ip_key=self.ip_key, at=now))
+        await login_failures.record_failure(
+            db,
+            email_key=self.email_key,
+            ip_key=self.ip_key,
+            now=now,
+            cutoff=now - _FAILURE_WINDOW,
+        )

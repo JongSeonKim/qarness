@@ -2,7 +2,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from backend.app.console import service
 from backend.app.console.api.v1.accounts.contract import AccountRoute, account_errors
 from backend.app.console.api.v1.accounts.security import (
     COOKIE_NAME,
@@ -14,10 +13,11 @@ from backend.app.console.api.v1.accounts.security import (
     require_origin,
 )
 from backend.app.console.schema import ChangeOwnPassword, ChangeTemporaryPassword, CurrentUser, Login, LoginResult
+from backend.app.console.service import accounts as service
 from backend.app.user.service.passwords import FailureLimit, hash_password
 from backend.app.user.service.sessions import now_utc, revoke_session
 from backend.common.exception.contract_failure import ContractFailureError
-from backend.database.db import CurrentReadSession, CurrentSessionFactory
+from backend.database.db import CurrentReadSession, CurrentSessionFactory, open_request_session, request_transaction
 
 router = APIRouter(route_class=AccountRoute)
 
@@ -26,7 +26,7 @@ router = APIRouter(route_class=AccountRoute)
 async def login_console(
     request: Request, response: Response, body: Login, sessions: CurrentSessionFactory
 ) -> LoginResult:
-    async with sessions.begin() as db:
+    async with request_transaction(sessions) as db:
         result = await service.login(db, body, ip=client_ip(request), request_id=request_id())
     if isinstance(result, ContractFailureError):
         raise result
@@ -44,7 +44,7 @@ async def read_console_identity(request: Request, db: CurrentReadSession) -> Cur
     '/session', status_code=204, dependencies=[Depends(require_origin)], responses=account_errors(403, 409, 503)
 )
 async def logout_console(request: Request, response: Response, sessions: CurrentSessionFactory) -> None:
-    async with sessions.begin() as db:
+    async with request_transaction(sessions) as db:
         try:
             principal = await principal_for(request, db, restricted_ok=True, lock=True)
         except ContractFailureError as exc:
@@ -69,7 +69,7 @@ async def change_console_password(
     body: ChangeOwnPassword | ChangeTemporaryPassword,
     sessions: CurrentSessionFactory,
 ) -> None:
-    async with sessions() as db:
+    async with open_request_session(sessions) as db:
         principal = await principal_for(request, db, restricted_ok=True)
         require_account_header(request, principal.account.id)
         _require_password_input(body, restricted=principal.restricted)
@@ -78,7 +78,7 @@ async def change_console_password(
 
     hashed = await hash_password(body.new_password)
     limiter = FailureLimit(email, client_ip(request)) if isinstance(body, ChangeOwnPassword) and email else None
-    async with sessions.begin() as db:
+    async with request_transaction(sessions) as db:
         if limiter is not None:
             await limiter.lock(db)
         principal = await principal_for(request, db, restricted_ok=True, lock=True)

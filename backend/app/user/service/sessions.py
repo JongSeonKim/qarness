@@ -6,14 +6,16 @@ from uuid import UUID, uuid4
 
 import jwt
 
-from sqlalchemy import select, update
-
-from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, RolePermission, WebSession
+from backend.app.user.crud import rbac, sessions
+from backend.app.user.crud.rbac import assigned_projects as assigned_projects
+from backend.app.user.crud.sessions import revoke_session as revoke_session
+from backend.app.user.model import WebSession
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.conf import settings
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from backend.app.user.model import Account
+    from backend.database import AsyncSession
 
 type WebRole = Literal['admin', 'user']
 
@@ -60,7 +62,8 @@ def issue_session(db: AsyncSession, account: Account, *, now: datetime) -> Issue
         algorithm='HS256',
     )
     scope = 'password_change' if account.must_change_password else 'full'
-    db.add(
+    sessions.insert_session(
+        db,
         WebSession(
             id=session_id,
             account_id=account.id,
@@ -68,7 +71,7 @@ def issue_session(db: AsyncSession, account: Account, *, now: datetime) -> Issue
             epoch=account.session_epoch,
             scope=scope,
             expires_at=expires_at,
-        )
+        ),
     )
     return IssuedSession(token, max_age=-(-(expires_at - now) // timedelta(seconds=1)))
 
@@ -97,30 +100,10 @@ async def find_principal(db: AsyncSession, token: str, *, lock: bool = False) ->
     session_id = _decode_session_id(token)
     if session_id is None:
         return None
+    digest = _digest(token)
     if lock:
-        await db.execute(
-            select(Account.id)
-            .join(WebSession, WebSession.account_id == Account.id)
-            .where(WebSession.id == session_id, WebSession.digest == _digest(token))
-            .with_for_update(of=Account)
-        )
-    query = (
-        select(Account, WebSession, AccountRole.role)
-        .join(WebSession, WebSession.account_id == Account.id)
-        .join(AccountRole, AccountRole.account_id == Account.id)
-        .where(
-            WebSession.id == session_id,
-            WebSession.digest == _digest(token),
-            WebSession.revoked_at.is_(None),
-            WebSession.epoch == Account.session_epoch,
-            Account.kind == 'human',
-            Account.status == 'active',
-            AccountRole.role.in_(('admin', 'user')),
-        )
-        .order_by(AccountRole.role)
-        .limit(1)
-    )
-    row = (await db.execute(query.execution_options(populate_existing=True))).first()
+        await sessions.lock_session_account(db, session_id, digest)
+    row = await sessions.find_session_account(db, session_id, digest)
     if row is None:
         return None
     account, session, role = row
@@ -130,42 +113,17 @@ async def find_principal(db: AsyncSession, token: str, *, lock: bool = False) ->
 
 
 async def effective_permissions(db: AsyncSession, principal: Principal) -> set[str]:
-    inherited = set(await db.scalars(select(RolePermission.code).where(RolePermission.role == principal.role)))
-    rows = await db.execute(
-        select(AccountPermission.code, AccountPermission.effect).where(
-            AccountPermission.account_id == principal.account.id
-        )
-    )
-    overrides = dict(rows.all())
+    inherited = await rbac.permissions_for_role(db, principal.role)
+    overrides = await rbac.permission_overrides(db, principal.account.id)
     return (inherited | {code for code, effect in overrides.items() if effect == 'allow'}) - {
         code for code, effect in overrides.items() if effect == 'deny'
     }
 
 
-async def assigned_projects(db: AsyncSession, account_id: UUID) -> list[UUID]:
-    return list(
-        await db.scalars(
-            select(AccountProject.project_id)
-            .where(AccountProject.account_id == account_id)
-            .order_by(AccountProject.project_id)
-        )
-    )
-
-
 async def end_sessions(db: AsyncSession, account: Account, *, now: datetime) -> None:
     account.session_epoch += 1
-    await db.execute(
-        update(WebSession)
-        .where(WebSession.account_id == account.id, WebSession.revoked_at.is_(None))
-        .values(revoked_at=now)
-    )
+    await sessions.revoke_account_sessions(db, account.id, now=now)
 
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
-
-
-async def revoke_session(db: AsyncSession, session_id: UUID, *, now: datetime) -> None:
-    await db.execute(
-        update(WebSession).where(WebSession.id == session_id, WebSession.revoked_at.is_(None)).values(revoked_at=now)
-    )

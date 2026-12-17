@@ -2,10 +2,10 @@ from typing import TYPE_CHECKING
 
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from sqlalchemy.exc import SQLAlchemyError
 
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.common.response.contract_error import ContractError
+from backend.database.errors import DatabaseOperationError
 from backend.utils.serializers import MsgSpecJSONResponse
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ class AccountRoute(APIRoute):
                 response = await route(request)
             except RequestValidationError:
                 response = failure_response(ContractFailureError('INVALID_PAYLOAD'))
-            except SQLAlchemyError:
+            except DatabaseOperationError:
                 response = failure_response(ContractFailureError('UNAVAILABLE'))
             except ContractFailureError as failure:
                 response = failure_response(failure)

@@ -27,6 +27,10 @@ def prepare_account(email: str, password: str) -> tuple[str, str]:
     return normalized, password_hash.hash(password)
 
 
+def normalize_human_email(email: str) -> str:
+    return normalize_email(email)
+
+
 def validate_human_password(password: str) -> str:
     validate_password(password)
     return password

@@ -336,7 +336,7 @@ async def test_temporary_login_expiry_boundary(
     status: int,
 ) -> None:
     """Cap the restricted cookie at temporary password expiry and reject at the exact deadline."""
-    from backend.app.console import service
+    from backend.app.console.service import accounts as service
 
     async with client_for_console() as admin, client_for_console() as member:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
