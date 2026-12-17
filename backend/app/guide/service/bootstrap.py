@@ -1,21 +1,19 @@
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
-from backend.app.guide.model import EvidenceRule, Guide
+from backend.app.guide.crud.guides import evidence_rule_at_revision, guides_at_revision
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from backend.database import AsyncSession
 
 
 async def has_guide_seed(db: AsyncSession) -> bool:
     guides = {
         guide.role
-        for guide in await db.scalars(select(Guide).where(Guide.revision == 1))
+        for guide in await guides_at_revision(db, 1)
         if guide.body and guide.body_hash == sha256(guide.body.encode()).hexdigest()
     }
-    evidence = await db.get(EvidenceRule, 1)
+    evidence = await evidence_rule_at_revision(db, 1)
     return (
         {'execution', 'review', 'author'} <= guides
         and evidence is not None

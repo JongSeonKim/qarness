@@ -6,17 +6,17 @@ from typing import TYPE_CHECKING
 
 from boto3.session import Session
 from botocore.config import Config
-from sqlalchemy import text
 
 from backend.app.guide.service import has_guide_seed
 from backend.app.system.service import has_admin_creation, has_baseline, read_installation
 from backend.app.user.service import has_active_admin, has_humans, has_rbac_seed
 from backend.core.conf import settings
-from backend.database.db import async_db_session
+from backend.database.db import async_db_session, begin_read_snapshot
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
-    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from backend.database import AsyncSession
 
 
 # Each worker checks immutable baseline data once for its configured database.
@@ -68,7 +68,7 @@ async def read_entry_state() -> EntryState:
         async with asyncio.timeout(3):
             async with async_db_session() as db:
                 # The account/admin/initialization checks must observe the same committed snapshot.
-                await db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
+                await begin_read_snapshot(db)
                 state = await database_state(db)
             if state != EntryState.UNAVAILABLE:
                 storage = evidence_client()

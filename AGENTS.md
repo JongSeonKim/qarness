@@ -32,7 +32,7 @@
 | `backend/main.py`, `backend/core/` | FastAPI 진입점, 설정과 앱 조립 |
 | `backend/common/`, `backend/database/` | 공통 타입·오류·권한 평가, DB 연결·세션 |
 | `backend/alembic/`, `backend/scripts/` | 마이그레이션, 초기화와 운영 명령 |
-| `backend/app/<feature>/` | 기능별 API·스키마·도메인·서비스·CRUD·모델 |
+| `backend/app/<feature>/` | 필요한 계층을 `api/`·`schema/`·`domain/`·`service/`·`crud/`·`model/` 패키지로 둔다. 기능 쿼리와 잠금은 소유 기능의 `crud/`에서 실행한다. |
 | `frontend/` | React 콘솔 |
 | `deploy/controller/`, `deploy/compose.*.yml` | 컨트롤러 이미지와 로컬·테스트 스택 |
 | `tools/author_mcp/` | 독립 설치 가능한 stdio MCP wheel |
