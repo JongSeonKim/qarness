@@ -1,1 +1,0 @@
-"""qarness macOS daemon."""

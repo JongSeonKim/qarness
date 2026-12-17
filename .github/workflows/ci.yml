@@ -12,12 +12,9 @@ jobs:
   paths:
     runs-on: ubuntu-latest
     outputs:
-      base_sha: ${{ steps.paths.outputs.base_sha }}
       common: ${{ steps.paths.outputs.common }}
       author_mcp: ${{ steps.paths.outputs.author_mcp }}
       controller: ${{ steps.paths.outputs.controller }}
-      daemon: ${{ steps.paths.outputs.daemon }}
-      r5: ${{ steps.paths.outputs.r5 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +33,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
@@ -44,11 +40,7 @@ jobs:
       - run: uv python install
       - run: uv run --locked lint-imports
       - run: uv run --locked python -m backend.scripts.check_baseline_revision
-      - run: uv run --locked python deploy/daemon/boundary.py
-      - name: Check E01 install script copies
-        env:
-          CI_BASE_SHA: ${{ needs.paths.outputs.base_sha }}
-        run: uv run --locked python deploy/daemon/vault_blocks.py --base-sha "$CI_BASE_SHA"
+      - run: uv run --locked python tools/check_repository_boundaries.py
       - name: Check repository file formats and test docstrings
         run: |
           for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format ruff-test-docstrings; do
@@ -94,9 +86,9 @@ jobs:
           cache_dependency_path: frontend/pnpm-lock.yaml
       - run: uv python install
       - run: pnpm --dir frontend install --frozen-lockfile
-      - run: uv run --locked ruff check --no-fix backend tests .github/scripts
-      - run: uv run --locked ruff format --check backend tests .github/scripts
-      - run: uv run --locked ty check backend tests .github/scripts
+      - run: uv run --locked ruff check --no-fix backend tests .github/scripts tools/check_repository_boundaries.py
+      - run: uv run --locked ruff format --check backend tests .github/scripts tools/check_repository_boundaries.py
+      - run: uv run --locked ty check backend tests .github/scripts tools/check_repository_boundaries.py
       - name: Run web checks
         run: |
           for hook in web-eslint web-prettier web-typecheck web-lockfile web-api-types; do
@@ -136,72 +128,14 @@ jobs:
           persist-credentials: false
       - run: docker build --file deploy/controller/Dockerfile --build-arg BUILD_COMMIT=${{ github.sha }} .
 
-  contract-candidate:
-    needs: paths
-    runs-on: ubuntu-latest
-    outputs:
-      source_sha: ${{ steps.candidate.outputs.source_sha }}
-      contract_sha256: ${{ steps.candidate.outputs.contract_sha256 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.15"
-      - run: uv python install
-      - name: Check the tracked bundle
-        run: uv run --locked python -m protocol.contracts.tooling.bundle verify
-      - name: Generate the same-run candidate
-        id: candidate
-        run: uv run --locked python -m protocol.contracts.tooling.bundle build "$RUNNER_TEMP/contract-daemon" --github-output
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: contract-daemon
-          path: ${{ runner.temp }}/contract-daemon/
-          if-no-files-found: error
-          overwrite: true
-
-  controller-contract:
-    needs: contract-candidate
-    runs-on: ubuntu-latest
-    outputs:
-      source_sha: ${{ steps.verified.outputs.source_sha }}
-      contract_sha256: ${{ steps.verified.outputs.contract_sha256 }}
-    env:
-      EXPECTED_CONTRACT_SHA256: ${{ needs.contract-candidate.outputs.contract_sha256 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: contract-daemon
-          path: ${{ runner.temp }}/contract-daemon
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.15"
-      - run: uv python install
-      - run: QARNESS_CONTRACT_BUNDLE="$RUNNER_TEMP/contract-daemon" uv run --locked pytest -n 0 protocol/tests/test_bundle.py
-      - id: verified
-        run: uv run --locked python -m protocol.contracts.tooling.bundle verify "$RUNNER_TEMP/contract-daemon" --github-output
-
-  daemon:
-    needs: [paths, contract-candidate]
-    uses: ./.github/workflows/daemon-ci.yml
-    with:
-      checks: ${{ needs.paths.outputs.daemon == 'true' }}
-      r5: ${{ needs.paths.outputs.r5 == 'true' }}
-      contract_sha256: ${{ needs.contract-candidate.outputs.contract_sha256 }}
-
   result:
-    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, contract-candidate, controller-contract, daemon]
+    needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 .github/scripts/ci_results.py ci
+      - run: python3 .github/scripts/ci_results.py
         env:
           CI_NEEDS: ${{ toJSON(needs) }}

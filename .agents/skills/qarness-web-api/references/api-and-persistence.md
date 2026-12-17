@@ -1,6 +1,6 @@
 # API and Persistence
 
-## Routes and daemon bundles
+## Routes and OpenAPI
 
 Expose `router` in resource modules under `backend/app/<feature>/api/v1/<area>/`
 and keep their paths relative. Each feature's `api/router.py` defines
@@ -13,13 +13,7 @@ the area's `openapi/` directory.
 Route names must be unique because the registrar uses them as operation IDs.
 Export the schema with `uv run python -m backend.core.export_openapi` using the
 controller settings. Use the owning contract for public shapes.
-웹 OpenAPI는 콘솔·설정·작성 경로를 다룬다. 대몬 경로는 해당 프로토콜 버전의
-`protocol/contracts/daemon/<version>/` 묶음을 사용한다. 원본 계약은 스파인
-「계약 색인」에서 E05·E01과 대상 버전의 E02 작업 메시지 계약을 찾는다.
-릴리스 검증은 공용 패키지 `qarness_protocol`을 사용한다. 이 패키지는
-`protocol/qarness_protocol/release-contract.json`에 채택된 `Release` 스키마와
-`contract_sha256`을 대조한다. 계약 묶음 생성·채택·검증 명령은
-[대몬 스킬의 공용 계약 절](../../qarness-web-daemon/SKILL.md#공용-계약)을 따른다.
+웹 OpenAPI는 콘솔·설정·작성 경로를 다룬다.
 
 ## Validation, errors and replay
 

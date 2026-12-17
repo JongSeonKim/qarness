@@ -19,7 +19,6 @@ dependencies = [
   "pydantic-settings>=2.14.2",
   "pyjwt==2.15.1",
   "pyyaml>=6.0.3",
-  "qarness-protocol",
   "sqlakeyset>=2.0.1787969905",
   "sqlalchemy-crud-plus>=1.13.3",
   "sqlalchemy[asyncio]>=2.0.51",
@@ -34,11 +33,10 @@ dev = [
   "boto3-stubs[s3]==1.44.11",
   "httpx>=0.28.1",
   "import-linter>=2.17",
-  "packaging",
+  "jsonschema==4.26.0",
   "pytest>=9.1.1",
   "pytest-asyncio==1.3.0",
   "pytest-xdist>=3.6.1",
-  "qarness-runner",
   "ty==1.4.0",
   "types-pyyaml>=6.0.12.20261113",
 ]
@@ -66,12 +64,7 @@ packages = ["backend"]
 path = "backend/__init__.py"
 
 [tool.importlinter]
-root_packages = [
-  "backend",
-  "qarness_daemon",
-  "qarness_exec",
-  "qarness_protocol"
-]
+root_packages = ["backend"]
 exclude_type_checking_imports = false
 include_external_packages = true
 
@@ -181,46 +174,10 @@ forbidden_modules = [
 
 [[tool.importlinter.contracts]]
 id = "controller-isolation"
-name = "Controller does not import daemon, execution manager or author MCP"
+name = "Controller does not import author MCP"
 type = "forbidden"
 source_modules = ["backend"]
-forbidden_modules = ["qarness_daemon", "qarness_exec", "qarness_author_mcp"]
-
-[[tool.importlinter.contracts]]
-id = "daemon-isolation"
-name = "Daemon and execution manager do not import controller or author MCP"
-type = "forbidden"
-source_modules = ["qarness_daemon", "qarness_exec"]
-forbidden_modules = ["backend", "qarness_author_mcp"]
-
-[[tool.importlinter.contracts]]
-id = "workspace-package-names"
-name = "Product packages import workspace members by their installed names"
-type = "forbidden"
-source_modules = [
-  "backend",
-  "qarness_daemon",
-  "qarness_exec",
-  "qarness_protocol"
-]
-forbidden_modules = ["daemon", "protocol", "qarness_release"]
-
-[[tool.importlinter.contracts]]
-id = "protocol-isolation"
-name = "Shared protocol has no product, database, or web framework dependencies"
-type = "forbidden"
-source_modules = ["qarness_protocol"]
-forbidden_modules = [
-  "backend",
-  "qarness_author_mcp",
-  "qarness_daemon",
-  "qarness_exec",
-  "asyncpg",
-  "fastapi",
-  "sqlalchemy",
-  "sqlite3",
-  "starlette",
-]
+forbidden_modules = ["qarness_author_mcp"]
 
 [tool.pytest.ini_options]
 addopts = "-v --tb=short --strict-markers -n 4 --dist=loadscope"
@@ -234,13 +191,13 @@ python_classes = ["Test*"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 pythonpath = ["."]
-testpaths = ["tests", "protocol/tests", "daemon/tests", "deploy/daemon/tests"]
+testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 
 [tool.ruff]
-src = [".", "daemon", "protocol"]
+src = ["."]
 line-length = 120
 preview = true
 fix = true
@@ -443,7 +400,7 @@ quote-style = "single"
 python-version = "3.14"
 
 [tool.ty.src]
-include = ["backend", "tests", "protocol", "daemon", "deploy/daemon"]
+include = ["backend", "tests", "tools/check_repository_boundaries.py"]
 
 [tool.ty.terminal]
 error-on-warning = true
@@ -451,10 +408,3 @@ error-on-warning = true
 [tool.uv]
 python-downloads = "manual"
 default-groups = ["dev", "lint"]
-
-[tool.uv.sources]
-qarness-protocol = { workspace = true }
-qarness-runner = { workspace = true }
-
-[tool.uv.workspace]
-members = ["protocol", "daemon"]

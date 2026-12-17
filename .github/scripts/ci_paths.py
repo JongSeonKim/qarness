@@ -12,6 +12,7 @@ COMMON_FILES = {
     '.pre-commit-config.yaml',
     '.python-version',
     '.dockerignore',
+    'tools/check_repository_boundaries.py',
 }
 CONTROLLER_FILES = {'deploy/seaweedfs-loopback.json', 'alembic.ini'}
 
@@ -66,19 +67,16 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str], s
 
 
 def scopes(paths: list[str]) -> dict[str, bool]:
-    common = any(path in COMMON_FILES or path.startswith(('protocol/', '.github/')) for path in paths)
+    common = any(path in COMMON_FILES or path.startswith('.github/') for path in paths)
     controller = any(
         path in CONTROLLER_FILES
         or path.startswith(('backend/', 'frontend/', 'tests/', 'deploy/controller/'))
         or (path.startswith('deploy/compose.') and path.count('/') == 1)
         for path in paths
     )
-    daemon = any(path.startswith(('daemon/', 'workers/', 'deploy/daemon/')) for path in paths)
     return {
         'common': common,
         'controller': controller or common,
-        'daemon': daemon or common,
-        'r5': daemon,
         'author_mcp': any(path.startswith('tools/author_mcp/') for path in paths),
     }
 
@@ -98,7 +96,6 @@ def main() -> int:
 
     selected = scopes(paths)
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-        print(f'base_sha={before}', file=output)
         for name, enabled in selected.items():
             print(f'{name}={str(enabled).lower()}', file=output)
 
@@ -106,17 +103,9 @@ def main() -> int:
         print('### CI path selection\n', file=stream)
         print(f'- Base: `{before}`{base_note}. Target: `{head}`.', file=stream)
         print(f'- Compared paths: {len(paths)}. Common paths changed: {selected["common"]}.', file=stream)
-        print(
-            '- Always run: path selection, full-history Gitleaks, boundaries, Alembic baseline and E01 copies.',
-            file=stream,
-        )
-        for name, reason in (
-            ('controller', 'no controller or common paths changed'),
-            ('daemon', 'no daemon or common paths changed'),
-            ('r5', 'no daemon, worker or daemon deployment paths changed'),
-        ):
-            result = 'selected' if selected[name] else f'skipped ({reason})'
-            print(f'- {name}: {result}.', file=stream)
+        print('- Always run: path selection, full-history Gitleaks, boundaries and Alembic baseline.', file=stream)
+        controller = 'selected' if selected['controller'] else 'skipped (no controller or common paths changed)'
+        print(f'- Controller: {controller}.', file=stream)
         author_reason = (
             'independent CI starts in story 5.2' if selected['author_mcp'] else 'no author MCP paths changed'
         )
