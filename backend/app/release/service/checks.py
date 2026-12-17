@@ -1,18 +1,17 @@
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-from backend.app.release import model as release_model
 from backend.app.release.crud import checks as checks_crud
+from backend.app.release.domain.checks import TARGETS as TARGETS
+from backend.app.release.domain.checks import Coverage as Coverage
+from backend.app.release.domain.checks import RejectionKind as RejectionKind
+from backend.app.release.domain.checks import (
+    RejectionRecord as RejectionRecord,  # ruff:ignore[typing-only-first-party-import]
+)
+from backend.app.release.domain.checks import assess_coverage as assess_coverage
 
 if TYPE_CHECKING:
-    from datetime import datetime
-    from uuid import UUID
-
     from backend.database import AsyncSession
 
-type RejectionKind = Literal['legacy_cookie', 'author_credential', 'database_instance', 'evidence_bucket']
 
-
-async def record_rejection(db: AsyncSession, *, kind: RejectionKind, request_id: UUID, at: datetime) -> bool:
-    return await checks_crud.insert_rejection(
-        db, release_model.ReleaseCheck(request_id=request_id, kind=kind, checked_at=at)
-    )
+async def record_rejection(db: AsyncSession, row: RejectionRecord) -> bool:
+    return await checks_crud.insert_rejection(db, row)

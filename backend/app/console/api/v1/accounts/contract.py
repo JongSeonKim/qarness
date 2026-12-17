@@ -32,9 +32,9 @@ class AccountRoute(APIRoute):
                 response = failure_response(failure)
             if response.status_code == 401:
                 if any(name in request.cookies for name in ('qarness_access', 'qarness_refresh')):
-                    await request.app.state.report_isolation('legacy_cookie')
-                if request.url.path.startswith('/api/v1/author/') and request.headers.get('authorization'):
-                    await request.app.state.report_isolation('author_credential')
+                    request.app.state.report_isolation('legacy_cookie')
+                if request.url.path.startswith('/api/v1/author/') and 'authorization' in request.headers:
+                    request.app.state.report_isolation('author_credential')
             response.headers['Cache-Control'] = 'no-store'
             return response
 

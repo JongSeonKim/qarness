@@ -16,11 +16,12 @@ from sqlalchemy import select, text, update
 from backend.app.catalog.model import Project
 from backend.app.console.api.v1.operations import views
 from backend.app.console.schema.operations import AuditItem
+from backend.app.release.service import checks
 from backend.app.system.model import Audit, Installation
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
-from backend.core import installation, registrar, system_checks
+from backend.core import installation, isolation_checks, registrar, system_checks
 from backend.core.installation import EntryState
 from tests.support.console_accounts import (
     API,
@@ -33,6 +34,8 @@ from tests.support.console_accounts import (
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from backend.app.release.domain.checks import Phase
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
@@ -428,3 +431,27 @@ async def test_system_uses_startup_checks_across_tabs(
     factory.assert_not_called()
     assert storage.await_args_list == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 6
     database.assert_awaited_once()
+
+
+@pytest.mark.parametrize('phase', ['first', 'suppressed'])
+async def test_isolation_events_are_hidden_from_s13(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], phase: Phase
+) -> None:
+    """Withhold internal isolation rows from the unfiltered list, lookup by ID, and public filters."""
+    at = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=1)
+    request_id = uuid4()
+    row = checks.RejectionRecord(
+        'legacy_cookie', request_id, at, at + timedelta(minutes=1), phase, at, 1 if phase == 'first' else None
+    )
+    assert await isolation_checks.store_rejections(isolated_db, registrar.settings.INSTANCE_ID, [row])
+    headers = session_cookie(await _token(isolated_db, administrator))
+    event = 'stack_isolation_rejected' if phase == 'first' else 'stack_isolation_suppressed'
+    async with client_for_console() as client:
+        url = f'{API}/audit-events'
+        listing = await client.get(url, headers=headers)
+        lookup = await client.get(url, headers=headers, params={'requestId': str(request_id)})
+        filtered = await client.get(url, headers=headers, params={'event': event})
+    assert listing.status_code == lookup.status_code == 200
+    assert all(item['requestId'] != str(request_id) for item in listing.json()['items'])
+    assert lookup.json()['items'] == []
+    assert_contract_error(filtered, 422, 'INVALID_PAYLOAD')

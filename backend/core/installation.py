@@ -98,9 +98,10 @@ async def check_evidence_storage(storage: S3Client | None, bucket: str, instance
 async def read_entry_state(
     *,
     check_storage: Callable[[], Awaitable[None]],
-    report: Callable[[checks.RejectionKind], Awaitable[None]] | None = None,
+    report: Callable[[checks.RejectionKind], None] | None = None,
 ) -> EntryState:
     rejection: checks.RejectionKind | None = None
+    checking_bucket = False
     try:
         async with asyncio.timeout(3):
             async with async_db_session() as db:
@@ -114,13 +115,13 @@ async def read_entry_state(
                 else:
                     state = await _account_state(db, lock=False)
             if state != EntryState.UNAVAILABLE:
+                checking_bucket = True
                 await check_storage()
-    except EvidenceBucketOwnerMismatchError:
-        rejection = 'evidence_bucket'
-        state = EntryState.UNAVAILABLE
     except Exception:
         # SDK and database failures can carry deployment details.
-        return EntryState.UNAVAILABLE
+        if checking_bucket:
+            rejection = 'evidence_bucket'
+        state = EntryState.UNAVAILABLE
     if rejection is not None and report is not None:
-        await report(rejection)
+        report(rejection)
     return state

@@ -53,9 +53,10 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     from backend.database.db import async_db_session, async_engine
 
     task = asyncio.create_task(app.state.run_system_checks())
-    rejection_task = asyncio.create_task(
-        isolation_checks.persist_rejections(async_db_session, settings.INSTANCE_ID, app.state.isolation_spool)
-    )
+    recorder = app.state.isolation_recorder
+    await recorder.initialize()
+    writer_task = asyncio.create_task(recorder.run_writer())
+    rejection_task = asyncio.create_task(isolation_checks.run_replay(async_db_session, settings.INSTANCE_ID, recorder))
     audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
     audit_task = (
         None
@@ -84,6 +85,10 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
             await task
         with suppress(asyncio.CancelledError):
             await rejection_task
+        recorder.stop()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(3):
+                await writer_task
         if app.state.evidence_client is not None:
             app.state.evidence_client.close()
         await async_engine.dispose()
@@ -120,8 +125,10 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     )
     app.state.install_guide = install_guide.parse_install_guide(settings.INSTALL_GUIDE_URL)
     app.state.evidence_client = evidence_client
-    app.state.isolation_spool = isolation_checks.instance_spool(settings.ISOLATION_SPOOL_DIR, settings.INSTANCE_ID)
-    app.state.report_isolation = partial(isolation_checks.report_rejection, app.state.isolation_spool)
+    app.state.isolation_recorder = isolation_checks.IsolationRecorder(
+        settings.ISOLATION_SPOOL_DIR, settings.INSTANCE_ID, now=partial(datetime.now, UTC)
+    )
+    app.state.report_isolation = app.state.isolation_recorder.report
     app.state.read_entry_state = partial(
         installation.read_entry_state, check_storage=check_storage, report=app.state.report_isolation
     )

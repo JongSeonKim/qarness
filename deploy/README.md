@@ -41,6 +41,8 @@ docker compose -p qarness-web-local -f deploy/compose.local.yml down -v && docke
 
 `ISOLATION_SPOOL_DIR`의 기본 경로는 `/var/lib/qarness/isolation`이다. 컨트롤러를 교체할 때도 거절 기록을 재시도할 수 있도록 쓰기 가능한 영속 저장소로 유지한다. 로컬 Compose는 `controller_state` 볼륨에 보관한다.
 
+컨트롤러는 단일 API 프로세스로 실행한다. 거절을 사유별 UTC 60초 창에 집계하고, 응답과 독립적으로 저널 파일 네 개(각 2 MiB)에 동기화한다. 파일마다 최대 1,440개 창을 보존하며, 상한을 넘긴 구간은 억제로 기록한다. 재기동 뒤에는 저널에 동기화된 첫 건을 복원하고 동기화가 끝나지 않았던 구간은 확인 불가로 남긴다. 컨트롤러는 자기 DB를 확인한 뒤 감사와 함께 재전송한다.
+
 ## SUT 테스트 계정
 
 `SUT_SECRET_VERSIONS`에 웹 참조 이름과 현재 버전 UUID의 대응을 JSON 객체로 설정한다. 예를 들어 `secret://QA_ACCOUNT`에는 `QA_ACCOUNT` 키를 사용한다. `SUT_SECRET_DIRECTORY`는 기본 `/run/secrets`이며, 이 디렉터리의 `sut_<UUID>` JSON 파일을 컨트롤러에 읽기 전용으로 제공한다.
