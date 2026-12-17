@@ -22,3 +22,4 @@ from backend.app.user.model.accounts import (
     RolePermission as RolePermission,
 )
 from backend.app.user.model.accounts import WebSession as WebSession
+from backend.app.user.model.author_keys import AuthorKey as AuthorKey

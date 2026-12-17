@@ -143,6 +143,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/me/author-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Author Key */
+        get: operations["read_author_key"];
+        /** Rotate Author Key */
+        put: operations["rotate_author_key"];
+        /** Issue Author Key */
+        post: operations["issue_author_key"];
+        /** Revoke Author Key */
+        delete: operations["revoke_author_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/me/daemon": {
         parameters: {
             query?: never;
@@ -612,6 +632,14 @@ export interface components {
             /** Projectids */
             projectIds?: string[];
         };
+        /** CurrentKey */
+        CurrentKey: {
+            /**
+             * Keyid
+             * Format: uuid
+             */
+            keyId: string;
+        };
         /** CurrentUser */
         CurrentUser: {
             /**
@@ -757,6 +785,34 @@ export interface components {
             recordUrl: string;
             /** Releasenotes */
             releaseNotes: string;
+        };
+        /** Issued */
+        Issued: {
+            /**
+             * Keyid
+             * Format: uuid
+             */
+            keyId: string;
+            /**
+             * Issuedat
+             * Format: date-time
+             */
+            issuedAt: string;
+            /** Secret */
+            readonly secret: string;
+        };
+        /** KeyStatus */
+        KeyStatus: {
+            /**
+             * Keyid
+             * Format: uuid
+             */
+            keyId: string;
+            /**
+             * Issuedat
+             * Format: date-time
+             */
+            issuedAt: string;
         };
         /** Login */
         Login: {
@@ -1172,6 +1228,7 @@ export type CheckStatus = components['schemas']['CheckStatus'];
 export type ContractError = components['schemas']['ContractError'];
 export type CreateProject = components['schemas']['CreateProject'];
 export type CreateUser = components['schemas']['CreateUser'];
+export type CurrentKey = components['schemas']['CurrentKey'];
 export type CurrentUser = components['schemas']['CurrentUser'];
 export type DatabaseStatus = components['schemas']['DatabaseStatus'];
 export type DeploymentChannel = components['schemas']['DeploymentChannel'];
@@ -1181,6 +1238,8 @@ export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus
 export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
 export type InstallOption = components['schemas']['InstallOption'];
+export type Issued = components['schemas']['Issued'];
+export type KeyStatus = components['schemas']['KeyStatus'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
@@ -1740,6 +1799,254 @@ export interface operations {
             };
             /** @description 콘솔 요청 오류 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_author_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyStatus"] | null;
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    rotate_author_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issued"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    issue_author_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issued"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    revoke_author_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

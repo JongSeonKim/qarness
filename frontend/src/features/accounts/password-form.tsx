@@ -64,9 +64,11 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
     }
   }
 
+  const Heading = restricted ? 'h1' : 'h2'
+
   return (
     <form className="account-card stack" onSubmit={submit}>
-      <h1>암호 바꾸기</h1>
+      <Heading>암호 바꾸기</Heading>
       {!expired && (
         <>
           {!restricted && (

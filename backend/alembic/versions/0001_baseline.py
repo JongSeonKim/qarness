@@ -45,6 +45,25 @@ def upgrade() -> None:
         sa.UniqueConstraint('owner_id', 'kind'),
     )
     op.create_table(
+        'author_key',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('account_id', sa.Uuid(), nullable=False),
+        sa.Column('digest', sa.LargeBinary(32), nullable=False),
+        sa.Column('issued_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('revoked_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint('octet_length(digest) = 32', name='ck_author_key_digest_length'),
+        sa.ForeignKeyConstraint(['account_id'], ['account.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('digest'),
+    )
+    op.create_index(
+        'uq_author_key_active_account',
+        'author_key',
+        ['account_id'],
+        unique=True,
+        postgresql_where=sa.text('revoked_at IS NULL'),
+    )
+    op.create_table(
         'audit',
         sa.Column('id', sa.Uuid(), nullable=False),
         sa.Column('actor_id', sa.Uuid(), nullable=True),
@@ -353,6 +372,7 @@ def downgrade() -> None:
     op.drop_table('evidence_rule')
     op.drop_index('ix_audit_at_id', table_name='audit')
     op.drop_table('audit')
+    op.drop_table('author_key')
     op.drop_table('account')
 
 

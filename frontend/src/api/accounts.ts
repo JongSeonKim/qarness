@@ -4,6 +4,8 @@ import type {
   ContractError,
   CreateUser,
   CurrentUser,
+  Issued,
+  KeyStatus,
   Login,
   LoginResult,
   ReissuePassword,
@@ -108,4 +110,20 @@ export function createUser(input: CreateUser) {
 
 export function reissuePassword(userId: string, input: ReissuePassword) {
   return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
+}
+
+export function authorKeyStatus(signal: AbortSignal) {
+  return consoleRequest<KeyStatus | null>('/me/author-key', 'GET', undefined, signal)
+}
+
+export function issueAuthorKey() {
+  return consoleRequest<Issued>('/me/author-key', 'POST')
+}
+
+export function rotateAuthorKey(keyId: string) {
+  return consoleRequest<Issued>('/me/author-key', 'PUT', { keyId })
+}
+
+export function revokeAuthorKey(keyId: string) {
+  return consoleRequest<void>('/me/author-key', 'DELETE', { keyId })
 }
