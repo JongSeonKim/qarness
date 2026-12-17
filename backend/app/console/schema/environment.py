@@ -1,15 +1,17 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+
+from pydantic import StringConstraints
 
 from backend.app.console.schema import WireOutput
 
 
 class InstallOption(WireOutput):
-    runner_release: str
-    linux_platform: str
+    environment_version: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    linux_platform: Annotated[str, StringConstraints(pattern=r'\S')]
     channel: Literal['test', 'production']
-    record_url: str
-    release_notes: str
+    record_url: Annotated[str, StringConstraints(pattern=r'^https://[^/?#@\s]+(?:/[^\s]*)?$')]
+    release_notes: Annotated[str, StringConstraints(pattern=r'\S')]
 
 
 class UpdateProblem(WireOutput):

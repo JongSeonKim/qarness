@@ -140,7 +140,7 @@ test.each([
         {
           linuxPlatform: 'platform-a',
           channel: 'test',
-          runnerRelease: 'v1',
+          environmentVersion: 'v1',
           recordUrl: 'https://release.example.org/v1',
           releaseNotes: '시험 버전 안내',
         },
@@ -165,6 +165,9 @@ test.each([
     show('/environment')
     expect(await screen.findByText(installation)).toBeVisible()
     expect(screen.getByText(update)).toBeVisible()
+    if (result.installations.length > 0) {
+      expect(screen.getByText('platform-a · v1')).toBeVisible()
+    }
     if (result.update?.phase === 'failed') {
       expect(screen.getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
         'href',

@@ -29,7 +29,7 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
                     {data.installations.map((item) => (
                       <li key={item.linuxPlatform}>
                         <strong>
-                          {item.linuxPlatform} · {item.runnerRelease}
+                          {item.linuxPlatform} · {item.environmentVersion}
                         </strong>
                         <p>{item.releaseNotes}</p>
                       </li>

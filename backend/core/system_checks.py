@@ -1,13 +1,14 @@
 import asyncio
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
+from fastapi import Depends, Request
 
-from backend.app.system.service import installation
+from backend.app.system.service import database as database_service
 from backend.common.log import log
-from backend.core.installation import EvidenceBucketOwnerMismatchError
+from backend.core.storage import EvidenceBucketOwnerMismatchError
 from backend.database.db import begin_read_snapshot
 from backend.database.errors import classify_probe_failure
 from backend.utils.concurrency import run_to_completion
@@ -50,23 +51,36 @@ def _error_code(exc: Exception) -> CheckError:
     return 'check_failed'
 
 
-async def check_database(sessions: async_sessionmaker[AsyncSession]) -> installation.DatabaseVersion:
+async def check_database(sessions: async_sessionmaker[AsyncSession]) -> database_service.DatabaseVersion:
     async with sessions.begin() as db:
         await begin_read_snapshot(db)
-        return await installation.read_database_version(db)
+        return await database_service.read_database_version(db)
 
 
 @dataclass(slots=True)
 class SystemChecks:
     storage: CheckResult[None] | None = None
-    database: CheckResult[installation.DatabaseVersion] | None = None
+    database: CheckResult[database_service.DatabaseVersion] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SystemContext:
+    checks: SystemChecks
+    channel: Literal['test', 'production']
+
+
+def _system_context(request: Request) -> SystemContext:
+    return request.app.state.system_context
+
+
+CurrentSystemContext = Annotated[SystemContext, Depends(_system_context)]
 
 
 async def run_checks(
     results: SystemChecks,
     *,
     check_storage: Callable[[], Awaitable[None]],
-    check_database: Callable[[], Awaitable[installation.DatabaseVersion]],
+    check_database: Callable[[], Awaitable[database_service.DatabaseVersion]],
     now: Callable[[], datetime],
     interval: float = _INTERVAL,
     timeout: float = _TIMEOUT,
@@ -74,7 +88,7 @@ async def run_checks(
     def store_storage(result: CheckResult[None]) -> None:
         results.storage = result
 
-    def store_database(result: CheckResult[installation.DatabaseVersion]) -> None:
+    def store_database(result: CheckResult[database_service.DatabaseVersion]) -> None:
         results.database = result
 
     async with asyncio.TaskGroup() as workers:

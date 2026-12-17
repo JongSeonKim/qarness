@@ -8,6 +8,8 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
+    from sqlalchemy import Select
+
     from backend.database import AsyncSession
 
 
@@ -15,25 +17,12 @@ def insert_session(db: AsyncSession, session: WebSession) -> None:
     db.add(session)
 
 
-async def lock_session_account(db: AsyncSession, session_id: UUID, digest: str) -> None:
-    await db.execute(
-        select(Account.id)
-        .join(WebSession, WebSession.account_id == Account.id)
-        .where(WebSession.id == session_id, WebSession.digest == digest)
-        .with_for_update(of=Account)
-    )
-
-
-async def find_session_account(
-    db: AsyncSession, session_id: UUID, digest: str
-) -> tuple[Account, WebSession, str] | None:
-    query = (
+def _active_session() -> Select[Account, WebSession, str]:
+    return (
         select(Account, WebSession, AccountRole.role)
         .join(WebSession, WebSession.account_id == Account.id)
         .join(AccountRole, AccountRole.account_id == Account.id)
         .where(
-            WebSession.id == session_id,
-            WebSession.digest == digest,
             WebSession.revoked_at.is_(None),
             WebSession.epoch == Account.session_epoch,
             Account.kind == 'human',
@@ -44,11 +33,22 @@ async def find_session_account(
         .limit(1)
         .execution_options(populate_existing=True)
     )
+
+
+async def find_session_account(
+    db: AsyncSession, session_id: UUID, digest: str
+) -> tuple[Account, WebSession, str] | None:
+    query = _active_session().where(WebSession.id == session_id, WebSession.digest == digest)
     row = (await db.execute(query)).first()
-    if row is None:
-        return None
-    account, session, role = row
-    return account, session, role
+    return (row[0], row[1], row[2]) if row is not None else None
+
+
+async def reload_session_account(
+    db: AsyncSession, account_id: UUID, session_id: UUID
+) -> tuple[Account, WebSession, str] | None:
+    query = _active_session().where(WebSession.id == session_id, Account.id == account_id)
+    row = (await db.execute(query)).first()
+    return (row[0], row[1], row[2]) if row is not None else None
 
 
 async def revoke_account_sessions(db: AsyncSession, account_id: UUID, *, now: datetime) -> None:

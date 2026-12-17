@@ -4,21 +4,19 @@ import yaml
 
 from pydantic import TypeAdapter
 
-from backend.app.console.schema import catalog, operations
+from backend.app.console.schema import catalog
 
 CASES = yaml.safe_load(
     (Path(__file__).parents[1] / 'fixtures' / 'contracts' / 'catalog.yaml').read_text(encoding='utf-8')
 )
 _COLLECTIONS = {
-    'ProjectList': list[catalog.ProjectView],
-    'CaseList': list[catalog.CatalogItem],
-    'ToolList': list[catalog.ToolOutput],
-    'UserAccessList': list[catalog.UserAccess],
-    'AuditQuery': operations.AuditQuery,
-    'AuditItem': operations.AuditItem,
+    'ProjectList': TypeAdapter(list[catalog.ProjectView]),
+    'CaseList': TypeAdapter(list[catalog.CatalogItem]),
+    'ToolList': TypeAdapter(list[catalog.ToolOutput]),
+    'UserAccessList': TypeAdapter(list[catalog.UserAccess]),
 }
 
 
 def schema_adapter(schema: str) -> TypeAdapter:
     """Resolve the application validator for a catalog contract vector."""
-    return TypeAdapter(_COLLECTIONS.get(schema) or getattr(catalog, schema))
+    return _COLLECTIONS.get(schema) or TypeAdapter(getattr(catalog, schema))

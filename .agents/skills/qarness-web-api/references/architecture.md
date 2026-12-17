@@ -7,7 +7,7 @@ See [AGENTS.md](../../../../AGENTS.md#프로젝트-구조) and the spine's
 
 Feature dependencies run from `console` through `proposal`, `review`,
 `execution`, and `catalog` to `guide`. `execution` never imports `review`.
-`system`, `release`, and `user` are independent of other features. `user`
+`system` and `user` are independent of other features. `user`
 calls no other feature's domain. Cross-feature access goes through the
 owner's public service. Keep model and CRUD imports inside their feature
 and register model metadata for Alembic at the infrastructure boundary.
@@ -27,7 +27,18 @@ Set up request context before access logging and route handlers.
 Create `api/`, `schema/`, `domain/`, `service/`, `crud/` and `model/` as
 packages within the owning feature when the layer has a responsibility.
 Keep console routes in `console/api/` and call other features through their
-public services.
+public services. Routes import console schemas, use cases, HTTP response
+helpers and FastAPI dependency types. The `user/security/` dependencies
+interpret the cookie and tab header, enforce Origin and perform the first
+session and permission checks. They use the framework-independent session
+and permission functions in `user/service/sessions.py`. Validate body and
+path fields before authentication where the endpoint gives validation
+errors precedence. Console write dependencies declare their concrete body
+and path parameter types and delegate authorization to user security. Each
+route invokes one console use case and sends its response. Keep FastAPI
+and `user/security/` out of console services.
+The registrar installs shared exception handlers and cache-control middleware
+for the console and author HTTP contracts.
 
 Keep product operator commands in `backend/cli/` and development and infrastructure
 scripts, including local migration and baseline checks, in `backend/scripts/`.
@@ -67,10 +78,14 @@ owning service where their contracts share a rule.
 
 ## Transaction ownership and locks
 
-The request or work handler owns the transaction. API composition passes
-the authenticated actor and the same request session to the relevant
-services. CRUD may flush when a service needs a database result. The handler commits before reporting success
-and owns rollback and session cleanup.
+Console use cases own transaction lifetimes for writes, including locking,
+permission rechecks, last-administrator protection and audit writes. Pass
+the verified account and session IDs into writes. After acquiring account
+locks, reload that same session and recheck permissions through user services.
+Read dependencies and the use case share a request snapshot. CRUD may
+flush when a service needs a database result. A write use case commits before
+returning success and owns rollback and session cleanup. Route handlers
+cannot call transaction helpers, CRUD, or audit functions directly.
 
 Follow the spine's 「공통 규칙」 for lock order and modes, and the owning
 contract for workflow-specific locks and recovery. Re-read any previously

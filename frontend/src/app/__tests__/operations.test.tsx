@@ -41,7 +41,6 @@ const info: SystemInfo = {
   asOf,
   state: 'ready',
   channel: 'test',
-  approvedReleases: [],
   evidenceStorage: {
     status: 'connected',
     checkedAt: asOf,

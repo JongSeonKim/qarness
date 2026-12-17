@@ -2,7 +2,6 @@ import asyncio
 import os
 import pty
 import re
-import secrets
 import sys
 
 from datetime import UTC, datetime, timedelta
@@ -16,11 +15,11 @@ import yaml
 from sqlalchemy import select, text, update
 
 from backend.app.catalog.model import Project
-from backend.app.console.api.v1.accounts.security import COOKIE_NAME
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, WebSession
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
+from backend.common.http import COOKIE_NAME
 from tests.support.console_accounts import (
     ADMIN_EMAIL,
     API,
@@ -227,20 +226,6 @@ async def test_me_projects_use_live_roles_and_assignments(
         assert updated.json()['adminCounts'] == {'activeAdminCount': 2}
 
 
-async def test_legacy_cookie_and_key_cannot_authenticate(administrator: UUID) -> None:
-    """Reject synthetic 58010 credentials once installation has reached ready."""
-    async with client_for_console() as client:
-        legacy_cookies = f'qarness_access={secrets.token_urlsafe(24)}; qarness_refresh={secrets.token_urlsafe(24)}'
-        assert_contract_error(await client.get(f'{API}/me', headers={'Cookie': legacy_cookies}), 401, 'SESSION_EXPIRED')
-        assert_contract_error(
-            await client.post(
-                '/api/v1/author/tools/guide_get', headers={'Authorization': f'Bearer {secrets.token_urlsafe(24)}'}
-            ),
-            401,
-            'SESSION_EXPIRED',
-        )
-
-
 async def test_login_limit_is_shared_by_normalized_email(administrator: UUID) -> None:
     """Enforce a rolling email limit across separate clients and keep issuing no session on rejection."""
     async with client_for_console() as first, client_for_console() as second:
@@ -336,7 +321,7 @@ async def test_temporary_login_expiry_boundary(
     status: int,
 ) -> None:
     """Cap the restricted cookie at temporary password expiry and reject at the exact deadline."""
-    from backend.app.console.service import accounts as service
+    from backend.app.console.service import account_sessions as service
 
     async with client_for_console() as admin, client_for_console() as member:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200

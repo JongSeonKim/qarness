@@ -59,9 +59,9 @@ async def test_entry_gate_contract_vectors(
     (tmp_path / 'help.html').write_text(_HELP, encoding='utf-8')
     if state == 'unavailable':
         failed_lookup = Mock(side_effect=KeyError('private deployment detail'))
-        monkeypatch.setattr(registrar.installation, 'async_db_session', failed_lookup)
+        monkeypatch.setattr(registrar.entry_gate, 'async_db_session', failed_lookup)
     else:
-        monkeypatch.setattr(registrar.installation, 'read_entry_state', AsyncMock(return_value=state))
+        monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))
 
     app = registrar.register_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
@@ -102,7 +102,7 @@ def _assert_gate_body(response: httpx.Response, method: str, path: str, body: st
 
 
 async def test_entry_gate_is_bounded_and_refusals_are_traced(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Acquire a request slot before checking installation and log the refusal with its request ID."""
+    """Acquire a request slot before checking the instance and log the refusal with its request ID."""
     entered = asyncio.Event()
     release = asyncio.Event()
 
@@ -113,7 +113,7 @@ async def test_entry_gate_is_bounded_and_refusals_are_traced(monkeypatch: pytest
 
     read_state = AsyncMock(side_effect=blocked_lookup)
     logged = Mock()
-    monkeypatch.setattr(registrar.installation, 'read_entry_state', read_state)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', read_state)
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(access_middleware.log, 'info', logged)
     monkeypatch.setattr(registrar.settings, 'REQUEST_CONCURRENCY_LIMIT', 1)

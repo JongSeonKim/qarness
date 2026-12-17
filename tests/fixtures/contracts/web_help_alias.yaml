@@ -1,4 +1,4 @@
-# qarness-bmad 09b0726 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 web_help_alias:
   - [/help, /settings/help, /settings/help]
   - ['/help#s-install', /settings/help, '/settings/help#s-install']

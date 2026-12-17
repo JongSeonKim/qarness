@@ -6,13 +6,17 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 from uvicorn.protocols.http.h11_impl import STATUS_PHRASES
 
+from backend.common.exception.contract_failure import ContractFailureError
 from backend.common.exception.errors import BaseExceptionError
+from backend.common.response.contract_error import ContractError
 from backend.common.response.response_code import (
     CustomResponseCode,
     StandardResponseCode,
 )
 from backend.common.response.response_schema import error_envelope
 from backend.core.conf import settings
+from backend.database.errors import DatabaseOperationError
+from backend.middleware.contract_cache_middleware import uses_console_contract
 from backend.middleware.cors_middleware import cors_options, select_cors_policy
 from backend.utils.serializers import MsgSpecJSONResponse
 from backend.utils.trace_id import get_request_trace_id
@@ -21,6 +25,26 @@ if TYPE_CHECKING:
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
     from starlette.responses import Response
+
+
+def _contract_failure(exc: ContractFailureError) -> JSONResponse:
+    headers = {'Retry-After': str(exc.retry_after)} if exc.retry_after else {}
+    error = ContractError(
+        code=exc.code,
+        reason=exc.code.replace('_', ' ').capitalize(),
+        retryable=exc.status in (429, 503),
+    )
+    return MsgSpecJSONResponse(error.model_dump(), status_code=exc.status, headers=headers)
+
+
+async def contract_failure_handler(request: Request, exc: ContractFailureError) -> JSONResponse:
+    return _contract_failure(exc)
+
+
+async def database_failure_handler(request: Request, exc: DatabaseOperationError) -> Response:
+    if uses_console_contract(request.scope, getattr(request.app.state, 'contract_prefixes', ())):
+        return _contract_failure(ContractFailureError('UNAVAILABLE'))
+    return await server_error_handler(request, exc)
 
 
 def _get_exception_code(status_code: int) -> int:
@@ -86,6 +110,8 @@ async def fastapi_validation_exception_handler(
     :param exc: Validation exception
     :return:
     """
+    if uses_console_contract(request.scope, getattr(request.app.state, 'contract_prefixes', ())):
+        return _contract_failure(ContractFailureError('INVALID_PAYLOAD'))
     return _validation_exception_handler()
 
 
@@ -196,6 +222,8 @@ def _add_cors_headers(request: Request, response: Response) -> None:
 def register_exception(app: FastAPI) -> None:
     """Register global exception handlers on the FastAPI app."""
     # Starlette types every handler against Exception and dispatches by the registered class.
+    app.add_exception_handler(ContractFailureError, contract_failure_handler)  # ty: ignore[invalid-argument-type]
+    app.add_exception_handler(DatabaseOperationError, database_failure_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(HTTPException, http_exception_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(RequestValidationError, fastapi_validation_exception_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(ValidationError, pydantic_validation_exception_handler)  # ty: ignore[invalid-argument-type]

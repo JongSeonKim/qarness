@@ -1,4 +1,4 @@
-# qarness-bmad 09b0726 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 password_length:
   - [7, 2, 422, INVALID_PAYLOAD]
   - [8, 0, 204, null]
@@ -89,6 +89,3 @@ own_password_change:
   - [rate_limited, valid, 429, RATE_LIMITED, false]
   - [valid, reused, 422, INVALID_PAYLOAD, false]
   - [admin_reset, valid, 401, SESSION_EXPIRED, false]
-legacy_58010:
-  - [key, 401]
-  - [cookie, 401]

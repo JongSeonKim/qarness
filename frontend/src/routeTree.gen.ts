@@ -24,20 +24,10 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as EnvironmentIndexRouteImport } from './routes/environment/index'
 import { Route as EnvironmentProfilesRouteImport } from './routes/environment/profiles'
 import { Route as EnvironmentProvidersRouteImport } from './routes/environment/providers'
-import { Route as SettingsIndexRouteImport } from './routes/settings/index'
-import { Route as SettingsAccountRouteImport } from './routes/settings/account'
-import { Route as SettingsAuditRouteImport } from './routes/settings/audit'
-import { Route as SettingsDaemonRouteImport } from './routes/settings/daemon'
-import { Route as SettingsDaemonDefaultsRouteImport } from './routes/settings/daemon-defaults'
 import { Route as SettingsHelpRouteImport } from './routes/settings/help'
-import { Route as SettingsPermissionsRouteImport } from './routes/settings/permissions'
-import { Route as SettingsSystemRouteImport } from './routes/settings/system'
-import { Route as SettingsUsersRouteImport } from './routes/settings/users'
 import { Route as AdminProjectsIndexRouteImport } from './routes/admin/projects/index'
 import { Route as AdminProjectsProjectIdRouteImport } from './routes/admin/projects/$projectId'
 import { Route as AdminProjectsNewRouteImport } from './routes/admin/projects/new'
-import { Route as SettingsProjectsIndexRouteImport } from './routes/settings/projects/index'
-import { Route as SettingsProjectsProjectIdRouteImport } from './routes/settings/projects/$projectId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -114,49 +104,9 @@ const EnvironmentProvidersRoute = EnvironmentProvidersRouteImport.update({
   path: '/environment/providers',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsIndexRoute = SettingsIndexRouteImport.update({
-  id: '/settings/',
-  path: '/settings/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAccountRoute = SettingsAccountRouteImport.update({
-  id: '/settings/account',
-  path: '/settings/account',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAuditRoute = SettingsAuditRouteImport.update({
-  id: '/settings/audit',
-  path: '/settings/audit',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsDaemonRoute = SettingsDaemonRouteImport.update({
-  id: '/settings/daemon',
-  path: '/settings/daemon',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsDaemonDefaultsRoute = SettingsDaemonDefaultsRouteImport.update({
-  id: '/settings/daemon-defaults',
-  path: '/settings/daemon-defaults',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SettingsHelpRoute = SettingsHelpRouteImport.update({
   id: '/settings/help',
   path: '/settings/help',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsPermissionsRoute = SettingsPermissionsRouteImport.update({
-  id: '/settings/permissions',
-  path: '/settings/permissions',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsSystemRoute = SettingsSystemRouteImport.update({
-  id: '/settings/system',
-  path: '/settings/system',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsUsersRoute = SettingsUsersRouteImport.update({
-  id: '/settings/users',
-  path: '/settings/users',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminProjectsIndexRoute = AdminProjectsIndexRouteImport.update({
@@ -174,17 +124,6 @@ const AdminProjectsNewRoute = AdminProjectsNewRouteImport.update({
   path: '/admin/projects/new',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsProjectsIndexRoute = SettingsProjectsIndexRouteImport.update({
-  id: '/settings/projects/',
-  path: '/settings/projects/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsProjectsProjectIdRoute =
-  SettingsProjectsProjectIdRouteImport.update({
-    id: '/settings/projects/$projectId',
-    path: '/settings/projects/$projectId',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -201,21 +140,11 @@ export interface FileRoutesByFullPath {
   '/admin/users': typeof AdminUsersRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
-  '/settings/account': typeof SettingsAccountRoute
-  '/settings/audit': typeof SettingsAuditRoute
-  '/settings/daemon': typeof SettingsDaemonRoute
-  '/settings/daemon-defaults': typeof SettingsDaemonDefaultsRoute
   '/settings/help': typeof SettingsHelpRoute
-  '/settings/permissions': typeof SettingsPermissionsRoute
-  '/settings/system': typeof SettingsSystemRoute
-  '/settings/users': typeof SettingsUsersRoute
   '/environment/': typeof EnvironmentIndexRoute
-  '/settings/': typeof SettingsIndexRoute
   '/admin/projects/$projectId': typeof AdminProjectsProjectIdRoute
   '/admin/projects/new': typeof AdminProjectsNewRoute
-  '/settings/projects/$projectId': typeof SettingsProjectsProjectIdRoute
   '/admin/projects/': typeof AdminProjectsIndexRoute
-  '/settings/projects/': typeof SettingsProjectsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -232,21 +161,11 @@ export interface FileRoutesByTo {
   '/admin/users': typeof AdminUsersRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
-  '/settings/account': typeof SettingsAccountRoute
-  '/settings/audit': typeof SettingsAuditRoute
-  '/settings/daemon': typeof SettingsDaemonRoute
-  '/settings/daemon-defaults': typeof SettingsDaemonDefaultsRoute
   '/settings/help': typeof SettingsHelpRoute
-  '/settings/permissions': typeof SettingsPermissionsRoute
-  '/settings/system': typeof SettingsSystemRoute
-  '/settings/users': typeof SettingsUsersRoute
   '/environment': typeof EnvironmentIndexRoute
-  '/settings': typeof SettingsIndexRoute
   '/admin/projects/$projectId': typeof AdminProjectsProjectIdRoute
   '/admin/projects/new': typeof AdminProjectsNewRoute
-  '/settings/projects/$projectId': typeof SettingsProjectsProjectIdRoute
   '/admin/projects': typeof AdminProjectsIndexRoute
-  '/settings/projects': typeof SettingsProjectsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -264,21 +183,11 @@ export interface FileRoutesById {
   '/admin/users': typeof AdminUsersRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
-  '/settings/account': typeof SettingsAccountRoute
-  '/settings/audit': typeof SettingsAuditRoute
-  '/settings/daemon': typeof SettingsDaemonRoute
-  '/settings/daemon-defaults': typeof SettingsDaemonDefaultsRoute
   '/settings/help': typeof SettingsHelpRoute
-  '/settings/permissions': typeof SettingsPermissionsRoute
-  '/settings/system': typeof SettingsSystemRoute
-  '/settings/users': typeof SettingsUsersRoute
   '/environment/': typeof EnvironmentIndexRoute
-  '/settings/': typeof SettingsIndexRoute
   '/admin/projects/$projectId': typeof AdminProjectsProjectIdRoute
   '/admin/projects/new': typeof AdminProjectsNewRoute
-  '/settings/projects/$projectId': typeof SettingsProjectsProjectIdRoute
   '/admin/projects/': typeof AdminProjectsIndexRoute
-  '/settings/projects/': typeof SettingsProjectsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -297,21 +206,11 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/environment/profiles'
     | '/environment/providers'
-    | '/settings/account'
-    | '/settings/audit'
-    | '/settings/daemon'
-    | '/settings/daemon-defaults'
     | '/settings/help'
-    | '/settings/permissions'
-    | '/settings/system'
-    | '/settings/users'
     | '/environment/'
-    | '/settings/'
     | '/admin/projects/$projectId'
     | '/admin/projects/new'
-    | '/settings/projects/$projectId'
     | '/admin/projects/'
-    | '/settings/projects/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -328,21 +227,11 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/environment/profiles'
     | '/environment/providers'
-    | '/settings/account'
-    | '/settings/audit'
-    | '/settings/daemon'
-    | '/settings/daemon-defaults'
     | '/settings/help'
-    | '/settings/permissions'
-    | '/settings/system'
-    | '/settings/users'
     | '/environment'
-    | '/settings'
     | '/admin/projects/$projectId'
     | '/admin/projects/new'
-    | '/settings/projects/$projectId'
     | '/admin/projects'
-    | '/settings/projects'
   id:
     | '__root__'
     | '/'
@@ -359,21 +248,11 @@ export interface FileRouteTypes {
     | '/admin/users'
     | '/environment/profiles'
     | '/environment/providers'
-    | '/settings/account'
-    | '/settings/audit'
-    | '/settings/daemon'
-    | '/settings/daemon-defaults'
     | '/settings/help'
-    | '/settings/permissions'
-    | '/settings/system'
-    | '/settings/users'
     | '/environment/'
-    | '/settings/'
     | '/admin/projects/$projectId'
     | '/admin/projects/new'
-    | '/settings/projects/$projectId'
     | '/admin/projects/'
-    | '/settings/projects/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -391,21 +270,11 @@ export interface RootRouteChildren {
   AdminUsersRoute: typeof AdminUsersRoute
   EnvironmentProfilesRoute: typeof EnvironmentProfilesRoute
   EnvironmentProvidersRoute: typeof EnvironmentProvidersRoute
-  SettingsAccountRoute: typeof SettingsAccountRoute
-  SettingsAuditRoute: typeof SettingsAuditRoute
-  SettingsDaemonRoute: typeof SettingsDaemonRoute
-  SettingsDaemonDefaultsRoute: typeof SettingsDaemonDefaultsRoute
   SettingsHelpRoute: typeof SettingsHelpRoute
-  SettingsPermissionsRoute: typeof SettingsPermissionsRoute
-  SettingsSystemRoute: typeof SettingsSystemRoute
-  SettingsUsersRoute: typeof SettingsUsersRoute
   EnvironmentIndexRoute: typeof EnvironmentIndexRoute
-  SettingsIndexRoute: typeof SettingsIndexRoute
   AdminProjectsProjectIdRoute: typeof AdminProjectsProjectIdRoute
   AdminProjectsNewRoute: typeof AdminProjectsNewRoute
-  SettingsProjectsProjectIdRoute: typeof SettingsProjectsProjectIdRoute
   AdminProjectsIndexRoute: typeof AdminProjectsIndexRoute
-  SettingsProjectsIndexRoute: typeof SettingsProjectsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -515,67 +384,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EnvironmentProvidersRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/': {
-      id: '/settings/'
-      path: '/settings'
-      fullPath: '/settings/'
-      preLoaderRoute: typeof SettingsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/account': {
-      id: '/settings/account'
-      path: '/settings/account'
-      fullPath: '/settings/account'
-      preLoaderRoute: typeof SettingsAccountRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/audit': {
-      id: '/settings/audit'
-      path: '/settings/audit'
-      fullPath: '/settings/audit'
-      preLoaderRoute: typeof SettingsAuditRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/daemon': {
-      id: '/settings/daemon'
-      path: '/settings/daemon'
-      fullPath: '/settings/daemon'
-      preLoaderRoute: typeof SettingsDaemonRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/daemon-defaults': {
-      id: '/settings/daemon-defaults'
-      path: '/settings/daemon-defaults'
-      fullPath: '/settings/daemon-defaults'
-      preLoaderRoute: typeof SettingsDaemonDefaultsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings/help': {
       id: '/settings/help'
       path: '/settings/help'
       fullPath: '/settings/help'
       preLoaderRoute: typeof SettingsHelpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/permissions': {
-      id: '/settings/permissions'
-      path: '/settings/permissions'
-      fullPath: '/settings/permissions'
-      preLoaderRoute: typeof SettingsPermissionsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/system': {
-      id: '/settings/system'
-      path: '/settings/system'
-      fullPath: '/settings/system'
-      preLoaderRoute: typeof SettingsSystemRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/users': {
-      id: '/settings/users'
-      path: '/settings/users'
-      fullPath: '/settings/users'
-      preLoaderRoute: typeof SettingsUsersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/projects/': {
@@ -599,20 +412,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminProjectsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/projects/': {
-      id: '/settings/projects/'
-      path: '/settings/projects'
-      fullPath: '/settings/projects/'
-      preLoaderRoute: typeof SettingsProjectsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/projects/$projectId': {
-      id: '/settings/projects/$projectId'
-      path: '/settings/projects/$projectId'
-      fullPath: '/settings/projects/$projectId'
-      preLoaderRoute: typeof SettingsProjectsProjectIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
@@ -631,21 +430,11 @@ const rootRouteChildren: RootRouteChildren = {
   AdminUsersRoute: AdminUsersRoute,
   EnvironmentProfilesRoute: EnvironmentProfilesRoute,
   EnvironmentProvidersRoute: EnvironmentProvidersRoute,
-  SettingsAccountRoute: SettingsAccountRoute,
-  SettingsAuditRoute: SettingsAuditRoute,
-  SettingsDaemonRoute: SettingsDaemonRoute,
-  SettingsDaemonDefaultsRoute: SettingsDaemonDefaultsRoute,
   SettingsHelpRoute: SettingsHelpRoute,
-  SettingsPermissionsRoute: SettingsPermissionsRoute,
-  SettingsSystemRoute: SettingsSystemRoute,
-  SettingsUsersRoute: SettingsUsersRoute,
   EnvironmentIndexRoute: EnvironmentIndexRoute,
-  SettingsIndexRoute: SettingsIndexRoute,
   AdminProjectsProjectIdRoute: AdminProjectsProjectIdRoute,
   AdminProjectsNewRoute: AdminProjectsNewRoute,
-  SettingsProjectsProjectIdRoute: SettingsProjectsProjectIdRoute,
   AdminProjectsIndexRoute: AdminProjectsIndexRoute,
-  SettingsProjectsIndexRoute: SettingsProjectsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

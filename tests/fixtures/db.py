@@ -10,7 +10,6 @@ from tests.support.database import clone_template, create_database, drop_databas
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
-    from pathlib import Path
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -68,14 +67,9 @@ def postgres_enabled() -> None:
 
 
 @pytest.fixture
-async def isolated_db(
-    postgres_enabled: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+async def isolated_db(postgres_enabled: None) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
     """Clone a database for real commits and point application sessions at it."""
-    from backend.core.conf import settings
     from backend.database.db import async_db_session, async_engine, create_database_async_session
-
-    monkeypatch.setattr(settings, 'ISOLATION_SPOOL_DIR', tmp_path / 'isolation')
 
     name = f'{process_db_name()}_{uuid4().hex[:8]}'
     async with AsyncExitStack() as cleanup:

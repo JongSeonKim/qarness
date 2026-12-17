@@ -61,14 +61,14 @@ async def _run_cli(
     return process.returncode, output
 
 
-async def _wait_for_installation_waiters(sessions: async_sessionmaker[AsyncSession]) -> None:
+async def _wait_for_instance_waiters(sessions: async_sessionmaker[AsyncSession]) -> None:
     async with asyncio.timeout(4), sessions() as observer:
         while True:
             await observer.execute(text('SELECT pg_stat_clear_snapshot()'))
             waiting = await observer.scalar(
                 text(
                     'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() '
-                    "AND wait_event_type = 'Lock' AND query LIKE 'SELECT installation.%FOR UPDATE'"
+                    "AND wait_event_type = 'Lock' AND query LIKE 'SELECT instance.%FOR UPDATE'"
                 )
             )
             if waiting == 2:
@@ -166,7 +166,7 @@ async def test_first_admin_rejects_invalid_inputs_without_echo(
         assert await db.scalar(select(Account.id)) is None
 
 
-async def test_empty_installation_and_concurrent_cli(
+async def test_empty_instance_and_concurrent_cli(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Move a real empty stack to ready after exactly one CLI command commits."""
@@ -178,12 +178,12 @@ async def test_empty_installation_and_concurrent_cli(
         assert '관리자 계정이 없습니다' in (await client.get('/admin/users')).text
         async with asyncio.TaskGroup() as tasks:
             async with isolated_db.begin() as blocker:
-                await blocker.execute(text('SELECT singleton FROM installation FOR UPDATE'))
+                await blocker.execute(text('SELECT singleton FROM instance FOR UPDATE'))
                 contenders = [
                     tasks.create_task(_run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', email))
                     for email in ('OWNER@example.org', 'other@example.org')
                 ]
-                await _wait_for_installation_waiters(isolated_db)
+                await _wait_for_instance_waiters(isolated_db)
         responses = [task.result() for task in contenders]
         assert {status for status, _ in responses} == {0, 3}
         assert all(_PASSWORD.strip() not in output for _, output in responses)
@@ -217,7 +217,7 @@ async def test_empty_installation_and_concurrent_cli(
 
 
 async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Keep the installation empty if its admin creation audit write cannot commit."""
+    """Keep the instance empty if its admin creation audit write cannot commit."""
     async with isolated_db.begin() as db:
         await db.execute(text("ALTER TABLE audit ADD CHECK (event <> 'first_admin_created')"))
 
@@ -229,13 +229,13 @@ async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_session
 
 
 async def test_local_migration_binds_instance_on_fresh_database(empty_db: str) -> None:
-    """Apply baseline 0001 and confirm a restart preserves the installation."""
+    """Apply baseline 0001 and confirm a restart preserves the instance."""
     engine = engine_for(empty_db)
     try:
         async with engine.begin() as connection:
             await connection.run_sync(migrate)
             await connection.run_sync(migrate)
-            assert await connection.scalar(text('SELECT instance_id FROM installation')) == 'qarness-web-ci'
+            assert await connection.scalar(text('SELECT instance_id FROM instance')) == 'qarness-web-ci'
             assert await connection.scalar(text('SELECT version_num FROM alembic_version')) == '0001'
             assert await connection.scalar(text('SELECT count(*) FROM account')) == 0
     finally:

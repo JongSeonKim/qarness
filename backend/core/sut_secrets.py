@@ -1,11 +1,14 @@
 import asyncio
 import json
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
+
+from fastapi import Depends, Request
 
 from backend.app.catalog.service import projects
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
     from uuid import UUID
 
@@ -46,3 +49,13 @@ async def resolve(
             'version': str(version),
         },
     )
+
+
+type SutResolver = Callable[[UUID, projects.Target], Awaitable[UUID]]
+
+
+def get_sut_resolver(request: Request) -> SutResolver:
+    return request.app.state.resolve_sut_secret
+
+
+CurrentSutResolver = Annotated[SutResolver, Depends(get_sut_resolver)]

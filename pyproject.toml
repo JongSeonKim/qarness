@@ -78,13 +78,9 @@ containers = ["backend.app"]
 layers = ["console", "proposal", "review", "execution", "catalog", "guide"]
 
 [[tool.importlinter.contracts]]
-name = "System, release and user do not depend on other features"
+name = "System and user do not depend on other features"
 type = "forbidden"
-source_modules = [
-  "backend.app.system",
-  "backend.app.release",
-  "backend.app.user"
-]
+source_modules = ["backend.app.system", "backend.app.user"]
 forbidden_modules = ["backend.app.*"]
 
 [[tool.importlinter.contracts]]
@@ -127,8 +123,6 @@ ignore_imports = [
   "backend.app.guide.** -> backend.app.guide.**",
   "backend.app.proposal -> backend.app.proposal.**",
   "backend.app.proposal.** -> backend.app.proposal.**",
-  "backend.app.release -> backend.app.release.**",
-  "backend.app.release.** -> backend.app.release.**",
   "backend.app.review -> backend.app.review.**",
   "backend.app.review.** -> backend.app.review.**",
   "backend.app.system -> backend.app.system.**",
@@ -147,6 +141,13 @@ source_modules = [
   "backend.app.*.service",
 ]
 forbidden_modules = ["backend.app.*.api", "backend.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Console services do not import HTTP or authentication dependencies"
+type = "forbidden"
+source_modules = ["backend.app.console.service"]
+forbidden_modules = ["backend.app.user.security", "fastapi", "starlette"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Routes leave input validation to schemas"

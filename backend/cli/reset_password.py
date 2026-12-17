@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from backend.app.system.service import audit
 from backend.app.user.service import accounts, bootstrap, passwords, sessions
-from backend.core.installation import EntryState, database_state
+from backend.core.entry_gate import EntryState, database_state
 from backend.database.db import async_db_session, async_engine, open_request_session, request_transaction
 from backend.database.errors import DatabaseOperationError
 
