@@ -94,12 +94,7 @@ async def _project(db: AsyncSession, project_id: UUID, scope: list[UUID] | None)
 
 
 def _after(cursor: str) -> UUID | None:
-    if not cursor:
-        return None
-    try:
-        return UUID(cursor)
-    except ValueError:
-        raise ContractFailureError('INVALID_PAYLOAD') from None
+    return UUID(cursor) if cursor else None
 
 
 def _case(case: test_cases.CaseView, project_id: UUID) -> schema.Definition:
