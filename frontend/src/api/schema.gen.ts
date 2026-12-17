@@ -4231,6 +4231,15 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
             /** @description Service Unavailable */
             503: {
                 headers: {

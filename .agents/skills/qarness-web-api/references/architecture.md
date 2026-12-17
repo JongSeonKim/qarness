@@ -12,6 +12,8 @@ calls no other feature's domain. Cross-feature access goes through the
 owner's public service. Keep model and CRUD imports inside their feature
 and register model metadata for Alembic at the infrastructure boundary.
 
+`catalog.schema.definitions` is the public boundary for TC and Tool input types and pure validation rules. Only `console.schema.catalog` may import these definitions directly and re-export them under their original names. Proposal validation goes through the public catalog service. Keep this Import Linter exception limited to that exact module pair. CRUD, ORM models and other internal layers remain private.
+
 Declare settings in `backend/core/` and inject them at assembly.
 `backend/common/` cannot import `backend.app`. Enforce these boundaries
 with Import Linter, including imports under `TYPE_CHECKING`. The application

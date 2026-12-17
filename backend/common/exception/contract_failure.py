@@ -18,6 +18,7 @@ _STATUS: dict[str, int] = {
     'REQUEST_CHANGED': 409,
     'INVALID_PAYLOAD': 422,
     'RATE_LIMITED': 429,
+    'INTERNAL': 500,
     'UNAVAILABLE': 503,
 }
 
@@ -28,3 +29,8 @@ class ContractFailureError(Exception):
         self.code = code
         self.status = _STATUS[code]
         self.retry_after = retry_after
+
+
+class AuthorCredentialsError(ContractFailureError):
+    def __init__(self) -> None:
+        super().__init__('INVALID_CREDENTIALS')

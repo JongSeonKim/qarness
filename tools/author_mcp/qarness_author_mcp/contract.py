@@ -27,7 +27,11 @@ def _schema(shape: dict) -> dict:
 
 
 CONTRACT = {
-    name: {direction: _schema(shape) for direction, shape in tool.items()} for name, tool in _DOCUMENT['tools'].items()
+    name: {
+        'input': _schema(_DOCUMENT['mcp_proposal'] if name == 'proposal_submit' else tool['input']),
+        'output': _schema(tool['output']),
+    }
+    for name, tool in _DOCUMENT['tools'].items()
 }
 
 # JSON Schema accepts integral floats. The author wire contract requires JSON integer tokens.
@@ -38,3 +42,29 @@ _validator = validators.extend(
 _checks = FormatChecker()
 INPUTS = {name: _validator(tool['input'], format_checker=_checks) for name, tool in CONTRACT.items()}
 OUTPUTS = {name: _validator(tool['output'], format_checker=_checks) for name, tool in CONTRACT.items()}
+
+
+def _members(shape: dict, keyword: str) -> dict:
+    members = {}
+    if reference := shape.get('$ref'):
+        members.update(_members(_DOCUMENT['definitions'][reference.removeprefix('#/$defs/')], keyword))
+    for component in shape.get('allOf', ()):
+        members.update(_members(component, keyword))
+    members.update(shape.get(keyword, {}))
+    return members
+
+
+def _project(value: object, shape: dict) -> object:
+    if isinstance(value, dict):
+        properties = _members(shape, 'properties')
+        return {key: _project(child, properties[key]) for key, child in value.items() if key in properties}
+    if isinstance(value, list) and (items := _members(shape, 'items')):
+        return [_project(child, items) for child in value]
+    return value
+
+
+def project_output(name: str, data: dict) -> dict | None:
+    projected = _project(data, CONTRACT[name]['output'])
+    if isinstance(projected, dict) and OUTPUTS[name].is_valid(projected):
+        return projected
+    return None

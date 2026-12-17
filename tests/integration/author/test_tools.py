@@ -14,6 +14,7 @@ import yaml
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 
+from backend.app.author.schema import tools as author_schema
 from backend.app.catalog import model as catalog_model
 from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.guide.service import guides
@@ -22,6 +23,7 @@ from backend.app.proposal.model import Proposal, RequestReplay
 from backend.app.user.crud import author_keys as author_keys_crud
 from backend.app.user.model import Account, AccountPermission, AccountProject, AuthorKey
 from backend.app.user.service import add_human, author_access, sessions
+from backend.utils.serializers import MsgSpecJSONResponse
 from tests.support.console_accounts import (
     API,
     ORIGIN_HEADER,
@@ -154,6 +156,55 @@ async def test_author_reads_contract_fields(workspace: Workspace, tool: str) -> 
         }
 
 
+@pytest.mark.parametrize(('credential', 'tool', 'access', 'status', 'code'), _VECTORS['author_tool_access'])
+async def test_author_tool_access_contract(
+    workspace: Workspace,
+    isolated_db: async_sessionmaker[AsyncSession],
+    credential: str,
+    tool: str,
+    access: str,
+    status: int,
+    code: str | None,
+) -> None:
+    """Authenticate before tool policy and challenge only on credential failures."""
+    session = await issue_session_headers(isolated_db, workspace.owner) if credential == 'wrong_prefix' else {}
+    headers = workspace.headers | session
+    authorizations = {
+        'missing': [None],
+        'other_scheme': ['Basic synthetic'],
+        'empty': ['Bearer'],
+        'wrong_prefix': ['Bearer synthetic', 'Bearer ' + session.get('Cookie', '').partition('=')[2]],
+        'malformed_key': ['Bearer qwa_short'],
+        'unknown_key': ['Bearer qwa_' + 'A' * 44],
+    }.get(credential, [headers['Authorization']])
+    async with isolated_db.begin() as db:
+        await _change_access(db, workspace, credential)
+        await _change_access(db, workspace, access)
+        if access == 'lost_read':
+            db.add(AccountPermission(account_id=workspace.owner, code='console.qa.read', effect='deny'))
+    body = {}
+    if tool == 'proposal_submit':
+        body = workspace.proposal()
+    elif tool in ('tc_list', 'tc_get', 'tool_get'):
+        body = {'project_id': str(workspace.outside if access == 'unassigned' else workspace.project)}
+        if tool.endswith('_get'):
+            body['id'] = str(uuid4() if access == 'missing_resource' else workspace.case.id)
+    async with client_for_console() as client:
+        for authorization in authorizations:
+            if authorization is None:
+                headers.pop('Authorization', None)
+            else:
+                headers['Authorization'] = authorization
+            response = await client.post(f'{_PATH}/{tool}', headers=headers, json=body)
+            assert response.status_code == status
+            if code is not None:
+                assert_contract_error(response, status, code)
+            assert response.headers.get('www-authenticate') == ('Bearer realm="author"' if status == 401 else None)
+    if code is not None:
+        async with isolated_db() as db:
+            assert await db.scalar(select(Proposal.id)) is None
+
+
 @pytest.mark.parametrize('tool', ['project_get', 'tool_list', 'tool_get', 'tc_list', 'tc_get', 'proposal_submit'])
 async def test_author_project_scope(workspace: Workspace, tool: str) -> None:
     """Hide unassigned projects even for a directly invoked endpoint."""
@@ -184,7 +235,7 @@ async def test_direct_http_cannot_elevate_authority(workspace: Workspace, tool: 
     ('condition', 'status', 'code'),
     [
         ('missing', 401, 'INVALID_CREDENTIALS'),
-        ('wrong-kind', 403, 'FORBIDDEN'),
+        ('wrong-kind', 401, 'INVALID_CREDENTIALS'),
         ('unknown-key', 401, 'INVALID_CREDENTIALS'),
         ('disabled-owner', 401, 'INVALID_CREDENTIALS'),
         ('denied-read', 403, 'FORBIDDEN'),
@@ -327,6 +378,7 @@ async def test_replay_contract(
         assert second.json() == receipt == {'proposal_id': str(proposal_id), 'state': 'pending'}
     else:
         assert_contract_error(second, status, outcome)
+        assert second.headers.get('www-authenticate') == ('Bearer realm="author"' if status == 401 else None)
     async with isolated_db() as db:
         row = (await db.scalars(select(Proposal))).one()
         assert (row.id, row.state, row.author_id, row.submitter_kind, row.origin_round_id) == (
@@ -390,6 +442,7 @@ async def test_submission_rechecks_in_transaction(
     async with client_for_console() as client:
         result = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
     assert_contract_error(result, status, code)
+    assert result.headers.get('www-authenticate') == ('Bearer realm="author"' if status == 401 else None)
     async with isolated_db() as db:
         assert not (await db.scalars(select(Proposal.id))).all()
         assert not (await db.scalars(select(RequestReplay.proposal_id))).all()
@@ -536,21 +589,26 @@ async def test_parallel_submissions_share_one_proposal(
     isolated_db: async_sessionmaker[AsyncSession],
     held_submission: tuple[asyncio.Future[int], asyncio.Event],
 ) -> None:
-    """Verify both account locks while overlapping identical requests, then replay the first receipt."""
+    """Prove the owner row is locked first, then overlap identical requests to exercise replay."""
     inserted, commit = held_submission
     async with client_for_console() as client, asyncio.TaskGroup() as group:
-        first = group.create_task(
-            client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
-        )
+        async with isolated_db.begin() as personal:
+            await personal.execute(select(Account.id).where(Account.id == workspace.personal).with_for_update())
+            personal_pid = await personal.scalar(text('SELECT pg_backend_pid()'))
+            assert personal_pid is not None
+            first = group.create_task(
+                client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
+            )
+            async with isolated_db() as observer:
+                await _wait_for_blocked_transaction(observer, personal_pid)
+            async with isolated_db() as probe:
+                await _assert_exclusive_lock(probe, Account, workspace.owner)
         blocker = await asyncio.wait_for(inserted, timeout=5)
         second = group.create_task(
             client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=workspace.proposal())
         )
         async with isolated_db() as observer:
             await _wait_for_blocked_transaction(observer, blocker)
-        for account_id in (workspace.owner, workspace.personal):
-            async with isolated_db() as probe:
-                await _assert_exclusive_lock(probe, Account, account_id)
         commit.set()
 
     assert first.result().status_code == second.result().status_code == 200
@@ -1042,10 +1100,75 @@ async def test_author_digest_preserves_uuid_string_case(
         assert (await db.scalars(select(RequestReplay.body_digest))).one() == expected.digest()
 
 
-async def test_invalid_tool_result_is_a_server_error(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep invalid output from being reported as a caller's invalid payload."""
+@pytest.mark.parametrize(('stage', 'matches', 'status', 'code', 'retryable'), _VECTORS['author_server_errors'])
+async def test_author_server_error_contract(
+    workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    *,
+    matches: bool,
+    status: int,
+    code: str,
+    retryable: bool,
+) -> None:
+    """Distinguish response failures and transient outages without returning exception details."""
+    marker = 'private response fixture'
+    if stage == 'response_model':
+        monkeypatch.setattr(guides, 'latest_guide', AsyncMock(return_value=(0, marker)))
+    elif stage == 'serialization':
+        render = MsgSpecJSONResponse.render
 
-    monkeypatch.setattr(guides, 'latest_guide', AsyncMock(return_value=(0, 'Fixture guide')))
+        def fail_serialization(self: MsgSpecJSONResponse, content: object) -> bytes:
+            if isinstance(content, dict) and content.get('role') == 'author':
+                raise RuntimeError(marker)
+            return render(self, content)
+
+        monkeypatch.setattr(MsgSpecJSONResponse, 'render', fail_serialization)
+    else:
+        monkeypatch.setattr(guides, 'latest_guide', AsyncMock(return_value=None))
     async with client_for_console() as client:
         response = await client.post(f'{_PATH}/guide_get', headers=workspace.headers, json={})
-    assert_contract_error(response, 503, 'UNAVAILABLE')
+    expected = (503, 'UNAVAILABLE') if stage == 'unavailable' else (500, 'INTERNAL')
+    assert_contract_error(response, *expected)
+    body = response.json()
+    observed = response.status_code, body['code'], body['retryable']
+    assert (observed == (status, code, retryable)) is matches
+    assert marker not in response.text
+    assert response.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize(
+    ('tool', 'model', 'field'),
+    [
+        ('guide_get', author_schema.Guide, 'body'),
+        ('project_list', author_schema.Results[author_schema.ProjectResult], 'items'),
+        ('project_get', author_schema.ProjectResult, 'name'),
+        ('tool_list', author_schema.Results[author_schema.Definition], 'items'),
+        ('tool_get', author_schema.Definition, 'revision'),
+        ('tc_list', author_schema.Definition, 'revision'),
+        ('tc_get', author_schema.Definition, 'revision'),
+        ('proposal_submit', author_schema.Pending, 'proposal_id'),
+    ],
+)
+async def test_invalid_model_is_internal_for_every_tool(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch, tool: str, model: type[author_schema.AuthorModel], field: str
+) -> None:
+    """Validate response models on every dispatch path, including list items and envelopes."""
+    validate = model.model_validate
+
+    def invalid_output(fields: dict[str, object], **_: object) -> author_schema.AuthorModel:
+        return validate(fields | {field: object()}, strict=True)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(model, 'model_validate', invalid_output)
+        body: dict[str, object] = {}
+        if tool == 'proposal_submit':
+            body = workspace.proposal()
+        elif tool not in ('guide_get', 'project_list'):
+            body = {'project_id': str(workspace.project)}
+            if tool in ('tool_get', 'tc_get'):
+                body['id'] = str(workspace.tool.id if tool == 'tool_get' else workspace.case.id)
+        async with client_for_console() as client:
+            response = await client.post(f'{_PATH}/{tool}', headers=workspace.headers, json=body)
+    assert_contract_error(response, 500, 'INTERNAL')
+    assert response.json()['retryable'] is False
