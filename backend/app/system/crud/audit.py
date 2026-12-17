@@ -1,10 +1,17 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, tuple_
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import defer
 
+from backend.app.system.domain.audit import AuditEvent
 from backend.app.system.model import Audit
+from backend.database.errors import DatabaseOperationError
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
+    from backend.app.system.domain.audit import AuditFilter, AuditPosition
     from backend.database import AsyncSession
 
 
@@ -15,3 +22,42 @@ async def has_admin_creation(db: AsyncSession) -> bool:
 
 def insert_event(db: AsyncSession, audit: Audit) -> None:
     db.add(audit)
+
+
+async def list_audit(
+    db: AsyncSession,
+    filters: AuditFilter,
+    *,
+    lower_bound: datetime | None,
+    upper_bound: datetime,
+    after: AuditPosition | None,
+    limit: int,
+) -> list[Audit]:
+    query = (
+        select(Audit)
+        .options(defer(Audit.details, raiseload=True))
+        .where(Audit.event.in_(list(AuditEvent)), Audit.at < upper_bound)
+    )
+    if lower_bound is not None:
+        query = query.where(Audit.at >= lower_bound)
+    for column, value in (
+        (Audit.event, filters.event),
+        (Audit.request_id, filters.request_id),
+        (Audit.outcome, filters.outcome),
+        (Audit.project_id, filters.project_id),
+    ):
+        if value is not None:
+            query = query.where(column == value)
+    if filters.user_id is not None:
+        query = query.where(
+            or_(
+                Audit.actor_id == filters.user_id,
+                and_(Audit.subject_type == 'user', Audit.subject_id == filters.user_id),
+            )
+        )
+    if after is not None:
+        query = query.where(tuple_(Audit.at, Audit.id) < tuple_(after.at, after.id))
+    try:
+        return list(await db.scalars(query.order_by(Audit.at.desc(), Audit.id.desc()).limit(limit)))
+    except SQLAlchemyError:
+        raise DatabaseOperationError from None

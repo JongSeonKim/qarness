@@ -65,9 +65,18 @@ export function Root() {
       <header className="top-bar">
         <nav aria-label="콘솔">
           <Link to="/">qarness-web</Link>
-          {user.isAdmin && <Link to="/admin/users">사용자</Link>}
+          {user.isAdmin && (
+            <span className="flex flex-wrap items-center gap-3" role="group" aria-label="관리자">
+              <Link to="/admin/users">사용자</Link>
+              <Link to="/admin/audit">감사 기록</Link>
+              <Link to="/admin/system">시스템 정보</Link>
+            </span>
+          )}
         </nav>
         <nav aria-label="계정">
+          <a href="/settings/help" aria-label="도움말" title="도움말">
+            ?
+          </a>
           <Link to="/account">{user.email}</Link>
           {tabUser() === user.id ? (
             <button type="button" onClick={() => void endSession()}>

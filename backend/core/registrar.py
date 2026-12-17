@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import asyncio
+
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +22,7 @@ from backend.core import installation
 from backend.core.conf import settings
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
+from backend.core.system_checks import SystemChecks
 from backend.middleware.access_middleware import AccessMiddleware
 from backend.middleware.body_drain_middleware import RequestBodyDrainMiddleware
 from backend.middleware.body_limit_middleware import RequestBodyLimitMiddleware, collect_path_limits
@@ -42,12 +45,16 @@ if TYPE_CHECKING:
 @lifespan_manager.register
 @asynccontextmanager
 async def register_init(app: FastAPI) -> AsyncGenerator[None]:
-    """Dispose of the controller's database pool at shutdown."""
+    """Run controller probes during the application lifespan and close the database pool at shutdown."""
     from backend.database.db import async_engine
 
+    task = asyncio.create_task(app.state.system_checks.run())
     try:
         yield
     finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
         await async_engine.dispose()
 
 
@@ -64,6 +71,8 @@ def register_app() -> FastAPI:
         default_response_class=MsgSpecJSONResponse,
         lifespan=lifespan_manager.build(),  # ty: ignore[invalid-argument-type]
     )
+
+    app.state.system_checks = SystemChecks()
 
     # Register components. Routes come before middleware, which reads their request body limits.
     register_logger()

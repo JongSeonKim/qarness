@@ -143,6 +143,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Console Audit Events */
+        get: operations["list_console_audit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Console System */
+        get: operations["read_console_system"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -181,6 +215,68 @@ export interface components {
             /** Activeadmincount */
             activeAdminCount: number;
         };
+        /** ApprovedRelease */
+        ApprovedRelease: {
+            /** Linuxplatform */
+            linuxPlatform: string;
+            /** Runnerrelease */
+            runnerRelease: string;
+        };
+        /**
+         * AuditEvent
+         * @enum {string}
+         */
+        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "session_conflict" | "defaults_saved" | "defaults_applied" | "release_checked" | "release_approved" | "release_disabled" | "install_guide_url_changed" | "round_assignees_changed";
+        /** AuditItem */
+        AuditItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            event: components["schemas"]["AuditEvent"];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "server_cli" | "s13" | "web" | "daemon" | "author" | "system" | "operator";
+            /** Actorid */
+            actorId: string | null;
+            /**
+             * Subjecttype
+             * @enum {string}
+             */
+            subjectType: "user" | "project" | "round" | "device" | "author_key" | "release" | "instance";
+            /** Subjectid */
+            subjectId: string | null;
+            /** Projectid */
+            projectId: string | null;
+            /**
+             * Requestid
+             * Format: uuid
+             */
+            requestId: string;
+            outcome: components["schemas"]["AuditOutcome"];
+            /** Reasoncode */
+            reasonCode: string | null;
+        };
+        /**
+         * AuditOutcome
+         * @enum {string}
+         */
+        AuditOutcome: "success" | "rejected" | "delivery_failed" | "failed";
+        /** AuditPage */
+        AuditPage: {
+            /** Items */
+            items: components["schemas"]["AuditItem"][];
+            /** Nextcursor */
+            nextCursor: string | null;
+        };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
             /** Newpassword */
@@ -193,6 +289,10 @@ export interface components {
             /** Newpassword */
             newPassword: string;
         };
+        /** @enum {string} */
+        CheckError: "timeout" | "unreachable" | "access_denied" | "check_failed";
+        /** @enum {string} */
+        CheckStatus: "connected" | "failed" | "unknown" | "stale";
         /**
          * ContractError
          * @description Stable error shared by the E01 and E05 HTTP contracts.
@@ -237,11 +337,47 @@ export interface components {
             accessibleProjects: components["schemas"]["AccessibleProject"][];
             adminCounts: components["schemas"]["AdminCounts"] | null;
         };
+        /** DatabaseStatus */
+        DatabaseStatus: {
+            status: components["schemas"]["CheckStatus"];
+            /** Checkedat */
+            checkedAt: string | null;
+            errorCode: components["schemas"]["CheckError"] | null;
+            /**
+             * Engine
+             * @default PostgreSQL
+             * @constant
+             */
+            engine: "PostgreSQL";
+            /** Engineversion */
+            engineVersion: string | null;
+            /** Schemarevision */
+            schemaRevision: string | null;
+            /** Expectedrevision */
+            expectedRevision: string;
+            /** Lastbackupat */
+            lastBackupAt?: null;
+        };
+        /** @enum {string} */
+        DeploymentChannel: "test" | "production";
         /**
          * EntryState
          * @enum {string}
          */
         EntryState: "admin_required" | "ready" | "unavailable";
+        /** EvidenceStorageStatus */
+        EvidenceStorageStatus: {
+            status: components["schemas"]["CheckStatus"];
+            /** Checkedat */
+            checkedAt: string | null;
+            errorCode: components["schemas"]["CheckError"] | null;
+            /** Usedbytes */
+            usedBytes: number | null;
+            /** Freebytes */
+            freeBytes?: null;
+            /** Lastwriteat */
+            lastWriteAt: string | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -295,6 +431,25 @@ export interface components {
         ReissuePassword: {
             /** Expectedversion */
             expectedVersion: number;
+        };
+        /** SystemInfo */
+        SystemInfo: {
+            /**
+             * Asof
+             * Format: date-time
+             */
+            asOf: string;
+            /**
+             * State
+             * @default ready
+             * @constant
+             */
+            state: "ready";
+            channel: components["schemas"]["DeploymentChannel"];
+            /** Approvedreleases */
+            approvedReleases: components["schemas"]["ApprovedRelease"][];
+            evidenceStorage: components["schemas"]["EvidenceStorageStatus"];
+            database: components["schemas"]["DatabaseStatus"];
         };
         /** TemporaryPassword */
         TemporaryPassword: {
@@ -361,18 +516,29 @@ export interface components {
 }
 export type AccessibleProject = components['schemas']['AccessibleProject'];
 export type AdminCounts = components['schemas']['AdminCounts'];
+export type ApprovedRelease = components['schemas']['ApprovedRelease'];
+export type AuditEvent = components['schemas']['AuditEvent'];
+export type AuditItem = components['schemas']['AuditItem'];
+export type AuditOutcome = components['schemas']['AuditOutcome'];
+export type AuditPage = components['schemas']['AuditPage'];
 export type ChangeOwnPassword = components['schemas']['ChangeOwnPassword'];
 export type ChangeTemporaryPassword = components['schemas']['ChangeTemporaryPassword'];
+export type CheckError = components['schemas']['CheckError'];
+export type CheckStatus = components['schemas']['CheckStatus'];
 export type ContractError = components['schemas']['ContractError'];
 export type CreateUser = components['schemas']['CreateUser'];
 export type CurrentUser = components['schemas']['CurrentUser'];
+export type DatabaseStatus = components['schemas']['DatabaseStatus'];
+export type DeploymentChannel = components['schemas']['DeploymentChannel'];
 export type EntryState = components['schemas']['EntryState'];
+export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
 export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ReadinessData = components['schemas']['ReadinessData'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
+export type SystemInfo = components['schemas']['SystemInfo'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
 export type User = components['schemas']['User'];
 export type ValidationError = components['schemas']['ValidationError'];
@@ -925,6 +1091,137 @@ export interface operations {
             };
             /** @description 계정 요청 오류 */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    list_console_audit_events: {
+        parameters: {
+            query?: {
+                event?: components["schemas"]["AuditEvent"] | null;
+                requestId?: string | null;
+                outcome?: components["schemas"]["AuditOutcome"] | null;
+                from?: string | null;
+                to?: string | null;
+                userId?: string | null;
+                projectId?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_console_system: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 계정 요청 오류 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

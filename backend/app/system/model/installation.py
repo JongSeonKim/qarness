@@ -18,7 +18,13 @@ class Installation(Base):
 
 class Audit(Base):
     __tablename__ = 'audit'
-    __table_args__ = (Index('ix_audit_at_id', 'at', 'id'),)
+    __table_args__ = (
+        Index('ix_audit_at_id', 'at', 'id'),
+        Index('ix_audit_request_at_id', 'request_id', 'at', 'id'),
+        Index('ix_audit_project_at_id', 'project_id', 'at', 'id'),
+        Index('ix_audit_actor_at_id', 'actor_id', 'at', 'id'),
+        Index('ix_audit_subject_at_id', 'subject_type', 'subject_id', 'at', 'id'),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     actor_id: Mapped[UUID | None]
@@ -26,8 +32,8 @@ class Audit(Base):
     source: Mapped[str] = mapped_column(Text)
     subject_type: Mapped[str | None] = mapped_column(Text)
     subject_id: Mapped[UUID | None]
-    project_id: Mapped[UUID | None] = mapped_column(index=True)
-    request_id: Mapped[UUID] = mapped_column(index=True)
+    project_id: Mapped[UUID | None]
+    request_id: Mapped[UUID]
     outcome: Mapped[str] = mapped_column(Text)
     reason_code: Mapped[str | None] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
