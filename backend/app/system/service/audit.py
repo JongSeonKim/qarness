@@ -108,3 +108,22 @@ def record_project_event(
             outcome=AuditOutcome.SUCCESS,
         ),
     )
+
+
+async def has_admin_creation(db: AsyncSession) -> bool:
+    return await audit_crud.has_admin_creation(db)
+
+
+def record_admin_creation(db: AsyncSession, account_id: UUID) -> None:
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            event='first_admin_created',
+            source='server_cli',
+            subject_type='user',
+            subject_id=account_id,
+            request_id=uuid4(),
+            outcome='success',
+        ),
+    )

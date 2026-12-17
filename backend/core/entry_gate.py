@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
 from backend.app.guide.service import has_guide_seed
-from backend.app.system.service import has_admin_creation, has_baseline
+from backend.app.system.service import audit, has_baseline
 from backend.app.user.service import has_active_admin, has_humans, has_rbac_seed
 from backend.common.log import log
 from backend.core.conf import settings
@@ -60,7 +60,7 @@ async def _account_state(db: AsyncSession, *, lock: bool) -> EntryState:
             _verified_baseline = baseline
     if await has_active_admin(db):
         return EntryState.READY
-    if await has_humans(db) or await has_admin_creation(db):
+    if await has_humans(db) or await audit.has_admin_creation(db):
         return EntryState.UNAVAILABLE
     return EntryState.ADMIN_REQUIRED
 

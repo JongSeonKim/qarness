@@ -18,9 +18,9 @@ from sqlalchemy import select, text, update
 from backend.app.catalog.model import Project
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, WebSession
-from backend.app.user.security import COOKIE_NAME
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
+from backend.common.http import COOKIE_NAME
 from tests.support.console_accounts import (
     ADMIN_EMAIL,
     API,
@@ -336,7 +336,7 @@ async def test_temporary_login_expiry_boundary(
     status: int,
 ) -> None:
     """Cap the restricted cookie at temporary password expiry and reject at the exact deadline."""
-    from backend.app.console.service import accounts as service
+    from backend.app.console.service import account_workflows as service
 
     async with client_for_console() as admin, client_for_console() as member:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200

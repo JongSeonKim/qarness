@@ -34,6 +34,12 @@ class AccountState(AccountSummary):
 
 
 @dataclass(frozen=True, slots=True)
+class SessionIdentity:
+    account_id: UUID
+    session_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class SessionState:
     id: UUID
     expires_at: datetime

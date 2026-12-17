@@ -1,17 +1,21 @@
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter
 
-from backend.app.console.api.responses import account_errors
+from backend.app.console.api.responses import console_errors
 from backend.app.console.schema import CreateUser, ReissuePassword, TemporaryPassword, User
 from backend.app.console.service import user_management
-from backend.app.user.security import CurrentCredentials, RequestId, RequireOrigin, UserManager
+from backend.app.user.security import AuthorizedWrite, RequireOrigin, UserManager, UserManagerWriter
+from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter()
+NewUser = Annotated[AuthorizedWrite[CreateUser], UserManagerWriter(CreateUser)]
+Reissue = Annotated[AuthorizedWrite[ReissuePassword], UserManagerWriter(ReissuePassword, 'user_id')]
 
 
-@router.get('/users', responses=account_errors(401, 403, 409, 503))
+@router.get('/users', responses=console_errors(401, 403, 409, 503))
 async def list_console_users(_actor: UserManager, db: CurrentReadSession) -> list[User]:
     return await user_management.list_users(db)
 
@@ -20,24 +24,23 @@ async def list_console_users(_actor: UserManager, db: CurrentReadSession) -> lis
     '/users',
     status_code=201,
     dependencies=[RequireOrigin],
-    responses=account_errors(401, 403, 404, 409, 422, 503),
+    responses=console_errors(401, 403, 404, 409, 422, 503),
 )
 async def create_console_user(
-    credentials: CurrentCredentials, body: CreateUser, sessions: CurrentSessionFactory, event_id: RequestId
+    command: NewUser, sessions: CurrentSessionFactory, event_id: RequestId
 ) -> TemporaryPassword:
-    return await user_management.create_user(credentials, body, sessions, event_id)
+    return await user_management.create_user(command.actor.identity, command.body, sessions, event_id)
 
 
 @router.post(
     '/users/{user_id}/temporary-password',
     dependencies=[RequireOrigin],
-    responses=account_errors(401, 403, 404, 409, 422, 503),
+    responses=console_errors(401, 403, 404, 409, 422, 503),
 )
 async def reissue_console_password(
-    credentials: CurrentCredentials,
+    command: Reissue,
     user_id: UUID,
-    body: ReissuePassword,
     sessions: CurrentSessionFactory,
     event_id: RequestId,
 ) -> TemporaryPassword:
-    return await user_management.reissue_password(credentials, user_id, body, sessions, event_id)
+    return await user_management.reissue_password(command.actor.identity, user_id, command.body, sessions, event_id)

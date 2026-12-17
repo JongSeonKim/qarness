@@ -1,10 +1,7 @@
 import re
 
 from typing import TYPE_CHECKING
-from uuid import UUID, uuid4
 
-from backend.app.system import model as system_model
-from backend.app.system.crud import audit as audit_crud
 from backend.app.system.crud import instance as instance_crud
 from backend.app.system.domain.instance import DatabaseVersion
 
@@ -33,22 +30,3 @@ async def read_database_version(db: AsyncSession) -> DatabaseVersion:
 
 async def has_baseline(db: AsyncSession) -> bool:
     return await instance_crud.read_schema_revisions(db) == [EXPECTED_SCHEMA_REVISION]
-
-
-async def has_admin_creation(db: AsyncSession) -> bool:
-    return await audit_crud.has_admin_creation(db)
-
-
-def record_admin_creation(db: AsyncSession, account_id: UUID) -> None:
-    audit_crud.insert_event(
-        db,
-        system_model.Audit(
-            id=uuid4(),
-            event='first_admin_created',
-            source='server_cli',
-            subject_type='user',
-            subject_id=account_id,
-            request_id=uuid4(),
-            outcome='success',
-        ),
-    )

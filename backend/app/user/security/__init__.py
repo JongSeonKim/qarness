@@ -1,107 +1,55 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import partial
+from inspect import Parameter, Signature, signature
 from typing import TYPE_CHECKING, Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import Depends, Request
 
-from backend.app.user.service.sessions import Principal, effective_permissions, find_principal, now_utc
+from backend.app.user.service import sessions
+from backend.app.user.service.sessions import Principal, SessionIdentity
 from backend.common.exception.contract_failure import ContractFailureError
+from backend.common.http import COOKIE_NAME
 from backend.core.conf import settings
 from backend.core.origin import normalized_origin
-from backend.database.db import CurrentReadSession  # ruff:ignore[typing-only-first-party-import]
-from backend.utils.trace_id import get_request_trace_id
+from backend.database.db import CurrentReadSession, CurrentSessionFactory, open_request_session
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from types import UnionType
 
-    from fastapi import Response
+    from fastapi.params import Depends as Dependency
 
-    from backend.app.user.service.sessions import IssuedSession
     from backend.database import AsyncSession
 
-COOKIE_NAME = '__Host-qarness-web-session'
-USER_HEADER = 'X-QA-User'
+_USER_HEADER = 'X-QA-User'
 
 
-def require_origin(request: Request) -> None:
+def _require_origin(request: Request) -> None:
     allowed = settings.PUBLIC_ORIGIN or f'http://{settings.WEB_HOST}:59010'
     values = request.headers.getlist('origin')
     if len(values) != 1 or normalized_origin(values[0]) != allowed:
         raise ContractFailureError('ORIGIN_MISMATCH')
 
 
-@dataclass(frozen=True, slots=True)
-class SessionCredentials:
-    token: str | None = field(repr=False)
-    tab_users: tuple[str, ...]
-
-
-def read_credentials(request: Request) -> SessionCredentials:
-    return SessionCredentials(request.cookies.get(COOKIE_NAME), tuple(request.headers.getlist(USER_HEADER)))
-
-
-def require_tab_user(credentials: SessionCredentials, account_id: UUID) -> None:
-    if credentials.tab_users != (str(account_id),):
+def _require_tab_user(request: Request, account_id: UUID) -> None:
+    if request.headers.getlist(_USER_HEADER) != [str(account_id)]:
         raise ContractFailureError('FORBIDDEN')
 
 
-def request_id() -> UUID:
-    value = get_request_trace_id()
-    return UUID(value) if value else uuid4()
+RequireOrigin = Depends(_require_origin)
 
 
-def client_ip(request: Request) -> str:
-    # Uvicorn applies proxy headers only for its configured trusted peers.
-    return request.client.host if request.client else 'unknown'
+async def _current_actor(request: Request, db: CurrentReadSession) -> Principal:
+    return await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
 
 
-def install_cookie(response: Response, session: IssuedSession) -> None:
-    response.set_cookie(
-        COOKIE_NAME, session.token, secure=True, httponly=True, samesite='strict', max_age=session.max_age
-    )
-
-
-async def principal_for(
-    credentials: SessionCredentials, db: AsyncSession, *, restricted_ok: bool = False, lock: bool = False
-) -> Principal:
-    token = credentials.token
-    if not token or len(token) > 4096:
-        raise ContractFailureError('SESSION_EXPIRED')
-    principal = await find_principal(db, token, lock=lock)
-    if principal is None:
-        raise ContractFailureError('SESSION_EXPIRED')
-    now = now_utc()
-    temporary_expiry = principal.account.temporary_password_expires_at
-    if restricted_ok and temporary_expiry is not None and now >= temporary_expiry:
-        raise ContractFailureError('TEMPORARY_PASSWORD_EXPIRED')
-    if now >= principal.session.expires_at:
-        raise ContractFailureError('SESSION_EXPIRED')
-    if principal.restricted and not restricted_ok:
-        raise ContractFailureError('PASSWORD_CHANGE_REQUIRED')
-    return principal
-
-
-async def require_permission(db: AsyncSession, actor: Principal, code: str, *, admin: bool = False) -> None:
-    if (admin and actor.role != 'admin') or code not in await effective_permissions(db, actor):
-        raise ContractFailureError('FORBIDDEN')
-
-
-CurrentCredentials = Annotated[SessionCredentials, Depends(read_credentials)]
-RequestId = Annotated[UUID, Depends(request_id)]
-ClientIP = Annotated[str, Depends(client_ip)]
-RequireOrigin = Depends(require_origin)
-
-
-async def current_actor(credentials: CurrentCredentials, db: CurrentReadSession) -> Principal:
-    return await principal_for(credentials, db)
-
-
-CurrentActor = Annotated[Principal, Depends(current_actor)]
+CurrentActor = Annotated[Principal, Depends(_current_actor)]
 
 
 def _permitted(code: str, *, admin: bool = False) -> Callable[[Principal, AsyncSession], Awaitable[Principal]]:
     async def actor_for_permission(actor: CurrentActor, db: CurrentReadSession) -> Principal:
-        await require_permission(db, actor, code, admin=admin)
+        await sessions.require_permission(db, actor, code, admin=admin)
         return actor
 
     return actor_for_permission
@@ -111,3 +59,77 @@ QAReader = Annotated[Principal, Depends(_permitted('console.qa.read'))]
 ProjectManager = Annotated[Principal, Depends(_permitted('console.project.manage', admin=True))]
 UserManager = Annotated[Principal, Depends(_permitted('console.user.manage', admin=True))]
 SystemReader = Annotated[Principal, Depends(_permitted('console.system.read', admin=True))]
+
+
+async def _project_reader(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
+    actor = await _current_actor(request, db)
+    await sessions.require_permission(db, actor, 'console.qa.read')
+    if actor.role != 'admin' and project_id not in await sessions.assigned_projects(db, actor.account.id):
+        raise ContractFailureError('NOT_FOUND')
+    return actor
+
+
+async def _project_item_reader(request: Request, db: CurrentReadSession, project_id: UUID, item_id: UUID) -> Principal:
+    return await _project_reader(request, db, project_id)
+
+
+ProjectReader = Annotated[Principal, Depends(_project_reader)]
+ProjectItemReader = Annotated[Principal, Depends(_project_item_reader)]
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedWrite[Body]:
+    actor: Principal
+    body: Body
+
+
+def _writer_dependency(
+    body_schema: type | UnionType,
+    *path_ids: str,
+    permission: str | None = None,
+    admin: bool = False,
+    restricted_ok: bool = False,
+) -> Dependency:
+    async def authorize(
+        request: Request, db_sessions: CurrentSessionFactory, body: object, **_path_ids: UUID
+    ) -> AuthorizedWrite[object]:
+        async with open_request_session(db_sessions) as db:
+            actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
+            _require_tab_user(request, actor.account.id)
+            if permission is not None:
+                await sessions.require_permission(db, actor, permission, admin=admin)
+        return AuthorizedWrite(actor, body)
+
+    # FastAPI validates this dependency's body and path fields before invoking it.
+    # Keeping the fields and authentication here preserves 422 before 401.
+    parameters = signature(authorize).parameters
+    authorize.__signature__ = Signature(  # ty: ignore[missing-attribute]
+        [
+            parameters['request'],
+            parameters['db_sessions'],
+            parameters['body'].replace(annotation=body_schema),
+            *(Parameter(name, Parameter.KEYWORD_ONLY, annotation=UUID) for name in path_ids),
+        ]
+    )
+    return Depends(authorize)
+
+
+PasswordWriter = partial(_writer_dependency, restricted_ok=True)
+CatalogWriter = partial(_writer_dependency, permission='console.qa.write')
+UserManagerWriter = partial(_writer_dependency, permission='console.user.manage', admin=True)
+ProjectManagerWriter = partial(_writer_dependency, permission='console.project.manage', admin=True)
+
+
+async def _logout_actor(request: Request, db: CurrentReadSession) -> SessionIdentity | None:
+    try:
+        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=True)
+    except ContractFailureError as exc:
+        if exc.status != 401:
+            raise
+        return None
+    if not actor.restricted:
+        _require_tab_user(request, actor.account.id)
+    return actor.identity
+
+
+LogoutActor = Annotated[SessionIdentity | None, Depends(_logout_actor)]

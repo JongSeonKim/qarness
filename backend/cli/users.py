@@ -6,7 +6,7 @@ import warnings
 
 from typing import Never
 
-from backend.app.system.service import instance
+from backend.app.system.service import audit
 from backend.app.user import service as user_service
 from backend.cli.reset_password import reset_password
 from backend.core.entry_gate import EntryState, database_state
@@ -44,7 +44,7 @@ async def create_admin(email: str, hashed_password: str) -> int:
                 account_id = await user_service.add_human(
                     db, email=email, hashed_password=hashed_password, role='admin'
                 )
-                instance.record_admin_creation(db, account_id)
+                audit.record_admin_creation(db, account_id)
     except OSError, DatabaseOperationError, user_service.AccountEmailInUseError:
         return 1
     else:

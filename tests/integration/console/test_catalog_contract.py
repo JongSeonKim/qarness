@@ -158,6 +158,22 @@ async def test_catalog_write_requires_account_header(
         assert_contract_error(await client.request(method, url, headers=headers, json=body), 403, 'FORBIDDEN')
 
 
+@pytest.mark.parametrize(('operation', 'input_schema'), _WRITE_CASES)
+@pytest.mark.parametrize('origin', [None, 'https://other.example.org'], ids=['missing', 'mismatched'])
+async def test_catalog_write_requires_origin(
+    setup: CatalogSetup, operation: str, input_schema: str, origin: str | None
+) -> None:
+    """Reject foreign or missing origins on each otherwise authorized catalog write."""
+    method, url, body = setup.request(operation, input_schema)
+    headers = dict(setup.admin)
+    if origin is None:
+        headers.pop('Origin')
+    else:
+        headers['Origin'] = origin
+    async with client_for_console() as client:
+        assert_contract_error(await client.request(method, url, headers=headers, json=body), 403, 'ORIGIN_MISMATCH')
+
+
 @pytest.mark.parametrize(
     ('role', 'allowed', 'assigned', 'count', 'managed_status', 'detail_status', 'show_managed'),
     CASES['project_access'],

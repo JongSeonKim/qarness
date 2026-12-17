@@ -143,6 +143,13 @@ source_modules = [
 forbidden_modules = ["backend.app.*.api", "backend.cli"]
 
 [[tool.importlinter.contracts]]
+name = "Console services do not import HTTP or authentication dependencies"
+type = "forbidden"
+source_modules = ["backend.app.console.service"]
+forbidden_modules = ["backend.app.user.security", "fastapi", "starlette"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "Routes leave input validation to schemas"
 type = "forbidden"
 source_modules = ["backend.app.*.api"]

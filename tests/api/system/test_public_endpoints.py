@@ -61,10 +61,8 @@ async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatc
             assert (await client.get(path)).status_code == 404
 
 
-async def test_readiness_reports_unknown_installation_as_unavailable(
-    app: FastAPI, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Fail closed on an unexpected error from the installation adapter."""
+async def test_readiness_reports_unknown_instance_as_unavailable(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail closed on an unexpected error from the instance adapter."""
     failure = Mock(side_effect=KeyError('private configuration detail'))
     monkeypatch.setattr(registrar.entry_gate, 'async_db_session', failure)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
@@ -84,7 +82,7 @@ async def test_readiness_reports_unknown_installation_as_unavailable(
 async def test_gate_blocks_api_before_routing_or_body_validation(
     state: str, status: int, code: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Apply the installation gate before request processing on both API path forms."""
+    """Apply the instance gate before request processing on both API path forms."""
     from backend.common.response.contract_error import ContractError
 
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
@@ -109,11 +107,11 @@ async def test_gate_blocks_api_before_routing_or_body_validation(
     assert other.status_code == (404 if status == 409 else 503)
 
 
-async def test_help_bypasses_installation_state_and_preserves_safe_query(
+async def test_help_bypasses_instance_state_and_preserves_safe_query(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Keep public help reachable without storage and ignore the reserved route query key."""
-    state = AsyncMock(side_effect=AssertionError('Public help queried installation'))
+    state = AsyncMock(side_effect=AssertionError('Public help queried instance state'))
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', state)

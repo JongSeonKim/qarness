@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import assets, projects
+from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.console.schema.catalog import (
     CaseOutput,
     ProjectDetail,
@@ -93,21 +93,21 @@ async def update_assignments(
     )
 
 
-def case_content(body: CaseFields) -> assets.CaseContent:
-    return assets.CaseContent(
+def case_content(body: CaseFields) -> test_cases.CaseContent:
+    return test_cases.CaseContent(
         body.name,
         body.outline_markdown,
         body.exclusive_run,
-        tuple(assets.Step(step.title, step.body_markdown, step.step_no) for step in body.steps),
+        tuple(test_cases.Step(step.title, step.body_markdown, step.step_no) for step in body.steps),
         tuple(sorted(body.tool_ids)),
     )
 
 
-def tool_content(body: ToolInput) -> assets.ToolContent:
-    return assets.ToolContent(body.name, body.purpose, body.requires_browser_session, body.body_markdown)
+def tool_content(body: ToolInput) -> tools.ToolContent:
+    return tools.ToolContent(body.name, body.purpose, body.requires_browser_session, body.body_markdown)
 
 
-def case_output(view: assets.CaseView | None) -> CaseOutput:
+def case_output(view: test_cases.CaseView | None) -> CaseOutput:
     if view is None:
         raise ContractFailureError('NOT_FOUND')
     content = view.content
@@ -123,7 +123,7 @@ def case_output(view: assets.CaseView | None) -> CaseOutput:
     )
 
 
-def tool_output(view: assets.ToolView | None) -> ToolOutput:
+def tool_output(view: tools.ToolView | None) -> ToolOutput:
     if view is None:
         raise ContractFailureError('NOT_FOUND')
     content = view.content

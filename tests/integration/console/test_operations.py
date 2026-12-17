@@ -1,6 +1,7 @@
 import asyncio
 
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -14,7 +15,7 @@ import yaml
 from sqlalchemy import select, text, update
 
 from backend.app.catalog.model import Project
-from backend.app.console.api.v1.operations import views
+from backend.app.console.api.v1.operations import audit as audit_route
 from backend.app.console.schema.operations import AuditItem
 from backend.app.system.model import Audit, Instance
 from backend.app.user.model import Account, AccountPermission, AccountProject
@@ -171,7 +172,7 @@ async def test_audit_filter_vectors(
 ) -> None:
     """Return exactly the rows selected by each filter combination in the contract."""
     audit_time = datetime(2026, 12, 17, 12, tzinfo=UTC)
-    monkeypatch.setattr(views, 'datetime', SimpleNamespace(now=lambda tz: audit_time.astimezone(tz)))
+    monkeypatch.setattr(audit_route, 'datetime', SimpleNamespace(now=lambda tz: audit_time.astimezone(tz)))
     first, second = (AuditItem.model_validate(row) for row in _CASES['audit_rows'])
     async with isolated_db.begin() as db:
         for row in (first, second):
@@ -192,7 +193,7 @@ async def test_audit_default_period_and_retained_request_lookup(
 ) -> None:
     """Default to the exact 720-hour window and allow request lookup across the full retention period."""
     now = datetime.now(UTC).replace(microsecond=0)
-    monkeypatch.setattr(views, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
+    monkeypatch.setattr(audit_route, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
     request = uuid4()
     start = now - timedelta(hours=720)
     async with isolated_db.begin() as db:
@@ -358,7 +359,14 @@ async def test_audit_cursors(
         else:
             async with isolated_db.begin() as db:
                 db.add(_event(at=datetime.now(UTC)))
-        result = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+        if change == 'instance':
+            evidence = Mock()
+            evidence.get_object.side_effect = lambda **_: {'Body': BytesIO(registrar.settings.INSTANCE_ID.encode())}
+            other_app = registrar.register_app(evidence_client=evidence)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=other_app), base_url=ORIGIN) as other:
+                result = await other.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+        else:
+            result = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
 
     if status == 200:
         assert result.status_code == 200
@@ -402,7 +410,7 @@ async def test_system_uses_startup_checks_across_tabs(
     monkeypatch.setattr(storage, 'check_evidence_storage', storage_probe)
     monkeypatch.setattr(system_checks, 'check_database', database)
     app = registrar.register_app(evidence_client=evidence)
-    clockwork = app.state.system_checks
+    clockwork = app.state.system_context.checks
     async with app.router.lifespan_context(app):
         async with asyncio.timeout(5):
             # Wait for the published snapshots, which are also what HTTP readers observe.

@@ -10,6 +10,7 @@ from backend.app.user import model as user_model
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.crud import rbac as rbac_crud
 from backend.app.user.crud import sessions as sessions_crud
+from backend.app.user.domain.accounts import SessionIdentity as SessionIdentity
 from backend.app.user.domain.accounts import SessionState
 from backend.app.user.service import accounts
 from backend.common.exception.contract_failure import ContractFailureError
@@ -37,6 +38,10 @@ class Principal:
     @property
     def restricted(self) -> bool:
         return self.session.scope == 'password_change'
+
+    @property
+    def identity(self) -> SessionIdentity:
+        return SessionIdentity(self.account.id, self.session.id)
 
 
 def _issuer() -> str:
@@ -98,24 +103,49 @@ def _decode_session_id(token: str) -> UUID | None:
     return None
 
 
-async def find_principal(db: AsyncSession, token: str, *, lock: bool = False) -> Principal | None:
-    session_id = _decode_session_id(token)
-    if session_id is None:
-        return None
-    digest = _digest(token)
+async def authenticate(db: AsyncSession, token: str | None, *, restricted_ok: bool = False) -> Principal:
+    if not token or len(token) > 4096 or (session_id := _decode_session_id(token)) is None:
+        raise ContractFailureError('SESSION_EXPIRED')
+    row = await sessions_crud.find_session_account(db, session_id, _digest(token))
+    return _active_principal(row, restricted_ok=restricted_ok)
+
+
+async def recheck_session(
+    db: AsyncSession, identity: SessionIdentity, *, restricted_ok: bool = False, lock: bool = True
+) -> Principal:
     if lock:
-        await sessions_crud.lock_session_account(db, session_id, digest)
-    row = await sessions_crud.find_session_account(db, session_id, digest)
+        await accounts.lock_accounts(db, [identity.account_id])
+    row = await sessions_crud.reload_session_account(db, identity.account_id, identity.session_id)
+    return _active_principal(row, restricted_ok=restricted_ok)
+
+
+def _active_principal(
+    row: tuple[user_model.Account, user_model.WebSession, str] | None, *, restricted_ok: bool
+) -> Principal:
     if row is None:
-        return None
+        raise ContractFailureError('SESSION_EXPIRED')
     account, session, role = row
-    if account.must_change_password != (session.scope == 'password_change'):
-        return None
+    restricted = session.scope == 'password_change'
+    if account.must_change_password != restricted:
+        raise ContractFailureError('SESSION_EXPIRED')
+    now = now_utc()
+    temporary_expiry = account.temporary_password_expires_at
+    if restricted_ok and temporary_expiry is not None and now >= temporary_expiry:
+        raise ContractFailureError('TEMPORARY_PASSWORD_EXPIRED')
+    if now >= session.expires_at:
+        raise ContractFailureError('SESSION_EXPIRED')
+    if restricted and not restricted_ok:
+        raise ContractFailureError('PASSWORD_CHANGE_REQUIRED')
     return Principal(
         accounts.account_state(account),
         SessionState(session.id, session.expires_at, session.scope),
         'admin' if role == 'admin' else 'user',
     )
+
+
+async def require_permission(db: AsyncSession, actor: Principal, code: str, *, admin: bool = False) -> None:
+    if (admin and actor.role != 'admin') or code not in await effective_permissions(db, actor):
+        raise ContractFailureError('FORBIDDEN')
 
 
 async def effective_permissions(db: AsyncSession, principal: Principal) -> set[str]:

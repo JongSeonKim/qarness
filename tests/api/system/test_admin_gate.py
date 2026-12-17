@@ -102,7 +102,7 @@ def _assert_gate_body(response: httpx.Response, method: str, path: str, body: st
 
 
 async def test_entry_gate_is_bounded_and_refusals_are_traced(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Acquire a request slot before checking installation and log the refusal with its request ID."""
+    """Acquire a request slot before checking the instance and log the refusal with its request ID."""
     entered = asyncio.Event()
     release = asyncio.Event()
 

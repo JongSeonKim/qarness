@@ -166,7 +166,7 @@ async def test_first_admin_rejects_invalid_inputs_without_echo(
         assert await db.scalar(select(Account.id)) is None
 
 
-async def test_empty_installation_and_concurrent_cli(
+async def test_empty_instance_and_concurrent_cli(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Move a real empty stack to ready after exactly one CLI command commits."""
@@ -217,7 +217,7 @@ async def test_empty_installation_and_concurrent_cli(
 
 
 async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Keep the installation empty if its admin creation audit write cannot commit."""
+    """Keep the instance empty if its admin creation audit write cannot commit."""
     async with isolated_db.begin() as db:
         await db.execute(text("ALTER TABLE audit ADD CHECK (event <> 'first_admin_created')"))
 
@@ -229,7 +229,7 @@ async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_session
 
 
 async def test_local_migration_binds_instance_on_fresh_database(empty_db: str) -> None:
-    """Apply baseline 0001 and confirm a restart preserves the installation."""
+    """Apply baseline 0001 and confirm a restart preserves the instance."""
     engine = engine_for(empty_db)
     try:
         async with engine.begin() as connection:

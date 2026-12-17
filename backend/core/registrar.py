@@ -25,6 +25,7 @@ from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
 from backend.core.conf import settings
 from backend.core.health import router as health_router
+from backend.core.operations_context import AuditContext, SystemContext
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
 from backend.middleware.access_middleware import AccessMiddleware
 from backend.middleware.body_drain_middleware import RequestBodyDrainMiddleware
@@ -112,10 +113,15 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     app.state.install_guide = install_guide.parse_install_guide(settings.INSTALL_GUIDE_URL)
     app.state.evidence_client = evidence_client
     app.state.read_entry_state = partial(entry_gate.read_entry_state, check_storage=check_storage)
-    app.state.system_checks = system_checks.SystemChecks()
+    checks = system_checks.SystemChecks()
+    signing_key = settings.JWT_SIGNING_KEY
+    app.state.audit_context = AuditContext(
+        settings.INSTANCE_ID, signing_key.get_secret_value().encode() if signing_key is not None else None
+    )
+    app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)
     app.state.run_system_checks = partial(
         system_checks.run_checks,
-        app.state.system_checks,
+        checks,
         check_storage=check_storage,
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),

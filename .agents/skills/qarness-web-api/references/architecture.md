@@ -27,9 +27,14 @@ Set up request context before access logging and route handlers.
 Create `api/`, `schema/`, `domain/`, `service/`, `crud/` and `model/` as
 packages within the owning feature when the layer has a responsibility.
 Keep console routes in `console/api/` and call other features through their
-public services. Use FastAPI dependencies from `user/security/` for session
-authentication, Origin checks, tab account headers and read permissions.
-A route validates input, invokes one console use case and sends its response.
+public services. Routes import console schemas, use cases, HTTP response
+helpers and FastAPI dependency types. The `user/security/` dependencies
+interpret the cookie and tab header, enforce Origin and perform the first
+session and permission checks. They use the framework-independent session
+and permission functions in `user/service/sessions.py`. Validate body and
+path fields before authentication where the endpoint gives validation
+errors precedence. Each route invokes one console use case and sends its
+response. Keep FastAPI and `user/security/` out of console services.
 The registrar installs shared exception handlers and cache-control middleware
 for the console and author HTTP contracts.
 
@@ -72,9 +77,11 @@ owning service where their contracts share a rule.
 ## Transaction ownership and locks
 
 Console use cases own transaction lifetimes for writes, including locking,
-permission rechecks, last-administrator protection and audit writes. Read
-dependencies and the use case share a request snapshot. CRUD may flush
-when a service needs a database result. A write use case commits before
+permission rechecks, last-administrator protection and audit writes. Pass
+the verified account and session IDs into writes. After acquiring account
+locks, reload that same session and recheck permissions through user services.
+Read dependencies and the use case share a request snapshot. CRUD may
+flush when a service needs a database result. A write use case commits before
 returning success and owns rollback and session cleanup. Route handlers
 cannot call transaction helpers, CRUD, or audit functions directly.
 

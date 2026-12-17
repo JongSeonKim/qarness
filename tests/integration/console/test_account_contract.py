@@ -19,9 +19,10 @@ import yaml
 from sqlalchemy import event, select, text
 from sqlalchemy.exc import OperationalError
 
-from backend.app.console.service import accounts as service
+from backend.app.console.service import account_workflows as service
+from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountPermission, LoginFailure, WebSession
-from backend.app.user.service import add_human, prepare_account
+from backend.app.user.service import add_human, passwords, prepare_account, sessions
 from backend.app.user.service.accounts import AccountIdentity, reset_temporary
 from backend.app.user.service.passwords import FailureLimit, replace_password
 from backend.app.user.service.sessions import end_sessions, issue_session
@@ -30,6 +31,7 @@ from tests.support.console_accounts import (
     ADMIN_EMAIL,
     API,
     NEW_PASSWORD,
+    ORIGIN_HEADER,
     PASSWORD,
     USER_EMAIL,
     actor_headers,
@@ -277,6 +279,17 @@ async def test_reissue_vectors(
         assert_contract_error(response, status, code)
         async with isolated_db() as db:
             assert _fingerprint(await db.get(Account, target_id)) == before
+            if actor_role == 'admin':
+                rejected = (
+                    await db.scalars(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+                ).one()
+                assert (rejected.event, rejected.source, rejected.outcome, rejected.reason_code) == (
+                    'password_reset_admin',
+                    's13',
+                    'rejected',
+                    code,
+                )
+                assert (rejected.actor_id, rejected.subject_id) == (actor_id, target_id)
     else:
         assert response.status_code == status
         assert response.json()['version'] == version
@@ -690,3 +703,106 @@ async def test_password_change_requires_an_admin_to_have_been_created(
     async with client_for_console() as client:
         result = await client.put(f'{API}/me/password', json={'newPassword': NEW_PASSWORD})
         assert_contract_error(result, 409, 'ADMIN_REQUIRED')
+
+
+@pytest.mark.parametrize(
+    ('method', 'path', 'body'),
+    [
+        ('POST', '/users', {}),
+        ('POST', '/users/not-a-uuid/temporary-password', {'expectedVersion': 1}),
+        ('PUT', '/me/password', {}),
+        ('GET', '/projects/00000000-0000-4000-8000-000000000001/tools/not-a-uuid', None),
+        ('PUT', '/projects/00000000-0000-4000-8000-000000000001/tools/not-a-uuid', {}),
+    ],
+)
+async def test_console_validation_precedes_session_authentication(
+    administrator: UUID, method: str, path: str, body: dict | None
+) -> None:
+    """Validate the route's body or UUID parameters before rejecting an absent session."""
+    async with client_for_console() as client:
+        response = await client.request(method, API + path, headers=ORIGIN_HEADER, json=body)
+    assert_contract_error(response, 422, 'INVALID_PAYLOAD')
+
+
+@pytest.mark.parametrize('expires_during_hash', [False, True], ids=['before-auth', 'before-write'])
+async def test_restricted_password_change_rejects_exact_expiry(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    expires_during_hash: bool,
+) -> None:
+    """Reject at the exact temporary-password deadline before authentication or after hashing."""
+    async with isolated_db.begin() as db:
+        target = await _account(db, role='user', password_state='consumed')
+        assert target is not None
+        target.temporary_password_expires_at = _NOW
+        actor_id = target.id
+        token = issue_session(db, target, now=_NOW - timedelta(minutes=1)).token
+        before = _fingerprint(target)
+
+    now = _NOW - timedelta(seconds=1) if expires_during_hash else _NOW
+    monkeypatch.setattr(sessions, 'now_utc', lambda: now)
+    original_hash = passwords.hash_password
+
+    async def hash_at_expiry(value: str) -> str:
+        nonlocal now
+        now = _NOW
+        return await original_hash(value)
+
+    monkeypatch.setattr(passwords, 'hash_password', hash_at_expiry)
+    async with client_for_console() as client:
+        response = await client.put(
+            f'{API}/me/password',
+            headers=actor_headers(actor_id) | session_cookie(token),
+            json={'newPassword': NEW_PASSWORD},
+        )
+    assert_contract_error(response, 401, 'TEMPORARY_PASSWORD_EXPIRED')
+    async with isolated_db() as db:
+        assert _fingerprint(await db.get(Account, actor_id)) == before
+
+
+@pytest.mark.parametrize(
+    ('removed', 'status', 'code'), [('session', 401, 'SESSION_EXPIRED'), ('permission', 403, 'FORBIDDEN')]
+)
+async def test_reissue_rechecks_authorized_actor_before_writing(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    removed: str,
+    status: int,
+    code: str,
+) -> None:
+    """Reject an authenticated write if its exact session or permission disappears before locking."""
+    async with isolated_db.begin() as db:
+        actor = await db.get_one(Account, administrator)
+        token = issue_session(db, actor, now=_NOW).token
+        await db.flush()
+        session_id = await db.scalar(select(WebSession.id).where(WebSession.account_id == administrator))
+        assert session_id is not None
+        issue_session(db, actor, now=_NOW)
+        target = await _account(db, role='user')
+        assert target is not None
+        target_id = target.id
+        before = _fingerprint(target)
+
+    original_new_temporary = passwords.new_temporary
+
+    async def prepare_after_revocation() -> tuple[str, str]:
+        async with isolated_db.begin() as db:
+            if removed == 'session':
+                await sessions.revoke_session(db, session_id, now=_NOW)
+            else:
+                db.add(AccountPermission(account_id=administrator, code='console.user.manage', effect='deny'))
+        return await original_new_temporary()
+
+    monkeypatch.setattr(passwords, 'new_temporary', prepare_after_revocation)
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/users/{target_id}/temporary-password',
+            headers=actor_headers(administrator) | session_cookie(token),
+            json={'expectedVersion': 1},
+        )
+    assert_contract_error(response, status, code)
+    async with isolated_db() as db:
+        assert _fingerprint(await db.get(Account, target_id)) == before
