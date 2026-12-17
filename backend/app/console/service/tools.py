@@ -23,9 +23,11 @@ async def list_tools(db: AsyncSession, actor: Principal, project_id: UUID) -> li
     return [catalog_responses.tool_output(tool) for tool in await tools.list_tools(db, project_id)]
 
 
-async def read_tool(db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID) -> ToolOutput:
+async def read_tool(
+    db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID, rev: int | None = None
+) -> ToolOutput:
     await project_access.project_for(db, actor, project_id)
-    return catalog_responses.tool_output(await tools.read_tool(db, project_id, item_id))
+    return catalog_responses.tool_output(await tools.read_tool(db, project_id, item_id, revision=rev))
 
 
 async def create_tool(

@@ -55,3 +55,24 @@ class RequestReplay(Base):
     key_digest: Mapped[bytes] = mapped_column(LargeBinary(32), primary_key=True)
     body_digest: Mapped[bytes] = mapped_column(LargeBinary(32))
     proposal_id: Mapped[UUID] = mapped_column(ForeignKey('proposal.id', ondelete='CASCADE'))
+
+
+class ProposalDecision(Base):
+    __tablename__ = 'proposal_decision'
+    __table_args__ = (
+        CheckConstraint(
+            '(rejection_reason IS NULL AND applied_id IS NOT NULL AND applied_key IS NOT NULL '
+            'AND applied_revision IS NOT NULL AND applied_revision >= 1) OR '
+            '(rejection_reason IS NOT NULL AND char_length(rejection_reason) BETWEEN 1 AND 1000 '
+            'AND applied_id IS NULL AND applied_key IS NULL AND applied_revision IS NULL)',
+            name='ck_proposal_decision_result',
+        ),
+    )
+
+    proposal_id: Mapped[UUID] = mapped_column(ForeignKey('proposal.id', ondelete='CASCADE'), primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    applied_id: Mapped[UUID | None]
+    applied_key: Mapped[str | None] = mapped_column(Text)
+    applied_revision: Mapped[int | None]

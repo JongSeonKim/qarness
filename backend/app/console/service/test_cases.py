@@ -27,9 +27,11 @@ async def list_test_cases(db: AsyncSession, actor: Principal, project_id: UUID) 
     ]
 
 
-async def read_test_case(db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID) -> CaseOutput:
+async def read_test_case(
+    db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID, rev: int | None = None
+) -> CaseOutput:
     await project_access.project_for(db, actor, project_id)
-    return catalog_responses.case_output(await test_cases.read_case(db, project_id, item_id))
+    return catalog_responses.case_output(await test_cases.read_case(db, project_id, item_id, revision=rev))
 
 
 async def create_test_case(

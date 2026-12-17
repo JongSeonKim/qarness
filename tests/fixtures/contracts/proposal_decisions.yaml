@@ -1,0 +1,161 @@
+# qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-auto-review-and-proposals/arch-epic-auto-review-and-proposals/contract-tests.yaml
+fixtures:
+  round: &round 01010101-0101-4101-8101-010101010101
+  id: &id 02020202-0202-4202-8202-020202020202
+  project: &project 03030303-0303-4303-8303-030303030303
+  asset: &asset 04040404-0404-4404-8404-040404040404
+  human: &human 05050505-0505-4505-8505-050505050505
+  at: &at '2026-01-01T00:00:00Z'
+  case: &case
+    name: 로그인
+    exclusiveRun: false
+    outlineMarkdown: 세션 확인
+    steps: [{title: 확인, bodyMarkdown: 홈 열기}]
+    toolIds: []
+  tool: &tool {name: 브라우저, purpose: 화면 확인, requiresBrowserSession: true, bodyMarkdown: 홈 표시}
+  summary: &summary
+    proposalId: *id
+    proposalKey: P-18
+    projectId: *project
+    submitterKind: author_agent
+    originRoundId: null
+    entity: tc
+    operation: create
+    targetId: null
+    targetKey: null
+    baseRevision: null
+    name: 로그인
+    reason: 신규 경로
+    submittedAt: *at
+    state: pending
+    canDecide: true
+  reviewed: &reviewed
+    <<: *summary
+    proposalId: 06060606-0606-4606-8606-060606060606
+    proposalKey: P-19
+    submitterKind: review_agent
+    originRoundId: *round
+  author: &author {<<: *summary, base: null, current: null, replacement: *case}
+  review: &review {<<: *reviewed, base: null, current: null, replacement: *case}
+  change: &change
+    <<: *author
+    entity: tool
+    operation: update
+    name: 브라우저
+    targetId: *asset
+    targetKey: 브라우저
+    baseRevision: 3
+    base: &base {<<: *tool, id: *asset, key: 브라우저, revision: 3, bodyMarkdown: 로그인 표시}
+    current: *base
+    replacement: *tool
+  submitted: &submit {project_id: *project, entity: tc, operation: create, replacement: *case, reason: 신규 경로}
+  tcUpdate: &tcUpdate
+    <<: *submit
+    operation: update
+    target_id: *asset
+    base_revision: 3
+    replacement: {<<: *case, steps: [{title: 확인, bodyMarkdown: 홈 열기, stepNo: 2}]}
+  applied: &applied {id: *asset, key: QA-104, revision: 1}
+  approved: &approved {proposalId: *id, state: approved, decidedBy: *human, decidedAt: *at, rejectionReason: null, applied: *applied}
+  rejected: &rejected {<<: *approved, state: rejected, applied: null, rejectionReason: 중복}
+  approve: &approve {decision: approve}
+  reject: &reject {decision: reject, reason: 중복}
+
+# [형식, 허용, 입력 또는 응답]
+cases:
+  - [Error, true, {code: STALE_REVISION, reason: 기준이 달라졌습니다., retryable: false}]
+  - [Error, false, {code: ALREADY_DECIDED, reason: 결정이 끝났습니다., retryable: true}]
+  - [ProposalQuery, true, {tab: pending, entity: tool, submitterKind: author_agent}]
+  - [ProposalQuery, false, {tab: approved}]
+  - [ProposalList, true, {items: [*summary]}]
+  - [ProposalList, true, {items: [*reviewed, *summary]}]
+  - [ProposalList, true, {items: [{<<: [*rejected, *summary], canDecide: false}]}]
+  - [ProposalList, false, {items: [*reviewed, {<<: *summary, submitterKind: null}]}]
+  - [Proposal, true, *review]
+  - [Proposal, true, *author]
+  - [Proposal, true, *change]
+  - [Proposal, true, {<<: *change, current: {<<: *base, revision: 4}}]
+  - [Proposal, true, {<<: [*approved, *author], canDecide: false}]
+  - [Proposal, false, {<<: [*approved, *author], canDecide: true}]
+  - [Proposal, false, {<<: *review, submitterKind: null}]
+  - [Proposal, false, {<<: *review, submitterKind: orchestrator}]
+  - [Proposal, false, {<<: *author, submitterKind: human}]
+  - [Proposal, false, {<<: *review, originRoundId: null}]
+  - [Proposal, false, {<<: *review, originRoundId: invalid}]
+  - [Proposal, false, {<<: *author, originRoundId: *round}]
+  - [Proposal, false, {<<: *author, targetId: *asset}]
+  - [Proposal, false, {<<: *change, baseRevision: null}]
+  - [Proposal, false, {<<: *author, applied: *applied}]
+  - [ProposalDecision, true, *approve]
+  - [ProposalDecision, true, *reject]
+  - [ProposalDecision, false, {decision: reject}]
+  - [ProposalDecision, false, {decision: reject, reason: '   '}]
+  - [ProposalDecision, false, {decision: reject, reason: null}]
+  - [ProposalDecision, false, {decision: approve, reason: 중복}]
+  - [ProposalDecision, false, {decision: approve, baseRevision: 4}]
+  - [ProposalDecision, false, {decision: approve, replacement: *case}]
+  - [ProposalDecision, false, {decision: approve, decidedBy: *human}]
+  - [DecisionResult, true, *approved]
+  - [DecisionResult, true, *rejected]
+  - [DecisionResult, false, {<<: *approved, applied: null}]
+  - [DecisionResult, false, {<<: *approved, rejectionReason: 중복}]
+  - [DecisionResult, false, {<<: *rejected, applied: *applied}]
+  - [DecisionResult, false, {<<: *rejected, rejectionReason: null}]
+
+# [거절 사유의 유니코드 코드 포인트 수, 허용]
+reason_lengths: [[0, false], [1, true], [1000, true], [1001, false]]
+
+# [주체 또는 요청 조건, 작업, HTTP, 오류]
+access:
+  - [reader, list, 200, null]
+  - [reader, detail, 200, null]
+  - [reader, decide, 403, FORBIDDEN]
+  - [project_manager_only, decide, 403, FORBIDDEN]
+  - [lost_write, decide, 403, FORBIDDEN]
+  - [not_recipient, decide, 403, FORBIDDEN]
+  - [outside, list, 404, NOT_FOUND]
+  - [outside, detail, 404, NOT_FOUND]
+  - [outside, decide, 404, NOT_FOUND]
+  - [missing, decide, 404, NOT_FOUND]
+  - [author_key, list, 403, FORBIDDEN]
+  - [author_key, detail, 403, FORBIDDEN]
+  - [author_key, decide, 403, FORBIDDEN]
+  - [device, decide, 403, FORBIDDEN]
+  - [expired, decide, 401, SESSION_EXPIRED]
+  - [restricted, decide, 403, PASSWORD_CHANGE_REQUIRED]
+  - [wrong_origin, decide, 403, ORIGIN_MISMATCH]
+  - [wrong_tab, decide, 403, FORBIDDEN]
+  - [no_key, decide, 422, INVALID_PAYLOAD]
+  - [writer, decide, 200, null]
+
+# 활성 사람의 단건 요청. 생성의 기준과 현재는 null이다.
+# [종류, 작업, 기준, 현재, 시작 상태, 입력, 조건, HTTP, 오류, 최종 상태, 반영 rev, 새 결정 감사]
+decisions:
+  - [tc, create, null, null, pending, *approve, normal, 200, null, approved, 1, proposal_approved]
+  - [tool, create, null, null, pending, *approve, normal, 200, null, approved, 1, proposal_approved]
+  - [tc, update, 3, 3, pending, *approve, normal, 200, null, approved, 4, proposal_approved]
+  - [tool, update, 2, 2, pending, *approve, normal, 200, null, approved, 3, proposal_approved]
+  - [tc, create, null, null, pending, *reject, normal, 200, null, rejected, null, proposal_rejected]
+  - [tc, update, 3, 3, pending, *reject, normal, 200, null, rejected, null, proposal_rejected]
+  - [tool, update, 2, 2, pending, *reject, normal, 200, null, rejected, null, proposal_rejected]
+  - [tool, create, null, null, pending, *reject, normal, 200, null, rejected, null, proposal_rejected]
+  - [tc, update, 3, 4, pending, *approve, normal, 409, STALE_REVISION, pending, null, null]
+  - [tool, update, 1, 2, pending, *approve, normal, 409, STALE_REVISION, pending, null, null]
+  - [tc, update, 3, 4, pending, *reject, normal, 200, null, rejected, null, proposal_rejected]
+  - [tool, create, null, null, pending, *approve, name_taken, 409, TOOL_NAME_TAKEN, pending, null, null]
+  - [tc, create, null, null, approved, *approve, new_key, 409, ALREADY_DECIDED, approved, null, null]
+  - [tc, update, 3, 4, approved, *reject, concurrent_loser, 409, ALREADY_DECIDED, approved, null, null]
+  - [tool, update, 2, 2, rejected, *approve, new_key, 409, ALREADY_DECIDED, rejected, null, null]
+  - [tool, create, null, null, rejected, *reject, new_key, 409, ALREADY_DECIDED, rejected, null, null]
+  - [tc, create, null, null, pending, *approve, audit_failure, 503, UNAVAILABLE, pending, null, null]
+  - [tool, update, 1, 1, pending, {decision: reject}, normal, 422, INVALID_PAYLOAD, pending, null, null]
+
+# 같은 사람·경로·키 재전송. [최초 입력, 저장된 결과, 재전송 조건, 재전송 입력, HTTP, 결과 또는 오류]
+replays:
+  - [*approve, *approved, writer, *approve, 200, *approved]
+  - [*approve, &changed {<<: *approved, applied: {<<: *applied, revision: 4}}, writer, *approve, 200, *changed]
+  - [*reject, *rejected, writer, *reject, 200, *rejected]
+  - [*approve, *approved, writer, *reject, 409, REQUEST_CHANGED]
+  - [*reject, *rejected, writer, {decision: reject, reason: 변경}, 409, REQUEST_CHANGED]
+  - [*approve, *approved, lost_write, *approve, 403, FORBIDDEN]
+  - [*reject, *rejected, outside, *reject, 404, NOT_FOUND]

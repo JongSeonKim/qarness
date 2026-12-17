@@ -18,7 +18,13 @@ from backend.app.proposal.crud import proposals as proposal_crud
 from backend.app.proposal.model import Proposal, RequestReplay
 from backend.app.user.model import Account, AccountPermission, AccountProject, AuthorKey
 from backend.app.user.service import add_human, author_access, sessions
-from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
+from tests.support.console_accounts import (
+    API,
+    ORIGIN_HEADER,
+    assert_contract_error,
+    client_for_console,
+    issue_session_headers,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -158,13 +164,14 @@ async def test_author_project_scope(workspace: Workspace, tool: str) -> None:
 
 @pytest.mark.parametrize(
     ('tool', 'status', 'code'),
-    [('proposal_approve', 403, 'FORBIDDEN'), ('round_start', 403, 'FORBIDDEN'), ('*console*', 401, 'SESSION_EXPIRED')],
+    [('proposal_approve', 403, 'FORBIDDEN'), ('round_start', 403, 'FORBIDDEN'), ('*console*', 403, 'FORBIDDEN')],
 )
 async def test_direct_http_cannot_elevate_authority(workspace: Workspace, tool: str, status: int, code: str) -> None:
     """Restrict author credentials to the explicit tool allowlist and keep human routes separate."""
     path = f'{API}/proposals/{uuid4()}/decision' if tool == '*console*' else f'{_PATH}/{tool}'
+    headers = workspace.headers | ORIGIN_HEADER if tool == '*console*' else workspace.headers
     async with client_for_console() as client:
-        result = await client.post(path, headers=workspace.headers, json={'decision': 'approve'})
+        result = await client.post(path, headers=headers, json={'decision': 'approve'})
     assert_contract_error(result, status, code)
 
 

@@ -29,6 +29,8 @@ class AuditEvent(StrEnum):
     DEFAULTS_APPLIED = 'defaults_applied'
     INSTALL_GUIDE_URL_CHANGED = 'install_guide_url_changed'
     ROUND_ASSIGNEES_CHANGED = 'round_assignees_changed'
+    PROPOSAL_APPROVED = 'proposal_approved'
+    PROPOSAL_REJECTED = 'proposal_rejected'
 
 
 class AuditOutcome(StrEnum):

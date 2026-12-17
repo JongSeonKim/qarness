@@ -15,34 +15,37 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-def _head_revisions(project_id: UUID) -> Select[Tool, ToolRevision]:
+def _project_revisions(project_id: UUID, revision: int | None = None) -> Select[Tool, ToolRevision]:
     return (
         select(Tool, ToolRevision)
         .join(
             ToolRevision,
-            (ToolRevision.tool_id == Tool.id) & (ToolRevision.revision == Tool.head_revision),
+            (ToolRevision.tool_id == Tool.id)
+            & (ToolRevision.revision == (Tool.head_revision if revision is None else revision)),
         )
         .where(Tool.project_id == project_id)
     )
 
 
 async def list_tools(db: AsyncSession, project_id: UUID) -> list[tuple[Tool, ToolRevision]]:
-    rows = await db.execute(_head_revisions(project_id).order_by(Tool.key, Tool.id))
+    rows = await db.execute(_project_revisions(project_id).order_by(Tool.key, Tool.id))
     return [(head, revision) for head, revision in rows]
 
 
 async def page_tools(
     db: AsyncSession, project_id: UUID, after: UUID | None, limit: int
 ) -> list[tuple[Tool, ToolRevision]]:
-    query = _head_revisions(project_id)
+    query = _project_revisions(project_id)
     if after is not None:
         query = query.where(Tool.id > after)
     rows = await db.execute(query.order_by(Tool.id).limit(limit))
     return [(head, revision) for head, revision in rows]
 
 
-async def tool_revision(db: AsyncSession, project_id: UUID, tool_id: UUID) -> tuple[Tool, ToolRevision] | None:
-    row = (await db.execute(_head_revisions(project_id).where(Tool.id == tool_id))).one_or_none()
+async def tool_revision(
+    db: AsyncSession, project_id: UUID, tool_id: UUID, revision: int | None = None
+) -> tuple[Tool, ToolRevision] | None:
+    row = (await db.execute(_project_revisions(project_id, revision).where(Tool.id == tool_id))).one_or_none()
     return (row[0], row[1]) if row is not None else None
 
 
