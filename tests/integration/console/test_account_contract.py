@@ -657,3 +657,47 @@ async def test_web_password_length_vectors(
             assert_contract_error(response, http, code)
         else:
             assert response.status_code == http
+
+
+_INPUT_CASES = yaml.safe_load(
+    (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'e05_password_change_inputs.yaml').read_text(
+        encoding='utf-8'
+    )
+)['password_change_inputs']
+
+
+@pytest.mark.parametrize(('scope', 'body', 'status', 'code'), _INPUT_CASES)
+async def test_password_change_input_by_session_scope(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    scope: str,
+    body: dict[str, str],
+    status: int,
+    code: str | None,
+) -> None:
+    """Apply each scope's password format and reject replay with a revoked restricted session."""
+    async with isolated_db.begin() as db:
+        actor = await _account(
+            db, role='user', password_state='consumed' if scope == 'password_change' else 'permanent'
+        )
+        assert actor is not None
+        _, actor.password_hash = prepare_account(ADMIN_EMAIL, 'Example2!')
+        headers = actor_headers(actor.id) | session_cookie(issue_session(db, actor, now=_NOW).token)
+    async with client_for_console() as client:
+        result = await client.put(f'{API}/me/password', headers=headers, json=body)
+        if code is not None:
+            assert_contract_error(result, status, code)
+        else:
+            assert result.status_code == status
+            if scope == 'password_change':
+                replay = await client.put(f'{API}/me/password', headers=headers, json=body)
+                assert_contract_error(replay, 401, 'SESSION_EXPIRED')
+
+
+async def test_password_change_requires_an_admin_to_have_been_created(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Gate the password change route while the installation is still empty."""
+    async with client_for_console() as client:
+        result = await client.put(f'{API}/me/password', json={'newPassword': NEW_PASSWORD})
+        assert_contract_error(result, 409, 'ADMIN_REQUIRED')
