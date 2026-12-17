@@ -57,7 +57,7 @@ async def project_actors(administrator: UUID, isolated_db: async_sessionmaker[As
         db.add_all([
             AccountProject(account_id=writer, project_id=project.id),
             AccountProject(account_id=author, project_id=project.id),
-            Account(id=personal, owner_id=author, kind='author', status='active'),
+            Account(id=personal, owner_id=author, kind='author'),
         ])
     return ProjectActors(project.id, writer, author, personal)
 

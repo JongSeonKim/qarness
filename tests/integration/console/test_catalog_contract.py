@@ -265,7 +265,7 @@ async def test_catalog_rejections(
         if condition == 'non_human':
             target = uuid4()
             async with isolated_db.begin() as db:
-                db.add(Account(id=target, kind='author', owner_id=administrator, status='active'))
+                db.add(Account(id=target, kind='author', owner_id=administrator))
         if condition == 'deleted_key':
             from datetime import UTC, datetime
 

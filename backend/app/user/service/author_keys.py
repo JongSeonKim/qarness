@@ -19,17 +19,8 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-async def _active_personal_account(
-    db: AsyncSession, owner_id: UUID, *, lock: bool = False
-) -> user_model.Account | None:
-    account = await author_keys_crud.personal_account(db, owner_id, lock=lock)
-    if account is not None and account.status != 'active':
-        raise ContractFailureError('AUTHOR_ACCOUNT_DISABLED')
-    return account
-
-
 async def read_status(db: AsyncSession, owner_id: UUID) -> KeyStatus | None:
-    account = await _active_personal_account(db, owner_id)
+    account = await author_keys_crud.personal_account(db, owner_id)
     if account is None:
         return None
     key = await author_keys_crud.current_key(db, account.id)
@@ -38,7 +29,7 @@ async def read_status(db: AsyncSession, owner_id: UUID) -> KeyStatus | None:
 
 async def _personal_account_for_write(db: AsyncSession, owner_id: UUID, *, create: bool = False) -> user_model.Account:
     # The caller holds the human account lock before reading or creating the personal account.
-    account = await _active_personal_account(db, owner_id, lock=True)
+    account = await author_keys_crud.personal_account(db, owner_id, lock=True)
     if account is None and create:
         return await author_keys_crud.create_personal_account(db, owner_id)
     if account is None:

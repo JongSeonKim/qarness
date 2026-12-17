@@ -21,7 +21,7 @@ class AccountIdentity:
 class AccountSummary:
     id: UUID
     email_norm: str | None
-    status: str
+    status: str | None
     session_epoch: int
     must_change_password: bool
     temporary_password_expires_at: datetime | None

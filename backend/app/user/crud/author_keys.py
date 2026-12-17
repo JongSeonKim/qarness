@@ -21,7 +21,7 @@ async def personal_account(db: AsyncSession, owner_id: UUID, *, lock: bool = Fal
 
 
 async def create_personal_account(db: AsyncSession, owner_id: UUID) -> Account:
-    account = Account(id=uuid4(), kind='author', owner_id=owner_id, status='active')
+    account = Account(id=uuid4(), kind='author', owner_id=owner_id)
     db.add(account)
     await db.flush()
     db.add(AccountRole(account_id=account.id, role='agent'))
@@ -54,7 +54,6 @@ async def find_key_identity(
         .join(AccountRole, AccountRole.account_id == owner.id)
         .where(
             Account.kind == 'author',
-            Account.status == 'active',
             owner.kind == 'human',
             owner.status == 'active',
             AccountRole.role.in_(('admin', 'user')),

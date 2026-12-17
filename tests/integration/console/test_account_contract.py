@@ -76,7 +76,7 @@ async def _account(
         return None
     if role in ('daemon', 'author'):
         owner = await db.scalar(select(Account.id).where(Account.email_norm == ADMIN_EMAIL))
-        agent = Account(id=uuid4(), kind=role, owner_id=owner, status=status)
+        agent = Account(id=uuid4(), kind=role, owner_id=owner, status=None if role == 'author' else status)
         db.add(agent)
         await db.flush()
         return agent
