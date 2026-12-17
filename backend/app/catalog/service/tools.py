@@ -61,3 +61,7 @@ async def _save_tool(db: AsyncSession, head: catalog_model.Tool, content: ToolCo
     )
     await tools_crud.insert_tool_revision(db, head, revision)
     return _tool_view(head, revision)
+
+
+async def page_tools(db: AsyncSession, project_id: UUID, after: UUID | None, limit: int) -> list[ToolView]:
+    return list(starmap(_tool_view, await tools_crud.page_tools(db, project_id, after, limit)))

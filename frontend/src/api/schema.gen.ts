@@ -416,8 +416,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject Unissued Author Credential */
-        post: operations["reject_unissued_author_credential"];
+        /** Run Author Tool */
+        post: operations["run_author_tool"];
         delete?: never;
         options?: never;
         head?: never;
@@ -683,6 +683,32 @@ export interface components {
             /** Lastbackupat */
             lastBackupAt?: null;
         };
+        /** Definition */
+        Definition: {
+            /**
+             * Entity
+             * @enum {string}
+             */
+            entity: "tc" | "tool";
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Key */
+            key: string;
+            /** Revision */
+            revision: number;
+            /** Body */
+            body: {
+                [key: string]: unknown;
+            };
+        };
         /** @enum {string} */
         DeploymentChannel: "test" | "production";
         /**
@@ -748,10 +774,18 @@ export interface components {
             /** Lastwriteat */
             lastWriteAt: string | null;
         };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
+        /** Guide */
+        Guide: {
+            /**
+             * Role
+             * @default author
+             * @constant
+             */
+            role: "author";
+            /** Revision */
+            revision: number;
+            /** Body */
+            body: string;
         };
         /**
          * HealthData
@@ -834,6 +868,20 @@ export interface components {
             /** Mustchangepassword */
             mustChangePassword: boolean;
         };
+        /** Pending */
+        Pending: {
+            /**
+             * Proposal Id
+             * Format: uuid
+             */
+            proposal_id: string;
+            /**
+             * State
+             * @default pending
+             * @constant
+             */
+            state: "pending";
+        };
         /** ProjectAssignments */
         ProjectAssignments: {
             /** Projectids */
@@ -880,6 +928,18 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ProjectResult */
+        ProjectResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Project Key */
+            project_key: string;
+        };
         /** ProjectView */
         ProjectView: {
             /**
@@ -910,6 +970,20 @@ export interface components {
         ReissuePassword: {
             /** Expectedversion */
             expectedVersion: number;
+        };
+        /** Results[Definition] */
+        Results_Definition_: {
+            /** Items */
+            items: components["schemas"]["Definition"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** Results[ProjectResult] */
+        Results_ProjectResult_: {
+            /** Items */
+            items: components["schemas"]["ProjectResult"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** StepInput */
         StepInput: {
@@ -1050,6 +1124,7 @@ export interface components {
             /** Bodymarkdown */
             bodyMarkdown: string;
         };
+        ToolResult: components["schemas"]["Guide"] | components["schemas"]["ProjectResult"] | components["schemas"]["Definition"] | components["schemas"]["Results_ProjectResult_"] | components["schemas"]["Results_Definition_"] | components["schemas"]["Pending"];
         /** UnobservedProvider */
         UnobservedProvider: {
             /**
@@ -1189,19 +1264,6 @@ export interface components {
             /** Projectids */
             projectIds: string[];
         };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
     };
     responses: never;
     parameters: never;
@@ -1231,25 +1293,30 @@ export type CreateUser = components['schemas']['CreateUser'];
 export type CurrentKey = components['schemas']['CurrentKey'];
 export type CurrentUser = components['schemas']['CurrentUser'];
 export type DatabaseStatus = components['schemas']['DatabaseStatus'];
+export type Definition = components['schemas']['Definition'];
 export type DeploymentChannel = components['schemas']['DeploymentChannel'];
 export type EntryState = components['schemas']['EntryState'];
 export type EnvironmentView = components['schemas']['EnvironmentView'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
-export type HttpValidationError = components['schemas']['HTTPValidationError'];
+export type Guide = components['schemas']['Guide'];
 export type HealthData = components['schemas']['HealthData'];
 export type InstallOption = components['schemas']['InstallOption'];
 export type Issued = components['schemas']['Issued'];
 export type KeyStatus = components['schemas']['KeyStatus'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
+export type Pending = components['schemas']['Pending'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
 export type ProjectDetail = components['schemas']['ProjectDetail'];
 export type ProjectMember = components['schemas']['ProjectMember'];
 export type ProjectName = components['schemas']['ProjectName'];
+export type ProjectResult = components['schemas']['ProjectResult'];
 export type ProjectView = components['schemas']['ProjectView'];
 export type Providers = components['schemas']['Providers'];
 export type ReadinessData = components['schemas']['ReadinessData'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
+export type ResultsDefinition = components['schemas']['Results_Definition_'];
+export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
 export type StepInput = components['schemas']['StepInput'];
 export type StepView = components['schemas']['StepView'];
 export type SystemInfo = components['schemas']['SystemInfo'];
@@ -1261,13 +1328,13 @@ export type TemporaryPassword = components['schemas']['TemporaryPassword'];
 export type ToolChange = components['schemas']['ToolChange'];
 export type ToolInput = components['schemas']['ToolInput'];
 export type ToolOutput = components['schemas']['ToolOutput'];
+export type ToolResult = components['schemas']['ToolResult'];
 export type UnobservedProvider = components['schemas']['UnobservedProvider'];
 export type UnsetProfile = components['schemas']['UnsetProfile'];
 export type UpdateProblem = components['schemas']['UpdateProblem'];
 export type UpdateStatus = components['schemas']['UpdateStatus'];
 export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
-export type ValidationError = components['schemas']['ValidationError'];
 export type $defs = Record<string, never>;
 export interface operations {
     check_health: {
@@ -3590,16 +3657,24 @@ export interface operations {
             };
         };
     };
-    reject_unissued_author_credential: {
+    run_author_tool: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
             path: {
                 tool: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3607,10 +3682,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ToolResult"];
                 };
             };
-            /** @description 콘솔 요청 오류 */
+            /** @description Unauthorized */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3619,7 +3694,25 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description 콘솔 요청 오류 */
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3628,16 +3721,25 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description 콘솔 요청 오류 */
+            /** @description Service Unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

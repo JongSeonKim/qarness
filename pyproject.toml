@@ -75,7 +75,15 @@ include_external_packages = true
 name = "Application dependencies point toward the guide"
 type = "layers"
 containers = ["backend.app"]
-layers = ["console", "proposal", "review", "execution", "catalog", "guide"]
+layers = [
+  "author",
+  "console",
+  "proposal",
+  "review",
+  "execution",
+  "catalog",
+  "guide"
+]
 
 [[tool.importlinter.contracts]]
 name = "System and user do not depend on other features"
@@ -113,6 +121,8 @@ ignore_imports = [
   # The Alembic environment registers model metadata.
   "backend.alembic.env -> backend.app.*.model",
   "backend.alembic.env -> backend.app.*.model.**",
+  "backend.app.author.** -> backend.app.author.**",
+  "backend.app.console.schema.catalog -> backend.app.catalog.schema.definitions",
   "backend.app.catalog -> backend.app.catalog.**",
   "backend.app.catalog.** -> backend.app.catalog.**",
   "backend.app.console -> backend.app.console.**",
@@ -143,9 +153,13 @@ source_modules = [
 forbidden_modules = ["backend.app.*.api", "backend.cli"]
 
 [[tool.importlinter.contracts]]
-name = "Console services do not import HTTP or authentication dependencies"
+name = "Request use cases do not import HTTP or authentication dependencies"
 type = "forbidden"
-source_modules = ["backend.app.console.service"]
+source_modules = [
+  "backend.app.author.service",
+  "backend.app.console.service",
+  "backend.app.proposal.service"
+]
 forbidden_modules = ["backend.app.user.security", "fastapi", "starlette"]
 allow_indirect_imports = true
 
@@ -390,6 +404,8 @@ runtime-evaluated-base-classes = [
   "backend.common.model.MappedBase",
   "backend.common.model.TimestampedModelBase",
   "backend.common.schema.SchemaBase",
+  "backend.common.schema.WireModel",
+  "backend.common.schema.WireOutput",
   "backend.app.console.schema.common.ViewSchema",
   "sqlalchemy.orm.DeclarativeBase"
 ]

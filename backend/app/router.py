@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from backend.app.author.api import router as author
 from backend.app.console.api import router as console
 
 if TYPE_CHECKING:
@@ -17,3 +18,4 @@ def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
     full versioned prefix, tags, and shared responses.
     """
     console.include_routers(app, responses=responses)
+    author.include_routers(app, responses=responses)

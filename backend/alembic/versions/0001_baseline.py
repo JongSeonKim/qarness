@@ -343,10 +343,55 @@ def upgrade() -> None:
     )
     op.add_column('project', sa.Column('sut_targets_version', sa.Integer(), server_default='0', nullable=False))
     op.add_column('project', sa.Column('last_tc_no', sa.Integer(), server_default='0', nullable=False))
+    op.create_table(
+        'proposal',
+        sa.Column('id', sa.Uuid(), primary_key=True),
+        sa.Column('project_id', sa.Uuid(), sa.ForeignKey('project.id', ondelete='CASCADE'), nullable=False),
+        sa.Column('proposal_key', sa.Text(), nullable=False),
+        sa.Column('author_id', sa.Uuid(), sa.ForeignKey('account.id'), nullable=False),
+        sa.Column('submitter_kind', sa.Text(), nullable=False),
+        sa.Column('origin_round_id', sa.Uuid(), nullable=True),
+        sa.Column('entity', sa.Text(), nullable=False),
+        sa.Column('operation', sa.Text(), nullable=False),
+        sa.Column('target_id', sa.Uuid(), nullable=True),
+        sa.Column('target_key', sa.Text(), nullable=True),
+        sa.Column('base_revision', sa.Integer(), nullable=True),
+        sa.Column('replacement', postgresql.JSONB(), nullable=False),
+        sa.Column('reason', sa.Text(), nullable=False),
+        sa.Column('submitted_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('state', sa.Text(), nullable=False),
+        sa.UniqueConstraint('project_id', 'proposal_key'),
+        sa.CheckConstraint("entity IN ('tc', 'tool')", name='ck_proposal_entity'),
+        sa.CheckConstraint("state IN ('pending', 'approved', 'rejected')", name='ck_proposal_state'),
+        sa.CheckConstraint(
+            "(operation = 'create' AND target_id IS NULL AND target_key IS NULL AND base_revision IS NULL) OR "
+            "(operation = 'update' AND target_id IS NOT NULL AND target_key IS NOT NULL "
+            'AND base_revision IS NOT NULL AND base_revision >= 1)',
+            name='ck_proposal_target',
+        ),
+        sa.CheckConstraint(
+            "(submitter_kind = 'author_agent' AND origin_round_id IS NULL) OR "
+            "(submitter_kind = 'review_agent' AND origin_round_id IS NOT NULL)",
+            name='ck_proposal_origin',
+        ),
+    )
+    op.create_table(
+        'request_replay',
+        sa.Column('owner_id', sa.Uuid(), sa.ForeignKey('account.id'), primary_key=True),
+        sa.Column('operation', sa.Text(), primary_key=True),
+        sa.Column('key_digest', sa.LargeBinary(32), primary_key=True),
+        sa.Column('body_digest', sa.LargeBinary(32), nullable=False),
+        sa.Column('proposal_id', sa.Uuid(), sa.ForeignKey('proposal.id', ondelete='CASCADE'), nullable=False),
+        sa.CheckConstraint(
+            'octet_length(key_digest) = 32 AND octet_length(body_digest) = 32', name='ck_replay_digests'
+        ),
+    )
     seed_instance()
 
 
 def downgrade() -> None:
+    op.drop_table('request_replay')
+    op.drop_table('proposal')
     op.drop_column('project', 'last_tc_no')
     op.drop_column('project', 'sut_targets_version')
     op.drop_table('tc_revision_tool')

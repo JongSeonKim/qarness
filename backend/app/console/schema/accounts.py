@@ -4,17 +4,16 @@ from uuid import UUID
 
 from pydantic import (
     AfterValidator,
-    BaseModel,
-    ConfigDict,
     Field,
     StrictInt,
     StringConstraints,
     field_validator,
     model_validator,
 )
-from pydantic.alias_generators import to_camel
 
 from backend.app.user.service import PASSWORD_MAX_LENGTH, normalize_human_email, validate_human_password
+from backend.common.schema import WireModel as WireModel
+from backend.common.schema import WireOutput as WireOutput
 
 EmailInput = Annotated[
     str,
@@ -28,14 +27,6 @@ NewPassword = Annotated[
     StringConstraints(min_length=8, max_length=PASSWORD_MAX_LENGTH),
     AfterValidator(validate_human_password),
 ]
-
-
-class WireModel(BaseModel):
-    model_config = ConfigDict(extra='forbid', alias_generator=to_camel)
-
-
-class WireOutput(WireModel):
-    model_config = ConfigDict(validate_by_name=True)
 
 
 class Login(WireModel):

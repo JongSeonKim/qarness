@@ -126,3 +126,14 @@ async def _save_case(
             content.tool_ids,
         ),
     )
+
+
+async def page_cases(db: AsyncSession, project_id: UUID, after: UUID | None, limit: int) -> list[CaseView]:
+    return [
+        await _case_view(db, head, rev) for head, rev in await test_cases_crud.page_cases(db, project_id, after, limit)
+    ]
+
+
+async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tuple[UUID, ...]) -> None:
+    if (await tools_crud.tool_revisions(db, project_id, tool_ids)).keys() != set(tool_ids):
+        raise ToolReferenceMissingError
