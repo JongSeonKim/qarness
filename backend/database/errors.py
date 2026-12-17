@@ -18,6 +18,10 @@ _UNIQUE_VIOLATION = '23505'
 _CONNECTION_LOST_CLASSES = frozenset({'08', '57'})
 
 
+class DatabaseOperationError(RuntimeError):
+    """A database operation failed at the transaction boundary."""
+
+
 def is_unique_violation(exc: IntegrityError) -> bool:
     """Tell whether a failed statement broke a unique constraint, as opposed to another integrity rule."""
     return getattr(exc.orig, 'sqlstate', None) == _UNIQUE_VIOLATION

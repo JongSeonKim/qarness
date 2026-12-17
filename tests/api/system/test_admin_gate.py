@@ -47,6 +47,8 @@ async def test_e05_entry_gate_vectors(
         def delegated_api() -> Response:
             return Response(status_code=202)
 
+        app.add_api_route('/api/v1/console/me', delegated_api, methods=['GET'], name='example_me')
+        app.add_api_route('/api/v1/console/session', delegated_api, methods=['DELETE'], name='example_logout')
         app.add_api_route('/api/v1/console/system', delegated_api, methods=['GET'], name='example_system')
         app.add_api_route('/api/v1/console/users', delegated_api, methods=['POST'], name='example_create_user')
 

@@ -1,6 +1,20 @@
 import string
 
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from email_validator import validate_email
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AccountIdentity:
+    id: UUID
+    email: str
+    epoch: int
+
 
 QA_PERMISSIONS = frozenset({'console.qa.read', 'console.qa.write'})
 ADMIN_PERMISSIONS = QA_PERMISSIONS | {'console.project.manage', 'console.user.manage', 'console.system.read'}

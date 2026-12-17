@@ -2,6 +2,8 @@
 
 from typing import TYPE_CHECKING
 
+from backend.app.console.api import router as console
+
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
@@ -14,3 +16,4 @@ def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
     Each feature includes its resource routers directly on the app with the
     full versioned prefix, tags, and shared responses.
     """
+    console.include_routers(app, responses=responses)

@@ -16,7 +16,13 @@ docker compose -f deploy/compose.local.yml down
 docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org
 ```
 
-암호는 터미널의 비표시 프롬프트에 입력한다.
+암호는 터미널의 비표시 프롬프트에 입력한다. 로그인 쿠키의 서명키는 로컬 컨트롤러 컨테이너가 생성하고, 컨테이너를 재생성하면 다시 로그인한다.
+
+마지막 관리자 암호를 복구하려면 출력이 기록되지 않는 전용 터미널에서 다음 명령을 실행한다. CLI는 재설정이 커밋된 뒤에만 임시 암호를 표시한다.
+
+```sh
+docker compose -f deploy/compose.local.yml exec controller qarness users reset-password --email owner@example.org
+```
 PostgreSQL은 59011, SeaweedFS S3는 59012 포트를 사용한다. S3는 시작할 때 `qarness-web-evidence` 버킷을 만든다.
 로컬 컨트롤러는 빈 DB에 `alembic upgrade head`를 실행하고 `0001` 파일의 SHA-256을 DB에 기록한 뒤 API를 띄운다.
 다시 시작할 때 DB의 기록이 없거나 현재 파일의 SHA-256과 다르면 기동을 중단하고 재구축 명령을 출력한다.

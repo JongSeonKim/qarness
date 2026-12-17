@@ -14,6 +14,8 @@ from backend.app.user.domain import (
 from backend.app.user.model import Account, AccountRole, AgentProfile
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from backend.database import AsyncSession
 
 password_hash = PasswordHash.recommended()
@@ -23,6 +25,15 @@ def prepare_account(email: str, password: str) -> tuple[str, str]:
     normalized = normalize_email(email)
     validate_password(password)
     return normalized, password_hash.hash(password)
+
+
+def normalize_human_email(email: str) -> str:
+    return normalize_email(email)
+
+
+def validate_human_password(password: str) -> str:
+    validate_password(password)
+    return password
 
 
 async def has_humans(db: AsyncSession) -> bool:
@@ -39,11 +50,21 @@ async def has_rbac_seed(db: AsyncSession) -> bool:
     return roles == BUILTIN_ROLES and permissions == ADMIN_PERMISSIONS and grants == expected_grants
 
 
-async def add_human(db: AsyncSession, *, email: str, hashed_password: str, role: str) -> UUID:
+async def add_human(
+    db: AsyncSession, *, email: str, hashed_password: str, role: str, temporary_until: datetime | None = None
+) -> UUID:
     account_id = uuid4()
     await accounts.insert_human(
         db,
-        Account(id=account_id, email_norm=email, password_hash=hashed_password, kind='human', status='active'),
+        Account(
+            id=account_id,
+            email_norm=email,
+            password_hash=hashed_password,
+            kind='human',
+            status='active',
+            must_change_password=temporary_until is not None,
+            temporary_password_expires_at=temporary_until,
+        ),
         AccountRole(account_id=account_id, role=role),
         [
             AgentProfile(id=uuid4(), owner_id=account_id, kind='tc_default', name='실행 기본'),

@@ -1,3 +1,4 @@
+from backend.app.system.service.audit import record_account_event as record_account_event
 from backend.app.system.service.installation import (
     has_admin_creation as has_admin_creation,
 )
