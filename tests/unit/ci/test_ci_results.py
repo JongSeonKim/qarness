@@ -30,6 +30,7 @@ def test_selected_controller_result_must_succeed(result: str) -> None:
             'outputs': {'common': 'false', 'controller': 'true', 'author_mcp': 'false'},
         },
         **{key: {'result': 'success'} for key in ('boundaries', 'secrets', 'controller-checks', 'controller-image')},
+        'author-mcp-wheel': {'result': 'skipped'},
     }
     if result != 'missing':
         needs['controller-tests'] = {'result': result}
@@ -38,6 +39,25 @@ def test_selected_controller_result_must_succeed(result: str) -> None:
     assert aggregate.returncode == int(result != 'success')
     if result != 'success':
         assert f'controller-tests: expected success, got {result}' in aggregate.stdout
+
+
+@pytest.mark.parametrize('result', ['success', 'skipped', 'cancelled', 'failure', 'missing'])
+def test_selected_wheel_result_must_succeed(result: str) -> None:
+    """Require successful wheel tests for an author-only change that skips controller jobs."""
+    needs: dict[str, object] = {
+        'paths': {
+            'result': 'success',
+            'outputs': {'common': 'false', 'controller': 'false', 'author_mcp': 'true'},
+        },
+        **{key: {'result': 'success'} for key in ('boundaries', 'secrets')},
+        **{key: {'result': 'skipped'} for key in ('controller-checks', 'controller-tests', 'controller-image')},
+    }
+    if result != 'missing':
+        needs['author-mcp-wheel'] = {'result': result}
+    aggregate = _aggregate(needs)
+    assert aggregate.returncode == int(result != 'success')
+    if result != 'success':
+        assert f'author-mcp-wheel: expected success, got {result}' in aggregate.stdout
 
 
 @pytest.mark.parametrize('value', ['', 'True', 'no'])

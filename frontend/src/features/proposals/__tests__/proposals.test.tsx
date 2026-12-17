@@ -168,3 +168,126 @@ test('거절 창은 공백을 제외한 코드 포인트를 세고 긴 사유를
   await input.click(collapsed)
   expect(screen.getByText(longReason)).toBeVisible()
 })
+
+const update: Proposal = {
+  ...proposal,
+  operation: 'update',
+  targetId: applied.id,
+  targetKey: applied.key,
+  baseRevision: 2,
+  base: { ...definition, ...applied, revision: 2 },
+  current: { ...definition, ...applied, revision: 3 },
+}
+
+test('결정 권한이 없는 대기 제안에는 승인과 거절 버튼이 없다', async () => {
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json({ ...proposal, canDecide: false })))
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
+})
+
+test('기준 리비전이 바뀌면 승인만 비활성화한다', async () => {
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(update)))
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByRole('button', { name: '승인' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '거절' })).toBeEnabled()
+  expect(screen.getByText('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')).toBeVisible()
+})
+
+test.each([
+  {
+    code: 'ALREADY_DECIDED',
+    message: '이미 결정된 제안입니다. 최신 결과를 확인하세요.',
+    refreshed: '다른 사람이 결정한 사유입니다.',
+    row: {
+      ...proposal,
+      canDecide: false,
+      state: 'rejected',
+      decidedBy: user.id,
+      decidedAt: '2026-12-18T00:00:00Z',
+      rejectionReason: '다른 사람이 결정한 사유입니다.',
+      applied: null,
+    },
+  },
+  {
+    code: 'STALE_REVISION',
+    message: '기준 리비전이 바뀌었습니다. 현재 내용과 비교한 뒤 새 제안을 제출하세요.',
+    refreshed: '기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.',
+    row: update,
+  },
+])('$code 뒤 제안을 다시 읽고 결과와 안내를 표시한다', async ({ code, message, refreshed, row }) => {
+  let conflict = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(conflict ? row : proposal)),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      conflict = true
+      return HttpResponse.json({ code, retryable: false }, { status: 409 })
+    }),
+  )
+  const input = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  expect(await screen.findByText(refreshed)).toBeVisible()
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+})
+
+test('탭과 필터를 바꾸면 선택한 조건으로 목록을 다시 읽는다', async () => {
+  const requests: Record<string, string>[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), ({ request }) => {
+      const search = Object.fromEntries(new URL(request.url).searchParams)
+      requests.push(search)
+      return HttpResponse.json({ items: search.tab === 'pending' ? [proposal] : [] })
+    }),
+  )
+  const input = show(`/proposals?targetId=${applied.id}`)
+  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(requests.at(-1)).toEqual({ tab: 'pending', targetId: applied.id })
+  await input.click(screen.getByRole('button', { name: '결정 완료' }))
+  expect(await screen.findByText('결정된 제안이 없습니다.')).toBeVisible()
+  expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
+  await input.selectOptions(screen.getByRole('combobox', { name: '대상' }), 'tool')
+  await input.selectOptions(screen.getByRole('combobox', { name: '제출 주체' }), 'author_agent')
+  expect(await screen.findByText('결정된 제안이 없습니다.')).toBeVisible()
+  expect(requests.at(-1)).toEqual({
+    tab: 'decided',
+    targetId: applied.id,
+    entity: 'tool',
+    submitterKind: 'author_agent',
+  })
+  await input.click(screen.getByRole('button', { name: '대상 필터 지우기' }))
+  expect(await screen.findByText('결정된 제안이 없습니다.')).toBeVisible()
+  expect(requests.at(-1)).toEqual({ tab: 'decided', entity: 'tool', submitterKind: 'author_agent' })
+  await input.click(screen.getByRole('button', { name: '대기' }))
+  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(requests.at(-1)).toEqual({ tab: 'pending', entity: 'tool', submitterKind: 'author_agent' })
+})
+
+test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', async () => {
+  const keys: (string | null)[] = []
+  const result: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt: '2026-12-18T00:00:00Z',
+    rejectionReason: null,
+    applied,
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async ({ request }) => {
+      expect(await request.json()).toEqual({ decision: 'approve' })
+      keys.push(request.headers.get('Idempotency-Key'))
+      return keys.length === 1
+        ? HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+        : HttpResponse.json(result)
+    }),
+  )
+  const input = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  expect(await screen.findByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
+  expect(keys[0]).toMatch(/^[0-9a-f-]+$/)
+  expect(keys).toEqual([keys[0], keys[0]])
+})
