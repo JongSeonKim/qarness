@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from backend.app.console.schema.author_keys import Issued, KeyStatus
 from backend.app.console.service import author_keys as console_keys
@@ -18,7 +19,13 @@ from backend.app.system.model import Audit
 from backend.app.user.domain.generated_secrets import GENERATION_ALPHABET
 from backend.app.user.model import Account, AccountRole, AuthorKey
 from backend.app.user.service import add_human, sessions
-from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
+from tests.support.console_accounts import (
+    API,
+    actor_headers,
+    assert_contract_error,
+    client_for_console,
+    issue_session_headers,
+)
 
 if TYPE_CHECKING:
     from httpx import Response
@@ -44,7 +51,7 @@ async def _send_author_key_request(
     key_match: str,
     current_id: UUID | None,
 ) -> Response:
-    headers = await issue_session_headers(isolated_db, owner)
+    headers = actor_headers(owner) if request_state == 'no_session' else await issue_session_headers(isolated_db, owner)
     if request_state == 'inactive_human':
         async with isolated_db.begin() as db:
             (await db.get_one(Account, owner)).status = 'disabled'
@@ -384,20 +391,59 @@ async def test_key_write_rechecks_session_after_dependency(
         assert not (await db.scalars(select(AuthorKey))).all()
 
 
+async def _wait_for_lock_waiter(db: AsyncSession, blocker: int) -> int:
+    async with asyncio.timeout(5):
+        while True:
+            waiter = await db.scalar(
+                text('SELECT pid FROM pg_locks WHERE NOT granted AND :blocker = ANY(pg_blocking_pids(pid))'),
+                {'blocker': blocker},
+            )
+            if waiter is not None:
+                return waiter
+            await asyncio.sleep(0.01)  # Give PostgreSQL time to establish the lock wait.
+
+
 async def test_concurrent_rotations_have_one_winner(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Serialize rotations so only one request may spend the current key ID."""
+    """Prove human-then-personal row locking and allow only the first rotation to commit."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as first, client_for_console() as second:
         issued = await first.post(_ROUTE, headers=headers)
         assert issued.status_code == 201
         key = {'keyId': issued.json()['keyId']}
-        results = await asyncio.gather(*(client.put(_ROUTE, headers=headers, json=key) for client in (first, second)))
-        winner, loser = sorted(results, key=lambda reply: reply.status_code)
-        assert winner.status_code == 200
-        assert_contract_error(loser, 409, 'STALE_REVISION')
-        assert (await first.get(_ROUTE, headers=headers)).json()['keyId'] == winner.json()['keyId']
+        async with asyncio.TaskGroup() as rotations:
+            async with isolated_db.begin() as blocker:
+                personal_id = await blocker.scalar(
+                    select(Account.id)
+                    .where(Account.owner_id == administrator, Account.kind == 'author')
+                    .with_for_update()
+                )
+                assert personal_id is not None
+                blocker_pid = await blocker.scalar(text('SELECT pg_backend_pid()'))
+                assert blocker_pid is not None
+
+                winner = rotations.create_task(first.put(_ROUTE, headers=headers, json=key))
+                async with isolated_db() as observer:
+                    first_pid = await _wait_for_lock_waiter(observer, blocker_pid)
+                    # The first rotation is waiting for the personal row and must already hold the human row.
+                    human_lock = select(Account.id).where(Account.id == administrator).with_for_update(nowait=True)
+                    with pytest.raises(DBAPIError) as busy:
+                        async with isolated_db.begin() as probe:
+                            await probe.execute(human_lock)
+                    assert getattr(busy.value.orig, 'sqlstate', None) == '55P03'
+                    # Waiting for the personal lock must precede any change to the current key.
+                    key_id = UUID(key['keyId'])
+                    async with isolated_db.begin() as probe:
+                        available = select(AuthorKey.id).where(AuthorKey.id == key_id).with_for_update(nowait=True)
+                        assert await probe.scalar(available) == key_id
+
+                    loser = rotations.create_task(second.put(_ROUTE, headers=headers, json=key))
+                    await _wait_for_lock_waiter(observer, first_pid)
+
+        assert winner.result().status_code == 200
+        assert_contract_error(loser.result(), 409, 'STALE_REVISION')
+        assert (await first.get(_ROUTE, headers=headers)).json()['keyId'] == winner.result().json()['keyId']
 
 
 async def test_rotation_rolls_back_if_audit_cannot_commit(

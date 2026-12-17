@@ -1,4 +1,4 @@
-# qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad e8afafd Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 web_generated_secrets:
   - [author_key, Issued, secret, 44, 258]
 web_secret_rejections: ['l', '1', 'I', 'O', '0', '+', '/', '=', ' ']
@@ -19,6 +19,21 @@ author_key_requests:
   - [DELETE, full, absent, none, 409, STALE_REVISION, unchanged]
   - [PUT, full, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
   - [DELETE, full, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  # ready 상태에서 invalid_body는 {"keyId":"invalid"}, no_session은 세션 쿠키를 보내지 않는다.
+  - [PUT, wrong_origin, active, invalid_body, 403, ORIGIN_MISMATCH, unchanged]
+  - [DELETE, wrong_origin, active, invalid_body, 403, ORIGIN_MISMATCH, unchanged]
+  - [PUT, no_session, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [DELETE, no_session, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [PUT, inactive_human, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [DELETE, inactive_human, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [PUT, restricted, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [DELETE, restricted, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [PUT, tab_mismatch, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [DELETE, tab_mismatch, active, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [PUT, full, disabled, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [DELETE, full, disabled, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [PUT, no_session, active, current, 401, SESSION_EXPIRED, unchanged]
+  - [DELETE, no_session, active, current, 401, SESSION_EXPIRED, unchanged]
   - [GET, full, disabled, none, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]
   - [POST, full, disabled, none, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]
   - [PUT, full, disabled, other, 409, AUTHOR_ACCOUNT_DISABLED, unchanged]

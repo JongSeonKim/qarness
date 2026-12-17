@@ -28,6 +28,7 @@ _SCHEMAS = {
     'ChangeOwnPassword': accounts.ChangeOwnPassword,
     'Issued': author_keys.Issued,
     'KeyStatus': author_keys.KeyStatus | None,
+    'CurrentKey': author_keys.CurrentKey,
 }
 
 
