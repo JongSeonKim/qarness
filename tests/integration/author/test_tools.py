@@ -182,7 +182,6 @@ async def test_direct_http_cannot_elevate_authority(workspace: Workspace, tool: 
         ('wrong-kind', 403, 'FORBIDDEN'),
         ('unknown-key', 401, 'INVALID_CREDENTIALS'),
         ('disabled-owner', 401, 'INVALID_CREDENTIALS'),
-        ('disabled-author', 401, 'INVALID_CREDENTIALS'),
         ('denied-read', 403, 'FORBIDDEN'),
     ],
 )
@@ -207,8 +206,7 @@ async def test_author_authentication(
             if condition == 'denied-read':
                 db.add(AccountPermission(account_id=workspace.owner, code='console.qa.read', effect='deny'))
             else:
-                id_ = workspace.owner if condition == 'disabled-owner' else workspace.personal
-                (await db.get_one(Account, id_)).status = 'disabled'
+                (await db.get_one(Account, workspace.owner)).status = 'disabled'
     async with client_for_console() as client:
         response = await client.post(f'{_PATH}/project_list', headers=headers, json={})
     assert_contract_error(response, status, code)
@@ -292,8 +290,6 @@ async def _change_access(db: AsyncSession, workspace: Workspace, condition: str)
         await db.execute(delete(AccountProject).where(AccountProject.account_id == workspace.owner))
     elif condition == 'disabled_owner':
         (await db.get_one(Account, workspace.owner)).status = 'disabled'
-    elif condition == 'disabled_author':
-        (await db.get_one(Account, workspace.personal)).status = 'disabled'
 
 
 @pytest.mark.parametrize(('condition', 'state', 'status', 'outcome'), _VECTORS['author_submit_replay'])
@@ -362,7 +358,6 @@ async def test_replay_contract(
     [
         ('revoked', 401, 'INVALID_CREDENTIALS'),
         ('disabled_owner', 401, 'INVALID_CREDENTIALS'),
-        ('disabled_author', 401, 'INVALID_CREDENTIALS'),
         ('lost_write', 403, 'FORBIDDEN'),
         ('unassigned', 404, 'NOT_FOUND'),
     ],

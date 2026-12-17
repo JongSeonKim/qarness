@@ -21,7 +21,7 @@ def upgrade() -> None:
         sa.Column('owner_id', sa.Uuid(), nullable=True),
         sa.Column('email_norm', sa.Text(), nullable=True),
         sa.Column('password_hash', sa.Text(), nullable=True),
-        sa.Column('status', sa.Text(), nullable=False),
+        sa.Column('status', sa.Text(), nullable=True),
         sa.Column('must_change_password', sa.Boolean(), server_default='false', nullable=False),
         sa.Column('temporary_password_expires_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('temporary_password_used_at', sa.DateTime(timezone=True), nullable=True),
@@ -37,7 +37,11 @@ def upgrade() -> None:
             name='ck_account_credentials',
         ),
         sa.CheckConstraint("kind IN ('human', 'daemon', 'author')", name='ck_account_kind'),
-        sa.CheckConstraint("status IN ('active', 'disabled')", name='ck_account_status'),
+        sa.CheckConstraint(
+            "(kind = 'author' AND status IS NULL)"
+            " OR (kind <> 'author' AND status IS NOT NULL AND status IN ('active', 'disabled'))",
+            name='ck_account_status',
+        ),
         sa.CheckConstraint('session_epoch >= 1', name='ck_account_session_epoch'),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id']),
         sa.PrimaryKeyConstraint('id'),

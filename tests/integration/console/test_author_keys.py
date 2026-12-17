@@ -90,7 +90,7 @@ def _assert_author_key_response(
 
 
 @pytest.mark.parametrize(
-    ('method', 'request_state', 'author_status', 'key_match', 'status', 'code', 'outcome'),
+    ('method', 'request_state', 'personal_state', 'key_match', 'status', 'code', 'outcome'),
     _KEY_VECTORS['author_key_requests'],
 )
 async def test_author_key_request_contract(
@@ -98,7 +98,7 @@ async def test_author_key_request_contract(
     isolated_db: async_sessionmaker[AsyncSession],
     method: str,
     request_state: str,
-    author_status: str,
+    personal_state: str,
     key_match: str,
     status: int,
     code: str | None,
@@ -118,8 +118,8 @@ async def test_author_key_request_contract(
             role='user',
             temporary_until=now + timedelta(hours=1) if request_state == 'restricted' else None,
         )
-        if author_status != 'absent':
-            db.add(Account(id=personal_id, kind='author', owner_id=owner, status=author_status))
+        if personal_state != 'absent':
+            db.add(Account(id=personal_id, kind='author', owner_id=owner))
             await db.flush()
         if current_id is not None:
             db.add(AuthorKey(id=current_id, account_id=personal_id, digest=prior_digest, issued_at=now))
@@ -137,17 +137,17 @@ async def test_author_key_request_contract(
         if issued is not None:
             expected_ids.add(issued.key_id)
             assert issued.key_id != current_id
-            assert account and account.status == 'active'
+            assert account and account.status is None
             key = keys[issued.key_id]
             assert (key.account_id, key.digest, key.revoked_at) == (
                 account.id,
                 sha256(issued.secret.encode('ascii')).digest(),
                 None,
             )
-        elif author_status == 'absent':
+        elif personal_state == 'absent':
             assert account is None
         else:
-            assert account and (account.id, account.status) == (personal_id, author_status)
+            assert account and (account.id, account.status) == (personal_id, None)
 
         if current_id is not None:
             expected_ids.add(current_id)
@@ -337,30 +337,38 @@ async def test_administrator_cannot_manage_another_owners_key(
             assert status.status_code == 200 and status.json()['keyId'] == expected
 
 
-async def test_disabled_accounts_cannot_change_author_keys(
+async def test_author_key_access_tracks_owner_status(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Reject changes from a disabled personal account and invalidate a disabled human's session."""
+    """An issued key authenticates only while its human owner is active."""
     async with isolated_db.begin() as db:
-        owner = await add_human(db, email='disabled-writer@example.org', hashed_password='fixture', role='user')
+        owner = await add_human(db, email='author-owner@example.org', hashed_password='fixture', role='user')
     headers = await issue_session_headers(isolated_db, owner)
     async with client_for_console() as client:
-        created = await client.post(_ROUTE, headers=headers)
-        assert created.status_code == 201
-        key = {'keyId': created.json()['keyId']}
-        async with isolated_db.begin() as db:
-            personal = (
-                await db.scalars(select(Account).where(Account.owner_id == owner, Account.kind == 'author'))
-            ).one()
-            personal.status = 'disabled'
-        for method, body in [('POST', None), ('PUT', key), ('DELETE', key)]:
-            response = await client.request(method, _ROUTE, headers=headers, json=body)
-            assert_contract_error(response, 409, 'AUTHOR_ACCOUNT_DISABLED')
+        issued = await client.post(_ROUTE, headers=headers)
+        assert issued.status_code == 201
+        bearer = {'Authorization': f'Bearer {Issued.model_validate(issued.json()).secret}'}
+        route = '/api/v1/author/tools/guide_get'
+        assert (await client.post(route, headers=bearer, json={})).status_code == 200
         async with isolated_db.begin() as db:
             (await db.get_one(Account, owner)).status = 'disabled'
-        for method, body in [('GET', None), ('POST', None), ('PUT', key), ('DELETE', key)]:
-            response = await client.request(method, _ROUTE, headers=headers, json=body)
-            assert_contract_error(response, 401, 'SESSION_EXPIRED')
+        assert_contract_error(await client.post(route, headers=bearer, json={}), 401, 'INVALID_CREDENTIALS')
+        assert_contract_error(await client.get(_ROUTE, headers=headers), 401, 'SESSION_EXPIRED')
+        async with isolated_db.begin() as db:
+            (await db.get_one(Account, owner)).status = 'active'
+        assert (await client.post(route, headers=bearer, json={})).status_code == 200
+
+
+@pytest.mark.parametrize('status', ['active', 'disabled'])
+async def test_author_account_rejects_a_status(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], status: str
+) -> None:
+    """Reject either non-null status for a personal author identity at the database boundary."""
+    with pytest.raises(DBAPIError) as rejected:
+        async with isolated_db.begin() as db:
+            db.add(Account(id=uuid4(), kind='author', owner_id=administrator, status=status))
+    assert getattr(rejected.value.orig, 'sqlstate', None) == '23514'
+    assert 'ck_account_status' in str(rejected.value.orig)
 
 
 @pytest.mark.parametrize('change', ['revoke-session', 'disable-account'])
@@ -444,6 +452,41 @@ async def test_concurrent_rotations_have_one_winner(
         assert winner.result().status_code == 200
         assert_contract_error(loser.result(), 409, 'STALE_REVISION')
         assert (await first.get(_ROUTE, headers=headers)).json()['keyId'] == winner.result().json()['keyId']
+
+
+@pytest.mark.parametrize(('method', 'expected'), [('POST', 201), ('DELETE', 204)])
+async def test_issue_and_revoke_lock_human_before_personal_account(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], method: str, expected: int
+) -> None:
+    """Hold the personal row and prove the writer already holds the human row when it waits."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+        first = await client.post(_ROUTE, headers=headers)
+        assert first.status_code == 201
+        key = {'keyId': first.json()['keyId']}
+        if method == 'POST':
+            assert (await client.request('DELETE', _ROUTE, headers=headers, json=key)).status_code == 204
+        async with asyncio.TaskGroup() as group:
+            async with isolated_db.begin() as blocker:
+                personal_lock = (
+                    select(Account.id)
+                    .where(Account.owner_id == administrator, Account.kind == 'author')
+                    .with_for_update()
+                )
+                assert await blocker.scalar(personal_lock) is not None
+                blocker_pid = await blocker.scalar(text('SELECT pg_backend_pid()'))
+                assert blocker_pid is not None
+                writer = group.create_task(
+                    client.request(method, _ROUTE, headers=headers, json=key if method == 'DELETE' else None)
+                )
+                async with isolated_db() as observer:
+                    await _wait_for_lock_waiter(observer, blocker_pid)
+                human_lock = select(Account.id).where(Account.id == administrator).with_for_update(nowait=True)
+                with pytest.raises(DBAPIError) as busy:
+                    async with isolated_db.begin() as probe:
+                        await probe.scalar(human_lock)
+                assert getattr(busy.value.orig, 'sqlstate', None) == '55P03'
+        assert writer.result().status_code == expected
 
 
 async def test_rotation_rolls_back_if_audit_cannot_commit(

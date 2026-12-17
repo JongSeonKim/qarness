@@ -11,7 +11,11 @@ class Account(Base):
     __tablename__ = 'account'
     __table_args__ = (
         CheckConstraint("kind IN ('human', 'daemon', 'author')", name='ck_account_kind'),
-        CheckConstraint("status IN ('active', 'disabled')", name='ck_account_status'),
+        CheckConstraint(
+            "(kind = 'author' AND status IS NULL)"
+            " OR (kind <> 'author' AND status IS NOT NULL AND status IN ('active', 'disabled'))",
+            name='ck_account_status',
+        ),
         CheckConstraint(
             "(kind = 'human' AND owner_id IS NULL AND email_norm IS NOT NULL AND password_hash IS NOT NULL)"
             " OR (kind <> 'human' AND owner_id IS NOT NULL AND email_norm IS NULL AND password_hash IS NULL)",
@@ -31,7 +35,7 @@ class Account(Base):
     owner_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
     email_norm: Mapped[str | None] = mapped_column(Text, unique=True)
     password_hash: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(Text)
+    status: Mapped[str | None] = mapped_column(Text)
     must_change_password: Mapped[bool] = mapped_column(Boolean, server_default='false')
     temporary_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     temporary_password_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

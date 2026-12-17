@@ -14,22 +14,13 @@ import type { Issued } from '@/api/schema.gen'
 
 type KeyAction = { type: 'issue' } | { type: 'rotate' | 'revoke'; keyId: string }
 
-function isAuthorAccountDisabled(error: unknown) {
-  return error instanceof AccountError && error.code === 'AUTHOR_ACCOUNT_DISABLED'
-}
-
 export function AuthorKey({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const client = useQueryClient()
   const queryKey = ['author-key-status', userId] as const
-  const [disabledOnWrite, setDisabledOnWrite] = useState(false)
   const status = useQuery({
     queryKey,
     queryFn: ({ signal }) => authorKeyStatus(signal),
-    enabled: !disabledOnWrite,
     retry: false,
-    refetchOnMount: (query) => !isAuthorAccountDisabled(query.state.error),
-    refetchOnWindowFocus: (query) => !isAuthorAccountDisabled(query.state.error),
-    refetchOnReconnect: (query) => !isAuthorAccountDisabled(query.state.error),
   })
   const [action, setAction] = useState<KeyAction | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
@@ -85,8 +76,6 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
       close()
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
         await refreshSession()
-      } else if (code === 'AUTHOR_ACCOUNT_DISABLED') {
-        setDisabledOnWrite(true)
       } else {
         setFeedback(
           code === 'STALE_REVISION'
@@ -109,17 +98,6 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     } catch {
       setCopyStatus('작성 키를 선택해 직접 복사하세요.')
     }
-  }
-
-  if (disabledOnWrite || isAuthorAccountDisabled(status.error)) {
-    return (
-      <section id="author-key" aria-labelledby="author-key-heading" className="account-card stack">
-        <h2 ref={heading} id="author-key-heading" tabIndex={-1}>
-          작성 Agent 계정이 비활성화되었습니다
-        </h2>
-        <p role="status">키를 관리하려면 관리자에게 문의하세요.</p>
-      </section>
-    )
   }
 
   const current = status.data
