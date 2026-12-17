@@ -11,6 +11,16 @@ export function Root() {
   const path = useRouterState({ select: (state) => state.location.pathname })
   const [logoutError, setLogoutError] = useState(false)
 
+  async function endSession() {
+    try {
+      await logout()
+      setLogoutError(false)
+      await refresh()
+    } catch {
+      setLogoutError(true)
+    }
+  }
+
   if (session.isPending)
     return (
       <main className="entry-layout">
@@ -35,22 +45,20 @@ export function Root() {
         <PasswordForm restricted refresh={refresh} />
       </main>
     ) : (
-      <SignIn refresh={refresh} restricted />
+      <main className="entry-layout">
+        <div className="account-card stack">
+          <h1>암호 변경은 처음 로그인한 탭에서 계속하세요</h1>
+          <button type="button" onClick={() => void endSession()}>
+            로그아웃
+          </button>
+          {logoutError && <p role="alert">로그아웃하지 못했습니다. 다시 시도하세요.</p>}
+        </div>
+      </main>
     )
   }
 
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
-
-  async function endSession() {
-    try {
-      await logout()
-      setLogoutError(false)
-      await refresh()
-    } catch {
-      setLogoutError(true)
-    }
-  }
 
   return (
     <>

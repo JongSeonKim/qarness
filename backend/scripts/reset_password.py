@@ -90,7 +90,7 @@ async def reset_password(email: str) -> int:
             await _record_rejected(request_id, result)
         if result.secret is not None:
             try:
-                print(result.secret, flush=True)
+                print(result.secret, file=sys.stdout, flush=True)
             except OSError:
                 result = ResetResult(7, 'OUTPUT_FAILED', result.subject_id)
                 try:
@@ -109,8 +109,11 @@ async def reset_password(email: str) -> int:
 async def _reset_from_terminal(email: str, request_id: UUID) -> ResetResult:
     if not sys.stdout.isatty():
         return ResetResult(6, 'TTY_REQUIRED')
-    async with asyncio.timeout(5):
-        target = await _read_target(email)
-        if isinstance(target, ResetResult):
-            return target
-        return await _reissue(target, request_id)
+    try:
+        async with asyncio.timeout(5):
+            target = await _read_target(email)
+            if isinstance(target, ResetResult):
+                return target
+            return await _reissue(target, request_id)
+    except TimeoutError:
+        return ResetResult(1, 'UNAVAILABLE')

@@ -1,9 +1,9 @@
 import { type FormEvent, useEffect, useState } from 'react'
 
-import { AccountError, login, logout } from '@/api/accounts'
+import { AccountError, login } from '@/api/accounts'
 import { formText } from '@/ui/form'
 
-export function SignIn({ refresh, restricted }: { refresh: () => Promise<void>; restricted?: boolean }) {
+export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [wait, setWait] = useState(0)
@@ -21,7 +21,6 @@ export function SignIn({ refresh, restricted }: { refresh: () => Promise<void>; 
     setPending(true)
     setError('')
     try {
-      if (restricted) await logout()
       await login({ email: formText(data, 'email'), password: formText(data, 'password') })
       form.reset()
       await refresh()

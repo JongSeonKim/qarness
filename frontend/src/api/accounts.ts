@@ -52,7 +52,7 @@ async function request<T>(
   })
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ContractError | null
-    if (error?.code === 'SESSION_EXPIRED') clearTabUser()
+    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) clearTabUser()
     throw new AccountError(error?.code ?? 'UNAVAILABLE', Number(response.headers.get('Retry-After')) || 0)
   }
 

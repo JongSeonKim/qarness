@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -52,8 +52,7 @@ afterAll(() => {
   server.close()
 })
 
-function showRoute(path: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function showRoute(path: string, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
   const input = userEvent.setup()
   render(
@@ -138,4 +137,109 @@ test('사용자 발급 결과는 전달 확인 뒤 닫히며 화면에서 임시
   await input.click(within(dialog).getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(within(dialog).getByRole('button', { name: '닫기' }))
   expect(screen.queryByText(issued.temporaryPassword)).toBeNull()
+})
+
+test('새 탭의 암호 변경 안내는 명시적으로 로그아웃할 때만 세션을 종료한다', async () => {
+  const end = vi.fn()
+  server.use(
+    http.get(endpoint('/me'), () =>
+      end.mock.calls.length
+        ? HttpResponse.json<ContractError>(
+            { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+            { status: 401 },
+          )
+        : HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          ),
+    ),
+    http.delete(endpoint('/session'), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBeNull()
+      end()
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/login')
+  expect(await screen.findByRole('heading', { name: '암호 변경은 처음 로그인한 탭에서 계속하세요' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '로그인' })).toBeNull()
+  expect(end).not.toHaveBeenCalled()
+  await input.click(screen.getByRole('button', { name: '로그아웃' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(end).toHaveBeenCalledTimes(1)
+})
+
+test('새로고침 뒤 탭 사용자로 로그아웃하면 모든 조회와 변경 캐시를 지운다', async () => {
+  const client = new QueryClient()
+  const ended = vi.fn()
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  client.setQueryData(['private', adminId], [{ value: 'cache' }])
+  client.getMutationCache().build(client, { mutationKey: ['private-mutation'] })
+  server.use(
+    http.get(endpoint('/me'), () =>
+      ended.mock.calls.length
+        ? HttpResponse.json<ContractError>(
+            { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+            { status: 401 },
+          )
+        : HttpResponse.json(fullAdmin),
+    ),
+    http.delete(endpoint('/session'), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(adminId)
+      ended()
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/', client)
+  await input.click(await screen.findByRole('button', { name: '로그아웃' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(tabUser()).toBeNull()
+  expect(client.getQueryData(['private', adminId])).toBeUndefined()
+  expect(client.getMutationCache().getAll()).toEqual([])
+})
+
+test('내 정보 조회에서 세션이 만료되면 로그인 상태와 나머지 캐시도 지운다', async () => {
+  const client = new QueryClient()
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  client.setQueryData(['another-protected-query'], 'cache')
+  client.getMutationCache().build(client, { mutationKey: ['pending-form'] })
+  server.use(
+    http.get(endpoint('/me'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+        { status: 401 },
+      ),
+    ),
+  )
+  showRoute('/', client)
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(tabUser()).toBeNull()
+  expect(client.getQueryData(['another-protected-query'])).toBeUndefined()
+  expect(client.getMutationCache().getAll()).toEqual([])
+})
+
+test('다른 탭에서 계정을 바꾸면 현재 탭 쓰기를 새 계정으로 재전송하지 않는다', async () => {
+  const sent = vi.fn()
+  let signedIn = fullAdmin
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(signedIn)),
+    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+    http.post(endpoint('/users'), ({ request }) => {
+      sent(request.headers.get('X-QA-User'))
+      expect(request.headers.get('X-QA-User')).not.toBe(signedIn.id)
+      return HttpResponse.json<ContractError>(
+        { code: 'FORBIDDEN', reason: 'wrong account', retryable: false },
+        { status: 403 },
+      )
+    }),
+  )
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const form = within(screen.getByRole('dialog', { name: '사용자 만들기' }))
+  await input.type(form.getByLabelText('이메일'), 'new@example.org')
+  signedIn = { ...fullAdmin, id: memberId, email: 'other@example.org' }
+  await input.click(form.getByRole('button', { name: '만들기' }))
+  expect(await form.findByRole('alert')).toHaveTextContent('권한이 없습니다')
+  await waitFor(() => expect(sent).toHaveBeenCalledExactlyOnceWith(adminId))
+  expect(tabUser()).toBe(adminId)
 })
