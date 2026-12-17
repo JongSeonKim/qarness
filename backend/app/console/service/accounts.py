@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import active_project_summaries, active_projects_exist
 from backend.app.console.schema import AccessibleProject, AdminCounts, CurrentUser, LoginResult, TemporaryPassword
-from backend.app.system.service import record_account_event
+from backend.app.system.service import audit, record_account_event
 from backend.app.user.service.accounts import (
     AccountEmailInUseError,
     count_active_admins,
@@ -126,6 +126,9 @@ async def create_user(
         raise ContractFailureError('EMAIL_IN_USE') from None
     record_account_event(
         db, request_id=request_id, event='user_created', source='s13', actor_id=actor_id, subject_id=user_id
+    )
+    audit.record_project_assignments(
+        db, request_id=request_id, actor_id=actor_id, subject_id=user_id, project_ids=projects
     )
     return TemporaryPassword(user_id=user_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=1)
 

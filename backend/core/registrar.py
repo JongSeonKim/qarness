@@ -1,4 +1,8 @@
-from contextlib import asynccontextmanager
+import asyncio
+
+from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,7 +20,7 @@ from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.response.response_schema import RequestValidationErrorResponse
-from backend.core import installation
+from backend.core import installation, system_checks
 from backend.core.conf import settings
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -36,23 +40,31 @@ from backend.utils.serializers import MsgSpecJSONResponse
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    from mypy_boto3_s3 import S3Client
     from starlette.requests import Request
 
 
 @lifespan_manager.register
 @asynccontextmanager
 async def register_init(app: FastAPI) -> AsyncGenerator[None]:
-    """Dispose of the controller's database pool at shutdown."""
+    """Run controller probes during the application lifespan and close the database pool at shutdown."""
     from backend.database.db import async_engine
 
+    task = asyncio.create_task(app.state.run_system_checks())
     try:
         yield
     finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        if app.state.evidence_client is not None:
+            app.state.evidence_client.close()
         await async_engine.dispose()
 
 
-def register_app() -> FastAPI:
+def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     """Register FastAPI application"""
+    from backend.database.db import async_db_session
 
     app = FastAPI(
         title=settings.FASTAPI_TITLE,
@@ -67,6 +79,23 @@ def register_app() -> FastAPI:
 
     # Register components. Routes come before middleware, which reads their request body limits.
     register_logger()
+    if evidence_client is None:
+        try:
+            evidence_client = installation.create_evidence_client(settings)
+        except Exception:
+            # Keep public liveness and help available when the storage adapter cannot initialize.
+            evidence_client = None
+    check_storage = partial(installation.check_evidence_storage, evidence_client, settings.S3_BUCKET)
+    app.state.evidence_client = evidence_client
+    app.state.read_entry_state = partial(installation.read_entry_state, check_storage=check_storage)
+    app.state.system_checks = system_checks.SystemChecks()
+    app.state.run_system_checks = partial(
+        system_checks.run_checks,
+        app.state.system_checks,
+        check_storage=check_storage,
+        check_database=partial(system_checks.check_database, async_db_session),
+        now=partial(datetime.now, UTC),
+    )
     register_router(app)
     register_middleware(app)
     register_page(app)
@@ -94,7 +123,7 @@ def register_middleware(app: FastAPI) -> None:
     dist = console_dist()
     app.add_middleware(
         EntryGateMiddleware,
-        read_state=installation.read_entry_state,
+        read_state=app.state.read_entry_state,
         admin_page=read_page(dist, 'admin-required.html')
         or ('<h1>관리자 계정이 없습니다</h1><a href="/settings/help#first-admin">첫 관리자 도움말</a>'),
         unavailable_page=read_page(dist, 'unavailable.html') or '<h1>서버 상태를 확인할 수 없습니다</h1>',

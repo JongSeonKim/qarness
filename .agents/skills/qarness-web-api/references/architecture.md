@@ -29,6 +29,13 @@ packages within the owning feature when the layer has a responsibility.
 Keep console routes in `console/api/` and call other features through their
 public services.
 
+Keep product operator commands in `backend/cli/` and development and infrastructure
+scripts, including local migration and baseline checks, in `backend/scripts/`.
+The CLI is an entry layer alongside the API. CLI handlers parse arguments, call
+public feature services, and map typed failures to exit codes and terminal output.
+They use shared transaction helpers and follow the same restrictions on SQLAlchemy,
+CRUD and model imports as API handlers, including under `TYPE_CHECKING`.
+
 | Layer | Owns |
 | --- | --- |
 | API | Routes, authentication dependencies, service calls and response contracts |
@@ -37,6 +44,13 @@ public services.
 | Service | Use-case orchestration, applying domain policy, typed failures and adapter calls |
 | CRUD | All feature queries, locks and database writes using the supplied session |
 | Model | ORM mappings and persistence constraints |
+
+Write services as module-level functions. Callers pass sessions, timestamps and other dependencies as arguments.
+Import another feature's public service module and call through it, for example
+`from backend.app.user.service import sessions` and `sessions.issue_session(...)`.
+Keep stateless service classes and module-global service instances out of the service layer.
+Create stateful external clients, such as S3 or model API clients, once per application at assembly
+and inject them so tests can substitute them.
 
 Route modules use schemas for body, path and query validation and never import
 `pydantic` or `pydantic_core` directly. Lower layers cannot import routes.

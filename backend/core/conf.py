@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, PositiveFloat, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     # The source revision the running code was built from, reported by /status. The image bakes in the value
     # its build was given; a process run from a checkout sets it in its environment.
     BUILD_COMMIT: str = Field(min_length=1)
+    DEPLOYMENT_CHANNEL: Literal['test', 'production'] = 'test'
 
     ##################################################
     # Evidence storage

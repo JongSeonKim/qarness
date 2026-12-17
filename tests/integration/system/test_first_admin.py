@@ -17,6 +17,7 @@ from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, AgentProfile, RolePermission
 from backend.core import registrar
 from backend.scripts.migrate_local import migrate
+from tests.support.console_accounts import client_for_console
 from tests.support.database import engine_for
 
 if TYPE_CHECKING:
@@ -245,16 +246,16 @@ async def test_readiness_rejects_another_instance_or_missing_bucket(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reject an instance mismatch and fail readiness if the evidence bucket is missing."""
-    from backend.core.installation import EntryState, read_entry_state
-
     with monkeypatch.context() as settings:
         settings.setattr(registrar.settings, 'INSTANCE_ID', 'another-ci-instance')
-        assert await read_entry_state() == EntryState.UNAVAILABLE
+        async with client_for_console() as client:
+            assert (await client.get('/ready')).status_code == 503
         status, _ = await _run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', 'owner@example.org')
         assert status == 1
 
     monkeypatch.setattr(registrar.settings, 'S3_BUCKET', 'qarness-web-ci-missing-bucket')
-    assert await read_entry_state() == EntryState.UNAVAILABLE
+    async with client_for_console() as client:
+        assert (await client.get('/ready')).status_code == 503
 
 
 @pytest.mark.parametrize(('role', 'permission'), [('agent', 'console.qa.read'), ('user', 'console.user.manage')])
@@ -262,15 +263,15 @@ async def test_readiness_rejects_excess_seed_grants(
     role: str, permission: str, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Reject unauthorized role grants even when an active administrator exists."""
-    from backend.core.installation import EntryState, read_entry_state
-
     status, _ = await _run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', 'owner@example.org')
     assert status == 0
     async with isolated_db.begin() as db:
         db.add(RolePermission(role=role, code=permission))
 
-    assert await read_entry_state() == EntryState.UNAVAILABLE
-
-    async with isolated_db.begin() as db:
-        await db.delete(await db.get_one(RolePermission, (role, permission)))
-    assert await read_entry_state() == EntryState.READY
+    async with client_for_console() as client:
+        assert (await client.get('/ready')).status_code == 503
+        async with isolated_db.begin() as db:
+            await db.delete(await db.get_one(RolePermission, (role, permission)))
+        ready = await client.get('/ready')
+        assert ready.status_code == 200
+        assert ready.json() == {'state': 'ready'}

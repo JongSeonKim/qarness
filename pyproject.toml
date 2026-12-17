@@ -29,7 +29,7 @@ dependencies = [
 dynamic = ["version"]
 
 [project.scripts]
-qarness = "backend.scripts.users:main"
+qarness = "backend.cli.users:main"
 
 [dependency-groups]
 dev = [
@@ -138,7 +138,7 @@ ignore_imports = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Lower layers do not import routes"
+name = "Lower layers do not import routes or CLI entry points"
 type = "forbidden"
 source_modules = [
   "backend.app.*.crud",
@@ -146,7 +146,7 @@ source_modules = [
   "backend.app.*.schema",
   "backend.app.*.service",
 ]
-forbidden_modules = ["backend.app.*.api"]
+forbidden_modules = ["backend.app.*.api", "backend.cli"]
 
 [[tool.importlinter.contracts]]
 name = "Routes leave input validation to schemas"
@@ -156,20 +156,21 @@ forbidden_modules = ["pydantic", "pydantic_core"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Feature routes, services and domain rules do not import SQLAlchemy"
+name = "Feature routes, CLI, services and domain rules do not import SQLAlchemy"
 type = "forbidden"
 source_modules = [
   "backend.app.*.api",
   "backend.app.*.service",
-  "backend.app.*.domain"
+  "backend.app.*.domain",
+  "backend.cli",
 ]
 forbidden_modules = ["sqlalchemy", "sqlalchemy_crud_plus"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Feature routes access persistence through services"
+name = "Feature routes and CLI access persistence through services"
 type = "forbidden"
-source_modules = ["backend.app.*.api"]
+source_modules = ["backend.app.*.api", "backend.cli"]
 forbidden_modules = ["backend.app.*.crud", "backend.app.*.model"]
 allow_indirect_imports = true
 unmatched_ignore_imports_alerting = "none"

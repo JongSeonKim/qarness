@@ -62,9 +62,11 @@ def upgrade() -> None:
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default='{}', nullable=False),
         sa.PrimaryKeyConstraint('id'),
     )
-    op.create_index('ix_audit_at_id', 'audit', ['at', 'id'], unique=False)
-    op.create_index(op.f('ix_audit_project_id'), 'audit', ['project_id'], unique=False)
-    op.create_index(op.f('ix_audit_request_id'), 'audit', ['request_id'], unique=False)
+    op.create_index('ix_audit_at_id', 'audit', ['at', 'id'])
+    op.create_index('ix_audit_request_at_id', 'audit', ['request_id', 'at', 'id'])
+    op.create_index('ix_audit_project_at_id', 'audit', ['project_id', 'at', 'id'])
+    op.create_index('ix_audit_actor_at_id', 'audit', ['actor_id', 'at', 'id'])
+    op.create_index('ix_audit_subject_at_id', 'audit', ['subject_type', 'subject_id', 'at', 'id'])
     op.create_table(
         'evidence_rule',
         sa.Column('revision', sa.Integer(), nullable=False),
@@ -192,8 +194,6 @@ def downgrade() -> None:
     op.drop_table('installation')
     op.drop_table('guide')
     op.drop_table('evidence_rule')
-    op.drop_index(op.f('ix_audit_request_id'), table_name='audit')
-    op.drop_index(op.f('ix_audit_project_id'), table_name='audit')
     op.drop_index('ix_audit_at_id', table_name='audit')
     op.drop_table('audit')
     op.drop_table('account')

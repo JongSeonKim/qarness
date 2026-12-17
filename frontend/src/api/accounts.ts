@@ -32,7 +32,7 @@ export class AccountError extends Error {
   }
 }
 
-async function request<T>(
+export async function consoleRequest<T>(
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   body?: object,
@@ -60,32 +60,32 @@ async function request<T>(
 }
 
 export async function login(input: Login) {
-  const result = await request<LoginResult>('/login', 'POST', input)
+  const result = await consoleRequest<LoginResult>('/login', 'POST', input)
   sessionStorage.setItem(tabUserKey, result.userId)
   return result
 }
 
 export async function logout() {
-  await request<void>('/session', 'DELETE')
+  await consoleRequest<void>('/session', 'DELETE')
   clearTabUser()
 }
 
 export function me(signal: AbortSignal) {
-  return request<CurrentUser>('/me', 'GET', undefined, signal)
+  return consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
 }
 
 export function changePassword(input: ChangeOwnPassword | ChangeTemporaryPassword) {
-  return request<void>('/me/password', 'PUT', input)
+  return consoleRequest<void>('/me/password', 'PUT', input)
 }
 
 export function users(signal: AbortSignal) {
-  return request<User[]>('/users', 'GET', undefined, signal)
+  return consoleRequest<User[]>('/users', 'GET', undefined, signal)
 }
 
 export function createUser(input: CreateUser) {
-  return request<TemporaryPassword>('/users', 'POST', input)
+  return consoleRequest<TemporaryPassword>('/users', 'POST', input)
 }
 
 export function reissuePassword(userId: string, input: ReissuePassword) {
-  return request<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
+  return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
 }

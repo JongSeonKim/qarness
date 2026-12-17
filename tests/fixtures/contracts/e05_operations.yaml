@@ -1,0 +1,147 @@
+# Source: qarness-bmad@e7054a0, E05 contract-tests.yaml.
+web_system_access:
+  - [ready, admin, full, [console.system.read], 200, SystemInfo]
+  - [ready, admin, full, [], 403, FORBIDDEN]
+  - [ready, user, full, [console.system.read], 403, FORBIDDEN]
+  - [ready, admin, password_change, [console.system.read], 403, PASSWORD_CHANGE_REQUIRED]
+  - [ready, admin, revoked, [console.system.read], 401, SESSION_EXPIRED]
+  - [ready, admin, inactive, [console.system.read], 401, SESSION_EXPIRED]
+  - [ready, user, none, [], 401, SESSION_EXPIRED]
+  - [ready, daemon, none, [], 401, SESSION_EXPIRED]
+  - [ready, author, none, [], 401, SESSION_EXPIRED]
+  - [admin_required, user, none, [], 409, ADMIN_REQUIRED]
+  - [unavailable, admin, full, [console.system.read], 503, UNAVAILABLE]
+web_system_checks:
+  - [null, null, unknown, null]
+  - [0, null, connected, null]
+  - [89, null, connected, null]
+  - [89, timeout, failed, timeout]
+  - [30, access_denied, failed, access_denied]
+  - [1, unreachable, failed, unreachable]
+  - [0, check_failed, failed, check_failed]
+  - [90, null, stale, null]
+  - [91, timeout, stale, null]
+audit_period: [[-1, 422], [0, 422], [1, 200], [90, 200], [91, 422]]
+audit_cursor: [[unchanged, 200], [filters, 422], [limit, 422], [admin, 422], [instance, 422]]
+
+web_system_example: &system_info
+  state: ready
+  asOf: '2026-12-17T04:00:15Z'
+  channel: production
+  approvedReleases:
+    - &system_target {linuxPlatform: platform-a, runnerRelease: '1.0.2'}
+    - {linuxPlatform: platform-b, runnerRelease: '1.0.1'}
+  evidenceStorage: &storage
+    status: connected
+    checkedAt: &system_checked '2026-12-17T04:00:00Z'
+    errorCode: null
+    usedBytes: 4096
+    freeBytes: null
+    lastWriteAt: '2026-12-17T03:59:00Z'
+  database: &db
+    status: connected
+    checkedAt: *system_checked
+    errorCode: null
+    engine: PostgreSQL
+    engineVersion: '17.4'
+    schemaRevision: '0001'
+    expectedRevision: '0001'
+    lastBackupAt: null
+web_cases:
+  - [SystemInfo, true, *system_info]
+  - [SystemInfo, true, {<<: *system_info, approvedReleases: [], evidenceStorage: {<<: *storage, usedBytes: 0, lastWriteAt: null}}]
+  - [SystemInfo, true, {<<: *system_info, evidenceStorage: {<<: *storage, usedBytes: null, lastWriteAt: null}}]
+  - [SystemInfo, true, {<<: *system_info, evidenceStorage: {<<: *storage, status: failed, errorCode: timeout, usedBytes: null, lastWriteAt: null}}]
+  - [SystemInfo, true, {<<: *system_info, database: {<<: *db, status: unknown, checkedAt: null, engineVersion: null, schemaRevision: null}}]
+  - [SystemInfo, true, {<<: *system_info, database: {<<: *db, status: stale, checkedAt: '2026-12-17T03:58:45Z', engineVersion: null, schemaRevision: null}}]
+  - [SystemInfo, false, {<<: *system_info, state: unavailable}]
+  - [SystemInfo, false, {<<: *system_info, approvedReleases: [*system_target, *system_target]}]
+  - [SystemInfo, false, {<<: *system_info, approvedReleases: [{<<: *system_target, linuxPlatform: ' '}]}]
+  - [SystemInfo, true, {<<: *system_info, approvedReleases: [{<<: *system_target, runnerRelease: '버전 1'}]}]
+  - [SystemInfo, false, {<<: *system_info, approvedReleases: [{<<: *system_target, runnerRelease: ''}]}]
+  - [SystemInfo, true, {<<: *system_info, approvedReleases: &platforms [*system_target, {<<: *system_target, linuxPlatform: platform-b}, {<<: *system_target, linuxPlatform: platform-c}]}]
+  - [SystemInfo, false, {<<: *system_info, approvedReleases: [{<<: *system_target, recordUrl: 'https://example.org'}]}]
+  - [SystemInfo, false, {<<: *system_info, installGuideUrl: 'https://example.org'}]
+  - [SystemInfo, false, {<<: *system_info, credentials: forbidden}]
+  - [SystemInfo, false, {<<: *system_info, database: {<<: *db, dsn: forbidden}}]
+  - [SystemInfo, false, {<<: *system_info, evidenceStorage: {<<: *storage, bucketPath: forbidden}}]
+  - [DatabaseStatus, false, {<<: *db, engineVersion: '17.4 (build details)'}]
+  - [DatabaseStatus, false, {<<: *db, schemaRevision: 'path/to/revision'}]
+  - [DatabaseStatus, false, {<<: *db, lastBackupAt: *system_checked}]
+  - [DatabaseStatus, false, {<<: *db, status: unknown}]
+  - [DatabaseStatus, false, {<<: *db, status: failed, engineVersion: null, schemaRevision: null}]
+  - [DatabaseStatus, false, {<<: *db, status: stale}]
+  - [EvidenceStorageStatus, false, {<<: *storage, status: failed, errorCode: timeout}]
+  - [EvidenceStorageStatus, false, {<<: *storage, checkedAt: null}]
+  - [EvidenceStorageStatus, false, {<<: *storage, checkedAt: '2026-12-17T13:00:00+09:00'}]
+  - [EvidenceStorageStatus, false, {<<: *storage, errorCode: unreachable}]
+  - [EvidenceStorageStatus, false, {<<: *storage, status: failed, errorCode: 'raw error', usedBytes: null, lastWriteAt: null}]
+  - [EvidenceStorageStatus, false, {<<: *storage, usedBytes: -1}]
+  - [EvidenceStorageStatus, false, {<<: *storage, freeBytes: 0}]
+  - [EvidenceStorageStatus, false, {<<: *storage, lastWriteAt: null}]
+  - [AuditQuery, true, {}]
+  - [AuditQuery, true, {event: release_checked}]
+  - [AuditQuery, true, {event: release_approved}]
+  - [AuditQuery, true, {event: release_disabled}]
+  - [AuditQuery, true, {requestId: &req '22222222-2222-4222-8222-222222222222', event: login, outcome: rejected, userId: &uid '11111111-1111-4111-8111-111111111111'}]
+  - [AuditQuery, true, {from: '2026-12-01T00:00:00Z', to: '2026-12-15T00:00:00Z', projectId: &pid '33333333-3333-4333-8333-333333333333', limit: 100}]
+  - [AuditQuery, false, {from: '2026-12-01T00:00:00Z'}]
+  - [AuditQuery, false, {requestId: partial}]
+  - [AuditQuery, false, {event: arbitrary}]
+  - [AuditQuery, false, {outcome: unknown}]
+  - [AuditQuery, false, {limit: 101}]
+  - [AuditQuery, false, {export: csv}]
+  - [AuditQuery, false, {cursor: ''}]
+  - - AuditItem
+    - true
+    - &audit
+      id: '44444444-4444-4444-8444-444444444444'
+      at: '2026-12-16T00:00:00Z'
+      event: password_reset_cli
+      source: server_cli
+      actorId: null
+      subjectType: user
+      subjectId: *uid
+      projectId: null
+      requestId: *req
+      outcome: success
+      reasonCode: null
+  - [AuditQuery, true, {event: install_guide_url_changed}]
+  - [AuditItem, true, &guideAudit {<<: *audit, event: install_guide_url_changed, source: operator, subjectType: instance, subjectId: *uid}]
+  - [AuditItem, true, {<<: *guideAudit, outcome: rejected, reasonCode: INVALID_INSTALL_GUIDE_URL}]
+  - [AuditItem, false, {<<: *guideAudit, outcome: rejected}]
+  - [AuditItem, false, {<<: *guideAudit, source: s13}]
+  - [AuditItem, false, {<<: *guideAudit, actorId: *uid}]
+  - [AuditItem, false, {<<: *guideAudit, projectId: *pid}]
+  - [AuditItem, false, {<<: *guideAudit, subjectType: project}]
+  - [AuditItem, false, {<<: *guideAudit, installGuideUrl: 'https://downloads.example.org/'}]
+  - [AuditPage, true, {items: [*audit, {<<: *audit, id: '55555555-5555-4555-8555-555555555555', outcome: delivery_failed, reasonCode: OUTPUT_FAILED}], nextCursor: null}]
+  - [AuditPage, true, {items: [], nextCursor: null}]
+  - [AuditItem, true, &access {<<: *audit, id: '66666666-6666-4666-8666-666666666666', event: project_access_changed, source: s13, actorId: *req, projectId: *pid}]
+  - [AuditItem, false, {<<: *access, projectId: null}]
+  - [AuditItem, false, {<<: *audit, projectId: *pid}]
+  - [AuditItem, false, {<<: *audit, actorId: *uid}]
+  - [AuditItem, false, {<<: *audit, outcome: failed}]
+  - [AuditItem, false, {<<: *audit, metadata: {raw: forbidden}}]
+  - [AuditItem, false, {<<: *audit, email: user@example.org}]
+  - [AuditItem, false, {<<: *audit, event: project_deleted}]
+audit_access:
+  - [admin, full, 200]
+  - [admin, permission_denied, 403]
+  - [user, full, 403]
+  - [project_assignee, full, 403]
+  - [admin, password_change, 403]
+  - [admin, revoked, 401]
+  - [daemon, none, 401]
+  - [author, none, 401]
+# [필터, CLI 계정 감사, 프로젝트 할당 감사]
+audit_filters:
+  - [{userId: *uid}, true, true]
+  - [{userId: *req}, false, true]
+  - [{projectId: *pid}, false, true]
+  - [{projectId: *pid, event: password_reset_cli}, false, false]
+  - [{requestId: *req, outcome: success}, true, true]
+  - [{outcome: rejected}, false, false]
+  - [{from: '2026-12-15T00:00:00Z', to: '2026-12-16T00:00:00Z'}, false, false]
+  - [{from: '2026-12-16T00:00:00Z', to: '2026-12-17T00:00:00Z'}, true, true]
+audit_rows: [*audit, *access]

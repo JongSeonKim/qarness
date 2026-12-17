@@ -4,22 +4,11 @@ import sys
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
-from sqlalchemy.exc import SQLAlchemyError
-
-from backend.app.system.service import record_account_event
-from backend.app.user.service import normalize_human_email
-from backend.app.user.service.accounts import (
-    AccountIdentity,
-    AccountLockBusyError,
-    find_human,
-    is_web_account,
-    lock_accounts,
-    reset_temporary,
-)
-from backend.app.user.service.passwords import new_temporary
-from backend.app.user.service.sessions import now_utc
+from backend.app.system.service import audit
+from backend.app.user.service import accounts, bootstrap, passwords, sessions
 from backend.core.installation import EntryState, database_state
-from backend.database.db import async_db_session, async_engine
+from backend.database.db import async_db_session, async_engine, open_request_session, request_transaction
+from backend.database.errors import DatabaseOperationError
 
 _EVENT = 'password_reset_cli'
 
@@ -33,8 +22,8 @@ class ResetResult:
 
 
 async def _record_rejected(request_id: UUID, result: ResetResult, *, outcome: str = 'rejected') -> None:
-    async with async_db_session.begin() as db:
-        record_account_event(
+    async with request_transaction(async_db_session) as db:
+        audit.record_account_event(
             db,
             request_id=request_id,
             event=_EVENT,
@@ -45,33 +34,35 @@ async def _record_rejected(request_id: UUID, result: ResetResult, *, outcome: st
         )
 
 
-async def _read_target(email: str) -> AccountIdentity | ResetResult:
-    async with async_db_session() as db:
+async def _read_target(email: str) -> accounts.AccountIdentity | ResetResult:
+    async with open_request_session(async_db_session) as db:
         if await database_state(db) == EntryState.UNAVAILABLE:
             return ResetResult(1, 'UNAVAILABLE')
-        account = await find_human(db, email)
-        if account is None or not await is_web_account(db, account.id):
+        account = await accounts.find_human(db, email)
+        if account is None or not await accounts.is_web_account(db, account.id):
             return ResetResult(3, 'NOT_FOUND')
         if account.status != 'active':
             return ResetResult(4, 'ACCOUNT_DISABLED', account.id)
-        return AccountIdentity(account.id, email, account.session_epoch)
+        return accounts.AccountIdentity(account.id, email, account.session_epoch)
 
 
-async def _reissue(identity: AccountIdentity, request_id: UUID) -> ResetResult:
-    secret, hashed = await new_temporary()
+async def _reissue(identity: accounts.AccountIdentity, request_id: UUID) -> ResetResult:
+    secret, hashed = await passwords.new_temporary()
     try:
-        async with async_db_session.begin() as db:
-            target = (await lock_accounts(db, [identity.id], nowait=True)).get(identity.id)
-            if target is None or not await is_web_account(db, identity.id):
+        async with request_transaction(async_db_session) as db:
+            target = (await accounts.lock_accounts(db, [identity.id], nowait=True)).get(identity.id)
+            if target is None or not await accounts.is_web_account(db, identity.id):
                 return ResetResult(5, 'STALE_REVISION', identity.id)
             if target.status != 'active':
                 return ResetResult(4, 'ACCOUNT_DISABLED', target.id)
             if (target.email_norm, target.session_epoch) != (identity.email, identity.epoch):
                 return ResetResult(5, 'STALE_REVISION', target.id)
-            await reset_temporary(db, target, hashed=hashed, now=now_utc())
-            record_account_event(db, request_id=request_id, event=_EVENT, source='server_cli', subject_id=target.id)
+            await accounts.reset_temporary(db, target, hashed=hashed, now=sessions.now_utc())
+            audit.record_account_event(
+                db, request_id=request_id, event=_EVENT, source='server_cli', subject_id=target.id
+            )
         return ResetResult(0, 'RESET', identity.id, secret)
-    except AccountLockBusyError:
+    except accounts.AccountLockBusyError:
         return ResetResult(5, 'LOCK_BUSY', identity.id)
 
 
@@ -79,7 +70,7 @@ async def reset_password(email: str) -> int:
     request_id = uuid4()
     try:
         try:
-            normalized = normalize_human_email(email)
+            normalized = bootstrap.normalize_human_email(email)
         except ValueError:
             result = ResetResult(2, 'INVALID_PAYLOAD')
         else:
@@ -94,9 +85,9 @@ async def reset_password(email: str) -> int:
                 result = ResetResult(7, 'OUTPUT_FAILED', result.subject_id)
                 try:
                     await _record_rejected(request_id, result, outcome='delivery_failed')
-                except OSError, SQLAlchemyError:
+                except OSError, DatabaseOperationError:
                     print(f'{request_id} AUDIT_UNAVAILABLE', file=sys.stderr)
-    except OSError, SQLAlchemyError:
+    except OSError, DatabaseOperationError:
         result = ResetResult(1, 'UNAVAILABLE')
     finally:
         await async_engine.dispose()

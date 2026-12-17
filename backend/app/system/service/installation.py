@@ -1,7 +1,10 @@
+import re
+
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from backend.app.system.crud import audit, installation
+from backend.app.system.domain.installation import DatabaseVersion
 from backend.app.system.model import Audit
 
 if TYPE_CHECKING:
@@ -12,9 +15,23 @@ async def read_installation(db: AsyncSession, *, lock: bool = False) -> str | No
     return await installation.read_instance_id(db, lock=lock)
 
 
+# The E05 baseline remains the only revision until the first production deploy.
+EXPECTED_SCHEMA_REVISION = '0001'
+
+
+async def read_database_version(db: AsyncSession) -> DatabaseVersion:
+    number = await installation.read_postgres_version_number(db)
+    revisions = await installation.read_schema_revisions(db)
+    major, minor = divmod(number, 10000)
+    if not 10 <= major <= 999 or not 0 <= minor <= 999:
+        raise ValueError('Unexpected PostgreSQL version')
+    if len(revisions) != 1 or re.fullmatch(r'[a-zA-Z0-9_]{1,32}', revisions[0]) is None:
+        raise ValueError('Unexpected migration state')
+    return DatabaseVersion(f'{major}.{minor}', revisions[0])
+
+
 async def has_baseline(db: AsyncSession) -> bool:
-    # E05 freezes 0001 at first production deployment; prek requires it to be the sole revision until then.
-    return await installation.read_schema_revisions(db) == ['0001']
+    return await installation.read_schema_revisions(db) == [EXPECTED_SCHEMA_REVISION]
 
 
 async def has_admin_creation(db: AsyncSession) -> bool:

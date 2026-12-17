@@ -2,9 +2,13 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from backend.app.system.crud import audit
+from backend.app.system.domain.audit import AuditEvent, AuditOutcome
+from backend.app.system.domain.audit import AuditFilter as AuditFilter
+from backend.app.system.domain.audit import AuditPosition as AuditPosition
 from backend.app.system.model import Audit
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from backend.database import AsyncSession
@@ -34,4 +38,38 @@ def record_account_event(
             outcome=outcome,
             reason_code=reason_code,
         ),
+    )
+
+
+def record_project_assignments(
+    db: AsyncSession, *, request_id: UUID, actor_id: UUID, subject_id: UUID, project_ids: list[UUID]
+) -> None:
+    for project_id in project_ids:
+        audit.insert_event(
+            db,
+            Audit(
+                id=uuid4(),
+                event=AuditEvent.PROJECT_ACCESS_CHANGED,
+                source='s13',
+                subject_type='user',
+                request_id=request_id,
+                outcome=AuditOutcome.SUCCESS,
+                actor_id=actor_id,
+                subject_id=subject_id,
+                project_id=project_id,
+            ),
+        )
+
+
+async def list_audit(
+    db: AsyncSession,
+    filters: AuditFilter,
+    *,
+    lower_bound: datetime | None,
+    upper_bound: datetime,
+    after: AuditPosition | None,
+    limit: int,
+) -> list[Audit]:
+    return await audit.list_audit(
+        db, filters, lower_bound=lower_bound, upper_bound=upper_bound, after=after, limit=limit
     )
