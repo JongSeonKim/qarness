@@ -1,8 +1,8 @@
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import active_projects_exist
+from backend.app.catalog.service import projects as catalog_projects
 from backend.app.console.schema import TemporaryPassword, User
-from backend.app.system.service import audit, record_account_event
+from backend.app.system.service import audit
 from backend.app.user.service import accounts, passwords
 from backend.app.user.service import sessions as user_sessions
 from backend.app.user.service.accounts import (
@@ -127,7 +127,7 @@ async def _create_user(
     actor_id: UUID,
     request_id: UUID,
 ) -> TemporaryPassword:
-    if not await active_projects_exist(db, projects):
+    if not await catalog_projects.active_projects_exist(db, projects):
         raise ContractFailureError('NOT_FOUND')
     if await find_human(db, email) is not None:
         raise ContractFailureError('EMAIL_IN_USE')
@@ -136,7 +136,7 @@ async def _create_user(
         user_id = await create_temporary_user(db, email=email, hashed=hashed, projects=projects, now=now)
     except AccountEmailInUseError:
         raise ContractFailureError('EMAIL_IN_USE') from None
-    record_account_event(
+    audit.record_account_event(
         db, request_id=request_id, event='user_created', source='s13', actor_id=actor_id, subject_id=user_id
     )
     audit.record_project_assignments(
@@ -167,7 +167,7 @@ async def _reissue_password(
         raise ContractFailureError('STALE_REVISION')
     now = now_utc()
     new_version = await reset_temporary(db, target.id, hashed=hashed, now=now)
-    record_account_event(
+    audit.record_account_event(
         db, request_id=request_id, event='password_reset_admin', source='s13', actor_id=actor_id, subject_id=target_id
     )
     return TemporaryPassword(

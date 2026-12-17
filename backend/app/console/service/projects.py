@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects as catalog_projects
@@ -12,6 +13,7 @@ from backend.app.console.schema.catalog import (
 )
 from backend.app.console.service import catalog_responses, project_access
 from backend.app.system.service import audit
+from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -25,21 +27,23 @@ if TYPE_CHECKING:
 
 
 async def list_projects(db: AsyncSession, actor: Principal) -> list[ProjectView]:
-    return [
-        ProjectView.model_validate(project, from_attributes=True)
-        for project in await catalog_projects.list_projects(db, await project_access.project_scope(db, actor))
-    ]
+    return await _project_views(db, await user_sessions.project_scope(db, actor))
 
 
 async def list_managed_projects(db: AsyncSession) -> list[ProjectView]:
+    return await _project_views(db, None)
+
+
+async def _project_views(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectView]:
     return [
         ProjectView.model_validate(project, from_attributes=True)
-        for project in await catalog_projects.list_projects(db, None)
+        for project in await catalog_projects.list_projects(db, scope)
     ]
 
 
 async def read_project(db: AsyncSession, actor: Principal, project_id: UUID) -> ProjectDetail:
-    return await catalog_responses.project_view(db, actor, project_id)
+    project = await project_access.project_for(db, actor, project_id)
+    return await catalog_responses.project_detail(db, actor, project)
 
 
 async def create_project(
@@ -72,6 +76,7 @@ async def rename_project(
         actor = await project_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
         project = await project_access.project_for(db, actor, project_id, lock=True)
         if await catalog_projects.rename_project(db, project.id, name=body.name):
+            project = replace(project, name=body.name)
             audit.record_project_event(
                 db,
                 event=audit.AuditEvent.PROJECT_UPDATED,
@@ -79,7 +84,7 @@ async def rename_project(
                 actor_id=actor.account.id,
                 request_id=event_id,
             )
-        return await catalog_responses.project_view(db, actor, project_id)
+        return await catalog_responses.project_detail(db, actor, project)
 
 
 async def replace_sut_targets(

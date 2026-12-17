@@ -16,9 +16,14 @@ from backend.app.user.model import Account, AccountPermission, AccountProject, A
 from backend.app.user.service import add_human, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core import registrar
-from tests.integration.console.test_initial_catalog import _headers
 from tests.support.catalog_contract import CASES, schema_adapter
-from tests.support.console_accounts import API, ORIGIN_HEADER, assert_contract_error, client_for_console
+from tests.support.console_accounts import (
+    API,
+    ORIGIN_HEADER,
+    assert_contract_error,
+    client_for_console,
+    issue_session_headers,
+)
 
 if TYPE_CHECKING:
     import httpx
@@ -77,7 +82,7 @@ async def _project(client: httpx.AsyncClient, headers: dict[str, str], key: str 
 @pytest.fixture
 async def setup(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> CatalogSetup:
     """Create persisted catalog entries so denied reads and writes would otherwise succeed."""
-    admin = await _headers(isolated_db, administrator)
+    admin = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         member_id = await add_human(db, email='catalog-member@example.org', hashed_password='fixture', role='user')
     async with client_for_console() as client:
@@ -146,7 +151,7 @@ async def test_catalog_member_cannot_manage(
     if grant == 'explicit':
         async with isolated_db.begin() as db:
             db.add(AccountPermission(account_id=setup.member_id, code=permission, effect='allow'))
-    headers = await _headers(isolated_db, setup.member_id)
+    headers = await issue_session_headers(isolated_db, setup.member_id)
     method, url, body = setup.request(operation, input_schema, target=setup.member_id)
     async with client_for_console() as client:
         assert_contract_error(await client.request(method, url, headers=headers, json=body), 403, 'FORBIDDEN')
@@ -212,7 +217,7 @@ async def test_project_access(
                     account_id=actor, code=permission, effect='allow' if permission in allowed else 'deny'
                 )
             )
-    actor_headers = await _headers(isolated_db, actor)
+    actor_headers = await issue_session_headers(isolated_db, actor)
     async with client_for_console() as client:
         url = f'{API}/projects/{project_id}'
         sut = await client.post(
@@ -392,18 +397,28 @@ async def test_catalog_roles(
 
     target = setup.member_id
     async with isolated_db.begin() as db:
-        if old == 'admin':
-            if state == 'active' and count == 1:
-                target = administrator
-            else:
-                target = await add_human(db, email='admin-target@example.org', hashed_password='fixture', role='admin')
-                (await db.get_one(Account, target)).status = state
+        if old == 'admin' and state == 'active':
+            target = administrator
+            if count == 2:
+                await add_human(db, email='second-admin@example.org', hashed_password='fixture', role='admin')
+        elif old == 'admin':
+            target = await add_human(db, email='admin-target@example.org', hashed_password='fixture', role='admin')
+            (await db.get_one(Account, target)).status = state
+
+    target_headers = setup.admin
+    if target != administrator and state == 'active':
+        target_headers = await issue_session_headers(isolated_db, target)
+
     async with client_for_console() as client:
         result = await client.put(f'{API}/users/{target}/role', json={'role': new}, headers=setup.admin)
         if code:
             assert_contract_error(result, status, code)
         else:
             assert result.status_code == status
+        if state == 'active':
+            identity = await client.get(f'{API}/me', headers=target_headers)
+            assert identity.status_code == 200
+            assert identity.json()['role'] == (old if code else new)
     async with isolated_db() as db:
         assert await db.scalar(select(func.count()).select_from(Audit).where(Audit.event == 'role_changed')) == audits
 
@@ -536,7 +551,7 @@ async def test_admin_catalog_list_rejects_missing_project(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], resource: str
 ) -> None:
     """Reject a missing project for an administrator with access to all existing projects."""
-    headers = await _headers(isolated_db, administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(f'{API}/projects/{uuid4()}/{resource}', headers=headers)
     assert_contract_error(response, 404, 'NOT_FOUND')
@@ -546,7 +561,7 @@ async def test_project_reader_hides_unassigned_project_before_use_case(
     setup: CatalogSetup, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Keep the path reader's scope check independent of the Tool list use case."""
-    headers = await _headers(isolated_db, setup.member_id)
+    headers = await issue_session_headers(isolated_db, setup.member_id)
     use_case = AsyncMock(side_effect=AssertionError('The dependency must stop this request'))
     monkeypatch.setattr(tools, 'list_tools', use_case)
     async with client_for_console() as client:

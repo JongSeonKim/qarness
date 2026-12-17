@@ -45,6 +45,11 @@ async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[Proj
     return list(starmap(ProjectSummary, await db.execute(query.order_by(Project.name, Project.id))))
 
 
+async def count_project_cases(db: AsyncSession, project_id: UUID) -> int:
+    result = await db.execute(select(func.count()).select_from(TestCase).where(TestCase.project_id == project_id))
+    return result.scalar_one()
+
+
 async def read_project(db: AsyncSession, project_id: UUID, scope: list[UUID] | None, *, lock: bool) -> Project | None:
     query = select(Project).where(Project.id == project_id, Project.retired_at.is_(None))
     if scope is not None:

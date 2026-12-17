@@ -10,19 +10,18 @@ from backend.app.console.schema.catalog import (
     TargetView,
     ToolOutput,
 )
-from backend.app.console.service import project_access
 from backend.app.user.service import accounts, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from backend.app.catalog.service.projects import ProjectRecord
     from backend.database import AsyncSession
 
 
-async def project_view(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> ProjectDetail:
-    project = await project_access.project_for(db, actor, project_id)
-    details = await projects.list_projects(db, [project.id])
+async def project_detail(db: AsyncSession, actor: sessions.Principal, project: ProjectRecord) -> ProjectDetail:
+    tc_count = await projects.count_project_cases(db, project.id)
     manage = actor.role == 'admin' and 'console.project.manage' in await sessions.effective_permissions(db, actor)
     targets = await target_list(db, project.id, project.sut_targets_version) if manage else None
     members = await accounts.project_members(db, project.id) if manage else []
@@ -30,8 +29,8 @@ async def project_view(db: AsyncSession, actor: sessions.Principal, project_id: 
         id=project.id,
         name=project.name,
         key=project.key,
-        tc_count=details[0].tc_count,
-        default_sut_urls={item.name: item.url for item in targets.targets} or None if targets else None,
+        tc_count=tc_count,
+        default_sut_urls={item.name: item.url for item in targets.targets} if targets and targets.targets else None,
         sut_targets=targets,
         accounts=[
             ProjectMember.model_validate({'id': member.id, 'email': member.email_norm, 'status': member.status})
