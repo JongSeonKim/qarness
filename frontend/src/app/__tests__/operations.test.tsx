@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -108,7 +108,8 @@ test('감사의 기본 기간을 유지하면서 다음 페이지를 열고 요�
   )
 
   const input = showRoute('/admin/audit')
-  await input.click(await screen.findByRole('button', { name: '더 보기' }))
+  expect(await screen.findByText('조회 결과 1건 이상')).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
   expect(await screen.findByText('조회 결과 2건')).toBeVisible()
   const [first, second] = queries
   assert(first && second)
@@ -118,6 +119,7 @@ test('감사의 기본 기간을 유지하면서 다음 페이지를 열고 요�
   const table = within(screen.getByRole('table', { name: '감사 기록' }))
   const original = within(table.getByRole('rowheader', { name: '첫 관리자 생성' }).closest('tr')!)
   const copyButton = original.getByRole('button', { name: `요청 ID 복사 ${requestId}` })
+  expect(copyButton).toHaveTextContent(/^6a0b97b4…$/)
   await input.click(copyButton)
   expect(await screen.findByText('ID를 복사했습니다.')).toBeVisible()
   expect(await navigator.clipboard.readText()).toBe(requestId)
@@ -188,4 +190,27 @@ test('시스템 조회 권한이 사라지면 열린 카드의 정보를 지운�
   allow = true
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   expect(await screen.findByText('전체 상태 · 정상')).toBeVisible()
+})
+
+test('열린 시스템 정보 화면은 30초마다 다시 조회한다', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const fetched = vi.fn()
+  server.use(
+    http.get(endpoint('/system'), () => {
+      fetched()
+      return HttpResponse.json(info)
+    }),
+  )
+  try {
+    showRoute('/admin/system')
+    expect(await screen.findByText('전체 상태 · 정상')).toBeVisible()
+    expect(fetched).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(fetched).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    await waitFor(() => expect(fetched).toHaveBeenCalledTimes(2))
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
 })

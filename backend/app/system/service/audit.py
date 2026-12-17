@@ -2,13 +2,13 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from backend.app.system.crud import audit
-from backend.app.system.crud.audit import list_audit as list_audit
 from backend.app.system.domain.audit import AuditEvent, AuditOutcome
 from backend.app.system.domain.audit import AuditFilter as AuditFilter
 from backend.app.system.domain.audit import AuditPosition as AuditPosition
 from backend.app.system.model import Audit
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from backend.database import AsyncSession
@@ -59,3 +59,17 @@ def record_project_assignments(
                 project_id=project_id,
             ),
         )
+
+
+async def list_audit(
+    db: AsyncSession,
+    filters: AuditFilter,
+    *,
+    lower_bound: datetime | None,
+    upper_bound: datetime,
+    after: AuditPosition | None,
+    limit: int,
+) -> list[Audit]:
+    return await audit.list_audit(
+        db, filters, lower_bound=lower_bound, upper_bound=upper_bound, after=after, limit=limit
+    )

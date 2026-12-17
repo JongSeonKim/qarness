@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
-from sqlalchemy.exc import DBAPIError
 
 from backend.app.system.service import installation
 from backend.common.log import log
 from backend.database.db import begin_read_snapshot
+from backend.database.errors import classify_probe_failure
 from backend.utils.concurrency import run_to_completion
 
 if TYPE_CHECKING:
@@ -39,12 +39,9 @@ def _error_code(exc: Exception) -> CheckError:
         response = exc.response
         if response.get('ResponseMetadata', {}).get('HTTPStatusCode') in (401, 403):
             return 'access_denied'
-    if isinstance(exc, DBAPIError):
-        sqlstate = getattr(exc.orig, 'sqlstate', '') or ''
-        if sqlstate.startswith('28') or sqlstate == '42501':
-            return 'access_denied'
-        if sqlstate.startswith('08'):
-            return 'unreachable'
+    database_error = classify_probe_failure(exc)
+    if database_error is not None:
+        return database_error
     if isinstance(exc, (OSError, EndpointConnectionError)):
         return 'unreachable'
     return 'check_failed'

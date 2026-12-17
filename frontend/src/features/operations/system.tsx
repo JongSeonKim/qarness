@@ -14,6 +14,13 @@ const checkLabels: Record<Check['status'], string> = {
   stale: '점검 지연',
 }
 
+const failureLabels = {
+  timeout: '시간 초과',
+  unreachable: '연결할 수 없음',
+  access_denied: '접근 권한 확인 필요',
+  check_failed: '점검 실패',
+}
+
 const failureHints = {
   timeout: '서비스 응답이 지연되고 있습니다. 서비스 상태를 확인한 뒤 다시 시도하세요.',
   unreachable: '서비스에 연결할 수 없습니다. 서비스와 네트워크 상태를 확인하세요.',
@@ -46,7 +53,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 function CheckDetails({ check }: { check: Check }) {
   return (
     <>
-      <Metric name="상태">{checkLabels[check.status]}</Metric>
+      <Metric name="상태">{check.errorCode ? failureLabels[check.errorCode] : checkLabels[check.status]}</Metric>
       <Metric name="마지막 점검">{checkedTime(check.checkedAt)}</Metric>
     </>
   )

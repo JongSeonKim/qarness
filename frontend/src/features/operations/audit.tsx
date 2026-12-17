@@ -103,7 +103,6 @@ export function Audit({ userId }: { userId: string }) {
   return (
     <section className="stack">
       <h1>감사 기록</h1>
-      <p className="muted">인스턴스를 운영하는 동안 감사 기록은 자동으로 만료되지 않습니다.</p>
       <form
         ref={form}
         onSubmit={submit}
@@ -166,7 +165,7 @@ export function Audit({ userId }: { userId: string }) {
             ? '감사 기록을 불러오는 중'
             : query.isError
               ? '결과를 확인할 수 없습니다.'
-              : `조회 결과 ${items.length}건`}
+              : `조회 결과 ${items.length}건${query.hasNextPage ? ' 이상' : ''}`}
         </p>
         {query.isError ? (
           <div className="stack items-start rounded-[10px] border border-zinc-200 bg-white p-4">
@@ -188,6 +187,7 @@ export function Audit({ userId }: { userId: string }) {
         )}
         {copied && <p role="status">{copied}</p>}
       </section>
+      <p className="muted">인스턴스를 운영하는 동안 감사 기록은 자동으로 만료되지 않습니다.</p>
     </section>
   )
 }

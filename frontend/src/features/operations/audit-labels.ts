@@ -69,11 +69,18 @@ export function auditReason(code: string | null) {
   return code ? (reasonLabels[code] ?? '처리 결과 확인 필요') : null
 }
 
+const two = (number: number) => number.toString().padStart(2, '0')
+
 export function formatAuditTime(value: string, reference: Date) {
   const date = new Date(value)
-  const two = (number: number) => number.toString().padStart(2, '0')
   const monthDay = `${two(date.getMonth() + 1)}-${two(date.getDate())}`
   const time = `${two(date.getHours())}:${two(date.getMinutes())}`
   const year = date.getFullYear() === reference.getFullYear() ? '' : `${date.getFullYear()}-`
   return `${year}${monthDay} ${time}`
+}
+
+export function fullAuditTime(value: string) {
+  const date = new Date(value)
+  const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+  return `${day} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
 }

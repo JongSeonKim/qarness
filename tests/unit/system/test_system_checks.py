@@ -88,3 +88,57 @@ async def test_timed_out_storage_does_not_overlap_or_delay_database() -> None:
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+
+
+async def test_default_check_schedule_and_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start both checks immediately, time out a blocked check at three seconds and restart at thirty."""
+    loop = asyncio.get_running_loop()
+    clock = loop.time()
+    monkeypatch.setattr(loop, 'time', lambda: clock)
+    can_finish = asyncio.Event()
+    storage_starts: list[float] = []
+    database_starts: list[float] = []
+
+    async def storage() -> None:
+        storage_starts.append(clock)
+        await asyncio.sleep(0)
+
+    async def database() -> installation.DatabaseVersion:
+        database_starts.append(clock)
+        await can_finish.wait()
+        return _VERSION
+
+    async def process_ready_callbacks() -> None:
+        for _ in range(15):
+            await asyncio.sleep(0)
+
+    checks = system_checks.SystemChecks()
+    started = clock
+    task = asyncio.create_task(
+        system_checks.run_checks(checks, check_storage=storage, check_database=database, now=lambda: _AS_OF)
+    )
+    try:
+        await process_ready_callbacks()
+        assert storage_starts == database_starts == [started]
+        assert checks.storage is not None and checks.storage.error is None
+        assert checks.database is None
+
+        clock = started + 2.99
+        await process_ready_callbacks()
+        assert checks.database is None
+        clock = started + 3
+        await process_ready_callbacks()
+        assert checks.database is not None and checks.database.error == 'timeout'
+
+        can_finish.set()
+        clock = started + 29.99
+        await process_ready_callbacks()
+        assert storage_starts == database_starts == [started]
+        clock = started + 30
+        await process_ready_callbacks()
+        assert storage_starts == database_starts == [started, started + 30]
+        assert checks.database is not None and checks.database.value == _VERSION
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task

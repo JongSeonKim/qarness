@@ -2,6 +2,7 @@ import asyncio
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock, call
 from uuid import UUID, uuid4
@@ -10,11 +11,13 @@ import httpx
 import pytest
 import yaml
 
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 
 from backend.app.catalog.model import Project
+from backend.app.console.api.v1.operations import views
+from backend.app.console.schema.operations import AuditItem
 from backend.app.system.model import Audit, Installation
-from backend.app.user.model import Account, AccountPermission
+from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
 from backend.core import installation, registrar, system_checks
@@ -120,46 +123,102 @@ def _event(
     )
 
 
-async def test_audit_filters_and_retained_request_lookup(
-    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+@pytest.mark.parametrize(('subject', 'session', 'status'), _CASES['audit_access'])
+async def test_audit_access_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    subject: str,
+    session: str,
+    status: int,
 ) -> None:
-    """Combine exact AND filters, include either user association, and preserve older request history."""
-    user, actor, project, request = uuid4(), uuid4(), uuid4(), uuid4()
+    """Require the instance-wide system permission even for people assigned to the audited project."""
+    role = 'user' if subject == 'project_assignee' else subject
+    permissions = [] if session == 'permission_denied' else ['console.system.read']
     async with isolated_db.begin() as db:
-        old = _event('password_reset_cli', at=_AT - timedelta(days=3650), user_id=user, request_id=request)
-        cli_row = _event('password_reset_cli', user_id=user, request_id=request)
-        matching = _event(
-            'project_access_changed', actor_id=user, user_id=actor, project_id=project, request_id=request
-        )
-        other_scope = _event('project_access_changed', user_id=user, project_id=uuid4())
-        edge = _event(at=_AT + timedelta(hours=1), user_id=user)
-        db.add_all([old, cli_row, matching, other_scope, edge])
-        old_id, cli_id, matched_id, other_id, edge_id = [
-            str(row.id) for row in (old, cli_row, matching, other_scope, edge)
-        ]
-    token = await _token(isolated_db, administrator)
-
+        token = await _audit_reader(db, role, session, permissions)
+        if subject == 'project_assignee':
+            project_id = uuid4()
+            db.add(Project(id=project_id, project_key='QA', name='Permission fixture'))
+            await db.flush()
+            account_id = await db.scalar(select(Account.id).where(Account.email_norm == 'actor@example.org'))
+            db.add(AccountProject(account_id=account_id, project_id=project_id))
+            db.add(_event('project_access_changed', project_id=project_id, user_id=account_id))
     async with client_for_console() as client:
-        for params, expected in (
-            ({}, {cli_id, matched_id, other_id, edge_id}),
-            ({'userId': str(user), 'projectId': str(project), 'outcome': 'success'}, {matched_id}),
-            ({'userId': str(actor)}, {matched_id}),
-            ({'event': 'password_reset_cli', 'projectId': str(project)}, set()),
-            ({'requestId': str(request)}, {old_id, cli_id, matched_id}),
-            (
-                {
-                    'from': _AT.isoformat().replace('+00:00', 'Z'),
-                    'to': (_AT + timedelta(hours=1)).isoformat().replace('+00:00', 'Z'),
-                },
-                {cli_id, matched_id, other_id},
-            ),
-        ):
-            result = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
-            assert result.status_code == 200
-            assert {row['id'] for row in result.json()['items']} == expected
-            assert 'private-metadata-sentinel' not in result.text
-            assert 'metadata' not in result.text
-            assert all(row['at'].endswith('Z') for row in result.json()['items'])
+        result = await client.get(f'{API}/audit-events', headers=session_cookie(token))
+    if status == 200:
+        assert result.status_code == 200
+        assert result.headers['cache-control'] == 'no-store'
+    else:
+        code = (
+            'PASSWORD_CHANGE_REQUIRED'
+            if session == 'password_change'
+            else 'FORBIDDEN'
+            if status == 403
+            else 'SESSION_EXPIRED'
+        )
+        assert_contract_error(result, status, code)
+
+
+@pytest.mark.parametrize(('params', 'include_cli', 'include_access'), _CASES['audit_filters'])
+async def test_audit_filter_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    params: dict[str, str],
+    *,
+    include_cli: bool,
+    include_access: bool,
+) -> None:
+    """Return exactly the rows selected by each filter combination in the contract."""
+    audit_time = datetime(2026, 12, 17, 12, tzinfo=UTC)
+    monkeypatch.setattr(views, 'datetime', SimpleNamespace(now=lambda tz: audit_time.astimezone(tz)))
+    first, second = (AuditItem.model_validate(row) for row in _CASES['audit_rows'])
+    async with isolated_db.begin() as db:
+        for row in (first, second):
+            db.add(Audit(**row.model_dump(), details={'fixture': 'private-metadata-sentinel'}))
+    token = await _token(isolated_db, administrator)
+    async with client_for_console() as client:
+        response = await client.get(f'{API}/audit-events', params=params, headers=session_cookie(token))
+    assert response.status_code == 200
+    assert {row['id'] for row in response.json()['items']} == {
+        str(row.id) for row, expected in ((first, include_cli), (second, include_access)) if expected
+    }
+    assert 'private-metadata-sentinel' not in response.text
+    assert 'metadata' not in response.text
+
+
+async def test_audit_default_period_and_retained_request_lookup(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default to the exact 720-hour window and allow request lookup across the full retention period."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    monkeypatch.setattr(views, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
+    request = uuid4()
+    start = now - timedelta(hours=720)
+    async with isolated_db.begin() as db:
+        db.add_all([
+            _event(at=start - timedelta(microseconds=1), request_id=request),
+            _event(at=start, request_id=request),
+            _event(at=start + timedelta(microseconds=1), request_id=request),
+            _event(at=now, request_id=request),
+            _event(at=start - timedelta(days=3650), request_id=request),
+        ])
+    token = await _token(isolated_db, administrator)
+    async with client_for_console() as client:
+        recent = await client.get(f'{API}/audit-events', headers=session_cookie(token))
+        retained = await client.get(
+            f'{API}/audit-events', params={'requestId': str(request)}, headers=session_cookie(token)
+        )
+    assert [datetime.fromisoformat(row['at']) for row in recent.json()['items']] == [
+        start + timedelta(microseconds=1),
+        start,
+    ]
+    assert [datetime.fromisoformat(row['at']) for row in retained.json()['items']] == [
+        start + timedelta(microseconds=1),
+        start,
+        start - timedelta(microseconds=1),
+        start - timedelta(days=3650),
+    ]
 
 
 async def test_audit_database_failure_is_sanitized(

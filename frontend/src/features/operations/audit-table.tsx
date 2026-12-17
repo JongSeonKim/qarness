@@ -1,6 +1,13 @@
 import type { AuditItem } from '@/api/schema.gen'
 
-import { auditEventLabels, auditOutcomeLabels, auditReason, auditSourceLabels, formatAuditTime } from './audit-labels'
+import {
+  auditEventLabels,
+  auditOutcomeLabels,
+  auditReason,
+  auditSourceLabels,
+  formatAuditTime,
+  fullAuditTime,
+} from './audit-labels'
 
 type CopyId = (id: string) => void
 
@@ -66,7 +73,7 @@ export function AuditTable({ items, reference, copy }: { items: AuditItem[]; ref
             {items.map((row) => (
               <tr key={row.id} className="border-t border-zinc-200">
                 <td className="px-3 py-2 whitespace-nowrap">
-                  <time dateTime={row.at} title={row.at}>
+                  <time dateTime={row.at} title={fullAuditTime(row.at)}>
                     {formatAuditTime(row.at, reference)}
                   </time>
                 </td>
@@ -99,7 +106,7 @@ export function AuditTable({ items, reference, copy }: { items: AuditItem[]; ref
           <li key={row.id} className="rounded-[10px] border border-zinc-200 bg-white p-3">
             <p className="font-semibold">{auditEventLabels[row.event]}</p>
             <p className="muted mt-1">
-              <time dateTime={row.at} title={row.at}>
+              <time dateTime={row.at} title={fullAuditTime(row.at)}>
                 {formatAuditTime(row.at, reference)}
               </time>{' '}
               · {auditSourceLabels[row.source]}
