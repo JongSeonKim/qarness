@@ -86,8 +86,6 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
 
 def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     """Register FastAPI application"""
-    from backend.database.db import async_db_session
-
     app = FastAPI(
         title=settings.FASTAPI_TITLE,
         version=__version__,
@@ -107,6 +105,19 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         except Exception:
             # Keep public liveness and help available when the storage adapter cannot initialize.
             evidence_client = None
+    configure_app_state(app, evidence_client=evidence_client)
+    register_router(app)
+    register_middleware(app)
+    register_page(app)
+    register_exception(app)
+
+    return app
+
+
+def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> None:
+    """Bind application services and state to the current configuration."""
+    from backend.database.db import async_db_session
+
     check_storage = partial(storage.check_evidence_storage, evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID)
     app.state.resolve_sut_secret = partial(
         sut_secrets.resolve, settings.SUT_SECRET_DIRECTORY, settings.SUT_SECRET_VERSIONS, settings.INSTANCE_ID
@@ -128,12 +139,6 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         now=partial(datetime.now, UTC),
     )
     app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author')
-    register_router(app)
-    register_middleware(app)
-    register_page(app)
-    register_exception(app)
-
-    return app
 
 
 def register_logger() -> None:
@@ -157,10 +162,14 @@ def register_middleware(app: FastAPI) -> None:
         contract_prefixes=app.state.contract_prefixes,
     )
 
+    # Resolve the current service from app state instead of retaining its initial binding.
+    async def read_entry_state() -> str:
+        return await app.state.read_entry_state()
+
     dist = console_dist()
     app.add_middleware(
         EntryGateMiddleware,
-        read_state=app.state.read_entry_state,
+        read_state=read_entry_state,
         admin_page=read_page(dist, 'admin-required.html')
         or ('<h1>관리자 계정이 없습니다</h1><a href="/settings/help#first-admin">첫 관리자 도움말</a>'),
         unavailable_page=read_page(dist, 'unavailable.html') or '<h1>서버 상태를 확인할 수 없습니다</h1>',

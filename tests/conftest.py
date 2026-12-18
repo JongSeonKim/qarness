@@ -9,7 +9,7 @@ from uuid import uuid4
 if TYPE_CHECKING:
     import pytest
 
-pytest_plugins = ('tests.fixtures.db',)
+pytest_plugins = ('tests.fixtures.db', 'tests.fixtures.web')
 
 os.environ.update(
     TEST_ENV='true',

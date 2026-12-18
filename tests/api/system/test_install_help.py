@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
 import httpx
@@ -6,6 +7,11 @@ import pytest
 import yaml
 
 from backend.core import registrar
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fastapi import FastAPI
 
 pytestmark = pytest.mark.api
 
@@ -16,7 +22,11 @@ _CASES = yaml.safe_load(
 
 @pytest.mark.parametrize(('value', 'link'), _CASES['install_guide_urls'])
 async def test_public_install_guide_vectors(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str | None, link: str | None
+    fresh_http_app: Callable[[], FastAPI],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    value: str | None,
+    link: str | None,
 ) -> None:
     """Serve a static link only for a valid deployment address and never consult installation state."""
     (tmp_path / 'help.html').write_text('<article><!-- INSTALL_GUIDE_LINK --></article>')
@@ -25,7 +35,7 @@ async def test_public_install_guide_vectors(
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     gate = AsyncMock(side_effect=AssertionError('unexpected installation lookup'))
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', gate)
-    app = registrar.register_app()
+    app = fresh_http_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         public = await client.get('/settings/help')
         altered = await client.get(
