@@ -9,6 +9,7 @@ from anyio import CapacityLimiter, to_thread
 
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.crud import login_failures as login_failures_crud
+from backend.app.user.domain import validate_password
 from backend.app.user.domain.generated_secrets import GENERATION_ALPHABET
 from backend.app.user.service import accounts, password_hash, sessions
 
@@ -37,8 +38,13 @@ async def verify_password(password: str, encoded: str | None) -> bool:
 
 
 async def new_temporary() -> tuple[str, str]:
-    value = ''.join(secrets.choice(TEMPORARY_ALPHABET) for _ in range(16))
-    return value, await hash_password(value)
+    while True:
+        value = ''.join(secrets.choice(TEMPORARY_ALPHABET) for _ in range(16))
+        try:
+            validate_password(value)
+        except ValueError:
+            continue
+        return value, await hash_password(value)
 
 
 async def replace_password(

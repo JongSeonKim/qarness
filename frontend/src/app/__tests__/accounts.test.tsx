@@ -75,6 +75,7 @@ function showRoute(path: string, client = new QueryClient({ defaultOptions: { qu
 }
 
 test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래 화면을 연다', async () => {
+  const replacement = 'aB3dE5fG7hJ9kL2'
   let state: 'anonymous' | 'restricted' | 'full' = 'anonymous'
   server.use(
     http.get(endpoint('/me'), () => {
@@ -92,7 +93,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
     }),
     http.put(endpoint('/me/password'), async ({ request }) => {
       expect(request.headers.get('X-QA-User')).toBe(adminId)
-      expect(await request.json()).toEqual({ newPassword: 'Fixture replacement 9!' })
+      expect(await request.json()).toEqual({ newPassword: replacement })
       state = 'full'
       return new HttpResponse(null, { status: 204 })
     }),
@@ -108,8 +109,14 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
 
   expect(await screen.findByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
   expect(tabUser()).toBe(adminId)
-  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'Fixture replacement 9!')
-  await input.type(screen.getByLabelText('새 암호 확인'), 'Fixture replacement 9!')
+  const passwordField = screen.getByLabelText('새 암호', { exact: true })
+  const confirmationField = screen.getByLabelText('새 암호 확인')
+  expect(passwordField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
+  expect(passwordField).toHaveAttribute('maxlength', '64')
+  expect(confirmationField).toHaveAttribute('maxlength', '64')
+  expect(passwordField).toHaveAttribute('passwordrules', expect.stringContaining('required: digit;'))
+  await input.type(passwordField, replacement)
+  await input.type(confirmationField, replacement)
   await input.click(screen.getByRole('button', { name: '저장' }))
 
   expect(await screen.findByRole('heading', { name: '사용자' })).toBeVisible()
@@ -119,7 +126,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
 test('사용자 발급 결과는 전달 확인 뒤 닫히며 화면에서 임시 암호를 버린다', async () => {
   const issued: TemporaryPassword = {
     userId: memberId,
-    temporaryPassword: 'Q'.repeat(16),
+    temporaryPassword: 'Q'.repeat(15) + '2',
     expiresAt: '2026-12-18T00:00:00Z',
     version: 1,
   }

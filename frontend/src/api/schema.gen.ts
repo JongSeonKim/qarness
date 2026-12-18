@@ -652,7 +652,10 @@ export interface components {
         };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
-            /** Newpassword */
+            /**
+             * Newpassword
+             * @description Contains at least one ASCII letter and one ASCII digit.
+             */
             newPassword: string;
             /** Currentpassword */
             currentPassword: string;
@@ -667,7 +670,10 @@ export interface components {
         };
         /** ChangeTemporaryPassword */
         ChangeTemporaryPassword: {
-            /** Newpassword */
+            /**
+             * Newpassword
+             * @description Contains at least one ASCII letter and one ASCII digit.
+             */
             newPassword: string;
         };
         /** @enum {string} */

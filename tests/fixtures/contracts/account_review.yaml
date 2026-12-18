@@ -1,9 +1,10 @@
 # qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# The owner-confirmed password limits supersede the upstream length vectors.
 password_length:
   - [7, 2, 422, INVALID_PAYLOAD]
   - [8, 0, 204, null]
-  - [1024, 0, 204, null]
-  - [1025, 2, 422, INVALID_PAYLOAD]
+  - [64, 0, 204, null]
+  - [65, 2, 422, INVALID_PAYLOAD]
 reset_password:
   - [last_admin, true, permanent, ok, 0, 1, 1]
   - [admin, true, temporary, ok, 0, 1, 1]

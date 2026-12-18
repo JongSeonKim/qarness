@@ -3,7 +3,8 @@ import { type FormEvent, useState } from 'react'
 import { AccountError, changePassword, logout } from '@/api/accounts'
 import { formText } from '@/ui/form'
 
-const rules = '8~1,024자, 영문 대문자·숫자·문장부호를 각각 하나 이상 포함하세요.'
+const rules = '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.'
+const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower, upper; required: digit;' }
 
 export function PasswordForm({ refresh, restricted = false }: { refresh: () => Promise<void>; restricted?: boolean }) {
   const [feedback, setFeedback] = useState('')
@@ -79,14 +80,22 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
           )}
           <label>
             새 암호
-            <input name="new" type="password" autoComplete="new-password" aria-describedby="password-rules" required />
+            <input
+              name="new"
+              type="password"
+              autoComplete="new-password"
+              maxLength={64}
+              {...passwordRules}
+              aria-describedby="password-rules"
+              required
+            />
           </label>
           <p className="muted" id="password-rules">
             {rules}
           </p>
           <label>
             새 암호 확인
-            <input name="confirm" type="password" autoComplete="new-password" required />
+            <input name="confirm" type="password" autoComplete="new-password" maxLength={64} required />
           </label>
           <button className="primary" disabled={pending}>
             저장

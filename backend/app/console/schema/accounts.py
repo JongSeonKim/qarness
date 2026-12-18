@@ -26,6 +26,7 @@ NewPassword = Annotated[
     PasswordInput,
     StringConstraints(min_length=8, max_length=PASSWORD_MAX_LENGTH),
     AfterValidator(validate_human_password),
+    Field(description='Contains at least one ASCII letter and one ASCII digit.'),
 ]
 
 

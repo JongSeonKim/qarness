@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 _CLI = Path(sys.executable).with_name('qarness')
-_PASSWORD = b'Fixture line 7!\n'
+_PASSWORD = b'aB3dE5fG7hJ9kL2\n'
 
 
 async def _run_cli(
@@ -125,9 +125,8 @@ async def test_first_admin_uses_hidden_tty_prompt(isolated_db: async_sessionmake
         pytest.param((), b'', {'INITIAL_ADMIN_PASSWORD': 'Synthetic env 7!'}, id='password-environment'),
         pytest.param(('--email', 'invalid-email'), _PASSWORD, {}, id='invalid-email'),
         pytest.param((), b'Ab1!\n', {}, id='short-password'),
-        pytest.param((), b'invalid 7!\n', {}, id='missing-uppercase'),
+        pytest.param((), b'12345678\n', {}, id='missing-letter'),
         pytest.param((), b'Invalid word!\n', {}, id='missing-digit'),
-        pytest.param((), b'Invalid word 7\n', {}, id='missing-punctuation'),
         pytest.param((), b'Fixture 7!' + b'x' * 1024 + b'\n', {}, id='overlong-password'),
     ],
 )
