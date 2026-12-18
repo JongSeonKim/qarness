@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema.environment import EnvironmentView
 from backend.app.console.service import environment
-from backend.app.user.security import CurrentActor
+from backend.app.user.security.session import CurrentActor
 from backend.database.db import CurrentReadSession
 
 router = APIRouter()

@@ -7,7 +7,7 @@ from backend.app.console.api.v1.catalog import permissions, projects, test_cases
 from backend.app.console.api.v1.environment import daemon
 from backend.app.console.api.v1.operations import audit, system
 from backend.app.console.api.v1.proposals import decisions
-from backend.app.user.security import CurrentActor  # ruff:ignore[typing-only-first-party-import]
+from backend.app.user.security.session import CurrentActor  # ruff:ignore[typing-only-first-party-import]
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.conf import settings
 

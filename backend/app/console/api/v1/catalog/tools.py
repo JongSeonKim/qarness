@@ -7,7 +7,7 @@ from backend.app.console.api.authorized_writes import CreateToolWrite, EditToolW
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.catalog import ToolOutput
 from backend.app.console.service import tools
-from backend.app.user.security import ProjectItemReader, ProjectReader, RequireOrigin
+from backend.app.user.security.session import ProjectItemReader, ProjectReader, RequireOrigin
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter()

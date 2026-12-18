@@ -7,7 +7,7 @@ from backend.app.console.api.authorized_writes import CreateCaseWrite, EditCaseW
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.catalog import CaseOutput, CatalogItem
 from backend.app.console.service import test_cases
-from backend.app.user.security import ProjectItemReader, ProjectReader, RequireOrigin
+from backend.app.user.security.session import ProjectItemReader, ProjectReader, RequireOrigin
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter()

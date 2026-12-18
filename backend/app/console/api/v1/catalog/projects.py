@@ -10,7 +10,7 @@ from backend.app.console.schema.catalog import (
     TargetList,
 )
 from backend.app.console.service import projects
-from backend.app.user.security import (
+from backend.app.user.security.session import (
     ProjectManager,
     ProjectReader,
     QAReader,

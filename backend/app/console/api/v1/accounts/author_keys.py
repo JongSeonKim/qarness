@@ -4,7 +4,7 @@ from backend.app.console.api.authorized_writes import AuthorKeyWrite, IssueAutho
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema.author_keys import Issued, KeyStatus
 from backend.app.console.service import author_keys
-from backend.app.user.security import CurrentActor, RequireOrigin
+from backend.app.user.security.session import CurrentActor, RequireOrigin
 from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
