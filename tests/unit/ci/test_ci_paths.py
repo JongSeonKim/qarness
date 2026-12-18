@@ -36,7 +36,7 @@ def _select(
         **os.environ,
         'GITHUB_EVENT_NAME': event,
         'GITHUB_SHA': _git(repo, 'rev-parse', 'HEAD'),
-        'PUSH_BEFORE': before,
+        'CI_BASE_SHA': before,
         'GITHUB_OUTPUT': str(repo / 'output'),
         'GITHUB_STEP_SUMMARY': str(repo / 'summary'),
     }
@@ -59,20 +59,22 @@ def _select(
 @pytest.mark.parametrize(
     ['path', 'enabled'],
     [
-        ('frontend/index.html', {'controller'}),
+        ('frontend/index.html', {'controller_checks', 'controller_image'}),
         ('tools/author_mcp/a.py', {'author_mcp'}),
-        ('backend/main.py', {'controller', 'author_mcp'}),
-        ('backend/alembic/versions/x.py', {'controller', 'author_mcp'}),
+        ('backend/main.py', {'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
+        ('backend/alembic/versions/x.py', {'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
         ('deploy/seaweedfs-loopback.json', {'controller', 'author_mcp'}),
         ('deploy/compose.ci.yml', {'controller', 'author_mcp'}),
-        ('.python-version', {'common', 'controller', 'author_mcp'}),
-        ('.dockerignore', {'common', 'controller', 'author_mcp'}),
-        ('.github/workflows/ci.yml', {'common', 'controller', 'author_mcp'}),
-        ('README.md', set()),
+        ('.python-version', {'common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
+        ('.dockerignore', {'common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
+        ('.github/workflows/ci.yml', {'common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
+        ('README.md', {'controller_image'}),
+        ('docs/notes.md', set()),
+        ('tests/conftest.py', {'controller', 'controller_checks', 'author_mcp'}),
     ],
 )
-def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
-    """Select all applicable jobs across the full push, even after an empty tip commit."""
+def test_selects_ci_for_pull_request(repo: Path, path: str, enabled: set[str]) -> None:
+    """Select applicable jobs across the full pull request, even after an empty tip commit."""
     before = _git(repo, 'rev-parse', 'HEAD')
     changed = repo / path
     changed.parent.mkdir(parents=True, exist_ok=True)
@@ -81,12 +83,27 @@ def test_selects_ci_for_push(repo: Path, path: str, enabled: set[str]) -> None:
     _git(repo, 'commit', '-qm', 'Change path')
     _git(repo, 'commit', '-qm', 'Empty tip', '--allow-empty')
 
-    result = _select(repo, 'push', before)
+    result = _select(repo, 'pull_request', before)
 
     assert result.returncode == 0, result.stdout
     outputs = dict(line.split('=', 1) for line in (repo / 'output').read_text().splitlines())
-    assert set(outputs) == {'common', 'controller', 'author_mcp'}
+    assert set(outputs) == {'common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'}
     assert {key for key, value in outputs.items() if value == 'true'} == enabled
+
+
+@pytest.mark.parametrize('event', ['push', 'merge_group', 'workflow_dispatch'])
+def test_non_pr_run_selects_every_job_for_docs_only_changes(repo: Path, event: str) -> None:
+    """Main and the queue run all jobs even for a docs-only diff."""
+    base = _git(repo, 'rev-parse', 'HEAD')
+    (repo / 'docs.md').touch()
+    _git(repo, 'add', 'docs.md')
+    _git(repo, 'commit', '-qm', 'Docs only')
+    result = _select(repo, event, base, ref='refs/heads/main')
+    assert result.returncode == 0, result.stdout
+    outputs = dict(line.split('=', 1) for line in (repo / 'output').read_text().splitlines())
+    assert outputs == dict.fromkeys(
+        ('common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'), 'true'
+    )
 
 
 @pytest.mark.parametrize('ref', ['refs/heads/main', None], ids=['full-ref', 'name-only'])

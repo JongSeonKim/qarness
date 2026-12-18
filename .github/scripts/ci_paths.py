@@ -46,7 +46,7 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
         if dispatch_branch_ref() != 'refs/heads/main':
             raise ValueError('workflow_dispatch is allowed only on main')
         before = git('rev-parse', '--verify', f'{head}^1').decode().strip()
-    elif event != 'push':
+    elif event not in ('push', 'pull_request', 'merge_group'):
         raise ValueError(f'unsupported event: {event}')
 
     for sha in (before, head):
@@ -60,24 +60,21 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
     return before, [os.fsdecode(path) for path in paths.split(b'\0') if path]
 
 
-def scopes(paths: list[str]) -> dict[str, bool]:
-    common = any(path in COMMON_FILES or path.startswith('.github/') for path in paths)
-    controller = any(
-        path in CONTROLLER_FILES
-        or path.startswith(('backend/', 'frontend/', 'tests/', 'deploy/controller/'))
-        or (path.startswith('deploy/compose.') and path.count('/') == 1)
-        for path in paths
-    )
-    author_mcp = any(
-        path in CONTROLLER_FILES
-        or path.startswith(('tools/author_mcp/', 'backend/', 'tests/'))
-        or path == 'deploy/compose.ci.yml'
-        for path in paths
-    )
+def scopes(paths: list[str], event: str) -> dict[str, bool]:
+    common = event != 'pull_request' or any(path in COMMON_FILES or path.startswith('.github/') for path in paths)
+    backend = any(path.startswith('backend/') or path == 'alembic.ini' for path in paths)
+    web = any(path.startswith('frontend/') for path in paths)
+    tests = any(path.startswith('tests/') for path in paths)
+    compose = any(path.startswith('deploy/compose.') and path.count('/') == 1 for path in paths)
+    test_stack = any(path in CONTROLLER_FILES or path == 'deploy/compose.ci.yml' for path in paths)
+    image = any(path == 'README.md' or path.startswith('deploy/controller/') for path in paths)
+    author_mcp = any(path.startswith('tools/author_mcp/') for path in paths)
     return {
         'common': common,
-        'controller': controller or common,
-        'author_mcp': author_mcp or common,
+        'controller': common or backend or tests or compose or test_stack,
+        'controller_checks': common or backend or web or tests,
+        'controller_image': common or backend or web or image,
+        'author_mcp': common or backend or tests or test_stack or author_mcp,
     }
 
 
@@ -85,14 +82,15 @@ def main() -> int:
     summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
     head = os.environ['GITHUB_SHA']
     try:
-        before, paths = changed_paths(os.environ['GITHUB_EVENT_NAME'], os.environ.get('PUSH_BEFORE', ''), head)
+        event = os.environ['GITHUB_EVENT_NAME']
+        before, paths = changed_paths(event, os.environ.get('CI_BASE_SHA', ''), head)
     except (ValueError, subprocess.CalledProcessError) as error:
         with summary.open('a', encoding='utf-8') as stream:
             print(f'CI path selection failed: {error}', file=stream)
         print(f'CI path selection failed: {error}')
         return 1
 
-    selected = scopes(paths)
+    selected = scopes(paths, event)
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
         for name, enabled in selected.items():
             print(f'{name}={str(enabled).lower()}', file=output)
@@ -100,12 +98,12 @@ def main() -> int:
     with summary.open('a', encoding='utf-8') as stream:
         print('### CI path selection\n', file=stream)
         print(f'- Base: `{before}`. Target: `{head}`.', file=stream)
-        print(f'- Compared paths: {len(paths)}. Common paths changed: {selected["common"]}.', file=stream)
+        print(f'- Compared paths: {len(paths)}. Event: {event}.', file=stream)
         print('- Always run: path selection, full-history Gitleaks, boundaries and Alembic baseline.', file=stream)
-        controller = 'selected' if selected['controller'] else 'skipped (no controller or common paths changed)'
-        print(f'- Controller: {controller}.', file=stream)
-        wheel = 'selected' if selected['author_mcp'] else 'skipped (no author MCP or test controller paths changed)'
-        print(f'- Author MCP wheel: {wheel}.', file=stream)
+        for name, enabled in selected.items():
+            if name != 'common':
+                status = 'selected' if enabled else 'outside the pull request change scope'
+                print(f'- {name}: {status}.', file=stream)
     return 0
 
 

@@ -89,10 +89,14 @@ def inside(root: Path, value: str) -> bool:
     return not Path(value).is_absolute() and (root / value).resolve().is_relative_to(root)
 
 
-CONTROLLER_JOBS = ('controller-checks', 'controller-tests', 'controller-image')
-SCOPED_JOBS = dict.fromkeys(CONTROLLER_JOBS, 'controller') | {'author-mcp-wheel': 'author_mcp'}
+SCOPED_JOBS = {
+    'controller-checks': 'controller_checks',
+    'controller-tests': 'controller',
+    'controller-image': 'controller_image',
+    'author-mcp-wheel': 'author_mcp',
+}
 CI_JOBS = ('paths', 'boundaries', 'secrets', *SCOPED_JOBS)
-PATH_OUTPUTS = ('common', 'controller', 'author_mcp')
+PATH_OUTPUTS = ('common', *SCOPED_JOBS.values())
 
 
 def _required_jobs(jobs: dict[str, Any], required: tuple[str, ...], relative: Path) -> Iterator[str]:
@@ -136,8 +140,13 @@ def _verification_policy(workflow: dict[str, Any], relative: Path) -> Iterator[s
         yield f'{relative}: verification must grant only contents: read'
     events = workflow.get('on')
     jobs = workflow.get('jobs', {})
-    if events != {'push': {'branches': ['main']}, 'workflow_dispatch': ''}:
-        yield f'{relative}: CI must run only for main pushes and workflow_dispatch'
+    if events != {
+        'push': {'branches': ['main']},
+        'pull_request': {'branches': ['main']},
+        'merge_group': {'types': ['checks_requested']},
+        'workflow_dispatch': '',
+    }:
+        yield f'{relative}: CI must use the approved main, pull request, merge queue and manual triggers'
     yield from _required_jobs(jobs, CI_JOBS, relative)
     yield from _ci_conditions(jobs, relative)
 
