@@ -219,8 +219,9 @@ async def test_empty_instance_and_concurrent_cli(
         async with AsyncExitStack() as stack:
             async with isolated_db.begin() as blocker:
                 await blocker.execute(text('SELECT singleton FROM instance FOR UPDATE'))
+                cli_deadline = asyncio.get_running_loop().time() + 15
                 try:
-                    async with asyncio.timeout(15):
+                    async with asyncio.timeout_at(cli_deadline):
                         contenders = [
                             await stack.enter_async_context(_start_tty_cli(isolated_db, email))
                             for email in ('OWNER@example.org', 'other@example.org')
@@ -232,8 +233,9 @@ async def test_empty_instance_and_concurrent_cli(
                 # Both commands are ready to accept confirmation and proceed to the database lock.
                 for _, terminal in contenders:
                     os.write(terminal, _PASSWORD)
-                await _wait_for_instance_waiters(isolated_db)
-            async with asyncio.timeout(15):
+                async with asyncio.timeout_at(cli_deadline):
+                    await _wait_for_instance_waiters(isolated_db)
+            async with asyncio.timeout_at(cli_deadline):
                 responses = await asyncio.gather(*(process.communicate() for process, _ in contenders))
             # The terminal receives no output from the CLI, so any readable data is input echo.
             assert not io_select.select([terminal for _, terminal in contenders], [], [], 0)[0]
