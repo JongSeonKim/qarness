@@ -21,6 +21,7 @@ jobs:
       common: ${{ steps.paths.outputs.common }}
       author_mcp: ${{ steps.paths.outputs.author_mcp }}
       controller: ${{ steps.paths.outputs.controller }}
+      shard-timings: ${{ steps.shard-timings.outputs.timings }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +31,15 @@ jobs:
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: python3 .github/scripts/ci_paths.py
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.paths.outputs.controller == 'true'
+        with:
+          path: .ci-controller-timings.json
+          key: controller-test-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: controller-test-timings-v1-
+      - id: shard-timings
+        if: steps.paths.outputs.controller == 'true'
+        run: python3 .github/scripts/ci_shard_reports.py
 
   boundaries:
     needs: paths
@@ -103,6 +113,10 @@ jobs:
     needs: paths
     if: needs.paths.outputs.controller == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,12 +139,22 @@ jobs:
       - name: Run PostgreSQL tests and check Alembic drift
         run: |
           echo "Available runner CPUs: $(nproc)"
-          uv run --no-sync pytest tests --durations=20
+          uv run --no-sync pytest tests -p tests.support.controller_shard --durations=20 --max-worker-restart=0
         env:
           QARNESS_WEB_TEST_POSTGRES: "1"
           QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"
+          CI_SHARD_INDEX: ${{ matrix.shard }}
+          CI_SHARD_COUNT: 2
+          CI_SHARD_TIMINGS: ${{ needs.paths.outputs.shard-timings }}
+          CI_SHARD_REPORT: ci-controller-shards/shard-${{ matrix.shard }}.json
       - if: always()
         run: bash .github/scripts/test_stack.sh down
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: controller-shard-${{ matrix.shard }}
+          overwrite: true
+          path: ci-controller-shards/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
 
   controller-image:
     needs: paths
@@ -196,6 +220,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.paths.outputs.controller == 'true' && needs.controller-tests.result == 'success'
+        with:
+          pattern: controller-shard-*
+          path: ci-controller-shards
+          merge-multiple: true
       - run: python3 .github/scripts/ci_results.py
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
+          CI_SHARD_REPORTS: ci-controller-shards
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.paths.outputs.controller == 'true' && github.ref == 'refs/heads/main'
+        with:
+          path: .ci-controller-timings.json
+          key: controller-test-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
