@@ -14,7 +14,7 @@ import sys
 import termios
 import uuid
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -753,6 +753,36 @@ def _projection_cases() -> list[tuple[str, list[tuple[str, str]]]]:
     return [*reads.items(), *writes]
 
 
+@contextlib.contextmanager
+def _output_change(controller: Controller, variation: str, token: str) -> Iterator[None]:
+    """Limit a one-shot response change to one call, even if it never reaches HTTP."""
+    assert controller.transform is None
+    controller.transform = lambda data: _change_output(data, variation, token)
+    try:
+        yield
+        assert controller.transform is None
+    finally:
+        controller.transform = None
+
+
+async def test_output_change_isolated_after_unsent_call(
+    installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
+) -> None:
+    """An abandoned change must not corrupt the next baseline or its transformed response."""
+    _, token = await _issue(controller)
+    port, secrets = vault
+    secrets[controller.origin] = token
+    request = _arguments(controller)['tool_get']
+    async with _stdio(installation, controller, port, token) as server:
+        with pytest.raises(RuntimeError, match='before HTTP'), _output_change(controller, 'bad_boolean', token):
+            raise RuntimeError('before HTTP')
+        baseline = await server.call('tool_get', request)
+        assert not baseline['isError']
+        with _output_change(controller, 'reflected_key_in_extra', token):
+            result = await server.call('tool_get', request)
+        _is_error(result, 502, 'INVALID_RESPONSE')
+
+
 @pytest.mark.parametrize(('tool', 'cases'), _projection_cases())
 async def test_installed_output_projection_contract(
     installation: tuple[Path, Path, Path],
@@ -772,9 +802,8 @@ async def test_installed_output_projection_contract(
             with subtests.test(variation=variation, outcome=outcome):
                 expected = await server.call(tool, request)
                 assert not expected['isError']
-                controller.transform = lambda data, change=variation: _change_output(data, change, token)
-                result = await server.call(tool, request)
-                assert controller.transform is None
+                with _output_change(controller, variation, token):
+                    result = await server.call(tool, request)
                 if outcome == 'projected':
                     assert not result['isError']
                     assert result['structuredContent'] == expected['structuredContent']
