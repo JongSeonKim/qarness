@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import subprocess
 import time
 
@@ -73,7 +74,6 @@ def test_start_time_write_failure_warns(workflow_jobs: dict, job: str, tmp_path:
     assert UNAVAILABLE in outcome.stdout
 
 
-@pytest.mark.parametrize('job', JOBS)
 @pytest.mark.parametrize(
     'start',
     ['', 'invalid', '-1', '999999999999999999999999999'],
@@ -84,6 +84,23 @@ def test_start_time_write_failure_warns(workflow_jobs: dict, job: str, tmp_path:
         'future',
     ],
 )
+def test_invalid_start_time_parser(
+    start: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exercise all invalid clock inputs directly through the shared script."""
+    summary = tmp_path / 'summary.md'
+    monkeypatch.setenv('GITHUB_JOB', 'paths')
+    monkeypatch.setenv('CI_JOB_STARTED_NS', start)
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
+    runpy.run_path(str(ROOT / '.github/scripts/ci_time_budget.py'), run_name='__main__')
+    output = capsys.readouterr().out
+    assert UNAVAILABLE in output
+    assert OVER_BUDGET not in output
+    assert not summary.exists()
+
+
+@pytest.mark.parametrize('job', JOBS)
+@pytest.mark.parametrize('start', ['', 'invalid'], ids=['empty', 'malformed'])
 def test_invalid_start_time_warns(workflow_jobs: dict, job: str, start: str, tmp_path: Path) -> None:
     """Bad timing data emits a telemetry warning without changing the job conclusion."""
     summary = tmp_path / 'summary.md'
