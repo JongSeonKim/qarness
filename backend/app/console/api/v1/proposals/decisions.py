@@ -2,17 +2,38 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from backend.app.console.api.authorized_writes import ProposalDecisionWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.proposals import DecisionResult, Proposal, ProposalList, ProposalQuery
 from backend.app.console.service import proposals
-from backend.app.user.security import ProjectProposalsReader, ProposalReader, RequireOrigin
+from backend.app.user.security.session import (
+    Principal,
+    RequireOrigin,
+    authorize_project_read,
+    authorize_qa_read,
+    require_human_credential,
+)
 from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter()
+
+
+async def _read_proposal(request: Request, db: CurrentReadSession, proposal_id: UUID) -> Principal:
+    # Validate the path ID before either authorization check.
+    require_human_credential(request)
+    return await authorize_qa_read(request, db)
+
+
+async def _read_project_proposals(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
+    require_human_credential(request)
+    return await authorize_project_read(request, db, project_id)
+
+
+ProposalReader = Annotated[Principal, Depends(_read_proposal)]
+ProjectProposalsReader = Annotated[Principal, Depends(_read_project_proposals)]
 
 
 @router.get('/projects/{project_id}/proposals', responses=CATALOG_ERRORS, response_model_exclude_unset=True)

@@ -17,7 +17,7 @@ from backend.app.console.schema.catalog import (
     ToolInput,
 )
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
-from backend.app.user.security import AuthorizedWrite, authorize_write
+from backend.app.user.security.session import AuthorizedWrite, authorize_write
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
 

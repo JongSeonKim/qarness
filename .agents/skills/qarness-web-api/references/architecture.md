@@ -30,10 +30,13 @@ Create `api/`, `schema/`, `domain/`, `service/`, `crud/` and `model/` as
 packages within the owning feature when the layer has a responsibility.
 Keep console routes in `console/api/` and call other features through their
 public services. Routes import console schemas, use cases, HTTP response
-helpers and FastAPI dependency types. The `user/security/` dependencies
+helpers and FastAPI dependency types. The `user/security/session.py` dependencies
 interpret the cookie and tab header, enforce Origin and perform the first
 session and permission checks. They use the framework-independent session
-and permission functions in `user/service/sessions.py`. Validate body and
+and permission functions in `user/service/sessions.py`. The
+`user/security/author.py` dependency authenticates author bearer credentials.
+Proposal read dependencies in `console/api/` compose the shared human
+credential and read authorization checks. Validate body and
 path fields before authentication where the endpoint gives validation
 errors precedence. Console write dependencies declare their concrete body
 and path parameter types and delegate authorization to user security. Each

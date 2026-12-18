@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema.audit import AuditPage, AuditQuery
 from backend.app.console.service import audit
-from backend.app.user.security import SystemReader
+from backend.app.user.security.session import SystemReader
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.audit_cursor import CurrentAuditCursorSettings
 from backend.database.db import CurrentReadSession
