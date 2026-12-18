@@ -35,7 +35,10 @@ def _run_shard(directory: Path, index: int, failure: str) -> subprocess.Complete
     )
 
 
-@pytest.mark.parametrize('failure', ['pytest-exit', 'session-exitstatus', 'workeroutput-exitstatus'])
+@pytest.mark.parametrize(
+    'failure',
+    ['pytest-exit', 'session-exitstatus', 'workeroutput-exitstatus', 'late-session-exit', 'missing-final-status'],
+)
 def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(tmp_path: Path, failure: str) -> None:
     """A worker's nonzero exit fails the shard even after reporting every passing test."""
     (tmp_path / 'pytest.ini').write_text('[pytest]\n')
@@ -56,8 +59,26 @@ def pytest_runtestloop(session):
     return result
 
 
-@pytest.hookimpl(tryfirst=True)
+@pytest.hookimpl(wrapper=True)
 def pytest_sessionfinish(session):
+    result = yield
+    worker = getattr(session.config, 'workerinput', {}).get('workerid')
+    if worker == 'gw0' and os.environ['TEST_WORKER_FAILURE'] == 'late-session-exit':
+        pytest.exit('injected late exit', returncode=1)
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_cmdline_main(config):
+    result = yield
+    worker = getattr(config, 'workerinput', {}).get('workerid')
+    if worker == 'gw0' and os.environ['TEST_WORKER_FAILURE'] == 'missing-final-status':
+        raise RuntimeError('injected failure before pytest returns')
+    return result
+
+
+@pytest.hookimpl(tryfirst=True, specname='pytest_sessionfinish')
+def pytest_inject_exitstatus(session):
     worker = getattr(session.config, 'workerinput', {}).get('workerid')
     if worker == 'gw0':
         match os.environ['TEST_WORKER_FAILURE']:

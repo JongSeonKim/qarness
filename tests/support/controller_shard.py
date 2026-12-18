@@ -9,11 +9,14 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 from sys import float_info
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from xdist.workermanage import WorkerController
 
 
@@ -57,6 +60,8 @@ class ControllerShard:
         self.calls: Counter[str] = Counter()
         self.durations: dict[str, float] = defaultdict(float)
         self.failed = False
+        self.exit_directory: Path | None = None
+        self.worker_exit_files: list[Path] = []
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -79,6 +84,13 @@ class ControllerShard:
             self.calls[report.nodeid] += 1
 
     @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node: WorkerController) -> None:
+        assert self.exit_directory is not None
+        exit_file = self.exit_directory / str(node.workerinput['workerid'])
+        self.worker_exit_files.append(exit_file)
+        node.workerinput['controller_shard_exit_file'] = str(exit_file)
+
+    @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: WorkerController, error: object) -> None:
         output = getattr(node, 'workeroutput', {})
         data = output.get('controller_shard')
@@ -90,19 +102,30 @@ class ControllerShard:
 
     @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
-        exited_cleanly = exitstatus == pytest.ExitCode.OK and session.exitstatus == pytest.ExitCode.OK
         if hasattr(session.config, 'workeroutput'):
             session.config.workeroutput['controller_shard'] = {
                 'collection': self.collection,
-                'failed': self.failed or not exited_cleanly,
+                'failed': self.failed or exitstatus != pytest.ExitCode.OK or session.exitstatus != pytest.ExitCode.OK,
             }
-            return
-        if not exited_cleanly:
-            return
-        if self.failed or self.collection is None or set(self.calls.values()) != {1}:
+
+    def _workers_exited_cleanly(self) -> bool:
+        try:
+            return all(file.read_bytes() == b'0' for file in self.worker_exit_files)
+        except OSError:
+            return False
+
+    def finish(self, exitstatus: int) -> int:
+        """Write the successful shard report after xdist has torn down its workers."""
+        if exitstatus != pytest.ExitCode.OK:
+            return exitstatus
+        if (
+            self.failed
+            or not self._workers_exited_cleanly()
+            or self.collection is None
+            or set(self.calls.values()) != {1}
+        ):
             print('Controller shard has a skip, failed worker, or incomplete or duplicate test executions.')
-            session.exitstatus = pytest.ExitCode.TESTS_FAILED
-            return
+            return pytest.ExitCode.TESTS_FAILED
         self.report.parent.mkdir(parents=True, exist_ok=True)
         self.report.write_text(
             json.dumps({
@@ -111,16 +134,31 @@ class ControllerShard:
             }),
             encoding='utf-8',
         )
+        return exitstatus
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    """Enable the shard plugin only for an explicit CI shard invocation."""
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_cmdline_main(config: pytest.Config) -> Generator[None, int, int]:
+    """Observe pytest's return code after session-finish hooks and teardown."""
     count = int(os.environ['CI_SHARD_COUNT'])
     index = int(os.environ['CI_SHARD_INDEX'])
     if count < 2 or not 0 <= index < count:
         raise pytest.UsageError('Invalid controller shard count or index')
-    config.pluginmanager.register(
-        ControllerShard(
-            index, count, _timings(os.environ.get('CI_SHARD_TIMINGS', '')), Path(os.environ['CI_SHARD_REPORT'])
-        )
+    shard = ControllerShard(
+        index, count, _timings(os.environ.get('CI_SHARD_TIMINGS', '')), Path(os.environ['CI_SHARD_REPORT'])
     )
+    config.pluginmanager.register(shard)
+
+    if hasattr(config, 'workerinput'):
+        exitstatus = yield
+        # xdist can send workerfinished before an outer session-finish hook changes the status.
+        exit_file = Path(config.workerinput['controller_shard_exit_file'])
+        pending = exit_file.with_suffix('.tmp')
+        pending.write_text(str(int(exitstatus)), encoding='ascii')
+        pending.replace(exit_file)
+        return exitstatus
+
+    with TemporaryDirectory(prefix='pytest-shard-exits-') as directory:
+        shard.exit_directory = Path(directory)
+        exitstatus = yield
+        return shard.finish(exitstatus)
