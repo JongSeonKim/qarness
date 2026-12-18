@@ -15,6 +15,7 @@ _PROGRESS = re.compile(
     r'Creating|Created|Starting|Started|Healthy)\b'
 )
 _CONTAINER_ACTIONS = {'create', 'start', 'health_status: healthy'}
+_CONTAINER_SERVICES = {'postgres', 'seaweedfs'}
 
 
 def warn() -> None:
@@ -76,7 +77,7 @@ def _engine_events(start: str, returned: str) -> list[tuple[str, str, float]]:
         event = json.loads(line)
         if event['Action'] in _CONTAINER_ACTIONS:
             service = event['Actor']['Attributes']['com.docker.compose.service']
-            if service in ('postgres', 'seaweedfs'):
+            if service in _CONTAINER_SERVICES:
                 events.append((service, event['Action'], event['timeNano'] / 1e9))
     return events
 
@@ -122,7 +123,9 @@ def summarize(state: Path, summary: Path) -> None:
         lines.extend(
             f'| {service} | {action} | {at - start:.2f} | {at - start:.2f} |' for service, action, at in events
         )
-        if len(events) < 6:
+        observed = {(service, action) for service, action, _ in events}
+        expected = {(service, action) for service in _CONTAINER_SERVICES for action in _CONTAINER_ACTIONS}
+        if not expected <= observed:
             warn()
             lines.append('| Containers | Engine events incomplete | | |')
     except OSError, TypeError, ValueError:

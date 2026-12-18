@@ -5,9 +5,12 @@ import sys
 import time
 
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from tests.support import ci_setup_timing
 from tests.support.ci_setup_timing import setup_phase
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -112,6 +115,34 @@ def test_observer_failure_preserves_compose_conclusion(tmp_path: Path, compose_s
     assert result.returncode == compose_status
 
 
+def test_duplicate_engine_event_does_not_hide_missing_service_event(tmp_path: Path) -> None:
+    """Every service needs its own creation, startup, and healthy event."""
+    (tmp_path / 'started').write_text('10')
+    (tmp_path / 'returned').write_text('15')
+    (tmp_path / 'ready').write_text('12')
+    (tmp_path / 'progress.jsonl').touch()
+    events = [
+        ('postgres', 'create', 11),
+        ('postgres', 'start', 12),
+        ('postgres', 'health_status: healthy', 13),
+        ('postgres', 'health_status: healthy', 14),
+        ('seaweedfs', 'start', 12),
+        ('seaweedfs', 'health_status: healthy', 14),
+    ]
+    (tmp_path / 'engine.json').write_text(json.dumps(events))
+    summary = tmp_path / 'summary'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), 'summary'],
+        env={**os.environ, 'QARNESS_CI_COMPOSE_STATE': str(tmp_path), 'GITHUB_STEP_SUMMARY': str(summary)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert 'CI timing telemetry unavailable' in result.stdout
+    assert 'Engine events incomplete' in summary.read_text()
+
+
 def test_pytest_setup_summary_preserves_operation_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The attempted phase remains failed with either a working or unavailable summary."""
     summary = tmp_path / 'summary'
@@ -127,3 +158,29 @@ def test_pytest_setup_summary_preserves_operation_failure(tmp_path: Path, monkey
         raise RuntimeError('migration failed')
     with setup_phase('PostgreSQL'):
         pass
+
+
+@pytest.mark.parametrize('clock_calls', [[OSError('clock unavailable')], [1.0, OSError('clock unavailable')]])
+@pytest.mark.parametrize('migration_fails', [False, True])
+def test_setup_clock_failure_preserves_operation_outcome(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    clock_calls: list[float | OSError],
+    *,
+    migration_fails: bool,
+) -> None:
+    """A clock error on entry or exit preserves both success and the original exception."""
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(tmp_path / 'summary'))
+    monkeypatch.setattr(ci_setup_timing, 'time', SimpleNamespace(monotonic=Mock(side_effect=clock_calls)))
+    migration_error = RuntimeError('migration failed')
+    migration = Mock(side_effect=migration_error if migration_fails else None)
+    if migration_fails:
+        with pytest.raises(RuntimeError) as failure, setup_phase('Alembic'):
+            migration()
+        assert failure.value is migration_error
+    else:
+        with setup_phase('Alembic'):
+            migration()
+    migration.assert_called_once_with()
+    assert 'CI timing telemetry unavailable' in capsys.readouterr().out
