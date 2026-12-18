@@ -23,9 +23,12 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 async def check_session_reset(postgres_enabled: None) -> AsyncGenerator[list[tuple[AsyncConnection, int]]]:
     """Inspect the worker database after the preceding test scope has torn down."""
-    leaked: list[tuple[AsyncConnection, int]] = []
+    pool = async_engine.pool
+    observed: list[tuple[AsyncConnection, int]] = []
     try:
-        yield leaked
+        yield observed
+        if all(connection.closed for connection, _ in observed):
+            assert async_engine.pool is pool, 'Closing connections normally must preserve the pool'
         async with async_engine.connect() as next_test, async_engine.connect() as other:
             state = (
                 await next_test.scalar(text('SHOW lock_timeout')),
@@ -35,12 +38,12 @@ async def check_session_reset(postgres_enabled: None) -> AsyncGenerator[list[tup
             assert state == ('0', True, True), (
                 'The next test must see default settings, no temp table, and an unlocked key'
             )
-            for _, pid in leaked:
+            for _, pid in observed:
                 assert (
                     await other.scalar(text('SELECT pid FROM pg_stat_activity WHERE pid = :pid'), {'pid': pid}) is None
                 )
     finally:
-        for connection, _ in leaked:
+        for connection, _ in observed:
             await connection.close()
 
 
@@ -73,6 +76,27 @@ async def test_worker_reset_closes_unreturned_connection(
     await connection.execute(text('CREATE TEMP TABLE worker_reset_probe (value integer)'))
     await connection.commit()
     await connection.execute(text('SELECT 1'))
+
+
+@pytest.mark.parametrize('close_connection', [True, False], ids=['closed', 'unreturned'])
+async def test_worker_reset_tracks_detached_connection(
+    observed_worker_db: async_sessionmaker[AsyncSession],
+    check_session_reset: list[tuple[AsyncConnection, int]],
+    *,
+    close_connection: bool,
+) -> None:
+    """Keep the pool on normal close and clean up a detached backend left open by the test."""
+    connection = await async_engine.connect()
+    pid = await connection.scalar(text('SELECT pg_backend_pid()'))
+    check_session_reset.append((connection, pid))
+    await connection.run_sync(lambda sync_connection: sync_connection.detach())
+    await connection.execute(text('SELECT pg_advisory_lock(48213)'))
+    await connection.execute(text("SET lock_timeout = '137ms'"))
+    await connection.execute(text('CREATE TEMP TABLE worker_reset_probe (value integer)'))
+    await connection.commit()
+    await connection.execute(text('SELECT 1'))
+    if close_connection:
+        await connection.close()
 
 
 async def test_worker_pool_reprepares_queries_on_the_same_connection(

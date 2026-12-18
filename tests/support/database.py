@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from sqlalchemy import URL, delete, event, inspect, table, text
@@ -38,9 +39,15 @@ def reset_statement(connection: Connection) -> Delete:
     return deletes[-1].add_cte(*(statement.cte() for statement in deletes[:-1]))
 
 
-def configure_worker_pool(engine: AsyncEngine) -> set[ConnectionPoolEntry]:
-    """Reset returned PostgreSQL sessions and track any test connections still checked out."""
-    checked_out: set[ConnectionPoolEntry] = set()
+@dataclass(slots=True)
+class WorkerConnections:
+    checked_out: set[ConnectionPoolEntry] = field(default_factory=set)
+    detached: set[AsyncAdapt_asyncpg_connection] = field(default_factory=set)
+
+
+def configure_worker_pool(engine: AsyncEngine) -> WorkerConnections:
+    """Reset returned PostgreSQL sessions and track any test connections left open."""
+    connections = WorkerConnections()
 
     @event.listens_for(engine.sync_engine, 'do_connect')
     def disable_prepared_caches(
@@ -51,7 +58,7 @@ def configure_worker_pool(engine: AsyncEngine) -> set[ConnectionPoolEntry]:
 
     @event.listens_for(engine.sync_engine, 'checkout')
     def track_checkout(_connection: AsyncAdapt_asyncpg_connection, entry: ConnectionPoolEntry, _proxy: object) -> None:
-        checked_out.add(entry)
+        connections.checked_out.add(entry)
 
     @event.listens_for(engine.sync_engine, 'reset')
     def discard_session(
@@ -64,19 +71,31 @@ def configure_worker_pool(engine: AsyncEngine) -> set[ConnectionPoolEntry]:
 
     @event.listens_for(engine.sync_engine, 'checkin')
     def track_checkin(_connection: AsyncAdapt_asyncpg_connection | None, entry: ConnectionPoolEntry) -> None:
-        checked_out.discard(entry)
+        connections.checked_out.discard(entry)
 
-    return checked_out
+    @event.listens_for(engine.sync_engine, 'detach')
+    def track_detach(connection: AsyncAdapt_asyncpg_connection, entry: ConnectionPoolEntry) -> None:
+        # The pool can reuse the entry while the detached DBAPI connection is still open.
+        connections.checked_out.discard(entry)
+        connections.detached.add(connection)
+
+    @event.listens_for(engine.sync_engine, 'close_detached')
+    def track_detached_close(connection: AsyncAdapt_asyncpg_connection) -> None:
+        connections.detached.discard(connection)
+
+    return connections
 
 
-async def dispose_with_checked_out_connections(engine: AsyncEngine, checked_out: set[ConnectionPoolEntry]) -> None:
-    """Close both the idle pool and sessions that did not check in."""
+async def dispose_with_open_connections(engine: AsyncEngine, connections: WorkerConnections) -> None:
+    """Close both the idle pool and any sessions the test left open."""
 
     def invalidate_leftovers(_engine: Engine) -> None:
-        # Disposal closes idle connections. Explicitly close sessions a test did not return.
-        for entry in tuple(checked_out):
+        for entry in tuple(connections.checked_out):
             entry.invalidate()
-        checked_out.clear()
+        connections.checked_out.clear()
+        for connection in tuple(connections.detached):
+            connection.terminate()
+            connections.detached.discard(connection)
 
     event.listen(engine.sync_engine, 'engine_disposed', invalidate_leftovers)
     try:
