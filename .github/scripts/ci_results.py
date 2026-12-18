@@ -3,6 +3,10 @@
 import json
 import os
 
+from pathlib import Path
+
+from ci_shard_reports import verify_reports
+
 CONTROLLER = ('controller-checks', 'controller-tests', 'controller-image')
 PATH_OUTPUTS = ('common', 'controller', 'author_mcp')
 
@@ -25,6 +29,12 @@ def main() -> int:
         actual = needs.get(name, {}).get('result', 'missing')
         if actual != wanted:
             print(f'{name}: expected {wanted}, got {actual}')
+            failed = True
+    if not failed and outputs.get('controller') == 'true':
+        try:
+            verify_reports(Path(os.environ.get('CI_SHARD_REPORTS', '.ci-controller-shards')))
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            print(f'Controller shard verification failed: {error}')
             failed = True
     return int(failed)
 

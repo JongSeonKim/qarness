@@ -145,8 +145,13 @@ def test_controller_image_cache_summary(
     assert f'BuildKit cache: {expected}' in summary.read_text()
 
 
-def test_controller_tests_summary_labels_shard_zero(workflow_jobs: dict, tmp_path: Path) -> None:
-    """The first shard's zero-based index appears in its CI summary."""
+@pytest.mark.parametrize('shard', [0, 1])
+def test_controller_tests_summary_labels_shard(workflow_jobs: dict, tmp_path: Path, shard: int) -> None:
+    """The shard's actual matrix value appears in its CI summary."""
+    steps = workflow_jobs['controller-tests']['steps']
+    test_step = next(step for step in steps if step.get('name') == 'Run PostgreSQL tests and check Alembic drift')
+    report_step = next(step for step in steps if step.get('name') == 'Report job time budget')
+    assert report_step['env']['CI_CONTROLLER_TEST_SHARD'] == test_step['env']['CI_SHARD_INDEX']
     summary = tmp_path / 'summary.md'
     outcome = _step(
         workflow_jobs,
@@ -155,8 +160,8 @@ def test_controller_tests_summary_labels_shard_zero(workflow_jobs: dict, tmp_pat
         {
             'CI_JOB_STARTED_NS': str(time.monotonic_ns()),
             'GITHUB_STEP_SUMMARY': str(summary),
-            'CI_CONTROLLER_TEST_SHARD': '0',
+            'CI_CONTROLLER_TEST_SHARD': str(shard),
         },
     )
     assert outcome.returncode == 0
-    assert 'controller-tests (shard 0) took' in summary.read_text()
+    assert f'controller-tests (shard {shard}) took' in summary.read_text()
