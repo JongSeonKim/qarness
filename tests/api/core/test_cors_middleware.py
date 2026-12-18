@@ -7,6 +7,8 @@ import pytest
 from backend.core import registrar
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi import FastAPI
 
     from backend.common.response.openapi import OpenAPIResponses
@@ -15,7 +17,9 @@ pytestmark = pytest.mark.api
 
 
 @pytest.mark.parametrize('origin', ['https://web.example', 'https://untrusted.example'])
-async def test_cors_uses_one_policy_for_success_preflight_and_500(origin: str, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_cors_uses_one_policy_for_success_preflight_and_500(
+    fresh_http_app: Callable[[], FastAPI], origin: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Apply the configured allowlist even when Starlette answers outside the CORS middleware."""
     allowed_origin = 'https://web.example'
     monkeypatch.setattr(registrar.settings, 'CORS_ALLOWED_ORIGINS', [allowed_origin])
@@ -28,7 +32,7 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(origin: str, m
             raise RuntimeError('unexpected failure')
 
     monkeypatch.setattr(registrar, 'include_routers', include_fixture_route)
-    app = registrar.register_app()
+    app = fresh_http_app()
 
     headers = {'Origin': origin}
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
@@ -51,7 +55,9 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(origin: str, m
             assert response.headers['access-control-allow-credentials'] == 'true'
 
 
-async def test_route_body_limit_refusal_carries_cors(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_route_body_limit_refusal_carries_cors(
+    fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Collect route limits at assembly and let browsers read a rejection from the outer body gate."""
     from fastapi import APIRouter, Depends
 
@@ -73,7 +79,7 @@ async def test_route_body_limit_refusal_carries_cors(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(registrar, 'include_routers', include_routers)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='https://api.example'
+        transport=httpx.ASGITransport(app=fresh_http_app()), base_url='https://api.example'
     ) as client:
         response = await client.post('/api/v1/example/items', headers={'Origin': origin}, content=b'12')
 

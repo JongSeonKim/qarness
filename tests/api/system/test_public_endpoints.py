@@ -9,6 +9,8 @@ import yaml
 from backend.core import registrar
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi import FastAPI
     from starlette.types import Receive, Scope, Send
 
@@ -16,10 +18,10 @@ pytestmark = pytest.mark.api
 
 
 @pytest.fixture
-def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+def app(fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     """Build the production app without resetting the test runner's log handlers."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
-    return registrar.register_app()
+    return fresh_http_app()
 
 
 async def test_health_get_and_head_follow_the_public_contract(app: FastAPI) -> None:
@@ -33,7 +35,9 @@ async def test_health_get_and_head_follow_the_public_contract(app: FastAPI) -> N
     assert head.content == b''
 
 
-async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+async def test_only_public_build_files_are_served(
+    fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Serve assets and favicons without SPA fallback or files outside the build."""
     dist = tmp_path / 'dist'
     assets = dist / 'assets'
@@ -49,9 +53,7 @@ async def test_only_public_build_files_are_served(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', dist)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
         assert (await client.get('/assets/app.js')).text == 'export {};'
         assert (await client.get('/favicon.svg')).text == '<svg/>'
         head = await client.head('/favicon.svg')
@@ -80,16 +82,14 @@ async def test_readiness_reports_unknown_instance_as_unavailable(app: FastAPI, m
     ('state', 'status', 'code'), [('admin_required', 409, 'ADMIN_REQUIRED'), ('unavailable', 503, 'UNAVAILABLE')]
 )
 async def test_gate_blocks_api_before_routing_or_body_validation(
-    state: str, status: int, code: str, monkeypatch: pytest.MonkeyPatch
+    fresh_http_app: Callable[[], FastAPI], state: str, status: int, code: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Apply the instance gate before request processing on both API path forms."""
     from backend.common.response.contract_error import ContractError
 
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
         exact = await client.get('/api')
         invalid = await client.post('/api/v1/console/login', content=b'not JSON')
         head = await client.head('/api/v1/console/login')
@@ -108,7 +108,7 @@ async def test_gate_blocks_api_before_routing_or_body_validation(
 
 
 async def test_help_bypasses_instance_state_and_preserves_safe_query(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Keep public help reachable without storage and ignore the reserved route query key."""
     state = AsyncMock(side_effect=AssertionError('Public help queried instance state'))
@@ -116,9 +116,7 @@ async def test_help_bypasses_instance_state_and_preserves_safe_query(
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', state)
     (tmp_path / 'help.html').write_text('<h1>도움말</h1>')
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
         page = await client.get('/settings/help?installGuideUrl=https://other.example.org')
         head = await client.head('/settings/help')
         alias = await client.get('/help?%72oute=//other.example.org&next=//other.example.org&value=%2f+%20')
@@ -141,15 +139,19 @@ _HELP_ALIAS_VECTORS = yaml.safe_load(
 @pytest.mark.parametrize('method', ['GET', 'HEAD'])
 @pytest.mark.parametrize(('path', 'location', 'browser_location'), _HELP_ALIAS_VECTORS)
 async def test_help_alias_contract_vectors(
-    state: str, method: str, path: str, location: str, browser_location: str, monkeypatch: pytest.MonkeyPatch
+    fresh_http_app: Callable[[], FastAPI],
+    state: str,
+    method: str,
+    path: str,
+    location: str,
+    browser_location: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Redirect to the contract URL in every state and leave fragment inheritance to the browser."""
     lookup = AsyncMock(return_value=state)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', lookup)
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
         response = await client.request(method, path)
     assert response.status_code == 308
     assert response.headers['location'] == location
@@ -173,14 +175,14 @@ async def test_help_alias_percent_encodes_raw_non_ascii_query_bytes(app: FastAPI
 
 
 @pytest.mark.parametrize(('state', 'status'), [('admin_required', 404), ('unavailable', 503), ('ready', 200)])
-async def test_html_preflight_obeys_entry_gate(state: str, status: int, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_html_preflight_obeys_entry_gate(
+    fresh_http_app: Callable[[], FastAPI], state: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Apply the entry state to CORS preflights on HTML routes."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'MIDDLEWARE_CORS', True)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
-    ) as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
         response = await client.options(
             '/account', headers={'Origin': 'http://127.0.0.1:59010', 'Access-Control-Request-Method': 'GET'}
         )

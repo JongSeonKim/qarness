@@ -10,6 +10,8 @@ from jsonschema import Draft202012Validator
 from backend.core import registrar
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from backend.common.response.openapi import OpenAPIResponses
 
 pytestmark = pytest.mark.api
@@ -22,7 +24,7 @@ _SERVER_DETAIL = 'internal detail'
 
 
 @pytest.fixture
-def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+def app(fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     """Register test operations through the same assembly path as feature routes."""
 
     def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
@@ -45,7 +47,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     monkeypatch.setattr(registrar, 'include_routers', include_routers)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
-    return registrar.register_app()
+    return fresh_http_app()
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 import httpx
 import pytest
 
+from argon2 import extract_parameters
+from argon2.profiles import RFC_9106_LOW_MEMORY
 from sqlalchemy import select, text
 
 from backend.app.system.model import Audit
@@ -186,6 +188,7 @@ async def test_empty_instance_and_concurrent_cli(
         account = (await db.scalars(select(Account))).one()
         assert account.email_norm in {'owner@example.org', 'other@example.org'}
         assert account.password_hash and account.password_hash.startswith('$argon2id$')
+        assert extract_parameters(account.password_hash) == RFC_9106_LOW_MEMORY
         assert account.status == 'active' and not account.must_change_password
         role = (await db.scalars(select(AccountRole))).one()
         assert (role.account_id, role.role) == (account.id, 'admin')

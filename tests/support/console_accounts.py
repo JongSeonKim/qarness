@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -12,9 +12,10 @@ from backend.common.response.contract_error import ContractError
 from backend.core import registrar
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Generator
     from uuid import UUID
 
+    from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 ORIGIN = 'https://qarness.example.org'
@@ -26,12 +27,18 @@ PASSWORD = 'Fixture input 7!'
 NEW_PASSWORD = 'Fixture replacement 9!'
 
 
+@contextmanager
+def console_app() -> Generator[FastAPI]:
+    """Assemble the console when a worker-scoped app has not been installed."""
+    yield registrar.register_app()
+
+
 @asynccontextmanager
 async def client_for_console() -> AsyncGenerator[httpx.AsyncClient]:
     """Connect to the assembled console with the test origin."""
-    app = registrar.register_app()
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
-        yield client
+    with console_app() as app:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            yield client
 
 
 def assert_contract_error(response: httpx.Response, status: int, code: str) -> None:

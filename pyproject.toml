@@ -220,7 +220,7 @@ source_modules = ["backend"]
 forbidden_modules = ["qarness_author_mcp"]
 
 [tool.pytest.ini_options]
-addopts = "-v --tb=short --strict-markers -n 4 --dist=loadscope"
+addopts = "-v --tb=short --strict-markers -n 4 --dist=worksteal"
 filterwarnings = []
 markers = [
   "unit: Fast unit tests with no external services",

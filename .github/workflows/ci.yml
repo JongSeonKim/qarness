@@ -113,7 +113,9 @@ jobs:
       - run: uv python install
       - run: docker compose -f deploy/compose.ci.yml up -d --wait --wait-timeout 90
       - name: Run PostgreSQL tests and check Alembic drift
-        run: uv run --locked pytest tests
+        run: |
+          echo "Available runner CPUs: $(nproc)"
+          uv run --locked pytest tests --durations=20
         env:
           QARNESS_WEB_TEST_POSTGRES: "1"
           QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"

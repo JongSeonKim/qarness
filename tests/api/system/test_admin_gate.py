@@ -16,6 +16,8 @@ from backend.core import registrar
 from backend.middleware import access_middleware
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi import FastAPI
 
     from backend.common.response.openapi import OpenAPIResponses
@@ -33,6 +35,7 @@ _HELP = '<h1>도움말</h1>'
     [pytest.param(*row, id=f'{row[0]}-{row[1]}-{row[2]}') for row in _VECTORS],
 )
 async def test_entry_gate_contract_vectors(
+    fresh_http_app: Callable[[], FastAPI],
     state: str,
     method: str,
     path: str,
@@ -63,7 +66,7 @@ async def test_entry_gate_contract_vectors(
     else:
         monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))
 
-    app = registrar.register_app()
+    app = fresh_http_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         response = await client.request(method, path)
 
@@ -101,7 +104,9 @@ def _assert_gate_body(response: httpx.Response, method: str, path: str, body: st
         assert error.retryable == (response.status_code == 503)
 
 
-async def test_entry_gate_is_bounded_and_refusals_are_traced(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_entry_gate_is_bounded_and_refusals_are_traced(
+    fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Acquire a request slot before checking the instance and log the refusal with its request ID."""
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -119,7 +124,7 @@ async def test_entry_gate_is_bounded_and_refusals_are_traced(monkeypatch: pytest
     monkeypatch.setattr(registrar.settings, 'REQUEST_CONCURRENCY_LIMIT', 1)
     monkeypatch.setattr(registrar.settings, 'REQUEST_CONCURRENCY_QUEUE_LIMIT', 0)
 
-    app = registrar.register_app()
+    app = fresh_http_app()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         first_request = asyncio.create_task(client.get('/api?private=value'))
         try:
