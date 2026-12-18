@@ -99,13 +99,19 @@ async def _worker_db(_worker_database: tuple[AsyncEngine, Delete]) -> AsyncGener
     try:
         yield async_db_session
     finally:
+        # Close the test's PostgreSQL sessions before running the row reset on a clean connection.
+        await engine.dispose()
         async with engine.begin() as connection:
             await connection.execute(reset)
 
 
 @pytest.fixture
 def isolated_db(request: pytest.FixtureRequest, postgres_enabled: None) -> async_sessionmaker[AsyncSession]:
-    """Select a worker DB unless the test opts into fresh_db, including dependent fixtures."""
+    """Use the worker DB and return all connections before test teardown.
+
+    Teardown closes pooled sessions, clearing session advisory locks, settings and temporary objects.
+    Use the fresh_db marker for changes to persistent schema or baseline data.
+    """
     fixture = 'fresh_db' if request.node.get_closest_marker('fresh_db') else '_worker_db'
     return request.getfixturevalue(fixture)
 
