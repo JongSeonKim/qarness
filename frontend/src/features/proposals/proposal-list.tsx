@@ -24,9 +24,23 @@ export function ProposalsPage({
     ...proposalList(userId, project?.id ?? '', { tab, entity, submitterKind, targetId }),
     enabled: !!project,
   })
+  const empty = proposals.isSuccess && proposals.data.items.length === 0
+  const filteredEmpty = empty && Boolean(entity ?? submitterKind ?? targetId)
+  const checkingFilters = proposals.fetchStatus !== 'idle'
+  const unfiltered = useQuery({
+    ...proposalList(userId, project?.id ?? '', { tab }),
+    enabled: !!project && filteredEmpty && !checkingFilters,
+    // 필터 조회가 끝난 뒤에만 전체 목록을 읽는다.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+  const loading =
+    proposals.isPending || (filteredEmpty && (checkingFilters || unfiltered.isPending || unfiltered.isFetching))
+  const error = proposals.error ?? (filteredEmpty ? unfiltered.error : null)
 
   return (
-    <section className="stack">
+    <section className="stack flex-1">
       <h1>제안</h1>
       {projects.isPending && <p role="status">프로젝트를 불러오는 중</p>}
       {projects.isError && <p role="alert">{proposalError(projects.error)}</p>}
@@ -99,17 +113,58 @@ export function ProposalsPage({
               대상 필터 지우기
             </button>
           )}
-          {proposals.isPending && <p role="status">제안을 불러오는 중</p>}
-          {proposals.isError && (
+          {loading && <p role="status">제안을 불러오는 중</p>}
+          {!loading && error && (
             <>
-              <p role="alert">{proposalError(proposals.error)}</p>
-              <button type="button" onClick={() => void proposals.refetch()}>
+              <p role="alert">{proposalError(error)}</p>
+              <button type="button" onClick={() => void (proposals.isError ? proposals : unfiltered).refetch()}>
                 다시 시도
               </button>
             </>
           )}
-          {proposals.data?.items.length === 0 && (
-            <p>{tab === 'decided' ? '결정된 제안이 없습니다.' : '대기 중인 제안이 없습니다.'}</p>
+          {empty && !loading && !error && (
+            <div className="grid flex-1 place-items-center py-6">
+              {filteredEmpty && !!unfiltered.data?.items.length ? (
+                <div className="stack items-center text-center">
+                  <h2 className="text-muted text-base font-semibold">조건에 맞는 제안이 없습니다</h2>
+                  <button type="button" onClick={() => change({ project: project.id, tab })}>
+                    필터 초기화
+                  </button>
+                </div>
+              ) : tab === 'decided' ? (
+                <p>결정된 제안이 없습니다.</p>
+              ) : (
+                <div className="stack items-center text-center">
+                  <span className="grid size-8 place-items-center rounded-xl bg-zinc-100">
+                    <svg
+                      aria-hidden="true"
+                      className="size-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M3 13h5l2 3h4l2-3h5M3 13l3-7a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 7v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                  </span>
+                  <h2 className="text-muted text-base font-semibold">대기 중인 Agent 제안이 없습니다.</h2>
+                  <p className="muted">
+                    {entity === 'tool'
+                      ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'
+                      : '현재 등록된 테스트 케이스는 TC 목록에서 확인할 수 있습니다.'}
+                  </p>
+                  <Link
+                    to={entity === 'tool' ? '/tools' : '/tcs'}
+                    search={{ project: project.key }}
+                    className="rounded-xl bg-zinc-900 px-2.5 py-1.5 font-medium text-white hover:bg-zinc-700 hover:no-underline"
+                  >
+                    {entity === 'tool' ? 'Tool 목록 열기' : 'TC 목록 열기'}
+                  </Link>
+                </div>
+              )}
+            </div>
           )}
           {!!proposals.data?.items.length && (
             <ul className="stack">

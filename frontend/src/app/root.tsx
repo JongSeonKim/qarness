@@ -75,8 +75,10 @@ export function Root() {
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
 
+  const proposalList = path === '/proposals' || path === '/proposals/'
+
   return (
-    <>
+    <div className={proposalList ? 'flex min-h-dvh flex-col' : 'contents'}>
       <header className="top-bar">
         <nav aria-label="콘솔">
           <Link to="/">qarness-web</Link>
@@ -109,7 +111,12 @@ export function Root() {
         </nav>
       </header>
       {logoutError && <p role="alert">로그아웃하지 못했습니다. 다시 시도하세요.</p>}
-      <div className="mx-auto grid max-w-[1440px] md:grid-cols-[11rem_minmax(0,1fr)]">
+      <div
+        className={[
+          'mx-auto grid max-w-[1440px] md:grid-cols-[11rem_minmax(0,1fr)]',
+          proposalList ? 'w-full flex-1 grid-rows-[auto_1fr] md:grid-rows-1' : '',
+        ].join(' ')}
+      >
         <nav
           aria-label="사이드바"
           className="flex flex-wrap gap-4 border-b p-4 text-sm md:flex-col md:border-r md:border-b-0"
@@ -146,10 +153,10 @@ export function Root() {
             </div>
           )}
         </nav>
-        <main className="content w-full min-w-0">
+        <main className={['content w-full min-w-0', proposalList ? 'flex flex-col' : ''].join(' ')}>
           <Outlet />
         </main>
       </div>
-    </>
+    </div>
   )
 }

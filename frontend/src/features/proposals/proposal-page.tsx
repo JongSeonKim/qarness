@@ -62,12 +62,14 @@ function RevisionLink({ proposal, applied }: { proposal: Proposal; applied: Appl
 
 function RejectDialog({
   active,
+  proposalKey,
   pending,
   error,
   close,
   reject,
 }: {
   active: boolean
+  proposalKey: string
   pending: boolean
   error: string | null
   close: () => void
@@ -86,43 +88,53 @@ function RejectDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Overlay className="dialog-overlay bg-black/10" />
         <Dialog.Content
-          className="dialog-content stack"
+          className="dialog-content max-h-[calc(100dvh-2rem)] max-w-sm overflow-y-auto rounded-xl p-0"
           onCloseAutoFocus={(event) => {
             event.preventDefault()
             document.getElementById('proposal-reject-trigger')?.focus()
           }}
         >
-          <Dialog.Title>제안을 거절할까요?</Dialog.Title>
-          <Dialog.Description>거절 사유를 입력하세요.</Dialog.Description>
+          <div className="space-y-1.5 px-4 pt-4">
+            <Dialog.Title className="text-base leading-5 font-semibold">제안 {proposalKey}을 거절할까요?</Dialog.Title>
+            <Dialog.Description className="text-muted">
+              거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.
+            </Dialog.Description>
+          </div>
           <form
-            className="stack"
             onSubmit={(event) => {
               event.preventDefault()
               if (valid && !pending) reject(reason)
             }}
           >
-            <label htmlFor="proposal-rejection-reason">거절 사유</label>
-            <textarea
-              id="proposal-rejection-reason"
-              rows={5}
-              required
-              aria-describedby="proposal-rejection-length"
-              aria-invalid={length > 1000}
-              value={draft}
-              disabled={pending}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <p id="proposal-rejection-length" className="muted">
-              {length.toLocaleString('ko-KR')}/1,000자
-            </p>
-            {error && <p role="alert">{error}</p>}
-            <div className="flex justify-end gap-2">
-              <Dialog.Close type="button" disabled={pending}>
+            <div className="grid gap-1.5 p-4">
+              <label htmlFor="proposal-rejection-reason">거절 사유</label>
+              <textarea
+                id="proposal-rejection-reason"
+                className="h-[90px] resize-y rounded-[10px] px-2.5"
+                required
+                aria-describedby="proposal-rejection-limit proposal-rejection-length"
+                aria-invalid={length > 1000}
+                value={draft}
+                disabled={pending}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <p className="text-muted flex flex-wrap justify-between gap-x-2 text-xs">
+                <span id="proposal-rejection-limit">1~1,000자</span>
+                <span id="proposal-rejection-length">{length.toLocaleString('ko-KR')}/1,000</span>
+              </p>
+              {error && <p role="alert">{error}</p>}
+            </div>
+            <div className="bg-canvas flex min-h-16 items-center justify-end gap-2 border-t border-zinc-200 px-4 py-3">
+              <Dialog.Close type="button" className="h-8 rounded-[10px] px-2.5 py-0" disabled={pending}>
                 취소
               </Dialog.Close>
-              <button className="danger" disabled={!valid || pending}>
+              <button
+                type="submit"
+                className="h-8 rounded-[10px] border-transparent bg-red-100 px-2.5 py-0 text-red-700 enabled:hover:bg-red-200"
+                disabled={!valid || pending}
+              >
                 거절
               </button>
             </div>
@@ -172,8 +184,11 @@ export function ProposalPage({
       if (
         error instanceof AccountError &&
         ['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
-      )
+      ) {
         await client.invalidateQueries({ queryKey: options.queryKey })
+        const refreshed = client.getQueryData(options.queryKey)
+        if (refreshed && refreshed.state !== 'pending') setRejecting(false)
+      }
     },
   })
   const denied =
@@ -182,6 +197,7 @@ export function ProposalPage({
   const row = denied ? undefined : proposal.data
   const result = decision.data
   const state = result?.state ?? row?.state
+  const showRejectDialog = rejecting && state === 'pending'
   const applied = result?.applied ?? row?.applied
   const rejectionReason = result?.rejectionReason ?? row?.rejectionReason
   const canDecide =
@@ -249,7 +265,7 @@ export function ProposalPage({
               </dd>
             </dl>
           )}
-          {error && !rejecting && <p role="alert">{error}</p>}
+          {error && !showRejectDialog && <p role="alert">{error}</p>}
           {row.canDecide && state === 'pending' && (
             <div className="flex gap-2">
               <button
@@ -273,9 +289,10 @@ export function ProposalPage({
               </button>
             </div>
           )}
-          {rejecting && state === 'pending' && (
+          {showRejectDialog && (
             <RejectDialog
-              active={rejecting}
+              active={showRejectDialog}
+              proposalKey={row.proposalKey}
               pending={decision.isPending}
               error={error}
               close={() => setRejecting(false)}
