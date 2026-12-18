@@ -6,12 +6,14 @@ import re
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import URL, delete, inspect, table, text
+from sqlalchemy import URL, delete, event, inspect, table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 if TYPE_CHECKING:
-    from sqlalchemy.engine import Connection
+    from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_connection
+    from sqlalchemy.engine import Connection, Dialect, Engine
+    from sqlalchemy.pool import ConnectionPoolEntry, PoolResetState
     from sqlalchemy.sql.dml import Delete
 
 # Each test database uses a small pool so workers can share one PostgreSQL server.
@@ -34,6 +36,53 @@ def reset_statement(connection: Connection) -> Delete:
     names = set(inspect(connection).get_table_names(schema='public')) - _BASELINE_TABLES
     deletes = [delete(table(name, schema='public')) for name in sorted(names)]
     return deletes[-1].add_cte(*(statement.cte() for statement in deletes[:-1]))
+
+
+def configure_worker_pool(engine: AsyncEngine) -> set[ConnectionPoolEntry]:
+    """Reset returned PostgreSQL sessions and track any test connections still checked out."""
+    checked_out: set[ConnectionPoolEntry] = set()
+
+    @event.listens_for(engine.sync_engine, 'do_connect')
+    def disable_prepared_caches(
+        _dialect: Dialect, _entry: ConnectionPoolEntry, _args: list[object], params: dict[str, object]
+    ) -> None:
+        # DISCARD ALL deallocates server statements, so neither client cache may reuse them.
+        params.update(prepared_statement_cache_size=0, statement_cache_size=0)
+
+    @event.listens_for(engine.sync_engine, 'checkout')
+    def track_checkout(_connection: AsyncAdapt_asyncpg_connection, entry: ConnectionPoolEntry, _proxy: object) -> None:
+        checked_out.add(entry)
+
+    @event.listens_for(engine.sync_engine, 'reset')
+    def discard_session(
+        connection: AsyncAdapt_asyncpg_connection, _entry: ConnectionPoolEntry, state: PoolResetState
+    ) -> None:
+        if state.terminate_only or connection.driver_connection.is_closed():
+            return
+        connection.rollback()
+        connection.run_async(lambda driver: driver.execute('DISCARD ALL'))
+
+    @event.listens_for(engine.sync_engine, 'checkin')
+    def track_checkin(_connection: AsyncAdapt_asyncpg_connection | None, entry: ConnectionPoolEntry) -> None:
+        checked_out.discard(entry)
+
+    return checked_out
+
+
+async def dispose_with_checked_out_connections(engine: AsyncEngine, checked_out: set[ConnectionPoolEntry]) -> None:
+    """Close both the idle pool and sessions that did not check in."""
+
+    def invalidate_leftovers(_engine: Engine) -> None:
+        # Disposal closes idle connections. Explicitly close sessions a test did not return.
+        for entry in tuple(checked_out):
+            entry.invalidate()
+        checked_out.clear()
+
+    event.listen(engine.sync_engine, 'engine_disposed', invalidate_leftovers)
+    try:
+        await engine.dispose()
+    finally:
+        event.remove(engine.sync_engine, 'engine_disposed', invalidate_leftovers)
 
 
 def _run_db_prefix() -> str:

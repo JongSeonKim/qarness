@@ -15,26 +15,39 @@ from tests.support.database import reset_statement
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-async def check_session_reset(postgres_enabled: None) -> AsyncGenerator[None]:
+async def check_session_reset(postgres_enabled: None) -> AsyncGenerator[list[tuple[AsyncConnection, int]]]:
     """Inspect the worker database after the preceding test scope has torn down."""
-    yield
-    async with async_engine.connect() as next_test, async_engine.connect() as other:
-        state = (
-            await next_test.scalar(text('SHOW lock_timeout')),
-            await next_test.scalar(text("SELECT to_regclass('pg_temp.worker_reset_probe') IS NULL")),
-            await other.scalar(text('SELECT pg_try_advisory_xact_lock(48213)')),
-        )
-        assert state == ('0', True, True), 'The next test must see default settings, no temp table, and an unlocked key'
+    leaked: list[tuple[AsyncConnection, int]] = []
+    try:
+        yield leaked
+        async with async_engine.connect() as next_test, async_engine.connect() as other:
+            state = (
+                await next_test.scalar(text('SHOW lock_timeout')),
+                await next_test.scalar(text("SELECT to_regclass('pg_temp.worker_reset_probe') IS NULL")),
+                await other.scalar(text('SELECT pg_try_advisory_xact_lock(48213)')),
+            )
+            assert state == ('0', True, True), (
+                'The next test must see default settings, no temp table, and an unlocked key'
+            )
+            for _, pid in leaked:
+                assert (
+                    await other.scalar(text('SELECT pid FROM pg_stat_activity WHERE pid = :pid'), {'pid': pid}) is None
+                )
+    finally:
+        for connection, _ in leaked:
+            await connection.close()
 
 
 @pytest.fixture
-def observed_worker_db(request: pytest.FixtureRequest, check_session_reset: None) -> async_sessionmaker[AsyncSession]:
+def observed_worker_db(
+    request: pytest.FixtureRequest, check_session_reset: list[tuple[AsyncConnection, int]]
+) -> async_sessionmaker[AsyncSession]:
     """Set up the observer first so its check runs after isolated_db teardown."""
     return request.getfixturevalue('isolated_db')
 
@@ -46,6 +59,42 @@ async def test_worker_reset_clears_postgres_session_state(observed_worker_db: as
         await db.execute(text("SET lock_timeout = '137ms'"))
         await db.execute(text('CREATE TEMP TABLE worker_reset_probe (value integer)'))
         await db.execute(text('INSERT INTO worker_reset_probe VALUES (1)'))
+
+
+async def test_worker_reset_closes_unreturned_connection(
+    observed_worker_db: async_sessionmaker[AsyncSession], check_session_reset: list[tuple[AsyncConnection, int]]
+) -> None:
+    """Leave a checked-out connection alive until the observer verifies that its backend has closed."""
+    connection = await async_engine.connect()
+    pid = await connection.scalar(text('SELECT pg_backend_pid()'))
+    check_session_reset.append((connection, pid))
+    await connection.execute(text('SELECT pg_advisory_lock(48213)'))
+    await connection.execute(text("SET lock_timeout = '137ms'"))
+    await connection.execute(text('CREATE TEMP TABLE worker_reset_probe (value integer)'))
+    await connection.commit()
+    await connection.execute(text('SELECT 1'))
+
+
+async def test_worker_pool_reprepares_queries_on_the_same_connection(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Reuse a PostgreSQL session after DISCARD ALL and execute the same parameterized statement again."""
+    statement = text('SELECT CAST(:value AS integer) + 1')
+    async with isolated_db() as held:
+        await held.execute(text('SELECT 1'))
+        async with isolated_db() as first:
+            pid = await first.scalar(text('SELECT pg_backend_pid()'))
+            assert await first.scalar(statement, {'value': 1}) == 2
+            await first.execute(text('PREPARE worker_reset_prepared AS SELECT 1'))
+        async with isolated_db() as second:
+            assert await second.scalar(text('SELECT pg_backend_pid()')) == pid
+            assert await second.scalar(statement, {'value': 2}) == 3
+            assert (
+                await second.scalar(
+                    text("SELECT name FROM pg_prepared_statements WHERE name = 'worker_reset_prepared'")
+                )
+                is None
+            )
 
 
 async def test_worker_reset_covers_the_migrated_schema(isolated_db: async_sessionmaker[AsyncSession]) -> None:

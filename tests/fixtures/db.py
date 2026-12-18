@@ -8,7 +8,9 @@ import pytest
 
 from tests.support.database import (
     clone_template,
+    configure_worker_pool,
     create_database,
+    dispose_with_checked_out_connections,
     drop_database,
     engine_for,
     process_db_name,
@@ -19,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
 
     from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+    from sqlalchemy.pool import ConnectionPoolEntry
     from sqlalchemy.sql.dml import Delete
 
 
@@ -76,7 +79,9 @@ def postgres_enabled() -> None:
 
 
 @pytest.fixture(scope='session')
-async def _worker_database(postgres_enabled: None) -> AsyncGenerator[tuple[AsyncEngine, Delete]]:
+async def _worker_database(
+    postgres_enabled: None,
+) -> AsyncGenerator[tuple[AsyncEngine, Delete, set[ConnectionPoolEntry]]]:
     """Clone the database targeted by the application's test engine once per pytest process."""
     from backend.database.db import async_engine
 
@@ -85,22 +90,25 @@ async def _worker_database(postgres_enabled: None) -> AsyncGenerator[tuple[Async
         cleanup.push_async_callback(drop_database, name)
         await clone_template(name)
         cleanup.push_async_callback(async_engine.dispose)
+        checked_out = configure_worker_pool(async_engine)
         async with async_engine.connect() as connection:
             reset = await connection.run_sync(reset_statement)
-        yield async_engine, reset
+        yield async_engine, reset, checked_out
 
 
 @pytest.fixture
-async def _worker_db(_worker_database: tuple[AsyncEngine, Delete]) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+async def _worker_db(
+    _worker_database: tuple[AsyncEngine, Delete, set[ConnectionPoolEntry]],
+) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
     """Keep real commits visible within the test and remove committed data at teardown."""
     from backend.database.db import async_db_session
 
-    engine, reset = _worker_database
+    engine, reset, checked_out = _worker_database
     try:
         yield async_db_session
     finally:
-        # Close the test's PostgreSQL sessions before running the row reset on a clean connection.
-        await engine.dispose()
+        if checked_out:
+            await dispose_with_checked_out_connections(engine, checked_out)
         async with engine.begin() as connection:
             await connection.execute(reset)
 
@@ -109,7 +117,8 @@ async def _worker_db(_worker_database: tuple[AsyncEngine, Delete]) -> AsyncGener
 def isolated_db(request: pytest.FixtureRequest, postgres_enabled: None) -> async_sessionmaker[AsyncSession]:
     """Use the worker DB and return all connections before test teardown.
 
-    Teardown closes pooled sessions, clearing session advisory locks, settings and temporary objects.
+    Pool return clears session advisory locks, settings and temporary objects.
+    Teardown disposes the pool if the test still holds connections.
     Use the fresh_db marker for changes to persistent schema or baseline data.
     """
     fixture = 'fresh_db' if request.node.get_closest_marker('fresh_db') else '_worker_db'
