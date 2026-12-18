@@ -23,7 +23,9 @@ jobs:
       controller: ${{ steps.paths.outputs.controller }}
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -35,7 +37,9 @@ jobs:
         run: python3 .github/scripts/ci_paths.py
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
 
   boundaries:
     needs: paths
@@ -43,7 +47,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -65,7 +71,9 @@ jobs:
           done
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
 
   secrets:
     needs: paths
@@ -73,7 +81,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -87,7 +97,9 @@ jobs:
             git --log-opts=--all --redact /repo
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
 
   controller-checks:
     needs: paths
@@ -95,7 +107,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -121,7 +135,9 @@ jobs:
         run: uv run --no-sync bash .github/scripts/controller_checks.sh
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
 
   controller-tests:
     needs: paths
@@ -129,7 +145,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -160,7 +178,11 @@ jobs:
         run: bash .github/scripts/test_stack.sh down
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
+        env:
+          CI_CONTROLLER_TEST_SHARD: ${{ strategy.job-total > 1 && format('{0}', strategy.job-index) || '' }}
 
   controller-image:
     needs: paths
@@ -168,13 +190,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: image-build
         with:
           context: .
           file: deploy/controller/Dockerfile
@@ -186,7 +211,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=ci-controller-image-linux-amd64-${{ github.ref }}
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
+        env:
+          CI_IMAGE_BUILD_METADATA: ${{ steps.image-build.outputs.metadata }}
 
   author-mcp-wheel:
     needs: paths
@@ -194,7 +223,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -228,7 +259,9 @@ jobs:
         run: bash .github/scripts/test_stack.sh down
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
 
   result:
     needs: [paths, boundaries, secrets, controller-checks, controller-tests, controller-image, author-mcp-wheel]
@@ -236,7 +269,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
-        run: python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV"
+        run: |
+          python3 -c 'import time; print(f"CI_JOB_STARTED_NS={time.monotonic_ns()}")' >> "$GITHUB_ENV" ||
+            echo "::warning title=CI timing telemetry unavailable::Could not record the CI job start time."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -246,4 +281,6 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/ci_time_budget.py
+        run: |
+          python3 .github/scripts/ci_time_budget.py ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the CI job time report."
