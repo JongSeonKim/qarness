@@ -6,16 +6,25 @@ from uuid import uuid4
 
 import pytest
 
-from tests.support.database import clone_template, create_database, drop_database, engine_for, process_db_name
+from tests.support.database import (
+    clone_template,
+    create_database,
+    drop_database,
+    engine_for,
+    process_db_name,
+    reset_statement,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Generator
 
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+    from sqlalchemy.sql.dml import Delete
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Enable the strict PostgreSQL checks only for CI-style runs."""
+    """Register database isolation options and strict PostgreSQL checks."""
+    config.addinivalue_line('markers', 'fresh_db: use a disposable database for changes to schema or baseline data')
     if os.environ.get('QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP') == '1':
         config.pluginmanager.register(_PostgresRunGuard())
 
@@ -66,9 +75,44 @@ def postgres_enabled() -> None:
         pytest.skip('requires disposable qarness-web-ci PostgreSQL at 127.0.0.1:59432')
 
 
+@pytest.fixture(scope='session')
+async def _worker_database(postgres_enabled: None) -> AsyncGenerator[tuple[AsyncEngine, Delete]]:
+    """Clone the database targeted by the application's test engine once per pytest process."""
+    from backend.database.db import async_engine
+
+    name = process_db_name()
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(drop_database, name)
+        await clone_template(name)
+        cleanup.push_async_callback(async_engine.dispose)
+        async with async_engine.connect() as connection:
+            reset = await connection.run_sync(reset_statement)
+        yield async_engine, reset
+
+
 @pytest.fixture
-async def isolated_db(postgres_enabled: None) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
-    """Clone a database for real commits and point application sessions at it."""
+async def _worker_db(_worker_database: tuple[AsyncEngine, Delete]) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+    """Keep real commits visible within the test and remove committed data at teardown."""
+    from backend.database.db import async_db_session
+
+    engine, reset = _worker_database
+    try:
+        yield async_db_session
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(reset)
+
+
+@pytest.fixture
+def isolated_db(request: pytest.FixtureRequest, postgres_enabled: None) -> async_sessionmaker[AsyncSession]:
+    """Select a worker DB unless the test opts into fresh_db, including dependent fixtures."""
+    fixture = 'fresh_db' if request.node.get_closest_marker('fresh_db') else '_worker_db'
+    return request.getfixturevalue(fixture)
+
+
+@pytest.fixture
+async def fresh_db(postgres_enabled: None) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
+    """Provide a disposable migrated database for tests that change schema or baseline data."""
     from backend.database.db import async_db_session, async_engine, create_database_async_session
 
     name = f'{process_db_name()}_{uuid4().hex[:8]}'

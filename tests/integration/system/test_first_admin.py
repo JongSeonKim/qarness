@@ -208,6 +208,7 @@ async def test_empty_instance_and_concurrent_cli(
         }
 
 
+@pytest.mark.fresh_db
 async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_sessionmaker[AsyncSession]) -> None:
     """Keep the instance empty if its admin creation audit write cannot commit."""
     async with isolated_db.begin() as db:
@@ -250,6 +251,7 @@ async def test_readiness_rejects_another_instance_or_missing_bucket(
         assert (await client.get('/ready')).status_code == 503
 
 
+@pytest.mark.fresh_db
 @pytest.mark.parametrize(('role', 'permission'), [('agent', 'console.qa.read'), ('user', 'console.user.manage')])
 async def test_readiness_rejects_excess_seed_grants(
     role: str, permission: str, isolated_db: async_sessionmaker[AsyncSession]

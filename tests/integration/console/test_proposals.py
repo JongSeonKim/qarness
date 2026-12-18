@@ -172,7 +172,10 @@ def _decision_path(proposal_id: UUID) -> str:
         'revision',
         'event',
     ),
-    _CONTRACT['decisions'],
+    [
+        pytest.param(*case, marks=pytest.mark.fresh_db) if case[6] == 'audit_failure' else case
+        for case in _CONTRACT['decisions']
+    ],
 )
 async def test_decision_contract(
     project_actors: ProjectActors,

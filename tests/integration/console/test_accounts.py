@@ -370,6 +370,7 @@ async def test_temporary_login_expiry_boundary(
             assert_contract_error(login, status, 'TEMPORARY_PASSWORD_EXPIRED')
 
 
+@pytest.mark.fresh_db
 async def test_reset_does_not_commit_without_audit(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:

@@ -66,7 +66,15 @@ def _set_bucket_probe(storage: Mock, probe: str) -> None:
         }[probe]
 
 
-@pytest.mark.parametrize(('db_state', 'probe', 'status', 'protected_status'), _CASES)
+@pytest.mark.parametrize(
+    ('db_state', 'probe', 'status', 'protected_status'),
+    [
+        pytest.param(*case, marks=pytest.mark.fresh_db)
+        if case[0] in ('missing_instance', 'instance_id_mismatch')
+        else case
+        for case in _CASES
+    ],
+)
 async def test_instance_and_bucket_entry_gate(
     isolated_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
@@ -107,6 +115,7 @@ async def test_instance_and_bucket_entry_gate(
         assert storage.get_object.call_args.kwargs['Key'] == evidence_storage.EVIDENCE_INSTANCE_MARKER
 
 
+@pytest.mark.fresh_db
 async def test_isolation_warning_rearms_only_after_that_resource_passes(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -4,18 +4,36 @@ import asyncio
 import os
 import re
 
-from sqlalchemy import URL, text
+from typing import TYPE_CHECKING
+
+from sqlalchemy import URL, delete, inspect, table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Connection
+    from sqlalchemy.sql.dml import Delete
 
 # Each test database uses a small pool so workers can share one PostgreSQL server.
 POOL_SIZE = 2
 MAX_OVERFLOW = 2
 
-# An active session on the template blocks cloning (55006).
-_OBJECT_IN_USE = '55006'
-_CLONE_RETRIES = 3
-_CLONE_BACKOFF_SECONDS = 0.15
+_BASELINE_TABLES = frozenset({
+    'alembic_version',
+    'evidence_rule',
+    'guide',
+    'instance',
+    'permission',
+    'role',
+    'role_permission',
+})
+
+
+def reset_statement(connection: Connection) -> Delete:
+    """Build one PostgreSQL statement to empty every table outside the immutable baseline."""
+    names = set(inspect(connection).get_table_names(schema='public')) - _BASELINE_TABLES
+    deletes = [delete(table(name, schema='public')) for name in sorted(names)]
+    return deletes[-1].add_cte(*(statement.cte() for statement in deletes[:-1]))
 
 
 def _run_db_prefix() -> str:
@@ -97,24 +115,18 @@ async def drop_database(name: str) -> None:
 async def clone_template(name: str) -> None:
     """Create ``name`` as a fresh copy of the migrated template, replacing any leftover."""
     quoted = _require_test_database(name)
-    quoted_template = _require_test_database(template_db_name())
+    template = template_db_name()
+    quoted_template = _require_test_database(template)
     if quoted == quoted_template:
         msg = 'refusing to replace the run template with its own clone'
         raise RuntimeError(msg)
     await drop_database(name)
     engine = _server_engine()
     try:
-        for attempt in range(_CLONE_RETRIES):
-            try:
-                async with engine.connect() as conn:
-                    await conn.execute(text(f'CREATE DATABASE {quoted} TEMPLATE {quoted_template}'))
-            except Exception as exc:
-                pgcode = getattr(getattr(exc, 'orig', exc), 'pgcode', None)
-                if pgcode != _OBJECT_IN_USE or attempt == _CLONE_RETRIES - 1:
-                    raise
-                await asyncio.sleep(_CLONE_BACKOFF_SECONDS * (attempt + 1))
-            else:
-                return
+        async with engine.connect() as conn:
+            # Queue clones of this run's template. Closing the maintenance connection releases the lock.
+            await conn.execute(text('SELECT pg_advisory_lock(hashtextextended(:template, 0))'), {'template': template})
+            await conn.execute(text(f'CREATE DATABASE {quoted} TEMPLATE {quoted_template}'))
     finally:
         await engine.dispose()
 

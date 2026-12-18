@@ -215,6 +215,7 @@ async def test_audit_default_period_and_retained_request_lookup(
     ]
 
 
+@pytest.mark.fresh_db
 async def test_audit_database_failure_is_sanitized(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -313,7 +314,13 @@ async def test_audit_rejects_invalid_filters(
         assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 
-@pytest.mark.parametrize(('change', 'status'), [*_CASES['audit_cursor'], ['tamper', 422]])
+@pytest.mark.parametrize(
+    ('change', 'status'),
+    [
+        pytest.param(change, status, marks=pytest.mark.fresh_db) if change == 'instance' else (change, status)
+        for change, status in [*_CASES['audit_cursor'], ['tamper', 422]]
+    ],
+)
 async def test_audit_cursors(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
