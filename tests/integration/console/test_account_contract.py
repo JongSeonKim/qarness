@@ -456,7 +456,10 @@ def _arrange_reset_fault(
 
 @pytest.mark.parametrize(
     ('target_role', 'active', 'state', 'condition', 'exit_code', 'delta', 'writes'),
-    _CASES['reset_password'],
+    [
+        pytest.param(*case, marks=pytest.mark.fresh_db) if case[3] == 'audit_failure' else case
+        for case in _CASES['reset_password']
+    ],
 )
 async def test_reset_cli_vectors(
     administrator: UUID,

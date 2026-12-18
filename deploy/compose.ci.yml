@@ -3,6 +3,7 @@ name: qarness-web-ci
 services:
   postgres:
     image: postgres:17
+    command: [postgres, -c, fsync=off, -c, synchronous_commit=off, -c, full_page_writes=off]
     environment:
       POSTGRES_USER: qarness_web_test
       POSTGRES_PASSWORD: qarness_web_test
@@ -13,7 +14,7 @@ services:
       - /var/lib/postgresql/data
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, qarness_web_test, -d, qarness_web_test]
-      interval: 2s
+      interval: 0.5s
       timeout: 3s
       retries: 30
 

@@ -489,6 +489,7 @@ async def test_issue_and_revoke_lock_human_before_personal_account(
         assert writer.result().status_code == expected
 
 
+@pytest.mark.fresh_db
 async def test_rotation_rolls_back_if_audit_cannot_commit(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:

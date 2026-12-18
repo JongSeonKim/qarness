@@ -776,6 +776,7 @@ async def test_tc_creation_resolves_tool_references_in_its_project(
         assert (await db.scalars(select(catalog_model.TestCase.id))).one() == workspace.case.id
 
 
+@pytest.mark.fresh_db
 async def test_replay_storage_failure_rolls_back_submission(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:

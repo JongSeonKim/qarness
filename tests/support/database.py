@@ -4,18 +4,104 @@ import asyncio
 import os
 import re
 
-from sqlalchemy import URL, text
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from sqlalchemy import URL, delete, event, inspect, table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
+
+if TYPE_CHECKING:
+    from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_connection
+    from sqlalchemy.engine import Connection, Dialect, Engine
+    from sqlalchemy.pool import ConnectionPoolEntry, PoolResetState
+    from sqlalchemy.sql.dml import Delete
 
 # Each test database uses a small pool so workers can share one PostgreSQL server.
 POOL_SIZE = 2
 MAX_OVERFLOW = 2
 
-# An active session on the template blocks cloning (55006).
-_OBJECT_IN_USE = '55006'
-_CLONE_RETRIES = 3
-_CLONE_BACKOFF_SECONDS = 0.15
+_BASELINE_TABLES = frozenset({
+    'alembic_version',
+    'evidence_rule',
+    'guide',
+    'instance',
+    'permission',
+    'role',
+    'role_permission',
+})
+
+
+def reset_statement(connection: Connection) -> Delete:
+    """Build one PostgreSQL statement to empty every table outside the immutable baseline."""
+    names = set(inspect(connection).get_table_names(schema='public')) - _BASELINE_TABLES
+    deletes = [delete(table(name, schema='public')) for name in sorted(names)]
+    return deletes[-1].add_cte(*(statement.cte() for statement in deletes[:-1]))
+
+
+@dataclass(slots=True)
+class WorkerConnections:
+    checked_out: set[ConnectionPoolEntry] = field(default_factory=set)
+    detached: set[AsyncAdapt_asyncpg_connection] = field(default_factory=set)
+
+
+def configure_worker_pool(engine: AsyncEngine) -> WorkerConnections:
+    """Reset returned PostgreSQL sessions and track any test connections left open."""
+    connections = WorkerConnections()
+
+    @event.listens_for(engine.sync_engine, 'do_connect')
+    def disable_prepared_caches(
+        _dialect: Dialect, _entry: ConnectionPoolEntry, _args: list[object], params: dict[str, object]
+    ) -> None:
+        # DISCARD ALL deallocates server statements, so neither client cache may reuse them.
+        params.update(prepared_statement_cache_size=0, statement_cache_size=0)
+
+    @event.listens_for(engine.sync_engine, 'checkout')
+    def track_checkout(_connection: AsyncAdapt_asyncpg_connection, entry: ConnectionPoolEntry, _proxy: object) -> None:
+        connections.checked_out.add(entry)
+
+    @event.listens_for(engine.sync_engine, 'reset')
+    def discard_session(
+        connection: AsyncAdapt_asyncpg_connection, _entry: ConnectionPoolEntry, state: PoolResetState
+    ) -> None:
+        if state.terminate_only or connection.driver_connection.is_closed():
+            return
+        connection.rollback()
+        connection.run_async(lambda driver: driver.execute('DISCARD ALL'))
+
+    @event.listens_for(engine.sync_engine, 'checkin')
+    def track_checkin(_connection: AsyncAdapt_asyncpg_connection | None, entry: ConnectionPoolEntry) -> None:
+        connections.checked_out.discard(entry)
+
+    @event.listens_for(engine.sync_engine, 'detach')
+    def track_detach(connection: AsyncAdapt_asyncpg_connection, entry: ConnectionPoolEntry) -> None:
+        # The pool can reuse the entry while the detached DBAPI connection is still open.
+        connections.checked_out.discard(entry)
+        connections.detached.add(connection)
+
+    @event.listens_for(engine.sync_engine, 'close_detached')
+    def track_detached_close(connection: AsyncAdapt_asyncpg_connection) -> None:
+        connections.detached.discard(connection)
+
+    return connections
+
+
+async def dispose_with_open_connections(engine: AsyncEngine, connections: WorkerConnections) -> None:
+    """Close both the idle pool and any sessions the test left open."""
+
+    def invalidate_leftovers(_engine: Engine) -> None:
+        for entry in tuple(connections.checked_out):
+            entry.invalidate()
+        connections.checked_out.clear()
+        for connection in tuple(connections.detached):
+            connection.terminate()
+            connections.detached.discard(connection)
+
+    event.listen(engine.sync_engine, 'engine_disposed', invalidate_leftovers)
+    try:
+        await engine.dispose()
+    finally:
+        event.remove(engine.sync_engine, 'engine_disposed', invalidate_leftovers)
 
 
 def _run_db_prefix() -> str:
@@ -97,24 +183,18 @@ async def drop_database(name: str) -> None:
 async def clone_template(name: str) -> None:
     """Create ``name`` as a fresh copy of the migrated template, replacing any leftover."""
     quoted = _require_test_database(name)
-    quoted_template = _require_test_database(template_db_name())
+    template = template_db_name()
+    quoted_template = _require_test_database(template)
     if quoted == quoted_template:
         msg = 'refusing to replace the run template with its own clone'
         raise RuntimeError(msg)
     await drop_database(name)
     engine = _server_engine()
     try:
-        for attempt in range(_CLONE_RETRIES):
-            try:
-                async with engine.connect() as conn:
-                    await conn.execute(text(f'CREATE DATABASE {quoted} TEMPLATE {quoted_template}'))
-            except Exception as exc:
-                pgcode = getattr(getattr(exc, 'orig', exc), 'pgcode', None)
-                if pgcode != _OBJECT_IN_USE or attempt == _CLONE_RETRIES - 1:
-                    raise
-                await asyncio.sleep(_CLONE_BACKOFF_SECONDS * (attempt + 1))
-            else:
-                return
+        async with engine.connect() as conn:
+            # Queue clones of this run's template. Closing the maintenance connection releases the lock.
+            await conn.execute(text('SELECT pg_advisory_lock(hashtextextended(:template, 0))'), {'template': template})
+            await conn.execute(text(f'CREATE DATABASE {quoted} TEMPLATE {quoted_template}'))
     finally:
         await engine.dispose()
 

@@ -23,6 +23,8 @@ os.environ.update(
     DATABASE_PASSWORD='qarness_web_test',
     DATABASE_NAME='qarness_web_test',
     DATABASE_ECHO='false',
+    DATABASE_POOL_SIZE='2',
+    DATABASE_MAX_OVERFLOW='2',
     S3_ENDPOINT_URL='http://127.0.0.1:59333',
     S3_REGION='us-east-1',
     S3_BUCKET='qarness-web-evidence',
