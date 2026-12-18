@@ -11,6 +11,8 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { holdResponse } from '@/test/hold-response'
+import { waitForProjects } from '@/test/wait-for-projects'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const person: CurrentUser = {
@@ -76,15 +78,42 @@ function show(path: string) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  return userEvent.setup()
+  return { client, input: userEvent.setup() }
 }
+
+test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 상태를 표시한다', async () => {
+  const requested = holdResponse()
+  const projects = holdResponse()
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      requested.release()
+      await projects.pending
+      return HttpResponse.json([project])
+    }),
+  )
+  const { client } = show('/')
+  try {
+    await requested.pending
+    const loading = await screen.findByText('시작 상태를 확인하는 중')
+    expect(loading).toBeVisible()
+    expect(loading).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  } finally {
+    projects.release()
+  }
+  await waitForProjects(client, person.id)
+  expect(await screen.findByRole('heading', { name: '시작 체크리스트' })).toBeVisible()
+  expect(screen.queryByText('시작 상태를 확인하는 중')).not.toBeInTheDocument()
+  expect(screen.getByText(project.name)).toBeVisible()
+})
 
 test.each([
   [1, '완료', '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', '이 환경에서는 아직 회차를 만들 수 없습니다.'],
   [0, '미완료', '먼저 TC를 하나 이상 준비하세요.', '먼저 TC를 하나 이상 준비하세요.'],
 ])('시작 체크리스트는 TC 수 %i에 맞춰 항목 상태와 차단 사유를 표시한다', async (tcCount, tc, device, round) => {
   server.use(http.get(endpoint('/projects'), () => HttpResponse.json([{ ...project, tcCount }])))
-  show('/')
+  const { client } = show('/')
+  await waitForProjects(client, person.id)
   const list = await screen.findByRole('list')
   expect(within(list).getAllByRole('listitem')).toHaveLength(4)
   for (const [name, status] of [
@@ -124,7 +153,8 @@ test('미할당 사용자의 시작 화면에는 프로젝트 이름이나 관�
     ),
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
   )
-  show('/')
+  const { client } = show('/')
+  await waitForProjects(client, person.id)
   expect(
     (await screen.findAllByText('참여한 프로젝트가 없습니다. 관리자에게 프로젝트 접근 권한을 요청하세요.'))[0],
   ).toBeVisible()
@@ -185,7 +215,7 @@ test('상단바 도움말은 같은 공개 본문을 일반 세션의 앱 틀 �
       HttpResponse.html('<article id="public-help"><h1>도움말</h1><p>공개 설치 안내</p></article>'),
     ),
   )
-  const input = show('/')
+  const { input } = show('/')
   await input.click(await screen.findByRole('link', { name: '도움말' }))
   expect(await screen.findByText('공개 설치 안내')).toBeVisible()
   expect(screen.getByRole('link', { name: '도움말' })).toHaveAttribute('aria-current', 'page')
