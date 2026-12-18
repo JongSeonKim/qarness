@@ -100,14 +100,15 @@ def test_invalid_start_time_parser(
 
 
 @pytest.mark.parametrize('job', JOBS)
-def test_invalid_start_time_warns(workflow_jobs: dict, job: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize('start', ['', 'invalid'], ids=['empty', 'malformed'])
+def test_invalid_start_time_warns(workflow_jobs: dict, job: str, start: str, tmp_path: Path) -> None:
     """Bad timing data emits a telemetry warning without changing the job conclusion."""
     summary = tmp_path / 'summary.md'
     outcome = _step(
         workflow_jobs,
         job,
         'Report job time budget',
-        {'CI_JOB_STARTED_NS': 'invalid', 'GITHUB_STEP_SUMMARY': str(summary)},
+        {'CI_JOB_STARTED_NS': start, 'GITHUB_STEP_SUMMARY': str(summary)},
     )
     assert outcome.returncode == 0
     assert UNAVAILABLE in outcome.stdout
