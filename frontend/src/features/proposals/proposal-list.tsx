@@ -24,9 +24,18 @@ export function ProposalsPage({
     ...proposalList(userId, project?.id ?? '', { tab, entity, submitterKind, targetId }),
     enabled: !!project,
   })
+  const empty = proposals.isSuccess && proposals.data.items.length === 0
+  const filteredEmpty = empty && Boolean(entity ?? submitterKind ?? targetId)
+  const unfiltered = useQuery({
+    ...proposalList(userId, project?.id ?? '', { tab }),
+    enabled: !!project && filteredEmpty && !proposals.isFetching,
+  })
+  const loading =
+    proposals.isPending || (filteredEmpty && (proposals.isFetching || unfiltered.isPending || unfiltered.isFetching))
+  const error = proposals.error ?? (filteredEmpty ? unfiltered.error : null)
 
   return (
-    <section className="stack">
+    <section className="stack flex-1">
       <h1>제안</h1>
       {projects.isPending && <p role="status">프로젝트를 불러오는 중</p>}
       {projects.isError && <p role="alert">{proposalError(projects.error)}</p>}
@@ -99,21 +108,27 @@ export function ProposalsPage({
               대상 필터 지우기
             </button>
           )}
-          {proposals.isPending && <p role="status">제안을 불러오는 중</p>}
-          {proposals.isError && (
+          {loading && <p role="status">제안을 불러오는 중</p>}
+          {!loading && error && (
             <>
-              <p role="alert">{proposalError(proposals.error)}</p>
-              <button type="button" onClick={() => void proposals.refetch()}>
+              <p role="alert">{proposalError(error)}</p>
+              <button type="button" onClick={() => void (proposals.isError ? proposals : unfiltered).refetch()}>
                 다시 시도
               </button>
             </>
           )}
-          {proposals.isSuccess &&
-            proposals.data.items.length === 0 &&
-            (tab === 'decided' || submitterKind || targetId ? (
-              <p>{tab === 'decided' ? '결정된 제안이 없습니다.' : '대기 중인 제안이 없습니다.'}</p>
-            ) : (
-              <div className="grid min-h-64 place-items-center py-6 md:min-h-[max(16rem,calc(100dvh-18rem))]">
+          {empty && !loading && !error && (
+            <div className="grid flex-1 place-items-center py-6">
+              {filteredEmpty && !!unfiltered.data?.items.length ? (
+                <div className="stack items-center text-center">
+                  <h2 className="text-muted text-base font-semibold">조건에 맞는 제안이 없습니다</h2>
+                  <button type="button" onClick={() => change({ project: project.id, tab })}>
+                    필터 초기화
+                  </button>
+                </div>
+              ) : tab === 'decided' ? (
+                <p>결정된 제안이 없습니다.</p>
+              ) : (
                 <div className="stack items-center text-center">
                   <span className="grid size-8 place-items-center rounded-xl bg-zinc-100">
                     <svg
@@ -143,8 +158,9 @@ export function ProposalsPage({
                     {entity === 'tool' ? 'Tool 목록 열기' : 'TC 목록 열기'}
                   </Link>
                 </div>
-              </div>
-            ))}
+              )}
+            </div>
+          )}
           {!!proposals.data?.items.length && (
             <ul className="stack">
               {proposals.data.items.map((row) => (

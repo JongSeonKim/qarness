@@ -184,8 +184,11 @@ export function ProposalPage({
       if (
         error instanceof AccountError &&
         ['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
-      )
+      ) {
         await client.invalidateQueries({ queryKey: options.queryKey })
+        const refreshed = client.getQueryData(options.queryKey)
+        if (refreshed && refreshed.state !== 'pending') setRejecting(false)
+      }
     },
   })
   const denied =
@@ -194,6 +197,7 @@ export function ProposalPage({
   const row = denied ? undefined : proposal.data
   const result = decision.data
   const state = result?.state ?? row?.state
+  const showRejectDialog = rejecting && state === 'pending'
   const applied = result?.applied ?? row?.applied
   const rejectionReason = result?.rejectionReason ?? row?.rejectionReason
   const canDecide =
@@ -261,7 +265,7 @@ export function ProposalPage({
               </dd>
             </dl>
           )}
-          {error && !rejecting && <p role="alert">{error}</p>}
+          {error && !showRejectDialog && <p role="alert">{error}</p>}
           {row.canDecide && state === 'pending' && (
             <div className="flex gap-2">
               <button
@@ -285,9 +289,9 @@ export function ProposalPage({
               </button>
             </div>
           )}
-          {rejecting && state === 'pending' && (
+          {showRejectDialog && (
             <RejectDialog
-              active={rejecting}
+              active={showRejectDialog}
               proposalKey={row.proposalKey}
               pending={decision.isPending}
               error={error}
