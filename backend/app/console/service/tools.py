@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import revisions, tools
+from backend.app.catalog.service import definitions, revisions, tools
 from backend.app.console.service import catalog_responses, project_access, write_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
@@ -23,9 +23,11 @@ async def list_tools(db: AsyncSession, actor: Principal, project_id: UUID) -> li
     return [catalog_responses.tool_output(tool) for tool in await tools.list_tools(db, project_id)]
 
 
-async def read_tool(db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID) -> ToolOutput:
+async def read_tool(
+    db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID, rev: int | None = None
+) -> ToolOutput:
     await project_access.project_for(db, actor, project_id)
-    return catalog_responses.tool_output(await tools.read_tool(db, project_id, item_id))
+    return catalog_responses.tool_output(await tools.read_tool(db, project_id, item_id, revision=rev))
 
 
 async def create_tool(
@@ -35,7 +37,7 @@ async def create_tool(
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
         try:
-            result = await tools.create_tool(db, project_id, _tool_content(body), actor_id=actor.account.id)
+            result = await tools.create_tool(db, project_id, definitions.tool_content(body), actor_id=actor.account.id)
         except tools.ToolNameTakenError:
             raise ContractFailureError('TOOL_NAME_TAKEN') from None
         return catalog_responses.tool_output(result)
@@ -56,7 +58,7 @@ async def edit_tool(
                 db,
                 project_id,
                 item_id,
-                _tool_content(body),
+                definitions.tool_content(body),
                 expected_revision=body.expected_revision,
                 actor_id=actor.account.id,
             )
@@ -65,7 +67,3 @@ async def edit_tool(
         except revisions.StaleRevisionError:
             raise ContractFailureError('STALE_REVISION') from None
         return catalog_responses.tool_output(result)
-
-
-def _tool_content(body: ToolInput) -> tools.ToolContent:
-    return tools.ToolContent(body.name, body.purpose, body.requires_browser_session, body.body_markdown)

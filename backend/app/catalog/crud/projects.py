@@ -45,6 +45,17 @@ async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[Proj
     return list(starmap(ProjectSummary, await db.execute(query.order_by(Project.name, Project.id))))
 
 
+async def page_projects(
+    db: AsyncSession, scope: list[UUID] | None, after: UUID | None, limit: int
+) -> list[tuple[UUID, str, str]]:
+    query = select(Project.id, Project.project_key, Project.name).where(Project.retired_at.is_(None))
+    if scope is not None:
+        query = query.where(Project.id.in_(scope))
+    if after is not None:
+        query = query.where(Project.id > after)
+    return [(id_, key, name) for id_, key, name in await db.execute(query.order_by(Project.id).limit(limit))]
+
+
 async def count_project_cases(db: AsyncSession, project_id: UUID) -> int:
     result = await db.execute(select(func.count()).select_from(TestCase).where(TestCase.project_id == project_id))
     return result.scalar_one()

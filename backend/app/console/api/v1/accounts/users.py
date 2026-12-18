@@ -6,7 +6,7 @@ from backend.app.console.api.authorized_writes import CreateUserWrite, ReissuePa
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema import TemporaryPassword, User
 from backend.app.console.service import user_management
-from backend.app.user.security import RequireOrigin, UserManager
+from backend.app.user.security.session import RequireOrigin, UserManager
 from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 

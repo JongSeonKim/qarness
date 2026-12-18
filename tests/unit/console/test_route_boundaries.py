@@ -27,18 +27,25 @@ _HTTP_IMPORTS = {
 }
 _SECURITY_PREFIX = 'backend.app.user.security.'
 _SECURITY_DEPENDENCIES = {
-    'AuthorizedWrite',
-    'CurrentActor',
-    'LogoutActor',
-    'ProjectItemReader',
-    'ProjectManager',
-    'ProjectReader',
-    'QAReader',
-    'RequireOrigin',
-    'SystemReader',
-    'UserManager',
+    'session.AuthorizedWrite',
+    'session.CurrentActor',
+    'session.LogoutActor',
+    'session.Principal',
+    'session.ProjectItemReader',
+    'session.ProjectManager',
+    'session.ProjectReader',
+    'session.QAReader',
+    'session.RequireOrigin',
+    'session.SystemReader',
+    'session.UserManager',
+    'session.authorize_project_read',
+    'session.authorize_qa_read',
+    'session.require_human_credential',
 }
 _WRITE_DEPENDENCIES = {
+    'backend.app.console.api.authorized_writes.AuthorKeyWrite',
+    'backend.app.console.api.authorized_writes.ProposalDecisionWrite',
+    'backend.app.console.api.authorized_writes.IssueAuthorKeyWrite',
     'backend.app.console.api.authorized_writes.ChangePasswordWrite',
     'backend.app.console.api.authorized_writes.CreateUserWrite',
     'backend.app.console.api.authorized_writes.ReissuePasswordWrite',
@@ -114,7 +121,7 @@ def _imported_names(node: ast.Import | ast.ImportFrom, package: str) -> list[tup
 
 
 def _allowed_import(name: str, path: Path) -> bool:
-    if name == 'backend.app.user.security.authorize_write':
+    if name == 'backend.app.user.security.session.authorize_write':
         return path == _ROUTES / 'authorized_writes.py'
     if name in _WRITE_DEPENDENCIES:
         return True

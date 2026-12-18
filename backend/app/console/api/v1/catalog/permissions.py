@@ -6,7 +6,7 @@ from backend.app.console.api.authorized_writes import ChangeProjectAssignmentsWr
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.catalog import UserAccess
 from backend.app.console.service import user_access
-from backend.app.user.security import RequireOrigin, UserManager
+from backend.app.user.security.session import RequireOrigin, UserManager
 from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 

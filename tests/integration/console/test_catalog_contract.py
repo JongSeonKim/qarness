@@ -65,6 +65,7 @@ class CatalogSetup:
             'TargetListChange': {'expectedVersion': 0, 'targets': [_TARGET]},
             'ProjectAssignments': {'projectIds': [self.project_id]},
             'ChangeRole': {'role': 'admin'},
+            'ProposalDecision': {'decision': 'approve'},
             'ToolInput': _TOOL | {'name': 'Second tool'},
             'ToolChange': _TOOL | {'expectedRevision': 1},
             'CaseInput': _CASE,
@@ -264,7 +265,7 @@ async def test_catalog_rejections(
         if condition == 'non_human':
             target = uuid4()
             async with isolated_db.begin() as db:
-                db.add(Account(id=target, kind='author', owner_id=administrator, status='active'))
+                db.add(Account(id=target, kind='author', owner_id=administrator))
         if condition == 'deleted_key':
             from datetime import UTC, datetime
 
@@ -585,7 +586,10 @@ async def test_project_reader_hides_unassigned_project_before_use_case(
 
 _WRITE_PATHS = [
     (row[0], row[2]) for row in CASES['catalog_routes'] if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
-] + [('POST C/users/{id}/temporary-password', None)]
+] + [
+    ('POST C/users/{id}/temporary-password', None),
+    ('POST C/proposals/{id}/decision', 'ProposalDecision'),
+]
 
 
 def test_write_path_validation_vectors_cover_registered_routes() -> None:
@@ -614,16 +618,15 @@ async def test_write_path_validation_before_session_authentication(
     method, url, body = setup.request(operation, input_schema)
     if input_schema is None:
         body = {'expectedVersion': 1}
+    headers = ORIGIN_HEADER | ({'Idempotency-Key': 'validate-path'} if input_schema == 'ProposalDecision' else {})
     parts = url.split('/')
     ids = {setup.project_id, setup.tool_id, setup.case_id, str(setup.member_id)}
     path_slots = [index for index, part in enumerate(parts) if part in ids]
     assert len(path_slots) == len(re.findall(r'{[^}]+}', operation))
     async with client_for_console() as client:
-        assert_contract_error(
-            await client.request(method, url, headers=ORIGIN_HEADER, json=body), 401, 'SESSION_EXPIRED'
-        )
+        assert_contract_error(await client.request(method, url, headers=headers, json=body), 401, 'SESSION_EXPIRED')
         for index, part in enumerate(parts):
             if part in ids:
                 malformed = '/'.join([*parts[:index], 'not-a-uuid', *parts[index + 1 :]])
-                result = await client.request(method, malformed, headers=ORIGIN_HEADER, json=body)
+                result = await client.request(method, malformed, headers=headers, json=body)
                 assert_contract_error(result, 422, 'INVALID_PAYLOAD')

@@ -1,0 +1,29 @@
+import { AccountError } from '@/api/accounts'
+
+export const stateLabels = { pending: '대기', approved: '승인', rejected: '거절' } as const
+export const entityLabels = { tc: 'TC', tool: 'Tool' } as const
+export const submitterLabels = { author_agent: '작성 Agent', review_agent: '검토 Agent' } as const
+
+export function proposalError(error: unknown) {
+  const code = error instanceof AccountError ? error.code : null
+  switch (code) {
+    case 'ALREADY_DECIDED':
+      return '이미 결정된 제안입니다. 최신 결과를 확인하세요.'
+    case 'STALE_REVISION':
+      return '기준 리비전이 바뀌었습니다. 현재 내용과 비교한 뒤 새 제안을 제출하세요.'
+    case 'REQUEST_CHANGED':
+      return '이전 요청과 내용이 다릅니다. 현재 결정을 확인하세요.'
+    case 'TOOL_NAME_TAKEN':
+      return '이 프로젝트에 같은 이름의 Tool 정의가 있습니다.'
+    case 'NOT_FOUND':
+      return '제안을 찾을 수 없습니다.'
+    case 'FORBIDDEN':
+      return '이 제안을 처리할 권한이 없습니다.'
+    case 'SESSION_EXPIRED':
+      return '로그인 세션이 만료되었습니다.'
+    case 'INVALID_PAYLOAD':
+      return '입력한 값을 확인하세요.'
+    default:
+      return '요청을 완료하지 못했습니다. 다시 시도하세요.'
+  }
+}

@@ -4,14 +4,12 @@ from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 from pydantic import AfterValidator, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
+from backend.app.catalog.schema.definitions import CaseFields as CaseFields
+from backend.app.catalog.schema.definitions import CaseInput as CaseInput
+from backend.app.catalog.schema.definitions import Markdown, Name
+from backend.app.catalog.schema.definitions import ToolInput as ToolInput
 from backend.app.catalog.service import projects
 from backend.app.console.schema import WireModel, WireOutput
-
-
-def no_nul(value: str) -> str:
-    if '\x00' in value:
-        raise ValueError('NUL is not allowed')
-    return value
 
 
 def sut_url(value: str) -> str:
@@ -28,8 +26,6 @@ def sut_url(value: str) -> str:
     return value
 
 
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), AfterValidator(no_nul)]
-Markdown = Annotated[str, StringConstraints(max_length=60_000), AfterValidator(no_nul)]
 SutAddress = Annotated[str, StringConstraints(min_length=1, max_length=2048), AfterValidator(sut_url)]
 ProjectKey = Annotated[str, StringConstraints(pattern=projects.PROJECT_KEY_PATTERN)]
 TargetName = Annotated[str, StringConstraints(max_length=64, pattern=r'^[a-z][a-z0-9_]*$')]
@@ -122,43 +118,8 @@ class UserAccess(WireOutput):
     project_ids: list[UUID]
 
 
-class StepInput(WireModel):
-    title: Name
-    body_markdown: Markdown
-    step_no: Annotated[StrictInt, Field(ge=1)] | None = None
-
-
-class CaseFields(WireModel):
-    name: Name
-    outline_markdown: Markdown
-    exclusive_run: StrictBool
-    steps: list[StepInput] = Field(min_length=1, max_length=100)
-    tool_ids: list[UUID] = Field(default_factory=list, max_length=100, json_schema_extra={'uniqueItems': True})
-
-    @model_validator(mode='after')
-    def unique_tools(self) -> CaseFields:
-        if len(set(self.tool_ids)) != len(self.tool_ids):
-            raise ValueError('Tool IDs must be unique')
-        return self
-
-
-class CaseInput(CaseFields):
-    @model_validator(mode='after')
-    def new_steps_only(self) -> CaseInput:
-        if any(step.step_no is not None for step in self.steps):
-            raise ValueError('A new TC cannot reuse step numbers')
-        return self
-
-
 class CaseChange(CaseFields):
     expected_revision: StrictInt = Field(ge=1)
-
-
-class ToolInput(WireModel):
-    name: Name
-    purpose: Name
-    requires_browser_session: StrictBool
-    body_markdown: Markdown
 
 
 class ToolChange(ToolInput):

@@ -21,7 +21,7 @@ def upgrade() -> None:
         sa.Column('owner_id', sa.Uuid(), nullable=True),
         sa.Column('email_norm', sa.Text(), nullable=True),
         sa.Column('password_hash', sa.Text(), nullable=True),
-        sa.Column('status', sa.Text(), nullable=False),
+        sa.Column('status', sa.Text(), nullable=True),
         sa.Column('must_change_password', sa.Boolean(), server_default='false', nullable=False),
         sa.Column('temporary_password_expires_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('temporary_password_used_at', sa.DateTime(timezone=True), nullable=True),
@@ -37,12 +37,35 @@ def upgrade() -> None:
             name='ck_account_credentials',
         ),
         sa.CheckConstraint("kind IN ('human', 'daemon', 'author')", name='ck_account_kind'),
-        sa.CheckConstraint("status IN ('active', 'disabled')", name='ck_account_status'),
+        sa.CheckConstraint(
+            "(kind = 'author' AND status IS NULL)"
+            " OR (kind <> 'author' AND status IS NOT NULL AND status IN ('active', 'disabled'))",
+            name='ck_account_status',
+        ),
         sa.CheckConstraint('session_epoch >= 1', name='ck_account_session_epoch'),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id']),
         sa.PrimaryKeyConstraint('id'),
         sa.UniqueConstraint('email_norm'),
         sa.UniqueConstraint('owner_id', 'kind'),
+    )
+    op.create_table(
+        'author_key',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('account_id', sa.Uuid(), nullable=False),
+        sa.Column('digest', sa.LargeBinary(32), nullable=False),
+        sa.Column('issued_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('revoked_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint('octet_length(digest) = 32', name='ck_author_key_digest_length'),
+        sa.ForeignKeyConstraint(['account_id'], ['account.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('digest'),
+    )
+    op.create_index(
+        'uq_author_key_active_account',
+        'author_key',
+        ['account_id'],
+        unique=True,
+        postgresql_where=sa.text('revoked_at IS NULL'),
     )
     op.create_table(
         'audit',
@@ -324,10 +347,73 @@ def upgrade() -> None:
     )
     op.add_column('project', sa.Column('sut_targets_version', sa.Integer(), server_default='0', nullable=False))
     op.add_column('project', sa.Column('last_tc_no', sa.Integer(), server_default='0', nullable=False))
+    op.create_table(
+        'proposal',
+        sa.Column('id', sa.Uuid(), primary_key=True),
+        sa.Column('project_id', sa.Uuid(), sa.ForeignKey('project.id', ondelete='CASCADE'), nullable=False),
+        sa.Column('proposal_key', sa.Text(), nullable=False),
+        sa.Column('author_id', sa.Uuid(), sa.ForeignKey('account.id'), nullable=False),
+        sa.Column('submitter_kind', sa.Text(), nullable=False),
+        sa.Column('origin_round_id', sa.Uuid(), nullable=True),
+        sa.Column('entity', sa.Text(), nullable=False),
+        sa.Column('operation', sa.Text(), nullable=False),
+        sa.Column('target_id', sa.Uuid(), nullable=True),
+        sa.Column('target_key', sa.Text(), nullable=True),
+        sa.Column('base_revision', sa.Integer(), nullable=True),
+        sa.Column('replacement', postgresql.JSONB(), nullable=False),
+        sa.Column('reason', sa.Text(), nullable=False),
+        sa.Column('submitted_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('state', sa.Text(), nullable=False),
+        sa.UniqueConstraint('project_id', 'proposal_key'),
+        sa.CheckConstraint("entity IN ('tc', 'tool')", name='ck_proposal_entity'),
+        sa.CheckConstraint("state IN ('pending', 'approved', 'rejected')", name='ck_proposal_state'),
+        sa.CheckConstraint(
+            "(operation = 'create' AND target_id IS NULL AND target_key IS NULL AND base_revision IS NULL) OR "
+            "(operation = 'update' AND target_id IS NOT NULL AND target_key IS NOT NULL "
+            'AND base_revision IS NOT NULL AND base_revision >= 1)',
+            name='ck_proposal_target',
+        ),
+        sa.CheckConstraint(
+            "(submitter_kind = 'author_agent' AND origin_round_id IS NULL) OR "
+            "(submitter_kind = 'review_agent' AND origin_round_id IS NOT NULL)",
+            name='ck_proposal_origin',
+        ),
+    )
+    op.create_table(
+        'proposal_decision',
+        sa.Column('proposal_id', sa.Uuid(), sa.ForeignKey('proposal.id', ondelete='CASCADE'), primary_key=True),
+        sa.Column('actor_id', sa.Uuid(), sa.ForeignKey('account.id'), nullable=False),
+        sa.Column('decided_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('rejection_reason', sa.Text(), nullable=True),
+        sa.Column('applied_id', sa.Uuid(), nullable=True),
+        sa.Column('applied_key', sa.Text(), nullable=True),
+        sa.Column('applied_revision', sa.Integer(), nullable=True),
+        sa.CheckConstraint(
+            '(rejection_reason IS NULL AND applied_id IS NOT NULL AND applied_key IS NOT NULL '
+            'AND applied_revision IS NOT NULL AND applied_revision >= 1) OR '
+            '(rejection_reason IS NOT NULL AND char_length(rejection_reason) BETWEEN 1 AND 1000 '
+            'AND applied_id IS NULL AND applied_key IS NULL AND applied_revision IS NULL)',
+            name='ck_proposal_decision_result',
+        ),
+    )
+    op.create_table(
+        'request_replay',
+        sa.Column('owner_id', sa.Uuid(), sa.ForeignKey('account.id'), primary_key=True),
+        sa.Column('operation', sa.Text(), primary_key=True),
+        sa.Column('key_digest', sa.LargeBinary(32), primary_key=True),
+        sa.Column('body_digest', sa.LargeBinary(32), nullable=False),
+        sa.Column('proposal_id', sa.Uuid(), sa.ForeignKey('proposal.id', ondelete='CASCADE'), nullable=False),
+        sa.CheckConstraint(
+            'octet_length(key_digest) = 32 AND octet_length(body_digest) = 32', name='ck_replay_digests'
+        ),
+    )
     seed_instance()
 
 
 def downgrade() -> None:
+    op.drop_table('request_replay')
+    op.drop_table('proposal_decision')
+    op.drop_table('proposal')
     op.drop_column('project', 'last_tc_no')
     op.drop_column('project', 'sut_targets_version')
     op.drop_table('tc_revision_tool')
@@ -353,6 +439,7 @@ def downgrade() -> None:
     op.drop_table('evidence_rule')
     op.drop_index('ix_audit_at_id', table_name='audit')
     op.drop_table('audit')
+    op.drop_table('author_key')
     op.drop_table('account')
 
 

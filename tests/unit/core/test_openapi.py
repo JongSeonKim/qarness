@@ -63,3 +63,24 @@ def test_export_openapi_uses_configured_app(
     export_openapi()
 
     assert json.loads(capsys.readouterr().out) == app.openapi()
+
+
+def test_exported_password_constraints(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Publish distinct lengths for existing and new passwords and the contracted character constraints."""
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    export_openapi()
+    schemas = json.loads(capsys.readouterr().out)['components']['schemas']
+
+    for name in ('ChangeOwnPassword', 'ChangeTemporaryPassword'):
+        schema = schemas[name]['properties']['newPassword']
+        assert (schema['minLength'], schema['maxLength']) == (8, 64)
+        assert schema['writeOnly'] is True
+        assert schema['allOf'] == [
+            {'pattern': '[A-Za-z]'},
+            {'pattern': '[0-9]'},
+            {'not': {'pattern': r'[\uD800-\uDFFF]'}},
+        ]
+
+    for name, field in (('Login', 'password'), ('ChangeOwnPassword', 'currentPassword')):
+        schema = schemas[name]['properties'][field]
+        assert (schema['minLength'], schema['maxLength']) == (1, 1024)

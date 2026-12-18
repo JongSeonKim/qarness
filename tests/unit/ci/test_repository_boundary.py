@@ -143,10 +143,11 @@ def test_new_workflow_cannot_trigger_on_pull_request(tmp_path: Path) -> None:
     [
         ('ci.yml', ['paths', 'outputs', 'controller'], 'path output controller'),
         ('ci.yml', ['controller-tests'], 'required job controller-tests'),
+        ('ci.yml', ['author-mcp-wheel'], 'required job author-mcp-wheel'),
     ],
 )
 def test_workflow_cannot_drop_required_coverage(tmp_path: Path, workflow_name: str, keys: list[str], kind: str) -> None:
-    """Reject removal of a required path output or controller job from CI."""
+    """Reject removal of a required path output or verification job from CI."""
     workflow = tmp_path / workflow_name
     document = yaml.load((WORKFLOWS / workflow_name).read_text(), Loader=yaml.BaseLoader)
     parent = document['jobs']
@@ -184,3 +185,10 @@ def test_required_result_cannot_ignore_failures(tmp_path: Path, level: str) -> N
     workflow.write_text(yaml.safe_dump(document))
 
     _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, 'result and its steps')
+
+
+def test_author_wheel_is_independent_of_controller_code() -> None:
+    """Apply the standalone package boundary even to a type-checking import."""
+    source = b'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from backend.app.user import service\n'
+    (violation,) = python_violations('tools/author_mcp/qarness_author_mcp/client.py', source)
+    assert 'forbidden author package import backend.app.user.service' in violation

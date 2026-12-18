@@ -76,7 +76,7 @@ async def _account(
         return None
     if role in ('daemon', 'author'):
         owner = await db.scalar(select(Account.id).where(Account.email_norm == ADMIN_EMAIL))
-        agent = Account(id=uuid4(), kind=role, owner_id=owner, status=status)
+        agent = Account(id=uuid4(), kind=role, owner_id=owner, status=None if role == 'author' else status)
         db.add(agent)
         await db.flush()
         return agent
@@ -604,7 +604,7 @@ async def test_reset_race_vectors(
 
 
 def _length_password(length: int) -> str:
-    return 'A1!' + '\U00020000' * (length - 3)
+    return 'a1' + '\U00020000' * (length - 2)
 
 
 @pytest.mark.parametrize(('length', 'cli_status', 'http', 'code'), _CASES['password_length'])

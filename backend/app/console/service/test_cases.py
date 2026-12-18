@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import revisions, test_cases
+from backend.app.catalog.service import definitions, revisions, test_cases
 from backend.app.console.schema.catalog import (
     CaseChange,
     CaseInput,
@@ -14,7 +14,6 @@ from backend.database.db import request_transaction
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from backend.app.console.schema.catalog import CaseFields
     from backend.app.user.service.sessions import Principal, SessionIdentity
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
@@ -28,9 +27,11 @@ async def list_test_cases(db: AsyncSession, actor: Principal, project_id: UUID) 
     ]
 
 
-async def read_test_case(db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID) -> CaseOutput:
+async def read_test_case(
+    db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID, rev: int | None = None
+) -> CaseOutput:
     await project_access.project_for(db, actor, project_id)
-    return catalog_responses.case_output(await test_cases.read_case(db, project_id, item_id))
+    return catalog_responses.case_output(await test_cases.read_case(db, project_id, item_id, revision=rev))
 
 
 async def create_test_case(
@@ -40,7 +41,9 @@ async def create_test_case(
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
         try:
-            result = await test_cases.create_case(db, project_id, _case_content(body), actor_id=actor.account.id)
+            result = await test_cases.create_case(
+                db, project_id, definitions.case_content(body), actor_id=actor.account.id
+            )
         except test_cases.ToolReferenceMissingError:
             raise ContractFailureError('NOT_FOUND') from None
         except ValueError:
@@ -63,7 +66,7 @@ async def edit_test_case(
                 db,
                 project_id,
                 item_id,
-                _case_content(body),
+                definitions.case_content(body),
                 expected_revision=body.expected_revision,
                 actor_id=actor.account.id,
             )
@@ -74,13 +77,3 @@ async def edit_test_case(
         except revisions.StaleRevisionError:
             raise ContractFailureError('STALE_REVISION') from None
         return catalog_responses.case_output(result)
-
-
-def _case_content(body: CaseFields) -> test_cases.CaseContent:
-    return test_cases.CaseContent(
-        body.name,
-        body.outline_markdown,
-        body.exclusive_run,
-        tuple(test_cases.Step(step.title, step.body_markdown, step.step_no) for step in body.steps),
-        tuple(sorted(body.tool_ids)),
-    )

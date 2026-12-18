@@ -68,18 +68,19 @@
 
 ## 브랜치와 커밋
 
-- 기본 브랜치는 `main`이다. 에픽은 `main`에서 만든 `epic/new-repos-launch` 같은 통합 브랜치에 모은다. 병합은 병합 커밋으로 하고, 병합한 브랜치와 워크트리는 지운다.
-- 기획 번호(에픽 E0n, 스토리 n.n, 요구사항 ID)는 코드 식별자·파일 이름·브랜치 이름에 쓰지 않고, 주석·PR 본문의 출처 표기에만 쓴다. 에픽 브랜치는 `epic/<기획 에픽 폴더의 뜻을 담은 짧은 이름>`.
+- 기본 브랜치는 `main`이다. 스토리 작업은 `main`에서 만든 `story/author-agent-proposals` 같은 스토리 통합 브랜치에 모은다. 병합은 병합 커밋으로 하고, 병합한 브랜치와 워크트리는 지운다.
+- 기획 번호(에픽 E0n, 스토리 n.n, 요구사항 ID)는 코드 식별자·파일 이름·브랜치 이름에 쓰지 않고, 주석·PR 본문의 출처 표기에만 쓴다. 스토리 통합 브랜치는 `story/<뜻을 담은 짧은 이름>`.
 - 작업 브랜치 이름은 `<종류>/<내용>`이다. 종류는 `feat`, `fix`, `refactor`, `test`, `docs`, `chore` 중 하나이고, 내용은 영문 소문자 kebab-case로 짧게 쓴다. 예: `feat/setup-first-admin`.
 - 작업 브랜치는 `.worktrees/` 아래 워크트리에서 다룬다. 워크트리는 `wt switch --create <브랜치>`나 paseo로 만들고, 새 워크트리는 `paseo.json`의 준비 명령(`backend/.env` 복사, Python·웹 의존성 설치, CodeGraph 색인)을 거친 뒤 쓴다.
-- PR 하나는 한 가지 목적만 담는다. 에픽 밖 작업은 최신 `main`에서 분기하고 `main`을 대상으로 PR을 연다. 에픽 작업 브랜치는 해당 에픽의 통합 브랜치에서 만들고 그 브랜치를 대상으로 PR을 연다. 앞 PR에 의존하면 그 브랜치를 기준으로 분기하고, 앞 PR이 병합되면 PR 기준을 에픽 통합 브랜치로 바꾼다.
+- PR 하나는 한 가지 목적만 담는다. 스토리 밖 작업은 최신 `main`에서 분기하고 `main`을 대상으로 PR을 연다. 스토리 작업 브랜치는 해당 스토리의 통합 브랜치에서 만들고 그 브랜치를 대상으로 PR을 연다. 앞 PR에 의존하면 그 브랜치를 기준으로 분기하고, 앞 PR이 병합되면 PR 기준을 스토리 통합 브랜치로 바꾼다.
 - 커밋 메시지와 PR 제목은 Conventional Commits 형식으로 쓴다. 종류와 범위는 영문, 설명은 한국어다. 예: `feat(user): 첫 관리자 설정을 한 번에 처리한다`.
 
 ## 절차 규칙
 
-- `main`에 직접 push하지 않는다. 에픽 통합 브랜치에는 리뷰를 통과한 PR을 소유자가 병합한다. 에픽 완료 시 소유자 승인으로 통합 브랜치를 `main`에 병합한다. 에이전트는 스스로 병합하지 않는다.
-- CI는 `main`의 push에서 실행한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 에픽 통합 브랜치의 PR은 로컬에서 검증한다.
+- `main`에 직접 push하지 않는다. 스토리 통합 브랜치에는 리뷰를 통과한 PR을 소유자가 병합한다. 스토리 완료 시 소유자 승인으로 통합 브랜치를 `main`에 병합한다. 에이전트는 스스로 병합하지 않는다.
+- CI는 `main`의 push에서 실행한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 스토리 통합 브랜치의 PR은 로컬에서 검증한다.
 - 모든 PR 본문에 로컬 `uv run prek run --all-files`, `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest`, `pnpm --dir frontend test` 결과를 기록한다.
+- 모든 PR 본문에 독립 wheel 설치 시험 `QARNESS_WEB_TEST_POSTGRES=1 QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP=1 uv run --locked pytest -n0 -p tests.conftest -p tests.integration.conftest tools/author_mcp/tests/test_installed_wheel.py` 명령과 결과도 기록한다.
 - `main`의 CI가 실패하면 다른 작업보다 먼저 복구한다.
 - 게시할 때마다 소유자가 대상 SHA·검사 결과·산출물 digest를 확인해 승인한다. 게시 실행은 소유자가 `main`에서 수동 `workflow_dispatch`로 시작한다. 재실행에도 새 승인이 필요하다. PR, 일반 push, 태그 push는 게시를 시작하지 않는다.
 - 소유자 승인 없이 태그·릴리스·패키지를 만들거나 변경하지 않는다. 저장소 설정도 승인 없이 변경하지 않는다.

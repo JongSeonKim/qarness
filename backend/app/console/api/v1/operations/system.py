@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema.system import SystemInfo
 from backend.app.console.service import system
-from backend.app.user.security import SystemReader
+from backend.app.user.security.session import SystemReader
 from backend.core.system_checks import CurrentSystemContext
 
 router = APIRouter()

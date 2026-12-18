@@ -1,0 +1,308 @@
+import * as Dialog from '@radix-ui/react-dialog'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { useRef, useState } from 'react'
+
+import { AccountError, tabUser } from '@/api/accounts'
+import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
+import type { AppliedRevision, Proposal } from '@/api/schema.gen'
+import { AgentMarkdown } from '@/ui/agent-markdown'
+
+import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
+import type { ProposalSearch } from './proposal-search'
+
+function Definition({ title, data }: { title: string; data: Record<string, unknown> }) {
+  const outline = data.outlineMarkdown ?? data.bodyMarkdown
+  return (
+    <section className="stack rounded-md border bg-white p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2>{title}</h2>
+        {typeof data.revision === 'number' && <span className="muted">리비전 {data.revision}</span>}
+      </div>
+      {typeof data.name === 'string' && <p className="font-medium">{data.name}</p>}
+      {typeof data.purpose === 'string' && <p>{data.purpose}</p>}
+      {typeof data.requiresBrowserSession === 'boolean' && (
+        <p>브라우저 세션 {data.requiresBrowserSession ? '필요' : '불필요'}</p>
+      )}
+      {typeof data.exclusiveRun === 'boolean' && <p>단독 실행 {data.exclusiveRun ? '필요' : '불필요'}</p>}
+      {typeof outline === 'string' && <AgentMarkdown>{outline}</AgentMarkdown>}
+      {Array.isArray(data.steps) && (
+        <ol className="stack list-decimal pl-5">
+          {data.steps.map((step: { title?: string; bodyMarkdown?: string; stepNo?: number }, index) => (
+            <li key={step.stepNo ?? index}>
+              {step.title && <h3>{step.title}</h3>}
+              {step.bodyMarkdown && <AgentMarkdown>{step.bodyMarkdown}</AgentMarkdown>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {Array.isArray(data.toolIds) && data.toolIds.length > 0 && (
+        <ul aria-label="참조 Tool">
+          {data.toolIds.map((id: string) => (
+            <li className="font-mono text-sm break-all" key={id}>
+              {id}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function RevisionLink({ proposal, applied }: { proposal: Proposal; applied: AppliedRevision }) {
+  return (
+    <Link
+      to={proposal.entity === 'tc' ? '/tcs' : '/tools'}
+      search={{ project: undefined, projectId: proposal.projectId, item: applied.id, rev: applied.revision }}
+    >
+      {applied.key} · 리비전 {applied.revision} 보기
+    </Link>
+  )
+}
+
+function RejectDialog({
+  active,
+  proposalKey,
+  pending,
+  error,
+  close,
+  reject,
+}: {
+  active: boolean
+  proposalKey: string
+  pending: boolean
+  error: string | null
+  close: () => void
+  reject: (reason: string) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const reason = draft.trim()
+  const length = Array.from(reason).length
+  const valid = length >= 1 && length <= 1000
+
+  return (
+    <Dialog.Root
+      open={active}
+      onOpenChange={(open) => {
+        if (!open && !pending) close()
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay bg-black/10" />
+        <Dialog.Content
+          className="dialog-content max-h-[calc(100dvh-2rem)] max-w-sm overflow-y-auto rounded-xl p-0"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            document.getElementById('proposal-reject-trigger')?.focus()
+          }}
+        >
+          <div className="space-y-1.5 px-4 pt-4">
+            <Dialog.Title className="text-base leading-5 font-semibold">제안 {proposalKey}을 거절할까요?</Dialog.Title>
+            <Dialog.Description className="text-muted">
+              거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.
+            </Dialog.Description>
+          </div>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (valid && !pending) reject(reason)
+            }}
+          >
+            <div className="grid gap-1.5 p-4">
+              <label htmlFor="proposal-rejection-reason">거절 사유</label>
+              <textarea
+                id="proposal-rejection-reason"
+                className="h-[90px] resize-y rounded-[10px] px-2.5"
+                required
+                aria-describedby="proposal-rejection-limit proposal-rejection-length"
+                aria-invalid={length > 1000}
+                value={draft}
+                disabled={pending}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <p className="text-muted flex flex-wrap justify-between gap-x-2 text-xs">
+                <span id="proposal-rejection-limit">1~1,000자</span>
+                <span id="proposal-rejection-length">{length.toLocaleString('ko-KR')}/1,000</span>
+              </p>
+              {error && <p role="alert">{error}</p>}
+            </div>
+            <div className="bg-canvas flex min-h-16 items-center justify-end gap-2 border-t border-zinc-200 px-4 py-3">
+              <Dialog.Close type="button" className="h-8 rounded-[10px] px-2.5 py-0" disabled={pending}>
+                취소
+              </Dialog.Close>
+              <button
+                type="submit"
+                className="h-8 rounded-[10px] border-transparent bg-red-100 px-2.5 py-0 text-red-700 enabled:hover:bg-red-200"
+                disabled={!valid || pending}
+              >
+                거절
+              </button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+export function ProposalPage({
+  userId,
+  proposalId,
+  back,
+}: {
+  userId: string
+  proposalId: string
+  back: ProposalSearch
+}) {
+  const client = useQueryClient()
+  const options = proposalDetail(userId, proposalId)
+  const proposal = useQuery(options)
+  const [rejecting, setRejecting] = useState(false)
+  const attempt = useRef<{ body: string; key: string } | null>(null)
+  const decision = useMutation({
+    mutationFn: (body: Decision) => {
+      if (tabUser() !== userId) throw new AccountError('FORBIDDEN', 0)
+      const fingerprint = JSON.stringify(body)
+      if (attempt.current?.body !== fingerprint) attempt.current = { body: fingerprint, key: crypto.randomUUID() }
+      return decideProposal(proposalId, body, attempt.current.key)
+    },
+    retry: false,
+    onSuccess: async () => {
+      setRejecting(false)
+      if (proposal.data) {
+        const projectId = proposal.data.projectId
+        await Promise.all([
+          client.invalidateQueries({ queryKey: options.queryKey }),
+          client.invalidateQueries({ queryKey: ['proposals', userId, projectId] }),
+          client.invalidateQueries({
+            queryKey: [proposal.data.entity === 'tc' ? 'test-cases' : 'tools', userId, projectId],
+          }),
+        ])
+      }
+    },
+    onError: async (error) => {
+      if (
+        error instanceof AccountError &&
+        ['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
+      ) {
+        await client.invalidateQueries({ queryKey: options.queryKey })
+        const refreshed = client.getQueryData(options.queryKey)
+        if (refreshed && refreshed.state !== 'pending') setRejecting(false)
+      }
+    },
+  })
+  const denied =
+    proposal.error instanceof AccountError &&
+    ['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'].includes(proposal.error.code)
+  const row = denied ? undefined : proposal.data
+  const result = decision.data
+  const state = result?.state ?? row?.state
+  const showRejectDialog = rejecting && state === 'pending'
+  const applied = result?.applied ?? row?.applied
+  const rejectionReason = result?.rejectionReason ?? row?.rejectionReason
+  const canDecide =
+    !!row?.canDecide && state === 'pending' && !proposal.isError && !proposal.isFetching && tabUser() === userId
+  const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
+  const error = decision.isError ? proposalError(decision.error) : null
+
+  return (
+    <section className="stack">
+      <Link to="/proposals" search={{ ...back, project: row?.projectId ?? back.project }}>
+        제안 목록
+      </Link>
+      {proposal.isPending && <p role="status">제안을 불러오는 중</p>}
+      {proposal.isError && <p role="alert">{proposalError(proposal.error)}</p>}
+      {row && state && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1>
+              {row.proposalKey} {row.name}
+            </h1>
+            <span className="rounded-full bg-zinc-100 px-2 py-1 text-sm">{submitterLabels[row.submitterKind]}</span>
+            <span>{stateLabels[state]}</span>
+          </div>
+          <dl className="grid gap-2 rounded-md border bg-white p-4 sm:grid-cols-2">
+            <div>
+              <dt className="muted">대상</dt>
+              <dd>
+                {entityLabels[row.entity]} {row.targetKey ?? '새 항목'}
+              </dd>
+            </div>
+            <div>
+              <dt className="muted">제출 시각</dt>
+              <dd>
+                <time dateTime={row.submittedAt}>{new Date(row.submittedAt).toLocaleString('ko-KR')}</time>
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="muted">제출 이유</dt>
+              <dd>{row.reason}</dd>
+            </div>
+          </dl>
+          {stale && state === 'pending' && <p role="status">기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.</p>}
+          <div className={row.operation === 'update' ? 'grid gap-3 lg:grid-cols-3' : 'stack'}>
+            {row.base && <Definition title="제출 당시 기준" data={row.base} />}
+            {row.current && <Definition title="현재" data={row.current} />}
+            <Definition title="제안 내용" data={row.replacement} />
+          </div>
+          {applied && (
+            <p role="status">
+              <RevisionLink proposal={row} applied={applied} />
+            </p>
+          )}
+          {rejectionReason && (
+            <dl>
+              <dt>거절 사유</dt>
+              <dd className="break-words whitespace-pre-wrap">
+                {Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3 ? (
+                  <details>
+                    <summary>거절 사유 보기</summary>
+                    <p className="mt-2">{rejectionReason}</p>
+                  </details>
+                ) : (
+                  rejectionReason
+                )}
+              </dd>
+            </dl>
+          )}
+          {error && !showRejectDialog && <p role="alert">{error}</p>}
+          {row.canDecide && state === 'pending' && (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="primary"
+                disabled={!canDecide || decision.isPending || stale}
+                onClick={() => decision.mutate({ decision: 'approve' })}
+              >
+                승인
+              </button>
+              <button
+                type="button"
+                id="proposal-reject-trigger"
+                disabled={!canDecide || decision.isPending}
+                onClick={() => {
+                  decision.reset()
+                  setRejecting(true)
+                }}
+              >
+                거절
+              </button>
+            </div>
+          )}
+          {showRejectDialog && (
+            <RejectDialog
+              active={showRejectDialog}
+              proposalKey={row.proposalKey}
+              pending={decision.isPending}
+              error={error}
+              close={() => setRejecting(false)}
+              reject={(reason) => {
+                if (canDecide) decision.mutate({ decision: 'reject', reason })
+              }}
+            />
+          )}
+        </>
+      )}
+    </section>
+  )
+}

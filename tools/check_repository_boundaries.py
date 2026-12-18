@@ -56,6 +56,10 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
         for module, line in absolute_imports(tree):
             if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS:
                 yield f'{path}:{line}: forbidden development-tool import {module}'
+    if path.startswith('tools/author_mcp/qarness_author_mcp/'):
+        for module, line in absolute_imports(tree):
+            if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS - {'qarness_author_mcp'}:
+                yield f'{path}:{line}: forbidden author package import {module}'
     if path.startswith(PRODUCT):
         yield from _dynamic_violations(path, tree)
 
@@ -86,7 +90,8 @@ def inside(root: Path, value: str) -> bool:
 
 
 CONTROLLER_JOBS = ('controller-checks', 'controller-tests', 'controller-image')
-CI_JOBS = ('paths', 'boundaries', 'secrets', *CONTROLLER_JOBS)
+SCOPED_JOBS = dict.fromkeys(CONTROLLER_JOBS, 'controller') | {'author-mcp-wheel': 'author_mcp'}
+CI_JOBS = ('paths', 'boundaries', 'secrets', *SCOPED_JOBS)
 PATH_OUTPUTS = ('common', 'controller', 'author_mcp')
 
 
@@ -114,9 +119,9 @@ def _ci_conditions(jobs: dict[str, Any], relative: Path) -> Iterator[str]:
     for output in PATH_OUTPUTS:
         if paths.get(output) != f'${{{{ steps.paths.outputs.{output} }}}}':
             yield f'{relative}: missing or invalid path output {output}'
-    for job in CONTROLLER_JOBS:
-        scope = job.partition('-')[0]
-        if jobs.get(job, {}).get('if') != f"needs.paths.outputs.{scope} == 'true'":
+    for job, scope in SCOPED_JOBS.items():
+        config = jobs.get(job, {})
+        if config.get('needs') != 'paths' or config.get('if') != f"needs.paths.outputs.{scope} == 'true'":
             yield f'{relative}: {job} must use its path condition'
     if 'paths' not in jobs or jobs['paths'].get('if') or jobs['paths'].get('needs'):
         yield f'{relative}: path selection must run first and without conditions'

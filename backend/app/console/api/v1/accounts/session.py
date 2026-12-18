@@ -4,7 +4,7 @@ from backend.app.console.api.authorized_writes import ChangePasswordWrite
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema import CurrentUser, Login, LoginResult
 from backend.app.console.service import account_sessions
-from backend.app.user.security import CurrentActor, LogoutActor, RequireOrigin
+from backend.app.user.security.session import CurrentActor, LogoutActor, RequireOrigin
 from backend.common.http import COOKIE_NAME, ClientIP, RequestId, install_cookie
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 

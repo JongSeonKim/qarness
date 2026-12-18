@@ -3,10 +3,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jsonschema import Draft202012Validator
 from pydantic import TypeAdapter, ValidationError
 
-from backend.app.console.schema import accounts
+from backend.app.console.schema import accounts, author_keys
 from backend.core.health import ReadinessData
 
 pytestmark = pytest.mark.unit
@@ -27,20 +26,15 @@ _SCHEMAS = {
     'ChangePassword': accounts.ChangeTemporaryPassword | accounts.ChangeOwnPassword,
     'ChangeTemporaryPassword': accounts.ChangeTemporaryPassword,
     'ChangeOwnPassword': accounts.ChangeOwnPassword,
+    'Issued': author_keys.Issued,
+    'KeyStatus': author_keys.KeyStatus | None,
+    'CurrentKey': author_keys.CurrentKey,
 }
 
 
 @pytest.mark.parametrize(('schema', 'valid', 'payload'), _CONTRACT['web_cases'])
 def test_account_web_schema_vectors(schema: str, *, valid: bool, payload: object) -> None:
-    """Validate account wire shapes, including the declared schemas for the 5.2 author keys."""
-    if schema in ('Issued', 'KeyStatus'):
-        validator = Draft202012Validator(
-            {'$ref': f'#/$defs/{schema}', '$defs': _CONTRACT['$defs']},
-            format_checker=Draft202012Validator.FORMAT_CHECKER,
-        )
-        assert validator.is_valid(payload) is valid
-        return
-
+    """Validate account wire shapes, including the declared author key schemas."""
     adapter = TypeAdapter(_SCHEMAS[schema])
     if valid:
         adapter.validate_python(payload, by_alias=True, by_name=False)

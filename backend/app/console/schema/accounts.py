@@ -4,17 +4,16 @@ from uuid import UUID
 
 from pydantic import (
     AfterValidator,
-    BaseModel,
-    ConfigDict,
     Field,
     StrictInt,
     StringConstraints,
     field_validator,
     model_validator,
 )
-from pydantic.alias_generators import to_camel
 
 from backend.app.user.service import PASSWORD_MAX_LENGTH, normalize_human_email, validate_human_password
+from backend.common.schema import WireModel as WireModel
+from backend.common.schema import WireOutput as WireOutput
 
 EmailInput = Annotated[
     str,
@@ -22,20 +21,26 @@ EmailInput = Annotated[
     AfterValidator(normalize_human_email),
     Field(json_schema_extra={'format': 'email'}),
 ]
-PasswordInput = Annotated[str, StringConstraints(min_length=1), Field(json_schema_extra={'writeOnly': True})]
+PasswordInput = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=1024),
+    Field(json_schema_extra={'writeOnly': True}),
+]
 NewPassword = Annotated[
     PasswordInput,
     StringConstraints(min_length=8, max_length=PASSWORD_MAX_LENGTH),
     AfterValidator(validate_human_password),
+    Field(
+        description='Contains at least one ASCII letter and one ASCII digit.',
+        json_schema_extra={
+            'allOf': [
+                {'pattern': '[A-Za-z]'},
+                {'pattern': '[0-9]'},
+                {'not': {'pattern': r'[\uD800-\uDFFF]'}},
+            ]
+        },
+    ),
 ]
-
-
-class WireModel(BaseModel):
-    model_config = ConfigDict(extra='forbid', alias_generator=to_camel)
-
-
-class WireOutput(WireModel):
-    model_config = ConfigDict(validate_by_name=True)
 
 
 class Login(WireModel):

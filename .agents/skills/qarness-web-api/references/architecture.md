@@ -12,6 +12,8 @@ calls no other feature's domain. Cross-feature access goes through the
 owner's public service. Keep model and CRUD imports inside their feature
 and register model metadata for Alembic at the infrastructure boundary.
 
+`catalog.schema.definitions` is the public boundary for TC and Tool input types and pure validation rules. Only `console.schema.catalog` may import these definitions directly and re-export them under their original names. Proposal validation goes through the public catalog service. Keep this Import Linter exception limited to that exact module pair. CRUD, ORM models and other internal layers remain private.
+
 Declare settings in `backend/core/` and inject them at assembly.
 `backend/common/` cannot import `backend.app`. Enforce these boundaries
 with Import Linter, including imports under `TYPE_CHECKING`. The application
@@ -28,10 +30,13 @@ Create `api/`, `schema/`, `domain/`, `service/`, `crud/` and `model/` as
 packages within the owning feature when the layer has a responsibility.
 Keep console routes in `console/api/` and call other features through their
 public services. Routes import console schemas, use cases, HTTP response
-helpers and FastAPI dependency types. The `user/security/` dependencies
+helpers and FastAPI dependency types. The `user/security/session.py` dependencies
 interpret the cookie and tab header, enforce Origin and perform the first
 session and permission checks. They use the framework-independent session
-and permission functions in `user/service/sessions.py`. Validate body and
+and permission functions in `user/service/sessions.py`. The
+`user/security/author.py` dependency authenticates author bearer credentials.
+Proposal read dependencies in `console/api/` compose the shared human
+credential and read authorization checks. Validate body and
 path fields before authentication where the endpoint gives validation
 errors precedence. Console write dependencies declare their concrete body
 and path parameter types and delegate authorization to user security. Each

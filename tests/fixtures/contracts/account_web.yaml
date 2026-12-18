@@ -1,25 +1,28 @@
-# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad f3b1c4d Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # The author key definitions come from contract.yaml in the same directory and commit.
-# Author keys have a contract schema before their 5.2 HTTP implementation.
+# The owner-confirmed password rules supersede the upstream password cases.
 web_cases:
   - [Ready, true, {state: admin_required}]
   - [Ready, false, {state: pending}]
   - [Password, true, Example1!]
   - [Password, false, Short1!]
-  - [Password, false, example1!]
+  - [Password, true, example1]
   - [Password, false, Example!!]
-  - [Password, false, Example12]
+  - [Password, false, '12345678']
+  - [Password, false, '한글123456']
+  - [Password, false, 'Example１']
+  - [Password, true, aB3dE5fG7hJ9kL2]
   - [CreateUser, true, {email: user@example.org}]
   - [CreateUser, true, {email: user@example.org, projectIds: []}]
   - [CreateUser, false, {email: user@example.org, projectIds: [], role: admin}]
   - [CreateUser, false, {email: user@example.org, projectIds: [], password: rejected}]
-  - [CreateUser, false, {email: user@example.org, projectIds: [11111111-1111-4111-8111-111111111111, 11111111-1111-4111-8111-111111111111]}]
+  - [CreateUser, false, {email: user@example.org, projectIds: [&uid '11111111-1111-4111-8111-111111111111', *uid]}]
   - [ReissuePassword, true, {expectedVersion: 1}]
   - [ReissuePassword, false, {}]
   - [ReissuePassword, false, {expectedVersion: 0}]
   - [ReissuePassword, false, {expectedVersion: 2, userId: 11111111-1111-4111-8111-111111111111}]
   - [ReissuePassword, false, {expectedVersion: 2, mustChangePassword: true}]
-  - [TemporaryPassword, true, {userId: 11111111-1111-4111-8111-111111111111, temporaryPassword: ABCDfghjkmn2367_, expiresAt: '2026-12-16T00:00:00Z', version: 1}]
+  - [TemporaryPassword, true, {userId: 11111111-1111-4111-8111-111111111111, temporaryPassword: ABCDfghjkmn2367_, expiresAt: &expiry '2026-12-16T00:00:00Z', version: 1}]
   - [TemporaryPassword, false, {userId: 11111111-1111-4111-8111-111111111111, temporaryPassword: short, expiresAt: '2026-12-16T00:00:00Z', version: 1}]
   - [TemporaryPassword, true, {userId: 11111111-1111-4111-8111-111111111111, temporaryPassword: AB-CDfghjkmn2367, expiresAt: '2026-12-16T00:00:00Z', version: 1}]
   - [TemporaryPassword, false, {userId: 11111111-1111-4111-8111-111111111111, temporaryPassword: ABCD-fghj-kmn2-367_, expiresAt: '2026-12-16T00:00:00Z',
@@ -31,7 +34,16 @@ web_cases:
   - [Issued, false, {keyId: 11111111-1111-4111-8111-111111111111, issuedAt: '2026-12-16T00:00:00Z', secret: qwa_ABCDEFGHJKLMNPQRSTUVWXYabcdefhjkmngpwx3692-0}]
   - [Issued, false, {keyId: 11111111-1111-4111-8111-111111111111, issuedAt: '2026-12-16T00:00:00Z', secret: bad_ABCDEFGHJKLMNPQRSTUVWXYabcdefhjkmngpwx3692-_}]
   - [KeyStatus, false, {keyId: 11111111-1111-4111-8111-111111111111, issuedAt: '2026-12-16T00:00:00Z', secret: qwa_ABCDEFGHJKLMNPQRSTUVWXYabcdefhjkmngpwx3692-_}]
-  - [KeyStatus, true, {keyId: 11111111-1111-4111-8111-111111111111, issuedAt: '2026-12-16T00:00:00Z'}]
+  - [KeyStatus, true, null]
+  - [KeyStatus, true, &keyStatus {keyId: *uid, issuedAt: '2026-01-01T00:00:00Z'}]
+  - [KeyStatus, false, {<<: *keyStatus, hint: masked}]
+  - [KeyStatus, false, {<<: *keyStatus, last4: abcd}]
+  - [KeyStatus, false, {<<: *keyStatus, secret: forbidden}]
+  - [KeyStatus, false, {<<: *keyStatus, digest: forbidden}]
+  - [CurrentKey, true, {keyId: *uid}]
+  - [CurrentKey, false, {}]
+  - [CurrentKey, false, {keyId: bad}]
+  - [KeyStatus, true, {keyId: *uid, issuedAt: *expiry}]
   - [Password, true, IlO0one1!]
   - [Users, true, [{userId: 11111111-1111-4111-8111-111111111111, email: user@example.org, role: user, status: active, mustChangePassword: true, expiresAt: '2026-12-16T00:00:00Z',
     version: 1}]]
@@ -92,41 +104,3 @@ web_cases:
   - [ChangeOwnPassword, false, {currentPassword: Example2!, newPassword: Example1!, userId: 11111111-1111-4111-8111-111111111111}]
   - [ChangePassword, false, {newPassword: weak}]
   - [ChangePassword, false, {newPassword: Example1!, userId: 11111111-1111-4111-8111-111111111111}]
-
-$defs:
-  Id:
-    type: string
-    format: uuid
-  Issued:
-    type: object
-    required:
-    - keyId
-    - issuedAt
-    - secret
-    additionalProperties: false
-    properties:
-      keyId:
-        $ref: '#/$defs/Id'
-      issuedAt:
-        type: string
-        format: date-time
-      secret:
-        type: string
-        minLength: 48
-        maxLength: 48
-        pattern: ^qwa_[A-HJ-NP-Za-km-z2-9_-]{44}$
-        readOnly: true
-  KeyStatus:
-    oneOf:
-    - type: 'null'
-    - type: object
-      required:
-      - keyId
-      - issuedAt
-      additionalProperties: false
-      properties:
-        keyId:
-          $ref: '#/$defs/Id'
-        issuedAt:
-          type: string
-          format: date-time
