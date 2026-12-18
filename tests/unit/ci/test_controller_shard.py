@@ -27,7 +27,7 @@ def _run_shard(directory: Path, index: int, failure: str) -> subprocess.Complete
             'CI_SHARD_INDEX': str(index),
             'CI_SHARD_TIMINGS': '',
             'CI_SHARD_REPORT': str(directory / '.ci-controller-shards' / f'shard-{index}.json'),
-            'TEST_WORKER_FAILURE': failure if index == 0 else '',
+            'TEST_WORKER_FAILURE': failure,
         },
         capture_output=True,
         text=True,
@@ -35,19 +35,7 @@ def _run_shard(directory: Path, index: int, failure: str) -> subprocess.Complete
     )
 
 
-@pytest.mark.parametrize(
-    'failure',
-    [
-        'pytest-exit',
-        'session-exitstatus',
-        'workeroutput-exitstatus',
-        'late-session-exit',
-        'missing-final-status',
-        'kill-after-final-status',
-    ],
-)
-def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(tmp_path: Path, failure: str) -> None:
-    """A worker's nonzero exit fails the shard even after reporting every passing test."""
+def _write_sample(tmp_path: Path) -> None:
     (tmp_path / 'pytest.ini').write_text('[pytest]\n')
     (tmp_path / 'test_sample.py').write_text('def test_first(): pass\n\ndef test_second(): pass\n')
     (tmp_path / 'conftest.py').write_text(
@@ -111,18 +99,44 @@ def pytest_inject_exitstatus(session):
 """
     )
 
+
+@pytest.fixture(scope='module')
+def healthy_report(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Run the unaffected shard once per worker and share only its immutable output."""
+    directory = tmp_path_factory.mktemp('healthy-shard')
+    _write_sample(directory)
+    healthy = _run_shard(directory, 1, '')
+    assert healthy.returncode == 0, healthy
+    return (directory / '.ci-controller-shards' / 'shard-1.json').read_bytes()
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        'pytest-exit',
+        'session-exitstatus',
+        'workeroutput-exitstatus',
+        'late-session-exit',
+        'missing-final-status',
+        'kill-after-final-status',
+    ],
+)
+def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(
+    tmp_path: Path, failure: str, healthy_report: bytes
+) -> None:
+    """A worker's nonzero exit fails the shard even after reporting every passing test."""
+    _write_sample(tmp_path)
     failed = _run_shard(tmp_path, 0, failure)
-    healthy = _run_shard(tmp_path, 1, failure)
 
     if failure == 'kill-after-final-status':
         assert (tmp_path / 'committed-worker-status').read_bytes() == b'0'
     assert '1 passed' in failed.stdout, failed
     assert failed.returncode == 1, failed
     assert 'failed worker' in failed.stdout
-    assert healthy.returncode == 0, healthy
     reports = tmp_path / '.ci-controller-shards'
     assert not (reports / 'shard-0.json').exists()
-    assert (reports / 'shard-1.json').exists()
+    reports.mkdir(exist_ok=True)
+    (reports / 'shard-1.json').write_bytes(healthy_report)
 
     outputs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']['paths']['outputs']
     selected = {name: 'true' for name, expr in outputs.items() if expr.startswith('${{ steps.paths.outputs.')}
