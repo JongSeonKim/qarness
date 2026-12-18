@@ -741,14 +741,26 @@ def _change_output(data: dict, variation: str, token: str) -> dict:
     return data
 
 
-@pytest.mark.parametrize(('tool', 'variation', 'outcome'), _VECTORS['mcp_output'])
+def _projection_cases() -> list[tuple[str, list[tuple[str, str]]]]:
+    """Share a process only across reads of the same tool. Writes need independent receipts."""
+    reads: dict[str, list[tuple[str, str]]] = {}
+    writes = []
+    for tool, variation, outcome in _VECTORS['mcp_output']:
+        if tool == 'proposal_submit':
+            writes.append((tool, [(variation, outcome)]))
+        else:
+            reads.setdefault(tool, []).append((variation, outcome))
+    return [*reads.items(), *writes]
+
+
+@pytest.mark.parametrize(('tool', 'cases'), _projection_cases())
 async def test_installed_output_projection_contract(
     installation: tuple[Path, Path, Path],
     controller: Controller,
     vault: tuple[int, dict[str, str]],
     tool: str,
-    variation: str,
-    outcome: str,
+    cases: list[tuple[str, str]],
+    subtests: pytest.Subtests,
 ) -> None:
     """Apply the same schema projection to MCP text and structured results."""
     _, token = await _issue(controller)
@@ -756,17 +768,20 @@ async def test_installed_output_projection_contract(
     secrets[controller.origin] = token
     request = _arguments(controller)[tool]
     async with _stdio(installation, controller, port, token) as server:
-        expected = await server.call(tool, request)
-        assert not expected['isError']
-        controller.transform = lambda data: _change_output(data, variation, token)
-        result = await server.call(tool, request)
-        if outcome == 'projected':
-            assert not result['isError']
-            assert result['structuredContent'] == expected['structuredContent']
-        else:
-            _is_error(result, 502, outcome)
-        (text,) = result['content']
-        assert json.loads(text['text']) == result['structuredContent']
+        for variation, outcome in cases:
+            with subtests.test(variation=variation, outcome=outcome):
+                expected = await server.call(tool, request)
+                assert not expected['isError']
+                controller.transform = lambda data, change=variation: _change_output(data, change, token)
+                result = await server.call(tool, request)
+                assert controller.transform is None
+                if outcome == 'projected':
+                    assert not result['isError']
+                    assert result['structuredContent'] == expected['structuredContent']
+                else:
+                    _is_error(result, 502, outcome)
+                (text,) = result['content']
+                assert json.loads(text['text']) == result['structuredContent']
 
 
 @pytest.mark.parametrize(
