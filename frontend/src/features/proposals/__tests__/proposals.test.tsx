@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { projectList } from '@/api/catalog'
 import type { CurrentUser, DecisionResult, ProjectView, Proposal, ProposalList, ToolOutput } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const user: CurrentUser = {
@@ -99,13 +100,32 @@ function show(path: string, cachedProjects?: ProjectView[]) {
   return userEvent.setup()
 }
 
-function holdResponse() {
-  let release!: () => void
-  const pending = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  return { pending, release }
+function showList(path: string) {
+  return show(path, [project, otherProject])
 }
+
+test('프로젝트를 읽는 동안 제안 목록을 조회하지 않고 불러오는 상태를 표시한다', async () => {
+  const projects = holdResponse()
+  const list = vi.fn(() => HttpResponse.json<ProposalList>({ items: [proposal] }))
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await projects.pending
+      return HttpResponse.json([project, otherProject])
+    }),
+    http.get(endpoint(`/projects/${project.id}/proposals`), list),
+  )
+  show('/proposals')
+  try {
+    const loading = await screen.findByText('프로젝트를 불러오는 중')
+    expect(loading).toBeVisible()
+    expect(loading).toHaveAttribute('role', 'status')
+    expect(list).not.toHaveBeenCalled()
+  } finally {
+    projects.release()
+  }
+  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(screen.queryByText('프로젝트를 불러오는 중')).not.toBeInTheDocument()
+})
 
 test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리비전을 읽는다', async () => {
   const approved: DecisionResult = {
@@ -137,8 +157,7 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
       return HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' })
     }),
   )
-  // 이미 프로젝트를 불러온 콘솔에서 제안 결정 흐름을 시작한다.
-  const input = show('/proposals', [project, otherProject])
+  const input = showList('/proposals')
   await input.click(await screen.findByRole('link', { name: 'P-18 브라우저' }))
   expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
   expect(screen.getByText('작성 Agent')).toBeVisible()
@@ -330,7 +349,7 @@ test.each([
         return HttpResponse.json<ProposalList>({ items: [] })
       }),
     )
-    show(`/proposals?project=${otherProject.id}${entity ? `&entity=${entity}` : ''}`)
+    showList(`/proposals?project=${otherProject.id}${entity ? `&entity=${entity}` : ''}`)
     expect(await screen.findByRole('heading', { name: '대기 중인 Agent 제안이 없습니다.' })).toBeVisible()
     expect(screen.getByText(description)).toBeVisible()
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', `${path}?project=${otherProject.key}`)
@@ -350,7 +369,7 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
       })
     }),
   )
-  const input = show(`/proposals?${new URLSearchParams({ project: otherProject.id, ...filters })}`)
+  const input = showList(`/proposals?${new URLSearchParams({ project: otherProject.id, ...filters })}`)
   expect(await screen.findByRole('heading', { name: '조건에 맞는 제안이 없습니다' })).toBeVisible()
   expect(requests).toEqual([filters, { tab: 'decided' }])
   await input.click(screen.getByRole('button', { name: '필터 초기화' }))
@@ -381,7 +400,7 @@ test.each([
       return HttpResponse.json<ProposalList>({ items: entity && refresh < 2 ? [] : [proposal] })
     }),
   )
-  show('/proposals?entity=tool')
+  showList('/proposals?entity=tool')
   const noMatches = { name: '조건에 맞는 제안이 없습니다' }
   expect(await screen.findByRole('heading', noMatches)).toBeVisible()
   expect(requests).toEqual(['tool', '전체'])
@@ -429,7 +448,7 @@ test('필터 없는 조회에 실패하면 오류를 표시하고 그 조회만 
       return HttpResponse.json<ProposalList>({ items: entity ? [] : [proposal] })
     }),
   )
-  const input = show('/proposals?entity=tc')
+  const input = showList('/proposals?entity=tc')
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   expect(requests).toEqual(['tc', '전체'])
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
@@ -453,7 +472,7 @@ test('이전 조건의 전체 조회가 늦게 끝나도 새 조건에서 찾은
       return HttpResponse.json<ProposalList>({ items: entity === 'tool' ? [proposal] : [] })
     }),
   )
-  const input = show('/proposals?entity=tc')
+  const input = showList('/proposals?entity=tc')
   try {
     await waitFor(() => expect(requests).toEqual(['tc', '전체']))
     await input.selectOptions(screen.getByRole('combobox', { name: '대상' }), 'tool')
@@ -479,7 +498,7 @@ test('탭과 필터를 바꾸면 선택한 조건으로 목록을 다시 읽는�
       return HttpResponse.json({ items: search.tab === 'pending' ? [proposal] : [] })
     }),
   )
-  const input = show(`/proposals?targetId=${applied.id}`)
+  const input = showList(`/proposals?targetId=${applied.id}`)
   expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
   expect(requests).toEqual([{ tab: 'pending', targetId: applied.id }])
   await input.click(screen.getByRole('button', { name: '결정 완료' }))

@@ -9,8 +9,10 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
+import { projectList } from '@/api/catalog'
 import type { ContractError, CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const person: CurrentUser = {
@@ -66,8 +68,9 @@ afterAll(() => {
   server.close()
 })
 
-function show(path: string) {
+function show(path: string, cachedProjects?: ProjectView[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (cachedProjects) client.setQueryData(projectList(person.id).queryKey, cachedProjects)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
   render(
     <StrictMode>
@@ -79,12 +82,33 @@ function show(path: string) {
   return userEvent.setup()
 }
 
+test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 상태를 표시한다', async () => {
+  const projects = holdResponse()
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await projects.pending
+      return HttpResponse.json([project])
+    }),
+  )
+  show('/')
+  try {
+    const loading = await screen.findByText('시작 상태를 확인하는 중')
+    expect(loading).toBeVisible()
+    expect(loading).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  } finally {
+    projects.release()
+  }
+  expect(await screen.findByRole('heading', { name: '시작 체크리스트' })).toBeVisible()
+  expect(screen.getByText(project.name)).toBeVisible()
+})
+
 test.each([
   [1, '완료', '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', '이 환경에서는 아직 회차를 만들 수 없습니다.'],
   [0, '미완료', '먼저 TC를 하나 이상 준비하세요.', '먼저 TC를 하나 이상 준비하세요.'],
 ])('시작 체크리스트는 TC 수 %i에 맞춰 항목 상태와 차단 사유를 표시한다', async (tcCount, tc, device, round) => {
   server.use(http.get(endpoint('/projects'), () => HttpResponse.json([{ ...project, tcCount }])))
-  show('/')
+  show('/', [{ ...project, tcCount }])
   const list = await screen.findByRole('list')
   expect(within(list).getAllByRole('listitem')).toHaveLength(4)
   for (const [name, status] of [
@@ -124,7 +148,7 @@ test('미할당 사용자의 시작 화면에는 프로젝트 이름이나 관�
     ),
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
   )
-  show('/')
+  show('/', [])
   expect(
     (await screen.findAllByText('참여한 프로젝트가 없습니다. 관리자에게 프로젝트 접근 권한을 요청하세요.'))[0],
   ).toBeVisible()
