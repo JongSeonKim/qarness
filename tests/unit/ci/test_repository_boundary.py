@@ -62,7 +62,7 @@ jobs:
         inspect_workflow(tmp_path, workflow),
         'ci.yml',
         'verification must grant only',
-        'CI must run only for main pushes and workflow_dispatch',
+        'CI must use the approved main, pull request, merge queue and manual triggers',
         'no passed secrets',
     )
 

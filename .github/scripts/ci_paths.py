@@ -6,15 +6,22 @@ import subprocess
 
 from pathlib import Path
 
-COMMON_FILES = {
-    'pyproject.toml',
-    'uv.lock',
-    '.pre-commit-config.yaml',
-    '.python-version',
-    '.dockerignore',
-    'tools/check_repository_boundaries.py',
+ALL_SCOPES = ('controller', 'controller_checks', 'controller_image', 'author_mcp')
+DOCS_ONLY_FILES = {'AGENTS.md'}
+FILE_SCOPES = {
+    'alembic.ini': ALL_SCOPES,
+    'deploy/seaweedfs-loopback.json': ('controller', 'author_mcp'),
+    'deploy/compose.ci.yml': ('controller', 'author_mcp'),
+    'deploy/compose.local.yml': ('controller',),
+    'README.md': ('controller_image',),
 }
-CONTROLLER_FILES = {'deploy/seaweedfs-loopback.json', 'alembic.ini'}
+PREFIX_SCOPES = {
+    'backend/': ALL_SCOPES,
+    'frontend/': ('controller_checks', 'controller_image'),
+    'tests/': ('controller', 'controller_checks', 'author_mcp'),
+    'deploy/controller/': ('controller_image',),
+    'tools/author_mcp/': ('author_mcp',),
+}
 
 
 def git(*args: str) -> bytes:
@@ -46,7 +53,7 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
         if dispatch_branch_ref() != 'refs/heads/main':
             raise ValueError('workflow_dispatch is allowed only on main')
         before = git('rev-parse', '--verify', f'{head}^1').decode().strip()
-    elif event != 'push':
+    elif event not in ('push', 'pull_request', 'merge_group'):
         raise ValueError(f'unsupported event: {event}')
 
     for sha in (before, head):
@@ -60,39 +67,36 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
     return before, [os.fsdecode(path) for path in paths.split(b'\0') if path]
 
 
-def scopes(paths: list[str]) -> dict[str, bool]:
-    common = any(path in COMMON_FILES or path.startswith('.github/') for path in paths)
-    controller = any(
-        path in CONTROLLER_FILES
-        or path.startswith(('backend/', 'frontend/', 'tests/', 'deploy/controller/'))
-        or (path.startswith('deploy/compose.') and path.count('/') == 1)
-        for path in paths
-    )
-    author_mcp = any(
-        path in CONTROLLER_FILES
-        or path.startswith(('tools/author_mcp/', 'backend/', 'tests/'))
-        or path == 'deploy/compose.ci.yml'
-        for path in paths
-    )
-    return {
-        'common': common,
-        'controller': controller or common,
-        'author_mcp': author_mcp or common,
-    }
+def scopes(paths: list[str], event: str) -> dict[str, bool]:
+    if event != 'pull_request':
+        return dict.fromkeys(('common', *ALL_SCOPES), True)
+
+    selected: set[str] = set()
+    for path in paths:
+        if path in DOCS_ONLY_FILES:
+            continue
+        path_scopes = FILE_SCOPES.get(path)
+        if path_scopes is None:
+            path_scopes = next((jobs for prefix, jobs in PREFIX_SCOPES.items() if path.startswith(prefix)), None)
+        if path_scopes is None:
+            return dict.fromkeys(('common', *ALL_SCOPES), True)
+        selected.update(path_scopes)
+    return {'common': False, **{scope: scope in selected for scope in ALL_SCOPES}}
 
 
 def main() -> int:
     summary = Path(os.environ['GITHUB_STEP_SUMMARY'])
     head = os.environ['GITHUB_SHA']
     try:
-        before, paths = changed_paths(os.environ['GITHUB_EVENT_NAME'], os.environ.get('PUSH_BEFORE', ''), head)
+        event = os.environ['GITHUB_EVENT_NAME']
+        before, paths = changed_paths(event, os.environ.get('CI_BASE_SHA', ''), head)
     except (ValueError, subprocess.CalledProcessError) as error:
         with summary.open('a', encoding='utf-8') as stream:
             print(f'CI path selection failed: {error}', file=stream)
         print(f'CI path selection failed: {error}')
         return 1
 
-    selected = scopes(paths)
+    selected = scopes(paths, event)
     with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
         for name, enabled in selected.items():
             print(f'{name}={str(enabled).lower()}', file=output)
@@ -100,12 +104,12 @@ def main() -> int:
     with summary.open('a', encoding='utf-8') as stream:
         print('### CI path selection\n', file=stream)
         print(f'- Base: `{before}`. Target: `{head}`.', file=stream)
-        print(f'- Compared paths: {len(paths)}. Common paths changed: {selected["common"]}.', file=stream)
+        print(f'- Compared paths: {len(paths)}. Event: {event}.', file=stream)
         print('- Always run: path selection, full-history Gitleaks, boundaries and Alembic baseline.', file=stream)
-        controller = 'selected' if selected['controller'] else 'skipped (no controller or common paths changed)'
-        print(f'- Controller: {controller}.', file=stream)
-        wheel = 'selected' if selected['author_mcp'] else 'skipped (no author MCP or test controller paths changed)'
-        print(f'- Author MCP wheel: {wheel}.', file=stream)
+        for name, enabled in selected.items():
+            if name != 'common':
+                status = 'selected' if enabled else 'outside the pull request change scope'
+                print(f'- {name}: {status}.', file=stream)
     return 0
 
 

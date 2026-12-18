@@ -7,8 +7,13 @@ from pathlib import Path
 
 from ci_shard_reports import verify_reports
 
-CONTROLLER = ('controller-checks', 'controller-tests', 'controller-image')
-PATH_OUTPUTS = ('common', 'controller', 'author_mcp')
+SCOPED_JOBS = {
+    'controller-checks': 'controller_checks',
+    'controller-tests': 'controller',
+    'controller-image': 'controller_image',
+    'author-mcp-wheel': 'author_mcp',
+}
+PATH_OUTPUTS = ('common', *SCOPED_JOBS.values())
 
 
 def main() -> int:
@@ -17,14 +22,16 @@ def main() -> int:
     invalid = [name for name in PATH_OUTPUTS if outputs.get(name) not in ('true', 'false')]
     if invalid:
         print(f'Invalid or missing path outputs: {", ".join(invalid)}')
-    common_requires_controller = outputs.get('common') == 'true' and outputs.get('controller') != 'true'
-    if common_requires_controller:
-        print('Common changes require controller CI')
+    full = os.environ.get('GITHUB_EVENT_NAME') != 'pull_request' or outputs.get('common') == 'true'
     expected = dict.fromkeys(('paths', 'boundaries', 'secrets'), 'success')
-    expected.update(dict.fromkeys(CONTROLLER, 'success' if outputs.get('controller') == 'true' else 'skipped'))
-    expected['author-mcp-wheel'] = 'success' if outputs.get('author_mcp') == 'true' else 'skipped'
+    expected.update({
+        job: 'success' if full or outputs.get(scope) == 'true' else 'skipped' for job, scope in SCOPED_JOBS.items()
+    })
 
-    failed = bool(invalid) or common_requires_controller
+    failed = bool(invalid)
+    if full and any(outputs.get(scope) != 'true' for scope in PATH_OUTPUTS):
+        print('Full CI requires all path outputs to be true')
+        failed = True
     for name, wanted in expected.items():
         actual = needs.get(name, {}).get('result', 'missing')
         if actual != wanted:

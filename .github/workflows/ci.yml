@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
   # The paths job rejects manual runs outside refs/heads/main.
   workflow_dispatch:
 
@@ -10,9 +14,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Give main runs distinct groups so pending runs are preserved too.
-  group: ${{ github.ref == 'refs/heads/main' && format('ci-main-{0}', github.run_id) || format('ci-{0}', github.ref) }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Main and queue runs get distinct groups, including while pending.
+  group: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'merge_group') && format('ci-main-{0}', github.run_id) || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   paths:
@@ -21,6 +25,8 @@ jobs:
       common: ${{ steps.paths.outputs.common }}
       author_mcp: ${{ steps.paths.outputs.author_mcp }}
       controller: ${{ steps.paths.outputs.controller }}
+      controller_checks: ${{ steps.paths.outputs.controller_checks }}
+      controller_image: ${{ steps.paths.outputs.controller_image }}
       shard-timings: ${{ steps.shard-timings.outputs.timings }}
     steps:
       - name: Record job start time
@@ -34,7 +40,7 @@ jobs:
           fetch-depth: 0
       - id: paths
         env:
-          PUSH_BEFORE: ${{ github.event.before }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: python3 .github/scripts/ci_paths.py
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.paths.outputs.controller == 'true'
@@ -113,7 +119,7 @@ jobs:
 
   controller-checks:
     needs: paths
-    if: needs.paths.outputs.controller == 'true'
+    if: needs.paths.outputs.controller_checks == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
@@ -210,7 +216,7 @@ jobs:
 
   controller-image:
     needs: paths
-    if: needs.paths.outputs.controller == 'true'
+    if: needs.paths.outputs.controller_image == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Record job start time
