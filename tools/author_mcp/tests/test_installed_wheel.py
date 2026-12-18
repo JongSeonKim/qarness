@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import fcntl
 import json
 import os
 import pty
@@ -70,10 +71,32 @@ class Artifacts:
 
 
 @pytest.fixture(scope='session')
-def artifacts(tmp_path_factory: pytest.TempPathFactory) -> Artifacts:
+def wheel_workspace(tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest) -> Path:
+    """Share the run's build and installation directories across local xdist workers."""
+    base = tmp_path_factory.getbasetemp()
+    return base.parent if hasattr(request.config, 'workerinput') else base
+
+
+def _prepare_once(folder: Path, prepare: Callable[[], object]) -> None:
+    with folder.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ready = folder / '.ready'
+        if ready.exists():
+            return
+        if folder.exists():
+            pytest.fail(f'Wheel setup did not complete in {folder.name}')
+        folder.mkdir()
+        prepare()
+        ready.touch()
+
+
+@pytest.fixture(scope='session')
+def artifacts(wheel_workspace: Path) -> Artifacts:
     """Build the author wheel from the pinned build dependencies."""
-    folder = tmp_path_factory.mktemp('author-artifacts')
-    subprocess.run([str(_ROOT / 'build_verified.sh'), str(folder)], check=True, capture_output=True)
+    folder = wheel_workspace / 'author-artifacts'
+    _prepare_once(
+        folder, lambda: subprocess.run([str(_ROOT / 'build_verified.sh'), str(folder)], check=True, capture_output=True)
+    )
     hashes = {
         name: digest for digest, name in (line.split() for line in (folder / 'SHA256SUMS').read_text().splitlines())
     }
@@ -81,14 +104,11 @@ def artifacts(tmp_path_factory: pytest.TempPathFactory) -> Artifacts:
     return Artifacts(wheel, folder / 'requirements.lock', hashes[wheel.name], hashes['requirements.lock'])
 
 
-@pytest.fixture(scope='session')
-def installation(artifacts: Artifacts, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, Path]:
-    """Install from verified artifacts with no controller source in the environment."""
-    root = tmp_path_factory.mktemp('author-install')
+def _install_wheel(root: Path, artifacts: Artifacts) -> None:
     env = root / 'venv'
+    python = env / 'bin/python'
     python_source = os.environ.get('QARNESS_WHEEL_PYTHON', sys.executable)
     subprocess.run(['uv', 'venv', '--python', python_source, str(env)], check=True, capture_output=True)
-    python = env / 'bin/python'
     subprocess.run(artifacts.command(python), cwd=root, check=True, capture_output=True)
     subprocess.run(['uv', 'pip', 'check', '--python', str(python)], check=True, capture_output=True)
     subprocess.run(
@@ -96,10 +116,13 @@ def installation(artifacts: Artifacts, tmp_path_factory: pytest.TempPathFactory)
             str(python),
             '-I',
             '-c',
-            'import importlib.util, shutil; '
+            'import importlib.util, shutil, sysconfig; '
+            'from pathlib import Path; '
             "assert importlib.util.find_spec('backend') is None; "
             "assert shutil.which('docker') is None; "
-            'import qarness_author_mcp',
+            'import qarness_author_mcp; '
+            'assert Path(qarness_author_mcp.__file__).resolve().is_relative_to('
+            "Path(sysconfig.get_path('purelib')).resolve())",
         ],
         cwd=root,
         env={'PATH': str(env / 'bin')},
@@ -109,7 +132,20 @@ def installation(artifacts: Artifacts, tmp_path_factory: pytest.TempPathFactory)
     support = root / 'test_support'
     support.mkdir()
     shutil.copyfile(Path(__file__).with_name('vault_sitecustomize.py'), support / 'sitecustomize.py')
-    return root, env / 'bin/qarness-author-mcp', support
+
+
+@pytest.fixture(scope='session')
+def installed_wheel(artifacts: Artifacts, wheel_workspace: Path) -> tuple[Path, Path]:
+    """Install from verified artifacts with no controller source in the environment."""
+    root = wheel_workspace / 'author-install'
+    _prepare_once(root, lambda: _install_wheel(root, artifacts))
+    return root / 'venv/bin/qarness-author-mcp', root / 'test_support'
+
+
+@pytest.fixture
+def installation(installed_wheel: tuple[Path, Path], tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Give each client subprocess its own working directory and config path."""
+    return tmp_path, *installed_wheel
 
 
 def test_wheel_harness_detects_key_passed_to_subprocess(installation: tuple[Path, Path, Path]) -> None:
