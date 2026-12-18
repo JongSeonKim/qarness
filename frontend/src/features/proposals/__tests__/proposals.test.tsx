@@ -9,10 +9,10 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { projectList } from '@/api/catalog'
-import type { CurrentUser, DecisionResult, ProjectView, Proposal, ProposalList, ToolOutput } from '@/api/schema.gen'
+import type { CurrentUser, DecisionResult, Proposal, ProposalList, ToolOutput } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
+import { waitForProjects } from '@/test/wait-for-projects'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const user: CurrentUser = {
@@ -85,10 +85,9 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-function show(path: string, cachedProjects?: ProjectView[]) {
+function show(path: string) {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  if (cachedProjects) queryClient.setQueryData(projectList(user.id).queryKey, cachedProjects)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
   render(
     <StrictMode>
@@ -97,33 +96,47 @@ function show(path: string, cachedProjects?: ProjectView[]) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  return userEvent.setup()
+  return { queryClient, input: userEvent.setup() }
 }
 
-function showList(path: string) {
-  return show(path, [project, otherProject])
+async function showList(path: string) {
+  const { queryClient, input } = show(path)
+  await waitForProjects(queryClient, user.id)
+  return input
 }
 
 test('프로젝트를 읽는 동안 제안 목록을 조회하지 않고 불러오는 상태를 표시한다', async () => {
+  const requested = holdResponse()
   const projects = holdResponse()
-  const list = vi.fn(() => HttpResponse.json<ProposalList>({ items: [proposal] }))
+  const listPath = `/api/v1/console/projects/${project.id}/proposals`
+  const requests: { path: string; projectsReleased: boolean }[] = []
+  let projectsReleased = false
   server.use(
     http.get(endpoint('/projects'), async () => {
+      requested.release()
       await projects.pending
+      projectsReleased = true
       return HttpResponse.json([project, otherProject])
     }),
-    http.get(endpoint(`/projects/${project.id}/proposals`), list),
+    http.get(/\/api\/v1\/console\/projects\/[^/]*\/proposals$/, ({ request }) => {
+      const path = new URL(request.url).pathname
+      requests.push({ path, projectsReleased })
+      return path === listPath ? HttpResponse.json<ProposalList>({ items: [proposal] }) : HttpResponse.error()
+    }),
   )
-  show('/proposals')
+  const { queryClient } = show('/proposals')
   try {
+    await requested.pending
     const loading = await screen.findByText('프로젝트를 불러오는 중')
     expect(loading).toBeVisible()
     expect(loading).toHaveAttribute('role', 'status')
-    expect(list).not.toHaveBeenCalled()
+    expect(requests).toEqual([])
   } finally {
     projects.release()
   }
+  await waitForProjects(queryClient, user.id)
   expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(requests).toEqual([{ path: listPath, projectsReleased: true }])
   expect(screen.queryByText('프로젝트를 불러오는 중')).not.toBeInTheDocument()
 })
 
@@ -157,7 +170,7 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
       return HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' })
     }),
   )
-  const input = showList('/proposals')
+  const input = await showList('/proposals')
   await input.click(await screen.findByRole('link', { name: 'P-18 브라우저' }))
   expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
   expect(screen.getByText('작성 Agent')).toBeVisible()
@@ -178,7 +191,7 @@ test('거절 창은 결정 영향을 알리고 범위를 벗어난 사유를 차
       return HttpResponse.json({ code: 'UNAVAILABLE' }, { status: 503 })
     }),
   )
-  const input = show(`/proposals/${proposalId}`)
+  const { input } = show(`/proposals/${proposalId}`)
   const trigger = await screen.findByRole('button', { name: '거절' })
   await input.click(trigger)
   const dialog = await screen.findByRole('dialog', { name: '제안 P-18을 거절할까요?' })
@@ -226,7 +239,7 @@ test.each([1, 160, 161, 1000])('거절 사유가 %i자면 한 번 전송하고 �
       return HttpResponse.json(rejected)
     }),
   )
-  const input = show(`/proposals/${proposalId}`)
+  const { input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '거절' }))
   const dialog = within(await screen.findByRole('dialog'))
   const reason = dialog.getByRole('textbox', { name: '거절 사유' })
@@ -293,7 +306,7 @@ test.each([
       return HttpResponse.json({ code, retryable: false }, { status: 409 })
     }),
   )
-  const input = show(`/proposals/${proposalId}`)
+  const { input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '승인' }))
   expect(await screen.findByText(refreshed)).toBeVisible()
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
@@ -310,7 +323,7 @@ test('거절 전에 다른 사람이 결정했으면 창을 닫고 최신 결과
       return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
     }),
   )
-  const input = show(`/proposals/${proposalId}`)
+  const { input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '거절' }))
   const dialog = await screen.findByRole('dialog')
   await input.type(within(dialog).getByRole('textbox', { name: '거절 사유' }), '거절 사유')
@@ -349,7 +362,7 @@ test.each([
         return HttpResponse.json<ProposalList>({ items: [] })
       }),
     )
-    showList(`/proposals?project=${otherProject.id}${entity ? `&entity=${entity}` : ''}`)
+    await showList(`/proposals?project=${otherProject.id}${entity ? `&entity=${entity}` : ''}`)
     expect(await screen.findByRole('heading', { name: '대기 중인 Agent 제안이 없습니다.' })).toBeVisible()
     expect(screen.getByText(description)).toBeVisible()
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', `${path}?project=${otherProject.key}`)
@@ -369,7 +382,7 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
       })
     }),
   )
-  const input = showList(`/proposals?${new URLSearchParams({ project: otherProject.id, ...filters })}`)
+  const input = await showList(`/proposals?${new URLSearchParams({ project: otherProject.id, ...filters })}`)
   expect(await screen.findByRole('heading', { name: '조건에 맞는 제안이 없습니다' })).toBeVisible()
   expect(requests).toEqual([filters, { tab: 'decided' }])
   await input.click(screen.getByRole('button', { name: '필터 초기화' }))
@@ -400,7 +413,7 @@ test.each([
       return HttpResponse.json<ProposalList>({ items: entity && refresh < 2 ? [] : [proposal] })
     }),
   )
-  showList('/proposals?entity=tool')
+  await showList('/proposals?entity=tool')
   const noMatches = { name: '조건에 맞는 제안이 없습니다' }
   expect(await screen.findByRole('heading', noMatches)).toBeVisible()
   expect(requests).toEqual(['tool', '전체'])
@@ -448,7 +461,7 @@ test('필터 없는 조회에 실패하면 오류를 표시하고 그 조회만 
       return HttpResponse.json<ProposalList>({ items: entity ? [] : [proposal] })
     }),
   )
-  const input = showList('/proposals?entity=tc')
+  const input = await showList('/proposals?entity=tc')
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   expect(requests).toEqual(['tc', '전체'])
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
@@ -472,7 +485,7 @@ test('이전 조건의 전체 조회가 늦게 끝나도 새 조건에서 찾은
       return HttpResponse.json<ProposalList>({ items: entity === 'tool' ? [proposal] : [] })
     }),
   )
-  const input = showList('/proposals?entity=tc')
+  const input = await showList('/proposals?entity=tc')
   try {
     await waitFor(() => expect(requests).toEqual(['tc', '전체']))
     await input.selectOptions(screen.getByRole('combobox', { name: '대상' }), 'tool')
@@ -498,7 +511,7 @@ test('탭과 필터를 바꾸면 선택한 조건으로 목록을 다시 읽는�
       return HttpResponse.json({ items: search.tab === 'pending' ? [proposal] : [] })
     }),
   )
-  const input = showList(`/proposals?targetId=${applied.id}`)
+  const input = await showList(`/proposals?targetId=${applied.id}`)
   expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
   expect(requests).toEqual([{ tab: 'pending', targetId: applied.id }])
   await input.click(screen.getByRole('button', { name: '결정 완료' }))
@@ -541,7 +554,7 @@ test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', a
         : HttpResponse.json(result)
     }),
   )
-  const input = show(`/proposals/${proposalId}`)
+  const { input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '승인' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   await input.click(screen.getByRole('button', { name: '승인' }))
