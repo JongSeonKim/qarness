@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 
@@ -14,14 +15,25 @@ def _git(repo: Path, *args: str) -> str:
     return subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def _init_repo(tmp_path: Path) -> Path:
     """Create a repository with one commit for testing Git comparisons."""
     _git(tmp_path, 'init', '--quiet', '--initial-branch=main')
     _git(tmp_path, 'config', 'user.name', 'CI test')
     _git(tmp_path, 'config', 'user.email', 'ci@example.invalid')
     _git(tmp_path, 'commit', '--quiet', '--allow-empty', '-m', 'Initial commit')
     return tmp_path
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """Give each Git comparison a fresh repository."""
+    return _init_repo(tmp_path)
+
+
+@pytest.fixture(scope='module')
+def initial_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Provide a read-only template for the unclassified path cases."""
+    return _init_repo(tmp_path_factory.mktemp('initial-repo'))
 
 
 def _select(
@@ -107,8 +119,11 @@ def test_selects_ci_for_pull_request(repo: Path, path: str, enabled: set[str]) -
     ],
 )
 @pytest.mark.parametrize('mixed', [False, True], ids=['unknown-only', 'mixed-with-known'])
-def test_unclassified_pr_paths_require_full_ci(repo: Path, unknown: str, *, mixed: bool) -> None:
+def test_unclassified_pr_paths_require_full_ci(
+    initial_repo: Path, tmp_path: Path, unknown: str, *, mixed: bool
+) -> None:
     """Any unclassified path enables all jobs, including alongside a classified path."""
+    repo = shutil.copytree(initial_repo, tmp_path / 'repo')
     base = _git(repo, 'rev-parse', 'HEAD')
     for name in [unknown, 'frontend/index.html'] if mixed else [unknown]:
         path = repo / name
