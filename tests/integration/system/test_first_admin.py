@@ -4,6 +4,8 @@ import pty
 import select as io_select
 import sys
 
+from contextlib import AsyncExitStack, asynccontextmanager
+from itertools import starmap
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -24,6 +26,8 @@ from tests.support.console_accounts import client_for_console
 from tests.support.database import engine_for
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
@@ -54,6 +58,48 @@ async def _run_cli(
             process.kill()
             await process.wait()
     return process.returncode, output
+
+
+@asynccontextmanager
+async def _start_tty_cli(
+    sessions: async_sessionmaker[AsyncSession], email: str
+) -> AsyncGenerator[tuple[asyncio.subprocess.Process, int]]:
+    master, slave = pty.openpty()
+    try:
+        process = await asyncio.create_subprocess_exec(
+            _CLI,
+            'users',
+            'create',
+            '--role',
+            'admin',
+            '--email',
+            email,
+            env=cli_environment(sessions),
+            # A terminal enables getpass while the pipe lets asyncio read each prompt.
+            stdin=slave,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            yield process, master
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+async def _wait_for_cli_confirmation(process: asyncio.subprocess.Process, terminal: int) -> bytes:
+    assert process.stdout is not None
+    try:
+        output = await process.stdout.readuntil(b'Password: ')
+        os.write(terminal, _PASSWORD)
+        return output + await process.stdout.readuntil(b'Confirm password: ')
+    except asyncio.IncompleteReadError:
+        pytest.fail(f'CLI {process.pid} closed its output before the password confirmation prompt')
 
 
 async def _wait_for_instance_waiters(sessions: async_sessionmaker[AsyncSession]) -> None:
@@ -170,17 +216,31 @@ async def test_empty_instance_and_concurrent_cli(
     ) as client:
         assert (await client.get('/ready')).json() == {'state': 'admin_required'}
         assert '관리자 계정이 없습니다' in (await client.get('/admin/users')).text
-        async with asyncio.TaskGroup() as tasks:
+        async with AsyncExitStack() as stack:
             async with isolated_db.begin() as blocker:
                 await blocker.execute(text('SELECT singleton FROM instance FOR UPDATE'))
-                contenders = [
-                    tasks.create_task(_run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', email))
-                    for email in ('OWNER@example.org', 'other@example.org')
-                ]
+                try:
+                    async with asyncio.timeout(15):
+                        contenders = [
+                            await stack.enter_async_context(_start_tty_cli(isolated_db, email))
+                            for email in ('OWNER@example.org', 'other@example.org')
+                        ]
+                        prompts = await asyncio.gather(*starmap(_wait_for_cli_confirmation, contenders))
+                except TimeoutError:
+                    pytest.fail('CLI startup timed out before both password confirmation prompts appeared')
+
+                # Both commands are ready to accept confirmation and proceed to the database lock.
+                for _, terminal in contenders:
+                    os.write(terminal, _PASSWORD)
                 await _wait_for_instance_waiters(isolated_db)
-        responses = [task.result() for task in contenders]
-        assert {status for status, _ in responses} == {0, 3}
-        assert all(_PASSWORD.strip() not in output for _, output in responses)
+            async with asyncio.timeout(15):
+                responses = await asyncio.gather(*(process.communicate() for process, _ in contenders))
+            # The terminal receives no output from the CLI, so any readable data is input echo.
+            assert not io_select.select([terminal for _, terminal in contenders], [], [], 0)[0]
+        assert {process.returncode for process, _ in contenders} == {0, 3}
+        assert all(
+            _PASSWORD.strip() not in prompt + output for prompt, (output, _) in zip(prompts, responses, strict=True)
+        )
         assert (await client.get('/ready')).json() == {'state': 'ready'}
         assert (await client.get('/api')).status_code == 404
 
