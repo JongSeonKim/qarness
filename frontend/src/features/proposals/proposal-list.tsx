@@ -26,12 +26,17 @@ export function ProposalsPage({
   })
   const empty = proposals.isSuccess && proposals.data.items.length === 0
   const filteredEmpty = empty && Boolean(entity ?? submitterKind ?? targetId)
+  const checkingFilters = proposals.fetchStatus !== 'idle'
   const unfiltered = useQuery({
     ...proposalList(userId, project?.id ?? '', { tab }),
-    enabled: !!project && filteredEmpty && !proposals.isFetching,
+    enabled: !!project && filteredEmpty && !checkingFilters,
+    // 필터 조회가 끝난 뒤에만 전체 목록을 읽는다.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   })
   const loading =
-    proposals.isPending || (filteredEmpty && (proposals.isFetching || unfiltered.isPending || unfiltered.isFetching))
+    proposals.isPending || (filteredEmpty && (checkingFilters || unfiltered.isPending || unfiltered.isFetching))
   const error = proposals.error ?? (filteredEmpty ? unfiltered.error : null)
 
   return (

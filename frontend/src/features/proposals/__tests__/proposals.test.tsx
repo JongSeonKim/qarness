@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -72,6 +72,8 @@ beforeAll(() => {
 })
 afterEach(() => {
   cleanup()
+  focusManager.setFocused(undefined)
+  onlineManager.setOnline(true)
   server.resetHandlers()
   sessionStorage.clear()
   localStorage.clear()
@@ -93,6 +95,14 @@ function show(path: string) {
     </StrictMode>,
   )
   return userEvent.setup()
+}
+
+function holdResponse() {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { pending, release }
 }
 
 test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리비전을 읽는다', async () => {
@@ -350,6 +360,111 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
     'href',
     `/proposals/${proposalId}?project=${otherProject.id}&tab=decided`,
   )
+})
+
+test.each([
+  { event: '창 재활성화', setActive: (active: boolean) => focusManager.setFocused(active) },
+  { event: '네트워크 재연결', setActive: (active: boolean) => onlineManager.setOnline(active) },
+])('$event 뒤 필터 결과가 계속 비었을 때만 전체 목록을 한 번 더 읽는다', async ({ setActive }) => {
+  const filtered = holdResponse()
+  const unfiltered = holdResponse()
+  const requests: string[] = []
+  let refresh = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), async ({ request }) => {
+      const entity = new URL(request.url).searchParams.get('entity')
+      requests.push(entity ?? '전체')
+      if (refresh === 1) await (entity ? filtered : unfiltered).pending
+      return HttpResponse.json<ProposalList>({ items: entity && refresh < 2 ? [] : [proposal] })
+    }),
+  )
+  show('/proposals?entity=tool')
+  const noMatches = { name: '조건에 맞는 제안이 없습니다' }
+  expect(await screen.findByRole('heading', noMatches)).toBeVisible()
+  expect(requests).toEqual(['tool', '전체'])
+
+  const reactivate = () =>
+    act(() => {
+      refresh += 1
+      setActive(false)
+      setActive(true)
+    })
+  try {
+    reactivate()
+    await waitFor(() => expect(requests).toEqual(['tool', '전체', 'tool']))
+    expect(await screen.findByText('제안을 불러오는 중')).toBeVisible()
+    await act(() => {
+      filtered.release()
+      return filtered.pending
+    })
+    await waitFor(() => expect(requests).toEqual(['tool', '전체', 'tool', '전체']))
+    expect(screen.getByText('제안을 불러오는 중')).toBeVisible()
+    await act(() => {
+      unfiltered.release()
+      return unfiltered.pending
+    })
+    expect(await screen.findByRole('heading', noMatches)).toBeVisible()
+    expect(requests).toEqual(['tool', '전체', 'tool', '전체'])
+
+    reactivate()
+    expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+    expect(requests).toEqual(['tool', '전체', 'tool', '전체', 'tool'])
+  } finally {
+    filtered.release()
+    unfiltered.release()
+  }
+})
+
+test('필터 없는 조회에 실패하면 오류를 표시하고 그 조회만 다시 시도한다', async () => {
+  const requests: string[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), ({ request }) => {
+      const entity = new URL(request.url).searchParams.get('entity')
+      requests.push(entity ?? '전체')
+      if (!entity && requests.length === 2)
+        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      return HttpResponse.json<ProposalList>({ items: entity ? [] : [proposal] })
+    }),
+  )
+  const input = show('/proposals?entity=tc')
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  expect(requests).toEqual(['tc', '전체'])
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('heading', { name: '조건에 맞는 제안이 없습니다' })).toBeVisible()
+  expect(requests).toEqual(['tc', '전체', '전체'])
+})
+
+test('이전 조건의 전체 조회가 늦게 끝나도 새 조건에서 찾은 제안을 유지한다', async () => {
+  const unfiltered = holdResponse()
+  const responded = holdResponse()
+  const requests: string[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), async ({ request }) => {
+      const entity = new URL(request.url).searchParams.get('entity')
+      requests.push(entity ?? '전체')
+      if (!entity) {
+        await unfiltered.pending
+        responded.release()
+        return HttpResponse.json<ProposalList>({ items: [] })
+      }
+      return HttpResponse.json<ProposalList>({ items: entity === 'tool' ? [proposal] : [] })
+    }),
+  )
+  const input = show('/proposals?entity=tc')
+  try {
+    await waitFor(() => expect(requests).toEqual(['tc', '전체']))
+    await input.selectOptions(screen.getByRole('combobox', { name: '대상' }), 'tool')
+    await screen.findByRole('link', { name: 'P-18 브라우저' })
+    await act(async () => {
+      unfiltered.release()
+      await responded.pending
+    })
+    expect(screen.getByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+    expect(screen.queryByText('제안을 불러오는 중')).not.toBeInTheDocument()
+    expect(requests).toEqual(['tc', '전체', 'tool'])
+  } finally {
+    unfiltered.release()
+  }
 })
 
 test('탭과 필터를 바꾸면 선택한 조건으로 목록을 다시 읽는다', async () => {
