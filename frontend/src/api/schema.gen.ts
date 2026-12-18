@@ -652,8 +652,11 @@ export interface components {
         };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
-            /** Newpassword */
-            newPassword: string;
+            /**
+             * Newpassword
+             * @description Contains at least one ASCII letter and one ASCII digit.
+             */
+            newPassword: string & (unknown & unknown & unknown);
             /** Currentpassword */
             currentPassword: string;
         };
@@ -667,8 +670,11 @@ export interface components {
         };
         /** ChangeTemporaryPassword */
         ChangeTemporaryPassword: {
-            /** Newpassword */
-            newPassword: string;
+            /**
+             * Newpassword
+             * @description Contains at least one ASCII letter and one ASCII digit.
+             */
+            newPassword: string & (unknown & unknown & unknown);
         };
         /** @enum {string} */
         CheckError: "timeout" | "unreachable" | "access_denied" | "check_failed";

@@ -17,7 +17,7 @@ from sqlalchemy import select, text, update
 from backend.app.catalog.model import Project
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, WebSession
-from backend.app.user.service import add_human
+from backend.app.user.service import add_human, passwords
 from backend.app.user.service.sessions import issue_session
 from backend.common.http import COOKIE_NAME
 from tests.support.console_accounts import (
@@ -124,6 +124,37 @@ async def test_logout_contract_vectors(
         session = (await db.scalars(select(WebSession).where(WebSession.account_id == account_id))).one()
         assert int(session.revoked_at is not None) == revokes + int(state == 'revoked')
         assert (await db.get_one(Account, account_id)).session_epoch == 1
+
+
+async def test_existing_password_length_boundary(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Reject 1025 code points and accept a stored 1024-character password for both endpoints."""
+    legacy_password = 'Old1!' + '\U00020000' * 1019
+    hashed = await passwords.hash_password(legacy_password)
+    async with isolated_db.begin() as db:
+        user_id = await add_human(db, email=USER_EMAIL, hashed_password=hashed, role='user')
+
+    async with client_for_console() as client:
+        overlong = legacy_password + 'z'
+        assert_contract_error(await log_in(client, USER_EMAIL, overlong), 422, 'INVALID_PAYLOAD')
+        login = await log_in(client, USER_EMAIL, legacy_password)
+        assert login.status_code == 200
+        assert login.json() == {'userId': str(user_id), 'mustChangePassword': False}
+
+        headers = actor_headers(user_id)
+        rejected = await client.put(
+            f'{API}/me/password',
+            headers=headers,
+            json={'currentPassword': overlong, 'newPassword': NEW_PASSWORD},
+        )
+        assert_contract_error(rejected, 422, 'INVALID_PAYLOAD')
+        changed = await client.put(
+            f'{API}/me/password',
+            headers=headers,
+            json={'currentPassword': legacy_password, 'newPassword': NEW_PASSWORD},
+        )
+        assert changed.status_code == 204
 
 
 async def test_logout_replay_revokes_only_the_selected_session(administrator: UUID) -> None:

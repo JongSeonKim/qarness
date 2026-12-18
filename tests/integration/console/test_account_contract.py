@@ -604,7 +604,7 @@ async def test_reset_race_vectors(
 
 
 def _length_password(length: int) -> str:
-    return 'A1!' + '\U00020000' * (length - 3)
+    return 'a1' + '\U00020000' * (length - 2)
 
 
 @pytest.mark.parametrize(('length', 'cli_status', 'http', 'code'), _CASES['password_length'])

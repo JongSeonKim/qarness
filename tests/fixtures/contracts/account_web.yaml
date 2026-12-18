@@ -1,13 +1,17 @@
 # qarness-bmad f3b1c4d Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # The author key definitions come from contract.yaml in the same directory and commit.
+# The owner-confirmed password rules supersede the upstream password cases.
 web_cases:
   - [Ready, true, {state: admin_required}]
   - [Ready, false, {state: pending}]
   - [Password, true, Example1!]
   - [Password, false, Short1!]
-  - [Password, false, example1!]
+  - [Password, true, example1]
   - [Password, false, Example!!]
-  - [Password, false, Example12]
+  - [Password, false, '12345678']
+  - [Password, false, '한글123456']
+  - [Password, false, 'Example１']
+  - [Password, true, aB3dE5fG7hJ9kL2]
   - [CreateUser, true, {email: user@example.org}]
   - [CreateUser, true, {email: user@example.org, projectIds: []}]
   - [CreateUser, false, {email: user@example.org, projectIds: [], role: admin}]

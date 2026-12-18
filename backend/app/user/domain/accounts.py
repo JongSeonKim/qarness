@@ -48,7 +48,7 @@ class SessionState:
 
 QA_PERMISSIONS = frozenset({'console.qa.read', 'console.qa.write'})
 ADMIN_PERMISSIONS = QA_PERMISSIONS | {'console.project.manage', 'console.user.manage', 'console.system.read'}
-PASSWORD_MAX_LENGTH = 1024
+PASSWORD_MAX_LENGTH = 64
 BUILTIN_ROLES = frozenset({'admin', 'user', 'agent'})
 
 
@@ -62,7 +62,6 @@ def normalize_email(value: str) -> str:
 def validate_password(value: str) -> None:
     value.encode('utf-8', errors='strict')
     if not 8 <= len(value) <= PASSWORD_MAX_LENGTH or any(
-        not any(char in group for char in value)
-        for group in (string.ascii_uppercase, string.digits, string.punctuation)
+        not any(char in group for char in value) for group in (string.ascii_letters, string.digits)
     ):
         raise ValueError('Invalid password')

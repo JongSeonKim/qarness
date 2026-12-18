@@ -21,11 +21,25 @@ EmailInput = Annotated[
     AfterValidator(normalize_human_email),
     Field(json_schema_extra={'format': 'email'}),
 ]
-PasswordInput = Annotated[str, StringConstraints(min_length=1), Field(json_schema_extra={'writeOnly': True})]
+PasswordInput = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=1024),
+    Field(json_schema_extra={'writeOnly': True}),
+]
 NewPassword = Annotated[
     PasswordInput,
     StringConstraints(min_length=8, max_length=PASSWORD_MAX_LENGTH),
     AfterValidator(validate_human_password),
+    Field(
+        description='Contains at least one ASCII letter and one ASCII digit.',
+        json_schema_extra={
+            'allOf': [
+                {'pattern': '[A-Za-z]'},
+                {'pattern': '[0-9]'},
+                {'not': {'pattern': r'[\uD800-\uDFFF]'}},
+            ]
+        },
+    ),
 ]
 
 
