@@ -69,7 +69,7 @@ def _select(
         ('.dockerignore', {'common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
         ('.github/workflows/ci.yml', {'common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'}),
         ('README.md', {'controller_image'}),
-        ('docs/notes.md', set()),
+        ('AGENTS.md', set()),
         ('tests/conftest.py', {'controller', 'controller_checks', 'author_mcp'}),
     ],
 )
@@ -91,12 +91,47 @@ def test_selects_ci_for_pull_request(repo: Path, path: str, enabled: set[str]) -
     assert {key for key, value in outputs.items() if value == 'true'} == enabled
 
 
+@pytest.mark.parametrize(
+    'unknown',
+    [
+        'ty.toml',
+        'pytest.ini',
+        'conftest.py',
+        'ruff.toml',
+        '.editorconfig',
+        '.gitignore',
+        'docs/api/openapi.yaml',
+        'contracts/contract.yaml',
+        'config/new.yml',
+        'docs/notes.md',
+    ],
+)
+@pytest.mark.parametrize('mixed', [False, True], ids=['unknown-only', 'mixed-with-known'])
+def test_unclassified_pr_paths_require_full_ci(repo: Path, unknown: str, *, mixed: bool) -> None:
+    """Any unclassified path enables all jobs, including alongside a classified path."""
+    base = _git(repo, 'rev-parse', 'HEAD')
+    for name in [unknown, 'frontend/index.html'] if mixed else [unknown]:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        _git(repo, 'add', name)
+    _git(repo, 'commit', '-qm', 'Change paths')
+
+    result = _select(repo, 'pull_request', base)
+
+    assert result.returncode == 0, result.stdout
+    outputs = dict(line.split('=', 1) for line in (repo / 'output').read_text().splitlines())
+    assert outputs == dict.fromkeys(
+        ('common', 'controller', 'controller_checks', 'controller_image', 'author_mcp'), 'true'
+    )
+
+
 @pytest.mark.parametrize('event', ['push', 'merge_group', 'workflow_dispatch'])
 def test_non_pr_run_selects_every_job_for_docs_only_changes(repo: Path, event: str) -> None:
     """Main and the queue run all jobs even for a docs-only diff."""
     base = _git(repo, 'rev-parse', 'HEAD')
-    (repo / 'docs.md').touch()
-    _git(repo, 'add', 'docs.md')
+    (repo / 'AGENTS.md').touch()
+    _git(repo, 'add', 'AGENTS.md')
     _git(repo, 'commit', '-qm', 'Docs only')
     result = _select(repo, event, base, ref='refs/heads/main')
     assert result.returncode == 0, result.stdout

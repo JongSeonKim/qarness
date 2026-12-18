@@ -6,15 +6,22 @@ import subprocess
 
 from pathlib import Path
 
-COMMON_FILES = {
-    'pyproject.toml',
-    'uv.lock',
-    '.pre-commit-config.yaml',
-    '.python-version',
-    '.dockerignore',
-    'tools/check_repository_boundaries.py',
+ALL_SCOPES = ('controller', 'controller_checks', 'controller_image', 'author_mcp')
+DOCS_ONLY_FILES = {'AGENTS.md'}
+FILE_SCOPES = {
+    'alembic.ini': ALL_SCOPES,
+    'deploy/seaweedfs-loopback.json': ('controller', 'author_mcp'),
+    'deploy/compose.ci.yml': ('controller', 'author_mcp'),
+    'deploy/compose.local.yml': ('controller',),
+    'README.md': ('controller_image',),
 }
-CONTROLLER_FILES = {'deploy/seaweedfs-loopback.json', 'alembic.ini'}
+PREFIX_SCOPES = {
+    'backend/': ALL_SCOPES,
+    'frontend/': ('controller_checks', 'controller_image'),
+    'tests/': ('controller', 'controller_checks', 'author_mcp'),
+    'deploy/controller/': ('controller_image',),
+    'tools/author_mcp/': ('author_mcp',),
+}
 
 
 def git(*args: str) -> bytes:
@@ -61,21 +68,20 @@ def changed_paths(event: str, before: str, head: str) -> tuple[str, list[str]]:
 
 
 def scopes(paths: list[str], event: str) -> dict[str, bool]:
-    common = event != 'pull_request' or any(path in COMMON_FILES or path.startswith('.github/') for path in paths)
-    backend = any(path.startswith('backend/') or path == 'alembic.ini' for path in paths)
-    web = any(path.startswith('frontend/') for path in paths)
-    tests = any(path.startswith('tests/') for path in paths)
-    compose = any(path.startswith('deploy/compose.') and path.count('/') == 1 for path in paths)
-    test_stack = any(path in CONTROLLER_FILES or path == 'deploy/compose.ci.yml' for path in paths)
-    image = any(path == 'README.md' or path.startswith('deploy/controller/') for path in paths)
-    author_mcp = any(path.startswith('tools/author_mcp/') for path in paths)
-    return {
-        'common': common,
-        'controller': common or backend or tests or compose or test_stack,
-        'controller_checks': common or backend or web or tests,
-        'controller_image': common or backend or web or image,
-        'author_mcp': common or backend or tests or test_stack or author_mcp,
-    }
+    if event != 'pull_request':
+        return dict.fromkeys(('common', *ALL_SCOPES), True)
+
+    selected: set[str] = set()
+    for path in paths:
+        if path in DOCS_ONLY_FILES:
+            continue
+        path_scopes = FILE_SCOPES.get(path)
+        if path_scopes is None:
+            path_scopes = next((jobs for prefix, jobs in PREFIX_SCOPES.items() if path.startswith(prefix)), None)
+        if path_scopes is None:
+            return dict.fromkeys(('common', *ALL_SCOPES), True)
+        selected.update(path_scopes)
+    return {'common': False, **{scope: scope in selected for scope in ALL_SCOPES}}
 
 
 def main() -> int:
