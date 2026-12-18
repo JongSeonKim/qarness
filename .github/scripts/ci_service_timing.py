@@ -10,7 +10,9 @@ import time
 from pathlib import Path
 
 _PROGRESS = re.compile(
-    r'(Image \S+|[0-9a-f]{12,64}) (Pulling|Pulled|Downloading|Download complete|Extracting|Pull complete)\b'
+    r'(Image \S+|[0-9a-f]{12,64}|Container qarness-web-ci-\S+) '
+    r'(Pulling|Pulled|Downloading|Download complete|Extracting|Pull complete|'
+    r'Creating|Created|Starting|Started|Healthy)\b'
 )
 _CONTAINER_ACTIONS = {'create', 'start', 'health_status: healthy'}
 
@@ -37,6 +39,15 @@ def capture(state: Path, parent: int) -> None:
             if finished:
                 break
             time.sleep(0.05)
+
+    # The Docker daemon retains only its newest events. Snapshot startup before
+    # health checks later in the test run push the creation events out of history.
+    started = (state / 'started').read_text().strip()
+    returned = (state / 'returned').read_text().strip()
+    events = _engine_events(started, returned)
+    pending = state / 'engine.tmp'
+    pending.write_text(json.dumps(events), encoding='utf-8')
+    pending.replace(state / 'engine.json')
 
 
 def _engine_events(start: str, returned: str) -> list[tuple[str, str, float]]:
@@ -75,7 +86,7 @@ def _rows(state: Path, start: float) -> list[str]:
     for line in (state / 'progress.jsonl').read_text().splitlines():
         at, resource, action = json.loads(line)
         # Group layer updates across the parallel pulls. Their spans can overlap.
-        key = (resource if resource.startswith('Image ') else 'Image layers', action)
+        key = (resource if ' ' in resource else 'Image layers', action)
         spans[key] = (spans.get(key, (at, at))[0], at)
 
     return [
@@ -95,7 +106,7 @@ def summarize(state: Path, summary: Path) -> None:
         '',
         f'Compose returned after **{end - start:.2f}s**. Ready step waited **{max(0.0, end - ready):.2f}s**.',
         '',
-        'Seconds since Compose launch. Image progress is sampled from Compose output.',
+        'Seconds since Compose launch. Progress and container messages are sampled from Compose output.',
         '',
         '| Resource | Event | First (s) | Last (s) |',
         '| --- | --- | ---: | ---: |',
@@ -107,14 +118,14 @@ def summarize(state: Path, summary: Path) -> None:
         lines.append('| Images | Progress unavailable | | |')
 
     try:
-        events = _engine_events(started, returned)
+        events = json.loads((state / 'engine.json').read_text())
         lines.extend(
             f'| {service} | {action} | {at - start:.2f} | {at - start:.2f} |' for service, action, at in events
         )
         if len(events) < 6:
             warn()
             lines.append('| Containers | Engine events incomplete | | |')
-    except OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError:
+    except OSError, TypeError, ValueError:
         warn()
         lines.append('| Containers | Engine events unavailable | | |')
 
@@ -130,5 +141,5 @@ if __name__ == '__main__':
             capture(Path(sys.argv[2]), int(sys.argv[3]))
         else:
             summarize(Path(os.environ['QARNESS_CI_COMPOSE_STATE']), Path(os.environ['GITHUB_STEP_SUMMARY']))
-    except KeyError, OSError, TypeError, ValueError:
+    except KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError:
         warn()

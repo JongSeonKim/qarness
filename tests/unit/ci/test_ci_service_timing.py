@@ -29,20 +29,6 @@ def test_service_timing_records_live_progress_and_engine_events(tmp_path: Path) 
     start = int(time.time()) - 1
     (tmp_path / 'started').write_text(str(start))
     (tmp_path / 'log').write_text(' Image postgres:17 Pulling\n')
-    with subprocess.Popen([sys.executable, str(SCRIPT), 'capture', str(tmp_path), str(os.getpid())]) as observer:
-        try:
-            _await_file(tmp_path / 'progress.jsonl', 'Pulling')
-            with (tmp_path / 'log').open('a') as log:
-                log.write(' 0123456789ab Downloading 20MB\n 0123456789ab Extracting 20MB\n')
-            _await_file(tmp_path / 'progress.jsonl', 'Extracting')
-            (tmp_path / 'returned').write_text(str(start + 5))
-            (tmp_path / 'ready').write_text(str(start + 2))
-            (tmp_path / 'status').write_text('0\n')
-            assert observer.wait(timeout=5) == 0
-        finally:
-            if observer.poll() is None:
-                observer.terminate()
-
     docker = tmp_path / 'docker'
     events = [
         json.dumps({
@@ -56,12 +42,30 @@ def test_service_timing_records_live_progress_and_engine_events(tmp_path: Path) 
     docker.write_text("#!/bin/sh\ncat <<'EVENTS'\n" + '\n'.join(events) + '\nEVENTS\n')
     docker.chmod(0o755)
 
+    observer_env = {**os.environ, 'PATH': f'{tmp_path}{os.pathsep}{os.environ["PATH"]}'}
+    with subprocess.Popen(
+        [sys.executable, str(SCRIPT), 'capture', str(tmp_path), str(os.getpid())], env=observer_env
+    ) as observer:
+        try:
+            _await_file(tmp_path / 'progress.jsonl', 'Pulling')
+            with (tmp_path / 'log').open('a') as log:
+                log.write(' 0123456789ab Downloading 20MB\n 0123456789ab Extracting 20MB\n')
+            _await_file(tmp_path / 'progress.jsonl', 'Extracting')
+            (tmp_path / 'returned').write_text(str(start + 5))
+            (tmp_path / 'ready').write_text(str(start + 2))
+            (tmp_path / 'status').write_text('0\n')
+            assert observer.wait(timeout=5) == 0
+        finally:
+            if observer.poll() is None:
+                observer.terminate()
+
+    assert (tmp_path / 'engine.json').is_file()
+    docker.unlink()  # The summary should use the saved events, even after Docker is gone.
     summary = tmp_path / 'summary'
     out = subprocess.run(
         [sys.executable, str(SCRIPT), 'summary'],
         env={
             **os.environ,
-            'PATH': f'{tmp_path}{os.pathsep}{os.environ["PATH"]}',
             'QARNESS_CI_COMPOSE_STATE': str(tmp_path),
             'GITHUB_STEP_SUMMARY': str(summary),
         },
