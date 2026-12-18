@@ -2,13 +2,13 @@
 
 import base64
 import json
-import math
 import os
 import zlib
 
 from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
+from sys import float_info
 from typing import TYPE_CHECKING
 
 import pytest
@@ -43,7 +43,7 @@ def _timings(snapshot: str) -> dict[str, float]:
     return {
         nodeid: seconds
         for nodeid, seconds in data.items()
-        if type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0
+        if type(seconds) in (int, float) and 0 < seconds <= float_info.max
     }
 
 
@@ -80,21 +80,24 @@ class ControllerShard:
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: WorkerController, error: object) -> None:
-        data = getattr(node, 'workeroutput', {}).get('controller_shard')
-        if error or not data or data['collection'] is None:
+        output = getattr(node, 'workeroutput', {})
+        data = output.get('controller_shard')
+        if error or output.get('exitstatus') != pytest.ExitCode.OK or not data or data['collection'] is None:
             self.failed = True
             return
         self.failed |= data['failed'] or (self.collection is not None and self.collection != data['collection'])
         self.collection = data['collection']
 
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        exited_cleanly = exitstatus == pytest.ExitCode.OK and session.exitstatus == pytest.ExitCode.OK
         if hasattr(session.config, 'workeroutput'):
             session.config.workeroutput['controller_shard'] = {
                 'collection': self.collection,
-                'failed': self.failed,
+                'failed': self.failed or not exited_cleanly,
             }
             return
-        if exitstatus != pytest.ExitCode.OK:
+        if not exited_cleanly:
             return
         if self.failed or self.collection is None or set(self.calls.values()) != {1}:
             print('Controller shard has a skip, failed worker, or incomplete or duplicate test executions.')
