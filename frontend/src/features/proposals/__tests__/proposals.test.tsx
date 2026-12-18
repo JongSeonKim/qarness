@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -127,8 +127,42 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
   expect(await screen.findByText('승인 당시 내용')).toBeVisible()
 })
 
-test('거절 창은 공백을 제외한 코드 포인트를 세고 긴 사유를 접어 표시한다', async () => {
-  const longReason = '가'.repeat(161)
+test('거절 창은 결정 영향을 알리고 범위를 벗어난 사유를 차단하며 취소 뒤 초점을 돌려준다', async () => {
+  const decide = vi.fn()
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      decide()
+      return HttpResponse.json({ code: 'UNAVAILABLE' }, { status: 503 })
+    }),
+  )
+  const input = show(`/proposals/${proposalId}`)
+  const trigger = await screen.findByRole('button', { name: '거절' })
+  await input.click(trigger)
+  const dialog = await screen.findByRole('dialog', { name: '제안 P-18을 거절할까요?' })
+  expect(dialog).toHaveAccessibleDescription('거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.')
+  const controls = within(dialog)
+  const reason = controls.getByRole('textbox', { name: '거절 사유' })
+  expect(reason).toHaveAccessibleDescription('1~1,000자 0/1,000')
+  const submit = controls.getByRole('button', { name: '거절' })
+  const cancel = controls.getByRole('button', { name: '취소' })
+  expect(controls.getAllByRole('button')).toEqual([cancel, submit])
+  await input.type(reason, '   ')
+  expect(submit).toBeDisabled()
+  await input.click(submit)
+  await input.click(reason)
+  await input.paste('🧪'.repeat(1001))
+  expect(controls.getByText('1,001/1,000')).toBeVisible()
+  expect(submit).toBeDisabled()
+  await input.click(submit)
+  await input.click(cancel)
+  expect(dialog).not.toBeInTheDocument()
+  await waitFor(() => expect(trigger).toHaveFocus())
+  expect(decide).not.toHaveBeenCalled()
+})
+
+test.each([1, 1000])('거절 사유가 %i자면 전송하고 결정 내역에서 확인할 수 있다', async (length) => {
+  const rejectionReason = '🧪'.repeat(length)
   let rejected: DecisionResult | undefined
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), () =>
@@ -136,13 +170,13 @@ test('거절 창은 공백을 제외한 코드 포인트를 세고 긴 사유를
     ),
     http.post(endpoint(`/proposals/${proposalId}/decision`), async ({ request }) => {
       expect(request.headers.get('X-QA-User')).toBe(user.id)
-      expect(await request.json()).toEqual({ decision: 'reject', reason: longReason })
+      expect(await request.json()).toEqual({ decision: 'reject', reason: rejectionReason })
       rejected = {
         proposalId,
         state: 'rejected',
         decidedBy: user.id,
         decidedAt: '2026-12-18T00:00:00Z',
-        rejectionReason: longReason,
+        rejectionReason,
         applied: null,
       }
       return HttpResponse.json(rejected)
@@ -153,20 +187,17 @@ test('거절 창은 공백을 제외한 코드 포인트를 세고 긴 사유를
   const dialog = within(await screen.findByRole('dialog'))
   const reason = dialog.getByRole('textbox', { name: '거절 사유' })
   const submit = dialog.getByRole('button', { name: '거절' })
-  await input.type(reason, '   ')
-  expect(submit).toBeDisabled()
-  await input.paste('🧪'.repeat(1001))
-  expect(dialog.getByText('1,001/1,000자')).toBeVisible()
-  expect(submit).toBeDisabled()
-  await input.clear(reason)
   await input.click(reason)
-  await input.paste(`  ${longReason}  `)
-  expect(dialog.getByText('161/1,000자')).toBeVisible()
+  await input.paste(`  ${rejectionReason}  `)
+  expect(dialog.getByText(`${length.toLocaleString('ko-KR')}/1,000`)).toBeVisible()
+  expect(submit).toBeEnabled()
   await input.click(submit)
-  const collapsed = await screen.findByText('거절 사유 보기')
-  expect(collapsed.closest('details')).not.toHaveAttribute('open')
-  await input.click(collapsed)
-  expect(screen.getByText(longReason)).toBeVisible()
+  if (length === 1000) {
+    const collapsed = await screen.findByText('거절 사유 보기')
+    expect(collapsed.closest('details')).not.toHaveAttribute('open')
+    await input.click(collapsed)
+  }
+  expect(await screen.findByText(rejectionReason)).toBeVisible()
 })
 
 const update: Proposal = {
@@ -229,6 +260,32 @@ test.each([
   await input.click(await screen.findByRole('button', { name: '승인' }))
   expect(await screen.findByText(refreshed)).toBeVisible()
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
+})
+
+test.each([
+  {
+    entity: 'tc',
+    description: '현재 등록된 테스트 케이스는 TC 목록에서 확인할 수 있습니다.',
+    label: 'TC 목록 열기',
+    path: '/tcs',
+  },
+  {
+    entity: 'tool',
+    description: '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.',
+    label: 'Tool 목록 열기',
+    path: '/tools',
+  },
+])('$entity 대기 목록이 비면 같은 프로젝트의 카탈로그로 안내한다', async ({ entity, description, label, path }) => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), ({ request }) => {
+      expect(Object.fromEntries(new URL(request.url).searchParams)).toEqual({ tab: 'pending', entity })
+      return HttpResponse.json<ProposalList>({ items: [] })
+    }),
+  )
+  show(`/proposals?project=${project.id}&entity=${entity}`)
+  expect(await screen.findByRole('heading', { name: '대기 중인 Agent 제안이 없습니다.' })).toBeVisible()
+  expect(screen.getByText(description)).toBeVisible()
+  expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', `${path}?project=${project.key}`)
 })
 
 test('탭과 필터를 바꾸면 선택한 조건으로 목록을 다시 읽는다', async () => {

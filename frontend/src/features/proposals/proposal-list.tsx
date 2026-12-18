@@ -108,9 +108,43 @@ export function ProposalsPage({
               </button>
             </>
           )}
-          {proposals.data?.items.length === 0 && (
-            <p>{tab === 'decided' ? '결정된 제안이 없습니다.' : '대기 중인 제안이 없습니다.'}</p>
-          )}
+          {proposals.isSuccess &&
+            proposals.data.items.length === 0 &&
+            (tab === 'decided' || submitterKind || targetId ? (
+              <p>{tab === 'decided' ? '결정된 제안이 없습니다.' : '대기 중인 제안이 없습니다.'}</p>
+            ) : (
+              <div className="grid min-h-64 place-items-center py-6 md:min-h-[max(16rem,calc(100dvh-18rem))]">
+                <div className="stack items-center text-center">
+                  <span className="grid size-8 place-items-center rounded-xl bg-zinc-100">
+                    <svg
+                      aria-hidden="true"
+                      className="size-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M3 13h5l2 3h4l2-3h5M3 13l3-7a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 7v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    </svg>
+                  </span>
+                  <h2 className="text-muted text-base font-semibold">대기 중인 Agent 제안이 없습니다.</h2>
+                  <p className="muted">
+                    {entity === 'tool'
+                      ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'
+                      : '현재 등록된 테스트 케이스는 TC 목록에서 확인할 수 있습니다.'}
+                  </p>
+                  <Link
+                    to={entity === 'tool' ? '/tools' : '/tcs'}
+                    search={{ project: project.key }}
+                    className="rounded-xl bg-zinc-900 px-2.5 py-1.5 font-medium text-white hover:bg-zinc-700 hover:no-underline"
+                  >
+                    {entity === 'tool' ? 'Tool 목록 열기' : 'TC 목록 열기'}
+                  </Link>
+                </div>
+              </div>
+            ))}
           {!!proposals.data?.items.length && (
             <ul className="stack">
               {proposals.data.items.map((row) => (
