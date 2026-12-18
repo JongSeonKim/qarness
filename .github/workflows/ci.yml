@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Give main runs distinct groups so pending runs are preserved too.
+  group: ${{ github.ref == 'refs/heads/main' && format('ci-main-{0}', github.run_id) || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   paths:
     runs-on: ubuntu-latest
@@ -89,16 +94,10 @@ jobs:
           cache: true
           cache_dependency_path: frontend/pnpm-lock.yaml
       - run: uv python install
+      - run: uv sync --locked
       - run: pnpm --dir frontend install --frozen-lockfile
-      - run: uv run --locked ruff check --no-fix backend tests .github/scripts tools/check_repository_boundaries.py
-      - run: uv run --locked ruff format --check backend tests .github/scripts tools/check_repository_boundaries.py
-      - run: uv run --locked ty check backend tests .github/scripts tools/check_repository_boundaries.py
-      - name: Run web checks
-        run: |
-          for hook in web-eslint web-prettier web-typecheck web-lockfile web-api-types; do
-            uv run --locked prek run "$hook" --all-files
-          done
-      - run: pnpm --dir frontend exec vitest run --passWithNoTests
+      - name: Run controller checks
+        run: uv run --no-sync bash .github/scripts/controller_checks.sh
 
   controller-tests:
     needs: paths
@@ -141,7 +140,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --file deploy/controller/Dockerfile --build-arg BUILD_COMMIT=${{ github.sha }} .
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/controller/Dockerfile
+          build-args: BUILD_COMMIT=${{ github.sha }}
+          platforms: linux/amd64
+          push: false
+          load: false
+          cache-from: type=gha,scope=ci-controller-image-linux-amd64-${{ github.ref }}
+          cache-to: type=gha,mode=max,scope=ci-controller-image-linux-amd64-${{ github.ref }}
 
   author-mcp-wheel:
     needs: paths
