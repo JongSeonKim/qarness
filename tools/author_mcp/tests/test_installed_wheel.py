@@ -14,12 +14,13 @@ import sys
 import termios
 import uuid
 
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from select import select as select_terminal
 from typing import Any
+from unittest.mock import AsyncMock
 from urllib.parse import unquote_to_bytes
 from uuid import UUID
 
@@ -765,22 +766,68 @@ def _output_change(controller: Controller, variation: str, token: str) -> Iterat
         controller.transform = None
 
 
-async def test_output_change_isolated_after_unsent_call(
+@contextlib.asynccontextmanager
+async def _projection_sessions(
+    installation: tuple[Path, Path, Path], controller: Controller, port: int, token: str
+) -> AsyncGenerator[Callable[[], contextlib.AbstractAsyncContextManager[Stdio]]]:
+    """Reuse only a process whose last exchange completed with matching response IDs."""
+    server: Stdio | None = None
+    async with contextlib.AsyncExitStack() as stack:
+
+        @contextlib.asynccontextmanager
+        async def session() -> AsyncGenerator[Stdio]:
+            nonlocal server
+            if server is None:
+                server = await stack.enter_async_context(_stdio(installation, controller, port, token))
+            try:
+                yield server
+            except BaseException:
+                # A late response may still arrive. Retire both pipes before the next subtest.
+                server = None
+                await stack.aclose()
+                raise
+
+        yield session
+
+
+async def test_output_change_isolated_after_failed_calls(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """An abandoned change must not corrupt the next baseline or its transformed response."""
+    """A failed exchange must leave the next baseline and changed response independent."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
     request = _arguments(controller)['tool_get']
-    async with _stdio(installation, controller, port, token) as server:
-        with pytest.raises(RuntimeError, match='before HTTP'), _output_change(controller, 'bad_boolean', token):
-            raise RuntimeError('before HTTP')
-        baseline = await server.call('tool_get', request)
-        assert not baseline['isError']
-        with _output_change(controller, 'reflected_key_in_extra', token):
-            result = await server.call('tool_get', request)
-        _is_error(result, 502, 'INVALID_RESPONSE')
+
+    async with _projection_sessions(installation, controller, port, token) as session:
+        for stage, error in [('before', RuntimeError), ('waiting', TimeoutError), ('decode', json.JSONDecodeError)]:
+            with pytest.raises(error):
+                async with session() as server:
+                    with _output_change(controller, 'bad_boolean', token), pytest.MonkeyPatch.context() as patch:
+                        if stage == 'before':
+                            raise RuntimeError('before write')
+                        assert server.process.stdout
+                        if stage == 'waiting':
+                            patch.setattr(
+                                server.process.stdout, 'readline', AsyncMock(side_effect=TimeoutError('after write'))
+                            )
+                        else:
+                            readline = server.process.stdout.readline
+
+                            async def malformed() -> bytes:
+                                await readline()
+                                return b'{'
+
+                            patch.setattr(server.process.stdout, 'readline', malformed)
+                        await server.call('tool_get', request)
+
+            async with session() as fresh:
+                assert server.process.returncode is not None
+                baseline = await fresh.call('tool_get', request)
+                assert not baseline['isError']
+                with _output_change(controller, 'reflected_key_in_extra', token):
+                    result = await fresh.call('tool_get', request)
+                _is_error(result, 502, 'INVALID_RESPONSE')
 
 
 @pytest.mark.parametrize(('tool', 'cases'), _projection_cases())
@@ -797,20 +844,21 @@ async def test_installed_output_projection_contract(
     port, secrets = vault
     secrets[controller.origin] = token
     request = _arguments(controller)[tool]
-    async with _stdio(installation, controller, port, token) as server:
+    async with _projection_sessions(installation, controller, port, token) as session:
         for variation, outcome in cases:
             with subtests.test(variation=variation, outcome=outcome):
-                expected = await server.call(tool, request)
-                assert not expected['isError']
-                with _output_change(controller, variation, token):
-                    result = await server.call(tool, request)
-                if outcome == 'projected':
-                    assert not result['isError']
-                    assert result['structuredContent'] == expected['structuredContent']
-                else:
-                    _is_error(result, 502, outcome)
-                (text,) = result['content']
-                assert json.loads(text['text']) == result['structuredContent']
+                async with session() as server:
+                    expected = await server.call(tool, request)
+                    assert not expected['isError']
+                    with _output_change(controller, variation, token):
+                        result = await server.call(tool, request)
+                    if outcome == 'projected':
+                        assert not result['isError']
+                        assert result['structuredContent'] == expected['structuredContent']
+                    else:
+                        _is_error(result, 502, outcome)
+                    (text,) = result['content']
+                    assert json.loads(text['text']) == result['structuredContent']
 
 
 @pytest.mark.parametrize(
