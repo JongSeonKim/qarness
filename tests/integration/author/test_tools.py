@@ -881,7 +881,9 @@ async def test_author_page_argument_vectors(
     """Apply the argument table to all three lists and verify the effective page size."""
     headers = await _vector_headers(administrator, isolated_db)
     async with isolated_db.begin() as db:
-        scope = await _seed_page(db, administrator, listing, list(range(1, 52)))
+        # Invalid arguments still need an accessible project and a nonempty list.
+        ids = [1] if status == 422 else list(range(1, 52))
+        scope = await _seed_page(db, administrator, listing, ids)
     async with client_for_console() as client:
         response = await client.post(f'{_PATH}/{listing}', headers=headers, json=scope | args)
     if isinstance(expected, str):
