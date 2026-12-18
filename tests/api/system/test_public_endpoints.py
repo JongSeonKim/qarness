@@ -135,12 +135,10 @@ _HELP_ALIAS_VECTORS = yaml.safe_load(
 )['web_help_alias']
 
 
-@pytest.mark.parametrize('state', ['admin_required', 'unavailable', 'ready'])
 @pytest.mark.parametrize('method', ['GET', 'HEAD'])
 @pytest.mark.parametrize(('path', 'location', 'browser_location'), _HELP_ALIAS_VECTORS)
 async def test_help_alias_contract_vectors(
     fresh_http_app: Callable[[], FastAPI],
-    state: str,
     method: str,
     path: str,
     location: str,
@@ -148,7 +146,7 @@ async def test_help_alias_contract_vectors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Redirect to the contract URL in every state and leave fragment inheritance to the browser."""
-    lookup = AsyncMock(return_value=state)
+    lookup = AsyncMock(side_effect=AssertionError('Public alias queried instance state'))
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', lookup)
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
