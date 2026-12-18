@@ -4,6 +4,7 @@ import pty
 import select as io_select
 import sys
 
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -22,20 +23,29 @@ from tests.support.console_accounts import client_for_console
 from tests.support.database import engine_for
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
 
 _CLI = Path(sys.executable).with_name('qarness')
 _PASSWORD = b'aB3dE5fG7hJ9kL2\n'
+_INSTANCE_WAIT_TIMEOUT = 20
 
 
-async def _run_cli(
-    sessions: async_sessionmaker[AsyncSession],
-    *args: str,
-    password: bytes = _PASSWORD,
-    extra_env: dict[str, str] | None = None,
-) -> tuple[int | None, bytes]:
+async def _stop_cli(process: asyncio.subprocess.Process) -> bytes:
+    if process.returncode is None:
+        with suppress(ProcessLookupError):
+            process.kill()
+    output, _ = await process.communicate()
+    return output
+
+
+@asynccontextmanager
+async def _cli_process(
+    sessions: async_sessionmaker[AsyncSession], *args: str, extra_env: dict[str, str] | None = None
+) -> AsyncGenerator[asyncio.subprocess.Process]:
     process = await asyncio.create_subprocess_exec(
         _CLI,
         *args,
@@ -45,28 +55,54 @@ async def _run_cli(
         stderr=asyncio.subprocess.STDOUT,
     )
     try:
-        async with asyncio.timeout(15):
-            output, _ = await process.communicate(password)
+        yield process
     finally:
         if process.returncode is None:
-            process.kill()
-            await process.wait()
-    return process.returncode, output
+            await _stop_cli(process)
 
 
-async def _wait_for_instance_waiters(sessions: async_sessionmaker[AsyncSession]) -> None:
-    async with asyncio.timeout(4), sessions() as observer:
-        while True:
-            await observer.execute(text('SELECT pg_stat_clear_snapshot()'))
-            waiting = await observer.scalar(
-                text(
-                    'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() '
-                    "AND wait_event_type = 'Lock' AND query LIKE 'SELECT instance.%FOR UPDATE'"
-                )
-            )
-            if waiting == 2:
-                return
-            await asyncio.sleep(0.02)
+async def _run_cli(
+    sessions: async_sessionmaker[AsyncSession],
+    *args: str,
+    password: bytes = _PASSWORD,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[int | None, bytes]:
+    async with _cli_process(sessions, *args, extra_env=extra_env) as process, asyncio.timeout(15):
+        output, _ = await process.communicate(password)
+        return process.returncode, output
+
+
+async def _wait_for_instance_waiters(
+    sessions: async_sessionmaker[AsyncSession], contenders: list[asyncio.subprocess.Process]
+) -> None:
+    count_waiters = text(
+        'SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() '
+        "AND wait_event_type = 'Lock' AND query LIKE 'SELECT instance.%FOR UPDATE'"
+    )
+    waiting = peak = 0
+    reason = 'A CLI process exited before both were waiting.'
+    try:
+        async with asyncio.timeout(_INSTANCE_WAIT_TIMEOUT), sessions() as observer:
+            while all(process.returncode is None for process in contenders):
+                await observer.execute(text('SELECT pg_stat_clear_snapshot()'))
+                waiting = (await observer.execute(count_waiters)).scalar_one()
+                if waiting == len(contenders):
+                    return
+                peak = max(peak, waiting)
+                await asyncio.sleep(0.02)
+    except TimeoutError:
+        reason = f'Timed out after {_INSTANCE_WAIT_TIMEOUT}s.'
+
+    states = [(process.pid, process.returncode) for process in contenders]
+    outputs = await asyncio.gather(*(_stop_cli(process) for process in contenders))
+    details = '\n'.join(
+        f'  pid={pid} status={"running" if code is None else f"exit {code}"} '
+        f'output={output.replace(_PASSWORD.strip(), b"<redacted>")!r}'
+        for (pid, code), output in zip(states, outputs, strict=True)
+    )
+    pytest.fail(
+        f'{reason} Expected {len(contenders)} instance lock waiters, last observed {waiting}, peak {peak}.\n{details}'
+    )
 
 
 def _read_tty_prompt(master: int, output: bytearray, prompt: bytes) -> None:
@@ -168,17 +204,25 @@ async def test_empty_instance_and_concurrent_cli(
     ) as client:
         assert (await client.get('/ready')).json() == {'state': 'admin_required'}
         assert '관리자 계정이 없습니다' in (await client.get('/admin/users')).text
-        async with asyncio.TaskGroup() as tasks:
+        async with AsyncExitStack() as processes:
             async with isolated_db.begin() as blocker:
                 await blocker.execute(text('SELECT singleton FROM instance FOR UPDATE'))
                 contenders = [
-                    tasks.create_task(_run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', email))
+                    await processes.enter_async_context(
+                        _cli_process(isolated_db, 'users', 'create', '--role', 'admin', '--email', email)
+                    )
                     for email in ('OWNER@example.org', 'other@example.org')
                 ]
-                await _wait_for_instance_waiters(isolated_db)
-        responses = [task.result() for task in contenders]
-        assert {status for status, _ in responses} == {0, 3}
-        assert all(_PASSWORD.strip() not in output for _, output in responses)
+                # Release both commands from stdin only after both subprocesses have started.
+                for process in contenders:
+                    assert process.stdin is not None
+                    process.stdin.write(_PASSWORD)
+                    process.stdin.close()
+                await _wait_for_instance_waiters(isolated_db, contenders)
+            async with asyncio.timeout(15):
+                responses = await asyncio.gather(*(process.communicate() for process in contenders))
+        assert {process.returncode for process in contenders} == {0, 3}
+        assert all(_PASSWORD.strip() not in output for output, _ in responses)
         assert (await client.get('/ready')).json() == {'state': 'ready'}
         assert (await client.get('/api')).status_code == 404
 
