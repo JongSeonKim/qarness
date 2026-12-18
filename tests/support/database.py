@@ -11,6 +11,8 @@ from sqlalchemy import URL, delete, event, inspect, table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from tests.support.ci_setup_timing import setup_phase
+
 if TYPE_CHECKING:
     from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_connection
     from sqlalchemy.engine import Connection, Dialect, Engine
@@ -239,8 +241,10 @@ def build_template() -> None:
     """Create an empty template database and upgrade it to the Alembic head."""
     name = template_db_name()
     try:
-        asyncio.run(create_database(name))
-        migrate(name)
+        with setup_phase('PostgreSQL template creation'):
+            asyncio.run(create_database(name))
+        with setup_phase('Alembic upgrade and drift check'):
+            migrate(name)
     except BaseException:
         asyncio.run(drop_database(name))
         raise

@@ -206,6 +206,11 @@ jobs:
           overwrite: true
           path: ci-controller-shards/shard-${{ matrix.shard }}.json
           if-no-files-found: error
+      - name: Report service startup timing
+        if: ${{ always() && steps.test-stack.outcome == 'success' }}
+        run: |
+          python3 .github/scripts/ci_service_timing.py summary ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the test-stack time report."
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: |
@@ -287,6 +292,11 @@ jobs:
           QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP: "1"
       - if: always()
         run: bash .github/scripts/test_stack.sh down
+      - name: Report service startup timing
+        if: ${{ always() && steps.test-stack.outcome == 'success' }}
+        run: |
+          python3 .github/scripts/ci_service_timing.py summary ||
+            echo "::warning title=CI timing telemetry unavailable::Could not run the test-stack time report."
       - name: Report job time budget
         if: ${{ always() && steps.checkout.outcome == 'success' }}
         run: |
