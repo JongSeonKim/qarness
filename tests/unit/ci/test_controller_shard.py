@@ -37,7 +37,14 @@ def _run_shard(directory: Path, index: int, failure: str) -> subprocess.Complete
 
 @pytest.mark.parametrize(
     'failure',
-    ['pytest-exit', 'session-exitstatus', 'workeroutput-exitstatus', 'late-session-exit', 'missing-final-status'],
+    [
+        'pytest-exit',
+        'session-exitstatus',
+        'workeroutput-exitstatus',
+        'late-session-exit',
+        'missing-final-status',
+        'kill-after-final-status',
+    ],
 )
 def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(tmp_path: Path, failure: str) -> None:
     """A worker's nonzero exit fails the shard even after reporting every passing test."""
@@ -46,6 +53,9 @@ def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(tmp_
     (tmp_path / 'conftest.py').write_text(
         """
 import os
+import signal
+
+from pathlib import Path
 
 import pytest
 
@@ -74,6 +84,18 @@ def pytest_cmdline_main(config):
     worker = getattr(config, 'workerinput', {}).get('workerid')
     if worker == 'gw0' and os.environ['TEST_WORKER_FAILURE'] == 'missing-final-status':
         raise RuntimeError('injected failure before pytest returns')
+    if worker == 'gw0' and os.environ['TEST_WORKER_FAILURE'] == 'kill-after-final-status':
+        exit_file = Path(config.workerinput['controller_shard_exit_file'])
+        replace = Path.replace
+
+        def replace_then_kill(path, target):
+            committed = replace(path, target)
+            if committed == exit_file:
+                Path('committed-worker-status').write_bytes(committed.read_bytes())
+                os.kill(os.getpid(), signal.SIGKILL)
+            return committed
+
+        Path.replace = replace_then_kill
     return result
 
 
@@ -92,6 +114,8 @@ def pytest_inject_exitstatus(session):
     failed = _run_shard(tmp_path, 0, failure)
     healthy = _run_shard(tmp_path, 1, failure)
 
+    if failure == 'kill-after-final-status':
+        assert (tmp_path / 'committed-worker-status').read_bytes() == b'0'
     assert '1 passed' in failed.stdout, failed
     assert failed.returncode == 1, failed
     assert 'failed worker' in failed.stdout

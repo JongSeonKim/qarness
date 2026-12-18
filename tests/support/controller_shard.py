@@ -8,6 +8,7 @@ import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
+from subprocess import Popen
 from sys import float_info
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -61,7 +62,7 @@ class ControllerShard:
         self.durations: dict[str, float] = defaultdict(float)
         self.failed = False
         self.exit_directory: Path | None = None
-        self.worker_exit_files: list[Path] = []
+        self.worker_exits: dict[Path, Popen[bytes] | None] = {}
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -87,7 +88,9 @@ class ControllerShard:
     def pytest_configure_node(self, node: WorkerController) -> None:
         assert self.exit_directory is not None
         exit_file = self.exit_directory / str(node.workerinput['workerid'])
-        self.worker_exit_files.append(exit_file)
+        # execnet 2.1 exposes the local child only on its private gateway transport.
+        process = getattr(getattr(node.gateway, '_io', None), 'popen', None)
+        self.worker_exits[exit_file] = process if isinstance(process, Popen) else None
         node.workerinput['controller_shard_exit_file'] = str(exit_file)
 
     @pytest.hookimpl(optionalhook=True)
@@ -110,7 +113,10 @@ class ControllerShard:
 
     def _workers_exited_cleanly(self) -> bool:
         try:
-            return all(file.read_bytes() == b'0' for file in self.worker_exit_files)
+            return all(
+                process is not None and process.poll() == 0 and file.read_bytes() == b'0'
+                for file, process in self.worker_exits.items()
+            )
         except OSError:
             return False
 
