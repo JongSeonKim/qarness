@@ -80,7 +80,7 @@
 - `main`에 직접 push하지 않는다. 스토리 통합 브랜치에는 리뷰를 통과한 PR을 소유자가 병합한다. 스토리 완료 시 소유자 승인으로 통합 브랜치를 `main`에 병합한다. 에이전트는 스스로 병합하지 않는다.
 - CI는 `main`의 push에서 실행한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 스토리 통합 브랜치의 PR은 로컬에서 검증한다.
 - 모든 PR 본문에 로컬 `uv run prek run --all-files`, `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest`, `pnpm --dir frontend test` 결과를 기록한다.
-- 모든 PR 본문에 독립 wheel 설치 시험 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest -n0 -p tests.conftest -p tests.integration.conftest tools/author_mcp/tests/test_installed_wheel.py` 명령과 결과도 기록한다.
+- 모든 PR 본문에 독립 wheel 설치 시험 `QARNESS_WEB_TEST_POSTGRES=1 QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP=1 uv run --locked pytest -n0 -p tests.conftest -p tests.integration.conftest tools/author_mcp/tests/test_installed_wheel.py` 명령과 결과도 기록한다.
 - `main`의 CI가 실패하면 다른 작업보다 먼저 복구한다.
 - 게시할 때마다 소유자가 대상 SHA·검사 결과·산출물 digest를 확인해 승인한다. 게시 실행은 소유자가 `main`에서 수동 `workflow_dispatch`로 시작한다. 재실행에도 새 승인이 필요하다. PR, 일반 push, 태그 push는 게시를 시작하지 않는다.
 - 소유자 승인 없이 태그·릴리스·패키지를 만들거나 변경하지 않는다. 저장소 설정도 승인 없이 변경하지 않는다.
