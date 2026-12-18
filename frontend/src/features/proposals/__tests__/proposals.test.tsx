@@ -9,7 +9,8 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { CurrentUser, DecisionResult, Proposal, ProposalList, ToolOutput } from '@/api/schema.gen'
+import { projectList } from '@/api/catalog'
+import type { CurrentUser, DecisionResult, ProjectView, Proposal, ProposalList, ToolOutput } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -83,9 +84,10 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-function show(path: string) {
+function show(path: string, cachedProjects?: ProjectView[]) {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (cachedProjects) queryClient.setQueryData(projectList(user.id).queryKey, cachedProjects)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
   render(
     <StrictMode>
@@ -135,7 +137,8 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
       return HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' })
     }),
   )
-  const input = show('/proposals')
+  // 이미 프로젝트를 불러온 콘솔에서 제안 결정 흐름을 시작한다.
+  const input = show('/proposals', [project, otherProject])
   await input.click(await screen.findByRole('link', { name: 'P-18 브라우저' }))
   expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
   expect(screen.getByText('작성 Agent')).toBeVisible()
