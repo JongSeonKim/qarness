@@ -75,7 +75,9 @@ function showRoute(path: string, client = new QueryClient({ defaultOptions: { qu
 }
 
 test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래 화면을 연다', async () => {
-  const replacement = 'aB3dE5fG7hJ9kL2'
+  const replacement = 'a1' + '\u{20000}'.repeat(62)
+  const overlong = replacement + 'z'
+  const submitChange = vi.fn()
   let state: 'anonymous' | 'restricted' | 'full' = 'anonymous'
   server.use(
     http.get(endpoint('/me'), () => {
@@ -92,6 +94,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
       return HttpResponse.json<LoginResult>({ userId: adminId, mustChangePassword: true })
     }),
     http.put(endpoint('/me/password'), async ({ request }) => {
+      submitChange()
       expect(request.headers.get('X-QA-User')).toBe(adminId)
       expect(await request.json()).toEqual({ newPassword: replacement })
       state = 'full'
@@ -112,15 +115,25 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
   const passwordField = screen.getByLabelText('새 암호', { exact: true })
   const confirmationField = screen.getByLabelText('새 암호 확인')
   expect(passwordField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
-  expect(passwordField).toHaveAttribute('maxlength', '64')
-  expect(confirmationField).toHaveAttribute('maxlength', '64')
   expect(passwordField).toHaveAttribute('passwordrules', expect.stringContaining('required: digit;'))
+
+  await input.type(passwordField, overlong)
+  await input.type(confirmationField, overlong)
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('새 암호는 8~64자로 입력하세요.')
+  expect(passwordField).toHaveValue(overlong)
+  expect(confirmationField).toHaveValue(overlong)
+  expect(submitChange).not.toHaveBeenCalled()
+
+  await input.clear(passwordField)
+  await input.clear(confirmationField)
   await input.type(passwordField, replacement)
   await input.type(confirmationField, replacement)
   await input.click(screen.getByRole('button', { name: '저장' }))
 
   expect(await screen.findByRole('heading', { name: '사용자' })).toBeVisible()
   expect(await screen.findByRole('button', { name: '사용자 만들기' })).toBeVisible()
+  expect(submitChange).toHaveBeenCalledTimes(1)
 })
 
 test('사용자 발급 결과는 전달 확인 뒤 닫히며 화면에서 임시 암호를 버린다', async () => {

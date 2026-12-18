@@ -18,6 +18,11 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
     const data = new FormData(form)
     const newPassword = formText(data, 'new')
     setSuccess(false)
+    const length = Array.from(newPassword).length
+    if (length < 8 || length > 64) {
+      setFeedback('새 암호는 8~64자로 입력하세요.')
+      return
+    }
     if (newPassword !== data.get('confirm')) {
       setFeedback('새 암호와 암호 확인이 일치하지 않습니다.')
       return
@@ -84,7 +89,6 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
               name="new"
               type="password"
               autoComplete="new-password"
-              maxLength={64}
               {...passwordRules}
               aria-describedby="password-rules"
               required
@@ -95,7 +99,7 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
           </p>
           <label>
             새 암호 확인
-            <input name="confirm" type="password" autoComplete="new-password" maxLength={64} required />
+            <input name="confirm" type="password" autoComplete="new-password" required />
           </label>
           <button className="primary" disabled={pending}>
             저장

@@ -126,22 +126,32 @@ async def test_logout_contract_vectors(
         assert (await db.get_one(Account, account_id)).session_epoch == 1
 
 
-async def test_legacy_password_still_allows_login_and_password_change(
+async def test_existing_password_length_boundary(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Authenticate with a stored 1024-character password before replacing it with a shorter one."""
+    """Reject 1025 code points and accept a stored 1024-character password for both endpoints."""
     legacy_password = 'Old1!' + '\U00020000' * 1019
     hashed = await passwords.hash_password(legacy_password)
     async with isolated_db.begin() as db:
         user_id = await add_human(db, email=USER_EMAIL, hashed_password=hashed, role='user')
 
     async with client_for_console() as client:
+        overlong = legacy_password + 'z'
+        assert_contract_error(await log_in(client, USER_EMAIL, overlong), 422, 'INVALID_PAYLOAD')
         login = await log_in(client, USER_EMAIL, legacy_password)
         assert login.status_code == 200
         assert login.json() == {'userId': str(user_id), 'mustChangePassword': False}
+
+        headers = actor_headers(user_id)
+        rejected = await client.put(
+            f'{API}/me/password',
+            headers=headers,
+            json={'currentPassword': overlong, 'newPassword': NEW_PASSWORD},
+        )
+        assert_contract_error(rejected, 422, 'INVALID_PAYLOAD')
         changed = await client.put(
             f'{API}/me/password',
-            headers=actor_headers(user_id),
+            headers=headers,
             json={'currentPassword': legacy_password, 'newPassword': NEW_PASSWORD},
         )
         assert changed.status_code == 204
