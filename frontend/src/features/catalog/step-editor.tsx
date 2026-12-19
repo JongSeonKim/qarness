@@ -65,10 +65,6 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
     }
 
     useEffect(() => {
-      setBodyPreview(false)
-    }, [selectedKey])
-
-    useEffect(() => {
       if (!focusRequest) return
       const { target } = focusRequest
       if (target.type === 'title') titleInput.current?.focus()
@@ -113,19 +109,24 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       if (locked) return
       const key = newStepKey()
       setSteps((old) => [...old, { key, title: '', bodyMarkdown: '' }])
-      setSelectedKey(key)
+      selectStep(key)
       setStepsError(false)
       requestFocus({ type: 'title' })
     }
 
-    function openStep(key: string) {
+    function selectStep(key: string | null) {
       setSelectedKey(key)
+      setBodyPreview(false)
+    }
+
+    function openStep(key: string) {
+      selectStep(key)
       requestFocus({ type: 'title' })
     }
 
     function toggleStep(key: string) {
       if (selectedKey === key) {
-        setSelectedKey(null)
+        selectStep(null)
         return
       }
       openStep(key)
@@ -156,7 +157,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       const remaining = steps.filter((step) => step.key !== key)
       const nextFocus = remaining[index] ?? remaining[index - 1]
       setSteps(remaining)
-      if (selectedKey === key) setSelectedKey(nextFocus ? nextFocus.key : null)
+      if (selectedKey === key) selectStep(nextFocus ? nextFocus.key : null)
       setErrorKeys((old) => {
         if (!old.has(key)) return old
         const next = new Set(old)
@@ -324,7 +325,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       setErrorKeys(new Set(badKeys))
       const firstKey = badKeys[0]
       if (!firstKey) return true
-      setSelectedKey(firstKey)
+      selectStep(firstKey)
       if (focus) requestFocus({ type: 'title' })
       return false
     }
@@ -534,6 +535,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               )}
             </div>
             <MarkdownField
+              key={selectedStep.key}
               id="tc-step-body"
               label={`S${selectedIndex + 1} 본문`}
               groupLabel={`S${selectedIndex + 1} 본문 보기`}

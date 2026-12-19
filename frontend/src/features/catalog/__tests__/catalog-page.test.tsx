@@ -2395,7 +2395,7 @@ test.each(shortcutFields)('$fieldName 저장 요청 중에는 저장 단축키�
   await waitFor(() => expect(requests).toBe(1))
   const save = screen.getByRole('button', { name: '저장' })
   expect(save).toHaveAttribute('aria-disabled', 'true')
-  expect(screen.queryByText('Ctrl')).not.toBeInTheDocument()
+  expect(screen.getByText('Ctrl').closest('[aria-hidden="true"]')).not.toBeNull()
   fireEvent.keyDown(target, { key: 'Enter', ctrlKey: true })
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(requests).toBe(1)
@@ -2435,7 +2435,7 @@ test.each(staleTargets)('$kind 편집에서 저장 충돌 뒤에는 저장 단�
   expect(alert).toHaveTextContent(staleNotice(target.kind))
   const save = screen.getByRole('button', { name: '저장' })
   expect(save).toHaveAttribute('aria-disabled', 'true')
-  expect(screen.queryByText('Ctrl')).not.toBeInTheDocument()
+  expect(screen.getByText('Ctrl').closest('[aria-hidden="true"]')).not.toBeNull()
   await input.click(name)
   await input.keyboard('{Control>}{Enter}{/Control}')
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -2462,7 +2462,7 @@ test('참조 Tool 목록을 받기 전에는 저장 단축키 글자를 숨기�
   const save = screen.getByRole('button', { name: '저장' })
   expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(save).toHaveAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter')
-  expect(screen.queryByText('Ctrl')).not.toBeInTheDocument()
+  expect(screen.getByText('Ctrl').closest('[aria-hidden="true"]')).not.toBeNull()
   const name = screen.getByLabelText('이름')
   await input.click(name)
   await input.keyboard('{Control>}{Enter}{/Control}')
@@ -2470,7 +2470,6 @@ test('참조 Tool 목록을 받기 전에는 저장 단축키 글자를 숨기�
   expect(requests).toBe(0)
   held.release()
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
-  expect(await screen.findByText('Ctrl')).toBeInTheDocument()
 })
 
 const excludedShortcutControls = [
@@ -2619,4 +2618,52 @@ test('저장 요청 중에도 미리 보기와 편집을 전환한다', async ()
   await waitFor(() => expect(saved).toBeDefined())
   expect(saved).toMatchObject({ outlineMarkdown: '개요 내용' })
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+})
+
+test('미리 보기의 일반 링크는 새 탭으로 열고 # 링크와 각주는 화면 안에서 이동한다', async () => {
+  const body = '[문서](https://example.org/doc) [개요](#overview) [^1]\n\n[^1]: 설명'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () =>
+      HttpResponse.json(asToolDetail({ ...tool, bodyMarkdown: body })),
+    ),
+  )
+  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  await input.click(
+    within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: '미리 보기' }),
+  )
+  const region = screen.getByRole('region', { name: '사용법 미리 보기' })
+  const link = within(region).getByRole('link', { name: '문서' })
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  const hash = within(region).getByRole('link', { name: '개요' })
+  expect(hash).not.toHaveAttribute('target')
+  expect(hash).not.toHaveAttribute('rel')
+  for (const anchor of [...region.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')]) {
+    expect(anchor).not.toHaveAttribute('target')
+  }
+  expect(region.querySelector('a[data-footnote-ref]')).not.toBeNull()
+  expect(region.querySelector('a[data-footnote-backref]')).not.toBeNull()
+})
+
+test('미리 보기로 바꿨다가 돌아와도 같은 입력 칸과 선택 범위가 남는다', async () => {
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)))
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  const textarea = screen.getByLabelText<HTMLTextAreaElement>('개요')
+  textarea.focus()
+  textarea.setSelectionRange(1, 3)
+  const group = screen.getByRole('group', { name: '개요 보기' })
+  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
+  expect(textarea.isConnected).toBe(true)
+  expect(textarea).not.toBeVisible()
+  expect(textarea.selectionStart).toBe(1)
+  expect(textarea.selectionEnd).toBe(3)
+  expect(screen.queryByLabelText('개요')).not.toBeInTheDocument()
+  await input.click(within(group).getByRole('button', { name: '편집' }))
+  expect(screen.getByLabelText('개요')).toBe(textarea)
+  expect(textarea.selectionStart).toBe(1)
+  expect(textarea.selectionEnd).toBe(3)
 })

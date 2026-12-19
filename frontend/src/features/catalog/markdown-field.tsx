@@ -1,5 +1,5 @@
 import { cn } from 'cn'
-import { type ComponentProps, type KeyboardEvent, type RefObject } from 'react'
+import { type ComponentProps, type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from 'react'
 
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Button } from '@/ui/button'
@@ -19,8 +19,7 @@ const markdownClassName = [
   '[&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_code]:leading-4',
   '[&_pre]:my-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-2.5 [&_pre]:[overflow-wrap:normal]',
   '[&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:[overflow-wrap:normal]',
-  '[&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:[overflow-wrap:normal]',
-  '[&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold',
+  '[&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:font-semibold',
   '[&_td]:border [&_td]:px-2 [&_td]:py-1',
   '[&_blockquote]:my-0 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground',
 ].join(' ')
@@ -79,26 +78,44 @@ export function MarkdownField({
   labelGapClassName?: string
 }) {
   const editing = !preview
+  const editButton = useRef<HTMLButtonElement>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
+  const reveal = useRef<'edit' | 'preview' | null>(null)
+
+  useLayoutEffect(() => {
+    const target = reveal.current
+    if (!target) return
+    reveal.current = null
+    const button = target === 'preview' ? previewButton.current : editButton.current
+    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [preview])
+
+  function choose(next: boolean) {
+    if (next === preview) return
+    reveal.current = next ? 'preview' : 'edit'
+    onPreviewChange(next)
+  }
+
   return (
     <div className="flex min-w-0 flex-col">
       <label htmlFor={editing ? id : undefined} className={cn('text-sm leading-5 font-normal', labelGapClassName)}>
         {label}
       </label>
       <div className="flex min-w-0 flex-col gap-1.5">
-        {editing ? (
-          <Textarea
-            id={id}
-            ref={inputRef}
-            name={name}
-            maxLength={maxLength}
-            readOnly={readOnly}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
-            className={cn(minHeightClassName, 'font-mono text-sm leading-5')}
-          />
-        ) : (
+        <Textarea
+          id={id}
+          ref={inputRef}
+          name={name}
+          maxLength={maxLength}
+          readOnly={readOnly}
+          hidden={!editing}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          className={cn(minHeightClassName, 'font-mono text-sm leading-5')}
+        />
+        {!editing && (
           <div
             role="region"
             aria-label={`${label} 미리 보기`}
@@ -109,7 +126,7 @@ export function MarkdownField({
           >
             {value.trim() ? (
               <div className={markdownClassName}>
-                <AgentMarkdown>{value}</AgentMarkdown>
+                <AgentMarkdown newTabLinks>{value}</AgentMarkdown>
               </div>
             ) : (
               <p className="text-muted-foreground">내용이 없습니다.</p>
@@ -124,22 +141,24 @@ export function MarkdownField({
       </div>
       <div role="group" aria-label={groupLabel} className="mt-4 flex gap-2">
         <Button
+          ref={editButton}
           variant={editing ? 'ghost' : 'outline'}
           size="sm"
           type="button"
           aria-pressed={editing}
           className={editing ? 'bg-muted' : undefined}
-          onClick={() => onPreviewChange(false)}
+          onClick={() => choose(false)}
         >
           편집
         </Button>
         <Button
+          ref={previewButton}
           variant={editing ? 'outline' : 'ghost'}
           size="sm"
           type="button"
           aria-pressed={!editing}
           className={editing ? undefined : 'bg-muted'}
-          onClick={() => onPreviewChange(true)}
+          onClick={() => choose(true)}
         >
           미리 보기
         </Button>

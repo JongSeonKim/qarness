@@ -2,7 +2,7 @@ import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
 import type { ComponentProps, FormEvent, ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
@@ -24,6 +24,19 @@ export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSav
 }
 
 const CONFLICT_ID = 'catalog-conflict'
+
+function revealInMain(element: HTMLElement | null) {
+  if (!element) return
+  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
+  if (!scroller) {
+    element.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  const bounds = scroller.getBoundingClientRect()
+  const rect = element.getBoundingClientRect()
+  if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
+  else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
+}
 
 function CatalogConflictNotice({ kind, current }: { kind: CatalogKind; current?: CatalogSavedDetail }) {
   const box = useRef<HTMLDivElement>(null)
@@ -110,6 +123,8 @@ export function CatalogForm({
   const navigate = useNavigate()
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<unknown>(null)
+  const [failureCount, setFailureCount] = useState(0)
+  const failureNotice = useRef<HTMLParagraphElement>(null)
   const submitting = useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
@@ -118,6 +133,11 @@ export function CatalogForm({
       mounted.current = false
     }
   }, [])
+
+  useLayoutEffect(() => {
+    if (failureCount === 0) return
+    revealInMain(failureNotice.current)
+  }, [failureCount])
 
   const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
 
@@ -143,7 +163,10 @@ export function CatalogForm({
       if (stale) void invalidate()
       if (!mounted.current) return
       const handled = stale ? (onStaleRevision?.() ?? false) : (onError?.(error) ?? false)
-      if (!handled) setActionError(error)
+      if (!handled) {
+        setActionError(error)
+        setFailureCount((count) => count + 1)
+      }
     } finally {
       submitting.current = false
       if (mounted.current) setPending(false)
@@ -163,18 +186,19 @@ export function CatalogForm({
         title={title}
         actions={
           <>
-            {!blocked && (
-              <span
-                aria-hidden="true"
-                className="text-muted-foreground hidden items-center gap-0.5 text-xs leading-4 whitespace-nowrap sm:flex"
-              >
-                <span>Ctrl</span>
-                <span>/</span>
-                <span>⌘</span>
-                <span>+</span>
-                <span>Enter</span>
-              </span>
-            )}
+            <span
+              aria-hidden="true"
+              className={cn(
+                'text-muted-foreground hidden items-center gap-0.5 text-xs leading-4 whitespace-nowrap sm:flex',
+                blocked && 'invisible',
+              )}
+            >
+              <span>Ctrl</span>
+              <span>/</span>
+              <span>⌘</span>
+              <span>+</span>
+              <span>Enter</span>
+            </span>
             <Button variant="outline" type="button" onClick={goToList}>
               취소
             </Button>
@@ -194,7 +218,11 @@ export function CatalogForm({
         }
       />
       {conflict && <CatalogConflictNotice kind={kind} current={conflict.current} />}
-      {!!error && <p role="alert">{catalogError(error)}</p>}
+      {!!error && (
+        <p ref={failureNotice} role="alert">
+          {catalogError(error)}
+        </p>
+      )}
       {typeof children === 'function' ? children(pending) : children}
     </form>
   )

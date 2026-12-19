@@ -25,7 +25,16 @@ const components: Components = {
   ),
 }
 
-export function AgentMarkdown({ children }: { children: string }) {
+const newTabLinkComponents: Components = {
+  ...components,
+  a: (props) => {
+    const { href, ...rest } = withoutNode(props)
+    if (!href || href.startsWith('#')) return <a href={href} {...rest} />
+    return <a href={href} {...rest} target="_blank" rel="noopener noreferrer" />
+  },
+}
+
+export function AgentMarkdown({ children, newTabLinks = false }: { children: string; newTabLinks?: boolean }) {
   const id = useId()
   const clobberPrefix = `user-content-${id.replace(/[^a-zA-Z0-9_-]/g, '')}-`
   return (
@@ -34,7 +43,7 @@ export function AgentMarkdown({ children }: { children: string }) {
       disallowedElements={['img']}
       remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
       remarkRehypeOptions={{ clobberPrefix }}
-      components={components}
+      components={newTabLinks ? newTabLinkComponents : components}
     >
       {children}
     </Markdown>
