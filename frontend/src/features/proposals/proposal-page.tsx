@@ -4,13 +4,15 @@ import { Link } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
+import { decideProposal, type Decision, isProposalDenied, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { AgentMarkdown } from '@/ui/agent-markdown'
+import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
+import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Textarea } from '@/ui/textarea'
 
-import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
+import { entityLabels, proposalError, stateBadgeVariants, stateLabels, submitterLabels } from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
 
 function Definition({ title, data }: { title: string; data: Record<string, unknown> }) {
@@ -167,17 +169,31 @@ export function ProposalPage({
       return decideProposal(proposalId, body, attempt.current.key)
     },
     retry: false,
-    onSuccess: async () => {
+    onSuccess: (data) => {
       setRejecting(false)
+      client.setQueryData<Proposal>(options.queryKey, (current) => {
+        if (!current) return current
+        const updated: Proposal = {
+          ...current,
+          state: data.state,
+          decidedBy: data.decidedBy,
+          decidedAt: data.decidedAt,
+          rejectionReason: data.rejectionReason,
+          applied: data.applied,
+          canDecide: false,
+        }
+        delete updated.decidedByEmail
+        return updated
+      })
       if (proposal.data) {
         const projectId = proposal.data.projectId
-        await Promise.all([
+        void Promise.all([
           client.invalidateQueries({ queryKey: options.queryKey }),
           client.invalidateQueries({ queryKey: ['proposals', userId, projectId] }),
           client.invalidateQueries({
             queryKey: [proposal.data.entity === 'tc' ? 'test-cases' : 'tools', userId, projectId],
           }),
-        ])
+        ]).catch(() => undefined)
       }
     },
     onError: async (error) => {
@@ -191,19 +207,19 @@ export function ProposalPage({
       }
     },
   })
-  const denied =
-    proposal.error instanceof AccountError &&
-    ['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'].includes(proposal.error.code)
+  const denied = isProposalDenied(proposal.error)
   const row = denied ? undefined : proposal.data
-  const result = decision.data
-  const state = result?.state ?? row?.state
+  const state = row?.state
+  const stateBadge = state ? stateBadgeVariants[state] : null
   const showRejectDialog = rejecting && state === 'pending'
-  const applied = result?.applied ?? row?.applied
-  const rejectionReason = result?.rejectionReason ?? row?.rejectionReason
+  const applied = row?.applied
+  const rejectionReason = row?.rejectionReason
   const canDecide =
     !!row?.canDecide && state === 'pending' && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const error = decision.isError ? proposalError(decision.error) : null
+  const refreshFailed =
+    proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
 
   return (
     <section className="stack">
@@ -211,7 +227,7 @@ export function ProposalPage({
         제안 목록
       </Link>
       {proposal.isPending && <p role="status">제안을 불러오는 중</p>}
-      {proposal.isError && <p role="alert">{proposalError(proposal.error)}</p>}
+      {proposal.isError && !refreshFailed && <p role="alert">{proposalError(proposal.error)}</p>}
       {row && state && (
         <>
           <div className="flex flex-wrap items-center gap-3">
@@ -219,7 +235,7 @@ export function ProposalPage({
               {row.proposalKey} {row.name}
             </h1>
             <span className="rounded-full bg-zinc-100 px-2 py-1 text-sm">{submitterLabels[row.submitterKind]}</span>
-            <span>{stateLabels[state]}</span>
+            {stateBadge ? <Badge variant={stateBadge}>{stateLabels[state]}</Badge> : <span>{stateLabels[state]}</span>}
           </div>
           <dl className="grid gap-2 rounded-md border bg-white p-4 sm:grid-cols-2">
             <div>
@@ -245,6 +261,15 @@ export function ProposalPage({
             {row.current && <Definition title="현재" data={row.current} />}
             <Definition title="제안 내용" data={row.replacement} />
           </div>
+          {state !== 'pending' && row.decidedByEmail && row.decidedAt && (
+            <div className="flex flex-wrap items-center gap-2 text-sm leading-5">
+              <Badge variant={stateBadge ?? 'neutral'}>{stateLabels[state]}</Badge>
+              <span className="min-w-0 break-words break-keep">· {row.decidedByEmail} ·</span>
+              <time dateTime={row.decidedAt} title={formatDateTime(row.decidedAt)} className="whitespace-nowrap">
+                {formatShortDateTime(row.decidedAt)}
+              </time>
+            </div>
+          )}
           {applied && (
             <p role="status">
               <RevisionLink proposal={row} applied={applied} />

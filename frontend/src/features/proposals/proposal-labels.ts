@@ -1,6 +1,7 @@
 import { AccountError } from '@/api/accounts'
 
 export const stateLabels = { pending: '대기', approved: '승인', rejected: '거절' } as const
+export const stateBadgeVariants = { pending: null, approved: 'success', rejected: 'neutral' } as const
 export const entityLabels = { tc: 'TC', tool: 'Tool' } as const
 export const submitterLabels = { author_agent: '작성 Agent', review_agent: '검토 Agent' } as const
 

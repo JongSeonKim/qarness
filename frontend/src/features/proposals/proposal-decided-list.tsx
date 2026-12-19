@@ -5,7 +5,7 @@ import { Badge } from '@/ui/badge'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { entityLabels, stateLabels, submitterLabels } from './proposal-labels'
+import { entityLabels, stateBadgeVariants, stateLabels, submitterLabels } from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
 
 function targetText(item: ProposalSummary) {
@@ -59,16 +59,25 @@ export function DecidedProposalList({
                 </Link>
               </TableCell>
               <TableCell className="break-words whitespace-normal">{targetText(item)}</TableCell>
-              <TableCell>
-                {stateLabels[item.state]}
-                {item.decidedAt && (
-                  <>
-                    {' · '}
-                    <time dateTime={item.decidedAt} title={formatDateTime(item.decidedAt)}>
-                      {formatShortDateTime(item.decidedAt)}
-                    </time>
-                  </>
-                )}
+              <TableCell className="whitespace-normal">
+                <div className="flex items-start gap-1">
+                  <Badge variant={stateBadgeVariants[item.state] ?? 'neutral'}>{stateLabels[item.state]}</Badge>
+                  {(item.decidedByEmail ?? item.decidedAt) && (
+                    <span className="min-w-0 flex-1 text-sm leading-5 break-words break-keep">
+                      {item.decidedByEmail}
+                      {item.decidedByEmail && item.decidedAt && ' · '}
+                      {item.decidedAt && (
+                        <time
+                          dateTime={item.decidedAt}
+                          title={formatDateTime(item.decidedAt)}
+                          className="whitespace-nowrap"
+                        >
+                          {formatShortDateTime(item.decidedAt)}
+                        </time>
+                      )}
+                    </span>
+                  )}
+                </div>
               </TableCell>
               <TableCell>
                 <Badge variant="outline">{submitterLabels[item.submitterKind]}</Badge>
