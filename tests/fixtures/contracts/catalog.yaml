@@ -136,6 +136,8 @@ web_cases:
   - [ToolList, true, [{<<: *toolOut, usedByTcCount: 2}]]
   - [ToolList, true, [{<<: *toolOut, bodyMarkdown: '', usedByTcCount: 0}]]
   - [ToolList, false, [{<<: *toolOut}]]
+  - [ToolList, false, [{<<: *toolIn}]]
+  - [ToolList, false, [{<<: *toolIn, usedByTcCount: 2}]]
   - [ToolList, false, [{<<: *toolOut, usedByTcCount: -1}]]
   - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: true, steps: [{title: 열기, bodyMarkdown: 연다.}]}]

@@ -326,7 +326,8 @@ test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트
   const link = await screen.findByRole('link', { name: rowItem.name })
   const row = link.closest('tr')
   expect(row).not.toBeNull()
-  const table = within(row!.closest('table')!)
+  expect(link).toHaveAccessibleDescription(rowItem.key)
+  const table = within(screen.getByRole('table', { name: 'TC 목록' }))
   for (const name of ['TC', '저장 버전', '참조 Tool', '수정']) {
     expect(table.getByRole('columnheader', { name })).toBeVisible()
   }
@@ -361,7 +362,7 @@ test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝�
   const link = await screen.findByRole('link', { name: rowTool.name })
   const row = link.closest('tr')
   expect(row).not.toBeNull()
-  const table = within(row!.closest('table')!)
+  const table = within(screen.getByRole('table', { name: 'Tool 목록' }))
   for (const name of ['이름', '용도', '사용 중인 TC']) {
     expect(table.getByRole('columnheader', { name })).toBeVisible()
   }
@@ -373,6 +374,7 @@ test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝�
   expect(await screen.findByRole('heading', { name: `${rowTool.name} 편집`, level: 1 })).toBeVisible()
   expect(router.state.location.pathname).toBe(`/tools/${rowTool.id}/edit`)
   expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })
 
 test('참조 Tool이 없는 TC와 여러 도구를 쓴 TC, 다른 해 수정일과 사용 TC 0개를 한 흐름에서 보여 준다', async () => {

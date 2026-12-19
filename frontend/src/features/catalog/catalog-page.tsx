@@ -7,7 +7,7 @@ import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 
-import { CaseListTable, ToolListTable } from './catalog-lists'
+import { CaseListTable, catalogListTitleId, ToolListTable } from './catalog-lists'
 import {
   CatalogFailureNotice,
   type CatalogKind,
@@ -50,9 +50,9 @@ function CatalogItems({
     container.current?.focus()
   }
 
-  function createLink() {
+  function createLink(className?: string) {
     return (
-      <Button asChild className="ml-auto">
+      <Button asChild className={className}>
         <Link to={kind === 'tc' ? '/tcs/new' : '/tools/new'} search={{ project: project.key }}>
           {createLabel}
         </Link>
@@ -100,8 +100,8 @@ function CatalogItems({
       className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1>{title}</h1>
-        {hasItems && createLink()}
+        <h1 id={catalogListTitleId}>{title}</h1>
+        {hasItems && createLink('ml-auto')}
       </div>
       <CatalogProjectNotices
         user={user}
@@ -145,7 +145,7 @@ export function CatalogPage({
         />
       ) : (
         <>
-          <h1>{title}</h1>
+          <h1 id={catalogListTitleId}>{title}</h1>
           <CatalogProjectNotices
             user={user}
             projects={projects}

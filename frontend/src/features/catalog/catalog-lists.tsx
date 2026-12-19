@@ -5,10 +5,12 @@ import { Badge } from '@/ui/badge'
 import { formatDate, formatDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
+export const catalogListTitleId = 'catalog-list-title'
+
 export function CaseListTable({ items, project }: { items: CatalogItem[]; project: ProjectView }) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <Table className="min-w-[600px] table-fixed">
+      <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
         <colgroup>
           <col />
           <col className="w-24" />
@@ -28,12 +30,15 @@ export function CaseListTable({ items, project }: { items: CatalogItem[]; projec
             <TableRow key={item.id}>
               <TableHead scope="row" className="h-auto p-2 align-middle font-normal whitespace-normal">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <span className="muted font-mono text-xs leading-4">{item.key}</span>
+                  <span id={`tc-key-${item.id}`} className="muted font-mono text-xs leading-4">
+                    {item.key}
+                  </span>
                   <Link
                     to="/tcs/$caseId/edit"
                     params={{ caseId: item.id }}
                     search={{ project: project.key }}
-                    className="text-sm leading-5 font-medium break-words"
+                    aria-describedby={`tc-key-${item.id}`}
+                    className="max-w-full self-start text-sm leading-5 font-medium break-words"
                   >
                     {item.name}
                   </Link>
@@ -69,7 +74,7 @@ export function CaseListTable({ items, project }: { items: CatalogItem[]; projec
 export function ToolListTable({ items, project }: { items: ToolListItem[]; project: ProjectView }) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <Table className="min-w-[600px] table-fixed">
+      <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
         <colgroup>
           <col className="w-[320px]" />
           <col />
