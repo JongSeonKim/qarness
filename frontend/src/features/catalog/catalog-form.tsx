@@ -2,6 +2,7 @@ import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-quer
 import type { ReactNode } from 'react'
 
 import { catalogError } from '@/api/catalog'
+import { Button } from '@/ui/button'
 
 export function CatalogForm({
   title,
@@ -40,12 +41,10 @@ export function CatalogForm({
       <h2>{title}</h2>
       {children}
       <div className="flex gap-3">
-        <button className="primary" disabled={action.isPending || saveDisabled}>
-          저장
-        </button>
-        <button type="button" onClick={done}>
+        <Button disabled={action.isPending || saveDisabled}>저장</Button>
+        <Button variant="outline" type="button" onClick={done}>
           취소
-        </button>
+        </Button>
       </div>
       {error && <p role="alert">{catalogError(error)}</p>}
     </form>

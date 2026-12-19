@@ -4,7 +4,9 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { auditEvents, type AuditFilters } from '@/api/operations'
 import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
 
 import { auditEventLabels, auditOutcomeLabels } from './audit-labels'
 import { AuditTable } from './audit-table'
@@ -121,7 +123,7 @@ export function Audit({ userId }: { userId: string }) {
         </label>
         <label>
           요청 ID
-          <input name="requestId" />
+          <Input name="requestId" />
         </label>
         <label>
           결과
@@ -136,27 +138,25 @@ export function Audit({ userId }: { userId: string }) {
         </label>
         <label>
           사용자 ID
-          <input name="userId" />
+          <Input name="userId" />
         </label>
         <label>
           프로젝트 ID
-          <input name="projectId" />
+          <Input name="projectId" />
         </label>
         <label>
           시작 시각
-          <input name="from" type="datetime-local" />
+          <Input name="from" type="datetime-local" />
         </label>
         <label>
           끝 시각
-          <input name="to" type="datetime-local" />
+          <Input name="to" type="datetime-local" />
         </label>
         <div className="flex items-end gap-2">
-          <button type="submit" className="primary">
-            조회
-          </button>
-          <button type="button" onClick={() => apply(true)}>
+          <Button type="submit">조회</Button>
+          <Button variant="outline" type="button" onClick={() => apply(true)}>
             기간 지우기
-          </button>
+          </Button>
         </div>
       </form>
       <section id="results" aria-label="감사 조회 결과" className="stack" aria-busy={query.isFetching}>
@@ -170,7 +170,9 @@ export function Audit({ userId }: { userId: string }) {
         {query.isError ? (
           <div className="stack items-start rounded-[10px] border border-zinc-200 bg-white p-4">
             <p role="alert">{errorMessage(query.error)}</p>
-            <button onClick={() => void query.refetch()}>다시 시도</button>
+            <Button variant="outline" onClick={() => void query.refetch()}>
+              다시 시도
+            </Button>
           </div>
         ) : (
           query.isSuccess &&
@@ -181,9 +183,14 @@ export function Audit({ userId }: { userId: string }) {
           ))
         )}
         {query.hasNextPage && !query.isError && (
-          <button className="self-start" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          <Button
+            variant="outline"
+            className="self-start"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
             더 보기
-          </button>
+          </Button>
         )}
         {copied && <p role="status">{copied}</p>}
       </section>

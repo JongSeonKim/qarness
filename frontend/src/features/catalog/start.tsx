@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 
 import { catalogError, projectList } from '@/api/catalog'
 import type { CurrentUser } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 
 import { noProject } from './project-messages'
 
@@ -55,18 +56,18 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
         <li className="rounded-lg border bg-white p-4">
           <strong>실행 환경</strong> · <ChecklistStatus complete={false} />
           <div className="flex flex-wrap items-center gap-2">
-            <button disabled aria-describedby="start-device">
+            <Button variant="outline" disabled aria-describedby="start-device">
               실행 환경 연결하기
-            </button>
+            </Button>
             <span id="start-device">{blocked ?? '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.'}</span>
           </div>
         </li>
         <li className="rounded-lg border bg-white p-4">
           <strong>첫 회차</strong> · <ChecklistStatus complete={false} />
           <div className="flex flex-wrap items-center gap-2">
-            <button disabled aria-describedby="start-round">
+            <Button variant="outline" disabled aria-describedby="start-round">
               새 회차
-            </button>
+            </Button>
             <span id="start-round">{blocked ?? '이 환경에서는 아직 회차를 만들 수 없습니다.'}</span>
           </div>
         </li>

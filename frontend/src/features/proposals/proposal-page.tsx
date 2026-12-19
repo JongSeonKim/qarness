@@ -7,6 +7,8 @@ import { AccountError, tabUser } from '@/api/accounts'
 import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { AgentMarkdown } from '@/ui/agent-markdown'
+import { Button } from '@/ui/button'
+import { Textarea } from '@/ui/textarea'
 
 import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
@@ -98,7 +100,7 @@ function RejectDialog({
         >
           <div className="space-y-1.5 px-4 pt-4">
             <Dialog.Title className="text-base leading-5 font-semibold">제안 {proposalKey}을 거절할까요?</Dialog.Title>
-            <Dialog.Description className="text-muted">
+            <Dialog.Description className="text-muted-foreground">
               거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.
             </Dialog.Description>
           </div>
@@ -110,9 +112,9 @@ function RejectDialog({
           >
             <div className="grid gap-1.5 p-4">
               <label htmlFor="proposal-rejection-reason">거절 사유</label>
-              <textarea
+              <Textarea
                 id="proposal-rejection-reason"
-                className="h-[90px] resize-y rounded-[10px] px-2.5"
+                className="h-[90px]"
                 required
                 aria-describedby="proposal-rejection-limit proposal-rejection-length"
                 aria-invalid={length > 1000}
@@ -120,23 +122,21 @@ function RejectDialog({
                 disabled={pending}
                 onChange={(event) => setDraft(event.target.value)}
               />
-              <p className="text-muted flex flex-wrap justify-between gap-x-2 text-xs">
+              <p className="text-muted-foreground flex flex-wrap justify-between gap-x-2 text-xs">
                 <span id="proposal-rejection-limit">1~1,000자</span>
                 <span id="proposal-rejection-length">{length.toLocaleString('ko-KR')}/1,000</span>
               </p>
               {error && <p role="alert">{error}</p>}
             </div>
-            <div className="bg-canvas flex min-h-16 items-center justify-end gap-2 border-t border-zinc-200 px-4 py-3">
-              <Dialog.Close type="button" className="h-8 rounded-[10px] px-2.5 py-0" disabled={pending}>
-                취소
+            <div className="bg-background flex min-h-16 items-center justify-end gap-2 border-t border-zinc-200 px-4 py-3">
+              <Dialog.Close asChild>
+                <Button variant="outline" disabled={pending}>
+                  취소
+                </Button>
               </Dialog.Close>
-              <button
-                type="submit"
-                className="h-8 rounded-[10px] border-transparent bg-red-100 px-2.5 py-0 text-red-700 enabled:hover:bg-red-200"
-                disabled={!valid || pending}
-              >
+              <Button type="submit" variant="destructive" disabled={!valid || pending}>
                 거절
-              </button>
+              </Button>
             </div>
           </form>
         </Dialog.Content>
@@ -268,15 +268,15 @@ export function ProposalPage({
           {error && !showRejectDialog && <p role="alert">{error}</p>}
           {row.canDecide && state === 'pending' && (
             <div className="flex gap-2">
-              <button
+              <Button
                 type="button"
-                className="primary"
                 disabled={!canDecide || decision.isPending || stale}
                 onClick={() => decision.mutate({ decision: 'approve' })}
               >
                 승인
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="outline"
                 type="button"
                 id="proposal-reject-trigger"
                 disabled={!canDecide || decision.isPending}
@@ -286,7 +286,7 @@ export function ProposalPage({
                 }}
               >
                 거절
-              </button>
+              </Button>
             </div>
           )}
           {showRejectDialog && (

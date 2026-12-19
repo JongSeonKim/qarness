@@ -1,7 +1,9 @@
 import { type FormEvent, useEffect, useState } from 'react'
 
 import { AccountError, login } from '@/api/accounts'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
 
 export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   const [error, setError] = useState('')
@@ -46,11 +48,11 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
         <h1>로그인</h1>
         <label>
           이메일
-          <input name="email" autoComplete="username" type="email" required maxLength={254} />
+          <Input name="email" autoComplete="username" type="email" required maxLength={254} />
         </label>
         <label>
           암호
-          <input name="password" type="password" autoComplete="current-password" required />
+          <Input name="password" type="password" autoComplete="current-password" required />
         </label>
         {error && (
           <p role="alert">
@@ -58,9 +60,7 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
             {wait > 0 ? ` ${wait}초 후 다시 시도하세요.` : ''}
           </p>
         )}
-        <button className="primary" disabled={pending || wait > 0}>
-          {error ? '다시 로그인' : '로그인'}
-        </button>
+        <Button disabled={pending || wait > 0}>{error ? '다시 로그인' : '로그인'}</Button>
         <p className="muted">암호를 잊었으면 관리자에게 문의하세요.</p>
       </form>
     </main>

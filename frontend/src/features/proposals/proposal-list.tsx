@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 
 import { projectList } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
+import { Button } from '@/ui/button'
 
 import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
 import { type ProposalSearch, proposalSearch } from './proposal-search'
@@ -93,43 +94,49 @@ export function ProposalsPage({
       {project && (
         <>
           <nav aria-label="제안 상태" className="flex gap-2">
-            <button
+            <Button
+              variant="outline"
               type="button"
               aria-pressed={tab !== 'decided'}
               onClick={() => change({ ...search, tab: 'pending' })}
             >
               대기
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="outline"
               type="button"
               aria-pressed={tab === 'decided'}
               onClick={() => change({ ...search, tab: 'decided' })}
             >
               결정 완료
-            </button>
+            </Button>
           </nav>
           {targetId && (
-            <button type="button" onClick={() => change({ ...search, targetId: undefined })}>
+            <Button variant="outline" type="button" onClick={() => change({ ...search, targetId: undefined })}>
               대상 필터 지우기
-            </button>
+            </Button>
           )}
           {loading && <p role="status">제안을 불러오는 중</p>}
           {!loading && error && (
             <>
               <p role="alert">{proposalError(error)}</p>
-              <button type="button" onClick={() => void (proposals.isError ? proposals : unfiltered).refetch()}>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => void (proposals.isError ? proposals : unfiltered).refetch()}
+              >
                 다시 시도
-              </button>
+              </Button>
             </>
           )}
           {empty && !loading && !error && (
             <div className="grid flex-1 place-items-center py-6">
               {filteredEmpty && !!unfiltered.data?.items.length ? (
                 <div className="stack items-center text-center">
-                  <h2 className="text-muted text-base font-semibold">조건에 맞는 제안이 없습니다</h2>
-                  <button type="button" onClick={() => change({ project: project.id, tab })}>
+                  <h2 className="text-muted-foreground text-base font-semibold">조건에 맞는 제안이 없습니다</h2>
+                  <Button variant="outline" type="button" onClick={() => change({ project: project.id, tab })}>
                     필터 초기화
-                  </button>
+                  </Button>
                 </div>
               ) : tab === 'decided' ? (
                 <p>결정된 제안이 없습니다.</p>
@@ -149,7 +156,7 @@ export function ProposalsPage({
                       <path d="M3 13h5l2 3h4l2-3h5M3 13l3-7a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 7v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                     </svg>
                   </span>
-                  <h2 className="text-muted text-base font-semibold">대기 중인 Agent 제안이 없습니다.</h2>
+                  <h2 className="text-muted-foreground text-base font-semibold">대기 중인 Agent 제안이 없습니다.</h2>
                   <p className="muted">
                     {entity === 'tool'
                       ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'

@@ -1,4 +1,5 @@
 import type { AuditItem } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 
 import {
   auditEventLabels,
@@ -14,15 +15,17 @@ type CopyId = (id: string) => void
 function Id({ label, value, copy }: { label: string; value: string | null; copy: CopyId }) {
   if (!value) return '—'
   return (
-    <button
+    <Button
+      variant="outline"
+      size="sm"
       type="button"
-      className="border-0 bg-transparent px-1 py-0.5 font-mono text-xs"
+      className="font-mono text-xs"
       title={value}
       aria-label={`${label} 복사 ${value}`}
       onClick={() => copy(value)}
     >
       {value.slice(0, 8)}…
-    </button>
+    </Button>
   )
 }
 
