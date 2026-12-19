@@ -1,12 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { InboxIcon } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useRef } from 'react'
+import { InboxIcon, X } from 'lucide-react'
+import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
+import { Input } from '@/ui/input'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
+import { catalogToolOptions, filterCases, filterTools } from './catalog-filter'
+import { useCatalogHistoryFocus } from './catalog-focus'
 import { CaseListTable, catalogListTitleId, ToolListTable } from './catalog-lists'
 import {
   CatalogFailureNotice,
@@ -17,6 +22,11 @@ import {
   CatalogRefusalNotice,
 } from './catalog-notice'
 import { refusalNotice } from './catalog-refusal'
+import type { RevisionSearch } from './revision-search'
+
+const ALL_TOOLS = '__all__'
+
+type FilterFocus = 'search' | 'tool' | 'searchChip' | 'toolChip'
 
 function CatalogItems({
   user,
@@ -26,6 +36,8 @@ function CatalogItems({
   missingProject,
   kind,
   title,
+  search,
+  change,
 }: {
   user: CurrentUser
   project: ProjectView
@@ -34,8 +46,16 @@ function CatalogItems({
   missingProject: boolean
   kind: CatalogKind
   title: string
+  search: RevisionSearch
+  change: (next: RevisionSearch) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const toolFieldRef = useRef<HTMLDivElement>(null)
+  const searchChipRef = useRef<HTMLButtonElement>(null)
+  const toolChipRef = useRef<HTMLButtonElement>(null)
+  const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map())
+  const pendingFocusRef = useRef<FilterFocus | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
   const active = kind === 'tc' ? cases : definitions
@@ -43,6 +63,94 @@ function CatalogItems({
   const refusal = refusalNotice(active.error)
   const loading = (active.isFetching && (active.isError || !active.data)) || (!active.isError && !active.data)
   const hasItems = !refusal && !loading && !active.isError && !!active.data && active.data.length > 0
+  const { restoreIdRef, rememberClicked } = useCatalogHistoryFocus()
+
+  const urlQuery = search.q ?? ''
+  const [query, setQuery] = useState(urlQuery)
+  const lastSentQuery = useRef(urlQuery)
+  const composing = useRef(false)
+
+  useEffect(() => {
+    if (urlQuery === lastSentQuery.current) return
+    lastSentQuery.current = urlQuery
+    setQuery(urlQuery)
+  }, [urlQuery])
+
+  const tcItems = kind === 'tc' ? cases.data : undefined
+  const toolItems = kind === 'tool' ? definitions.data : undefined
+  const toolOptions = useMemo(() => (tcItems ? catalogToolOptions(tcItems) : []), [tcItems])
+  const selectedToolId =
+    kind === 'tc' && search.tool && toolOptions.some((tool) => tool.id === search.tool) ? search.tool : undefined
+  const filteredCases = useMemo(
+    () => (tcItems ? filterCases(tcItems, query, selectedToolId) : []),
+    [query, selectedToolId, tcItems],
+  )
+  const filteredTools = useMemo(() => (toolItems ? filterTools(toolItems, query) : []), [query, toolItems])
+  const filtered = kind === 'tc' ? filteredCases : filteredTools
+  const total = active.data?.length ?? 0
+  const trimmedQuery = query.trim()
+  const searchActive = trimmedQuery !== ''
+  const toolActive = kind === 'tc' && selectedToolId !== undefined
+  const selectedToolName = toolActive ? (toolOptions.find((tool) => tool.id === selectedToolId)?.name ?? '') : ''
+  const conditionsActive = searchActive || toolActive
+
+  useEffect(() => {
+    const id = restoreIdRef.current
+    if (!id || active.data === undefined) return
+    restoreIdRef.current = null
+    linkRefs.current.get(id)?.focus()
+  }, [active.data, restoreIdRef])
+
+  useEffect(() => {
+    const target = pendingFocusRef.current
+    if (!target) return
+    let element: HTMLElement | null
+    if (target === 'search') element = searchInputRef.current
+    else if (target === 'tool')
+      element = toolFieldRef.current?.querySelector<HTMLElement>('[data-slot="select-trigger"]') ?? null
+    else if (target === 'searchChip') element = searchChipRef.current
+    else element = toolChipRef.current
+    if (!element) return
+    pendingFocusRef.current = null
+    element.focus()
+  })
+
+  function writeQuery(nextValue: string) {
+    const next = nextValue.trim()
+    if (next === lastSentQuery.current) return
+    lastSentQuery.current = next
+    change({ ...search, q: next || undefined })
+  }
+
+  function changeQuery(nextValue: string) {
+    setQuery(nextValue)
+    if (!composing.current) writeQuery(nextValue)
+  }
+
+  function endComposition(event: CompositionEvent<HTMLInputElement>) {
+    composing.current = false
+    writeQuery(event.currentTarget.value)
+  }
+
+  function clearQuery() {
+    pendingFocusRef.current =
+      kind === 'tc' ? (filterCases(tcItems ?? [], '', selectedToolId).length > 0 ? 'search' : 'toolChip') : 'search'
+    setQuery('')
+    lastSentQuery.current = ''
+    change({ ...search, q: undefined })
+  }
+
+  function clearTool() {
+    pendingFocusRef.current = filterCases(tcItems ?? [], query, undefined).length > 0 ? 'tool' : 'searchChip'
+    change({ ...search, tool: undefined })
+  }
+
+  function clearAll() {
+    pendingFocusRef.current = 'search'
+    setQuery('')
+    lastSentQuery.current = ''
+    change({ ...search, q: undefined, tool: undefined })
+  }
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -85,10 +193,109 @@ function CatalogItems({
   } else {
     content = (
       <>
-        <p className="muted text-right text-xs leading-4 tabular-nums">{active.data.length}개</p>
-        {kind === 'tc'
-          ? cases.data && <CaseListTable items={cases.data} project={project} />
-          : definitions.data && <ToolListTable items={definitions.data} project={project} />}
+        <div className="flex min-h-[60px] flex-wrap items-end gap-3">
+          <label className="w-[256px] max-w-full">
+            {kind === 'tc' ? '이름 · 키 검색' : '이름 또는 용도 검색'}
+            <Input
+              ref={searchInputRef}
+              value={query}
+              onChange={(event) => changeQuery(event.target.value)}
+              onCompositionStart={() => {
+                composing.current = true
+              }}
+              onCompositionEnd={endComposition}
+            />
+          </label>
+          {kind === 'tc' && (
+            <div ref={toolFieldRef} className="w-[156px] max-w-full">
+              <SelectField className="w-full">
+                참조 Tool
+                <Select
+                  value={selectedToolId ?? ALL_TOOLS}
+                  onValueChange={(value) => change({ ...search, tool: value === ALL_TOOLS ? undefined : value })}
+                >
+                  <SelectTrigger aria-label="참조 Tool" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent aria-label="참조 Tool">
+                    <SelectItem value={ALL_TOOLS}>전체</SelectItem>
+                    {toolOptions.map((tool) => (
+                      <SelectItem key={tool.id} value={tool.id}>
+                        {tool.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </SelectField>
+            </div>
+          )}
+          <p
+            role="status"
+            className="text-muted-foreground ml-auto flex h-8 items-center text-xs leading-4 tabular-nums"
+          >
+            {conditionsActive ? `${filtered.length} / ${total}개` : `${total}개`}
+          </p>
+        </div>
+        {filtered.length === 0 ? (
+          kind === 'tc' ? (
+            <Empty className="border border-solid">
+              <EmptyHeader>
+                <EmptyTitle>조건에 맞는 TC가 없습니다</EmptyTitle>
+                <EmptyDescription>아래 조건을 해제하면 다시 찾아볼 수 있습니다.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent className="-mt-1 flex-row flex-wrap justify-center gap-1.5">
+                {searchActive && (
+                  <Button
+                    ref={searchChipRef}
+                    variant="outline"
+                    size="xs"
+                    type="button"
+                    className="max-w-full"
+                    aria-label={`검색: ${trimmedQuery} 조건 해제`}
+                    onClick={clearQuery}
+                  >
+                    <span className="min-w-0 truncate">검색: {trimmedQuery}</span>
+                    <X aria-hidden="true" className="size-3 shrink-0" />
+                  </Button>
+                )}
+                {toolActive && (
+                  <Button
+                    ref={toolChipRef}
+                    variant="outline"
+                    size="xs"
+                    type="button"
+                    className="max-w-full"
+                    aria-label={`참조 Tool: ${selectedToolName} 조건 해제`}
+                    onClick={clearTool}
+                  >
+                    <span className="min-w-0 truncate">참조 Tool: {selectedToolName}</span>
+                    <X aria-hidden="true" className="size-3 shrink-0" />
+                  </Button>
+                )}
+                {searchActive && toolActive && (
+                  <Button variant="link" size="xs" type="button" onClick={clearAll}>
+                    모든 조건 해제
+                  </Button>
+                )}
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <Empty className="border border-solid">
+              <EmptyHeader>
+                <EmptyTitle>검색 결과가 없습니다</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" type="button" onClick={clearQuery}>
+                  검색어 지우기
+                </Button>
+              </EmptyContent>
+            </Empty>
+          )
+        ) : kind === 'tc' ? (
+          <CaseListTable items={filteredCases} project={project} linkRefs={linkRefs} onOpen={rememberClicked} />
+        ) : (
+          <ToolListTable items={filteredTools} project={project} linkRefs={linkRefs} onOpen={rememberClicked} />
+        )}
       </>
     )
   }
@@ -121,6 +328,8 @@ export function CatalogPage({
   projects,
   projectsError,
   missingProject,
+  search,
+  change,
 }: {
   kind: CatalogKind
   user: CurrentUser
@@ -128,6 +337,8 @@ export function CatalogPage({
   projects: ProjectView[] | undefined
   projectsError: unknown
   missingProject: boolean
+  search: RevisionSearch
+  change: (next: RevisionSearch) => void
 }) {
   const title = kind === 'tc' ? 'TC 목록' : 'Tool 목록'
   return (
@@ -142,6 +353,8 @@ export function CatalogPage({
           missingProject={missingProject}
           kind={kind}
           title={title}
+          search={search}
+          change={change}
         />
       ) : (
         <>
