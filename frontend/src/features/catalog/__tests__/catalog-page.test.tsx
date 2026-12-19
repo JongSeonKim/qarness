@@ -10,7 +10,7 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { testCases, tools } from '@/api/catalog'
-import type { CaseOutput, CatalogItem, ContractError, CurrentUser, ProjectView, ToolListItem } from '@/api/schema.gen'
+import type { CaseDetail, CatalogItem, ContractError, CurrentUser, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -50,7 +50,9 @@ const tool: ToolListItem = {
   bodyMarkdown: '사용 방법',
   usedByTcCount: 0,
 }
-const caseOutput: CaseOutput = {
+const caseOutput: CaseDetail = {
+  savedByEmail: user.email,
+  savedAt: '2026-12-16T04:00:00Z',
   id: item.id,
   key: item.key,
   name: item.name,
@@ -478,7 +480,7 @@ const rev2Tool: ToolListItem = {
   requiresBrowserSession: true,
   bodyMarkdown: '새 방법',
 }
-const rev2Case: CaseOutput = {
+const rev2Case: CaseDetail = {
   ...caseOutput,
   revision: 2,
   name: '리비전 2 검사',
@@ -585,7 +587,7 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
   refocus()
   await waitFor(() => expect(detailRequests).toBe(2))
   await waitFor(() =>
-    expect(queryClient.getQueryData<CaseOutput>(['test-case', user.id, project.id, item.id])?.revision).toBe(2),
+    expect(queryClient.getQueryData<CaseDetail>(['test-case', user.id, project.id, item.id])?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -1220,7 +1222,7 @@ test('저장 실패 뒤 입력을 유지해 다시 저장하고 입력 검사에
   await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
 })
 
-const threeStepsCase: CaseOutput = {
+const threeStepsCase: CaseDetail = {
   ...caseOutput,
   steps: [
     { stepNo: 1, title: '첫 단계', bodyMarkdown: '본문1' },

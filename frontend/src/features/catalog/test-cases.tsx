@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { type MouseEvent, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
-import type { CaseOutput, CurrentUser, ProjectView } from '@/api/schema.gen'
+import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
@@ -13,7 +13,7 @@ import { Input } from '@/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { Textarea } from '@/ui/textarea'
 
-function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseOutput }) {
+function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseDetail }) {
   const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const available = useQuery({ ...tools(userId, project.id), retry: false })

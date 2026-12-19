@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
 import { caseDetail, catalogError, toolDetail } from '@/api/catalog'
-import type { CaseOutput, ToolOutput } from '@/api/schema.gen'
+import type { CaseDetail, ToolDetail } from '@/api/schema.gen'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 
 export function RevisionDetail({
@@ -18,7 +18,7 @@ export function RevisionDetail({
   revision: number
   kind: 'tc' | 'tool'
 }) {
-  const detail = useQuery<CaseOutput | ToolOutput>({
+  const detail = useQuery<CaseDetail | ToolDetail>({
     queryKey: ['catalog-revision', userId, projectId, kind, item, revision],
     queryFn: ({ signal }) =>
       kind === 'tc' ? caseDetail(projectId, item, signal, revision) : toolDetail(projectId, item, signal, revision),

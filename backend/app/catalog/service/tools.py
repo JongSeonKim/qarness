@@ -25,7 +25,7 @@ async def list_tools(db: AsyncSession, project_id: UUID) -> list[ToolListItem]:
 
 def _tool_view(head: catalog_model.Tool, revision: catalog_model.ToolRevision) -> ToolView:
     content = ToolContent(revision.name, revision.purpose, revision.requires_browser_session, revision.body_markdown)
-    return ToolView(head.id, revision.name, revision.revision, content)
+    return ToolView(head.id, revision.name, revision.revision, content, revision.created_by, revision.created_at)
 
 
 async def read_tool(
