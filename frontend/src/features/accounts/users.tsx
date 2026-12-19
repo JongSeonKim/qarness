@@ -50,6 +50,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const [acknowledged, setAcknowledged] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   function open(next: Intent | null) {
     setIntent(next)
@@ -110,7 +111,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   return (
     <section className="stack">
       <div className="flex items-center justify-between gap-4">
-        <h1 id="users-title">사용자</h1>
+        <h1 id="users-title" ref={heading} tabIndex={-1}>
+          사용자
+        </h1>
         {roster.isSuccess && (
           <Button
             onClick={(event) => {
@@ -122,7 +125,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
           </Button>
         )}
       </div>
-      {notice && <p role="status">{notice}</p>}
+      {notice && !forbidden && <p role="status">{notice}</p>}
       {roster.isPending && <p role="status">사용자 목록을 불러오는 중</p>}
       {roster.isError && (forbidden ? <UsersAccessDenied /> : <p role="alert">사용자 목록을 불러오지 못했습니다.</p>)}
       {roster.isSuccess && (
@@ -147,7 +150,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             <TableBody>
               {roster.data.map((user) => (
                 <TableRow key={user.userId}>
-                  <TableHead scope="row" className="font-normal break-all whitespace-normal">
+                  <TableHead scope="row" className="py-2 font-normal break-all whitespace-normal">
                     {user.email}
                     {user.userId === userId && ' 나'}
                   </TableHead>
@@ -196,10 +199,10 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             <Dialog.Content
               className="dialog-content stack"
               onCloseAutoFocus={(event) => {
-                if (trigger.current) {
-                  event.preventDefault()
-                  trigger.current.focus()
-                }
+                const target = trigger.current?.isConnected ? trigger.current : heading.current
+                if (!target) return
+                event.preventDefault()
+                target.focus()
               }}
               onInteractOutside={(event) => {
                 if (!canClose) event.preventDefault()

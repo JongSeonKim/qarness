@@ -289,6 +289,7 @@ test('다른 탭에서 계정을 바꾸면 현재 탭 쓰기를 새 계정으로
 
 test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 시각과 없음 낭독을 보인다', async () => {
   const expiresAt = new Date(2026, 11, 16, 13, 12, 0).toISOString()
+  const activeId = '5b58ff36-65d0-4ae2-98b1-a74f3e5d2e22'
   const disabledId = '6f47fd18-4b27-4aa8-a4a4-93e2a8f9d111'
   const listed: User[] = [
     {
@@ -305,8 +306,17 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
       email: 'active-member@example.org',
       role: 'user',
       status: 'active',
-      mustChangePassword: false,
+      mustChangePassword: true,
       expiresAt,
+      version: 1,
+    },
+    {
+      userId: activeId,
+      email: 'observer@example.org',
+      role: 'user',
+      status: 'active',
+      mustChangePassword: false,
+      expiresAt: null,
       version: 1,
     },
     {
@@ -349,11 +359,18 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   expect(activeRow).not.toBeNull()
   const activeCells = within(activeRow!).getAllByRole('cell')
   expect(activeCells[0]).toHaveTextContent('사용자')
-  expect(activeCells[1]).toHaveTextContent('활성')
+  expect(activeCells[1]).toHaveTextContent('암호 변경 필요')
   const time = within(activeRow!).getByText('2026. 12. 16. 13:12:00')
   expect(time.tagName).toBe('TIME')
   expect(time).toHaveAttribute('dateTime', expiresAt)
   expect(within(activeRow!).getByRole('button', { name: '암호 재설정' })).toBeVisible()
+
+  const activeNoExpiryRow = table.getByRole('rowheader', { name: 'observer@example.org' }).closest('tr')
+  expect(activeNoExpiryRow).not.toBeNull()
+  const activeNoExpiryCells = within(activeNoExpiryRow!).getAllByRole('cell')
+  expect(activeNoExpiryCells[1]).toHaveTextContent('활성')
+  expect(activeNoExpiryCells[2]).toHaveAccessibleName('없음')
+  expect(within(activeNoExpiryRow!).getByRole('button', { name: '암호 재설정' })).toBeVisible()
 
   const disabledRow = table.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(disabledRow).not.toBeNull()
@@ -362,6 +379,10 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   expect(disabledCells[2]).toHaveAccessibleName('없음')
   expect(disabledCells[3]).toHaveAccessibleName('없음')
   expect(within(disabledRow!).queryByRole('button', { name: '암호 재설정' })).toBeNull()
+
+  const dashes = screen.getAllByText('—')
+  expect(dashes.length).toBeGreaterThan(0)
+  for (const dash of dashes) expect(dash).toBeVisible()
 })
 
 test('관리자가 아닌 사용자가 사용자 주소에 직접 들어오면 목록을 요청하지 않고 권한 안내를 보인다', async () => {
@@ -384,7 +405,7 @@ test('관리자가 아닌 사용자가 사용자 주소에 직접 들어오면 �
     }),
   )
 
-  showRoute('/admin/users')
+  const input = showRoute('/admin/users')
   const alert = await screen.findByRole('alert')
   expect(screen.getByRole('heading', { name: '사용자' })).toBeVisible()
   expect(within(alert).getByText('접근 권한이 없습니다.')).toBeVisible()
@@ -393,6 +414,17 @@ test('관리자가 아닌 사용자가 사용자 주소에 직접 들어오면 �
   expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
   expect(screen.queryByRole('table')).toBeNull()
   expect(userRequests).toBe(0)
+  const header = screen.getByRole('banner')
+  const location = within(header).getByRole('button', { name: '현재 위치 사용자 · 화면 전환' })
+  expect(location).toHaveTextContent('사용자')
+  const nav = screen.getByRole('navigation', { name: '사이드바' })
+  expect(within(nav).getAllByRole('link')).toHaveLength(10)
+  expect(within(nav).queryByRole('link', { name: '사용자' })).toBeNull()
+  await input.click(location)
+  const menu = await screen.findByRole('menu')
+  expect(within(menu).getAllByRole('menuitem')).toHaveLength(10)
+  expect(within(menu).queryByRole('menuitem', { name: '사용자' })).toBeNull()
+  expect(within(menu).queryByRole('menuitem', { name: '프로젝트' })).toBeNull()
 })
 
 test('사용자 목록 조회가 FORBIDDEN이면 권한 안내만 보이고 만들기와 다시 시도가 없다', async () => {
@@ -453,6 +485,7 @@ test('목록을 본 뒤 재조회가 FORBIDDEN이면 사용자 행을 치우고 
 
   const input = showRoute('/admin/users')
   expect(await screen.findByRole('rowheader', { name: 'visible-member@example.org' })).toBeVisible()
+  const heading = screen.getByRole('heading', { name: '사용자' })
   await input.click(screen.getByRole('button', { name: '사용자 만들기' }))
   const create = within(await screen.findByRole('dialog', { name: '사용자 만들기' }))
   await input.type(create.getByLabelText('이메일'), 'new@example.org')
@@ -466,6 +499,55 @@ test('목록을 본 뒤 재조회가 FORBIDDEN이면 사용자 행을 치우고 
   await input.click(within(resultDialog).getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(within(resultDialog).getByRole('button', { name: '닫기' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(heading).toHaveFocus()
+})
+
+test('재설정 경합 뒤 재조회가 거절되면 권한 안내만 보인다', async () => {
+  let forbidUsers = false
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), (): HttpResponse<ContractError | User[]> => {
+      if (!forbidUsers) {
+        return HttpResponse.json<User[]>([
+          ...roster,
+          {
+            userId: memberId,
+            email: 'reset-target@example.org',
+            role: 'user',
+            status: 'active',
+            mustChangePassword: false,
+            expiresAt: null,
+            version: 1,
+          },
+        ])
+      }
+      return HttpResponse.json<ContractError>(
+        { code: 'FORBIDDEN', reason: 'forbidden', retryable: false },
+        { status: 403 },
+      )
+    }),
+    http.post(endpoint(`/users/${memberId}/temporary-password`), () => {
+      forbidUsers = true
+      return HttpResponse.json<ContractError>(
+        { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+        { status: 409 },
+      )
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  const targetRow = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
+  expect(targetRow).not.toBeNull()
+  await input.click(within(targetRow!).getByRole('button', { name: '암호 재설정' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
+  await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('접근 권한이 없습니다.')
+  expect(within(alert).getByText('접근이 필요하면 관리자에게 문의하세요.')).toBeVisible()
+  expect(screen.queryByText('사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.')).toBeNull()
+  expect(screen.queryByText('reset-target@example.org')).toBeNull()
   expect(screen.queryByRole('table')).toBeNull()
 })
 
