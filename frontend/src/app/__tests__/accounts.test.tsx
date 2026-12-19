@@ -125,8 +125,10 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
   expect(passwordField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
   expect(passwordField).toHaveAttribute('passwordrules', expect.stringContaining('required: digit;'))
 
-  await input.type(passwordField, overlong)
-  await input.type(confirmationField, overlong)
+  await input.click(passwordField)
+  await input.paste(overlong)
+  await input.click(confirmationField)
+  await input.paste(overlong)
   await input.click(screen.getByRole('button', { name: '저장' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('암호 조건을 모두 충족해 주세요.')
   expect(passwordField).toHaveValue(overlong)
@@ -135,8 +137,10 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
 
   await input.clear(passwordField)
   await input.clear(confirmationField)
-  await input.type(passwordField, replacement)
-  await input.type(confirmationField, replacement)
+  await input.click(passwordField)
+  await input.paste(replacement)
+  await input.click(confirmationField)
+  await input.paste(replacement)
   await input.click(screen.getByRole('button', { name: '저장' }))
 
   expect(await screen.findByRole('heading', { name: '사용자' })).toBeVisible()
@@ -579,8 +583,15 @@ test('새 암호 조건을 어기면 요청하지 않고 새 암호 입력에 �
   for (const value of invalid) {
     await input.clear(newField)
     await input.clear(confirmField)
-    await input.type(newField, value)
-    await input.type(confirmField, value)
+    if (value.length > 64) {
+      await input.click(newField)
+      await input.paste(value)
+      await input.click(confirmField)
+      await input.paste(value)
+    } else {
+      await input.type(newField, value)
+      await input.type(confirmField, value)
+    }
     await input.click(screen.getByRole('button', { name: '저장' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('암호 조건을 모두 충족해 주세요.')
@@ -615,8 +626,11 @@ test('로그인은 새 암호 규칙을 적용하지 않고 1,024자 암호를 �
     }),
   )
   const input = showRoute('/')
-  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
-  await input.type(screen.getByLabelText('암호', { exact: true }), longPassword)
+  const email = await screen.findByLabelText('이메일')
+  const password = screen.getByLabelText('암호', { exact: true })
+  await input.type(email, fullAdmin.email)
+  await input.click(password)
+  await input.paste(longPassword)
   await input.click(screen.getByRole('button', { name: '로그인' }))
   expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
   expect(sent).toEqual({ email: fullAdmin.email, password: longPassword })
