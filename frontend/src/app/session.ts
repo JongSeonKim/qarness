@@ -1,8 +1,12 @@
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { AccountError, me } from '@/api/accounts'
+import type { CurrentUser } from '@/api/schema.gen'
 
 const sessionKey = ['console-session'] as const
+
+type SessionData =
+  { state: 'full'; user: CurrentUser } | { state: 'restricted' } | { state: 'anonymous' } | { state: 'expired' }
 
 function clearSessionData(client: QueryClient) {
   // Keep the active identity observer; its data is replaced by the caller.
@@ -10,19 +14,20 @@ function clearSessionData(client: QueryClient) {
   client.getMutationCache().clear()
 }
 
-const sessionQuery = queryOptions({
+const sessionQuery = queryOptions<SessionData>({
   queryKey: sessionKey,
   queryFn: async ({ signal, client }) => {
+    const previous = client.getQueryData<SessionData>(sessionKey)
     try {
-      return { state: 'full' as const, user: await me(signal) }
+      return { state: 'full', user: await me(signal) }
     } catch (error) {
       if (error instanceof AccountError) {
         if (error.code === 'SESSION_EXPIRED') {
           if (signal.aborted) throw error
           clearSessionData(client)
-          return { state: 'anonymous' as const }
+          return { state: previous?.state === 'restricted' ? 'expired' : 'anonymous' }
         }
-        if (error.code === 'PASSWORD_CHANGE_REQUIRED') return { state: 'restricted' as const }
+        if (error.code === 'PASSWORD_CHANGE_REQUIRED') return { state: 'restricted' }
       }
       throw error
     }

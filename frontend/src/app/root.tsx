@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { logout, tabUser } from '@/api/accounts'
 import { HelpContent } from '@/app/help'
 import { useSession } from '@/app/session'
-import { PasswordForm } from '@/features/accounts/password-form'
+import { PasswordChangeExpired, PasswordForm } from '@/features/accounts/password-form'
 import { SignIn } from '@/features/accounts/sign-in'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
@@ -59,6 +59,7 @@ export function Root() {
   }
 
   if (session.data.state === 'anonymous') return <SignIn refresh={refresh} />
+  if (session.data.state === 'expired') return <PasswordChangeExpired refresh={refresh} />
   if (session.data.state === 'restricted') {
     return tabUser() ? (
       <PasswordForm restricted refresh={refresh} />

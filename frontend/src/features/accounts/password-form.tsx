@@ -1,40 +1,87 @@
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, changePassword, logout } from '@/api/accounts'
+import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
-import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 
 const rules = '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.'
-const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower, upper; required: digit;' }
+const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower; required: digit;' }
+
+function validPassword(value: string) {
+  const length = Array.from(value).length
+  return length >= 8 && length <= 64 && /[A-Za-z]/.test(value) && /[0-9]/.test(value)
+}
+
+export function PasswordChangeExpired({ refresh }: { refresh: () => Promise<void> }) {
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+
+  async function exit() {
+    setPending(true)
+    setError('')
+    try {
+      await logout()
+      await refresh()
+    } catch {
+      setError('로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <EntryCard>
+      <div className="stack">
+        <h1>암호 바꾸기</h1>
+        <Alert variant="warning">
+          <AlertDescription>암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.</AlertDescription>
+        </Alert>
+        {error && <p role="alert">{error}</p>}
+        <Button variant="outline" type="button" onClick={() => void exit()} disabled={pending}>
+          로그인으로
+        </Button>
+      </div>
+    </EntryCard>
+  )
+}
 
 export function PasswordForm({ refresh, restricted = false }: { refresh: () => Promise<void>; restricted?: boolean }) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [newError, setNewError] = useState('')
+  const [confirmError, setConfirmError] = useState('')
   const [feedback, setFeedback] = useState('')
   const [success, setSuccess] = useState(false)
   const [pending, setPending] = useState(false)
   const [expired, setExpired] = useState(false)
+  const newInput = useRef<HTMLInputElement>(null)
+  const confirmInput = useRef<HTMLInputElement>(null)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = event.currentTarget
-    const data = new FormData(form)
-    const newPassword = formText(data, 'new')
     setSuccess(false)
-    const length = Array.from(newPassword).length
-    if (length < 8 || length > 64) {
-      setFeedback('새 암호는 8~64자로 입력하세요.')
+    setFeedback('')
+    const ok = validPassword(newPassword)
+    const mismatched = newPassword !== confirmPassword
+    setNewError(ok ? '' : '암호 조건을 모두 충족해 주세요.')
+    setConfirmError(mismatched ? '새 암호와 암호 확인이 일치하지 않습니다.' : '')
+    if (!ok) {
+      newInput.current?.focus()
       return
     }
-    if (newPassword !== data.get('confirm')) {
-      setFeedback('새 암호와 암호 확인이 일치하지 않습니다.')
+    if (mismatched) {
+      confirmInput.current?.focus()
       return
     }
     setPending(true)
-    setFeedback('')
     try {
-      await changePassword(restricted ? { newPassword } : { newPassword, currentPassword: formText(data, 'current') })
-      form.reset()
+      await changePassword(restricted ? { newPassword } : { newPassword, currentPassword })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
       setSuccess(true)
       setFeedback('암호를 바꿨습니다.')
       await refresh()
@@ -44,11 +91,16 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
         error instanceof AccountError &&
         ['SESSION_EXPIRED', 'TEMPORARY_PASSWORD_EXPIRED'].includes(error.code)
       ) {
-        form.reset()
+        setCurrentPassword('')
+        setNewPassword('')
+        setConfirmPassword('')
+        setNewError('')
+        setConfirmError('')
+        setFeedback('')
         setExpired(true)
-        setFeedback('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
       } else if (error instanceof AccountError && error.code === 'INVALID_PAYLOAD') {
-        setFeedback('암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.')
+        setNewError('암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.')
+        newInput.current?.focus()
       } else if (error instanceof AccountError && error.code === 'INVALID_CREDENTIALS') {
         setFeedback('현재 암호가 올바르지 않습니다.')
       } else if (error instanceof AccountError && error.code === 'RATE_LIMITED') {
@@ -73,40 +125,85 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
     }
   }
 
+  if (expired) return <PasswordChangeExpired refresh={refresh} />
+
   const Heading = restricted ? 'h1' : 'h2'
   const form = (
     <form className={restricted ? 'stack' : 'account-card stack'} onSubmit={submit}>
       <Heading>암호 바꾸기</Heading>
-      {!expired && (
-        <>
-          {!restricted && (
-            <label>
-              현재 암호
-              <Input name="current" type="password" autoComplete="current-password" required />
-            </label>
-          )}
-          <label>
-            새 암호
-            <Input
-              name="new"
-              type="password"
-              autoComplete="new-password"
-              {...passwordRules}
-              aria-describedby="password-rules"
-              required
-            />
-          </label>
-          <p className="muted" id="password-rules">
-            {rules}
-          </p>
-          <label>
-            새 암호 확인
-            <Input name="confirm" type="password" autoComplete="new-password" required />
-          </label>
-          <Button disabled={pending}>저장</Button>
-        </>
+      {restricted && feedback && !success && (
+        <Alert variant="danger">
+          <AlertDescription>{feedback}</AlertDescription>
+        </Alert>
       )}
-      {feedback && <p role={success ? 'status' : 'alert'}>{feedback}</p>}
+      {!restricted && (
+        <label>
+          현재 암호
+          <Input
+            name="current"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+          />
+        </label>
+      )}
+      <div className="grid gap-2">
+        <label>
+          새 암호
+          <Input
+            ref={newInput}
+            name="new"
+            type="password"
+            autoComplete="new-password"
+            {...passwordRules}
+            aria-invalid={newError ? true : undefined}
+            aria-describedby={newError ? 'password-rules password-error' : 'password-rules'}
+            required
+            value={newPassword}
+            onChange={(event) => {
+              setNewPassword(event.target.value)
+              if (newError) setNewError('')
+            }}
+          />
+        </label>
+        <p className="text-muted-foreground text-xs leading-4" id="password-rules">
+          {rules}
+        </p>
+        {newError && (
+          <p id="password-error" role="alert" className="text-destructive">
+            {newError}
+          </p>
+        )}
+      </div>
+      <div className="grid gap-2">
+        <label>
+          새 암호 확인
+          <Input
+            ref={confirmInput}
+            name="confirm"
+            type="password"
+            autoComplete="new-password"
+            required
+            aria-invalid={confirmError ? true : undefined}
+            aria-describedby={confirmError ? 'confirm-error' : undefined}
+            value={confirmPassword}
+            onChange={(event) => {
+              setConfirmPassword(event.target.value)
+              if (confirmError) setConfirmError('')
+            }}
+          />
+        </label>
+        {confirmError && (
+          <p id="confirm-error" role="alert" className="text-destructive">
+            {confirmError}
+          </p>
+        )}
+      </div>
+      <Button disabled={pending}>저장</Button>
+      {!restricted && feedback && <p role={success ? 'status' : 'alert'}>{feedback}</p>}
+      {restricted && feedback && success && <p role="status">{feedback}</p>}
       {restricted && (
         <Button variant="outline" type="button" onClick={() => void exit()} disabled={pending}>
           로그아웃
