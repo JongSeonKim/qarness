@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useState } from 'react'
+import { type MouseEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseOutput, CurrentUser, ProjectView, StepInput } from '@/api/schema.gen'
@@ -17,11 +17,25 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const available = useQuery({ ...tools(userId, project.id), retry: false })
   const toolsRefusal = refusalNotice(available.error)
   const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
+  const [retriedTools, setRetriedTools] = useState(false)
+  const retryingTools = retriedTools && available.data === undefined && !available.isSuccess
+  const toolsArea = useRef<HTMLFieldSetElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+  const focusNameOnEmpty = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusNameOnEmpty.current || available.isFetching) return
+    if (!available.isError && !available.isSuccess) return
+    focusNameOnEmpty.current = false
+    if (available.isSuccess && !available.data?.length) nameInput.current?.focus()
+  }, [available.isFetching, available.isSuccess, available.isError, available.data])
   const [steps, setSteps] = useState<StepInput[]>(initial?.steps ?? [{ title: '', bodyMarkdown: '' }])
   const editStep = (index: number, change: Partial<StepInput>) =>
     setSteps((old) => old.map((step, i) => (index === i ? { ...step, ...change } : step)))
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
+    focusNameOnEmpty.current = true
+    setRetriedTools(true)
+    toolsArea.current?.focus()
     void available.refetch({ cancelRefetch: false })
   }
   function save(form: FormData) {
@@ -52,7 +66,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
         {initial && <BaseRevision revision={initial.revision} />}
         <label>
           이름
-          <Input name="name" required maxLength={100} defaultValue={initial?.name} />
+          <Input ref={nameInput} name="name" required maxLength={100} defaultValue={initial?.name} />
         </label>
       </CatalogCard>
       <CatalogCard>
@@ -107,21 +121,26 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
             단계 추가
           </Button>
         </div>
-        {toolsFailed ? (
-          <fieldset>
+        {(toolsFailed || retryingTools || !!available.data?.length) && (
+          <fieldset ref={toolsArea} tabIndex={-1} className="outline-none focus-visible:outline-none">
             <legend>참조 Tool</legend>
-            <p role="alert">불러오지 못했습니다.</p>
-            <div>
-              <Button variant="outline" type="button" onClick={retryTools}>
-                다시 시도
-              </Button>
-            </div>
-          </fieldset>
-        ) : (
-          !!available.data?.length && (
-            <fieldset>
-              <legend>참조 Tool</legend>
-              {available.data.map((tool) => (
+            {toolsFailed ? (
+              available.isFetching ? (
+                <p role="status">불러오는 중</p>
+              ) : (
+                <>
+                  <p role="alert">불러오지 못했습니다.</p>
+                  <div>
+                    <Button variant="outline" type="button" onClick={retryTools}>
+                      다시 시도
+                    </Button>
+                  </div>
+                </>
+              )
+            ) : retryingTools && !available.isSuccess ? (
+              <p role="status">불러오는 중</p>
+            ) : (
+              available.data?.map((tool) => (
                 <label className="flex items-center gap-2" key={tool.id}>
                   <input
                     type="checkbox"
@@ -131,9 +150,9 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   />
                   {tool.name}
                 </label>
-              ))}
-            </fieldset>
-          )
+              ))
+            )}
+          </fieldset>
         )}
       </CatalogCard>
     </CatalogForm>

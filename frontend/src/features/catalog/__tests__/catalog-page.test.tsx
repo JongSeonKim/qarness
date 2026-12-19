@@ -936,11 +936,18 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
 })
 
 test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리에 오류와 다시 시도를 보이고 저장을 막는다', async () => {
-  let failTools = true
+  let phase: 'initial' | 'retry-fail' | 'success' = 'initial'
+  const started = holdResponse()
+  const held = holdResponse()
   let savedCase: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
-      if (failTools) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+      if (phase === 'initial') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      if (phase === 'retry-fail') {
+        started.release()
+        await held.pending
+        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      }
       return HttpResponse.json([tool])
     }),
     http.post(endpoint(`/projects/${project.id}/test-cases`), async ({ request }) => {
@@ -957,9 +964,28 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   expect(screen.getByRole('button', { name: '만들기' })).toHaveAttribute('aria-disabled', 'true')
   expect(screen.queryByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).not.toBeInTheDocument()
 
-  failTools = false
-  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  const area = screen.getByText('참조 Tool').closest('fieldset')
+  expect(area).not.toBeNull()
+  phase = 'retry-fail'
+  const retry = screen.getByRole('button', { name: '다시 시도' })
+  retry.focus()
+  await input.keyboard('{Enter}')
+  await started.pending
+  expect(area).toHaveFocus()
+  expect(screen.getByRole('status')).toHaveTextContent('불러오는 중')
+  expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
+  held.release()
+  expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+  expect(area).toHaveFocus()
+  expect(document.activeElement).not.toBe(document.body)
+
+  phase = 'success'
+  const retryAgain = screen.getByRole('button', { name: '다시 시도' })
+  retryAgain.focus()
+  await input.keyboard('{Enter}')
   expect(await screen.findByRole('checkbox', { name: tool.name })).toBeVisible()
+  expect(area).toHaveFocus()
+  expect(document.activeElement).not.toBe(document.body)
   expect(screen.getByLabelText('이름')).toHaveValue('새 검사')
   expect(screen.getByLabelText('제목')).toHaveValue('단계 제목')
   expect(screen.getByRole('button', { name: '만들기' })).not.toHaveAttribute('aria-disabled')
@@ -967,6 +993,29 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   await waitFor(() => expect(savedCase).toBeDefined())
   expect(savedCase).toMatchObject({ name: '새 검사', steps: [{ title: '단계 제목' }] })
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+})
+
+test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역이 사라지고 초점이 폼 안에 남는다', async () => {
+  let failTools = true
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+      if (failTools) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      return HttpResponse.json([])
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+  failTools = false
+  const retry = screen.getByRole('button', { name: '다시 시도' })
+  retry.focus()
+  await input.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  const form = screen.getByRole('button', { name: '만들기' }).closest('form')
+  expect(form).not.toBeNull()
+  expect(screen.getByLabelText('이름')).toHaveFocus()
+  expect(form?.contains(document.activeElement)).toBe(true)
 })
 
 test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실패에도 저장을 막지 않는다', async () => {
