@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
+from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CaseOutput, ToolOutput
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.schema import WireModel, WireOutput
@@ -91,6 +92,7 @@ class ProposalSummary(WireOutput):
     decided_at: UtcOutput | None = None
     rejection_reason: RejectionReason | None = None
     applied: AppliedRevision | None = None
+    decided_by_email: EmailOutput | None = None
 
     @model_validator(mode='after')
     def validate_summary(self) -> ProposalSummary:
@@ -99,7 +101,7 @@ class ProposalSummary(WireOutput):
         targets = (self.target_id, self.target_key, self.base_revision)
         if not all((item is not None) == (self.operation == 'update') for item in targets):
             raise ValueError('Invalid proposal target')
-        decision_fields = {'decided_by', 'decided_at', 'rejection_reason', 'applied'}
+        decision_fields = {'decided_by', 'decided_at', 'rejection_reason', 'applied', 'decided_by_email'}
         if self.state == 'pending':
             if self.model_fields_set & decision_fields:
                 raise ValueError('A pending proposal has no decision')
@@ -109,6 +111,7 @@ class ProposalSummary(WireOutput):
                 or not decision_fields <= self.model_fields_set
                 or not self.decided_by
                 or not self.decided_at
+                or not self.decided_by_email
             ):
                 raise ValueError('A decided proposal requires a completed decision')
             _validate_result(self.state, self.rejection_reason, self.applied)

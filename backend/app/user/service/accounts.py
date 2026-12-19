@@ -10,6 +10,7 @@ from backend.app.user.domain.errors import LastAdminRequiredError as LastAdminRe
 from backend.app.user.service import add_human, passwords
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from uuid import UUID
 
@@ -79,6 +80,13 @@ async def account_email(db: AsyncSession, account_id: UUID) -> str:
     email = await accounts_crud.read_account_email(db, account_id)
     assert email is not None
     return email
+
+
+async def account_emails(db: AsyncSession, account_ids: Collection[UUID]) -> dict[UUID, str]:
+    ids = list(dict.fromkeys(account_ids))
+    if not ids:
+        return {}
+    return await accounts_crud.read_account_emails(db, ids)
 
 
 async def consume_temporary_password(db: AsyncSession, account_id: UUID, now: datetime) -> None:
