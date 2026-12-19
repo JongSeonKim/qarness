@@ -377,6 +377,13 @@ async def test_account_creation_audits_assignments_separately(
             rows = result.json()['items']
             assert {(row['event'], row['projectId']) for row in rows} == expected
             assert all(row['actorId'] == str(administrator) and row['subjectId'] == account for row in rows)
+    async with isolated_db() as db:
+        rows = list(await db.scalars(select(Audit).where(Audit.request_id == UUID(created.headers['x-request-id']))))
+    assert {(row.event, row.project_id): row.details for row in rows} == {
+        ('user_created', None): {'actorRole': 'admin'},
+        ('project_access_changed', first): {'actorRole': 'admin', 'projectName': 'First'},
+        ('project_access_changed', second): {'actorRole': 'admin', 'projectName': 'Second'},
+    }
 
 
 @pytest.mark.parametrize(('days', 'status'), _CASES['audit_period'])

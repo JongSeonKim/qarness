@@ -48,10 +48,13 @@ async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> Acc
 
 async def find_human_role(db: AsyncSession, account_id: UUID) -> str | None:
     return await db.scalar(
-        select(AccountRole.role).where(
+        select(AccountRole.role)
+        .where(
             AccountRole.account_id == account_id,
             AccountRole.role.in_(('admin', 'user')),
         )
+        .order_by(AccountRole.role)
+        .limit(1)
     )
 
 

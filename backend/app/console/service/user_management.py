@@ -182,7 +182,6 @@ async def _create_user(
 ) -> TemporaryPassword:
     if not await catalog_projects.active_projects_exist(db, projects):
         raise ContractFailureError('NOT_FOUND')
-    project_names = await catalog_projects.project_names(db, projects)
     if await find_human(db, email) is not None:
         raise ContractFailureError('EMAIL_IN_USE')
     now = now_utc()
@@ -190,6 +189,7 @@ async def _create_user(
         user_id = await create_temporary_user(db, email=email, hashed=hashed, projects=projects, now=now)
     except AccountEmailInUseError:
         raise ContractFailureError('EMAIL_IN_USE') from None
+    project_names = await catalog_projects.project_names(db, projects)
     audit.record_account_event(
         db,
         request_id=request_id,

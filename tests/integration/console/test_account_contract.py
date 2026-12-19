@@ -413,9 +413,19 @@ async def test_reissue_vectors(
                     code,
                 )
                 assert (rejected.actor_id, rejected.subject_id) == (actor_id, target_id)
+                assert rejected.details == {'actorRole': 'admin'}
     else:
         assert response.status_code == status
         assert response.json()['version'] == version
+        async with isolated_db() as db:
+            recorded = await db.scalar(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+            assert recorded is not None
+            assert (recorded.event, recorded.source, recorded.outcome, recorded.details) == (
+                'password_reset_admin',
+                's13',
+                'success',
+                {'actorRole': 'admin'},
+            )
 
 
 @pytest.mark.parametrize(
@@ -923,6 +933,18 @@ async def test_own_password_change_vectors(
         if issues_session:
             assert before is not None
             assert owner.session_epoch == before[0] + 1
+        password_audit = await db.scalar(
+            select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id']))
+        )
+        if current == 'admin_reset':
+            assert password_audit is None
+        else:
+            assert password_audit is not None
+            assert (password_audit.event, password_audit.outcome, password_audit.details) == (
+                'password_changed',
+                'success' if code is None else 'rejected',
+                {'actorRole': 'admin'},
+            )
 
 
 class _ConsoleOutput(io.StringIO):
@@ -1337,6 +1359,14 @@ async def test_reissue_rechecks_authorized_actor_before_writing(
     assert_contract_error(response, status, code)
     async with isolated_db() as db:
         assert _fingerprint(await db.get(Account, target_id)) == before
+        rejected = await db.scalar(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+        assert rejected is not None
+        assert (rejected.event, rejected.outcome, rejected.reason_code, rejected.details) == (
+            'password_reset_admin',
+            'rejected',
+            code,
+            {} if removed == 'session' else {'actorRole': 'admin'},
+        )
 
 
 @pytest.mark.parametrize(

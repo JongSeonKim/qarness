@@ -1,8 +1,9 @@
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.domain.accounts import AccountIdentity as AccountIdentity
 from backend.app.user.domain.accounts import AccountState, AccountSummary
+from backend.app.user.domain.accounts import WebRole as WebRole
 from backend.app.user.domain.errors import AccountEmailInUseError as AccountEmailInUseError
 from backend.app.user.domain.errors import AccountLockBusyError as AccountLockBusyError
 from backend.app.user.domain.errors import LastAdminRequiredError as LastAdminRequiredError
@@ -17,7 +18,6 @@ if TYPE_CHECKING:
 
 
 type LockedAccounts = dict[UUID, AccountSummary]
-type WebRole = Literal['admin', 'user']
 
 
 def account_state(row: user_model.Account) -> AccountState:
