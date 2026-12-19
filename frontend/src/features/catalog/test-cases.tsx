@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import { caseDetail, catalogError, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseOutput, ProjectView, StepInput } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
@@ -21,8 +22,10 @@ export function CaseForm({
   current?: CaseOutput
   done: () => void
 }) {
+  const [initial] = useState(current)
+  // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const available = useQuery(tools(userId, project.id))
-  const [steps, setSteps] = useState<StepInput[]>(current?.steps ?? [{ title: '', bodyMarkdown: '' }])
+  const [steps, setSteps] = useState<StepInput[]>(initial?.steps ?? [{ title: '', bodyMarkdown: '' }])
   const editStep = (index: number, change: Partial<StepInput>) =>
     setSteps((old) => old.map((step, i) => (index === i ? { ...step, ...change } : step)))
   function save(form: FormData) {
@@ -33,14 +36,14 @@ export function CaseForm({
       steps,
       toolIds: form.getAll('tool').map(String),
     }
-    return current
-      ? editCase(project.id, current.id, { ...input, expectedRevision: current.revision })
+    return initial
+      ? editCase(project.id, initial.id, { ...input, expectedRevision: initial.revision })
       : createCase(project.id, input)
   }
 
   return (
     <CatalogForm
-      title={current ? 'TC 편집' : 'TC 만들기'}
+      title={initial ? 'TC 편집' : 'TC 만들기'}
       save={save}
       refresh={[testCases(userId, project.id).queryKey, projectList(userId).queryKey]}
       done={done}
@@ -49,14 +52,14 @@ export function CaseForm({
     >
       <label>
         이름
-        <Input name="name" required maxLength={100} defaultValue={current?.name} />
+        <Input name="name" required maxLength={100} defaultValue={initial?.name} />
       </label>
       <label>
         개요
-        <Textarea name="outline" rows={4} maxLength={60000} defaultValue={current?.outlineMarkdown} />
+        <Textarea name="outline" rows={4} maxLength={60000} defaultValue={initial?.outlineMarkdown} />
       </label>
       <label className="flex items-center gap-2">
-        <input type="checkbox" name="exclusive" defaultChecked={current?.exclusiveRun} />
+        <input type="checkbox" name="exclusive" defaultChecked={initial?.exclusiveRun} />
         단독 실행
       </label>
       {steps.map((step, index) => (
@@ -107,7 +110,7 @@ export function CaseForm({
           <legend>참조 Tool</legend>
           {available.data.map((tool) => (
             <label className="flex items-center gap-2" key={tool.id}>
-              <input type="checkbox" name="tool" value={tool.id} defaultChecked={current?.toolIds.includes(tool.id)} />
+              <input type="checkbox" name="tool" value={tool.id} defaultChecked={initial?.toolIds.includes(tool.id)} />
               {tool.name}
             </label>
           ))}
@@ -134,7 +137,12 @@ export function CaseEditor({
     staleTime: 0,
     gcTime: 0,
   })
-  if (selected.isError) return <p role="alert">{catalogError(selected.error)}</p>
+  if (selected.isError && (!selected.data || inaccessible(selected.error)))
+    return <p role="alert">{catalogError(selected.error)}</p>
   if (!selected.data) return <p role="status">TC를 불러오는 중</p>
   return <CaseForm userId={userId} project={project} current={selected.data} done={done} />
+}
+
+function inaccessible(error: unknown) {
+  return error instanceof AccountError && ['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED'].includes(error.code)
 }

@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { cn } from 'cn'
 import { Clock, InboxIcon, type LucideIcon, TriangleAlert } from 'lucide-react'
-import { forwardRef, type ReactNode, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError, projectList, testCases, tools } from '@/api/catalog'
@@ -44,18 +43,23 @@ function refusalNotice(error: unknown): Refusal | null {
   return null
 }
 
-const CatalogNotice = forwardRef<
-  HTMLDivElement,
-  {
-    icon: LucideIcon
-    title: string
-    description?: string
-    role?: 'alert' | 'status'
-    failure?: boolean
-    bordered?: boolean
-    action?: ReactNode
-  }
->(function CatalogNotice({ icon: Icon, title, description, role, failure, bordered = true, action }, ref) {
+function CatalogNotice({
+  icon: Icon,
+  title,
+  description,
+  role,
+  failure,
+  bordered = true,
+  action,
+}: {
+  icon: LucideIcon
+  title: string
+  description?: string
+  role?: 'alert' | 'status'
+  failure?: boolean
+  bordered?: boolean
+  action?: ReactNode
+}) {
   const heading = (
     <>
       <EmptyTitle className={failure ? 'text-red-700' : undefined}>{title}</EmptyTitle>
@@ -63,11 +67,7 @@ const CatalogNotice = forwardRef<
     </>
   )
   return (
-    <Empty
-      ref={ref}
-      tabIndex={-1}
-      className={cn('outline-none focus-visible:outline-none', bordered ? 'border border-solid' : 'border-0')}
-    >
+    <Empty className={bordered ? 'border border-solid' : 'border-0'}>
       <EmptyHeader>
         <EmptyMedia variant="icon">
           <Icon aria-hidden="true" />
@@ -83,26 +83,23 @@ const CatalogNotice = forwardRef<
       {action && <EmptyContent>{action}</EmptyContent>}
     </Empty>
   )
-})
+}
 
 function CatalogItems({ userId, project, kind }: { userId: string; project: ProjectView; kind: Kind }) {
   const [editing, setEditing] = useState<string | null>(null)
-  const retryLock = useRef(false)
-  const notice = useRef<HTMLDivElement>(null)
+  const container = useRef<HTMLDivElement>(null)
   const cases = useQuery({ ...testCases(userId, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(userId, project.id), enabled: kind === 'tool', retry: false })
   const active = kind === 'tc' ? cases : definitions
   const createLabel = kind === 'tc' ? 'TC 만들기' : 'Tool 만들기'
   const closeEditor = () => setEditing(null)
+  const refusal = refusalNotice(active.error)
+  if (refusal && editing !== null) setEditing(null)
 
-  function retry() {
-    if (retryLock.current) return
-    retryLock.current = true
-    const request = active.refetch()
-    notice.current?.focus()
-    void request.finally(() => {
-      retryLock.current = false
-    })
+  function retry(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void active.refetch({ cancelRefetch: false })
+    container.current?.focus()
   }
 
   const editor =
@@ -122,34 +119,26 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
       />
     )
 
-  const refusal = refusalNotice(active.error)
-  if (refusal)
-    return (
-      <CatalogNotice
-        ref={notice}
-        icon={refusal.icon}
-        title={refusal.title}
-        description={refusal.description}
-        role="alert"
-      />
-    )
+  const loading =
+    editing === null && ((active.isFetching && (active.isError || !active.data)) || (!active.isError && !active.data))
+  const loadingNotice = (
+    <CatalogNotice
+      icon={Clock}
+      title="불러오는 중"
+      description="목록이 표시될 때까지 잠시 기다려 주세요."
+      role="status"
+      bordered={false}
+    />
+  )
 
-  if (active.isFetching && editing === null && (active.isError || !active.data))
-    return (
+  let content: ReactNode
+  if (refusal) {
+    content = <CatalogNotice icon={refusal.icon} title={refusal.title} description={refusal.description} role="alert" />
+  } else if (loading) {
+    content = loadingNotice
+  } else if (active.isError && editing === null) {
+    content = (
       <CatalogNotice
-        ref={notice}
-        icon={Clock}
-        title="불러오는 중"
-        description="목록이 표시될 때까지 잠시 기다려 주세요."
-        role="status"
-        bordered={false}
-      />
-    )
-
-  if (active.isError && editing === null)
-    return (
-      <CatalogNotice
-        ref={notice}
         icon={TriangleAlert}
         title="목록을 불러오지 못했습니다."
         description={
@@ -166,21 +155,10 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
         }
       />
     )
-
-  if (!active.data)
-    return (
-      <CatalogNotice
-        ref={notice}
-        icon={Clock}
-        title="불러오는 중"
-        description="목록이 표시될 때까지 잠시 기다려 주세요."
-        role="status"
-        bordered={false}
-      />
-    )
-
-  if (active.data.length === 0 && editing === null)
-    return (
+  } else if (!active.data) {
+    content = loadingNotice
+  } else if (active.data.length === 0 && editing === null) {
+    content = (
       <CatalogNotice
         icon={InboxIcon}
         title={kind === 'tc' ? '이 프로젝트에 TC가 없습니다.' : '등록된 Tool이 없습니다'}
@@ -192,34 +170,41 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
         action={<Button onClick={() => setEditing('new')}>{createLabel}</Button>}
       />
     )
+  } else {
+    content = (
+      <>
+        {editing === null && (
+          <div>
+            <Button onClick={() => setEditing('new')}>{createLabel}</Button>
+          </div>
+        )}
+        <ul className="stack">
+          {active.data.map((item) => (
+            <li key={item.id} className="flex items-center gap-3 rounded-md border bg-white p-3">
+              {/* 공통 Button은 한 줄 고정이라 이 목록에서만 긴 이름을 줄바꿈한다. */}
+              <Button
+                variant="outline"
+                type="button"
+                className="h-auto min-h-8 min-w-0 shrink break-words whitespace-normal"
+                onClick={() => setEditing(item.id)}
+              >
+                {item.name}
+              </Button>
+              <span className="muted shrink-0 whitespace-nowrap">
+                {kind === 'tc' && `${item.key} · `}리비전 {item.revision}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {editor}
+      </>
+    )
+  }
 
   return (
-    <>
-      {editing === null && (
-        <div>
-          <Button onClick={() => setEditing('new')}>{createLabel}</Button>
-        </div>
-      )}
-      <ul className="stack">
-        {active.data.map((item) => (
-          <li key={item.id} className="flex items-center gap-3 rounded-md border bg-white p-3">
-            {/* 공통 Button은 한 줄 고정이라 이 목록에서만 긴 이름을 줄바꿈한다. */}
-            <Button
-              variant="outline"
-              type="button"
-              className="h-auto min-h-8 min-w-0 shrink break-words whitespace-normal"
-              onClick={() => setEditing(item.id)}
-            >
-              {item.name}
-            </Button>
-            <span className="muted shrink-0 whitespace-nowrap">
-              {kind === 'tc' && `${item.key} · `}리비전 {item.revision}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {editor}
-    </>
+    <div ref={container} tabIndex={-1} className="flex flex-1 flex-col gap-4 outline-none focus-visible:outline-none">
+      {content}
+    </div>
   )
 }
 

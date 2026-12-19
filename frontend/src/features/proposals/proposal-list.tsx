@@ -162,7 +162,7 @@ export function ProposalsPage({
               ) : tab === 'decided' ? (
                 <p>결정된 제안이 없습니다.</p>
               ) : (
-                <Empty>
+                <Empty className="p-0 text-wrap">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <InboxIcon aria-hidden="true" />
