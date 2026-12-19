@@ -36,12 +36,19 @@ function searchString(search: Record<string, unknown>, key: string) {
   return typeof value === 'string' && value ? value : null
 }
 
+const catalogListRoutes = ['/tcs/', '/tools/'] as const
+const catalogEditRoutes = ['/tcs/new', '/tcs/$caseId/edit', '/tools/new', '/tools/$toolId/edit'] as const
+
+function includesRoute(routes: readonly string[], routeId: string | null) {
+  return routeId !== null && routes.includes(routeId)
+}
+
 function addressReference(
   routeId: string | null,
   search: Record<string, unknown>,
   proposalProjectId: string | undefined,
 ): AddressRef | null {
-  if (routeId === '/tcs' || routeId === '/tools') {
+  if (includesRoute(catalogListRoutes, routeId)) {
     const revision = revisionDetailTarget(search)
     if (revision) return { kind: 'id', value: revision.projectId }
     const key = searchString(search, 'project')
@@ -49,6 +56,10 @@ function addressReference(
     const id = searchString(search, 'projectId')
     if (id) return { kind: 'id', value: id }
     return null
+  }
+  if (includesRoute(catalogEditRoutes, routeId)) {
+    const key = searchString(search, 'project')
+    return key ? { kind: 'key', value: key } : null
   }
   if (routeId === '/proposals/') {
     const id = searchString(search, 'project')
@@ -62,7 +73,7 @@ function addressReference(
 }
 
 function isListScreen(routeId: string | null, search: Record<string, unknown>) {
-  if (routeId === '/tcs' || routeId === '/tools') {
+  if (includesRoute(catalogListRoutes, routeId)) {
     return revisionDetailTarget(search) === null
   }
   return routeId === '/proposals/'
@@ -159,9 +170,10 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     const revisionScreen = revisionDetailTarget(search) !== null
     const sameProject = !missingProject && project?.id === next.id
 
-    if (routeId === '/tcs' || routeId === '/tools') {
-      if (sameProject && !revisionScreen) return
-      const to = routeId === '/tcs' ? '/tcs' : '/tools'
+    if (includesRoute(catalogListRoutes, routeId) || includesRoute(catalogEditRoutes, routeId)) {
+      const onList = includesRoute(catalogListRoutes, routeId)
+      if (sameProject && (!onList || !revisionScreen)) return
+      const to = routeId?.startsWith('/tcs') ? '/tcs' : '/tools'
       void router.navigate({ to, search: { project: next.key } })
       return
     }
