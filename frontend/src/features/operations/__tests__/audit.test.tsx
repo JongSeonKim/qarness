@@ -352,6 +352,66 @@ test('요청 ID만 조회할 때 기간을 빼고 전체 기간 요약으로 초
   expect([...queries.at(-1)!.entries()]).toEqual([['requestId', requestId]])
 })
 
+test('날짜 칸의 접근성 이름에는 라벨만 들어가고 달력 버튼은 따로 있다', async () => {
+  const { input } = showAuditPage()
+  await screen.findByText('최근 30일 · 감사 기록 1건')
+  const from = screen.getByLabelText('시작 날짜·시각')
+  const to = screen.getByLabelText('종료 날짜·시각 (제외)')
+  expect(from).toHaveAccessibleName('시작 날짜·시각')
+  expect(to).toHaveAccessibleName('종료 날짜·시각 (제외)')
+  for (const [name, field] of [
+    ['시작 날짜·시각', from],
+    ['종료 날짜·시각 (제외)', to],
+  ] as const) {
+    const label = screen.getByText(name, { exact: true, selector: 'label' })
+    expect(within(label).queryByRole('button')).not.toBeInTheDocument()
+    expect(field.closest('label')).toBeNull()
+  }
+  expect(screen.getByRole('button', { name: '시작 날짜·시각 달력 열기' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '종료 날짜·시각 달력 열기' })).toBeVisible()
+  await input.click(screen.getByText('시작 날짜·시각', { exact: true, selector: 'label' }))
+  expect(from).toHaveFocus()
+})
+
+test('조회하는 동안 다른 칸으로 옮긴 초점은 결과가 와도 유지한다', async () => {
+  const held = holdResponse()
+  let calls = 0
+  server.use(
+    http.get(endpoint('/audit-events'), async ({ request }) => {
+      calls += 1
+      if (new URL(request.url).searchParams.has('requestId')) {
+        await held.pending
+      }
+      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: null })
+    }),
+  )
+  const { input } = showRoute()
+  await screen.findByText('최근 30일 · 감사 기록 1건')
+  const requestField = screen.getByRole('textbox', { name: '요청 ID' })
+  await input.type(requestField, requestId)
+  await input.click(screen.getByRole('button', { name: '조회' }))
+  await waitFor(() => expect(calls).toBe(2))
+  await input.click(requestField)
+  expect(requestField).toHaveFocus()
+  await act(async () => {
+    held.release()
+    await Promise.resolve()
+  })
+  const summary = await screen.findByText('전체 기간 · 감사 기록 1건')
+  expect(requestField).toHaveFocus()
+  expect(summary).not.toHaveFocus()
+})
+
+test('해가 다른 시각은 날짜와 시각을 두 줄로 표시한다', async () => {
+  const lastYear = { ...audit, at: new Date(2025, 11, 28, 23, 58).toISOString() }
+  showAuditPage(lastYear)
+  const table = await screen.findByRole('table', { name: '감사 기록' })
+  const { row } = auditRow(table, lastYear.event)
+  const time = row.querySelector('time')!
+  expect(time).toHaveTextContent('2025-12-28 23:58')
+  expect([...time.querySelectorAll('span')].map((span) => span.textContent)).toEqual(['2025-12-28', '23:58'])
+})
+
 test('사용자와 프로젝트를 골라 조회하면 ID를 보내고 같은 이름 프로젝트는 키로 구분한다', async () => {
   const queries: URLSearchParams[] = []
   const projects: ProjectView[] = [
@@ -455,14 +515,16 @@ test.each(invalidPeriods)('기간 오류($title)에서는 조회하지 않고 �
 
 test('더 보기 실패 뒤 행을 유지하고 다시 시도하면 다음 페이지를 이어서 읽는다', async () => {
   let page = 0
+  const held = holdResponse()
   const queries: URLSearchParams[] = []
   server.use(
-    http.get(endpoint('/audit-events'), ({ request }): HttpResponse<AuditPage | ContractError> => {
+    http.get(endpoint('/audit-events'), async ({ request }): Promise<HttpResponse<AuditPage | ContractError>> => {
       const query = new URL(request.url).searchParams
       queries.push(query)
       page += 1
       if (page === 1) return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'next_page' })
       if (page === 2) return contractError('UNAVAILABLE', 503)
+      await held.pending
       return HttpResponse.json<AuditPage>({
         items: [{ ...audit, id: 'b4aa07f7-3a62-40ee-99aa-5066043b4914', event: 'login' }],
         nextCursor: null,
@@ -477,12 +539,174 @@ test('더 보기 실패 뒤 행을 유지하고 다시 시도하면 다음 페�
   const table = screen.getByRole('table', { name: '감사 기록' })
   expect(auditRow(table, audit.event).row).toBeVisible()
   expect(within(table).queryByText(auditEventLabels.login)).not.toBeInTheDocument()
-  await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  expect(await screen.findByText('최근 30일 · 감사 기록 2건')).toBeVisible()
+  const retry = screen.getByRole('button', { name: '다시 시도' })
+  retry.focus()
+  await input.keyboard('{Enter}')
+  await waitFor(() => expect(page).toBe(3))
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  expect(retry).toHaveFocus()
+  await input.keyboard('{Enter}')
+  expect(page).toBe(3)
+  await act(async () => {
+    held.release()
+    await Promise.resolve()
+  })
+  const summary = await screen.findByText('최근 30일 · 감사 기록 2건')
+  expect(summary).toBeVisible()
+  await waitFor(() => expect(summary).toHaveFocus())
   expect(auditRow(table, 'login').row).toBeVisible()
   expect(auditRow(table, audit.event).row).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(queries.at(-1)!.get('cursor')).toBe('next_page')
+})
+
+test('다시 시도 중에는 버튼에 초점을 두고 중복 요청을 막으며 끝나면 요약으로 옮긴다', async () => {
+  const held = holdResponse()
+  let calls = 0
+  server.use(
+    http.get(endpoint('/audit-events'), async (): Promise<HttpResponse<AuditPage | ContractError>> => {
+      calls += 1
+      if (calls === 1) return contractError('UNAVAILABLE', 503)
+      await held.pending
+      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: null })
+    }),
+  )
+  const { input } = showRoute()
+  const retry = await screen.findByRole('button', { name: '다시 시도' })
+  retry.focus()
+  await input.keyboard('{Enter}')
+  await waitFor(() => expect(calls).toBe(2))
+  expect(retry).toHaveAttribute('aria-disabled', 'true')
+  expect(retry).toHaveFocus()
+  await input.keyboard('{Enter}')
+  expect(calls).toBe(2)
+  await act(async () => {
+    held.release()
+    await Promise.resolve()
+  })
+  const summary = await screen.findByText('최근 30일 · 감사 기록 1건')
+  expect(summary).toBeVisible()
+  await waitFor(() => expect(summary).toHaveFocus())
+})
+
+test('더 보기 중에는 버튼에 초점을 두고 중복 요청을 막으며 마지막 쪽이면 요약으로 옮긴다', async () => {
+  const held = holdResponse()
+  let cursorCalls = 0
+  server.use(
+    http.get(endpoint('/audit-events'), async ({ request }) => {
+      if (new URL(request.url).searchParams.has('cursor')) {
+        cursorCalls += 1
+        await held.pending
+        return HttpResponse.json<AuditPage>({
+          items: [{ ...audit, id: 'b4aa07f7-3a62-40ee-99aa-5066043b4914', event: 'login' }],
+          nextCursor: null,
+        })
+      }
+      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'next_page' })
+    }),
+  )
+  const { input } = showRoute()
+  expect(await screen.findByText('최근 30일 · 감사 기록 1건 이상')).toBeVisible()
+  const more = screen.getByRole('button', { name: '더 보기' })
+  more.focus()
+  await input.keyboard('{Enter}')
+  await waitFor(() => expect(cursorCalls).toBe(1))
+  expect(more).toHaveAttribute('aria-disabled', 'true')
+  expect(more).toHaveFocus()
+  await input.keyboard('{Enter}')
+  expect(cursorCalls).toBe(1)
+  await act(async () => {
+    held.release()
+    await Promise.resolve()
+  })
+  const summary = await screen.findByText('최근 30일 · 감사 기록 2건')
+  expect(summary).toBeVisible()
+  await waitFor(() => expect(summary).toHaveFocus())
+})
+
+test('더 보기 다시 시도 뒤 다음 쪽이 남아 있으면 더 보기 버튼에 초점을 둔다', async () => {
+  let page = 0
+  server.use(
+    http.get(endpoint('/audit-events'), (): HttpResponse<AuditPage | ContractError> => {
+      page += 1
+      if (page === 1) return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'second' })
+      if (page === 2) return contractError('UNAVAILABLE', 503)
+      return HttpResponse.json<AuditPage>({
+        items: [{ ...audit, id: 'b4aa07f7-3a62-40ee-99aa-5066043b4914', event: 'login' }],
+        nextCursor: 'third',
+      })
+    }),
+  )
+  const { input } = showRoute()
+  expect(await screen.findByText('최근 30일 · 감사 기록 1건 이상')).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
+  await screen.findByRole('alert')
+  const retry = screen.getByRole('button', { name: '다시 시도' })
+  retry.focus()
+  await input.keyboard('{Enter}')
+  expect(await screen.findByText('최근 30일 · 감사 기록 2건 이상')).toBeVisible()
+  const more = screen.getByRole('button', { name: '더 보기' })
+  await waitFor(() => expect(more).toHaveFocus())
+})
+
+test('더 보기 뒤 다음 쪽이 남아 있으면 더 보기 버튼에 초점을 둔다', async () => {
+  let page = 0
+  server.use(
+    http.get(endpoint('/audit-events'), (): HttpResponse<AuditPage> => {
+      page += 1
+      if (page === 1) return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'second' })
+      return HttpResponse.json<AuditPage>({
+        items: [{ ...audit, id: 'b4aa07f7-3a62-40ee-99aa-5066043b4914', event: 'login' }],
+        nextCursor: 'third',
+      })
+    }),
+  )
+  const { input } = showRoute()
+  expect(await screen.findByText('최근 30일 · 감사 기록 1건 이상')).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
+  expect(await screen.findByText('최근 30일 · 감사 기록 2건 이상')).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('button', { name: '더 보기' })).toHaveFocus())
+})
+
+test.each([
+  { code: 'SESSION_EXPIRED', status: 401, heading: '로그인' },
+  { code: 'PASSWORD_CHANGE_REQUIRED', status: 403, heading: '암호 바꾸기' },
+] as const)(
+  '더 보기가 세션 만료나 암호 변경 요구면 읽은 기록을 내리고 세션 흐름을 따른다',
+  async ({ code, status, heading }) => {
+    let ended = false
+    server.use(
+      http.get(endpoint('/me'), () => (ended ? contractError(code, status) : HttpResponse.json(admin))),
+      http.get(endpoint('/audit-events'), (): HttpResponse<AuditPage | ContractError> => {
+        if (ended) return contractError(code, status)
+        return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'next_page' })
+      }),
+    )
+    const { input } = showRoute()
+    expect(await screen.findByText('최근 30일 · 감사 기록 1건 이상')).toBeVisible()
+    ended = true
+    await input.click(screen.getByRole('button', { name: '더 보기' }))
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.queryByText(/연결 상태를 확인한 뒤/)).not.toBeInTheDocument()
+  },
+)
+
+test('더 보기가 403이면 읽은 기록을 내리고 접근 거절 안내를 보여 준다', async () => {
+  let forbidden = false
+  server.use(
+    http.get(endpoint('/audit-events'), (): HttpResponse<AuditPage | ContractError> => {
+      if (forbidden) return contractError('FORBIDDEN', 403)
+      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'next_page' })
+    }),
+  )
+  const { input } = showRoute()
+  expect(await screen.findByText('최근 30일 · 감사 기록 1건 이상')).toBeVisible()
+  forbidden = true
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
+  const denied = await screen.findByRole('alert')
+  expect(within(denied).getByText('접근 권한이 없습니다.')).toBeVisible()
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })
 
 test('권한이 사라지면 이전 결과와 조회 조건을 함께 내리고 접근 거절 안내를 보여 준다', async () => {

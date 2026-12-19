@@ -52,9 +52,18 @@ function roleBadge(role: AuditItem['actorRole']) {
 }
 
 function TimeCell({ row, reference }: { row: AuditItem; reference: Date }) {
+  const [date = '', time = ''] = formatAuditTime(row.at, reference).split(' ')
+  const withYear = date.length > 5
   return (
-    <time dateTime={row.at} title={fullAuditTime(row.at)} className="whitespace-nowrap tabular-nums">
-      {formatAuditTime(row.at, reference)}
+    <time dateTime={row.at} title={fullAuditTime(row.at)} className="block whitespace-nowrap tabular-nums">
+      {withYear ? (
+        <>
+          <span className="block whitespace-nowrap">{date}</span>{' '}
+          <span className="block whitespace-nowrap">{time}</span>
+        </>
+      ) : (
+        `${date} ${time}`
+      )}
     </time>
   )
 }

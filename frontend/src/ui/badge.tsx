@@ -10,7 +10,7 @@ const badgeVariants = cva(
         danger: 'border-danger-border bg-danger text-danger-foreground',
         warning: 'border-warning-border bg-warning text-warning-foreground',
         neutral: 'border-neutral-border bg-neutral text-neutral-foreground',
-        outline: 'border-neutral-border bg-background text-neutral-foreground',
+        outline: 'border-border bg-card text-foreground',
       },
     },
     defaultVariants: {

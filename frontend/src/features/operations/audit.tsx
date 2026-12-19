@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { CalendarDays, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
@@ -91,7 +91,6 @@ function summaryText(mode: PeriodMode, count: number, hasNextPage: boolean) {
 function failureDescription(error: Error) {
   if (error instanceof AccountError) {
     if (error.code === 'INVALID_PAYLOAD') return '필터 값과 기간을 확인하세요.'
-    if (error.code === 'SESSION_EXPIRED') return '로그인 세션이 만료되었습니다.'
   }
   return '연결 상태를 확인한 뒤 목록을 다시 불러오세요.'
 }
@@ -147,7 +146,68 @@ function projectLabels(projects: { id: string; key: string; name: string }[]) {
   )
 }
 
-export function Audit({ userId }: { userId: string }) {
+function focusLost() {
+  const active = document.activeElement
+  return !active || active === document.body || active === document.documentElement || !active.isConnected
+}
+
+function DateTimeField({
+  label,
+  pickerLabel,
+  name,
+  inputRef,
+  value,
+  onChange,
+  invalid,
+  describedBy,
+}: {
+  label: string
+  pickerLabel: string
+  name: string
+  inputRef: RefObject<HTMLInputElement | null>
+  value: string
+  onChange: (value: string) => void
+  invalid: boolean
+  describedBy?: string
+}) {
+  const inputId = useId()
+  return (
+    <div className="flex w-full max-w-full min-w-0 shrink-0 flex-col gap-2 min-[641px]:w-[184px]">
+      <label htmlFor={inputId} className="text-sm leading-5 font-medium">
+        {label}
+      </label>
+      <div className="relative w-full min-w-0">
+        <Input
+          id={inputId}
+          ref={inputRef}
+          name={name}
+          type="datetime-local"
+          step={60}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? describedBy : undefined}
+          className="pr-7 [&::-webkit-calendar-picker-indicator]:hidden"
+        />
+        <button
+          type="button"
+          aria-label={pickerLabel}
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            const input = inputRef.current
+            if (input && typeof input.showPicker === 'function') input.showPicker()
+          }}
+          className="text-foreground hover:bg-muted absolute top-1/2 right-1 z-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-md"
+        >
+          <CalendarDays aria-hidden="true" className="size-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function Audit({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const [reference] = useState(() => new Date())
   const [applied, setApplied] = useState(() => ({ ...buildQuery(emptyValues, reference), version: 0 }))
   const [event, setEvent] = useState('')
@@ -159,11 +219,15 @@ export function Audit({ userId }: { userId: string }) {
   const [requestId, setRequestId] = useState('')
   const [periodError, setPeriodError] = useState<string | null>(null)
   const [copied, setCopied] = useState<{ text: string; seq: number } | null>(null)
+  const [retryingError, setRetryingError] = useState<Error | null>(null)
   const copySeq = useRef(0)
   const fromInput = useRef<HTMLInputElement>(null)
   const toInput = useRef<HTMLInputElement>(null)
   const resultFocus = useRef<HTMLParagraphElement>(null)
-  const focusAfterQuery = useRef(false)
+  const moreButton = useRef<HTMLButtonElement>(null)
+  const focusAfterQuery = useRef<{ element: Element | null } | null>(null)
+  const focusAfterAction = useRef<HTMLElement | null>(null)
+  const handledSessionError = useRef<string | null>(null)
   const periodErrorId = useId()
 
   const usersQuery = useQuery({ queryKey: ['users', userId], queryFn: ({ signal }) => users(signal), retry: false })
@@ -178,13 +242,33 @@ export function Audit({ userId }: { userId: string }) {
     retry: false,
   })
 
-  const forbidden = query.error instanceof AccountError && query.error.code === 'FORBIDDEN'
+  const errorCode = query.error instanceof AccountError ? query.error.code : null
+  const forbidden = errorCode === 'FORBIDDEN'
+  const sessionError = errorCode === 'SESSION_EXPIRED' || errorCode === 'PASSWORD_CHANGE_REQUIRED' ? errorCode : null
+  const nextPageError = query.isFetchNextPageError
+  const retrying = retryingError !== null
 
   useEffect(() => {
-    if (!focusAfterQuery.current || query.isFetching) return
-    if (resultFocus.current) resultFocus.current.focus()
-    focusAfterQuery.current = false
-  }, [applied.version, query.isFetching])
+    if (!sessionError || handledSessionError.current === sessionError) return
+    handledSessionError.current = sessionError
+    void refreshSession()
+  }, [refreshSession, sessionError])
+
+  useEffect(() => {
+    if (query.isFetching || retrying) return
+    if (focusAfterAction.current) {
+      const button = focusAfterAction.current
+      focusAfterAction.current = null
+      if (button.isConnected || !focusLost()) return
+      if (moreButton.current?.isConnected) moreButton.current.focus()
+      else resultFocus.current?.focus()
+      return
+    }
+    const pending = focusAfterQuery.current
+    if (!pending) return
+    focusAfterQuery.current = null
+    if (document.activeElement === pending.element || focusLost()) resultFocus.current?.focus()
+  }, [applied.version, nextPageError, query.data, query.error, query.isFetching, query.isFetchingNextPage, retrying])
 
   useEffect(
     () => () => {
@@ -204,6 +288,8 @@ export function Audit({ userId }: { userId: string }) {
     }
     setPeriodError(null)
     if (clearPeriod) {
+      if (fromInput.current) fromInput.current.value = ''
+      if (toInput.current) toInput.current.value = ''
       setFrom('')
       setTo('')
     }
@@ -219,7 +305,9 @@ export function Audit({ userId }: { userId: string }) {
       },
       reference,
     )
-    focusAfterQuery.current = true
+    setRetryingError(null)
+    focusAfterAction.current = null
+    focusAfterQuery.current = { element: document.activeElement }
     setApplied((previous) => ({ ...next, version: previous.version + 1 }))
   }
 
@@ -255,6 +343,9 @@ export function Audit({ userId }: { userId: string }) {
       </section>
     )
   }
+  if (sessionError) {
+    return <section className="flex flex-col gap-4">{header}</section>
+  }
 
   const userOptions = usersQuery.isError ? [] : (usersQuery.data ?? [])
   const projects = projectsQuery.isError ? [] : (projectsQuery.data ?? [])
@@ -267,12 +358,28 @@ export function Audit({ userId }: { userId: string }) {
   }
 
   const items = query.data?.pages.flatMap((page) => page.items) ?? []
-  const nextPageError = query.isFetchNextPageError
   const failed = query.isError && !nextPageError
-  const hasResults = !query.isPending && !failed
+  const failure = failed ? query.error : retryingError
+  const hasResults = !query.isPending && !failed && !retrying
+  const lockedButtonClass = 'aria-disabled:opacity-50'
 
-  function openPicker(input: HTMLInputElement | null) {
-    if (input && typeof input.showPicker === 'function') input.showPicker()
+  function retryFailed(button: HTMLButtonElement) {
+    if (query.isFetching || retryingError || focusAfterAction.current || !query.error) return
+    focusAfterAction.current = button
+    setRetryingError(query.error)
+    void query.refetch().finally(() => setRetryingError(null))
+  }
+
+  function retryNextPage(button: HTMLButtonElement) {
+    if (query.isFetchingNextPage || focusAfterAction.current) return
+    focusAfterAction.current = button
+    void query.fetchNextPage()
+  }
+
+  function loadNextPage(button: HTMLButtonElement) {
+    if (query.isFetchingNextPage || focusAfterAction.current) return
+    focusAfterAction.current = button
+    void query.fetchNextPage()
   }
 
   return (
@@ -280,69 +387,33 @@ export function Audit({ userId }: { userId: string }) {
       {header}
       <form onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="w-[184px] max-w-full shrink-0">
-            시작 날짜·시각
-            <div className="relative w-full min-w-0">
-              <Input
-                ref={fromInput}
-                name="from"
-                type="datetime-local"
-                step={60}
-                value={from}
-                onChange={(event) => {
-                  setFrom(event.target.value)
-                  setPeriodError(null)
-                }}
-                aria-invalid={periodError ? true : undefined}
-                aria-describedby={periodError ? periodErrorId : undefined}
-                className="pr-9 [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
-              />
-              <button
-                type="button"
-                aria-label="시작 날짜·시각 달력 열기"
-                onClick={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  openPicker(fromInput.current)
-                }}
-                className="text-foreground hover:bg-muted absolute top-1/2 right-1 z-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-md"
-              >
-                <CalendarDays aria-hidden="true" className="size-4" />
-              </button>
-            </div>
-          </label>
-          <label className="w-[184px] max-w-full shrink-0">
-            종료 날짜·시각 (제외)
-            <div className="relative w-full min-w-0">
-              <Input
-                ref={toInput}
-                name="to"
-                type="datetime-local"
-                step={60}
-                value={to}
-                onChange={(event) => {
-                  setTo(event.target.value)
-                  setPeriodError(null)
-                }}
-                aria-invalid={periodError ? true : undefined}
-                aria-describedby={periodError ? periodErrorId : undefined}
-                className="pr-9 [&::-webkit-calendar-picker-indicator]:pointer-events-none [&::-webkit-calendar-picker-indicator]:opacity-0"
-              />
-              <button
-                type="button"
-                aria-label="종료 날짜·시각 달력 열기"
-                onClick={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  openPicker(toInput.current)
-                }}
-                className="text-foreground hover:bg-muted absolute top-1/2 right-1 z-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-md"
-              >
-                <CalendarDays aria-hidden="true" className="size-4" />
-              </button>
-            </div>
-          </label>
-          <SelectField className="w-[156px] max-w-full shrink-0">
+          <DateTimeField
+            label="시작 날짜·시각"
+            pickerLabel="시작 날짜·시각 달력 열기"
+            name="from"
+            inputRef={fromInput}
+            value={from}
+            onChange={(value) => {
+              setFrom(value)
+              setPeriodError(null)
+            }}
+            invalid={periodError !== null}
+            describedBy={periodErrorId}
+          />
+          <DateTimeField
+            label="종료 날짜·시각 (제외)"
+            pickerLabel="종료 날짜·시각 달력 열기"
+            name="to"
+            inputRef={toInput}
+            value={to}
+            onChange={(value) => {
+              setTo(value)
+              setPeriodError(null)
+            }}
+            invalid={periodError !== null}
+            describedBy={periodErrorId}
+          />
+          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
             이벤트
             <Select value={event || ALL} onValueChange={(value) => setEvent(value === ALL ? '' : value)}>
               <SelectTrigger aria-label="이벤트" className="w-full">
@@ -358,7 +429,7 @@ export function Audit({ userId }: { userId: string }) {
               </SelectContent>
             </Select>
           </SelectField>
-          <label className="w-[184px] max-w-full shrink-0">
+          <label className="w-full max-w-full shrink-0 min-[641px]:w-[184px]">
             요청 ID
             <div className="relative w-full min-w-0">
               <Input
@@ -369,13 +440,13 @@ export function Audit({ userId }: { userId: string }) {
               />
               <Search
                 aria-hidden="true"
-                className="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2"
+                className="text-foreground pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2"
               />
             </div>
           </label>
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <SelectField className="w-[156px] max-w-full shrink-0">
+          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
             결과
             <Select value={outcome || ALL} onValueChange={(value) => setOutcome(value === ALL ? '' : value)}>
               <SelectTrigger aria-label="결과" className="w-full">
@@ -391,7 +462,7 @@ export function Audit({ userId }: { userId: string }) {
               </SelectContent>
             </Select>
           </SelectField>
-          <SelectField className="w-[156px] max-w-full shrink-0">
+          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
             사용자
             <Select
               value={selectedUserId || ALL}
@@ -411,7 +482,7 @@ export function Audit({ userId }: { userId: string }) {
               </SelectContent>
             </Select>
           </SelectField>
-          <SelectField className="w-[156px] max-w-full shrink-0">
+          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
             프로젝트
             <Select
               value={selectedProjectId || ALL}
@@ -443,12 +514,12 @@ export function Audit({ userId }: { userId: string }) {
         )}
       </form>
       <section id="results" aria-label="감사 조회 결과" className="flex flex-col gap-4" aria-busy={query.isFetching}>
-        {!query.isPending && (
+        {(!query.isPending || retrying) && (
           <p ref={resultFocus} role="status" tabIndex={-1} className="text-muted-foreground text-xs leading-4">
-            {summaryText(applied.mode, failed ? 0 : items.length, query.hasNextPage)}
+            {summaryText(applied.mode, failed || retrying ? 0 : items.length, query.hasNextPage)}
           </p>
         )}
-        {query.isPending && (
+        {query.isPending && !retrying && (
           <AuditNotice
             icon={Clock}
             title="불러오는 중"
@@ -456,15 +527,21 @@ export function Audit({ userId }: { userId: string }) {
             role="status"
           />
         )}
-        {failed && (
+        {failure && (
           <AuditNotice
             icon={TriangleAlert}
             title="불러오지 못했습니다."
-            description={failureDescription(query.error)}
+            description={failureDescription(failure)}
             role="alert"
             failure
             action={
-              <Button variant="outline" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
+              <Button
+                variant="outline"
+                type="button"
+                aria-disabled={query.isFetching || retrying}
+                className={lockedButtonClass}
+                onClick={(event) => retryFailed(event.currentTarget)}
+              >
                 다시 시도
               </Button>
             }
@@ -487,8 +564,9 @@ export function Audit({ userId }: { userId: string }) {
               <Button
                 variant="outline"
                 type="button"
-                disabled={query.isFetchingNextPage}
-                onClick={() => void query.fetchNextPage()}
+                aria-disabled={query.isFetchingNextPage}
+                className={lockedButtonClass}
+                onClick={(event) => retryNextPage(event.currentTarget)}
               >
                 다시 시도
               </Button>
@@ -497,10 +575,11 @@ export function Audit({ userId }: { userId: string }) {
         )}
         {hasResults && query.hasNextPage && !nextPageError && (
           <Button
+            ref={moreButton}
             variant="outline"
-            className="self-start"
-            disabled={query.isFetchingNextPage}
-            onClick={() => void query.fetchNextPage()}
+            className="self-start aria-disabled:opacity-50"
+            aria-disabled={query.isFetchingNextPage}
+            onClick={(event) => loadNextPage(event.currentTarget)}
           >
             더 보기
           </Button>
