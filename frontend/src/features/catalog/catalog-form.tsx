@@ -57,7 +57,7 @@ export function CatalogForm({
   saveDisabled?: boolean
   loadError?: unknown
   onError?: (error: unknown) => boolean
-  children: ReactNode
+  children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
   const client = useQueryClient()
   const navigate = useNavigate()
@@ -133,7 +133,7 @@ export function CatalogForm({
         }
       />
       {!!error && <p role="alert">{catalogError(error)}</p>}
-      {children}
+      {typeof children === 'function' ? children(pending) : children}
     </form>
   )
 }

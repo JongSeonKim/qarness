@@ -78,139 +78,154 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       saveDisabled={available.data === undefined}
       loadError={toolsRefusal ? available.error : undefined}
     >
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="flex min-w-0 flex-col gap-4">
-          <CatalogCard>
-            {initial && <BaseRevision revision={initial.revision} />}
-            <div className="flex min-w-0 flex-col gap-2">
-              <label htmlFor="tc-name" className="text-sm leading-5 font-medium">
-                이름
-              </label>
-              <Input
-                id="tc-name"
-                ref={nameInput}
-                name="name"
-                maxLength={100}
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value)
-                  if (event.target.value.trim()) setNameError(false)
-                }}
-                aria-invalid={nameError ? true : undefined}
-                aria-describedby={nameError ? 'tc-name-error' : undefined}
-              />
-              {nameError && (
-                <p id="tc-name-error" className="text-destructive text-sm leading-5 font-normal">
-                  이름을 입력하세요
-                </p>
-              )}
-            </div>
-          </CatalogCard>
-          <StepEditor ref={stepEditor} initialSteps={initial?.steps} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          {(toolsFailed || retryingTools || !!available.data?.length) && (
+      {(saving) => (
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="flex min-w-0 flex-col gap-4">
             <CatalogCard>
-              <fieldset
-                ref={toolsArea}
-                tabIndex={-1}
-                aria-label="참조 Tool"
-                className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 outline-none focus-visible:outline-none"
-              >
-                <p className="text-sm leading-5 font-semibold">참조 Tool</p>
-                <p className="text-muted-foreground text-xs leading-4">Tool 변경은 새 실행부터 적용됩니다.</p>
-                {toolsFailed ? (
-                  available.isFetching ? (
+              {initial && <BaseRevision revision={initial.revision} />}
+              <div className="flex min-w-0 flex-col gap-2">
+                <label htmlFor="tc-name" className="text-sm leading-5 font-medium">
+                  이름
+                </label>
+                <Input
+                  id="tc-name"
+                  ref={nameInput}
+                  name="name"
+                  maxLength={100}
+                  readOnly={saving}
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value)
+                    if (event.target.value.trim()) setNameError(false)
+                  }}
+                  aria-invalid={nameError ? true : undefined}
+                  aria-describedby={nameError ? 'tc-name-error' : undefined}
+                />
+                {nameError && (
+                  <p id="tc-name-error" className="text-destructive text-sm leading-5 font-normal">
+                    이름을 입력하세요
+                  </p>
+                )}
+              </div>
+            </CatalogCard>
+            <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            {(toolsFailed || retryingTools || !!available.data?.length) && (
+              <CatalogCard>
+                <fieldset
+                  ref={toolsArea}
+                  tabIndex={-1}
+                  aria-label="참조 Tool"
+                  className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 outline-none focus-visible:outline-none"
+                >
+                  <p className="text-sm leading-5 font-semibold">참조 Tool</p>
+                  <p className="text-muted-foreground text-xs leading-4">Tool 변경은 새 실행부터 적용됩니다.</p>
+                  {toolsFailed ? (
+                    available.isFetching ? (
+                      <p role="status">불러오는 중</p>
+                    ) : (
+                      <>
+                        <p role="alert">불러오지 못했습니다.</p>
+                        <div>
+                          <Button variant="outline" type="button" onClick={retryTools}>
+                            다시 시도
+                          </Button>
+                        </div>
+                      </>
+                    )
+                  ) : retryingTools ? (
                     <p role="status">불러오는 중</p>
                   ) : (
-                    <>
-                      <p role="alert">불러오지 못했습니다.</p>
-                      <div>
-                        <Button variant="outline" type="button" onClick={retryTools}>
-                          다시 시도
-                        </Button>
-                      </div>
-                    </>
-                  )
-                ) : retryingTools ? (
-                  <p role="status">불러오는 중</p>
-                ) : (
-                  <div className="flex min-w-0 flex-col gap-2">
-                    {available.data?.map((tool) => (
-                      <label className="flex items-center gap-2" key={tool.id}>
-                        <input
-                          type="checkbox"
-                          name="tool"
-                          value={tool.id}
-                          defaultChecked={initial?.toolIds.includes(tool.id)}
-                        />
-                        {tool.name}
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </fieldset>
-            </CatalogCard>
-          )}
-          <CatalogCard>
-            <Button
-              variant="ghost"
-              type="button"
-              className="aria-expanded:hover:bg-muted self-start aria-expanded:bg-transparent"
-              aria-expanded={outlineOpen}
-              aria-controls="tc-outline-panel"
-              onClick={() => setOutlineOpen((open) => !open)}
-            >
-              개요 (선택)
-            </Button>
-            {outlineOpen && (
-              <div id="tc-outline-panel" className="flex min-w-0 flex-col gap-2">
-                <label htmlFor="tc-outline" className="text-sm leading-5 font-normal">
-                  개요
-                </label>
-                <Textarea
-                  id="tc-outline"
-                  name="outline"
-                  maxLength={60000}
-                  value={outline}
-                  onChange={(event) => setOutline(event.target.value)}
-                  className="min-h-[130px] font-mono text-sm leading-5"
-                />
-              </div>
+                    <div className="flex min-w-0 flex-col gap-2">
+                      {available.data?.map((tool) => (
+                        <label className="flex min-w-0 items-start gap-2" key={tool.id}>
+                          <input
+                            type="checkbox"
+                            name="tool"
+                            value={tool.id}
+                            defaultChecked={initial?.toolIds.includes(tool.id)}
+                            aria-disabled={saving || undefined}
+                            className="mt-0.5 shrink-0"
+                            onClick={(event) => {
+                              if (saving) event.preventDefault()
+                            }}
+                            onKeyDown={(event) => {
+                              if (saving && event.key === ' ') event.preventDefault()
+                            }}
+                          />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">{tool.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </fieldset>
+              </CatalogCard>
             )}
-          </CatalogCard>
-          <CatalogCard aria-label="실행 설정">
-            <div className="flex min-w-0 items-center gap-2">
-              <Checkbox
-                id="tc-exclusive"
-                checked={exclusive}
-                onCheckedChange={(checked) => setExclusive(checked === true)}
-              />
-              <label htmlFor="tc-exclusive" className="cursor-pointer text-sm leading-5 font-normal">
-                단독 실행
-              </label>
-            </div>
-            <div className="self-start">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="ghost" type="button">
-                    단독 실행 도움말
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="start" sideOffset={10} className="w-[320px] max-w-[calc(100vw-32px)]">
-                  <div className="flex flex-col gap-3 text-sm leading-5">
-                    <p>
-                      이 TC를 실행하는 사람의 다른 실행이 모두 끝나면 이 TC만 시작합니다. 이 TC가 끝날 때까지 그 사람의
-                      다음 실행은 기다립니다.
-                    </p>
-                    <p>실행 한도를 시험하거나 공용 데이터를 바꿔 다른 실행과 겹치면 결과가 달라지는 TC에 켜세요.</p>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            </div>
-          </CatalogCard>
+            <CatalogCard>
+              <Button
+                variant="ghost"
+                type="button"
+                className="aria-expanded:hover:bg-muted self-start aria-expanded:bg-transparent"
+                aria-expanded={outlineOpen}
+                aria-controls="tc-outline-panel"
+                onClick={() => setOutlineOpen((open) => !open)}
+              >
+                개요 (선택)
+              </Button>
+              {outlineOpen && (
+                <div id="tc-outline-panel" className="flex min-w-0 flex-col gap-2">
+                  <label htmlFor="tc-outline" className="text-sm leading-5 font-normal">
+                    개요
+                  </label>
+                  <Textarea
+                    id="tc-outline"
+                    name="outline"
+                    maxLength={60000}
+                    readOnly={saving}
+                    value={outline}
+                    onChange={(event) => setOutline(event.target.value)}
+                    className="min-h-[130px] font-mono text-sm leading-5"
+                  />
+                </div>
+              )}
+            </CatalogCard>
+            <CatalogCard aria-label="실행 설정">
+              <div className="flex min-w-0 items-center gap-2">
+                <Checkbox
+                  id="tc-exclusive"
+                  checked={exclusive}
+                  aria-disabled={saving || undefined}
+                  onCheckedChange={(checked) => {
+                    if (!saving) setExclusive(checked === true)
+                  }}
+                />
+                <label htmlFor="tc-exclusive" className="cursor-pointer text-sm leading-5 font-normal">
+                  단독 실행
+                </label>
+              </div>
+              <div className="self-start">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="ghost" type="button">
+                      단독 실행 도움말
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" sideOffset={10} className="w-[320px] max-w-[calc(100vw-32px)]">
+                    <div className="flex flex-col gap-3 text-sm leading-5">
+                      <p>
+                        이 TC를 실행하는 사람의 다른 실행이 모두 끝나면 이 TC만 시작합니다. 이 TC가 끝날 때까지 그
+                        사람의 다음 실행은 기다립니다.
+                      </p>
+                      <p>실행 한도를 시험하거나 공용 데이터를 바꿔 다른 실행과 겹치면 결과가 달라지는 TC에 켜세요.</p>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+            </CatalogCard>
+          </div>
         </div>
-      </div>
+      )}
     </CatalogForm>
   )
 }

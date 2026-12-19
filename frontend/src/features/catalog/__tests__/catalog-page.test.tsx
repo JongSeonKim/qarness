@@ -1567,7 +1567,7 @@ test('끌기 취소, 목록 밖 놓기, 파일 끌어놓기는 단계 순서와 
   expect(screen.getByLabelText('S1 본문')).toHaveValue('본문1')
 })
 
-test('목록 간격에 놓아도 선이 가리키는 자리로 단계를 옮긴다', async () => {
+test('목록 간격에 놓아도 포인터 위치로 놓을 자리를 다시 계산해 선 자리로 옮긴다', async () => {
   server.use(
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
   )
@@ -1586,23 +1586,128 @@ test('목록 간격에 놓아도 선이 가리키는 자리로 단계를 옮긴�
     setData: vi.fn(),
     getData: vi.fn(() => ''),
   }
-  target.getBoundingClientRect = () => ({
-    top: 100,
+  const rect = (top: number) => ({
+    top,
     height: 48,
     left: 0,
     right: 300,
-    bottom: 148,
+    bottom: top + 48,
     width: 300,
     x: 0,
-    y: 100,
+    y: top,
     toJSON: () => ({}),
   })
-  fireDrag(handle!, 'dragstart', dataTransfer, 110)
-  fireDrag(target, 'dragover', dataTransfer, 140)
+  stepRow('첫 단계').getBoundingClientRect = () => rect(100)
+  stepRow('둘째 단계').getBoundingClientRect = () => rect(156)
+  stepRow('셋째 단계').getBoundingClientRect = () => rect(212)
+
+  fireDrag(handle!, 'dragstart', dataTransfer, 250)
+  fireDrag(target, 'dragover', dataTransfer, 250)
   expect(dropLines()).toHaveLength(1)
-  fireDrag(list!, 'drop', dataTransfer, 110)
-  fireDrag(handle!, 'dragend', dataTransfer, 110)
-  expect(stepTitles()).toEqual(['둘째 단계', '셋째 단계', '첫 단계'])
+  fireDrag(list!, 'dragover', dataTransfer, 208)
+  fireDrag(list!, 'drop', dataTransfer, 208)
+  fireDrag(handle!, 'dragend', dataTransfer, 208)
+  expect(stepTitles()).toEqual(['둘째 단계', '첫 단계', '셋째 단계'])
+})
+
+test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 막고 실패하면 다시 편집할 수 있다', async () => {
+  const started = holdResponse()
+  const finish = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+      started.release()
+      await finish.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await screen.findByRole('checkbox', { name: tool.name })
+  const titleInput = screen.getByLabelText('제목')
+  const form = titleInput.closest('form')
+  expect(form).not.toBeNull()
+  titleInput.focus()
+  fireEvent.submit(form!)
+  await started.pending
+  const up = screen.getByRole('button', { name: 'S2 위로' })
+  await waitFor(() => expect(up).toHaveAttribute('aria-disabled', 'true'))
+  expect(screen.getByRole('button', { name: '+ 단계 추가' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByRole('button', { name: 'S1 삭제' })).toHaveAttribute('aria-disabled', 'true')
+  expect(titleInput).toHaveProperty('readOnly', true)
+  expect(titleInput).toHaveFocus()
+  await input.type(titleInput, ' 변경')
+  expect(titleInput).toHaveValue('첫 단계')
+  await input.click(up)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+  expect(up).toHaveFocus()
+  const exclusive = screen.getByRole('checkbox', { name: '단독 실행' })
+  const refTool = screen.getByRole('checkbox', { name: tool.name })
+  expect(exclusive).toHaveAttribute('aria-disabled', 'true')
+  expect(refTool).toHaveAttribute('aria-disabled', 'true')
+  await input.click(exclusive)
+  await input.click(refTool)
+  expect(exclusive).not.toBeChecked()
+  expect(refTool).not.toBeChecked()
+
+  finish.release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  await waitFor(() => expect(up).not.toHaveAttribute('aria-disabled'))
+  expect(titleInput).toHaveProperty('readOnly', false)
+  expect(refTool).toHaveFocus()
+  await input.click(up)
+  expect(stepTitles()).toEqual(['둘째 단계', '첫 단계', '셋째 단계'])
+  await input.click(exclusive)
+  await input.click(refTool)
+  expect(exclusive).toBeChecked()
+  expect(refTool).toBeChecked()
+  titleInput.focus()
+  await input.type(titleInput, ' 고침')
+  expect(titleInput).toHaveValue('첫 단계 고침')
+})
+
+test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을 막고 실패하면 다시 편집할 수 있다', async () => {
+  const started = holdResponse()
+  const finish = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+      started.release()
+      await finish.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })
+  const name = screen.getByLabelText('이름')
+  const trigger = screen.getByRole('combobox', { name: '실행에 필요한 브라우저' })
+  const form = name.closest('form')
+  expect(form).not.toBeNull()
+  name.focus()
+  fireEvent.submit(form!)
+  await started.pending
+  const save = screen.getByRole('button', { name: '저장' })
+  await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'true'))
+  expect(name).toHaveProperty('readOnly', true)
+  expect(screen.getByLabelText('용도')).toHaveProperty('readOnly', true)
+  expect(screen.getByLabelText('사용법')).toHaveProperty('readOnly', true)
+  expect(trigger).toHaveAttribute('aria-disabled', 'true')
+  expect(name).toHaveFocus()
+  await input.type(name, ' 변경')
+  expect(name).toHaveValue(tool.name)
+  await input.click(trigger)
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+  finish.release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+  expect(name).toHaveProperty('readOnly', false)
+  expect(trigger).not.toHaveAttribute('aria-disabled')
+  await input.click(trigger)
+  expect(await screen.findByRole('listbox')).toBeVisible()
 })
 
 test('끌던 행으로 돌아오거나 끄는 도중 단계를 삭제하면 놓기 선과 끌기 상태를 지운다', async () => {
