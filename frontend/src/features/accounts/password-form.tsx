@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react'
 
 import { AccountError, changePassword, logout } from '@/api/accounts'
 import { Button } from '@/ui/button'
+import { EntryCard } from '@/ui/entry-card'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 
@@ -73,9 +74,8 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
   }
 
   const Heading = restricted ? 'h1' : 'h2'
-
-  return (
-    <form className="account-card stack" onSubmit={submit}>
+  const form = (
+    <form className={restricted ? 'stack' : 'account-card stack'} onSubmit={submit}>
       <Heading>암호 바꾸기</Heading>
       {!expired && (
         <>
@@ -114,4 +114,6 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
       )}
     </form>
   )
+
+  return restricted ? <EntryCard>{form}</EntryCard> : form
 }

@@ -117,7 +117,7 @@
 
 @layer components {
   .entry-layout {
-    @apply grid min-h-screen place-items-center p-6;
+    @apply bg-sidebar grid min-h-screen place-items-center p-6;
   }
   .stack {
     @apply flex flex-col gap-4;
