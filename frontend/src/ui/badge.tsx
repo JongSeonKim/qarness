@@ -7,6 +7,7 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
+        success: 'border-success-border bg-success text-success-foreground',
         danger: 'border-danger-border bg-danger text-danger-foreground',
         warning: 'border-warning-border bg-warning text-warning-foreground',
         neutral: 'border-neutral-border bg-neutral text-neutral-foreground',
