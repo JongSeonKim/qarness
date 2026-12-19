@@ -45,6 +45,18 @@ async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[Proj
     return list(starmap(ProjectSummary, await db.execute(query.order_by(Project.name, Project.id))))
 
 
+async def list_project_target_urls(db: AsyncSession, project_ids: list[UUID]) -> dict[UUID, dict[str, str]]:
+    rows = await db.execute(
+        select(SutTarget.project_id, SutTarget.name, SutTarget.url)
+        .where(SutTarget.project_id.in_(project_ids))
+        .order_by(SutTarget.project_id, SutTarget.name)
+    )
+    urls: dict[UUID, dict[str, str]] = {}
+    for project_id, name, url in rows:
+        urls.setdefault(project_id, {})[name] = url
+    return urls
+
+
 async def page_projects(
     db: AsyncSession, scope: list[UUID] | None, after: UUID | None, limit: int
 ) -> list[tuple[UUID, str, str]]:
