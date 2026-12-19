@@ -1195,6 +1195,8 @@ export interface components {
             /** Rejectionreason */
             rejectionReason?: string | null;
             applied?: components["schemas"]["AppliedRevision"] | null;
+            /** Decidedbyemail */
+            decidedByEmail?: string | null;
             /** Base */
             base: components["schemas"]["CaseOutput"] | components["schemas"]["ToolOutput"] | null;
             /** Current */
@@ -1269,6 +1271,8 @@ export interface components {
             /** Rejectionreason */
             rejectionReason?: string | null;
             applied?: components["schemas"]["AppliedRevision"] | null;
+            /** Decidedbyemail */
+            decidedByEmail?: string | null;
         };
         /** Providers */
         Providers: {

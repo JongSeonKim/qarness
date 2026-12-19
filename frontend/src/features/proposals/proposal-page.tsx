@@ -7,10 +7,12 @@ import { AccountError, tabUser } from '@/api/accounts'
 import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { AgentMarkdown } from '@/ui/agent-markdown'
+import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
+import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Textarea } from '@/ui/textarea'
 
-import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
+import { entityLabels, proposalError, stateBadgeVariants, stateLabels, submitterLabels } from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
 
 function Definition({ title, data }: { title: string; data: Record<string, unknown> }) {
@@ -197,6 +199,7 @@ export function ProposalPage({
   const row = denied ? undefined : proposal.data
   const result = decision.data
   const state = result?.state ?? row?.state
+  const stateBadge = state ? stateBadgeVariants[state] : null
   const showRejectDialog = rejecting && state === 'pending'
   const applied = result?.applied ?? row?.applied
   const rejectionReason = result?.rejectionReason ?? row?.rejectionReason
@@ -219,7 +222,7 @@ export function ProposalPage({
               {row.proposalKey} {row.name}
             </h1>
             <span className="rounded-full bg-zinc-100 px-2 py-1 text-sm">{submitterLabels[row.submitterKind]}</span>
-            <span>{stateLabels[state]}</span>
+            {stateBadge ? <Badge variant={stateBadge}>{stateLabels[state]}</Badge> : <span>{stateLabels[state]}</span>}
           </div>
           <dl className="grid gap-2 rounded-md border bg-white p-4 sm:grid-cols-2">
             <div>
@@ -245,6 +248,15 @@ export function ProposalPage({
             {row.current && <Definition title="현재" data={row.current} />}
             <Definition title="제안 내용" data={row.replacement} />
           </div>
+          {state !== 'pending' && row.decidedByEmail && row.decidedAt && (
+            <div className="flex flex-wrap items-center gap-2 text-sm leading-5">
+              <Badge variant={stateBadge ?? 'neutral'}>{stateLabels[state]}</Badge>
+              <span className="min-w-0 break-words break-keep">· {row.decidedByEmail} ·</span>
+              <time dateTime={row.decidedAt} title={formatDateTime(row.decidedAt)} className="whitespace-nowrap">
+                {formatShortDateTime(row.decidedAt)}
+              </time>
+            </div>
+          )}
           {applied && (
             <p role="status">
               <RevisionLink proposal={row} applied={applied} />
