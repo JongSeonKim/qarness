@@ -1,6 +1,8 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { cn } from 'cn'
+import type { ComponentProps, FormEvent, ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
@@ -18,8 +20,12 @@ export function CatalogEditHeading({ title, actions }: { title: string; actions?
   )
 }
 
-export function CatalogCard({ children }: { children: ReactNode }) {
-  return <section className="bg-card flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]">{children}</section>
+export function CatalogCard({ children, className, ...props }: ComponentProps<'section'>) {
+  return (
+    <section className={cn('bg-card flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]', className)} {...props}>
+      {children}
+    </section>
+  )
 }
 
 export function BaseRevision({ revision }: { revision: number }) {

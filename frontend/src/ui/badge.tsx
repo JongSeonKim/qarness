@@ -8,6 +8,7 @@ const badgeVariants = cva(
     variants: {
       variant: {
         danger: 'border-danger-border bg-danger text-danger-foreground',
+        outline: 'border-border bg-card text-foreground',
         warning: 'border-warning-border bg-warning text-warning-foreground',
         neutral: 'border-neutral-border bg-neutral text-neutral-foreground',
       },
