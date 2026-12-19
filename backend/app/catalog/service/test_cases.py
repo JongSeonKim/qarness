@@ -48,7 +48,7 @@ async def _case_view(
         tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
         tuple(tool_ids),
     )
-    return CaseView(head.id, head.key, revision.revision, content)
+    return CaseView(head.id, head.key, revision.revision, content, revision.created_by, revision.created_at)
 
 
 async def read_case(
@@ -140,6 +140,8 @@ async def _save_case(
             tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
             content.tool_ids,
         ),
+        revision.created_by,
+        revision.created_at,
     )
 
 

@@ -10,6 +10,7 @@ from backend.app.catalog.schema.definitions import Markdown, Name
 from backend.app.catalog.schema.definitions import ToolInput as ToolInput
 from backend.app.catalog.service import projects
 from backend.app.console.schema import WireModel, WireOutput
+from backend.app.console.schema.accounts import EmailOutput  # ruff:ignore[typing-only-first-party-import]
 from backend.app.console.schema.timestamps import UtcOutput  # ruff:ignore[typing-only-first-party-import]
 
 
@@ -173,6 +174,19 @@ class ToolOutput(CatalogFields):
     purpose: str
     requires_browser_session: bool
     body_markdown: str
+
+
+class RevisionSaveFields(WireOutput):
+    saved_by_email: EmailOutput
+    saved_at: UtcOutput
+
+
+class CaseDetail(CaseOutput, RevisionSaveFields):
+    pass
+
+
+class ToolDetail(ToolOutput, RevisionSaveFields):
+    pass
 
 
 class ToolListItem(ToolOutput):

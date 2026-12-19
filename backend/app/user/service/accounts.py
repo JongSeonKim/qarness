@@ -69,6 +69,12 @@ async def is_web_account(db: AsyncSession, account_id: UUID) -> bool:
     return await accounts_crud.is_web_account(db, account_id)
 
 
+async def account_email(db: AsyncSession, account_id: UUID) -> str:
+    email = await accounts_crud.read_account_email(db, account_id)
+    assert email is not None
+    return email
+
+
 async def consume_temporary_password(db: AsyncSession, account_id: UUID, now: datetime) -> None:
     (await accounts_crud.read_account(db, account_id)).temporary_password_used_at = now
 
