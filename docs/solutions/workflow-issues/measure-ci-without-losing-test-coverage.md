@@ -16,7 +16,7 @@ tags: [github-actions, pytest, xdist, postgresql, vitest, mutation-testing]
 
 ## 배경
 
-CI 시간을 줄이는 변경은 **가장 늦게 끝나는 필수 잡의 경과 시간**과 **기존 결함을 여전히 잡는지**를 함께 봐야 한다. #56의 작업에서는 검사 범위와 필수 잡을 보존하고, 일괄 재시도·타임아웃 완화·skip 없이 변경별로 실측했다. 시작 실행은 전체 455초에 시험 한 건이 실패했고, 해당 잡만 재실행했을 때 `controller-tests`는 379초였다. 종료 시점 main 실행은 전체 155초에 성공했고 두 시험 샤드는 각각 103초와 110초였다. 실패한 전체 실행과 성공한 전체 실행의 비교는 전후 규모를 보여준다. 성공한 전체 실행끼리 통제해 얻은 개선율은 확인하지 못했다. [#56 종료 댓글](https://github.com/JongSeonKim/qarness/issues/56#issuecomment-7856824707) · [시작 실행 1차](https://github.com/JongSeonKim/qarness/actions/runs/50307376268/attempts/1) · [시작 실행 재실행](https://github.com/JongSeonKim/qarness/actions/runs/50307376268/attempts/2) · [종료 실행](https://github.com/JongSeonKim/qarness/actions/runs/50413909015)
+CI를 줄일 때는 **가장 늦게 끝나는 필수 잡의 경과 시간**과 **기존 결함을 여전히 잡는지**를 함께 본다. #56은 검사 범위와 필수 잡을 보존하고 일괄 재시도·타임아웃 완화·skip 없이 변경별로 실측했다. 시작 실행은 455초에 실패했고, 재실행에서는 `controller-tests`(379초)와 후속 `result`가 다시 돌았다. 마지막 main은 155초에 성공했고 두 샤드는 103초와 110초였다. 성공한 전체 실행끼리 통제해 얻은 개선율은 확인하지 못했다. [#56 종료 댓글](https://github.com/JongSeonKim/qarness/issues/56#issuecomment-7856824707) · [시작 실행 1차](https://github.com/JongSeonKim/qarness/actions/runs/50307376268/attempts/1) · [시작 실행 재실행](https://github.com/JongSeonKim/qarness/actions/runs/50307376268/attempts/2) · [종료 실행](https://github.com/JongSeonKim/qarness/actions/runs/50413909015)
 
 ## 방법
 
@@ -34,7 +34,7 @@ CI 시간을 줄이는 변경은 **가장 늦게 끝나는 필수 잡의 경과 
 
 ### 빨라진 경로에서 실패가 전달되는지 확인한다
 
-- xdist에서는 모든 시험 본문이 통과한 뒤에도 워커가 실패할 수 있다. `pytest_sessionfinish`의 늦은 실패는 xdist가 부모에게 성공을 알린 뒤에 일어날 수 있고, 최종 pytest 반환값을 성공으로 기록한 직후에도 프로세스가 강제 종료될 수 있다. `ControllerShard.finish`는 xdist 정리가 끝난 뒤 워커의 최종 반환 기록과 로컬 프로세스 종료 코드가 둘 다 0인지 확인한다. 하나라도 없거나 실패하면 샤드가 실패하고 성공 보고서와 다음 실행의 시간 기록이 남지 않는다. 집계는 같은 수집 목록을 기준으로 각 노드가 두 샤드에서 합쳐 정확히 한 번 완료됐는지 확인한다. pytest·xdist·execnet을 올릴 때 [샤드 회귀 시험](../../../tests/unit/ci/test_controller_shard.py)의 늦은 실패, 기록 누락, 기록 직후 강제 종료 사례를 다시 확인한다. [#67](https://github.com/JongSeonKim/qarness/pull/67)
+- xdist가 성공을 알린 뒤 `pytest_sessionfinish`가 실패하거나, pytest가 성공을 기록한 직후 워커가 강제 종료될 수 있다. `ControllerShard.finish`는 워커 정리 후 최종 반환 기록과 실제 프로세스 종료 코드가 둘 다 0일 때만 새 성공 보고서를 쓴다. 부분 재실행에서는 이전 시도의 성공 보고서가 남을 수 있다. `result`는 현재 실행의 필수 잡 성공 여부를 먼저 확인한 뒤 보고서의 수집 목록과 노드별 완료 횟수를 검증한다. 의존성 갱신 시 [샤드 회귀 시험](../../../tests/unit/ci/test_controller_shard.py)을 확인한다. [#67](https://github.com/JongSeonKim/qarness/pull/67)
 - PR 경로 선택에서는 생략해도 안전하다고 확인한 경로만 명시한다. `.github/scripts/ci_paths.py`의 `scopes`는 분류되지 않은 경로가 하나라도 있으면 전체 검사를 선택한다. 알려진 경로와 섞인 변경도 확인한다. main과 merge group의 전체 검사 조건은 유지한다. 새 문서 디렉터리도 명시적으로 분류하기 전에는 전체 검사 대상이다. [#69](https://github.com/JongSeonKim/qarness/pull/69)
 - 시험을 고치거나 합칠 때는 임시 복제본에서 같은 결함을 전후에 하나씩 주입하고 **어떤 계약을 어느 시험이 여전히 잡는지** 비교한다. 실패 건수는 매개변수 병합으로 달라질 수 있다. 실행 줄 집합이 같아도 입력·응답·권한의 단언은 달라질 수 있으므로 커버리지로 결함 검출력을 대신 판단할 수 없다. [#72 변이 비교](https://github.com/JongSeonKim/qarness/pull/72) · [#78 변이 비교](https://github.com/JongSeonKim/qarness/pull/78)
 
@@ -42,11 +42,11 @@ CI 시간을 줄이는 변경은 **가장 늦게 끝나는 필수 잡의 경과 
 
 | 변경 | 관측 결과와 판단 |
 | --- | --- |
-| 워커 DB 재사용 | 로컬 전체 pytest는 64.98초에서 최종 56.79초, CI 잡은 성공 재실행 379초에서 354초로 줄었다. 로컬 대비 CI 효과는 작았고 초기 목표에는 미치지 못했다. [#62](https://github.com/JongSeonKim/qarness/pull/62) · [#57 실측](https://github.com/JongSeonKim/qarness/issues/57#issuecomment-7844325961) |
+| 워커 DB 재사용과 CI 전용 PostgreSQL 설정 | #62는 DB 재사용과 PostgreSQL 설정·헬스체크를 함께 바꿨다. 로컬 전체 pytest는 64.98→56.79초, CI 잡은 379→354초였다. DB 재사용만의 효과는 분리해 확인하지 못했다. [#62](https://github.com/JongSeonKim/qarness/pull/62) · [#57 실측](https://github.com/JongSeonKim/qarness/issues/57#issuecomment-7844325961) |
 | 앱·S3 재사용, 경량 Argon2, xdist 배정 변경 | DB 재사용 뒤 354초였던 CI 잡이 이 묶음과 동시성 시험 복구 뒤 135초가 됐다. 앱 재사용과 Argon2 각각의 CI 효과는 분리해 확인하지 못했다. [#63](https://github.com/JongSeonKim/qarness/pull/63) · [복구 실행](https://github.com/JongSeonKim/qarness/actions/runs/50331305640) |
 | 설치 wheel 병렬화와 서비스 준비 중첩 | wheel 잡은 119초에서 88초로 줄었다. 로컬 macOS의 wheel 시험 자체는 35.30초에서 11.55초로 줄었지만 그 수치로 CI 잡 시간을 예측할 수 없다. 2 vCPU 러너에서 같은 시험 구성의 controller pytest도 연속 실행에서 73.5초와 90.8초로 달랐다. [#65](https://github.com/JongSeonKim/qarness/pull/65) · [#59 실측](https://github.com/JongSeonKim/qarness/issues/59#issuecomment-7846363972) |
 | 검사 병렬화, BuildKit 캐시, 컨트롤러 샤딩 | 이미지 잡은 기준 49초, 캐시 적재 103초, 적중 32초였고 검사 잡은 기준 68초에서 후속 실행 54초·70초로 흔들렸다. 당시 전체 시간은 시험 잡이 좌우했다. 샤딩 뒤 관측한 전체 시간은 142~154초였다. 시간 기록으로 배정한 실행에서도 샤드 사이에 18초 차이가 났다. [#66](https://github.com/JongSeonKim/qarness/pull/66) · [#60 실측](https://github.com/JongSeonKim/qarness/issues/60#issuecomment-7846860862) · [#61 실측](https://github.com/JongSeonKim/qarness/issues/61#issuecomment-7852461496) |
-| 시험 준비·중복 정리 | 정상 샤드 보고서 재사용, 오류 페이지 최소 시드, 도움말 별칭 행렬 병합, 시간 파서와 잡 연결 시험 분리, 초기 Git 저장소 복사는 대상 비용을 줄이는 변경이었다. 전체 CI 단축은 변경별로 확인하지 못했다. 순서·작업자 배치에 따라 재사용률과 벽시계 시간이 달라진다. [#70](https://github.com/JongSeonKim/qarness/pull/70) · [#71](https://github.com/JongSeonKim/qarness/pull/71) · [#72](https://github.com/JongSeonKim/qarness/pull/72) · [#74](https://github.com/JongSeonKim/qarness/pull/74) · [#75](https://github.com/JongSeonKim/qarness/pull/75) |
+| 시험 준비·중복 정리 | #71 PR에서 오류 페이지 시드 축소의 단독 중앙값은 3.132→2.700 작업자초였지만, 샤드 내 대상 작업자초는 두 번 모두 늘었다. 리뷰 보고의 별도 전체 샤드 비교에서는 1.870→1.734초, 1.742→1.537초로 줄었다. 단독 측정만으로 전체 효과를 판단할 수 없으며, 변경별 CI 단축은 확인하지 못했다. [#70](https://github.com/JongSeonKim/qarness/pull/70) · [#71](https://github.com/JongSeonKim/qarness/pull/71) · [#72](https://github.com/JongSeonKim/qarness/pull/72) · [#74](https://github.com/JongSeonKim/qarness/pull/74) · [#75](https://github.com/JongSeonKim/qarness/pull/75) |
 | 설치 프로세스 공유와 경량 이미지 | wheel 프로세스 공유는 대상 작업자초를 13.9% 줄였으나 전체 wheel 중앙값은 10.23초에서 10.43초로 늘어 닫았다. SeaweedFS 경량 이미지는 로컬 준비 시간을 8.55초에서 7.56초로 줄였지만 PostgreSQL 이미지 pull이 마지막인 잡도 있었고, 별도 게시·관리 비용을 감안해 닫았다. GitHub 러너에서 후보 이미지의 이득은 확인하지 못했다. [#76 종료 댓글](https://github.com/JongSeonKim/qarness/pull/76#issuecomment-7856154115) · [#79 종료 댓글](https://github.com/JongSeonKim/qarness/pull/79#issuecomment-7856576055) |
 
 ## 적용 범위
@@ -56,7 +56,7 @@ CI 시간을 줄이는 변경은 **가장 늦게 끝나는 필수 잡의 경과 
 
 ## 결함 검출력 비교 사례
 
-- **프로젝트 조회.** #77에서 프로젝트 캐시를 먼저 채운 승인 시험은 PR 검사 통과 후 병합됐다. 이후 프로젝트 조회를 끄는 변이를 넣자 계속 통과했다. #78 리뷰 당시의 변경도 일반 사용자 조회와 지정 프로젝트 조회를 차단하는 결함을 놓쳤다. 최종 시험은 빈 QueryClient에서 시작해 실제 화면의 `GET /projects` 요청을 MSW로 응답하고 [waitForProjects](../../../frontend/src/test/wait-for-projects.ts)로 조회 처리를 기다린다. 로딩을 검증할 때는 요청이 도착한 뒤 응답을 보류한다. 최종본은 조회 차단·빈 프로젝트 ID 요청을 잡았고, 응답을 1.2초 늦춰도 기존 화면 검증은 통과했다. [#77](https://github.com/JongSeonKim/qarness/pull/77) · [#78](https://github.com/JongSeonKim/qarness/pull/78)
+- **프로젝트 조회.** #77 리뷰는 응답 지연과 화면 동작을 확인해 머지 가능으로 판정했다(리뷰 보고). 조회를 끄는 변이는 당시 검증에서 빠졌다. CI와 리뷰를 통과한 뒤 #78에서 미리 채운 캐시가 조회 결함을 가린 사실이 드러났다. 불안정 시험을 고칠 때는 같은 조회 차단 변이를 변경 전후에 넣어 두 버전 모두 실패하는지 확인한다. 최종 시험은 빈 QueryClient에서 화면이 보낸 `GET /projects`를 MSW로 응답하고 [waitForProjects](../../../frontend/src/test/wait-for-projects.ts)로 처리를 기다려 조회 차단과 빈 프로젝트 ID 요청을 잡았다. [#77](https://github.com/JongSeonKim/qarness/pull/77) · [#78](https://github.com/JongSeonKim/qarness/pull/78)
 - **도움말 별칭.** 감사에서는 상태 조회를 금지하는 시험이 조회 결과만 바꿔 같은 URL과 메서드를 반복하는 점을 발견했다. #72는 해당 중복을 합치고 조회 금지와 메서드·URL 조합을 보존했다. 같은 변이를 전후에 한 번씩 적용했을 때 리다이렉트 상태 코드와 쿼리 전달 결함은 별칭 시험이 계속 잡았다. `Cache-Control`을 지운 변이는 별칭 시험에서 전후 모두 통과했고, 별도로 유지한 진입 게이트 시험 6건에서 전후 모두 실패했다. [#72 측정과 변이 표](https://github.com/JongSeonKim/qarness/pull/72)
 
 ## 관련 자료
