@@ -252,6 +252,8 @@ test('승인 뒤 결과 링크로 나갔다가 다시 읽기 전에 돌아와도
         bodyMarkdown: '승인 당시 내용',
       }),
     ),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
   )
   const { queryClient, input, router } = show(`/proposals/${proposalId}?project=${project.id}`)
   await waitForProjects(queryClient, user.id)
