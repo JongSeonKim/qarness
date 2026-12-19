@@ -3,11 +3,14 @@ from typing import TYPE_CHECKING
 from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.console.schema.catalog import (
     CaseOutput,
+    CatalogItem,
     ProjectDetail,
     ProjectMember,
+    ReferencedTool,
     StepView,
     TargetList,
     TargetView,
+    ToolListItem,
     ToolOutput,
 )
 from backend.app.user.service import accounts, sessions
@@ -63,6 +66,17 @@ def case_output(view: test_cases.CaseView | None) -> CaseOutput:
     )
 
 
+def case_list_item(item: test_cases.CaseListItem) -> CatalogItem:
+    return CatalogItem(
+        id=item.id,
+        key=item.key,
+        name=item.name,
+        revision=item.revision,
+        tools=[ReferencedTool(id=tool.id, name=tool.name) for tool in item.tools],
+        updated_at=item.updated_at,
+    )
+
+
 def tool_output(view: tools.ToolView | None) -> ToolOutput:
     if view is None:
         raise ContractFailureError('NOT_FOUND')
@@ -75,4 +89,19 @@ def tool_output(view: tools.ToolView | None) -> ToolOutput:
         purpose=content.purpose,
         requires_browser_session=content.requires_browser_session,
         body_markdown=content.body_markdown,
+    )
+
+
+def tool_list_item(item: tools.ToolListItem) -> ToolListItem:
+    view = item.view
+    content = view.content
+    return ToolListItem(
+        id=view.id,
+        key=view.key,
+        name=content.name,
+        revision=view.revision,
+        purpose=content.purpose,
+        requires_browser_session=content.requires_browser_session,
+        body_markdown=content.body_markdown,
+        used_by_tc_count=item.used_by_tc_count,
     )
