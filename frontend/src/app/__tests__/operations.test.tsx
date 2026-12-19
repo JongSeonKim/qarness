@@ -92,7 +92,8 @@ function showRoute(path: string) {
 
 async function chooseOption(input: ReturnType<typeof userEvent.setup>, label: string, option: string) {
   await input.click(screen.getByRole('combobox', { name: label }))
-  await input.click(await screen.findByRole('option', { name: option }))
+  const listbox = await screen.findByRole('listbox', { name: label })
+  await input.click(within(listbox).getByRole('option', { name: option }))
 }
 
 test('감사의 기본 기간을 유지하면서 다음 페이지를 열고 요청 ID로 전체 기간을 조회한다', async () => {

@@ -101,7 +101,8 @@ function show(path: string) {
 
 async function chooseOption(input: ReturnType<typeof userEvent.setup>, label: string, option: string) {
   await input.click(screen.getByRole('combobox', { name: label }))
-  await input.click(await screen.findByRole('option', { name: option }))
+  const listbox = await screen.findByRole('listbox', { name: label })
+  await input.click(within(listbox).getByRole('option', { name: option }))
 }
 
 async function showList(path: string) {
@@ -409,7 +410,8 @@ test('고른 프로젝트가 없는 프로젝트 주소로 바뀌면 프로젝�
   const { queryClient, input, router } = show('/proposals?project=missing')
   await waitForProjects(queryClient, user.id)
   await input.click(await screen.findByRole('combobox', { name: '프로젝트' }))
-  await input.click(await screen.findByRole('option', { name: project.name }))
+  const projectListbox = await screen.findByRole('listbox', { name: '프로젝트' })
+  await input.click(within(projectListbox).getByRole('option', { name: project.name }))
   expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent(project.name)
   await act(() =>
     router.navigate({

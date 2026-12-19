@@ -39,7 +39,7 @@ function MemberAccess({ userId, member, projects }: { userId: string; member: Us
           <SelectTrigger aria-label="역할" className="w-full">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent aria-label="역할">
             <SelectItem value="admin">관리자</SelectItem>
             <SelectItem value="user">사용자</SelectItem>
           </SelectContent>

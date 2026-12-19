@@ -60,7 +60,7 @@ export function ProposalsPage({
               <SelectTrigger aria-label="프로젝트" className="w-full">
                 <SelectValue placeholder="프로젝트 선택" />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent aria-label="프로젝트">
                 {projects.data.map(({ id, name }) => (
                   <SelectItem key={id} value={id}>
                     {name}
@@ -80,7 +80,7 @@ export function ProposalsPage({
               <SelectTrigger aria-label="대상" className="w-full">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent aria-label="대상">
                 <SelectItem value={ALL}>전체</SelectItem>
                 <SelectItem value="tc">TC</SelectItem>
                 <SelectItem value="tool">Tool</SelectItem>
@@ -101,7 +101,7 @@ export function ProposalsPage({
               <SelectTrigger aria-label="제출 주체" className="w-full">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent aria-label="제출 주체">
                 <SelectItem value={ALL}>전체</SelectItem>
                 <SelectItem value="author_agent">작성 Agent</SelectItem>
                 <SelectItem value="review_agent">검토 Agent</SelectItem>

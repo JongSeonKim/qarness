@@ -176,7 +176,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               <SelectTrigger aria-label="테스트 계정" className="w-full">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent aria-label="테스트 계정">
                 <SelectItem value="none">없음</SelectItem>
                 <SelectItem value="account">계정</SelectItem>
                 <SelectItem value="api_key">API 키</SelectItem>

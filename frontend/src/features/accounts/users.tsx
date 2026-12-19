@@ -86,7 +86,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   return (
     <section className="stack">
       <div className="flex items-center justify-between gap-4">
-        <h1>사용자</h1>
+        <h1 id="users-title">사용자</h1>
         {roster.isSuccess && (
           <Button
             onClick={(event) => {
@@ -109,7 +109,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       )}
       {roster.isSuccess && (
         <div className="overflow-x-auto rounded-[10px] border border-zinc-200 bg-white">
-          <Table>
+          <Table aria-labelledby="users-title">
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">이메일</TableHead>

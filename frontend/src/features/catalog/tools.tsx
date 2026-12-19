@@ -79,7 +79,7 @@ export function ToolForm({
           >
             <SelectValue placeholder="선택" />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent aria-label="브라우저 세션">
             <SelectItem value="yes">필요</SelectItem>
             <SelectItem value="no">필요 없음</SelectItem>
           </SelectContent>

@@ -122,7 +122,7 @@ export function Audit({ userId }: { userId: string }) {
             <SelectTrigger aria-label="이벤트" className="w-full">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent aria-label="이벤트">
               <SelectItem value={ALL}>전체</SelectItem>
               {Object.entries(auditEventLabels).map(([eventValue, label]) => (
                 <SelectItem key={eventValue} value={eventValue}>
@@ -142,7 +142,7 @@ export function Audit({ userId }: { userId: string }) {
             <SelectTrigger aria-label="결과" className="w-full">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent aria-label="결과">
               <SelectItem value={ALL}>전체</SelectItem>
               {Object.entries(auditOutcomeLabels).map(([outcomeValue, label]) => (
                 <SelectItem key={outcomeValue} value={outcomeValue}>

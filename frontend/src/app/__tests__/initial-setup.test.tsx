@@ -160,6 +160,7 @@ test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다'
   expect(browser).toHaveFocus()
   expect(saved).not.toHaveBeenCalled()
   await input.click(browser)
+  expect(await screen.findByRole('listbox', { name: '브라우저 세션' })).toBeVisible()
   await input.click(await screen.findByRole('option', { name: '필요 없음' }))
   expect(screen.queryByText('브라우저가 필요한지 선택하세요')).not.toBeInTheDocument()
   expect(browser).not.toHaveAttribute('aria-invalid')

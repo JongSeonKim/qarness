@@ -91,7 +91,7 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
             <SelectTrigger aria-label="프로젝트" className="w-full">
               <SelectValue placeholder="프로젝트 선택" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent aria-label="프로젝트">
               {projects.data.map((item) => (
                 <SelectItem key={item.id} value={item.key}>
                   {item.name}
