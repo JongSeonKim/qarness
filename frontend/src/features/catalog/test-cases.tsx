@@ -1,28 +1,29 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useRef, useState } from 'react'
+import { type MouseEvent, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseOutput, CurrentUser, ProjectView, StepInput } from '@/api/schema.gen'
-import { BaseRevision, CatalogCard, CatalogEditHeading, CatalogForm } from '@/features/catalog/catalog-form'
-import {
-  CatalogFailureNotice,
-  CatalogLoadingNotice,
-  CatalogProjectNotices,
-  CatalogRefusalNotice,
-} from '@/features/catalog/catalog-notice'
+import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
+import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Textarea } from '@/ui/textarea'
 
-export function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseOutput }) {
+function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseOutput }) {
   const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const available = useQuery({ ...tools(userId, project.id), retry: false })
+  const toolsRefusal = refusalNotice(available.error)
+  const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
   const [steps, setSteps] = useState<StepInput[]>(initial?.steps ?? [{ title: '', bodyMarkdown: '' }])
   const editStep = (index: number, change: Partial<StepInput>) =>
     setSteps((old) => old.map((step, i) => (index === i ? { ...step, ...change } : step)))
+  function retryTools(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void available.refetch({ cancelRefetch: false })
+  }
   function save(form: FormData) {
     const input = {
       name: formText(form, 'name'),
@@ -44,8 +45,8 @@ export function CaseForm({ userId, project, current }: { userId: string; project
       creating={!initial}
       save={save}
       refresh={[testCases(userId, project.id).queryKey, projectList(userId).queryKey]}
-      saveDisabled={!available.isSuccess}
-      loadError={available.error}
+      saveDisabled={available.data === undefined}
+      loadError={toolsRefusal ? available.error : undefined}
     >
       <CatalogCard>
         {initial && <BaseRevision revision={initial.revision} />}
@@ -106,21 +107,33 @@ export function CaseForm({ userId, project, current }: { userId: string; project
             단계 추가
           </Button>
         </div>
-        {!!available.data?.length && (
+        {toolsFailed ? (
           <fieldset>
             <legend>참조 Tool</legend>
-            {available.data.map((tool) => (
-              <label className="flex items-center gap-2" key={tool.id}>
-                <input
-                  type="checkbox"
-                  name="tool"
-                  value={tool.id}
-                  defaultChecked={initial?.toolIds.includes(tool.id)}
-                />
-                {tool.name}
-              </label>
-            ))}
+            <p role="alert">불러오지 못했습니다.</p>
+            <div>
+              <Button variant="outline" type="button" onClick={retryTools}>
+                다시 시도
+              </Button>
+            </div>
           </fieldset>
+        ) : (
+          !!available.data?.length && (
+            <fieldset>
+              <legend>참조 Tool</legend>
+              {available.data.map((tool) => (
+                <label className="flex items-center gap-2" key={tool.id}>
+                  <input
+                    type="checkbox"
+                    name="tool"
+                    value={tool.id}
+                    defaultChecked={initial?.toolIds.includes(tool.id)}
+                  />
+                  {tool.name}
+                </label>
+              ))}
+            </fieldset>
+          )
         )}
       </CatalogCard>
     </CatalogForm>
@@ -141,25 +154,20 @@ export function CaseCreatePage({
   missingProject: boolean
 }) {
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4">
-      {project ? (
-        <CaseForm userId={user.id} project={project} />
-      ) : (
-        <>
-          <CatalogEditHeading title="새 TC" />
-          <CatalogProjectNotices
-            user={user}
-            projects={projects}
-            projectsError={projectsError}
-            missingProject={missingProject}
-          />
-        </>
-      )}
-    </section>
+    <CatalogProjectPage
+      title="새 TC"
+      user={user}
+      project={project}
+      projects={projects}
+      projectsError={projectsError}
+      missingProject={missingProject}
+    >
+      {(project) => <CaseForm userId={user.id} project={project} />}
+    </CatalogProjectPage>
   )
 }
 
-function CaseEditScreen({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
+function CaseEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
   const selected = useQuery({
     queryKey: ['test-case', userId, project.id, itemId],
     queryFn: ({ signal }) => caseDetail(project.id, itemId, signal),
@@ -167,40 +175,12 @@ function CaseEditScreen({ userId, project, itemId }: { userId: string; project: 
     gcTime: 0,
     retry: false,
   })
-  const container = useRef<HTMLDivElement>(null)
-  const refusal = refusalNotice(selected.error)
-  const [accessBlocked, setAccessBlocked] = useState(false)
-  const loading = (selected.isFetching && (selected.isError || !selected.data)) || (!selected.isError && !selected.data)
-  if (refusal && !accessBlocked) setAccessBlocked(true)
-  if (selected.isSuccess && accessBlocked) setAccessBlocked(false)
-
-  function retry(event: MouseEvent<HTMLButtonElement>) {
-    if (event.detail > 1) return
-    void selected.refetch({ cancelRefetch: false })
-    container.current?.focus()
-  }
-
-  let content
-  if (refusal) {
-    content = <CatalogRefusalNotice error={selected.error} />
-  } else if (loading) {
-    content = <CatalogLoadingNotice />
-  } else if (!selected.data || (accessBlocked && selected.isError)) {
-    content = <CatalogFailureNotice kind="tc" onRetry={retry} />
-  } else {
-    content = <CaseForm key={selected.data.id} userId={userId} project={project} current={selected.data} />
-  }
-
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4">
-      <div
-        ref={container}
-        tabIndex={-1}
-        className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
-      >
-        {content}
-      </div>
-    </section>
+    <CatalogEditLookup
+      query={selected}
+      item={selected.data}
+      renderForm={(current) => <CaseForm key={current.id} userId={userId} project={project} current={current} />}
+    />
   )
 }
 
@@ -219,17 +199,17 @@ export function CaseEditPage({
   missingProject: boolean
   caseId: string
 }) {
-  if (!project) {
-    return (
-      <section className="flex min-w-0 flex-1 flex-col gap-4">
-        <CatalogProjectNotices
-          user={user}
-          projects={projects}
-          projectsError={projectsError}
-          missingProject={missingProject}
-        />
-      </section>
-    )
-  }
-  return <CaseEditScreen key={`${project.id}:${caseId}`} userId={user.id} project={project} itemId={caseId} />
+  return (
+    <CatalogProjectPage
+      user={user}
+      project={project}
+      projects={projects}
+      projectsError={projectsError}
+      missingProject={missingProject}
+    >
+      {(project) => (
+        <CaseEditQuery key={`${project.id}:${caseId}`} userId={user.id} project={project} itemId={caseId} />
+      )}
+    </CatalogProjectPage>
+  )
 }

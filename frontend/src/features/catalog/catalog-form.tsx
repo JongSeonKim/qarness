@@ -76,11 +76,11 @@ export function CatalogForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitting.current || pending || saveDisabled) return
+    setActionError(null)
     if (validate && !validate()) return
     const form = new FormData(event.currentTarget)
     submitting.current = true
     setPending(true)
-    setActionError(null)
     try {
       await save(form)
       await invalidate()

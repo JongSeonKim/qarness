@@ -1,18 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError, createTool, editTool, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView, ToolOutput } from '@/api/schema.gen'
-import { BaseRevision, CatalogCard, CatalogEditHeading, CatalogForm } from '@/features/catalog/catalog-form'
-import {
-  CatalogFailureNotice,
-  CatalogLoadingNotice,
-  CatalogMissingItemNotice,
-  CatalogProjectNotices,
-  CatalogRefusalNotice,
-} from '@/features/catalog/catalog-notice'
-import { refusalNotice } from '@/features/catalog/catalog-refusal'
+import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
+import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
@@ -24,7 +17,7 @@ interface FieldErrors {
   body?: string
 }
 
-export function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolOutput }) {
+function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolOutput }) {
   const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [name, setName] = useState(initial?.name ?? '')
@@ -177,7 +170,7 @@ export function ToolForm({ userId, project, current }: { userId: string; project
           </Select>
           {errors.browser && (
             <p id="tool-browser-error" className="text-danger-foreground text-sm leading-5 font-normal">
-              브라우저가 필요한지 선택하세요
+              {errors.browser}
             </p>
           )}
         </SelectField>
@@ -224,67 +217,28 @@ export function ToolCreatePage({
   missingProject: boolean
 }) {
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4">
-      {project ? (
-        <ToolForm userId={user.id} project={project} />
-      ) : (
-        <>
-          <CatalogEditHeading title="새 Tool" />
-          <CatalogProjectNotices
-            user={user}
-            projects={projects}
-            projectsError={projectsError}
-            missingProject={missingProject}
-          />
-        </>
-      )}
-    </section>
+    <CatalogProjectPage
+      title="새 Tool"
+      user={user}
+      project={project}
+      projects={projects}
+      projectsError={projectsError}
+      missingProject={missingProject}
+    >
+      {(project) => <ToolForm userId={user.id} project={project} />}
+    </CatalogProjectPage>
   )
 }
 
-function ToolEditScreen({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
+function ToolEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
   const definitions = useQuery({ ...tools(userId, project.id), retry: false })
-  const container = useRef<HTMLDivElement>(null)
-  const refusal = refusalNotice(definitions.error)
-  const [accessBlocked, setAccessBlocked] = useState(false)
-  const loading =
-    (definitions.isFetching && (definitions.isError || !definitions.data)) ||
-    (!definitions.isError && !definitions.data)
-  if (refusal && !accessBlocked) setAccessBlocked(true)
-  if (definitions.isSuccess && accessBlocked) setAccessBlocked(false)
-
-  function retry(event: MouseEvent<HTMLButtonElement>) {
-    if (event.detail > 1) return
-    void definitions.refetch({ cancelRefetch: false })
-    container.current?.focus()
-  }
-
-  let content
-  if (refusal) {
-    content = <CatalogRefusalNotice error={definitions.error} />
-  } else if (loading) {
-    content = <CatalogLoadingNotice />
-  } else if (!definitions.data || (accessBlocked && definitions.isError)) {
-    content = <CatalogFailureNotice kind="tool" onRetry={retry} />
-  } else {
-    const current = definitions.data.find((tool) => tool.id === itemId)
-    content = current ? (
-      <ToolForm key={current.id} userId={userId} project={project} current={current} />
-    ) : (
-      <CatalogMissingItemNotice />
-    )
-  }
-
+  const current = definitions.data?.find((tool) => tool.id === itemId)
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4">
-      <div
-        ref={container}
-        tabIndex={-1}
-        className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
-      >
-        {content}
-      </div>
-    </section>
+    <CatalogEditLookup
+      query={definitions}
+      item={current}
+      renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
+    />
   )
 }
 
@@ -303,17 +257,17 @@ export function ToolEditPage({
   missingProject: boolean
   toolId: string
 }) {
-  if (!project) {
-    return (
-      <section className="flex min-w-0 flex-1 flex-col gap-4">
-        <CatalogProjectNotices
-          user={user}
-          projects={projects}
-          projectsError={projectsError}
-          missingProject={missingProject}
-        />
-      </section>
-    )
-  }
-  return <ToolEditScreen key={`${project.id}:${toolId}`} userId={user.id} project={project} itemId={toolId} />
+  return (
+    <CatalogProjectPage
+      user={user}
+      project={project}
+      projects={projects}
+      projectsError={projectsError}
+      missingProject={missingProject}
+    >
+      {(project) => (
+        <ToolEditQuery key={`${project.id}:${toolId}`} userId={user.id} project={project} itemId={toolId} />
+      )}
+    </CatalogProjectPage>
+  )
 }
