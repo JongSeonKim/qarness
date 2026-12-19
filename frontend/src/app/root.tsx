@@ -1,9 +1,10 @@
-import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 
 import { logout, tabUser } from '@/api/accounts'
 import { HelpContent } from '@/app/help'
 import { useSession } from '@/app/session'
+import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { SignIn } from '@/features/accounts/sign-in'
 import { Button } from '@/ui/button'
@@ -76,88 +77,5 @@ export function Root() {
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
 
-  const fillsHeight = ['/proposals', '/proposals/', '/tcs', '/tcs/', '/tools', '/tools/'].includes(path)
-
-  return (
-    <div className={fillsHeight ? 'flex min-h-dvh flex-col' : 'contents'}>
-      <header className="top-bar">
-        <nav aria-label="콘솔">
-          <Link to="/">qarness-web</Link>
-        </nav>
-        <nav aria-label="계정">
-          <Link
-            to="/settings/help"
-            aria-label="도움말"
-            className="group relative"
-            aria-current={help ? 'page' : undefined}
-          >
-            <span aria-hidden="true" className="grid size-6 place-items-center rounded-full border">
-              ?
-            </span>
-            <span
-              aria-hidden="true"
-              className="absolute top-full right-0 z-10 hidden w-max rounded bg-zinc-900 px-2 py-1 text-white group-hover:block group-focus-visible:block"
-            >
-              도움말
-            </span>
-          </Link>
-          <Link to="/account">{user.email}</Link>
-          {tabUser() === user.id ? (
-            <Button variant="outline" type="button" onClick={() => void endSession()}>
-              로그아웃
-            </Button>
-          ) : (
-            <Link to="/login">다시 로그인</Link>
-          )}
-        </nav>
-      </header>
-      {logoutError && <p role="alert">로그아웃하지 못했습니다. 다시 시도하세요.</p>}
-      <div
-        className={[
-          'mx-auto grid max-w-[1440px] md:grid-cols-[11rem_minmax(0,1fr)]',
-          fillsHeight ? 'w-full flex-1 grid-rows-[auto_1fr] md:grid-rows-1' : '',
-        ].join(' ')}
-      >
-        <nav
-          aria-label="사이드바"
-          className="flex flex-wrap gap-4 border-b p-4 text-sm md:flex-col md:border-r md:border-b-0"
-        >
-          <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="작업">
-            <Link to="/" activeOptions={{ exact: true }}>
-              홈
-            </Link>
-            <Link to="/inbox">받은 일</Link>
-            <Link to="/rounds">회차</Link>
-            <Link to="/proposals">제안</Link>
-          </div>
-          <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="테스트 자산">
-            <Link to="/tcs" search={{ project: undefined }}>
-              TC
-            </Link>
-            <Link to="/tools" search={{ project: undefined }}>
-              Tool 정의
-            </Link>
-          </div>
-          <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="내 환경">
-            <Link to="/environment">실행 환경</Link>
-            <Link to="/environment/providers">프로바이더</Link>
-            <Link to="/environment/profiles">Agent 프로필</Link>
-            <Link to="/account">계정 설정</Link>
-          </div>
-          {user.isAdmin && (
-            <div className="flex flex-wrap gap-3 md:flex-col" role="group" aria-label="관리자">
-              <Link to="/admin/projects">프로젝트</Link>
-              <Link to="/admin/users">사용자</Link>
-              <Link to="/admin/permissions">권한</Link>
-              <Link to="/admin/audit">감사 기록</Link>
-              <Link to="/admin/system">시스템 정보</Link>
-            </div>
-          )}
-        </nav>
-        <main className={['content w-full min-w-0', fillsHeight ? 'flex flex-col' : ''].join(' ')}>
-          <Outlet />
-        </main>
-      </div>
-    </div>
-  )
+  return <Shell user={user} refresh={refresh} />
 }

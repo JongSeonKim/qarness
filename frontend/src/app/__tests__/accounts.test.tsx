@@ -220,7 +220,8 @@ test('새로고침 뒤 탭 사용자로 로그아웃하면 모든 조회와 변�
     }),
   )
   const input = showRoute('/', client)
-  await input.click(await screen.findByRole('button', { name: '로그아웃' }))
+  await input.click(await screen.findByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '로그아웃' }))
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(tabUser()).toBeNull()
   expect(client.getQueryData(['private', adminId])).toBeUndefined()
@@ -321,8 +322,8 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 �
   sessionStorage.setItem('qarness-web:tab-user', memberId)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const input = showRoute('/', client)
-  const topBar = await screen.findByRole('navigation', { name: '계정' })
-  await input.click(within(topBar).getByRole('link', { name: member.email }))
+  await input.click(await screen.findByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
 
   const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
   await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
