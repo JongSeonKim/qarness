@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
+import { decideProposal, type Decision, isProposalDenied, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -169,17 +169,17 @@ export function ProposalPage({
       return decideProposal(proposalId, body, attempt.current.key)
     },
     retry: false,
-    onSuccess: async () => {
+    onSuccess: () => {
       setRejecting(false)
       if (proposal.data) {
         const projectId = proposal.data.projectId
-        await Promise.all([
+        void Promise.all([
           client.invalidateQueries({ queryKey: options.queryKey }),
           client.invalidateQueries({ queryKey: ['proposals', userId, projectId] }),
           client.invalidateQueries({
             queryKey: [proposal.data.entity === 'tc' ? 'test-cases' : 'tools', userId, projectId],
           }),
-        ])
+        ]).catch(() => undefined)
       }
     },
     onError: async (error) => {
@@ -193,9 +193,7 @@ export function ProposalPage({
       }
     },
   })
-  const denied =
-    proposal.error instanceof AccountError &&
-    ['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'].includes(proposal.error.code)
+  const denied = isProposalDenied(proposal.error)
   const row = denied ? undefined : proposal.data
   const result = decision.data
   const state = result?.state ?? row?.state
@@ -207,6 +205,7 @@ export function ProposalPage({
     !!row?.canDecide && state === 'pending' && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const error = decision.isError ? proposalError(decision.error) : null
+  const refreshFailed = proposal.isError && !denied && result !== undefined
 
   return (
     <section className="stack">
@@ -214,7 +213,7 @@ export function ProposalPage({
         제안 목록
       </Link>
       {proposal.isPending && <p role="status">제안을 불러오는 중</p>}
-      {proposal.isError && <p role="alert">{proposalError(proposal.error)}</p>}
+      {proposal.isError && !refreshFailed && <p role="alert">{proposalError(proposal.error)}</p>}
       {row && state && (
         <>
           <div className="flex flex-wrap items-center gap-3">
