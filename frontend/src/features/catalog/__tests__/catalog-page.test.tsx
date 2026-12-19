@@ -996,26 +996,52 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
 })
 
 test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역이 사라지고 초점이 폼 안에 남는다', async () => {
-  let failTools = true
+  let phase: 'fail' | 'empty' | 'other-empty' = 'fail'
+  const started = holdResponse()
+  const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
-      if (failTools) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+      if (phase === 'fail') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      if (phase === 'other-empty') {
+        started.release()
+        await held.pending
+      }
       return HttpResponse.json([])
     }),
   )
-  const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
+  const first = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(first.queryClient, user.id)
   await screen.findByRole('heading', { name: '새 TC', level: 1 })
   expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
-  failTools = false
+  phase = 'empty'
   const retry = screen.getByRole('button', { name: '다시 시도' })
   retry.focus()
-  await input.keyboard('{Enter}')
+  await first.input.keyboard('{Enter}')
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
   const form = screen.getByRole('button', { name: '만들기' }).closest('form')
   expect(form).not.toBeNull()
   expect(screen.getByLabelText('이름')).toHaveFocus()
   expect(form?.contains(document.activeElement)).toBe(true)
+  first.view.unmount()
+  cleanup()
+
+  phase = 'fail'
+  const second = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(second.queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+  phase = 'other-empty'
+  const retryAgain = screen.getByRole('button', { name: '다시 시도' })
+  retryAgain.focus()
+  await second.input.keyboard('{Enter}')
+  await started.pending
+  const outline = screen.getByLabelText('개요')
+  await second.input.click(outline)
+  await second.input.type(outline, '작성 중')
+  held.release()
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  expect(outline).toHaveFocus()
+  expect(outline).toHaveValue('작성 중')
 })
 
 test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실패에도 저장을 막지 않는다', async () => {

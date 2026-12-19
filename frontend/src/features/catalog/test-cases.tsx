@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseOutput, CurrentUser, ProjectView, StepInput } from '@/api/schema.gen'
@@ -21,22 +21,18 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const retryingTools = retriedTools && available.data === undefined && !available.isSuccess
   const toolsArea = useRef<HTMLFieldSetElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
-  const focusNameOnEmpty = useRef(false)
-  useLayoutEffect(() => {
-    if (!focusNameOnEmpty.current || available.isFetching) return
-    if (!available.isError && !available.isSuccess) return
-    focusNameOnEmpty.current = false
-    if (available.isSuccess && !available.data?.length) nameInput.current?.focus()
-  }, [available.isFetching, available.isSuccess, available.isError, available.data])
   const [steps, setSteps] = useState<StepInput[]>(initial?.steps ?? [{ title: '', bodyMarkdown: '' }])
   const editStep = (index: number, change: Partial<StepInput>) =>
     setSteps((old) => old.map((step, i) => (index === i ? { ...step, ...change } : step)))
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
-    focusNameOnEmpty.current = true
     setRetriedTools(true)
     toolsArea.current?.focus()
-    void available.refetch({ cancelRefetch: false })
+    void available.refetch({ cancelRefetch: false }).then((result) => {
+      if (result.data?.length !== 0 || !nameInput.current) return
+      const active = document.activeElement
+      if (active === document.body || toolsArea.current?.contains(active)) nameInput.current.focus()
+    })
   }
   function save(form: FormData) {
     const input = {
@@ -137,7 +133,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   </div>
                 </>
               )
-            ) : retryingTools && !available.isSuccess ? (
+            ) : retryingTools ? (
               <p role="status">불러오는 중</p>
             ) : (
               available.data?.map((tool) => (
