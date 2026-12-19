@@ -163,11 +163,24 @@ export function CatalogForm({
         title={title}
         actions={
           <>
+            {!blocked && (
+              <span
+                aria-hidden="true"
+                className="text-muted-foreground hidden items-center gap-0.5 text-xs leading-4 whitespace-nowrap sm:flex"
+              >
+                <span>Ctrl</span>
+                <span>/</span>
+                <span>⌘</span>
+                <span>+</span>
+                <span>Enter</span>
+              </span>
+            )}
             <Button variant="outline" type="button" onClick={goToList}>
               취소
             </Button>
             <Button
               type="submit"
+              aria-keyshortcuts="Control+Enter Meta+Enter"
               aria-disabled={blocked || undefined}
               aria-describedby={conflict ? CONFLICT_ID : undefined}
               className={blocked ? 'opacity-50' : undefined}

@@ -4,10 +4,9 @@ import { type DragEvent, forwardRef, useEffect, useImperativeHandle, useRef, use
 
 import type { StepInput, StepView } from '@/api/schema.gen'
 import { CatalogCard } from '@/features/catalog/catalog-form'
+import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
-import { Input } from '@/ui/input'
-import { Textarea } from '@/ui/textarea'
 
 interface DraftStep {
   key: string
@@ -49,6 +48,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
     const [selectedKey, setSelectedKey] = useState<string | null>(() => steps[0]?.key ?? null)
     const [errorKeys, setErrorKeys] = useState<Set<string>>(() => new Set())
     const [stepsError, setStepsError] = useState(false)
+    const [bodyPreview, setBodyPreview] = useState(false)
     const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
     const [focusRequest, setFocusRequest] = useState<{ id: number; target: FocusTarget } | null>(null)
     const addButton = useRef<HTMLButtonElement>(null)
@@ -63,6 +63,10 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       focusSequence.current += 1
       setFocusRequest({ id: focusSequence.current, target })
     }
+
+    useEffect(() => {
+      setBodyPreview(false)
+    }, [selectedKey])
 
     useEffect(() => {
       if (!focusRequest) return
@@ -513,7 +517,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               <label htmlFor="tc-step-title" className="text-sm leading-5 font-medium">
                 제목
               </label>
-              <Input
+              <SaveShortcutInput
                 id="tc-step-title"
                 ref={titleInput}
                 maxLength={100}
@@ -529,19 +533,18 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                 </p>
               )}
             </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="tc-step-body" className="text-sm leading-5 font-normal">
-                S{selectedIndex + 1} 본문
-              </label>
-              <Textarea
-                id="tc-step-body"
-                maxLength={60000}
-                readOnly={locked}
-                value={selectedStep.bodyMarkdown}
-                onChange={(event) => updateStep(selectedStep.key, { bodyMarkdown: event.target.value })}
-                className="min-h-[130px] font-mono text-sm leading-5"
-              />
-            </div>
+            <MarkdownField
+              id="tc-step-body"
+              label={`S${selectedIndex + 1} 본문`}
+              groupLabel={`S${selectedIndex + 1} 본문 보기`}
+              maxLength={60000}
+              readOnly={locked}
+              value={selectedStep.bodyMarkdown}
+              onChange={(bodyMarkdown) => updateStep(selectedStep.key, { bodyMarkdown })}
+              preview={bodyPreview}
+              onPreviewChange={setBodyPreview}
+              minHeightClassName="min-h-[130px]"
+            />
           </CatalogCard>
         )}
       </>
