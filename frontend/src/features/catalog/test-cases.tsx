@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
+import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
 import { Button } from '@/ui/button'
@@ -29,6 +29,23 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const [outlineOpen, setOutlineOpen] = useState(() => (initial?.outlineMarkdown ?? '').trim() !== '')
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
   const [nameError, setNameError] = useState(false)
+  const [conflict, setConflict] = useState<CatalogConflict<CaseDetail> | null>(null)
+  const conflictRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => conflictRequest.current?.abort(), [])
+
+  function handleStale() {
+    if (!initial) return false
+    conflictRequest.current?.abort()
+    const controller = new AbortController()
+    conflictRequest.current = controller
+    setConflict({ baseRevision: initial.revision })
+    void caseDetail(project.id, initial.id, controller.signal)
+      .then((current) => {
+        if (!controller.signal.aborted) setConflict((old) => (old ? { ...old, current } : old))
+      })
+      .catch(() => undefined)
+    return true
+  }
 
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -77,6 +94,8 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       noValidate
       saveDisabled={available.data === undefined}
       loadError={toolsRefusal ? available.error : undefined}
+      conflict={conflict}
+      onStaleRevision={handleStale}
     >
       {(saving) => (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

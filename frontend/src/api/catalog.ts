@@ -64,7 +64,7 @@ export const caseDetail = (id: string, item: string, signal: AbortSignal, revisi
     undefined,
     signal,
   )
-export const toolDetail = (id: string, item: string, signal: AbortSignal, revision: number) =>
+export const toolDetail = (id: string, item: string, signal: AbortSignal, revision?: number) =>
   consoleRequest<ToolDetail>(
     `${path(id)}/tools/${encodeURIComponent(item)}${revisionSearch(revision)}`,
     'GET',

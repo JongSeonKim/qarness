@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
-import { catalogError, createTool, editTool, tools } from '@/api/catalog'
-import type { CurrentUser, ProjectView, ToolOutput } from '@/api/schema.gen'
+import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/catalog'
+import type { CurrentUser, ProjectView, ToolDetail, ToolOutput } from '@/api/schema.gen'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
+import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/features/catalog/catalog-form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
@@ -30,6 +30,23 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const purposeInput = useRef<HTMLTextAreaElement>(null)
   const browserTrigger = useRef<HTMLButtonElement>(null)
   const bodyInput = useRef<HTMLTextAreaElement>(null)
+  const [conflict, setConflict] = useState<CatalogConflict<ToolDetail> | null>(null)
+  const conflictRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => conflictRequest.current?.abort(), [])
+
+  function handleStale() {
+    if (!initial) return false
+    conflictRequest.current?.abort()
+    const controller = new AbortController()
+    conflictRequest.current = controller
+    setConflict({ baseRevision: initial.revision })
+    void toolDetail(project.id, initial.id, controller.signal)
+      .then((current) => {
+        if (!controller.signal.aborted) setConflict((old) => (old ? { ...old, current } : old))
+      })
+      .catch(() => undefined)
+    return true
+  }
 
   function clearError(field: keyof FieldErrors) {
     setErrors((old) => (old[field] ? { ...old, [field]: undefined } : old))
@@ -92,6 +109,8 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
       refresh={[tools(userId, project.id).queryKey]}
       validate={validate}
       noValidate
+      conflict={conflict}
+      onStaleRevision={handleStale}
       onError={handleError}
     >
       {(saving) => (
@@ -243,12 +262,17 @@ export function ToolCreatePage({
 }
 
 function ToolEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
-  const definitions = useQuery({ ...tools(userId, project.id), retry: false })
-  const current = definitions.data?.find((tool) => tool.id === itemId)
+  const selected = useQuery({
+    queryKey: ['tool', userId, project.id, itemId],
+    queryFn: ({ signal }) => toolDetail(project.id, itemId, signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
   return (
     <CatalogEditLookup
-      query={definitions}
-      item={current}
+      query={selected}
+      item={selected.data}
       renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
     />
   )

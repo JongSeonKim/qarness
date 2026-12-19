@@ -10,7 +10,7 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { testCases } from '@/api/catalog'
-import type { CaseOutput, CatalogItem, CurrentUser, ProjectView, ToolListItem } from '@/api/schema.gen'
+import type { CaseOutput, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 
@@ -90,6 +90,17 @@ const toolCases = [
   toolItem({ id: toolPayId, key: 'QA-002', name: '결제 확인', purpose: '쿠폰 적용 금액을 확인한다.' }),
   toolItem({ id: sharedToolId, key: 'QA-003', name: '재고 동기화', purpose: '주문 API 재고를 맞춘다.' }),
 ]
+const toolDetail = (entry: ToolListItem): ToolDetail => ({
+  savedByEmail: user.email,
+  savedAt: '2026-12-16T04:00:00Z',
+  id: entry.id,
+  key: entry.key,
+  name: entry.name,
+  revision: entry.revision,
+  purpose: entry.purpose,
+  requiresBrowserSession: entry.requiresBrowserSession,
+  bodyMarkdown: entry.bodyMarkdown,
+})
 
 const caseOutput = (item: CatalogItem): CaseOutput => ({
   id: item.id,
@@ -568,16 +579,20 @@ test('캐시 목록에 참조가 없어도 재조회가 끝나기 전에는 주�
 })
 
 test('조건을 건 Tool 목록에서 편집 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
-  server.use(http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(toolCases)))
+  const selected = toolCases[1]!
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(toolCases)),
+    http.get(endpoint(`/projects/${project.id}/tools/${selected.id}`), () => HttpResponse.json(toolDetail(selected))),
+  )
   const { input, router } = show(`/tools?project=${project.key}&q=쿠폰`)
-  const link = await screen.findByRole('link', { name: toolCases[1]!.name })
+  const link = await screen.findByRole('link', { name: selected.name })
   expect(screen.getByRole('status')).toHaveTextContent('1 / 3개')
 
   await input.click(link)
-  expect(await screen.findByRole('heading', { name: `${toolCases[1]!.name} 편집`, level: 1 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${selected.name} 편집`, level: 1 })).toBeVisible()
   act(() => router.history.back())
 
-  const restored = await screen.findByRole('link', { name: toolCases[1]!.name })
+  const restored = await screen.findByRole('link', { name: selected.name })
   expect(screen.getByLabelText('이름 또는 용도 검색')).toHaveValue('쿠폰')
   expect(screen.getByRole('status')).toHaveTextContent('1 / 3개')
   await waitFor(() => expect(restored).toHaveFocus())
