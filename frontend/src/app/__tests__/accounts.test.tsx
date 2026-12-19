@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -20,6 +20,7 @@ import type {
   User,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const adminId = 'a3cfa240-84e3-4990-83e6-e9fb4f89d528'
@@ -52,6 +53,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   sessionStorage.clear()
   localStorage.clear()
   server.resetHandlers()
@@ -72,6 +74,12 @@ function showRoute(path: string, client = new QueryClient({ defaultOptions: { qu
     </StrictMode>,
   )
   return input
+}
+
+async function flushPromises() {
+  await act(async () => {
+    for (let i = 0; i < 5; i += 1) await Promise.resolve()
+  })
 }
 
 test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래 화면을 연다', async () => {
@@ -120,7 +128,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
   await input.type(passwordField, overlong)
   await input.type(confirmationField, overlong)
   await input.click(screen.getByRole('button', { name: '저장' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('새 암호는 8~64자로 입력하세요.')
+  expect(await screen.findByRole('alert')).toHaveTextContent('암호 조건을 모두 충족해 주세요.')
   expect(passwordField).toHaveValue(overlong)
   expect(confirmationField).toHaveValue(overlong)
   expect(submitChange).not.toHaveBeenCalled()
@@ -365,4 +373,820 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 �
   expect(revoke.getByText(second.keyId)).toBeVisible()
   await input.click(revoke.getByRole('button', { name: '폐기' }))
   expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+})
+
+const expiredSession = () =>
+  HttpResponse.json<ContractError>({ code: 'SESSION_EXPIRED', reason: 'expired', retryable: false }, { status: 401 })
+
+test('자격 오류와 연결 오류 뒤에도 이메일을 남기고 암호만 비워 다시 로그인하게 한다', async () => {
+  const attempts: unknown[] = []
+  let signedIn = false
+  server.use(
+    http.get(endpoint('/me'), () => (signedIn ? HttpResponse.json(fullAdmin) : expiredSession())),
+    http.post(endpoint('/login'), async ({ request }) => {
+      const body = await request.json()
+      attempts.push(body)
+      const password = (body as { password: string }).password
+      if (password === 'wrong-pass')
+        return HttpResponse.json<ContractError | LoginResult>(
+          { code: 'INVALID_CREDENTIALS', reason: 'invalid', retryable: false },
+          { status: 401 },
+        )
+      if (password === 'offline-pass')
+        return HttpResponse.json<ContractError | LoginResult>(
+          { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+          { status: 503 },
+        )
+      signedIn = true
+      return HttpResponse.json<ContractError | LoginResult>({ userId: adminId, mustChangePassword: false })
+    }),
+  )
+  const input = showRoute('/')
+  const email = await screen.findByLabelText('이메일')
+  const password = screen.getByLabelText('암호', { exact: true })
+  await input.type(email, fullAdmin.email)
+  await input.type(password, 'wrong-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('이메일 또는 암호가 올바르지 않습니다.')
+  expect(email).toHaveValue(fullAdmin.email)
+  expect(password).toHaveValue('')
+  expect(password).toHaveFocus()
+  expect(screen.getByRole('button', { name: '로그인' })).toBeEnabled()
+  expect(screen.getByText('암호를 잊었으면 관리자에게 문의하세요.')).toBeVisible()
+
+  await input.type(password, 'offline-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await screen.findByText('로그인하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
+  expect(email).toHaveValue(fullAdmin.email)
+  expect(password).toHaveValue('')
+  expect(password).toHaveFocus()
+
+  await input.type(password, 'right-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(attempts).toEqual([
+    { email: fullAdmin.email, password: 'wrong-pass' },
+    { email: fullAdmin.email, password: 'offline-pass' },
+    { email: fullAdmin.email, password: 'right-pass' },
+  ])
+})
+
+test('임시 암호 만료 안내에서 로그인으로를 누르면 이메일이 남은 폼으로 돌아간다', async () => {
+  let logins = 0
+  server.use(
+    http.get(endpoint('/me'), () => expiredSession()),
+    http.post(endpoint('/login'), () => {
+      logins += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'TEMPORARY_PASSWORD_EXPIRED', reason: 'expired', retryable: false },
+        { status: 401 },
+      )
+    }),
+  )
+  const input = showRoute('/')
+  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
+  await input.type(screen.getByLabelText('암호', { exact: true }), 'temporary-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('임시 암호가 만료되었습니다. 관리자에게 새 암호를 요청하세요.')
+  expect(alert).toHaveFocus()
+  expect(screen.queryByLabelText('이메일')).toBeNull()
+  expect(screen.queryByLabelText('암호', { exact: true })).toBeNull()
+  expect(screen.queryByText('암호를 잊었으면 관리자에게 문의하세요.')).toBeNull()
+  expect(screen.queryByRole('button', { name: '로그인' })).toBeNull()
+  const back = screen.getByRole('button', { name: '로그인으로' })
+  expect(back).toBeEnabled()
+
+  await input.click(back)
+  const formEmail = await screen.findByLabelText('이메일')
+  const formPassword = screen.getByLabelText('암호', { exact: true })
+  expect(formEmail).toHaveValue(fullAdmin.email)
+  expect(formPassword).toHaveValue('')
+  expect(formPassword).toHaveFocus()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button', { name: '로그인' })).toBeVisible()
+  expect(logins).toBe(1)
+})
+
+test('시도 제한에서 남은 초는 지나기 전까지 다시 로그인을 막고 지나면 초 안내를 지운다', async () => {
+  server.use(
+    http.get(endpoint('/me'), () => expiredSession()),
+    http.post(endpoint('/login'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'RATE_LIMITED', reason: 'limited', retryable: true },
+        { status: 429, headers: { 'Retry-After': '3' } },
+      ),
+    ),
+  )
+  const input = showRoute('/')
+  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
+  await input.type(screen.getByLabelText('암호', { exact: true }), 'password')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  fireEvent.click(screen.getByRole('button', { name: '로그인' }))
+  await flushPromises()
+  const alert = screen.getByRole('alert')
+  expect(alert).toHaveTextContent('로그인 시도가 너무 많습니다.')
+  expect(alert).not.toHaveTextContent('초 뒤에')
+  expect(screen.getByText('3초 뒤에 다시 로그인하세요.')).toBeVisible()
+  expect(alert).toHaveFocus()
+  expect(screen.queryByLabelText('이메일')).toBeNull()
+  expect(screen.queryByLabelText('암호', { exact: true })).toBeNull()
+  expect(screen.queryByText('암호를 잊었으면 관리자에게 문의하세요.')).toBeNull()
+  const retry = screen.getByRole('button', { name: '다시 로그인' })
+  expect(retry).toBeDisabled()
+
+  await act(async () => {
+    vi.advanceTimersByTime(2999)
+    await Promise.resolve()
+  })
+  expect(screen.getByText('1초 뒤에 다시 로그인하세요.')).toBeVisible()
+  expect(retry).toBeDisabled()
+
+  await act(async () => {
+    vi.advanceTimersByTime(1)
+    await Promise.resolve()
+  })
+  expect(retry).toBeEnabled()
+  expect(screen.queryByText(/초 뒤에 다시 로그인하세요\./)).toBeNull()
+  expect(screen.getByRole('alert')).toHaveTextContent('로그인 시도가 너무 많습니다.')
+})
+
+test('시도 제한 남은 시간은 타이머가 늦어도 시각으로 맞추고 헤더가 없으면 바로 활성화한다', async () => {
+  let retryAfter: string | null = '3'
+  server.use(
+    http.get(endpoint('/me'), () => expiredSession()),
+    http.post(endpoint('/login'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'RATE_LIMITED', reason: 'limited', retryable: true },
+        { status: 429, headers: retryAfter ? { 'Retry-After': retryAfter } : undefined },
+      ),
+    ),
+  )
+  const input = showRoute('/')
+  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
+  await input.type(screen.getByLabelText('암호', { exact: true }), 'password')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  fireEvent.click(screen.getByRole('button', { name: '로그인' }))
+  await flushPromises()
+  expect(screen.getByText('3초 뒤에 다시 로그인하세요.')).toBeVisible()
+  const firstRetry = screen.getByRole('button', { name: '다시 로그인' })
+  expect(firstRetry).toBeDisabled()
+
+  vi.setSystemTime(Date.now() + 2500)
+  await act(async () => {
+    vi.advanceTimersByTime(1000)
+    await Promise.resolve()
+  })
+  expect(firstRetry).toBeEnabled()
+  expect(screen.queryByText(/초 뒤에 다시 로그인하세요\./)).toBeNull()
+
+  fireEvent.click(firstRetry)
+  const password = screen.getByLabelText('암호', { exact: true })
+  fireEvent.change(password, { target: { value: 'password' } })
+  retryAfter = null
+  fireEvent.click(screen.getByRole('button', { name: '로그인' }))
+  await flushPromises()
+  const secondRetry = screen.getByRole('button', { name: '다시 로그인' })
+  expect(secondRetry).toBeEnabled()
+  expect(screen.queryByText(/초 뒤에 다시 로그인하세요\./)).toBeNull()
+})
+
+test('새 암호 조건을 어기면 요청하지 않고 새 암호 입력에 오류를 연결하며 통과한 값만 보낸다', async () => {
+  let changes = 0
+  let full = false
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () =>
+      full
+        ? HttpResponse.json(fullAdmin)
+        : HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          ),
+    ),
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      changes += 1
+      expect(await request.json()).toEqual({ newPassword: 'abcd1234' })
+      full = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  const newField = screen.getByLabelText('새 암호', { exact: true })
+  const confirmField = screen.getByLabelText('새 암호 확인')
+  const invalid = ['abc1234', 'a1' + 'b'.repeat(63), 'abcdefgh', '12345678']
+  for (const value of invalid) {
+    await input.clear(newField)
+    await input.clear(confirmField)
+    await input.type(newField, value)
+    await input.type(confirmField, value)
+    await input.click(screen.getByRole('button', { name: '저장' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('암호 조건을 모두 충족해 주세요.')
+    expect(newField).toHaveAttribute('aria-invalid', 'true')
+    expect(newField).toHaveAccessibleDescription(
+      '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요. 암호 조건을 모두 충족해 주세요.',
+    )
+    expect(newField).toHaveFocus()
+    expect(changes).toBe(0)
+  }
+
+  await input.clear(newField)
+  expect(screen.queryByRole('alert')).toBeNull()
+  await input.clear(confirmField)
+  await input.type(newField, 'abcd1234')
+  await input.type(confirmField, 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(changes).toBe(1)
+})
+
+test('로그인은 새 암호 규칙을 적용하지 않고 1,024자 암호를 그대로 보낸다', async () => {
+  const longPassword = 'a1'.repeat(512)
+  let sent: unknown
+  let signedIn = false
+  server.use(
+    http.get(endpoint('/me'), () => (signedIn ? HttpResponse.json(fullAdmin) : expiredSession())),
+    http.post(endpoint('/login'), async ({ request }) => {
+      sent = await request.json()
+      signedIn = true
+      return HttpResponse.json<LoginResult>({ userId: adminId, mustChangePassword: false })
+    }),
+  )
+  const input = showRoute('/')
+  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
+  await input.type(screen.getByLabelText('암호', { exact: true }), longPassword)
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(sent).toEqual({ email: fullAdmin.email, password: longPassword })
+})
+
+test('새 암호 확인이 다르면 확인 입력에 오류를 연결하고 초점을 옮기며 고치면 지운다', async () => {
+  let changes = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+        { status: 403 },
+      ),
+    ),
+    http.put(endpoint('/me/password'), () => {
+      changes += 1
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  const newField = screen.getByLabelText('새 암호', { exact: true })
+  const confirmField = screen.getByLabelText('새 암호 확인')
+  await input.type(newField, 'abcd1234')
+  await input.type(confirmField, 'abcd1235')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('새 암호와 암호 확인이 일치하지 않습니다.')
+  expect(confirmField).toHaveAttribute('aria-invalid', 'true')
+  expect(confirmField).toHaveAccessibleDescription('새 암호와 암호 확인이 일치하지 않습니다.')
+  expect(newField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
+  expect(confirmField).toHaveFocus()
+  expect(changes).toBe(0)
+  await input.type(confirmField, 'x')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('서버가 새 암호를 거절하면 새 암호 입력에 안내를 연결하고 입력을 유지한다', async () => {
+  let changes = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+        { status: 403 },
+      ),
+    ),
+    http.put(endpoint('/me/password'), () => {
+      changes += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'INVALID_PAYLOAD', reason: 'rule', retryable: false },
+        { status: 422 },
+      )
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  const newField = screen.getByLabelText('새 암호', { exact: true })
+  const confirmField = screen.getByLabelText('새 암호 확인')
+  await input.type(newField, 'abcd1234')
+  await input.type(confirmField, 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.')
+  expect(newField).toHaveValue('abcd1234')
+  expect(confirmField).toHaveValue('abcd1234')
+  expect(newField).toHaveAttribute('aria-invalid', 'true')
+  expect(newField).toHaveAccessibleDescription(
+    '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요. 암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.',
+  )
+  expect(newField).toHaveFocus()
+  await input.type(newField, 'x')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(changes).toBe(1)
+})
+
+for (const code of ['SESSION_EXPIRED', 'TEMPORARY_PASSWORD_EXPIRED'] as const) {
+  test(`제한 세션 암호 변경이 ${code}로 실패하면 만료 안내와 캐시 정리, 안내 상자 초점을 보인다`, async () => {
+    let alive = true
+    let deletes = 0
+    sessionStorage.setItem('qarness-web:tab-user', adminId)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['private'], 'cache')
+    client.getMutationCache().build(client, { mutationKey: ['private-mutation'] })
+    server.use(
+      http.get(endpoint('/me'), () =>
+        alive
+          ? HttpResponse.json<ContractError>(
+              { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+              { status: 403 },
+            )
+          : expiredSession(),
+      ),
+      http.put(endpoint('/me/password'), () => {
+        alive = false
+        return HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status: 401 })
+      }),
+      http.delete(endpoint('/session'), () => {
+        deletes += 1
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const input = showRoute('/', client)
+    await screen.findByRole('heading', { name: '암호 바꾸기' })
+    await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+    await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+    await input.click(screen.getByRole('button', { name: '저장' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
+    expect(alert).toHaveFocus()
+    expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+    expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
+    expect(screen.queryByLabelText('새 암호 확인')).toBeNull()
+    expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '로그아웃' })).toBeNull()
+    expect(client.getQueryData(['private'])).toBeUndefined()
+    expect(client.getMutationCache().getAll()).toEqual([])
+    await input.click(screen.getByRole('button', { name: '로그인으로' }))
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+    expect(deletes).toBe(1)
+  })
+}
+
+test('창으로 돌아왔을 때 제한 세션이 만료되면 변경 대신 만료 안내를 보이고 캐시를 지운다', async () => {
+  let alive = true
+  let deletes = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['private'], 'cache')
+  server.use(
+    http.get(endpoint('/me'), () =>
+      alive
+        ? HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          )
+        : expiredSession(),
+    ),
+    http.delete(endpoint('/session'), () => {
+      deletes += 1
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/', client)
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  expect(screen.getByLabelText('새 암호', { exact: true })).toBeVisible()
+  alive = false
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
+  expect(alert).toHaveFocus()
+  expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
+  expect(screen.queryByRole('button', { name: '로그아웃' })).toBeNull()
+  expect(client.getQueryData(['private'])).toBeUndefined()
+  expect(tabUser()).toBeNull()
+  await input.click(screen.getByRole('button', { name: '로그인으로' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(deletes).toBe(1)
+})
+
+test('만료 화면의 로그인으로가 실패하면 안내 상자 아래에 로그아웃 실패 문구를 보인다', async () => {
+  let failLogout = true
+  let alive = true
+  let meCalls = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return alive
+        ? HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          )
+        : expiredSession()
+    }),
+    http.put(endpoint('/me/password'), () => {
+      alive = false
+      return expiredSession()
+    }),
+    http.delete(endpoint('/session'), () =>
+      failLogout
+        ? HttpResponse.json<ContractError>({ code: 'UNAVAILABLE', reason: 'offline', retryable: true }, { status: 503 })
+        : new HttpResponse(null, { status: 204 }),
+    ),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const warning = await screen.findByRole('alert')
+  expect(warning).toHaveTextContent('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
+  const back = screen.getByRole('button', { name: '로그인으로' })
+  await input.click(back)
+  expect(await screen.findByText('로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
+  expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+  const callsBefore = meCalls
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
+  expect(screen.getByText('로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
+  failLogout = false
+  await input.click(screen.getByRole('button', { name: '로그인으로' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+})
+
+test('일반 세션이 만료되면 만료 안내 없이 로그인 화면으로 돌아간다', async () => {
+  let alive = true
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['private'], 'cache')
+  server.use(http.get(endpoint('/me'), () => (alive ? HttpResponse.json(fullAdmin) : expiredSession())))
+  showRoute('/', client)
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  alive = false
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByText('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')).toBeNull()
+  expect(client.getQueryData(['private'])).toBeUndefined()
+  expect(tabUser()).toBeNull()
+})
+
+test('제한 세션 만료 안내는 창으로 두 번 돌아와도 남는다', async () => {
+  let alive = true
+  let meCalls = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return alive
+        ? HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          )
+        : expiredSession()
+    }),
+    http.put(endpoint('/me/password'), () => {
+      alive = false
+      return expiredSession()
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
+  expect(alert).toHaveFocus()
+  for (let index = 0; index < 2; index += 1) {
+    const callsBefore = meCalls
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.',
+    )
+    expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
+    expect(screen.getByRole('button', { name: '로그인으로' })).toBeVisible()
+  }
+})
+
+test('임시 암호 만료 뒤 세션을 다시 조회해도 만료 안내를 유지한다', async () => {
+  let meCalls = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+        { status: 403 },
+      )
+    }),
+    http.put(endpoint('/me/password'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'TEMPORARY_PASSWORD_EXPIRED', reason: 'expired', retryable: false },
+        { status: 401 },
+      ),
+    ),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.',
+  )
+  const callsBefore = meCalls
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    '암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.',
+  )
+  expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
+  expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
+})
+
+test('만료 화면에서 로그아웃 응답을 기다리는 동안 창으로 돌아와도 버튼이 비활성이고 요청은 한 번만 나간다', async () => {
+  const held = holdResponse()
+  let alive = true
+  let deletes = 0
+  let meCalls = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return alive
+        ? HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          )
+        : expiredSession()
+    }),
+    http.put(endpoint('/me/password'), () => {
+      alive = false
+      return expiredSession()
+    }),
+    http.delete(endpoint('/session'), async () => {
+      deletes += 1
+      await held.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.',
+  )
+  await input.click(screen.getByRole('button', { name: '로그인으로' }))
+  await waitFor(() => expect(deletes).toBe(1))
+  expect(screen.getByRole('button', { name: '로그인으로' })).toBeDisabled()
+  const callsBefore = meCalls
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
+  expect(screen.getByRole('button', { name: '로그인으로' })).toBeDisabled()
+  expect(deletes).toBe(1)
+  held.release()
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(deletes).toBe(1)
+})
+
+test('창으로 돌아오면 다음 정수 초 경계에 맞춰 남은 초를 바로 표시한다', async () => {
+  server.use(
+    http.get(endpoint('/me'), () => expiredSession()),
+    http.post(endpoint('/login'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'RATE_LIMITED', reason: 'limited', retryable: true },
+        { status: 429, headers: { 'Retry-After': '3' } },
+      ),
+    ),
+  )
+  const input = showRoute('/')
+  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
+  await input.type(screen.getByLabelText('암호', { exact: true }), 'password')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  fireEvent.click(screen.getByRole('button', { name: '로그인' }))
+  await flushPromises()
+  expect(screen.getByText('3초 뒤에 다시 로그인하세요.')).toBeVisible()
+  vi.setSystemTime(Date.now() + 900)
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(screen.getByText('3초 뒤에 다시 로그인하세요.')).toBeVisible()
+  await act(async () => {
+    vi.advanceTimersByTime(200)
+    await Promise.resolve()
+  })
+  expect(screen.getByText('2초 뒤에 다시 로그인하세요.')).toBeVisible()
+  await act(async () => {
+    vi.advanceTimersByTime(1000)
+    await Promise.resolve()
+  })
+  expect(screen.getByText('1초 뒤에 다시 로그인하세요.')).toBeVisible()
+})
+
+test('입력 이벤트 없이 DOM에 넣은 이메일과 암호로 로그인한다', async () => {
+  let sent: unknown
+  let signedIn = false
+  server.use(
+    http.get(endpoint('/me'), () => (signedIn ? HttpResponse.json(fullAdmin) : expiredSession())),
+    http.post(endpoint('/login'), async ({ request }) => {
+      sent = await request.json()
+      signedIn = true
+      return HttpResponse.json<LoginResult>({ userId: adminId, mustChangePassword: false })
+    }),
+  )
+  showRoute('/')
+  const email = await screen.findByLabelText<HTMLInputElement>('이메일')
+  const password = screen.getByLabelText<HTMLInputElement>('암호', { exact: true })
+  email.value = fullAdmin.email
+  password.value = 'dom-secret-1'
+  const form = email.closest('form')
+  expect(form).not.toBeNull()
+  fireEvent.submit(form!)
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(sent).toEqual({ email: fullAdmin.email, password: 'dom-secret-1' })
+})
+
+test('입력 이벤트 없이 DOM에 넣은 새 암호로 첫 로그인 암호를 바꾼다', async () => {
+  let full = false
+  let changes = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () =>
+      full
+        ? HttpResponse.json(fullAdmin)
+        : HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          ),
+    ),
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      changes += 1
+      expect(await request.json()).toEqual({ newPassword: 'abcd1234' })
+      full = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  const newField = screen.getByLabelText<HTMLInputElement>('새 암호', { exact: true })
+  const confirmField = screen.getByLabelText<HTMLInputElement>('새 암호 확인')
+  newField.value = 'abcd1234'
+  confirmField.value = 'abcd1234'
+  const form = newField.closest('form')
+  expect(form).not.toBeNull()
+  fireEvent.submit(form!)
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(changes).toBe(1)
+})
+
+test('새 암호를 고쳐 확인 값과 같아지면 확인 불일치 오류를 지운다', async () => {
+  let changes = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+        { status: 403 },
+      ),
+    ),
+    http.put(endpoint('/me/password'), () => {
+      changes += 1
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  const newField = screen.getByLabelText('새 암호', { exact: true })
+  const confirmField = screen.getByLabelText('새 암호 확인')
+  await input.type(newField, 'abcd1234')
+  await input.type(confirmField, 'abcd1235')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('새 암호와 암호 확인이 일치하지 않습니다.')
+  await input.clear(newField)
+  await input.type(newField, 'abcd1235')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(confirmField).not.toHaveAttribute('aria-invalid', 'true')
+  expect(changes).toBe(0)
+})
+
+test('/account에서 일반 세션이 만료되면 로그인 화면이 나오고 입력과 캐시를 남기지 않는다', async () => {
+  let alive = true
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['private'], 'cache')
+  server.use(
+    http.get(endpoint('/me'), () => (alive ? HttpResponse.json(fullAdmin) : expiredSession())),
+    http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      expect(await request.json()).toEqual({ newPassword: 'abcd1234', currentPassword: 'old-password' })
+      alive = false
+      return expiredSession()
+    }),
+  )
+  showRoute('/account', client)
+  await screen.findByRole('heading', { name: '계정 설정' })
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  const current = screen.getByLabelText<HTMLInputElement>('현재 암호')
+  const newField = screen.getByLabelText<HTMLInputElement>('새 암호', { exact: true })
+  const confirmField = screen.getByLabelText<HTMLInputElement>('새 암호 확인')
+  current.value = 'old-password'
+  newField.value = 'abcd1234'
+  confirmField.value = 'abcd1234'
+  const form = newField.closest('form')
+  expect(form).not.toBeNull()
+  fireEvent.submit(form!)
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
+  expect(screen.queryByLabelText('현재 암호')).toBeNull()
+  expect(client.getQueryData(['private'])).toBeUndefined()
+  expect(tabUser()).toBeNull()
+})
+
+test('로그인 요청 중에는 로그인 버튼이 비활성이다', async () => {
+  const held = holdResponse()
+  let logins = 0
+  server.use(
+    http.get(endpoint('/me'), () => expiredSession()),
+    http.post(endpoint('/login'), async () => {
+      logins += 1
+      await held.pending
+      return HttpResponse.json<ContractError>(
+        { code: 'INVALID_CREDENTIALS', reason: 'invalid', retryable: false },
+        { status: 401 },
+      )
+    }),
+  )
+  const input = showRoute('/')
+  await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
+  await input.type(screen.getByLabelText('암호', { exact: true }), 'wrong-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  await waitFor(() => expect(logins).toBe(1))
+  expect(screen.getByRole('button', { name: '로그인' })).toBeDisabled()
+  held.release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('이메일 또는 암호가 올바르지 않습니다.')
+  expect(screen.getByRole('button', { name: '로그인' })).toBeEnabled()
+})
+
+test('암호 저장 요청 중에는 저장과 로그아웃 버튼이 비활성이다', async () => {
+  const held = holdResponse()
+  let full = false
+  let changes = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () =>
+      full
+        ? HttpResponse.json(fullAdmin)
+        : HttpResponse.json<ContractError>(
+            { code: 'PASSWORD_CHANGE_REQUIRED', reason: 'change', retryable: false },
+            { status: 403 },
+          ),
+    ),
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      changes += 1
+      expect(await request.json()).toEqual({ newPassword: 'abcd1234' })
+      await held.pending
+      full = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/')
+  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(changes).toBe(1))
+  expect(screen.getByRole('button', { name: '저장' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '로그아웃' })).toBeDisabled()
+  held.release()
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
 })

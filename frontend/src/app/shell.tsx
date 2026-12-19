@@ -22,8 +22,9 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 
-import { logout, tabUser } from '@/api/accounts'
+import { tabUser } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
+import { useSession } from '@/app/session'
 import { Button } from '@/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/ui/dropdown-menu'
 import {
@@ -140,16 +141,10 @@ function MenuLink({ item, current }: { item: MenuItem; current: boolean }) {
   )
 }
 
-export function Shell({
-  user,
-  refresh,
-  pathname,
-}: {
-  user: CurrentUser
-  refresh: () => Promise<void>
-  pathname: string
-}) {
+export function Shell({ user, pathname }: { user: CurrentUser; pathname: string }) {
+  const { signOut } = useSession()
   const [logoutError, setLogoutError] = useState(false)
+  const [logoutPending, setLogoutPending] = useState(false)
 
   const help = normalizePath(pathname) === '/settings/help'
   const menuGroups = user.isAdmin ? [...groups, adminGroup] : groups
@@ -157,12 +152,15 @@ export function Shell({
   const locationLabel = active?.label ?? (help ? '도움말' : '')
 
   async function endSession() {
+    if (logoutPending) return
+    setLogoutPending(true)
+    setLogoutError(false)
     try {
-      await logout()
-      setLogoutError(false)
-      await refresh()
+      await signOut()
     } catch {
       setLogoutError(true)
+    } finally {
+      setLogoutPending(false)
     }
   }
 
@@ -243,6 +241,7 @@ export function Shell({
                       {tabUser() === user.id ? (
                         <DropdownMenuItem
                           className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
+                          disabled={logoutPending}
                           onSelect={() => void endSession()}
                         >
                           로그아웃

@@ -1,31 +1,43 @@
 import { useRouterState } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-import { logout, tabUser } from '@/api/accounts'
+import { tabUser } from '@/api/accounts'
 import { HelpContent } from '@/app/help'
 import { useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { SignIn } from '@/features/accounts/sign-in'
+import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 
 export function Root() {
-  const { query: session, refresh } = useSession()
+  const { query: session, refresh, expire, signOut } = useSession()
   const path = useRouterState({ select: (state) => state.location.pathname })
   const [logoutError, setLogoutError] = useState(false)
+  const [logoutPending, setLogoutPending] = useState(false)
+  const expiredNotice = useRef<HTMLDivElement>(null)
 
   async function endSession() {
+    if (logoutPending) return
+    setLogoutPending(true)
+    setLogoutError(false)
     try {
-      await logout()
-      setLogoutError(false)
-      await refresh()
+      await signOut()
     } catch {
       setLogoutError(true)
+    } finally {
+      setLogoutPending(false)
     }
   }
 
   const help = path === '/settings/help'
+  const sessionState = session.data?.state
+
+  useEffect(() => {
+    if (sessionState === 'expired') expiredNotice.current?.focus()
+  }, [sessionState])
+
   useEffect(() => {
     if (!help) return
     const restore = (event: PageTransitionEvent) => {
@@ -60,13 +72,29 @@ export function Root() {
   }
 
   if (session.data.state === 'anonymous') return <SignIn refresh={refresh} />
+  if (session.data.state === 'expired') {
+    return (
+      <EntryCard>
+        <div className="stack">
+          <h1>암호 바꾸기</h1>
+          <Alert ref={expiredNotice} tabIndex={-1} variant="warning">
+            <AlertDescription>암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.</AlertDescription>
+          </Alert>
+          {logoutError && <p role="alert">로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.</p>}
+          <Button variant="outline" type="button" onClick={() => void endSession()} disabled={logoutPending}>
+            로그인으로
+          </Button>
+        </div>
+      </EntryCard>
+    )
+  }
   if (session.data.state === 'restricted') {
     return tabUser() ? (
-      <PasswordForm restricted refresh={refresh} />
+      <PasswordForm restricted refresh={refresh} expire={expire} signOut={signOut} />
     ) : (
       <EntryCard>
         <h1>암호 변경은 처음 로그인한 탭에서 계속하세요</h1>
-        <Button variant="outline" type="button" onClick={() => void endSession()}>
+        <Button variant="outline" type="button" onClick={() => void endSession()} disabled={logoutPending}>
           로그아웃
         </Button>
         {logoutError && <p role="alert">로그아웃하지 못했습니다. 다시 시도하세요.</p>}
@@ -77,5 +105,5 @@ export function Root() {
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
 
-  return <Shell user={user} refresh={refresh} pathname={path} />
+  return <Shell user={user} pathname={path} />
 }
