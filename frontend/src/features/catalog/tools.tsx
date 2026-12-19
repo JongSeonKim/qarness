@@ -262,12 +262,17 @@ export function ToolCreatePage({
 }
 
 function ToolEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
-  const definitions = useQuery({ ...tools(userId, project.id), retry: false })
-  const current = definitions.data?.find((tool) => tool.id === itemId)
+  const selected = useQuery({
+    queryKey: ['tool', userId, project.id, itemId],
+    queryFn: ({ signal }) => toolDetail(project.id, itemId, signal),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
   return (
     <CatalogEditLookup
-      query={definitions}
-      item={current}
+      query={selected}
+      item={selected.data}
       renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
     />
   )

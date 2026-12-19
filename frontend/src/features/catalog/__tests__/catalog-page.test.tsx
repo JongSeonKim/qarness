@@ -70,6 +70,20 @@ const caseOutput: CaseDetail = {
   steps: [{ stepNo: 1, title: '첫 단계', bodyMarkdown: '단계 내용' }],
   toolIds: [],
 }
+function asToolDetail(entry: ToolListItem): ToolDetail {
+  return {
+    savedByEmail: user.email,
+    savedAt: '2026-12-16T04:00:00Z',
+    id: entry.id,
+    key: entry.key,
+    name: entry.name,
+    revision: entry.revision,
+    purpose: entry.purpose,
+    requiresBrowserSession: entry.requiresBrowserSession,
+    bodyMarkdown: entry.bodyMarkdown,
+  }
+}
+const toolDetailOutput = asToolDetail(tool)
 const server = setupServer(
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/projects'), () => HttpResponse.json([project])),
@@ -366,7 +380,10 @@ test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝�
     purpose: '주문 흐름의 응답을 확인한다.',
     usedByTcCount: 0,
   }
-  server.use(http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([rowTool])))
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([rowTool])),
+    http.get(endpoint(`/projects/${project.id}/tools/${rowTool.id}`), () => HttpResponse.json(asToolDetail(rowTool))),
+  )
   const { queryClient, input, router } = show('/tools')
   await waitForProjects(queryClient, user.id)
   const link = await screen.findByRole('link', { name: rowTool.name })
@@ -443,11 +460,16 @@ test('참조 Tool이 없는 TC와 여러 도구를 쓴 TC, 다른 해 수정일�
 test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하면 실패 안내를 보여 준다', async () => {
   let requests = 0
   let failure = false
+  let listFailure = false
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+      if (!listFailure) return HttpResponse.json([tool])
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
       requests += 1
-      if (!failure) return HttpResponse.json([tool])
+      if (!failure) return HttpResponse.json(toolDetailOutput)
       await held.pending
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
@@ -467,10 +489,11 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하�
   expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   held.release()
-  await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('error'))
+  await waitFor(() => expect(queryClient.getQueryState(['tool', user.id, project.id, tool.id])?.status).toBe('error'))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
+  listFailure = true
   await input.click(screen.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
   const alert = await screen.findByRole('alert')
@@ -488,6 +511,7 @@ const rev2Tool: ToolListItem = {
   requiresBrowserSession: true,
   bodyMarkdown: '새 방법',
 }
+const rev2ToolDetail: ToolDetail = asToolDetail(rev2Tool)
 const rev2Case: CaseDetail = {
   ...caseOutput,
   revision: 2,
@@ -496,19 +520,9 @@ const rev2Case: CaseDetail = {
   steps: [{ stepNo: 1, title: '새 단계', bodyMarkdown: '새 단계 내용' }],
 }
 const conflictSavedBy = 'reviewer@example.org'
-const conflictSavedAt = new Date(2026, 11, 15, 14, 20).toISOString()
+const conflictSavedAt = new Date(new Date().getFullYear(), 11, 15, 14, 20).toISOString()
 const conflictCase: CaseDetail = { ...rev2Case, savedByEmail: conflictSavedBy, savedAt: conflictSavedAt }
-const conflictToolDetail: ToolDetail = {
-  savedByEmail: conflictSavedBy,
-  savedAt: conflictSavedAt,
-  id: tool.id,
-  key: tool.key,
-  name: rev2Tool.name,
-  revision: rev2Tool.revision,
-  purpose: rev2Tool.purpose,
-  requiresBrowserSession: rev2Tool.requiresBrowserSession,
-  bodyMarkdown: rev2Tool.bodyMarkdown,
-}
+const conflictToolDetail: ToolDetail = { ...rev2ToolDetail, savedByEmail: conflictSavedBy, savedAt: conflictSavedAt }
 const staleTargets = [
   {
     kind: 'TC',
@@ -520,7 +534,6 @@ const staleTargets = [
     listRoute: '/tcs',
     latestName: conflictCase.name,
     latestListItem: { ...item, revision: 2, name: conflictCase.name },
-    listQueryKey: testCases(user.id, project.id).queryKey,
     detailQueryKey: ['test-case', user.id, project.id, item.id],
   },
   {
@@ -533,8 +546,7 @@ const staleTargets = [
     listRoute: '/tools',
     latestName: rev2Tool.name,
     latestListItem: rev2Tool,
-    listQueryKey: tools(user.id, project.id).queryKey,
-    detailQueryKey: null,
+    detailQueryKey: ['tool', user.id, project.id, tool.id],
   },
 ] as const
 
@@ -549,12 +561,18 @@ test.each(staleTargets)(
     let putRequests = 0
     let detailRequests = 0
     let detailRev: string | null = null
+    let listRequests = 0
     let saved: unknown
     const detailHeld = holdResponse()
+    const listHeld = holdResponse()
     server.use(
-      http.get(endpoint(target.listPath), () =>
-        HttpResponse.json(phase === 'initial' ? (target.kind === 'TC' ? [item] : [tool]) : [target.latestListItem]),
-      ),
+      http.get(endpoint(target.listPath), async () => {
+        listRequests += 1
+        if (target.kind === 'Tool' && phase === 'current') await listHeld.pending
+        return HttpResponse.json(
+          phase === 'initial' ? (target.kind === 'TC' ? [item] : [tool]) : [target.latestListItem],
+        )
+      }),
       ...(target.kind === 'TC'
         ? [
             http.get(endpoint(target.detailPath), async ({ request }) => {
@@ -567,6 +585,7 @@ test.each(staleTargets)(
           ]
         : [
             http.get(endpoint(target.detailPath), async ({ request }) => {
+              if (phase === 'initial') return HttpResponse.json(toolDetailOutput)
               detailRequests += 1
               detailRev = new URL(request.url).searchParams.get('rev')
               await detailHeld.pending
@@ -576,14 +595,22 @@ test.each(staleTargets)(
       http.put(endpoint(target.putPath), async ({ request }) => {
         putRequests += 1
         saved = await request.json()
-        return HttpResponse.json<ContractError>(
-          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
-          { status: 409 },
-        )
+        if (putRequests === 1) {
+          return HttpResponse.json<ContractError>(
+            { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+            { status: 409 },
+          )
+        }
+        return HttpResponse.json(target.kind === 'TC' ? conflictCase : conflictToolDetail)
       }),
     )
-    const { queryClient, input, router } = show(target.path)
+    const { queryClient, input, router } = show(
+      target.kind === 'Tool' ? `${target.listRoute}?project=${project.key}` : target.path,
+    )
     await waitForProjects(queryClient, user.id)
+    if (target.kind === 'Tool') {
+      await input.click(await screen.findByRole('link', { name: tool.name }))
+    }
     expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
     expect(screen.getByText('기준 rev.1')).toBeVisible()
     const name = screen.getByLabelText('이름')
@@ -628,15 +655,8 @@ test.each(staleTargets)(
     expect(alert).toHaveAccessibleDescription(resolved)
     expect(name).toHaveFocus()
 
-    if (target.kind === 'Tool') {
-      await waitFor(() =>
-        expect(queryClient.getQueryData<{ revision: number }[]>(target.listQueryKey)?.[0]?.revision).toBe(2),
-      )
-    }
     refocus()
-    if (target.detailQueryKey) {
-      await waitFor(() => expect(queryClient.getQueryData<CaseDetail>(target.detailQueryKey)?.revision).toBe(2))
-    }
+    await waitFor(() => expect(queryClient.getQueryData<{ revision: number }>(target.detailQueryKey)?.revision).toBe(2))
     expect(screen.getByText('기준 rev.1')).toBeVisible()
     expect(name).toHaveValue('변경한 이름 계속')
     expect(alert).toHaveTextContent(resolved)
@@ -650,7 +670,12 @@ test.each(staleTargets)(
 
     await input.click(screen.getByRole('button', { name: '취소' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
-    await input.click(await screen.findByRole('link', { name: target.latestName }))
+    if (target.kind === 'Tool') {
+      await waitFor(() => expect(listRequests).toBe(2))
+      await input.click(screen.getByRole('link', { name: tool.name }))
+    } else {
+      await input.click(await screen.findByRole('link', { name: target.latestName }))
+    }
     expect(
       await screen.findByRole('heading', {
         name: target.kind === 'TC' ? `${item.key} ${target.latestName} 편집` : `${target.latestName} 편집`,
@@ -662,11 +687,16 @@ test.each(staleTargets)(
     if (target.kind === 'Tool') {
       expect(screen.getByLabelText('용도')).toHaveValue(rev2Tool.purpose)
       expect(screen.getByLabelText('사용법')).toHaveValue(rev2Tool.bodyMarkdown)
+      listHeld.release()
     }
     expect(screen.queryByText('저장 버전 충돌을 해결하세요.')).not.toBeInTheDocument()
     const reopenedSave = screen.getByRole('button', { name: '저장' })
     expect(reopenedSave).not.toHaveAttribute('aria-disabled')
     expect(reopenedSave).not.toHaveAttribute('aria-describedby')
+    await input.click(reopenedSave)
+    await waitFor(() => expect(putRequests).toBe(2))
+    expect(saved).toMatchObject({ expectedRevision: 2, name: target.latestName })
+    await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
   },
 )
 
@@ -688,6 +718,7 @@ test.each(staleTargets)(
           ]
         : [
             http.get(endpoint(target.detailPath), () => {
+              if (phase === 'initial') return HttpResponse.json(toolDetailOutput)
               detailRequests += 1
               return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
             }),
@@ -905,11 +936,13 @@ test('사용법이 빈 기존 Tool을 열어 채운 뒤 저장하면 요청을 �
   let requests = 0
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([emptyBodyTool])),
+    http.get(endpoint(`/projects/${project.id}/tools/${emptyBodyTool.id}`), () =>
+      HttpResponse.json(asToolDetail(emptyBodyTool)),
+    ),
     http.put(endpoint(`/projects/${project.id}/tools/${emptyBodyTool.id}`), async ({ request }) => {
       requests += 1
       saved = await request.json()
-      return HttpResponse.json({ ...emptyBodyTool, bodyMarkdown: '채운 사용법', revision: 2 })
+      return HttpResponse.json({ ...asToolDetail(emptyBodyTool), bodyMarkdown: '채운 사용법', revision: 2 })
     }),
   )
   const { queryClient, input, router } = show(`/tools/${emptyBodyTool.id}/edit?project=${project.key}`)
@@ -995,7 +1028,9 @@ test.each([
     label: 'Tool',
     path: `/tools/${tool.id}/edit?project=QB`,
     title: `${tool.name} 편집`,
-    handlers: [http.get(endpoint(`/projects/${projectB.id}/tools`), () => HttpResponse.json([tool]))],
+    handlers: [
+      http.get(endpoint(`/projects/${projectB.id}/tools/${tool.id}`), () => HttpResponse.json(toolDetailOutput)),
+    ],
   },
   {
     label: 'TC',
@@ -1068,6 +1103,7 @@ test('편집 화면에서 다른 프로젝트를 고르면 그 프로젝트의 �
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])),
     http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () => HttpResponse.json(toolDetailOutput)),
     http.get(endpoint(`/projects/${projectB.id}/tools`), () => {
       requested.push('B tools')
       return HttpResponse.json([])
@@ -1110,9 +1146,9 @@ test('편집 첫 읽기는 불러오는 중만 보이고 실패하면 다시 시
   const held = holdResponse()
   let succeed = false
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
       requested.release()
-      if (succeed) return HttpResponse.json([tool])
+      if (succeed) return HttpResponse.json(toolDetailOutput)
       await held.pending
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
@@ -1133,20 +1169,18 @@ test('편집 첫 읽기는 불러오는 중만 보이고 실패하면 다시 시
   expect(screen.getByLabelText('이름')).toHaveValue(tool.name)
 })
 
-test('캐시에 없는 Tool은 재조회가 끝날 때까지 불러오는 중을 보이고 없는 항목은 안내를 보인다', async () => {
+test('Tool 편집은 불러오는 중을 보이고 없는 항목은 안내를 보인다', async () => {
   const started = holdResponse()
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
       started.release()
       await held.pending
-      return HttpResponse.json([tool])
+      return HttpResponse.json(toolDetailOutput)
     }),
   )
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
-  const first = show(`/tools/${tool.id}/edit?project=${project.key}`, queryClient)
-  await waitForProjects(queryClient, user.id)
+  const first = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(first.queryClient, user.id)
   await started.pending
   expect(await screen.findByRole('status')).toHaveTextContent('불러오는 중')
   expect(screen.queryByText('프로젝트 또는 항목을 찾을 수 없습니다.')).not.toBeInTheDocument()
@@ -1155,33 +1189,39 @@ test('캐시에 없는 Tool은 재조회가 끝날 때까지 불러오는 중을
   first.view.unmount()
   cleanup()
 
-  server.use(http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])))
-  const second = show(`/tools/${'ffffffff-ffff-4fff-8fff-ffffffffffff'}/edit?project=${project.key}`)
+  const missingId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools/${missingId}`), () =>
+      HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'Not found', retryable: false }, { status: 404 }),
+    ),
+  )
+  const second = show(`/tools/${missingId}/edit?project=${project.key}`)
   await waitForProjects(second.queryClient, user.id)
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('프로젝트 또는 항목을 찾을 수 없습니다.')
+  expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
 })
 
 test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리비전을 유지하고 그 기준으로 저장한다', async () => {
-  let listRequests = 0
+  let detailRequests = 0
   let phase: 'rev1' | 'unavailable' | 'rev2' = 'rev1'
   const started = holdResponse()
   const held = holdResponse()
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
-      listRequests += 1
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+      detailRequests += 1
       if (phase === 'unavailable') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'rev2') {
         started.release()
         await held.pending
       }
-      return HttpResponse.json([phase === 'rev1' ? tool : rev2Tool])
+      return HttpResponse.json(phase === 'rev1' ? toolDetailOutput : rev2ToolDetail)
     }),
     http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async ({ request }) => {
       saved = await request.json()
-      return HttpResponse.json(rev2Tool)
+      return HttpResponse.json(rev2ToolDetail)
     }),
   )
   const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
@@ -1193,8 +1233,8 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
 
   phase = 'unavailable'
   visibilityRefetch()
-  await waitFor(() => expect(listRequests).toBe(2))
-  await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('error'))
+  await waitFor(() => expect(detailRequests).toBe(2))
+  await waitFor(() => expect(queryClient.getQueryState(['tool', user.id, project.id, tool.id])?.status).toBe('error'))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
   expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
@@ -1202,13 +1242,13 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
   phase = 'rev2'
   visibilityRefetch()
   await started.pending
-  await waitFor(() => expect(listRequests).toBe(3))
+  await waitFor(() => expect(detailRequests).toBe(3))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
   expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   held.release()
   await waitFor(() =>
-    expect(queryClient.getQueryData<ToolListItem[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
+    expect(queryClient.getQueryData<ToolDetail>(['tool', user.id, project.id, tool.id])?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -1865,7 +1905,7 @@ test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을
   const started = holdResponse()
   const finish = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () => HttpResponse.json(toolDetailOutput)),
     http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
       started.release()
       await finish.pending
