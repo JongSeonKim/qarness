@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
+import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { tabUser } from '@/api/accounts'
@@ -53,6 +54,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   cleanup()
+  toast.dismiss()
   vi.useRealTimers()
   sessionStorage.clear()
   localStorage.clear()
@@ -377,8 +379,8 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   const disabledCells = within(disabledRow!).getAllByRole('cell')
   expect(disabledCells[1]).toHaveTextContent('비활성')
   expect(disabledCells[2]).toHaveAccessibleName('없음')
-  expect(disabledCells[3]).toHaveAccessibleName('없음')
   expect(within(disabledRow!).queryByRole('button', { name: '암호 재설정' })).toBeNull()
+  expect(within(disabledRow!).getByRole('button', { name: 'disabled@example.org 재활성화' })).toBeVisible()
 
   const dashes = screen.getAllByText('—')
   expect(dashes.length).toBeGreaterThan(0)
@@ -567,6 +569,475 @@ test('일반 사용자 목록 조회 실패에는 권한 안내가 없다', asyn
   expect(screen.queryByText('접근 권한이 없습니다.')).toBeNull()
   expect(screen.queryByText('접근이 필요하면 관리자에게 문의하세요.')).toBeNull()
   expect(screen.queryByRole('button', { name: '사용자 만들기' })).toBeNull()
+})
+
+const staleNotice = '사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.'
+
+test('사용자 만들기 요청은 이메일과 고른 프로젝트를 보내고 중복 오류를 입력에 연결한다', async () => {
+  const issued: TemporaryPassword = {
+    userId: memberId,
+    temporaryPassword: 'Q'.repeat(15) + '2',
+    expiresAt: '2026-12-18T00:00:00Z',
+    version: 1,
+  }
+  const requests: unknown[] = []
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+    http.get(endpoint('/projects'), () =>
+      HttpResponse.json([
+        { id: 'project-a', name: '프로젝트 A' },
+        { id: 'project-b', name: '프로젝트 B' },
+      ]),
+    ),
+    http.post(endpoint('/users'), async ({ request }) => {
+      requests.push(await request.json())
+      if (requests.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'EMAIL_IN_USE', reason: 'duplicate', retryable: false },
+          { status: 409 },
+        )
+      }
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자 만들기' }))
+  const email = dialog.getByLabelText('이메일')
+  await input.type(email, 'taken@example.org')
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 B' }))
+  await input.click(dialog.getByRole('button', { name: '만들기' }))
+
+  const duplicate = await dialog.findByRole('alert')
+  expect(duplicate).toHaveTextContent('이미 사용 중인 이메일입니다.')
+  expect(email).toHaveAttribute('aria-invalid', 'true')
+  expect(email).toHaveAttribute('aria-describedby', duplicate.id)
+  expect(email).toHaveAccessibleDescription('이미 사용 중인 이메일입니다.')
+  await waitFor(() => expect(email).toHaveFocus())
+
+  await input.type(email, '-x')
+  expect(dialog.queryByText('이미 사용 중인 이메일입니다.')).toBeNull()
+  expect(email).not.toHaveAttribute('aria-invalid')
+  await input.clear(email)
+  await input.type(email, 'fresh@example.org')
+  await input.click(dialog.getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[0]).toEqual({ email: 'taken@example.org', projectIds: ['project-b'] })
+  expect(requests[1]).toEqual({ email: 'fresh@example.org', projectIds: ['project-b'] })
+})
+
+test('암호 재설정이 겹치면 최신 역할과 버전을 보여 주고 다시 누를 때만 새 버전으로 요청한다', async () => {
+  const held = holdResponse()
+  const issued: TemporaryPassword = {
+    userId: memberId,
+    temporaryPassword: 'Q'.repeat(15) + '2',
+    expiresAt: '2026-12-18T00:00:00Z',
+    version: 2,
+  }
+  const bodies: unknown[] = []
+  let target: User = {
+    userId: memberId,
+    email: 'reset-target@example.org',
+    role: 'user',
+    status: 'active',
+    mustChangePassword: false,
+    expiresAt: null,
+    version: 1,
+  }
+  let listCalls = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), async () => {
+      listCalls += 1
+      if (listCalls === 1) return HttpResponse.json([...roster, target])
+      await held.pending
+      target = { ...target, role: 'admin', version: 2 }
+      return HttpResponse.json([...roster, target])
+    }),
+    http.post(endpoint(`/users/${memberId}/temporary-password`), async ({ request }) => {
+      bodies.push(await request.json())
+      if (bodies.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+          { status: 409 },
+        )
+      }
+      return HttpResponse.json(issued)
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
+  expect(row).not.toBeNull()
+  await input.click(within(row!).getByRole('button', { name: '암호 재설정' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
+  const submit = dialog.getByRole('button', { name: '암호 재설정' })
+  await input.click(submit)
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  await waitFor(() => expect(listCalls).toBe(2))
+
+  expect(submit).toHaveAttribute('aria-disabled', 'true')
+  expect(submit).not.toHaveAttribute('disabled')
+  await input.click(submit)
+  expect(bodies).toHaveLength(1)
+
+  held.release()
+  const stale = await dialog.findByRole('alert')
+  expect(stale).toHaveTextContent('다른 변경이 먼저 저장됐습니다. 최신 정보를 확인하고 다시 시도하세요.')
+  expect(dialog.getByText(/최신 버전 2/).closest('p')).toHaveTextContent(
+    'reset-target@example.org · 관리자 · 최신 버전 2',
+  )
+  expect(bodies).toEqual([{ expectedVersion: 1 }])
+  await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'))
+  await input.click(submit)
+  expect(await screen.findByRole('dialog', { name: '암호를 재설정했습니다' })).toBeVisible()
+  expect(bodies).toEqual([{ expectedVersion: 1 }, { expectedVersion: 2 }])
+})
+
+test('암호 재설정 경합 뒤 대상이 비활성이면 창을 닫고 안내를 보인다', async () => {
+  let target: User = {
+    userId: memberId,
+    email: 'reset-target@example.org',
+    role: 'user',
+    status: 'active',
+    mustChangePassword: false,
+    expiresAt: null,
+    version: 1,
+  }
+  let listCalls = 0
+  let posts = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => {
+      listCalls += 1
+      if (listCalls > 1) target = { ...target, status: 'disabled', version: 2 }
+      return HttpResponse.json([...roster, target])
+    }),
+    http.post(endpoint(`/users/${memberId}/temporary-password`), () => {
+      posts += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+        { status: 409 },
+      )
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
+  expect(row).not.toBeNull()
+  await input.click(within(row!).getByRole('button', { name: '암호 재설정' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
+  await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
+
+  expect(await screen.findByText(staleNotice)).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(posts).toBe(1)
+  const updatedRow = screen.getByRole('rowheader', { name: 'reset-target@example.org' }).closest('tr')
+  expect(updatedRow).not.toBeNull()
+  expect(within(updatedRow!).getByText('비활성')).toBeVisible()
+  expect(within(updatedRow!).getByRole('button', { name: 'reset-target@example.org 재활성화' })).toBeVisible()
+})
+
+test('암호 재설정 경합 뒤 목록을 읽지 못하면 창을 닫고 안내를 보인다', async () => {
+  const target: User = {
+    userId: memberId,
+    email: 'reset-target@example.org',
+    role: 'user',
+    status: 'active',
+    mustChangePassword: false,
+    expiresAt: null,
+    version: 1,
+  }
+  let listCalls = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), (): HttpResponse<ContractError | User[]> => {
+      listCalls += 1
+      if (listCalls === 1) return HttpResponse.json<User[]>([...roster, target])
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+    http.post(endpoint(`/users/${memberId}/temporary-password`), () =>
+      HttpResponse.json<ContractError>({ code: 'STALE_REVISION', reason: 'stale', retryable: false }, { status: 409 }),
+    ),
+  )
+
+  const input = showRoute('/admin/users')
+  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
+  expect(row).not.toBeNull()
+  await input.click(within(row!).getByRole('button', { name: '암호 재설정' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
+  await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
+
+  expect(await screen.findByText(staleNotice)).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('결과 창은 확인 전에는 닫히지 않고 닫은 뒤 임시 암호를 버리며 만들기 알림을 한 번 띄운다', async () => {
+  const issued: TemporaryPassword = {
+    userId: memberId,
+    temporaryPassword: 'Q'.repeat(15) + '2',
+    expiresAt: '2026-12-18T00:00:00Z',
+    version: 1,
+  }
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+    http.post(endpoint('/users'), async ({ request }) => {
+      expect(await request.json()).toEqual({ email: 'new-user@example.org' })
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const create = within(await screen.findByRole('dialog', { name: '사용자 만들기' }))
+  await input.type(create.getByLabelText('이메일'), 'new-user@example.org')
+  await input.click(create.getByRole('button', { name: '만들기' }))
+
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자를 만들었습니다' }))
+  expect(dialog.getAllByRole('status').length).toBeGreaterThan(0)
+  const close = dialog.getByRole('button', { name: '닫기' })
+  const acknowledgement = dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' })
+  expect(close).toBeDisabled()
+  await input.click(dialog.getByRole('button', { name: '임시 암호 복사' }))
+  expect(await dialog.findByText('임시 암호를 복사했습니다.')).toBeVisible()
+  expect(acknowledgement).not.toBeChecked()
+  expect(close).toBeDisabled()
+
+  await input.click(dialog.getByRole('button', { name: '결과 창 닫기' }))
+  expect(dialog.getByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toHaveAttribute('role', 'status')
+  expect(acknowledgement).toHaveFocus()
+  expect(screen.getByRole('dialog', { name: '사용자를 만들었습니다' })).toBeVisible()
+  await input.keyboard('{Escape}')
+  expect(dialog.getByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeVisible()
+  expect(acknowledgement).toHaveFocus()
+  expect(close).toBeDisabled()
+
+  const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')
+  expect(overlay).not.toBeNull()
+  await input.click(overlay!)
+  expect(dialog.getByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeVisible()
+  expect(acknowledgement).toHaveFocus()
+  expect(close).toBeDisabled()
+
+  await input.click(acknowledgement)
+  expect(dialog.queryByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeNull()
+  await waitFor(() => expect(close).toBeEnabled())
+  await input.click(close)
+  expect(screen.queryByText(issued.temporaryPassword)).toBeNull()
+  expect(document.body.innerHTML).not.toContain(issued.temporaryPassword)
+  await waitFor(() => expect(screen.getByRole('button', { name: '사용자 만들기' })).toHaveFocus())
+  const toastItem = await screen.findByText('사용자를 만들었습니다.')
+  expect(screen.getAllByText('사용자를 만들었습니다.')).toHaveLength(1)
+  expect(toastItem.closest('[data-sonner-toast]')).toHaveTextContent('사용자를 만들었습니다.')
+  expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain(issued.temporaryPassword)
+})
+
+test('암호 재설정 결과를 닫으면 알림을 띄우지 않는다', async () => {
+  const issued: TemporaryPassword = {
+    userId: memberId,
+    temporaryPassword: 'Q'.repeat(15) + '2',
+    expiresAt: '2026-12-18T00:00:00Z',
+    version: 2,
+  }
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () =>
+      HttpResponse.json([
+        ...roster,
+        {
+          userId: memberId,
+          email: 'reset-target@example.org',
+          role: 'user',
+          status: 'active',
+          mustChangePassword: false,
+          expiresAt: null,
+          version: 1,
+        },
+      ]),
+    ),
+    http.post(endpoint(`/users/${memberId}/temporary-password`), () => HttpResponse.json(issued)),
+  )
+
+  const input = showRoute('/admin/users')
+  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
+  expect(row).not.toBeNull()
+  await input.click(within(row!).getByRole('button', { name: '암호 재설정' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
+  await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
+  const result = within(await screen.findByRole('dialog', { name: '암호를 재설정했습니다' }))
+  await input.click(result.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(result.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText('사용자를 만들었습니다.')).toBeNull()
+})
+
+test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결과 창 뒤 바뀐 행 버튼으로 초점을 돌린다', async () => {
+  const disabledId = '6f47fd18-4b27-4aa8-a4a4-93e2a8f9d111'
+  const issued: TemporaryPassword = {
+    userId: disabledId,
+    temporaryPassword: 'R'.repeat(15) + '3',
+    expiresAt: '2026-12-18T00:00:00Z',
+    version: 2,
+  }
+  let listed: User[] = [
+    ...roster,
+    {
+      userId: disabledId,
+      email: 'disabled@example.org',
+      role: 'user',
+      status: 'disabled',
+      mustChangePassword: false,
+      expiresAt: null,
+      version: 1,
+    },
+  ]
+  const bodies: unknown[] = []
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(listed)),
+    http.post(endpoint(`/users/${disabledId}/reactivate`), async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(adminId)
+      bodies.push(await request.json())
+      listed = listed.map((user) =>
+        user.userId === disabledId ? { ...user, status: 'active', mustChangePassword: true, version: 2 } : user,
+      )
+      return HttpResponse.json(issued)
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  const row = (await screen.findByRole('rowheader', { name: 'disabled@example.org' })).closest('tr')
+  expect(row).not.toBeNull()
+  await input.click(within(row!).getByRole('button', { name: 'disabled@example.org 재활성화' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '계정을 재활성화할까요?' }))
+  expect(dialog.getByText(/이 계정으로 다시 로그인/).closest('p')).toHaveTextContent(
+    '이 계정으로 다시 로그인할 수 있게 하고 새 임시 암호를 발급합니다. 이전 세션과 작성 키는 다시 쓸 수 없습니다.',
+  )
+  expect(dialog.getByText(/· 사용자/).closest('p')).toHaveTextContent('disabled@example.org · 사용자')
+  await input.click(dialog.getByRole('button', { name: '재활성화' }))
+  const result = within(await screen.findByRole('dialog', { name: '계정을 재활성화했습니다' }))
+  expect(result.getByText(issued.temporaryPassword)).toBeVisible()
+  await waitFor(() => {
+    const updatedRow = screen.getByRole('rowheader', { name: 'disabled@example.org', hidden: true }).closest('tr')
+    expect(updatedRow).not.toBeNull()
+    expect(within(updatedRow!).getByRole('button', { name: '암호 재설정', hidden: true })).toBeVisible()
+    expect(within(updatedRow!).queryByRole('button', { name: /재활성화/, hidden: true })).toBeNull()
+  })
+  expect(bodies).toEqual([{ expectedVersion: 1 }])
+
+  await input.click(result.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(result.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText('사용자를 만들었습니다.')).toBeNull()
+  const convertedRow = screen.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
+  expect(convertedRow).not.toBeNull()
+  const resetButton = within(convertedRow!).getByRole('button', { name: '암호 재설정' })
+  await waitFor(() => expect(resetButton).toHaveFocus())
+})
+
+test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 안내를 보인다', async () => {
+  const disabledId = '6f47fd18-4b27-4aa8-a4a4-93e2a8f9d111'
+  let listed: User[] = [
+    ...roster,
+    {
+      userId: disabledId,
+      email: 'disabled@example.org',
+      role: 'user',
+      status: 'disabled',
+      mustChangePassword: false,
+      expiresAt: null,
+      version: 1,
+    },
+  ]
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(listed)),
+    http.post(endpoint(`/users/${disabledId}/reactivate`), () => {
+      listed = listed.map((user) =>
+        user.userId === disabledId ? { ...user, status: 'active', mustChangePassword: true, version: 2 } : user,
+      )
+      return HttpResponse.json<ContractError>(
+        { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+        { status: 409 },
+      )
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  const row = (await screen.findByRole('rowheader', { name: 'disabled@example.org' })).closest('tr')
+  expect(row).not.toBeNull()
+  await input.click(within(row!).getByRole('button', { name: 'disabled@example.org 재활성화' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '계정을 재활성화할까요?' }))
+  await input.click(dialog.getByRole('button', { name: '재활성화' }))
+
+  expect(await screen.findByText(staleNotice)).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const updatedRow = screen.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
+  expect(updatedRow).not.toBeNull()
+  expect(within(updatedRow!).getByText('암호 변경 필요')).toBeVisible()
+  expect(within(updatedRow!).getByRole('button', { name: '암호 재설정' })).toBeVisible()
+})
+
+test('요청 중에는 두 번 눌러도 한 번만 보내고 Esc로 창을 닫지 않는다', async () => {
+  const held = holdResponse()
+  const issued: TemporaryPassword = {
+    userId: memberId,
+    temporaryPassword: 'Q'.repeat(15) + '2',
+    expiresAt: '2026-12-18T00:00:00Z',
+    version: 1,
+  }
+  const bodies: unknown[] = []
+  let posts = 0
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+    http.post(endpoint('/users'), async ({ request }) => {
+      posts += 1
+      bodies.push(await request.json())
+      await held.pending
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자 만들기' }))
+  const email = dialog.getByLabelText('이메일')
+  await input.type(email, 'new@example.org')
+  const submit = dialog.getByRole('button', { name: '만들기' })
+  await input.dblClick(submit)
+  await waitFor(() => expect(posts).toBe(1))
+  expect(submit).toHaveFocus()
+  expect(submit).toHaveAttribute('aria-disabled', 'true')
+  expect(submit).not.toHaveAttribute('disabled')
+  expect(email).toBeDisabled()
+
+  const cancel = dialog.getByRole('button', { name: '취소' })
+  expect(cancel).toHaveAttribute('aria-disabled', 'true')
+  await input.click(cancel)
+  await input.keyboard('{Escape}')
+  expect(screen.getByRole('dialog', { name: '사용자 만들기' })).toBeVisible()
+  expect(posts).toBe(1)
+
+  held.release()
+  expect(await screen.findByRole('dialog', { name: '사용자를 만들었습니다' })).toBeVisible()
+  expect(posts).toBe(1)
+  expect(bodies).toEqual([{ email: 'new@example.org' }])
 })
 
 test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 뒤에만 결과를 닫는다', async () => {
