@@ -7,7 +7,9 @@ from backend.app.catalog.crud import test_cases as test_cases_crud
 from backend.app.catalog.crud import tools as tools_crud
 from backend.app.catalog.domain.projects import ToolReferenceMissingError as ToolReferenceMissingError
 from backend.app.catalog.domain.test_cases import CaseContent as CaseContent
+from backend.app.catalog.domain.test_cases import CaseListItem as CaseListItem
 from backend.app.catalog.domain.test_cases import CaseView as CaseView
+from backend.app.catalog.domain.test_cases import PinnedTool as PinnedTool
 from backend.app.catalog.domain.test_cases import Step as Step
 from backend.app.catalog.service import revisions
 
@@ -17,10 +19,21 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[UUID, str, str, int]]:
+async def list_cases(db: AsyncSession, project_id: UUID) -> list[CaseListItem]:
+    rows = await test_cases_crud.list_cases(db, project_id)
+    tools_by_case: dict[UUID, list[PinnedTool]] = {}
+    for tc_id, tool_id, name in await test_cases_crud.list_case_tools(db, project_id):
+        tools_by_case.setdefault(tc_id, []).append(PinnedTool(tool_id, name))
     return [
-        (head.id, head.key, revision.name, revision.revision)
-        for head, revision in await test_cases_crud.list_cases(db, project_id)
+        CaseListItem(
+            head.id,
+            head.key,
+            revision.name,
+            revision.revision,
+            revision.created_at,
+            tuple(tools_by_case.get(head.id, ())),
+        )
+        for head, revision in rows
     ]
 
 

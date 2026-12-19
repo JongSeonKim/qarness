@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from backend.app.catalog.model import TestCase, TestCaseRevision, TestCaseStep, TestCaseTool
+from backend.app.catalog.model import TestCase, TestCaseRevision, TestCaseStep, TestCaseTool, ToolRevision
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -27,6 +27,27 @@ def _project_revisions(project_id: UUID, revision: int | None = None) -> Select[
 async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[TestCase, TestCaseRevision]]:
     rows = await db.execute(_project_revisions(project_id).order_by(TestCase.key, TestCase.id))
     return [(head, revision) for head, revision in rows]
+
+
+async def list_case_tools(db: AsyncSession, project_id: UUID) -> list[tuple[UUID, UUID, str]]:
+    rows = await db.execute(
+        select(TestCaseTool.tc_id, TestCaseTool.tool_id, ToolRevision.name)
+        .join(
+            TestCase,
+            (TestCase.id == TestCaseTool.tc_id) & (TestCase.project_id == TestCaseTool.project_id),
+        )
+        .join(
+            ToolRevision,
+            (ToolRevision.tool_id == TestCaseTool.tool_id) & (ToolRevision.revision == TestCaseTool.tool_revision),
+        )
+        .where(
+            TestCaseTool.project_id == project_id,
+            TestCase.project_id == project_id,
+            TestCaseTool.revision == TestCase.head_revision,
+        )
+        .order_by(ToolRevision.name, TestCaseTool.tool_id)
+    )
+    return [(tc_id, tool_id, name) for tc_id, tool_id, name in rows]
 
 
 async def page_cases(

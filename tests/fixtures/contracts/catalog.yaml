@@ -127,7 +127,11 @@ web_cases:
   - [ToolChange, true, {name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., expectedRevision: 1}]
   - [ToolChange, false, {name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다.}]
   - [ToolOutput, true, {name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1}]
-  - [ToolList, true, [{name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1}]]
+  - [ToolList, true, [{name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1, usedByTcCount: 2}]]
+  - [ToolList, true, [{name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: '', id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1, usedByTcCount: 0}]]
+  - [ToolList, false, [{name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1}]]
+  - [ToolList, false, [{name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1, usedByTcCount: -1}]]
+  - [ToolOutput, false, {name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다., id: 55555555-5555-4555-8555-555555555555, key: 검색, revision: 1, usedByTcCount: 0}]
   - [ToolList, false, [{name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: 조회한다.}]]
   - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: true, steps: [{title: 열기, bodyMarkdown: 연다.}]}]
@@ -144,10 +148,37 @@ web_cases:
     expectedRevision: 0}]
   - [CaseChange, false, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다., stepNo: 0}], toolIds: [55555555-5555-4555-8555-555555555555],
     expectedRevision: 1}]
-  - [CaseList, true, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1}]]
+  - [CaseList, true, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, true, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: null}]]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: []}]]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1}]]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}, {id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16'}]]
   - [CaseOutput, true, {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다., stepNo: 1}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseOutput, false, {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다., stepNo: 1}], toolIds: [55555555-5555-4555-8555-555555555555]}]]
+
+catalog_lists:
+  project: A
+  # [프로젝트, TC 키, 이름, 리비전, 현재 리비전, 작성 시각, 참조한 (Tool ID, 리비전)]
+  revisions:
+    - [A, QA-001, 이전, 1, 2, &createdAt '2026-12-16T03:00:00Z', [[other, 1]]]
+    - [A, QA-001, 로그인, 2, 2, &editedAt '2026-12-16T04:00:00Z', [[search, 1]]]
+    - [A, QA-002, 목록, 1, 1, *createdAt, [[search, 2]]]
+    - [A, QA-003, 로그인, 1, 1, *createdAt, []]
+    - [B, QB-001, 외부, 1, 1, *createdAt, [[external, 1]]]
+  tool_names: {search: {1: 검색, 2: 찾기}, other: {1: 보관}, external: {1: 외부}}
+  visible: {QA-001: [*editedAt, [검색]], QA-002: [*createdAt, [찾기]], QA-003: [*createdAt, []]}
+  counts: {search: 2, other: 0}
+  tc_queries:
+    - [로그인, search, [QA-001]]
+    - [QA-002, search, [QA-002]]
+    - ['', search, [QA-001, QA-002]]
+    - [로그인, null, [QA-001, QA-003]]
+    - [QA, other, []]
+  tool_queries: [[검색, true], [조회, true], [보관, false]]

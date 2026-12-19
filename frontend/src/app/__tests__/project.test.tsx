@@ -69,19 +69,37 @@ const proposal: Proposal = {
   current: null,
   replacement: { name: '브라우저' },
 }
-const caseA: CatalogItem = { id: '44444444-4444-4444-8444-444444444444', key: 'QA-001', name: 'A 검사', revision: 1 }
-const caseB: CatalogItem = { id: '55555555-5555-4555-8555-555555555555', key: 'QB-001', name: 'B 검사', revision: 1 }
+const caseA: CatalogItem = {
+  id: '44444444-4444-4444-8444-444444444444',
+  key: 'QA-001',
+  name: 'A 검사',
+  revision: 1,
+  tools: [],
+  updatedAt: '2026-12-16T04:00:00Z',
+}
+const caseB: CatalogItem = {
+  id: '55555555-5555-4555-8555-555555555555',
+  key: 'QB-001',
+  name: 'B 검사',
+  revision: 1,
+  tools: [],
+  updatedAt: '2026-12-16T04:00:00Z',
+}
 const caseOutput: CaseOutput = {
-  ...caseB,
+  id: caseB.id,
+  key: caseB.key,
   name: '리비전 검사',
+  revision: caseB.revision,
   outlineMarkdown: '개요 내용',
   exclusiveRun: false,
   steps: [{ stepNo: 1, title: '첫 단계', bodyMarkdown: '단계 내용' }],
   toolIds: [],
 }
 const toolOutput: ToolOutput = {
-  ...caseB,
+  id: caseB.id,
+  key: caseB.key,
   name: '도구 리비전',
+  revision: caseB.revision,
   purpose: '화면 확인',
   requiresBrowserSession: false,
   bodyMarkdown: '사용 방법',

@@ -2,6 +2,7 @@ import pytest
 
 from pydantic import ValidationError
 
+from backend.app.console.schema import catalog
 from tests.support.catalog_contract import CASES, schema_adapter
 
 
@@ -14,3 +15,8 @@ def test_catalog_web_cases(schema: str, *, valid: bool, payload: object) -> None
     else:
         with pytest.raises(ValidationError):
             adapter.validate_python(payload, by_alias=True, by_name=False)
+
+
+def test_catalog_detail_schemas_exclude_list_fields() -> None:
+    """Keep list-only fields out of detail response schemas."""
+    assert {'tools', 'updatedAt'}.isdisjoint(catalog.CaseOutput.model_json_schema()['properties'])

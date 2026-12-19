@@ -10,7 +10,7 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { testCases, tools } from '@/api/catalog'
-import type { CaseOutput, CatalogItem, ContractError, CurrentUser, ProjectView, ToolOutput } from '@/api/schema.gen'
+import type { CaseOutput, CatalogItem, ContractError, CurrentUser, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -31,15 +31,24 @@ const item: CatalogItem = {
   key: 'QA-001',
   name: '로그인 검사',
   revision: 1,
+  tools: [],
+  updatedAt: '2026-12-16T04:00:00Z',
 }
-const tool: ToolOutput = {
-  ...item,
+const tool: ToolListItem = {
+  id: item.id,
+  key: item.key,
+  name: item.name,
+  revision: item.revision,
   purpose: '화면 확인',
   requiresBrowserSession: false,
   bodyMarkdown: '사용 방법',
+  usedByTcCount: 0,
 }
 const caseOutput: CaseOutput = {
-  ...item,
+  id: item.id,
+  key: item.key,
+  name: item.name,
+  revision: item.revision,
   outlineMarkdown: '개요 내용',
   exclusiveRun: false,
   steps: [{ stepNo: 1, title: '첫 단계', bodyMarkdown: '단계 내용' }],
@@ -362,7 +371,7 @@ test('편집 중 접근 거절은 편집을 닫고 다음 조회 실패에서도
   expect(screen.queryByRole('button', { name: tool.name })).not.toBeInTheDocument()
 })
 
-const rev2Tool: ToolOutput = {
+const rev2Tool: ToolListItem = {
   ...tool,
   revision: 2,
   name: '브라우저 2',
@@ -406,7 +415,7 @@ test('Tool 편집은 연 시점 리비전으로 저장하고 STALE_REVISION 뒤 
   refocus()
   await waitFor(() => expect(listRequests).toBe(2))
   await waitFor(() =>
-    expect(queryClient.getQueryData<ToolOutput[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
+    expect(queryClient.getQueryData<ToolListItem[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
 
