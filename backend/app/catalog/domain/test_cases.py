@@ -25,6 +25,8 @@ class CaseView:
     key: str
     revision: int
     content: CaseContent
+    created_by: UUID
+    created_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

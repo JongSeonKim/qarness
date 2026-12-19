@@ -1,8 +1,28 @@
-# qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 46ca4f9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # [현재 리비전, 상세 조회 조건, HTTP, 응답 리비전 또는 오류]. TC·Tool 모두 같은 규칙이다.
 catalog_detail_revision:
   - [5, {}, 200, 5]
   - [5, {rev: 3}, 200, 3]
+  - [5, {rev: 5}, 200, 5]
   - [5, {rev: 6}, 404, NOT_FOUND]
   - [5, {rev: 0}, 422, INVALID_PAYLOAD]
   - [5, {rev: 1.5}, 422, INVALID_PAYLOAD]
+
+# TC와 Tool에 같은 순서로 적용한다. 첫 저장자는 두 번째 저장 뒤 비활성화된다.
+catalog_saved_revision:
+  accounts:
+    writer: {email: writer@example.org, status: disabled}
+    approver: {email: approver@example.org, status: active}
+    editor: {email: editor@example.org, status: active}
+  # [작업, 행위자, 요청 시각, 응답 또는 조회 리비전, 저장자 이메일, 저장 시각]
+  steps:
+    - [create, writer, &editedAt '2026-12-16T04:00:00Z', 1, writer@example.org, *editedAt]
+    - [approve, approver, &approvalAt '2026-12-16T05:00:00Z', 2, approver@example.org, *approvalAt]
+    - [unchanged, editor, '2026-12-16T06:00:00Z', 2, approver@example.org, *approvalAt]
+    - [update, editor, &editAt '2026-12-16T07:00:00Z', 3, editor@example.org, *editAt]
+  # [조회 조건, 저장자 이메일, 저장 시각, 현재 버전 아님]
+  reads:
+    - [{rev: 1}, writer@example.org, *editedAt, true]
+    - [{rev: 2}, approver@example.org, *approvalAt, true]
+    - [{rev: 3}, editor@example.org, *editAt, false]
+    - [{}, editor@example.org, *editAt, false]
