@@ -81,6 +81,7 @@ web_cases:
   - [AuditQuery, false, {limit: 101}]
   - [AuditQuery, false, {export: csv}]
   - [AuditQuery, false, {cursor: ''}]
+  # qarness-bmad 6c9bc15 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
   - - AuditItem
     - true
     - &audit
@@ -89,12 +90,23 @@ web_cases:
       event: password_reset_cli
       source: server_cli
       actorId: null
+      actorRole: null
+      projectName: null
       subjectType: user
       subjectId: *uid
       projectId: null
       requestId: *req
       outcome: success
       reasonCode: null
+  - [AuditItem, true, &proposalAudit {<<: *audit, event: proposal_approved, source: web, actorId: *req, actorRole: user, subjectType: proposal, projectId: *pid, projectName: 주문 처리 QA}]
+  - [AuditItem, true, {<<: *proposalAudit, event: proposal_rejected}]
+  - [AuditQuery, true, {event: proposal_approved}]
+  - [AuditQuery, true, {event: proposal_rejected}]
+  - [AuditItem, false, {<<: *proposalAudit, projectId: null}]
+  - [AuditItem, false, {<<: *proposalAudit, actorId: null}]
+  - [AuditItem, false, {<<: *proposalAudit, source: author}]
+  - [AuditItem, false, {<<: *proposalAudit, event: proposal_rejected, outcome: rejected}]
+  - [AuditItem, false, {<<: *proposalAudit, rejectionReason: forbidden}]
   - [AuditQuery, true, {event: install_guide_url_changed}]
   - [AuditItem, true, &guideAudit {<<: *audit, event: install_guide_url_changed, source: operator, subjectType: instance, subjectId: *uid}]
   - [AuditItem, true, {<<: *guideAudit, outcome: rejected, reasonCode: INVALID_INSTALL_GUIDE_URL}]
@@ -106,33 +118,36 @@ web_cases:
   - [AuditItem, false, {<<: *guideAudit, installGuideUrl: 'https://downloads.example.org/'}]
   - [AuditPage, true, {items: [*audit, {<<: *audit, id: '55555555-5555-4555-8555-555555555555', outcome: delivery_failed, reasonCode: OUTPUT_FAILED}], nextCursor: null}]
   - [AuditPage, true, {items: [], nextCursor: null}]
-  - [AuditItem, true, &access {<<: *audit, id: '66666666-6666-4666-8666-666666666666', event: project_access_changed, source: s13, actorId: *req, projectId: *pid}]
+  - [AuditItem, true, &access {<<: *audit, id: '66666666-6666-4666-8666-666666666666', event: project_access_changed, source: s13, actorId: *req, actorRole: admin, projectId: *pid, projectName: 주문 처리 QA}]
+  - [AuditItem, true, &enabled {<<: *audit, event: account_enabled, source: s13, actorId: *req, actorRole: admin}]
+  - [AuditItem, true, {<<: *enabled, outcome: rejected, reasonCode: STALE_REVISION}]
+  - [AuditItem, true, {<<: *enabled, actorRole: unknown}]
+  - [AuditItem, false, {<<: *enabled, source: web}]
+  - [AuditItem, false, {<<: *enabled, subjectId: null}]
+  - [AuditItem, false, {<<: *enabled, actorRole: user}]
+  - [AuditItem, false, {<<: *enabled, actorId: null}]
+  - [AuditItem, false, {<<: *enabled, subjectType: project}]
+  - [AuditItem, false, {<<: *enabled, outcome: failed}]
+  - [AuditItem, false, {<<: *enabled, reasonCode: STALE_REVISION}]
+  - [AuditItem, true, {<<: *enabled, outcome: rejected, reasonCode: STALE_REVISION, subjectId: null}]
+  - [AuditItem, true, {<<: *access, actorRole: unknown, projectName: null}]
+  - [AuditItem, true, &projectAudit {<<: *access, event: project_updated, subjectType: project, subjectId: *pid, projectName: 'QA@서울'}]
+  - [AuditItem, true, &unknownLogin {<<: *audit, event: login, source: web, actorRole: unknown, subjectId: null, outcome: rejected, reasonCode: INVALID_CREDENTIALS}]
+  - [AuditItem, false, {<<: *unknownLogin, actorRole: null}]
+  - [AuditItem, false, {<<: *unknownLogin, actorRole: admin}]
+  - [AuditItem, false, {<<: *audit, actorRole: unknown}]
+  - [AuditItem, false, {<<: *access, actorRole: null}]
+  - [AuditItem, false, {<<: *audit, projectName: 주문 처리 QA}]
+  - [AuditItem, true, &keyAudit {<<: *audit, event: author_key_revoked, source: web, actorId: *req, actorRole: user, subjectType: author_key}]
   - [AuditItem, false, {<<: *access, projectId: null}]
   - [AuditItem, false, {<<: *audit, projectId: *pid}]
   - [AuditItem, false, {<<: *audit, actorId: *uid}]
   - [AuditItem, false, {<<: *audit, outcome: failed}]
   - [AuditItem, false, {<<: *audit, metadata: {raw: forbidden}}]
   - [AuditItem, false, {<<: *audit, email: user@example.org}]
+  - [AuditItem, false, {<<: *access, actorEmail: user@example.org}]
+  - [AuditItem, false, {<<: *access, subjectEmail: user@example.org}]
   - [AuditItem, false, {<<: *audit, event: project_deleted}]
-  - [AuditItem, true, &accountEnabled {<<: *audit, event: account_enabled, source: s13, actorId: *req, subjectType: user, subjectId: *uid, outcome: success, reasonCode: null}]
-  - [AuditItem, true, {<<: *accountEnabled, outcome: rejected, reasonCode: STALE_REVISION}]
-  - [AuditItem, true, {<<: *accountEnabled, outcome: rejected, reasonCode: STALE_REVISION, subjectId: null}]
-  - [AuditItem, false, {<<: *accountEnabled, source: web}]
-  - [AuditItem, false, {<<: *accountEnabled, actorId: null}]
-  - [AuditItem, false, {<<: *accountEnabled, subjectType: project}]
-  - [AuditItem, false, {<<: *accountEnabled, outcome: failed}]
-  - [AuditItem, false, {<<: *accountEnabled, subjectId: null}]
-  - [AuditItem, false, {<<: *accountEnabled, reasonCode: STALE_REVISION}]
-  # qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
-  - [AuditItem, true, &proposalAudit {<<: *audit, event: proposal_approved, source: web, actorId: *req, subjectType: proposal, projectId: *pid}]
-  - [AuditItem, true, {<<: *proposalAudit, event: proposal_rejected}]
-  - [AuditQuery, true, {event: proposal_approved}]
-  - [AuditQuery, true, {event: proposal_rejected}]
-  - [AuditItem, false, {<<: *proposalAudit, projectId: null}]
-  - [AuditItem, false, {<<: *proposalAudit, actorId: null}]
-  - [AuditItem, false, {<<: *proposalAudit, source: author}]
-  - [AuditItem, false, {<<: *proposalAudit, event: proposal_rejected, outcome: rejected}]
-  - [AuditItem, false, {<<: *proposalAudit, rejectionReason: forbidden}]
 audit_access:
   - [admin, full, 200]
   - [admin, permission_denied, 403]
@@ -153,3 +168,13 @@ audit_filters:
   - [{from: '2026-12-15T00:00:00Z', to: '2026-12-16T00:00:00Z'}, false, false]
   - [{from: '2026-12-16T00:00:00Z', to: '2026-12-17T00:00:00Z'}, true, true]
 audit_rows: [*audit, *access]
+
+# [감사 행, 사건 당시 metadata, 현재 값, 응답의 역할·프로젝트명]
+audit_snapshots:
+  - [*access, {actorRole: admin, projectName: 주문 처리 QA}, {actorRole: user, projectName: 새 이름}, [admin, 주문 처리 QA]]
+  - [*access, {}, {actorRole: admin, projectName: 새 이름}, [unknown, null]]
+  - [*projectAudit, {actorRole: admin, projectName: 'QA@서울'}, {projectName: 새 이름}, [admin, 'QA@서울']]
+  - [*keyAudit, {actorRole: user}, {actorRole: admin}, [user, null]]
+  - [*unknownLogin, {}, {}, [unknown, null]]
+  - [*audit, {}, {}, [null, null]]
+  - [*guideAudit, {}, {}, [null, null]]

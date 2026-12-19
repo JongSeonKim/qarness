@@ -49,6 +49,7 @@ async def write_user_access(
         await _update_assignments(
             db,
             actor_id=actor.account.id,
+            actor_role=actor.role,
             target_id=account_id,
             project_ids=body.project_ids,
             request_id=event_id,
@@ -79,6 +80,7 @@ async def write_user_role(
                 db,
                 event='role_changed',
                 source='s13',
+                actor_role=actor.role,
                 actor_id=actor.account.id,
                 subject_id=target.id,
                 request_id=event_id,
@@ -89,6 +91,7 @@ async def _update_assignments(
     db: AsyncSession,
     *,
     actor_id: UUID,
+    actor_role: audit.ActorRole,
     target_id: UUID,
     project_ids: list[UUID],
     request_id: UUID,
@@ -98,6 +101,14 @@ async def _update_assignments(
     ):
         raise ContractFailureError('NOT_FOUND')
     changed = await accounts.replace_project_assignments(db, target_id, set(project_ids))
+    changed_ids = sorted(changed)
+    project_names = await catalog_projects.project_names(db, changed_ids)
     audit.record_project_assignments(
-        db, request_id=request_id, actor_id=actor_id, subject_id=target_id, project_ids=sorted(changed)
+        db,
+        request_id=request_id,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        subject_id=target_id,
+        project_ids=changed_ids,
+        project_names=project_names,
     )

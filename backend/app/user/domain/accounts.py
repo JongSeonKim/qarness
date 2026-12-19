@@ -1,13 +1,15 @@
 import string
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from email_validator import validate_email
 
 if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
+
+type WebRole = Literal['admin', 'user']
 
 
 @dataclass(frozen=True, slots=True)

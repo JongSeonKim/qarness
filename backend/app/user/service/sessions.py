@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import jwt
@@ -12,6 +12,7 @@ from backend.app.user.crud import rbac as rbac_crud
 from backend.app.user.crud import sessions as sessions_crud
 from backend.app.user.domain.accounts import SessionIdentity as SessionIdentity
 from backend.app.user.domain.accounts import SessionState
+from backend.app.user.domain.accounts import WebRole as WebRole
 from backend.app.user.service import accounts
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.conf import settings
@@ -19,8 +20,6 @@ from backend.core.conf import settings
 if TYPE_CHECKING:
     from backend.app.user.domain.accounts import AccountState
     from backend.database import AsyncSession
-
-type WebRole = Literal['admin', 'user']
 
 
 @dataclass(frozen=True, slots=True)
