@@ -89,6 +89,7 @@ const server = setupServer(
   http.get(endpoint('/projects'), () => HttpResponse.json([project])),
   http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
   http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+  http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json({ items: [] })),
 )
 
 beforeAll(() => {
@@ -334,7 +335,7 @@ test('세션이 만료되면 로그인 만료 안내만 보여 준다', async ()
   expect(main.queryByRole('button')).not.toBeInTheDocument()
 })
 
-test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 편집 화면을 연다', async () => {
+test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 상세 화면을 연다', async () => {
   const updatedAt = new Date(new Date().getFullYear(), 11, 14, 12, 0, 0)
   const rowItem: CatalogItem = {
     ...item,
@@ -367,13 +368,13 @@ test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트
   expect(screen.getByText('1개')).toBeVisible()
 
   await input.click(link)
-  expect(await screen.findByRole('heading', { name: `${rowItem.key} ${rowItem.name} 편집`, level: 1 })).toBeVisible()
-  expect(router.state.location.pathname).toBe(`/tcs/${rowItem.id}/edit`)
+  expect(await screen.findByRole('heading', { name: rowItem.name, level: 1 })).toBeVisible()
+  expect(router.state.location.pathname).toBe(`/tcs/${rowItem.id}`)
   expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })
 
-test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 편집 화면을 연다', async () => {
+test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 상세 화면을 연다', async () => {
   const rowTool: ToolListItem = {
     ...tool,
     name: '주문 API 확인',
@@ -398,8 +399,8 @@ test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝�
   expect(screen.getByText('1개')).toBeVisible()
 
   await input.click(link)
-  expect(await screen.findByRole('heading', { name: `${rowTool.name} 편집`, level: 1 })).toBeVisible()
-  expect(router.state.location.pathname).toBe(`/tools/${rowTool.id}/edit`)
+  expect(await screen.findByRole('heading', { name: rowTool.name, level: 1 })).toBeVisible()
+  expect(router.state.location.pathname).toBe(`/tools/${rowTool.id}`)
   expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })
@@ -610,6 +611,8 @@ test.each(staleTargets)(
     await waitForProjects(queryClient, user.id)
     if (target.kind === 'Tool') {
       await input.click(await screen.findByRole('link', { name: tool.name }))
+      expect(await screen.findByRole('heading', { name: tool.name, level: 1 })).toBeVisible()
+      await input.click(screen.getByRole('link', { name: '편집' }))
     }
     expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
     expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -671,11 +674,13 @@ test.each(staleTargets)(
     await input.click(screen.getByRole('button', { name: '취소' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
     if (target.kind === 'Tool') {
-      await waitFor(() => expect(listRequests).toBe(2))
+      await waitFor(() => expect(listRequests).toBe(3))
       await input.click(screen.getByRole('link', { name: tool.name }))
     } else {
       await input.click(await screen.findByRole('link', { name: target.latestName }))
     }
+    expect(await screen.findByRole('heading', { name: target.latestName, level: 1 })).toBeVisible()
+    await input.click(screen.getByRole('link', { name: '편집' }))
     expect(
       await screen.findByRole('heading', {
         name: target.kind === 'TC' ? `${item.key} ${target.latestName} 편집` : `${target.latestName} 편집`,
@@ -1008,6 +1013,8 @@ test('저장 응답을 붙잡은 동안 다른 화면으로 가면 응답 뒤에
   const { queryClient, input, router } = show(`/tcs?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   await input.click(await screen.findByRole('link', { name: item.name }))
+  expect(await screen.findByRole('heading', { name: item.name, level: 1 })).toBeVisible()
+  await input.click(screen.getByRole('link', { name: '편집' }))
   await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
   await input.click(screen.getByRole('button', { name: '저장' }))
   await put.pending
