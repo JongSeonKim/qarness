@@ -34,10 +34,16 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
       <ul className="stack">
         {active.data.map((item) => (
           <li key={item.id} className="flex items-center gap-3 rounded-md border bg-white p-3">
-            <Button variant="outline" type="button" onClick={() => setEditing(item.id)}>
+            {/* 공통 Button은 한 줄 고정이라 이 목록에서만 긴 이름을 줄바꿈한다. */}
+            <Button
+              variant="outline"
+              type="button"
+              className="h-auto min-h-8 min-w-0 shrink break-words whitespace-normal"
+              onClick={() => setEditing(item.id)}
+            >
               {item.name}
             </Button>
-            <span className="muted">
+            <span className="muted shrink-0 whitespace-nowrap">
               {kind === 'tc' && `${item.key} · `}리비전 {item.revision}
             </span>
           </li>

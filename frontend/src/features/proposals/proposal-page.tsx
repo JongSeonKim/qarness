@@ -114,7 +114,7 @@ function RejectDialog({
               <label htmlFor="proposal-rejection-reason">거절 사유</label>
               <Textarea
                 id="proposal-rejection-reason"
-                className="h-[90px]"
+                className="min-h-[90px]"
                 required
                 aria-describedby="proposal-rejection-limit proposal-rejection-length"
                 aria-invalid={length > 1000}
