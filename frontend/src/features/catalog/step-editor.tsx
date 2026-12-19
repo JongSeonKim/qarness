@@ -136,6 +136,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
   }
 
   function removeStep(key: string) {
+    if (draggingRef.current) resetDrag()
     const index = steps.findIndex((step) => step.key === key)
     if (index < 0) return
     const remaining = steps.filter((step) => step.key !== key)
@@ -181,7 +182,12 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       event.preventDefault()
       return
     }
-    if (from === key) return
+    if (from === key) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      if (dropTargetRef.current) setTarget(null)
+      return
+    }
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
     setTarget({ key, position: dropPosition(event) })
@@ -202,6 +208,52 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
     resetDrag()
     if (from === key) return
     reorder(from, key, target)
+  }
+
+  function dropTargetFromList(list: HTMLOListElement, clientY: number): DropTarget | null {
+    const rows = Array.from(list.children).filter(
+      (element): element is HTMLLIElement => element instanceof HTMLLIElement,
+    )
+    for (const [index, row] of rows.entries()) {
+      const key = steps[index]?.key
+      if (!key) continue
+      const rect = row.getBoundingClientRect()
+      if (clientY < rect.top + rect.height / 2) return { key, position: 'before' }
+    }
+    const lastKey = steps[rows.length - 1]?.key
+    return lastKey ? { key: lastKey, position: 'after' } : null
+  }
+
+  function dragOverList(event: DragEvent<HTMLOListElement>) {
+    const from = draggingRef.current
+    if (!from) {
+      event.preventDefault()
+      return
+    }
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    if (event.target instanceof Element && event.target.closest('li')) return
+    if (!dropTargetRef.current) {
+      const target = dropTargetFromList(event.currentTarget, event.clientY)
+      if (target) setTarget(target)
+    }
+  }
+
+  function dropOnList(event: DragEvent<HTMLOListElement>) {
+    const from = draggingRef.current
+    if (!from) {
+      event.preventDefault()
+      return
+    }
+    event.preventDefault()
+    if (dragCancelled.current) {
+      resetDrag()
+      return
+    }
+    const target = dropTargetRef.current ?? dropTargetFromList(event.currentTarget, event.clientY)
+    resetDrag()
+    if (!target || target.key === from) return
+    reorder(from, target.key, target.position)
   }
 
   function reorder(fromKey: string, targetKey: string, position: DropTarget['position']) {
@@ -272,7 +324,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
         ) : (
           <>
             <div className="@container min-w-0" onDragLeave={clearDropIfOutside}>
-              <ol className="flex min-w-0 flex-col gap-2">
+              <ol className="flex min-w-0 flex-col gap-2" onDragOver={dragOverList} onDrop={dropOnList}>
                 {steps.map((step, index) => {
                   const selected = selectedKey === step.key
                   const saved = initialSteps?.[index]
@@ -310,7 +362,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                       <span
                         aria-hidden="true"
                         draggable
-                        className="text-muted-foreground flex shrink-0 cursor-grab items-center select-none active:cursor-grabbing"
+                        className="text-foreground flex shrink-0 cursor-grab items-center select-none active:cursor-grabbing"
                         onDragStart={(event) => startDrag(event, step.key)}
                         onDragEnd={resetDrag}
                       >
@@ -326,7 +378,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                         type="button"
                         aria-expanded={selected}
                         aria-describedby={describedBy}
-                        className="h-auto min-h-8 min-w-0 flex-1 basis-0 justify-start px-2 py-1 text-left [overflow-wrap:anywhere] whitespace-normal"
+                        className="aria-expanded:hover:bg-muted h-auto min-h-8 min-w-0 flex-1 basis-0 justify-start px-2.5 py-1 text-left [overflow-wrap:anywhere] whitespace-normal aria-expanded:bg-transparent"
                         onClick={() => toggleStep(step.key)}
                       >
                         {step.title.trim() ? step.title : '제목 없음'}
@@ -412,8 +464,8 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       {selectedStep && (
         <CatalogCard>
           <h2 className="text-sm leading-5 font-semibold">S{selectedIndex + 1} 편집</h2>
-          <div className="flex min-w-0 flex-col gap-[7px]">
-            <label htmlFor="tc-step-title" className="text-sm leading-5 font-normal">
+          <div className="flex min-w-0 flex-col gap-2">
+            <label htmlFor="tc-step-title" className="text-sm leading-5 font-medium">
               제목
             </label>
             <Input
@@ -431,7 +483,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               </p>
             )}
           </div>
-          <div className="flex min-w-0 flex-col gap-[7px]">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="tc-step-body" className="text-sm leading-5 font-normal">
               S{selectedIndex + 1} 본문
             </label>

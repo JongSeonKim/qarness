@@ -23,14 +23,12 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const retryingTools = retriedTools && available.data === undefined && !available.isSuccess
   const toolsArea = useRef<HTMLFieldSetElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
-  const helpButton = useRef<HTMLButtonElement>(null)
   const stepEditor = useRef<StepEditorHandle>(null)
   const [name, setName] = useState(initial?.name ?? '')
   const [outline, setOutline] = useState(initial?.outlineMarkdown ?? '')
   const [outlineOpen, setOutlineOpen] = useState(() => (initial?.outlineMarkdown ?? '').trim() !== '')
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
   const [nameError, setNameError] = useState(false)
-  const [helpOpen, setHelpOpen] = useState(false)
 
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -52,16 +50,6 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       return false
     }
     return stepsValid
-  }
-
-  function focusHelp() {
-    const target = helpButton.current ?? document.getElementById('tc-exclusive-help')
-    target?.focus()
-  }
-
-  function changeHelp(open: boolean) {
-    setHelpOpen(open)
-    if (!open) window.setTimeout(focusHelp, 0)
   }
 
   function save(form: FormData) {
@@ -126,9 +114,10 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
               <fieldset
                 ref={toolsArea}
                 tabIndex={-1}
+                aria-label="참조 Tool"
                 className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 outline-none focus-visible:outline-none"
               >
-                <legend className="text-sm leading-5 font-semibold">참조 Tool</legend>
+                <p className="text-sm leading-5 font-semibold">참조 Tool</p>
                 <p className="text-muted-foreground text-xs leading-4">Tool 변경은 새 실행부터 적용됩니다.</p>
                 {toolsFailed ? (
                   available.isFetching ? (
@@ -167,7 +156,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
             <Button
               variant="ghost"
               type="button"
-              className="self-start"
+              className="aria-expanded:hover:bg-muted self-start aria-expanded:bg-transparent"
               aria-expanded={outlineOpen}
               aria-controls="tc-outline-panel"
               onClick={() => setOutlineOpen((open) => !open)}
@@ -202,21 +191,13 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
               </label>
             </div>
             <div className="self-start">
-              <Popover open={helpOpen} onOpenChange={changeHelp}>
+              <Popover>
                 <PopoverTrigger asChild>
-                  <Button ref={helpButton} id="tc-exclusive-help" variant="ghost" type="button">
+                  <Button variant="ghost" type="button">
                     단독 실행 도움말
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent
-                  align="start"
-                  sideOffset={10}
-                  className="w-[320px] max-w-[calc(100vw-32px)]"
-                  onCloseAutoFocus={(event) => {
-                    event.preventDefault()
-                    window.setTimeout(focusHelp, 0)
-                  }}
-                >
+                <PopoverContent align="start" sideOffset={10} className="w-[320px] max-w-[calc(100vw-32px)]">
                   <div className="flex flex-col gap-3 text-sm leading-5">
                     <p>
                       이 TC를 실행하는 사람의 다른 실행이 모두 끝나면 이 TC만 시작합니다. 이 TC가 끝날 때까지 그 사람의

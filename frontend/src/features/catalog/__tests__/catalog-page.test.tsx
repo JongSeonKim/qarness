@@ -1140,6 +1140,12 @@ function fireDrag(target: Element, type: string, dataTransfer: unknown, clientY 
   fireEvent(target, event)
 }
 
+function dropLines() {
+  return [...document.querySelectorAll('ol > li')].flatMap((row) => [
+    ...row.querySelectorAll(':scope > div[aria-hidden="true"]'),
+  ])
+}
+
 function dragStep(from: string, to: string, position: 'before' | 'after') {
   const handle = stepRow(from).querySelector('[draggable="true"]')
   expect(handle).not.toBeNull()
@@ -1454,6 +1460,76 @@ test('끌기 취소, 목록 밖 놓기, 파일 끌어놓기는 단계 순서와 
   expect(screen.getByLabelText('S1 본문')).toHaveValue('본문1')
 })
 
+test('목록 간격에 놓아도 선이 가리키는 자리로 단계를 옮긴다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+
+  const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
+  expect(handle).not.toBeNull()
+  const target = stepRow('셋째 단계')
+  const list = stepRow('첫 단계').closest('ol')
+  expect(list).not.toBeNull()
+  const dataTransfer = {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  }
+  target.getBoundingClientRect = () => ({
+    top: 100,
+    height: 48,
+    left: 0,
+    right: 300,
+    bottom: 148,
+    width: 300,
+    x: 0,
+    y: 100,
+    toJSON: () => ({}),
+  })
+  fireDrag(handle!, 'dragstart', dataTransfer, 110)
+  fireDrag(target, 'dragover', dataTransfer, 140)
+  expect(dropLines()).toHaveLength(1)
+  fireDrag(list!, 'drop', dataTransfer, 110)
+  fireDrag(handle!, 'dragend', dataTransfer, 110)
+  expect(stepTitles()).toEqual(['둘째 단계', '셋째 단계', '첫 단계'])
+})
+
+test('끌던 행으로 돌아오거나 끄는 도중 단계를 삭제하면 놓기 선과 끌기 상태를 지운다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+
+  const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
+  expect(handle).not.toBeNull()
+  const dataTransfer = {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  }
+  fireDrag(handle!, 'dragstart', dataTransfer, 110)
+  fireDrag(stepRow('둘째 단계'), 'dragover', dataTransfer, 110)
+  expect(dropLines()).toHaveLength(1)
+  fireDrag(stepRow('첫 단계'), 'dragover', dataTransfer, 110)
+  expect(dropLines()).toHaveLength(0)
+
+  fireDrag(stepRow('둘째 단계'), 'dragover', dataTransfer, 110)
+  expect(dropLines()).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'S3 삭제' }))
+  expect(dropLines()).toHaveLength(0)
+  const files = { types: ['Files'], effectAllowed: '', dropEffect: '', setData: vi.fn(), getData: vi.fn(() => '') }
+  fireDrag(stepRow('둘째 단계'), 'dragover', files, 110)
+  expect(dropLines()).toHaveLength(0)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계'])
+})
+
 test('편집에서 단계를 바꾸면 미저장 배지와 이름 버튼 설명이 바뀌고 새 TC에는 미저장이 보이지 않는다', async () => {
   server.use(
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
@@ -1477,12 +1553,11 @@ test('편집에서 단계를 바꾸면 미저장 배지와 이름 버튼 설명�
   expect(screen.queryByText('미저장')).not.toBeInTheDocument()
 })
 
-test('단독 실행 도움말은 다시 누르기·Esc·바깥 누르기로 닫히고 닫으면 버튼에 초점이 돌아오며 입력을 유지한다', async () => {
+test('도움말을 연 채 다른 칸을 누르면 초점이 그곳에 남고 Esc로 닫으면 버튼으로 돌아간다', async () => {
   const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   await screen.findByRole('heading', { name: '새 TC', level: 1 })
   const name = screen.getByLabelText('이름')
-  await input.type(name, '도움말 검사')
   const checkbox = screen.getByRole('checkbox', { name: '단독 실행' })
   await input.click(checkbox)
   expect(checkbox).toBeChecked()
@@ -1494,18 +1569,17 @@ test('단독 실행 도움말은 다시 누르기·Esc·바깥 누르기로 닫�
   await input.click(help)
   expect(await screen.findByText(firstParagraph)).toBeVisible()
   expect(screen.getByText(secondParagraph)).toBeVisible()
-  expect(checkbox).toBeChecked()
-  expect(name).toHaveValue('도움말 검사')
   await input.click(help)
   await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
   await waitFor(() => expect(help).toHaveFocus())
-  expect(checkbox).toBeChecked()
 
   await input.click(help)
-  expect(await screen.findByText(firstParagraph)).toBeVisible()
-  await input.click(screen.getByRole('heading', { name: '새 TC', level: 1 }))
+  await screen.findByText(firstParagraph)
+  await input.click(name)
   await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
-  await waitFor(() => expect(help).toHaveFocus())
+  expect(name).toHaveFocus()
+  await input.keyboard('도움말 검사')
+  expect(name).toHaveValue('도움말 검사')
   expect(checkbox).toBeChecked()
 
   await input.click(help)
@@ -1513,7 +1587,21 @@ test('단독 실행 도움말은 다시 누르기·Esc·바깥 누르기로 닫�
   await input.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
   await waitFor(() => expect(help).toHaveFocus())
+  expect(name).toHaveValue('도움말 검사')
   expect(checkbox).toBeChecked()
+
+  await input.click(help)
+  await screen.findByText(firstParagraph)
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+
+  await input.click(help)
+  await screen.findByText(firstParagraph)
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByLabelText('제목')).toHaveFocus())
+  expect(screen.getByText('S1 제목을 입력하세요.')).toBeVisible()
   expect(name).toHaveValue('도움말 검사')
 })
 
