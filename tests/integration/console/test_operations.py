@@ -18,12 +18,13 @@ from backend.app.catalog.model import Project
 from backend.app.console.api.v1.operations import audit as audit_route
 from backend.app.console.schema.audit import AuditItem
 from backend.app.system.model import Audit, Instance
-from backend.app.user.model import Account, AccountPermission, AccountProject
+from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import issue_session
 from backend.core import registrar, storage, system_checks
 from backend.core.entry_gate import EntryState
 from tests.support.console_accounts import (
+    ADMIN_EMAIL,
     API,
     ORIGIN,
     assert_contract_error,
@@ -171,7 +172,12 @@ async def test_audit_filter_vectors(
     first, second = (AuditItem.model_validate(row) for row in _CASES['audit_rows'])
     async with isolated_db.begin() as db:
         for row in (first, second):
-            db.add(Audit(**row.model_dump(), details={'fixture': 'private-metadata-sentinel'}))
+            db.add(
+                Audit(
+                    **row.model_dump(exclude={'actor_role', 'project_name'}),
+                    details={'fixture': 'private-metadata-sentinel'},
+                )
+            )
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(f'{API}/audit-events', params=params, headers=headers)
@@ -181,6 +187,109 @@ async def test_audit_filter_vectors(
     }
     assert 'private-metadata-sentinel' not in response.text
     assert 'metadata' not in response.text
+
+
+@pytest.mark.parametrize(('row', 'metadata', 'current', 'expected'), _CASES['audit_snapshots'])
+async def test_audit_snapshot_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    row: dict[str, object],
+    metadata: dict[str, object],
+    current: dict[str, str],
+    expected: list[str | None],
+) -> None:
+    """Return the stored role and project name instead of current account or project values."""
+    item = AuditItem.model_validate(row)
+    async with isolated_db.begin() as db:
+        if 'actorRole' in current:
+            assert item.actor_id is not None
+            db.add(
+                Account(
+                    id=item.actor_id,
+                    kind='human',
+                    email_norm=f'{item.actor_id}@example.org',
+                    password_hash='fixture',
+                    status='active',
+                )
+            )
+            db.add(AccountRole(account_id=item.actor_id, role=current['actorRole']))
+        if 'projectName' in current:
+            assert item.project_id is not None
+            db.add(Project(id=item.project_id, project_key='QA', name=current['projectName']))
+        db.add(Audit(**item.model_dump(exclude={'actor_role', 'project_name'}), details=metadata))
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+        response = await client.get(f'{API}/audit-events', params={'requestId': str(item.request_id)}, headers=headers)
+    assert response.status_code == 200
+    (entry,) = response.json()['items']
+    assert [entry['actorRole'], entry['projectName']] == expected
+
+
+async def test_audit_snapshot_survives_rename_and_self_role_change(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Capture project names and the actor's pre-change role at each event through the real API."""
+    second_admin_email = 'second-admin@example.org'
+    member_email = 'assignee@example.org'
+    async with isolated_db.begin() as db:
+        second_admin = await add_human(db, email=second_admin_email, hashed_password='fixture', role='admin')
+        member = await add_human(db, email=member_email, hashed_password='fixture', role='user')
+    first_admin = await issue_session_headers(isolated_db, administrator)
+    observer = await issue_session_headers(isolated_db, second_admin)
+
+    async with client_for_console() as client:
+        created = await client.post(f'{API}/projects', headers=first_admin, json={'name': '옛 이름', 'key': 'QA'})
+        assert created.status_code == 201
+        project_id = created.json()['id']
+        assigned = await client.put(
+            f'{API}/users/{member}/projects', headers=first_admin, json={'projectIds': [project_id]}
+        )
+        assert assigned.status_code == 204
+        renamed = await client.post(f'{API}/projects/{project_id}', headers=first_admin, json={'name': '새 이름'})
+        assert renamed.status_code == 200
+        demoted = await client.put(f'{API}/users/{administrator}/role', headers=first_admin, json={'role': 'user'})
+        assert demoted.status_code == 204
+
+        writes = {
+            'project_created': (created, '옛 이름'),
+            'project_access_changed': (assigned, '옛 이름'),
+            'project_updated': (renamed, '새 이름'),
+            'role_changed': (demoted, None),
+        }
+        for event, (write, project_name) in writes.items():
+            result = await client.get(
+                f'{API}/audit-events',
+                params={'requestId': write.headers['x-request-id']},
+                headers=observer,
+            )
+            assert result.status_code == 200
+            (entry,) = result.json()['items']
+            assert (entry['event'], entry['actorId'], entry['actorRole']) == (
+                event,
+                str(administrator),
+                'admin',
+            )
+            assert (entry['projectId'], entry['projectName']) == (
+                None if project_name is None else project_id,
+                project_name,
+            )
+            for email in (ADMIN_EMAIL, second_admin_email, member_email):
+                assert email not in result.text
+
+    request_ids = [UUID(write.headers['x-request-id']) for write, _ in writes.values()]
+    expected_details = {
+        'project_created': {'actorRole': 'admin', 'projectName': '옛 이름'},
+        'project_access_changed': {'actorRole': 'admin', 'projectName': '옛 이름'},
+        'project_updated': {'actorRole': 'admin', 'projectName': '새 이름'},
+        'role_changed': {'actorRole': 'admin'},
+    }
+    async with isolated_db() as db:
+        rows = {row.event: row for row in await db.scalars(select(Audit).where(Audit.request_id.in_(request_ids)))}
+    assert set(rows) == set(expected_details)
+    for event, row in rows.items():
+        assert row.details == expected_details[event]
+        for email in (ADMIN_EMAIL, second_admin_email, member_email):
+            assert email not in str(row.details)
 
 
 async def test_audit_default_period_and_retained_request_lookup(
@@ -268,6 +377,13 @@ async def test_account_creation_audits_assignments_separately(
             rows = result.json()['items']
             assert {(row['event'], row['projectId']) for row in rows} == expected
             assert all(row['actorId'] == str(administrator) and row['subjectId'] == account for row in rows)
+    async with isolated_db() as db:
+        rows = list(await db.scalars(select(Audit).where(Audit.request_id == UUID(created.headers['x-request-id']))))
+    assert {(row.event, row.project_id): row.details for row in rows} == {
+        ('user_created', None): {'actorRole': 'admin'},
+        ('project_access_changed', first): {'actorRole': 'admin', 'projectName': 'First'},
+        ('project_access_changed', second): {'actorRole': 'admin', 'projectName': 'Second'},
+    }
 
 
 @pytest.mark.parametrize(('days', 'status'), _CASES['audit_period'])

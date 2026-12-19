@@ -28,6 +28,7 @@ async def _record_rejected(request_id: UUID, result: ResetResult, *, outcome: st
             request_id=request_id,
             event=_EVENT,
             source='server_cli',
+            actor_role=None,
             subject_id=result.subject_id,
             reason_code=result.reason,
             outcome=outcome,
@@ -59,7 +60,12 @@ async def _reissue(identity: accounts.AccountIdentity, request_id: UUID) -> Rese
                 return ResetResult(5, 'STALE_REVISION', target.id)
             await accounts.reset_temporary(db, target.id, hashed=hashed, now=sessions.now_utc())
             audit.record_account_event(
-                db, request_id=request_id, event=_EVENT, source='server_cli', subject_id=target.id
+                db,
+                request_id=request_id,
+                event=_EVENT,
+                source='server_cli',
+                actor_role=None,
+                subject_id=target.id,
             )
         return ResetResult(0, 'RESET', identity.id, secret)
     except accounts.AccountLockBusyError:

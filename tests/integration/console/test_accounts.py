@@ -173,7 +173,9 @@ async def test_logout_replay_revokes_only_the_selected_session(administrator: UU
         assert_contract_error(await current.get(f'{API}/me', headers=session_cookie(token)), 401, 'SESSION_EXPIRED')
 
 
-async def test_one_time_password_login_change_and_admin_reset(administrator: UUID) -> None:
+async def test_one_time_password_login_change_and_admin_reset(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
     """Consume a temporary credential once, upgrade it and revoke the old full session on reset."""
     async with client_for_console() as admin, client_for_console() as first, client_for_console() as second:
         login = await log_in(admin, ADMIN_EMAIL.upper(), PASSWORD)
@@ -192,7 +194,19 @@ async def test_one_time_password_login_change_and_admin_reset(administrator: UUI
         results = await asyncio.gather(log_in(first, USER_EMAIL, temporary), log_in(second, USER_EMAIL, temporary))
         assert sorted(response.status_code for response in results) == [200, 401]
         winner, loser = (first, second) if results[0].status_code == 200 else (second, first)
-        assert_contract_error(results[1] if winner is first else results[0], 401, 'INVALID_CREDENTIALS')
+        winning = results[0] if results[0].status_code == 200 else results[1]
+        losing = results[1] if results[0].status_code == 200 else results[0]
+        assert_contract_error(losing, 401, 'INVALID_CREDENTIALS')
+        async with isolated_db() as db:
+            for response, expected in (
+                (login, {'actorRole': 'admin'}),
+                (winning, {'actorRole': 'user'}),
+                (losing, {}),
+            ):
+                audit_row = await db.scalar(
+                    select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id']))
+                )
+                assert audit_row is not None and audit_row.details == expected
         token = winner.cookies[COOKIE_NAME]
         assert_contract_error(await winner.get(f'{API}/me'), 403, 'PASSWORD_CHANGE_REQUIRED')
         assert_contract_error(await winner.get(f'{API}/me/daemon'), 403, 'PASSWORD_CHANGE_REQUIRED')

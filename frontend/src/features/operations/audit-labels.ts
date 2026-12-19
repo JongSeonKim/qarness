@@ -37,19 +37,29 @@ export const auditOutcomeLabels: Record<AuditOutcome, string> = {
 }
 
 export const auditSourceLabels: Record<AuditItem['source'], string> = {
-  server_cli: '서버 명령',
-  s13: '관리자',
+  server_cli: '서버 CLI',
+  s13: '웹 관리',
   web: '웹',
   daemon: '실행 환경',
   author: '작성 도구',
   system: '시스템',
-  operator: '배포 관리자',
+  operator: '배포',
+}
+
+export const auditSubjectLabels: Record<AuditItem['subjectType'], string> = {
+  user: '사용자',
+  project: '프로젝트',
+  round: '회차',
+  device: '실행 환경',
+  author_key: '작성 Agent 키',
+  instance: '인스턴스',
+  proposal: '제안',
 }
 
 const reasonLabels: Record<string, string> = {
   INVALID_CREDENTIALS: '자격 정보가 올바르지 않음',
   INVALID_PAYLOAD: '입력 오류',
-  INVALID_INSTALL_GUIDE_URL: '설치 안내 주소가 올바르지 않음',
+  INVALID_INSTALL_GUIDE_URL: '잘못된 설치 안내 주소',
   OUTPUT_FAILED: '결과 전달 실패',
   FORBIDDEN: '권한 없음',
   TTY_REQUIRED: '개인 터미널 필요',
