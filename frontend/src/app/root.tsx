@@ -1,8 +1,8 @@
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
-import { tabUser } from '@/api/accounts'
-import { HelpContent } from '@/app/help'
+import { mayRestoreSession, tabUser } from '@/api/accounts'
+import { HelpPage, HelpProvider } from '@/app/help'
 import { useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
@@ -12,8 +12,13 @@ import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 
 export function Root() {
-  const { query: session, refresh, expire, signOut } = useSession()
   const path = useRouterState({ select: (state) => state.location.pathname })
+  const [servedPublicHelp] = useState(() =>
+    Boolean(document.getElementById('help-fallback')?.querySelector('#public-help')),
+  )
+  const help = path === '/settings/help'
+  const skipSession = help && servedPublicHelp && !mayRestoreSession()
+  const { query: session, refresh, expire, signOut } = useSession(!skipSession)
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
   const expiredNotice = useRef<HTMLDivElement>(null)
@@ -31,7 +36,6 @@ export function Root() {
     }
   }
 
-  const help = path === '/settings/help'
   const sessionState = session.data?.state
 
   useEffect(() => {
@@ -39,16 +43,28 @@ export function Root() {
   }, [sessionState])
 
   useEffect(() => {
-    if (!help) return
+    if (!help || skipSession) return
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) void refresh()
     }
     window.addEventListener('pageshow', restore)
     return () => window.removeEventListener('pageshow', restore)
-  }, [help, refresh])
+  }, [help, refresh, skipSession])
 
-  if (help && (session.isPending || session.isError || session.data.state !== 'full')) {
-    return document.getElementById('help-fallback')?.querySelector('#public-help') ? null : <HelpContent />
+  if (help) {
+    if (!session.isPending && !session.isError && session.data.state === 'full') {
+      const { user } = session.data
+      return (
+        <HelpProvider>
+          <Shell user={user} pathname={path} />
+        </HelpProvider>
+      )
+    }
+    return (
+      <HelpProvider>
+        <HelpPage layout="public" />
+      </HelpProvider>
+    )
   }
 
   if (session.isPending && session.errorUpdateCount === 0)
