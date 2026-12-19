@@ -1,4 +1,4 @@
-# qarness-bmad c7a16ec Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad 46ca4f9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 catalog_routes:
   - [GET C/projects, console.qa.read, null, 200, ProjectList, []]
   - [GET C/admin/projects, console.project.manage, null, 200, ManagedProjectList, []]
@@ -10,13 +10,13 @@ catalog_routes:
   - ['PUT C/users/{id}/projects', console.user.manage, ProjectAssignments, 204, null, []]
   - ['PUT C/users/{id}/role', console.user.manage, ChangeRole, 204, null, [LAST_ADMIN_REQUIRED]]
   - ['GET C/projects/{projectId}/test-cases', console.qa.read, null, 200, CaseList, []]
-  - ['GET C/projects/{projectId}/test-cases/{id}', console.qa.read, null, 200, CaseOutput, []]
-  - ['POST C/projects/{projectId}/test-cases', console.qa.write, CaseInput, 201, CaseOutput, []]
-  - ['PUT C/projects/{projectId}/test-cases/{id}', console.qa.write, CaseChange, 200, CaseOutput, [STALE_REVISION]]
+  - ['GET C/projects/{projectId}/test-cases/{id}', console.qa.read, null, 200, CaseDetail, []]
+  - ['POST C/projects/{projectId}/test-cases', console.qa.write, CaseInput, 201, CaseDetail, []]
+  - ['PUT C/projects/{projectId}/test-cases/{id}', console.qa.write, CaseChange, 200, CaseDetail, [STALE_REVISION]]
   - ['GET C/projects/{projectId}/tools', console.qa.read, null, 200, ToolList, []]
-  - ['GET C/projects/{projectId}/tools/{id}', console.qa.read, null, 200, ToolOutput, []]
-  - ['POST C/projects/{projectId}/tools', console.qa.write, ToolInput, 201, ToolOutput, [TOOL_NAME_TAKEN]]
-  - ['PUT C/projects/{projectId}/tools/{id}', console.qa.write, ToolChange, 200, ToolOutput, [STALE_REVISION, TOOL_NAME_TAKEN]]
+  - ['GET C/projects/{projectId}/tools/{id}', console.qa.read, null, 200, ToolDetail, []]
+  - ['POST C/projects/{projectId}/tools', console.qa.write, ToolInput, 201, ToolDetail, []]
+  - ['PUT C/projects/{projectId}/tools/{id}', console.qa.write, ToolChange, 200, ToolDetail, [STALE_REVISION, TOOL_NAME_TAKEN]]
 
 catalog_rejections:
   - [POST C/projects, active_key, 409, PROJECT_KEY_TAKEN]
@@ -139,7 +139,7 @@ web_cases:
   - [ToolList, false, [{<<: *toolIn}]]
   - [ToolList, false, [{<<: *toolIn, usedByTcCount: 2}]]
   - [ToolList, false, [{<<: *toolOut, usedByTcCount: -1}]]
-  - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
+  - [CaseInput, true, &caseIn {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: true, steps: [{title: 열기, bodyMarkdown: 연다.}]}]
   - [CaseInput, false, {name: 확인, outlineMarkdown: '', exclusiveRun: 'false', steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseInput, false, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [], toolIds: [55555555-5555-4555-8555-555555555555]}]
@@ -162,12 +162,29 @@ web_cases:
   - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}, {id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
   - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
   - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16'}]]
-  - [CaseOutput, true, {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
+  - [CaseOutput, true, &caseOut {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다., stepNo: 1}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseOutput, false, {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
-    bodyMarkdown: 연다., stepNo: 1}], toolIds: [55555555-5555-4555-8555-555555555555]}]]
+  - [CaseList, false, [*caseOut]]
+  - [CaseDetail, true, &caseDetail {<<: *caseOut, savedByEmail: writer@example.org, savedAt: &savedAt '2026-12-16T04:00:00Z'}]
+  - [ToolDetail, true, &toolDetail {<<: *toolOut, savedByEmail: writer@example.org, savedAt: *savedAt}]
+  - [ToolDetail, true, {<<: *toolDetail, bodyMarkdown: ''}]
+  - [CaseDetail, false, {<<: *caseOut, savedAt: *savedAt}]
+  - [ToolDetail, false, {<<: *toolOut, savedByEmail: writer@example.org}]
+  - [CaseDetail, false, {<<: *caseDetail, savedByEmail: null}]
+  - [ToolDetail, false, {<<: *toolDetail, savedAt: null}]
+  - [CaseDetail, false, {<<: *caseDetail, savedByEmail: invalid}]
+  - [ToolDetail, false, {<<: *toolDetail, savedAt: '2026-12-16T04:00:00+09:00'}]
+  - [CaseDetail, false, {<<: *caseDetail, steps: [{title: 열기, bodyMarkdown: 연다.}]}]
+  - [ToolDetail, false, {<<: *toolDetail, usedByTcCount: 0}]
+  - [CaseOutput, false, *caseDetail]
+  - [ToolOutput, false, *toolDetail]
+  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: *savedAt,
+    savedByEmail: writer@example.org}]]
+  - [ToolList, false, [{<<: *toolOut, usedByTcCount: 1, savedAt: *savedAt}]]
+  - [CaseInput, false, {<<: *caseIn, savedByEmail: writer@example.org}]
+  - [ToolChange, false, {<<: *toolIn, expectedRevision: 1, savedAt: *savedAt}]
 
 catalog_lists:
   project: A

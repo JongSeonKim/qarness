@@ -90,5 +90,6 @@ async def insert_case_revision(
     await db.flush()
     db.add(revision)
     await db.flush()
+    await db.refresh(revision)
     db.add_all(steps)
     db.add_all(tools)
