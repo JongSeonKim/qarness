@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.console.schema.catalog import (
-    CaseOutput,
+    CaseDetail,
     CatalogItem,
     ProjectDetail,
     ProjectMember,
@@ -10,8 +10,8 @@ from backend.app.console.schema.catalog import (
     StepView,
     TargetList,
     TargetView,
+    ToolDetail,
     ToolListItem,
-    ToolOutput,
 )
 from backend.app.user.service import accounts, sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -50,13 +50,19 @@ async def target_list(db: AsyncSession, project_id: UUID, version: int) -> Targe
     )
 
 
-def case_output(view: test_cases.CaseView | None) -> CaseOutput:
+async def _saved_by_email(db: AsyncSession, account_id: UUID) -> str:
+    return await accounts.account_email(db, account_id)
+
+
+async def case_detail(db: AsyncSession, view: test_cases.CaseView | None) -> CaseDetail:
     if view is None:
         raise ContractFailureError('NOT_FOUND')
     content = view.content
-    return CaseOutput(
+    return CaseDetail(
         id=view.id,
         key=view.key,
+        saved_by_email=await _saved_by_email(db, view.created_by),
+        saved_at=view.created_at,
         name=content.name,
         revision=view.revision,
         outline_markdown=content.outline_markdown,
@@ -77,15 +83,17 @@ def case_list_item(item: test_cases.CaseListItem) -> CatalogItem:
     )
 
 
-def tool_output(view: tools.ToolView | None) -> ToolOutput:
+async def tool_detail(db: AsyncSession, view: tools.ToolView | None) -> ToolDetail:
     if view is None:
         raise ContractFailureError('NOT_FOUND')
     content = view.content
-    return ToolOutput(
+    return ToolDetail(
         id=view.id,
         key=view.key,
         name=content.name,
         revision=view.revision,
+        saved_by_email=await _saved_by_email(db, view.created_by),
+        saved_at=view.created_at,
         purpose=content.purpose,
         requires_browser_session=content.requires_browser_session,
         body_markdown=content.body_markdown,

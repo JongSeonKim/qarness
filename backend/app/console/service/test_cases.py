@@ -10,8 +10,8 @@ if TYPE_CHECKING:
 
     from backend.app.console.schema.catalog import (
         CaseChange,
+        CaseDetail,
         CaseInput,
-        CaseOutput,
         CatalogItem,
     )
     from backend.app.user.service.sessions import Principal, SessionIdentity
@@ -26,14 +26,14 @@ async def list_test_cases(db: AsyncSession, actor: Principal, project_id: UUID) 
 
 async def read_test_case(
     db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID, rev: int | None = None
-) -> CaseOutput:
+) -> CaseDetail:
     await project_access.project_for(db, actor, project_id)
-    return catalog_responses.case_output(await test_cases.read_case(db, project_id, item_id, revision=rev))
+    return await catalog_responses.case_detail(db, await test_cases.read_case(db, project_id, item_id, revision=rev))
 
 
 async def create_test_case(
     identity: SessionIdentity, sessions: SessionFactory, project_id: UUID, body: CaseInput
-) -> CaseOutput:
+) -> CaseDetail:
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
@@ -45,7 +45,7 @@ async def create_test_case(
             raise ContractFailureError('NOT_FOUND') from None
         except ValueError:
             raise ContractFailureError('INVALID_PAYLOAD') from None
-        return catalog_responses.case_output(result)
+        return await catalog_responses.case_detail(db, result)
 
 
 async def edit_test_case(
@@ -54,7 +54,7 @@ async def edit_test_case(
     project_id: UUID,
     item_id: UUID,
     body: CaseChange,
-) -> CaseOutput:
+) -> CaseDetail:
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
@@ -73,4 +73,4 @@ async def edit_test_case(
             raise ContractFailureError('INVALID_PAYLOAD') from None
         except revisions.StaleRevisionError:
             raise ContractFailureError('STALE_REVISION') from None
-        return catalog_responses.case_output(result)
+        return await catalog_responses.case_detail(db, result)

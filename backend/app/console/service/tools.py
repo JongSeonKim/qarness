@@ -10,9 +10,9 @@ if TYPE_CHECKING:
 
     from backend.app.console.schema.catalog import (
         ToolChange,
+        ToolDetail,
         ToolInput,
         ToolListItem,
-        ToolOutput,
     )
     from backend.app.user.service.sessions import Principal, SessionIdentity
     from backend.database import AsyncSession
@@ -26,14 +26,14 @@ async def list_tools(db: AsyncSession, actor: Principal, project_id: UUID) -> li
 
 async def read_tool(
     db: AsyncSession, actor: Principal, project_id: UUID, item_id: UUID, rev: int | None = None
-) -> ToolOutput:
+) -> ToolDetail:
     await project_access.project_for(db, actor, project_id)
-    return catalog_responses.tool_output(await tools.read_tool(db, project_id, item_id, revision=rev))
+    return await catalog_responses.tool_detail(db, await tools.read_tool(db, project_id, item_id, revision=rev))
 
 
 async def create_tool(
     identity: SessionIdentity, sessions: SessionFactory, project_id: UUID, body: ToolInput
-) -> ToolOutput:
+) -> ToolDetail:
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
@@ -41,7 +41,7 @@ async def create_tool(
             result = await tools.create_tool(db, project_id, definitions.tool_content(body), actor_id=actor.account.id)
         except tools.ToolNameTakenError:
             raise ContractFailureError('TOOL_NAME_TAKEN') from None
-        return catalog_responses.tool_output(result)
+        return await catalog_responses.tool_detail(db, result)
 
 
 async def edit_tool(
@@ -50,7 +50,7 @@ async def edit_tool(
     project_id: UUID,
     item_id: UUID,
     body: ToolChange,
-) -> ToolOutput:
+) -> ToolDetail:
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
@@ -67,4 +67,4 @@ async def edit_tool(
             raise ContractFailureError('TOOL_NAME_TAKEN') from None
         except revisions.StaleRevisionError:
             raise ContractFailureError('STALE_REVISION') from None
-        return catalog_responses.tool_output(result)
+        return await catalog_responses.tool_detail(db, result)
