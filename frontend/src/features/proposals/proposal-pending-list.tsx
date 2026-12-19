@@ -76,13 +76,13 @@ function PendingCardView({
   const titleId = useId()
   return (
     <article className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <div className="flex min-h-11 items-center justify-between gap-2 px-3">
+      <div className="flex items-center justify-between gap-2 px-3 py-3">
         <h2 id={titleId} className="min-w-0 text-sm leading-5 font-medium break-words">
           {card.title}
         </h2>
         <span className="muted shrink-0 text-xs leading-4 whitespace-nowrap">대기 {card.items.length}</span>
       </div>
-      <Table aria-labelledby={titleId} className="min-w-[968px] table-fixed">
+      <Table aria-labelledby={titleId} className="min-w-[600px] table-fixed">
         <colgroup>
           <col />
           <col className="w-[112px]" />

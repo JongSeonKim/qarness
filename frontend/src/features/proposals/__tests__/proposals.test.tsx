@@ -454,16 +454,16 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
   )
   const input = await showList(`/proposals?${new URLSearchParams({ project: otherProject.id, ...filters })}`)
   expect(await screen.findByRole('heading', { name: '조건에 맞는 제안이 없습니다' })).toBeVisible()
-  await waitFor(() => expect(requests).toContainEqual({ tab: 'decided' }))
-  expect(requests).toContainEqual(filters)
-  expect(requests).toContainEqual({ ...filters, tab: 'pending' })
+  expect(requests.filter((item) => item.tab === 'decided')).toEqual([filters, { tab: 'decided' }])
+  expect(requests.filter((item) => item.tab === 'pending')).toEqual([{ ...filters, tab: 'pending' }])
+  expect(requests).toHaveLength(3)
   await input.click(screen.getByRole('button', { name: '필터 초기화' }))
   expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
   expect(screen.getByRole('button', { name: `${otherProject.name} · 프로젝트 선택` })).toBeVisible()
   expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
-  expect(
-    within(screen.getByRole('group', { name: '제안 종류' })).getByRole('button', { name: '전체' }),
-  ).toHaveAttribute('aria-pressed', 'true')
+  const allKinds = within(screen.getByRole('group', { name: '제안 종류' })).getByRole('button', { name: '전체' })
+  expect(allKinds).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(allKinds).toHaveFocus())
   expect(screen.getByRole('combobox', { name: '제출' })).toHaveTextContent('전체')
   expect(screen.getByRole('link', { name: 'P-18' })).toHaveAttribute(
     'href',
@@ -560,23 +560,89 @@ test.each([
   }
 })
 
-test('필터 없는 조회에 실패하면 오류를 표시하고 그 조회만 다시 시도한다', async () => {
+test('필터 없는 조회에 실패하면 오류를 표시하고 그 조회만 초점을 남겨 다시 시도한다', async () => {
   const requests: string[] = []
+  let healthy = false
   server.use(
     http.get(endpoint(`/projects/${project.id}/proposals`), ({ request }) => {
       const entity = new URL(request.url).searchParams.get('entity')
       requests.push(entity ?? '전체')
-      if (!entity && requests.length === 2)
-        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      if (!entity && !healthy) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       return HttpResponse.json<ProposalList>({ items: entity ? [] : [proposal] })
     }),
   )
   const input = await showList('/proposals?entity=tc')
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   expect(requests).toEqual(['tc', '전체'])
+  const wrapper = screen.getByRole('main').querySelector('[tabindex="-1"]')
+  expect(wrapper).not.toBeNull()
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(requests).toEqual(['tc', '전체', '전체']))
+  expect(await screen.findByRole('button', { name: '다시 시도' })).toBeVisible()
+  expect(wrapper).toHaveFocus()
+  await input.dblClick(screen.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(requests).toEqual(['tc', '전체', '전체', '전체']))
+  expect(await screen.findByRole('button', { name: '다시 시도' })).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(requests).toEqual(['tc', '전체', '전체', '전체'])
+  healthy = true
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   expect(await screen.findByRole('heading', { name: '조건에 맞는 제안이 없습니다' })).toBeVisible()
-  expect(requests).toEqual(['tc', '전체', '전체'])
+  expect(requests).toEqual(['tc', '전체', '전체', '전체', '전체'])
+  expect(wrapper).toHaveFocus()
+})
+
+test('다시 읽기에 실패하면 이전 제안과 건수를 보이지 않고 다시 성공하면 새 목록과 건수를 보인다', async () => {
+  let phase: 'initial' | 'fail' | 'success' = 'initial'
+  const retryResponse = holdResponse()
+  const requests: string[] = []
+  const updated: Proposal = {
+    ...proposal,
+    proposalId: 'abcdefab-1234-4123-8123-1234567890ab',
+    proposalKey: 'P-25',
+    name: '새 제안',
+  }
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), async ({ request }) => {
+      const url = new URL(request.url)
+      requests.push(`${url.searchParams.get('tab')}:${url.searchParams.get('targetId') ?? ''}`)
+      if (phase === 'initial') return HttpResponse.json<ProposalList>({ items: [proposal] })
+      if (phase === 'fail') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      await retryResponse.pending
+      return HttpResponse.json<ProposalList>({ items: [updated] })
+    }),
+  )
+  const input = await showList(`/proposals?targetId=${applied.id}`)
+  expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
+  const states = screen.getByRole('group', { name: '제안 상태' })
+  expect(within(states).getByRole('button', { name: '대기 1' })).toBeVisible()
+  expect(screen.getByText('브라우저')).toBeVisible()
+  expect(requests).toEqual([`pending:${applied.id}`])
+
+  phase = 'fail'
+  act(() => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  expect(requests).toEqual([`pending:${applied.id}`, `pending:${applied.id}`])
+  expect(screen.queryByRole('link', { name: 'P-18' })).not.toBeInTheDocument()
+  expect(screen.queryByText('브라우저')).not.toBeInTheDocument()
+  expect(within(states).getByRole('button', { name: '대기' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(states).queryByRole('button', { name: '대기 1' })).not.toBeInTheDocument()
+
+  phase = 'success'
+  try {
+    await input.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('불러오는 중')
+    retryResponse.release()
+    expect(await screen.findByRole('link', { name: 'P-25' })).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'P-18' })).not.toBeInTheDocument()
+    expect(within(states).getByRole('button', { name: '대기 1' })).toBeVisible()
+    expect(requests).toEqual([`pending:${applied.id}`, `pending:${applied.id}`, `pending:${applied.id}`])
+  } finally {
+    retryResponse.release()
+  }
 })
 
 test('이전 조건의 전체 조회가 늦게 끝나도 새 조건에서 찾은 제안을 유지한다', async () => {
@@ -637,56 +703,67 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
     const params = search()
     for (const [key, value] of Object.entries(expected)) expect(params.get(key)).toBe(value)
   }
+  const requestsFor = (tab: string) => requests.filter((item) => item.tab === tab)
+  const pendingBase = { tab: 'pending', targetId: applied.id }
+  const decidedBase = { tab: 'decided', targetId: applied.id }
 
   await input.click(within(states).getByRole('button', { name: '결정 완료' }))
   expect(await screen.findByText('결정된 제안이 없습니다.')).toBeVisible()
-  await waitFor(() => expect(requests).toContainEqual({ tab: 'decided', targetId: applied.id }))
-  expect(requests.filter((item) => item.tab === 'pending')).toEqual([{ tab: 'pending', targetId: applied.id }])
+  expect(requestsFor('decided')).toEqual([decidedBase, { tab: 'decided' }])
+  expect(requestsFor('pending')).toEqual([pendingBase])
+  expect(requests).toHaveLength(3)
   expectSearch({ tab: 'decided', targetId: applied.id })
   expect(within(states).getByRole('button', { name: '대기 1' })).toHaveAttribute('aria-pressed', 'false')
   expect(within(states).getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
 
   await input.click(within(kinds).getByRole('button', { name: 'Tool 제안' }))
-  await waitFor(() => expect(requests).toContainEqual({ tab: 'decided', targetId: applied.id, entity: 'tool' }))
-  await waitFor(() => expect(requests).toContainEqual({ tab: 'pending', targetId: applied.id, entity: 'tool' }))
+  await waitFor(() => expect(requests).toHaveLength(6))
+  expect(requestsFor('decided')).toEqual([
+    decidedBase,
+    { tab: 'decided' },
+    { ...decidedBase, entity: 'tool' },
+    { tab: 'decided' },
+  ])
+  expect(requestsFor('pending')).toEqual([pendingBase, { ...pendingBase, entity: 'tool' }])
   expectSearch({ tab: 'decided', targetId: applied.id, entity: 'tool' })
   expect(within(kinds).getByRole('button', { name: 'Tool 제안' })).toHaveAttribute('aria-pressed', 'true')
 
   await chooseOption(input, '제출', '작성 Agent')
-  await waitFor(() =>
-    expect(requests).toContainEqual({
-      tab: 'decided',
-      targetId: applied.id,
-      entity: 'tool',
-      submitterKind: 'author_agent',
-    }),
-  )
-  await waitFor(() =>
-    expect(requests).toContainEqual({
-      tab: 'pending',
-      targetId: applied.id,
-      entity: 'tool',
-      submitterKind: 'author_agent',
-    }),
-  )
+  await waitFor(() => expect(requests).toHaveLength(9))
+  const authoredDecided = { ...decidedBase, entity: 'tool', submitterKind: 'author_agent' }
+  const authoredPending = { ...pendingBase, entity: 'tool', submitterKind: 'author_agent' }
+  expect(requestsFor('decided')).toEqual([
+    decidedBase,
+    { tab: 'decided' },
+    { ...decidedBase, entity: 'tool' },
+    { tab: 'decided' },
+    authoredDecided,
+    { tab: 'decided' },
+  ])
+  expect(requestsFor('pending')).toEqual([pendingBase, { ...pendingBase, entity: 'tool' }, authoredPending])
   expectSearch({ tab: 'decided', targetId: applied.id, entity: 'tool', submitterKind: 'author_agent' })
   expect(within(states).getByRole('button', { name: '대기 1' })).toBeVisible()
 
   await input.click(screen.getByRole('button', { name: '대상 필터 지우기' }))
-  await waitFor(() =>
-    expect(requests).toContainEqual({
-      tab: 'decided',
-      entity: 'tool',
-      submitterKind: 'author_agent',
-    }),
-  )
-  await waitFor(() =>
-    expect(requests).toContainEqual({
-      tab: 'pending',
-      entity: 'tool',
-      submitterKind: 'author_agent',
-    }),
-  )
+  await waitFor(() => expect(requests).toHaveLength(12))
+  const clearedDecided = { tab: 'decided', entity: 'tool', submitterKind: 'author_agent' }
+  const clearedPending = { tab: 'pending', entity: 'tool', submitterKind: 'author_agent' }
+  expect(requestsFor('decided')).toEqual([
+    decidedBase,
+    { tab: 'decided' },
+    { ...decidedBase, entity: 'tool' },
+    { tab: 'decided' },
+    authoredDecided,
+    { tab: 'decided' },
+    clearedDecided,
+    { tab: 'decided' },
+  ])
+  expect(requestsFor('pending')).toEqual([
+    pendingBase,
+    { ...pendingBase, entity: 'tool' },
+    authoredPending,
+    clearedPending,
+  ])
   expect(search().has('targetId')).toBe(false)
   expectSearch({ tab: 'decided', entity: 'tool', submitterKind: 'author_agent' })
   expect(screen.queryByRole('button', { name: '대상 필터 지우기' })).not.toBeInTheDocument()
@@ -696,7 +773,24 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
   await input.click(within(states).getByRole('button', { name: '대기 1' }))
   expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
   expectSearch({ tab: 'pending', entity: 'tool', submitterKind: 'author_agent' })
-  expect(requests.at(-1)).toEqual({ tab: 'pending', entity: 'tool', submitterKind: 'author_agent' })
+  await waitFor(() => expect(requests).toHaveLength(13))
+  expect(requestsFor('pending')).toEqual([
+    pendingBase,
+    { ...pendingBase, entity: 'tool' },
+    authoredPending,
+    clearedPending,
+    clearedPending,
+  ])
+  expect(requestsFor('decided')).toEqual([
+    decidedBase,
+    { tab: 'decided' },
+    { ...decidedBase, entity: 'tool' },
+    { tab: 'decided' },
+    authoredDecided,
+    { tab: 'decided' },
+    clearedDecided,
+    { tab: 'decided' },
+  ])
 })
 
 test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', async () => {
@@ -894,7 +988,9 @@ test('대기 건수를 읽지 못해도 결정 완료 목록은 그대로 보인
   expect(screen.getByRole('button', { name: '대기' })).toBeVisible()
   expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  expect(requests.find((item) => item.tab === 'pending')).toEqual({ tab: 'pending', entity: 'tc' })
+  expect(requests.filter((item) => item.tab === 'pending')).toEqual([{ tab: 'pending', entity: 'tc' }])
+  expect(requests.filter((item) => item.tab === 'decided')).toEqual([{ tab: 'decided', entity: 'tc' }])
+  expect(requests).toHaveLength(2)
 })
 
 test.each([

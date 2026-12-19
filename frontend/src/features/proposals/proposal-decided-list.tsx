@@ -30,7 +30,7 @@ export function DecidedProposalList({
 }) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <Table aria-label="결정 완료한 제안" className="min-w-[968px] table-fixed">
+      <Table aria-label="결정 완료한 제안" className="min-w-[600px] table-fixed">
         <colgroup>
           <col className="w-[152px]" />
           <col />

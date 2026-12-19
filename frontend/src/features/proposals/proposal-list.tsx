@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Clock, InboxIcon, TriangleAlert } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { type MouseEvent, useEffect, useRef } from 'react'
 
 import { proposalList } from '@/api/proposals'
 import type { ProjectView } from '@/api/schema.gen'
@@ -45,7 +45,13 @@ function LoadingNotice() {
   )
 }
 
-function FailureNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
+function FailureNotice({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry: (event: MouseEvent<HTMLButtonElement>) => void
+}) {
   return (
     <Empty className="border border-solid">
       <EmptyHeader>
@@ -89,12 +95,14 @@ export function ProposalsPage({
   const proposals = useQuery({
     ...proposalList(userId, project?.id ?? '', { tab, entity, submitterKind, targetId }),
     enabled: !!project,
+    retry: false,
   })
   const pending = useQuery({
     ...proposalList(userId, project?.id ?? '', { tab: 'pending', entity, submitterKind, targetId }),
     enabled: !!project,
+    retry: false,
   })
-  const pendingCount = pending.data?.items.length ?? 0
+  const pendingCount = pending.isSuccess ? pending.data.items.length : 0
   const empty = proposals.isSuccess && proposals.data.items.length === 0
   const filteredEmpty = empty && Boolean(entity ?? submitterKind ?? targetId)
   const checkingFilters = proposals.fetchStatus !== 'idle'
@@ -107,8 +115,12 @@ export function ProposalsPage({
     retry: false,
   })
   const loading =
-    proposals.isPending || (filteredEmpty && (checkingFilters || unfiltered.isPending || unfiltered.isFetching))
+    proposals.isPending ||
+    (proposals.isFetching && proposals.isError) ||
+    (filteredEmpty && (checkingFilters || unfiltered.isPending || unfiltered.isFetching))
   const error = proposals.error ?? (filteredEmpty ? unfiltered.error : null)
+  const hasItems = !loading && !error && proposals.isSuccess && proposals.data.items.length > 0
+  const container = useRef<HTMLElement>(null)
   const kindGroup = useRef<HTMLDivElement>(null)
   const restoreKindFocus = useRef(false)
   useEffect(() => {
@@ -116,8 +128,8 @@ export function ProposalsPage({
       restoreKindFocus.current = false
       kindGroup.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()
     }
-  }, [targetId])
-  const first = proposals.data?.items[0]
+  }, [entity, submitterKind, targetId])
+  const first = proposals.isSuccess ? proposals.data.items[0] : undefined
   const targetName =
     first &&
     (first.targetKey && first.name
@@ -126,8 +138,14 @@ export function ProposalsPage({
         : `${first.targetKey} · ${first.name}`
       : (first.targetKey ?? first.name))
 
+  function retry(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void (proposals.isError ? proposals : unfiltered).refetch({ cancelRefetch: false })
+    container.current?.focus()
+  }
+
   return (
-    <section className="stack flex-1">
+    <section ref={container} tabIndex={-1} className="stack flex-1 outline-none focus-visible:outline-none">
       <h1>Agent 제안</h1>
       {projectsLoading && <p role="status">프로젝트를 불러오는 중</p>}
       {!!projectsError && <p role="alert">{proposalError(projectsError)}</p>}
@@ -203,18 +221,20 @@ export function ProposalsPage({
             </div>
           )}
           {loading && <LoadingNotice />}
-          {!loading && error && (
-            <FailureNotice
-              message={proposalError(error)}
-              onRetry={() => void (proposals.isError ? proposals : unfiltered).refetch()}
-            />
-          )}
+          {!loading && error && <FailureNotice message={proposalError(error)} onRetry={retry} />}
           {empty && !loading && !error && (
             <div className="grid flex-1 place-items-center py-6">
               {filteredEmpty && !!unfiltered.data?.items.length ? (
                 <div className="stack items-center text-center">
                   <h2 className="text-muted-foreground text-base font-semibold">조건에 맞는 제안이 없습니다</h2>
-                  <Button variant="outline" type="button" onClick={() => change({ project: project.id, tab })}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    onClick={() => {
+                      restoreKindFocus.current = true
+                      change({ project: project.id, tab })
+                    }}
+                  >
                     필터 초기화
                   </Button>
                 </div>
@@ -246,7 +266,7 @@ export function ProposalsPage({
               )}
             </div>
           )}
-          {!!proposals.data?.items.length &&
+          {hasItems &&
             (tab === 'decided' ? (
               <DecidedProposalList items={proposals.data.items} project={project} search={search} />
             ) : (
