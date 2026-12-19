@@ -54,10 +54,22 @@ function Definition({ title, data }: { title: string; data: Record<string, unkno
 }
 
 function RevisionLink({ proposal, applied }: { proposal: Proposal; applied: AppliedRevision }) {
+  if (proposal.entity === 'tc') {
+    return (
+      <Link
+        to="/tcs/$caseId"
+        params={{ caseId: applied.id }}
+        search={{ projectId: proposal.projectId, rev: applied.revision }}
+      >
+        {applied.key} · 리비전 {applied.revision} 보기
+      </Link>
+    )
+  }
   return (
     <Link
-      to={proposal.entity === 'tc' ? '/tcs' : '/tools'}
-      search={{ project: undefined, projectId: proposal.projectId, item: applied.id, rev: applied.revision }}
+      to="/tools/$toolId"
+      params={{ toolId: applied.id }}
+      search={{ projectId: proposal.projectId, rev: applied.revision }}
     >
       {applied.key} · 리비전 {applied.revision} 보기
     </Link>
