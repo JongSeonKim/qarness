@@ -11,6 +11,7 @@ CASES = yaml.safe_load(
 )
 _COLLECTIONS = {
     'ProjectList': TypeAdapter(list[catalog.ProjectView]),
+    'ManagedProjectList': TypeAdapter(list[catalog.ManagedProject]),
     'CaseList': TypeAdapter(list[catalog.CatalogItem]),
     'ToolList': TypeAdapter(list[catalog.ToolOutput]),
     'UserAccessList': TypeAdapter(list[catalog.UserAccess]),

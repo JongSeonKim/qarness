@@ -42,6 +42,15 @@ class ProjectSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class ManagedProjectSummary:
+    id: UUID
+    key: str
+    name: str
+    tc_count: int
+    default_sut_urls: dict[str, str] | None
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectRecord:
     id: UUID
     key: str
