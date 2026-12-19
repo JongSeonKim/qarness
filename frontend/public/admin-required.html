@@ -8,29 +8,136 @@
   </head>
   <body class="entry">
     <main>
+      <p class="entry-brand">qarness</p>
       <h1>관리자 계정이 없습니다</h1>
-      <p>서버에서 다음 명령을 실행하세요.</p>
-      <p><strong>로컬 Compose</strong></p>
-      <pre><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
-      <button type="button">명령 복사</button>
-      <p><strong>Fly.io</strong></p>
-      <pre><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users create --role admin --email owner@example.org"</code></pre>
-      <button type="button">명령 복사</button>
-      <p role="status"></p>
+      <p class="entry-description">서버에서 다음 명령을 실행하세요.</p>
+      <section class="entry-command">
+        <p class="entry-command-name">로컬 Compose</p>
+        <pre><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
+        <button type="button" class="entry-copy" data-copy-name="로컬 Compose" aria-label="명령 복사, 로컬 Compose">
+          <span class="entry-icon" data-icon="copy">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+            </svg>
+          </span>
+          <span class="entry-icon" data-icon="check" hidden>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 6 9 17l-5-5"></path>
+            </svg>
+          </span>
+          <span class="entry-copy-label">명령 복사</span>
+        </button>
+      </section>
+      <section class="entry-command">
+        <p class="entry-command-name">Fly.io</p>
+        <pre><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users create --role admin --email owner@example.org"</code></pre>
+        <button type="button" class="entry-copy" data-copy-name="Fly.io" aria-label="명령 복사, Fly.io">
+          <span class="entry-icon" data-icon="copy">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+            </svg>
+          </span>
+          <span class="entry-icon" data-icon="check" hidden>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 6 9 17l-5-5"></path>
+            </svg>
+          </span>
+          <span class="entry-copy-label">명령 복사</span>
+        </button>
+      </section>
       <a href="/settings/help#first-admin">첫 관리자 도움말</a>
     </main>
+    <div class="entry-toast" role="status"></div>
     <script>
-      const status = document.querySelector('[role="status"]')
-      for (const button of document.querySelectorAll('button')) {
-        button.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(button.previousElementSibling.textContent)
-            status.textContent = '명령을 복사했습니다.'
-          } catch {
-            status.textContent = '명령을 선택해 직접 복사하세요.'
-          }
-        })
-      }
+      ;(() => {
+        const toast = document.querySelector('[role="status"]')
+        const copyButtons = document.querySelectorAll('.entry-copy')
+        let copyId = 0
+        let buttonTimer
+        let toastTimer
+
+        function resetButton(button) {
+          button.querySelector('[data-icon="copy"]').hidden = false
+          button.querySelector('[data-icon="check"]').hidden = true
+          button.querySelector('.entry-copy-label').textContent = '명령 복사'
+          button.setAttribute('aria-label', `명령 복사, ${button.dataset.copyName}`)
+        }
+
+        for (const button of copyButtons) {
+          button.addEventListener('click', async () => {
+            const id = ++copyId
+            clearTimeout(buttonTimer)
+            clearTimeout(toastTimer)
+            toast.textContent = ''
+            for (const each of copyButtons) resetButton(each)
+            const command = button.closest('.entry-command').querySelector('code').textContent
+            try {
+              await navigator.clipboard.writeText(command)
+              if (id !== copyId) return
+              const copyIcon = button.querySelector('[data-icon="copy"]')
+              const checkIcon = button.querySelector('[data-icon="check"]')
+              copyIcon.hidden = true
+              checkIcon.hidden = false
+              button.querySelector('.entry-copy-label').textContent = '복사됨'
+              button.setAttribute('aria-label', `복사됨, ${button.dataset.copyName}`)
+              buttonTimer = setTimeout(() => resetButton(button), 1500)
+              toast.textContent = '명령을 복사했습니다.'
+              toastTimer = setTimeout(() => {
+                toast.textContent = ''
+              }, 4000)
+            } catch {
+              if (id !== copyId) return
+              toast.textContent = '명령을 선택해 직접 복사하세요.'
+            }
+          })
+        }
+      })()
     </script>
   </body>
 </html>

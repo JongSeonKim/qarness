@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 
 import { AccountError, login } from '@/api/accounts'
 import { Button } from '@/ui/button'
+import { EntryCard } from '@/ui/entry-card'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 
@@ -43,8 +44,8 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   }
 
   return (
-    <main className="entry-layout">
-      <form className="account-card stack" onSubmit={submit}>
+    <EntryCard>
+      <form className="stack" onSubmit={submit}>
         <h1>로그인</h1>
         <label>
           이메일
@@ -63,6 +64,6 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
         <Button disabled={pending || wait > 0}>{error ? '다시 로그인' : '로그인'}</Button>
         <p className="muted">암호를 잊었으면 관리자에게 문의하세요.</p>
       </form>
-    </main>
+    </EntryCard>
   )
 }
