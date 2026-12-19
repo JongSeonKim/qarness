@@ -25,7 +25,7 @@ _DEFINITIONS = _CONTRACT['definitions']
 _TOOLS = _CONTRACT['tools']
 _ID = '00000000-0000-4000-8000-00000000000a'
 _PROJECT = {'project_id': _ID}
-_TOOL = {'name': 'Inspect', 'purpose': 'Check layout', 'requiresBrowserSession': False, 'bodyMarkdown': ''}
+_TOOL = {'name': 'Inspect', 'purpose': 'Check layout', 'requiresBrowserSession': False, 'bodyMarkdown': 'Open it.'}
 _CASE = {
     'name': 'Read homepage',
     'outlineMarkdown': '',

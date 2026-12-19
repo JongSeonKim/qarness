@@ -214,6 +214,7 @@ class Controller:
     outside: UUID
     tool: UUID
     case: UUID
+    blank_tool: UUID
     writer_headers: dict[str, str]
     request_targets: list[tuple[str, bytes]]
     redirect: bool = False
@@ -235,6 +236,9 @@ async def controller(
         db.add(AccountProject(account_id=writer, project_id=project.id))
         tool = await tools.create_tool(
             db, project.id, tools.ToolContent('Inspect', 'Inspect layout', False, 'Guide'), actor_id=administrator
+        )
+        blank_tool = await tools.create_tool(
+            db, project.id, tools.ToolContent('Blank', 'Blank usage', False, ''), actor_id=administrator
         )
         case = await test_cases.create_case(
             db,
@@ -272,14 +276,15 @@ async def controller(
         sock.listen()
         port = sock.getsockname()[1]
         state = Controller(
-            f'https://127.0.0.1:{port}',
-            cert,
-            project.id,
-            outside.id,
-            tool.id,
-            case.id,
-            await issue_session_headers(isolated_db, writer),
-            [],
+            origin=f'https://127.0.0.1:{port}',
+            ca=cert,
+            project=project.id,
+            outside=outside.id,
+            tool=tool.id,
+            case=case.id,
+            blank_tool=blank_tool.id,
+            writer_headers=await issue_session_headers(isolated_db, writer),
+            request_targets=[],
         )
 
         released = asyncio.Event()
@@ -516,7 +521,7 @@ def _arguments(controller: Controller) -> dict[str, Any]:
             'replacement': {
                 'name': 'New tool',
                 'purpose': 'Inspect',
-                'bodyMarkdown': '',
+                'bodyMarkdown': 'Open it.',
                 'requiresBrowserSession': False,
             },
         },
@@ -597,6 +602,33 @@ async def test_installed_client_blocks_redirects_and_key_echoes(
         controller.redirect = False
         controller.echo = token
         _is_error(await server.call('guide_get', {}), 502, 'INVALID_RESPONSE')
+
+
+async def test_installed_blank_usage_rejected_before_http_and_readable(
+    installation: tuple[Path, Path, Path],
+    controller: Controller,
+    vault: tuple[int, dict[str, str]],
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Reject blank Tool usage before HTTP and read stored blank usage through the wheel."""
+    _, token = await _issue(controller)
+    port, secrets = vault
+    secrets[controller.origin] = token
+    request = _arguments(controller)['proposal_submit']
+    request['replacement'] = request['replacement'] | {'bodyMarkdown': ''}
+    async with _stdio(installation, controller, port, token) as server:
+        before = list(controller.request_targets)
+        _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
+        assert controller.request_targets == before
+        detail = await server.call('tool_get', _arguments(controller)['tool_get'] | {'id': str(controller.blank_tool)})
+        assert not detail['isError']
+        assert not detail['structuredContent']['body']['bodyMarkdown']
+        listing = await server.call('tool_list', _arguments(controller)['tool_list'])
+        assert not listing['isError']
+        entry = next(item for item in listing['structuredContent']['items'] if item['id'] == str(controller.blank_tool))
+        assert not entry['body']['bodyMarkdown']
+    async with isolated_db() as db:
+        assert await db.scalar(select(func.count(Proposal.id))) == 0
 
 
 _VECTORS = yaml.safe_load(
