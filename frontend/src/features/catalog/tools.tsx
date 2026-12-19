@@ -6,7 +6,7 @@ import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/cat
 import type { CurrentUser, ProjectView, ToolDetail, ToolOutput } from '@/api/schema.gen'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/features/catalog/catalog-form'
-import { Input } from '@/ui/input'
+import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
 
@@ -24,6 +24,8 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const [purpose, setPurpose] = useState(initial?.purpose ?? '')
   const [browser, setBrowser] = useState(initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '')
   const [body, setBody] = useState(initial?.bodyMarkdown ?? '')
+  const [bodyPreview, setBodyPreview] = useState(false)
+  const [focusBodyRequest, setFocusBodyRequest] = useState(0)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [browserOpen, setBrowserOpen] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
@@ -33,6 +35,10 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const [conflict, setConflict] = useState<CatalogConflict<ToolDetail> | null>(null)
   const conflictRequest = useRef<AbortController | null>(null)
   useEffect(() => () => conflictRequest.current?.abort(), [])
+  useEffect(() => {
+    if (focusBodyRequest === 0) return
+    bodyInput.current?.focus()
+  }, [focusBodyRequest])
 
   function handleStale() {
     if (!initial) return false
@@ -84,7 +90,12 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
       return false
     }
     if (next.body) {
-      bodyInput.current?.focus()
+      if (bodyPreview) {
+        setBodyPreview(false)
+        setFocusBodyRequest((count) => count + 1)
+      } else {
+        bodyInput.current?.focus()
+      }
       return false
     }
     return true
@@ -121,7 +132,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
               <label htmlFor="tool-name" className="text-sm leading-5 font-medium">
                 이름
               </label>
-              <Input
+              <SaveShortcutInput
                 id="tool-name"
                 ref={nameInput}
                 name="name"
@@ -202,31 +213,25 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
                 </p>
               )}
             </SelectField>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="tool-body" className="text-sm leading-5 font-normal">
-                사용법
-              </label>
-              <Textarea
-                id="tool-body"
-                ref={bodyInput}
-                name="body"
-                maxLength={60000}
-                readOnly={saving}
-                value={body}
-                onChange={(event) => {
-                  setBody(event.target.value)
-                  clearError('body')
-                }}
-                aria-invalid={errors.body ? true : undefined}
-                aria-describedby={errors.body ? 'tool-body-error' : undefined}
-                className="min-h-[400px] font-mono text-sm leading-5"
-              />
-              {errors.body && (
-                <p id="tool-body-error" className="text-danger-foreground text-xs leading-4 font-normal">
-                  {errors.body}
-                </p>
-              )}
-            </div>
+            <MarkdownField
+              id="tool-body"
+              name="body"
+              label="사용법"
+              groupLabel="사용법 보기"
+              maxLength={60000}
+              readOnly={saving}
+              value={body}
+              onChange={(value) => {
+                setBody(value)
+                clearError('body')
+              }}
+              preview={bodyPreview}
+              onPreviewChange={setBodyPreview}
+              minHeightClassName="min-h-[400px]"
+              inputRef={bodyInput}
+              error={errors.body}
+              errorId="tool-body-error"
+            />
           </CatalogCard>
         </>
       )}

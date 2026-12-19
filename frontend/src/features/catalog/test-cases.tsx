@@ -6,12 +6,11 @@ import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
+import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
-import { Input } from '@/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
-import { Textarea } from '@/ui/textarea'
 
 function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseDetail }) {
   const [initial] = useState(current)
@@ -27,6 +26,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const [name, setName] = useState(initial?.name ?? '')
   const [outline, setOutline] = useState(initial?.outlineMarkdown ?? '')
   const [outlineOpen, setOutlineOpen] = useState(() => (initial?.outlineMarkdown ?? '').trim() !== '')
+  const [outlinePreview, setOutlinePreview] = useState(false)
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
   const [nameError, setNameError] = useState(false)
   const [conflict, setConflict] = useState<CatalogConflict<CaseDetail> | null>(null)
@@ -106,7 +106,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                 <label htmlFor="tc-name" className="text-sm leading-5 font-medium">
                   이름
                 </label>
-                <Input
+                <SaveShortcutInput
                   id="tc-name"
                   ref={nameInput}
                   name="name"
@@ -193,18 +193,20 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                 개요 (선택)
               </Button>
               {outlineOpen && (
-                <div id="tc-outline-panel" className="flex min-w-0 flex-col gap-2">
-                  <label htmlFor="tc-outline" className="text-sm leading-5 font-normal">
-                    개요
-                  </label>
-                  <Textarea
+                <div id="tc-outline-panel" className="flex min-w-0 flex-col">
+                  <MarkdownField
                     id="tc-outline"
                     name="outline"
+                    label="개요"
+                    groupLabel="개요 보기"
                     maxLength={60000}
                     readOnly={saving}
                     value={outline}
-                    onChange={(event) => setOutline(event.target.value)}
-                    className="min-h-[130px] font-mono text-sm leading-5"
+                    onChange={setOutline}
+                    preview={outlinePreview}
+                    onPreviewChange={setOutlinePreview}
+                    minHeightClassName="min-h-[130px]"
+                    labelGapClassName="mb-2"
                   />
                 </div>
               )}
