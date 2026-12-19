@@ -8,6 +8,7 @@ import type {
   CatalogItem,
   ChangeRole,
   CreateProject,
+  ManagedProject,
   ProjectDetail,
   ProjectView,
   TargetList,
@@ -27,7 +28,7 @@ export const projectList = (userId: string) =>
 export const managedProjects = (userId: string) =>
   queryOptions({
     queryKey: ['projects', userId, 'managed'],
-    queryFn: ({ signal }) => consoleRequest<ProjectView[]>('/admin/projects', 'GET', undefined, signal),
+    queryFn: ({ signal }) => consoleRequest<ManagedProject[]>('/admin/projects', 'GET', undefined, signal),
   })
 
 export const projectDetail = (userId: string, id: string) =>

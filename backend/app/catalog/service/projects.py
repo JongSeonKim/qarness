@@ -5,8 +5,8 @@ from backend.app.catalog import model as catalog_model
 from backend.app.catalog.crud import projects as projects_crud
 from backend.app.catalog.domain.projects import PROJECT_KEY_PATTERN as PROJECT_KEY_PATTERN
 from backend.app.catalog.domain.projects import InvalidSutReferenceError as InvalidSutReferenceError
+from backend.app.catalog.domain.projects import ManagedProjectSummary, ProjectRecord, ProjectSummary
 from backend.app.catalog.domain.projects import ProjectKeyTakenError as ProjectKeyTakenError
-from backend.app.catalog.domain.projects import ProjectRecord, ProjectSummary
 from backend.app.catalog.domain.projects import Target as Target
 from backend.app.catalog.service import revisions
 
@@ -28,6 +28,21 @@ async def active_project_summaries(db: AsyncSession, project_ids: list[UUID]) ->
 
 async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectSummary]:
     return await projects_crud.list_projects(db, scope)
+
+
+async def list_managed_projects(db: AsyncSession) -> list[ManagedProjectSummary]:
+    projects_list = await projects_crud.list_projects(db, None)
+    urls = await projects_crud.list_project_target_urls(db, [project.id for project in projects_list])
+    return [
+        ManagedProjectSummary(
+            project.id,
+            project.key,
+            project.name,
+            project.tc_count,
+            urls.get(project.id) or None,
+        )
+        for project in projects_list
+    ]
 
 
 async def count_project_cases(db: AsyncSession, project_id: UUID) -> int:
