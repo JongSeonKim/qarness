@@ -26,6 +26,10 @@ async def active_project_summaries(db: AsyncSession, project_ids: list[UUID]) ->
     return await projects_crud.list_active_project_summaries(db, project_ids) if project_ids else []
 
 
+async def project_names(db: AsyncSession, project_ids: list[UUID]) -> dict[UUID, str]:
+    return await projects_crud.project_names(db, project_ids)
+
+
 async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectSummary]:
     return await projects_crud.list_projects(db, scope)
 

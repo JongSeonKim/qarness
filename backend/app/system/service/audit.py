@@ -3,15 +3,33 @@ from uuid import uuid4
 
 from backend.app.system import model as system_model
 from backend.app.system.crud import audit as audit_crud
-from backend.app.system.domain.audit import AuditEvent, AuditOutcome, AuditRecord
+from backend.app.system.domain.audit import NO_ACCOUNT_SOURCES as NO_ACCOUNT_SOURCES
+from backend.app.system.domain.audit import ActorRole as ActorRole
+from backend.app.system.domain.audit import (
+    AuditEvent,
+    AuditOutcome,
+    AuditRecord,
+    stored_actor_role,
+    stored_project_name,
+)
 from backend.app.system.domain.audit import AuditFilter as AuditFilter
 from backend.app.system.domain.audit import AuditPosition as AuditPosition
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime
     from uuid import UUID
 
     from backend.database import AsyncSession
+
+
+def _metadata(*, actor_role: ActorRole | None, project_name: str | None = None) -> dict[str, object]:
+    metadata: dict[str, object] = {}
+    if actor_role is not None:
+        metadata['actorRole'] = actor_role
+    if project_name is not None:
+        metadata['projectName'] = project_name
+    return metadata
 
 
 def record_account_event(
@@ -20,6 +38,7 @@ def record_account_event(
     request_id: UUID,
     event: str,
     source: str,
+    actor_role: ActorRole | None,
     actor_id: UUID | None = None,
     subject_id: UUID | None = None,
     reason_code: str | None = None,
@@ -37,12 +56,20 @@ def record_account_event(
             request_id=request_id,
             outcome=outcome,
             reason_code=reason_code,
+            details=_metadata(actor_role=actor_role),
         ),
     )
 
 
 def record_project_assignments(
-    db: AsyncSession, *, request_id: UUID, actor_id: UUID, subject_id: UUID, project_ids: list[UUID]
+    db: AsyncSession,
+    *,
+    request_id: UUID,
+    actor_id: UUID,
+    actor_role: ActorRole,
+    subject_id: UUID,
+    project_ids: list[UUID],
+    project_names: Mapping[UUID, str],
 ) -> None:
     for project_id in project_ids:
         audit_crud.insert_event(
@@ -57,6 +84,7 @@ def record_project_assignments(
                 actor_id=actor_id,
                 subject_id=subject_id,
                 project_id=project_id,
+                details=_metadata(actor_role=actor_role, project_name=project_names.get(project_id)),
             ),
         )
 
@@ -86,13 +114,22 @@ async def list_audit(
             row.subject_id,
             row.project_id,
             row.reason_code,
+            stored_actor_role(row.actor_id, row.source, row.details),
+            stored_project_name(row.project_id, row.details),
         )
         for row in rows
     ]
 
 
 def record_project_event(
-    db: AsyncSession, *, event: AuditEvent, project_id: UUID, actor_id: UUID, request_id: UUID
+    db: AsyncSession,
+    *,
+    event: AuditEvent,
+    project_id: UUID,
+    project_name: str,
+    actor_id: UUID,
+    actor_role: ActorRole,
+    request_id: UUID,
 ) -> None:
     audit_crud.insert_event(
         db,
@@ -106,6 +143,7 @@ def record_project_event(
             actor_id=actor_id,
             request_id=request_id,
             outcome=AuditOutcome.SUCCESS,
+            details=_metadata(actor_role=actor_role, project_name=project_name),
         ),
     )
 
@@ -129,7 +167,15 @@ def record_admin_creation(db: AsyncSession, account_id: UUID) -> None:
     )
 
 
-def record_author_key(db: AsyncSession, *, event: AuditEvent, actor_id: UUID, key_id: UUID, request_id: UUID) -> None:
+def record_author_key(
+    db: AsyncSession,
+    *,
+    event: AuditEvent,
+    actor_id: UUID,
+    actor_role: ActorRole,
+    key_id: UUID,
+    request_id: UUID,
+) -> None:
     audit_crud.insert_event(
         db,
         system_model.Audit(
@@ -141,6 +187,7 @@ def record_author_key(db: AsyncSession, *, event: AuditEvent, actor_id: UUID, ke
             actor_id=actor_id,
             request_id=request_id,
             outcome=AuditOutcome.SUCCESS,
+            details=_metadata(actor_role=actor_role),
         ),
     )
 
@@ -150,7 +197,9 @@ def record_proposal_decision(
     *,
     approved: bool,
     actor_id: UUID,
+    actor_role: ActorRole,
     project_id: UUID,
+    project_name: str,
     proposal_id: UUID,
     request_id: UUID,
     decided_at: datetime,
@@ -168,5 +217,6 @@ def record_proposal_decision(
             project_id=project_id,
             request_id=request_id,
             outcome=AuditOutcome.SUCCESS,
+            details=_metadata(actor_role=actor_role, project_name=project_name),
         ),
     )

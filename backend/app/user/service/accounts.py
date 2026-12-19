@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.domain.accounts import AccountIdentity as AccountIdentity
 from backend.app.user.domain.accounts import AccountState, AccountSummary
+from backend.app.user.domain.accounts import WebRole as WebRole
 from backend.app.user.domain.errors import AccountEmailInUseError as AccountEmailInUseError
 from backend.app.user.domain.errors import AccountLockBusyError as AccountLockBusyError
 from backend.app.user.domain.errors import LastAdminRequiredError as LastAdminRequiredError
@@ -46,6 +47,11 @@ def _summary(row: user_model.Account) -> AccountSummary:
 async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> AccountState | None:
     row = await accounts_crud.find_human(db, email, lock=lock)
     return account_state(row) if row is not None else None
+
+
+async def find_human_role(db: AsyncSession, account_id: UUID) -> WebRole | None:
+    role = await accounts_crud.find_human_role(db, account_id)
+    return role if role in ('admin', 'user') else None
 
 
 async def lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = False) -> LockedAccounts:

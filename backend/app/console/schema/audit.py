@@ -7,6 +7,7 @@ from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
 from backend.app.console.schema import WireModel, WireOutput
+from backend.app.console.schema.catalog import Name  # ruff:ignore[typing-only-first-party-import]
 from backend.app.console.schema.timestamps import UtcOutput, require_utc_text
 from backend.app.system.service import (
     audit,
@@ -55,17 +56,30 @@ class AuditItem(WireOutput):
     event: audit.AuditEvent
     source: Literal['server_cli', 's13', 'web', 'daemon', 'author', 'system', 'operator']
     actor_id: UUID | None
+    actor_role: Literal['admin', 'user', 'unknown'] | None
     subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'instance', 'proposal']
     subject_id: UUID | None
     project_id: UUID | None
+    project_name: Name | None
     request_id: UUID
     outcome: audit.AuditOutcome
     reason_code: Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9_]{0,63}$')] | None
+
+    def _validate_snapshot(self) -> None:
+        if self.actor_id is None:
+            expected_role = None if self.source in audit.NO_ACCOUNT_SOURCES else 'unknown'
+            if self.actor_role != expected_role:
+                raise ValueError('Invalid actor role snapshot')
+        elif self.actor_role is None:
+            raise ValueError('A known actor requires a recorded role')
+        if self.project_id is None and self.project_name is not None:
+            raise ValueError('A project name requires a project')
 
     @model_validator(mode='after')
     def validate_scope(self) -> AuditItem:
         events = audit.AuditEvent
         outcomes = audit.AuditOutcome
+        self._validate_snapshot()
         if self.source == 'server_cli' and self.actor_id is not None:
             raise ValueError('Server commands do not expose an actor ID')
         if self.event in (events.FIRST_ADMIN_CREATED, events.PASSWORD_RESET_CLI) and self.source != 'server_cli':
@@ -92,9 +106,9 @@ class AuditItem(WireOutput):
         if (
             self.event == events.ACCOUNT_ENABLED
             and self.outcome == outcomes.SUCCESS
-            and (self.subject_id is None or self.reason_code is not None)
+            and (self.subject_id is None or self.reason_code is not None or self.actor_role not in ('admin', 'unknown'))
         ):
-            raise ValueError('A successful account enabling requires a subject and no reason')
+            raise ValueError('A successful account enabling requires an admin actor, subject and no reason')
         proposal_event = self.event in (events.PROPOSAL_APPROVED, events.PROPOSAL_REJECTED)
         if proposal_event != (self.subject_type == 'proposal') or (
             proposal_event

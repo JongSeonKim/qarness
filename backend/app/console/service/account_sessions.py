@@ -7,10 +7,7 @@ from backend.app.console.schema import AccessibleProject, AdminCounts, ChangeOwn
 from backend.app.system.service import audit
 from backend.app.user.service import accounts, passwords
 from backend.app.user.service import sessions as user_sessions
-from backend.app.user.service.accounts import (
-    find_human,
-    is_web_account,
-)
+from backend.app.user.service.accounts import find_human
 from backend.app.user.service.passwords import (
     FailureLimit,
     replace_password,
@@ -139,20 +136,26 @@ async def _login(db: AsyncSession, credentials: Login, *, ip: str, request_id: U
     retry = await limiter.retry_after(db, now=now)
     if retry:
         audit.record_account_event(
-            db, request_id=request_id, event='login', source='web', reason_code='RATE_LIMITED', outcome='rejected'
+            db,
+            request_id=request_id,
+            event='login',
+            source='web',
+            actor_role=None,
+            reason_code='RATE_LIMITED',
+            outcome='rejected',
         )
         raise _CommitBeforeRejectError('RATE_LIMITED', retry_after=retry)
 
     account = await find_human(db, credentials.email, lock=True)
-    active = (
-        account is not None
-        and account.status == 'active'
-        and account.temporary_password_used_at is None
-        and await is_web_account(db, account.id)
+    account_role = (
+        await accounts.find_human_role(db, account.id)
+        if account is not None and account.status == 'active' and account.temporary_password_used_at is None
+        else None
     )
+    active = account_role is not None
     matched = await verify_password(credentials.password, account.password_hash if active and account else None)
     now = now_utc()
-    if not matched or account is None:
+    if not matched or account is None or account_role is None:
         code = 'INVALID_CREDENTIALS'
     elif account.temporary_password_expires_at is not None and now >= account.temporary_password_expires_at:
         code = 'TEMPORARY_PASSWORD_EXPIRED'
@@ -161,13 +164,25 @@ async def _login(db: AsyncSession, credentials: Login, *, ip: str, request_id: U
             await accounts.consume_temporary_password(db, account.id, now)
         session = issue_session(db, account, now=now)
         audit.record_account_event(
-            db, request_id=request_id, event='login', source='web', actor_id=account.id, subject_id=account.id
+            db,
+            request_id=request_id,
+            event='login',
+            source='web',
+            actor_role=account_role,
+            actor_id=account.id,
+            subject_id=account.id,
         )
         return LoginSuccess(LoginResult(user_id=account.id, must_change_password=account.must_change_password), session)
 
     await limiter.record(db, now=now)
     audit.record_account_event(
-        db, request_id=request_id, event='login', source='web', reason_code=code, outcome='rejected'
+        db,
+        request_id=request_id,
+        event='login',
+        source='web',
+        actor_role=None,
+        reason_code=code,
+        outcome='rejected',
     )
     raise _CommitBeforeRejectError(code)
 
@@ -203,6 +218,7 @@ async def _change_password(
             request_id=request_id,
             event='password_changed',
             source='web',
+            actor_role=principal.role,
             actor_id=account.id,
             subject_id=account.id,
             reason_code=code,
@@ -217,6 +233,12 @@ async def _change_password(
     account = await replace_password(db, account.id, hashed=hashed, temporary=False, now=now)
     session = issue_session(db, account, now=now)
     audit.record_account_event(
-        db, request_id=request_id, event='password_changed', source='web', actor_id=account.id, subject_id=account.id
+        db,
+        request_id=request_id,
+        event='password_changed',
+        source='web',
+        actor_role=principal.role,
+        actor_id=account.id,
+        subject_id=account.id,
     )
     return session

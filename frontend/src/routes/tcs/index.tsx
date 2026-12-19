@@ -13,7 +13,9 @@ export const Route = createFileRoute('/tcs/')({
       query: { data },
     } = useSession()
     const { project: currentProject, projects, projectsError, missingProject } = useProject()
-    const detail = revisionDetailTarget(Route.useSearch())
+    const search = Route.useSearch()
+    const navigate = Route.useNavigate()
+    const detail = revisionDetailTarget(search)
     if (data?.state === 'full' && detail)
       return (
         <RevisionDetail
@@ -32,6 +34,8 @@ export const Route = createFileRoute('/tcs/')({
         projects={projects}
         projectsError={projectsError}
         missingProject={missingProject}
+        search={search}
+        change={(next) => void navigate({ search: next, replace: true, resetScroll: false })}
       />
     ) : null
   },

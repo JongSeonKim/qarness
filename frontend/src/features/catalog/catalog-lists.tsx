@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import type { RefObject } from 'react'
 
 import type { CatalogItem, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { Badge } from '@/ui/badge'
@@ -7,7 +8,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 export const catalogListTitleId = 'catalog-list-title'
 
-export function CaseListTable({ items, project }: { items: CatalogItem[]; project: ProjectView }) {
+export function CaseListTable({
+  items,
+  project,
+  linkRefs,
+  onOpen,
+}: {
+  items: CatalogItem[]
+  project: ProjectView
+  linkRefs: RefObject<Map<string, HTMLAnchorElement>>
+  onOpen: (id: string) => void
+}) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
       <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
@@ -37,6 +48,11 @@ export function CaseListTable({ items, project }: { items: CatalogItem[]; projec
                     to="/tcs/$caseId/edit"
                     params={{ caseId: item.id }}
                     search={{ project: project.key }}
+                    ref={(node) => {
+                      if (node) linkRefs.current.set(item.id, node)
+                      else linkRefs.current.delete(item.id)
+                    }}
+                    onClick={() => onOpen(item.id)}
                     aria-describedby={`tc-key-${item.id}`}
                     className="max-w-full self-start text-sm leading-5 font-medium break-words"
                   >
@@ -71,7 +87,17 @@ export function CaseListTable({ items, project }: { items: CatalogItem[]; projec
   )
 }
 
-export function ToolListTable({ items, project }: { items: ToolListItem[]; project: ProjectView }) {
+export function ToolListTable({
+  items,
+  project,
+  linkRefs,
+  onOpen,
+}: {
+  items: ToolListItem[]
+  project: ProjectView
+  linkRefs: RefObject<Map<string, HTMLAnchorElement>>
+  onOpen: (id: string) => void
+}) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
       <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
@@ -95,6 +121,11 @@ export function ToolListTable({ items, project }: { items: ToolListItem[]; proje
                   to="/tools/$toolId/edit"
                   params={{ toolId: tool.id }}
                   search={{ project: project.key }}
+                  ref={(node) => {
+                    if (node) linkRefs.current.set(tool.id, node)
+                    else linkRefs.current.delete(tool.id)
+                  }}
+                  onClick={() => onOpen(tool.id)}
                   className="text-sm leading-5 font-medium break-words"
                 >
                   {tool.name}

@@ -26,6 +26,7 @@ async def issue(identity: SessionIdentity, factory: SessionFactory, request_id: 
             db,
             event=audit.AuditEvent.AUTHOR_KEY_ISSUED,
             actor_id=actor.account.id,
+            actor_role=actor.role,
             key_id=key.key_id,
             request_id=request_id,
         )
@@ -40,6 +41,7 @@ async def rotate(identity: SessionIdentity, factory: SessionFactory, key_id: UUI
             db,
             event=audit.AuditEvent.AUTHOR_KEY_ROTATED,
             actor_id=actor.account.id,
+            actor_role=actor.role,
             key_id=key.key_id,
             request_id=request_id,
         )
@@ -54,6 +56,7 @@ async def revoke(identity: SessionIdentity, factory: SessionFactory, key_id: UUI
             db,
             event=audit.AuditEvent.AUTHOR_KEY_REVOKED,
             actor_id=actor.account.id,
+            actor_role=actor.role,
             key_id=key_id,
             request_id=request_id,
         )

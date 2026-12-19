@@ -10,14 +10,14 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type {
-  CaseOutput,
+  CaseDetail,
   CatalogItem,
   ContractError,
   CurrentUser,
   ProjectView,
   Proposal,
   ProposalList,
-  ToolOutput,
+  ToolDetail,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { helpHtml } from '@/test/help-html'
@@ -86,7 +86,9 @@ const caseB: CatalogItem = {
   tools: [],
   updatedAt: '2026-12-16T04:00:00Z',
 }
-const caseOutput: CaseOutput = {
+const caseOutput: CaseDetail = {
+  savedByEmail: member.email,
+  savedAt: '2026-12-16T04:00:00Z',
   id: caseB.id,
   key: caseB.key,
   name: '리비전 검사',
@@ -96,7 +98,9 @@ const caseOutput: CaseOutput = {
   steps: [{ stepNo: 1, title: '첫 단계', bodyMarkdown: '단계 내용' }],
   toolIds: [],
 }
-const toolOutput: ToolOutput = {
+const toolOutput: ToolDetail = {
+  savedByEmail: member.email,
+  savedAt: '2026-12-16T04:00:00Z',
   id: caseB.id,
   key: caseB.key,
   name: '도구 리비전',
