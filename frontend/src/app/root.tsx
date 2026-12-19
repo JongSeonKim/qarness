@@ -2,7 +2,7 @@ import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
 import { tabUser } from '@/api/accounts'
-import { HelpContent } from '@/app/help'
+import { HelpPage, HelpProvider } from '@/app/help'
 import { useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
@@ -47,8 +47,20 @@ export function Root() {
     return () => window.removeEventListener('pageshow', restore)
   }, [help, refresh])
 
-  if (help && (session.isPending || session.isError || session.data.state !== 'full')) {
-    return document.getElementById('help-fallback')?.querySelector('#public-help') ? null : <HelpContent />
+  if (help) {
+    if (!session.isPending && !session.isError && session.data.state === 'full') {
+      const { user } = session.data
+      return (
+        <HelpProvider>
+          <Shell user={user} pathname={path} />
+        </HelpProvider>
+      )
+    }
+    return (
+      <HelpProvider>
+        <HelpPage layout="public" />
+      </HelpProvider>
+    )
   }
 
   if (session.isPending && session.errorUpdateCount === 0)

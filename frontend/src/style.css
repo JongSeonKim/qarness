@@ -153,34 +153,50 @@
   }
 }
 
-#public-help {
-  @apply mx-auto flex w-full max-w-4xl flex-col gap-6;
-}
-
 #help-fallback {
   @apply p-6;
+}
+
+#help-fallback[hidden] {
+  display: none;
+}
+
+#public-help {
+  @apply flex w-full flex-col gap-4;
 }
 
 #public-help section {
   @apply flex flex-col gap-3;
 }
 
-#public-help h2 {
-  @apply text-lg font-semibold;
+#public-help h1 {
+  @apply text-lg leading-7 font-semibold;
 }
 
-#public-help h1 {
-  @apply text-[20px] leading-[28px] font-semibold;
+#public-help h2 {
+  @apply text-base leading-6 font-semibold;
+}
+
+#public-help h3 {
+  @apply text-sm leading-5 font-semibold;
 }
 
 #public-help pre {
-  @apply overflow-x-auto rounded-md bg-zinc-100 p-3 text-sm;
+  @apply rounded-md bg-zinc-100 p-3 text-xs leading-4 break-words whitespace-pre-wrap;
 }
 
-#public-help dd + dt {
-  @apply mt-3;
+#public-help dl {
+  @apply grid grid-cols-[110px_minmax(0,1fr)] gap-x-4 gap-y-3;
 }
 
 #public-help dt {
-  @apply font-semibold;
+  @apply text-xs leading-4 font-semibold;
+}
+
+#public-help dd {
+  @apply min-w-0 text-sm leading-5 break-words;
+}
+
+#public-help dd code {
+  @apply bg-muted rounded px-1.5 py-0.5;
 }
