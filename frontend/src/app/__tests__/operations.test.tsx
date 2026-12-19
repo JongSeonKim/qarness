@@ -32,7 +32,9 @@ const admin: CurrentUser = {
 }
 const requestId = '6a0b97b4-8d73-4372-9149-ad82844a170f'
 const asOf = '2026-12-17T00:00:00Z'
-const systemAsOf = '2026-12-17T13:00:15'
+const systemAsOf = new Date(2026, 11, 17, 13, 0, 15).toISOString()
+const systemCheckedAt = new Date(2026, 11, 17, 13, 0, 0).toISOString()
+const systemLastWriteAt = new Date(2026, 11, 17, 12, 59, 0).toISOString()
 const audit: AuditItem = {
   id: '7e954c52-1c90-49de-8d20-63c3b25d0100',
   at: asOf,
@@ -52,15 +54,15 @@ const info: SystemInfo = {
   channel: 'production',
   evidenceStorage: {
     status: 'connected',
-    checkedAt: '2026-12-17T13:00:00',
+    checkedAt: systemCheckedAt,
     errorCode: null,
     usedBytes: 4096,
     freeBytes: null,
-    lastWriteAt: '2026-12-17T12:59:00',
+    lastWriteAt: systemLastWriteAt,
   },
   database: {
     status: 'connected',
-    checkedAt: '2026-12-17T13:00:00',
+    checkedAt: systemCheckedAt,
     errorCode: null,
     engine: 'PostgreSQL',
     engineVersion: '18.1',
@@ -338,10 +340,10 @@ test('정상 시스템 정보는 판정과 카드별 속성, 시각과 용량을
 
   const times = [...document.querySelectorAll('time')]
   expect(times.map((time) => [time.getAttribute('dateTime'), time.textContent])).toEqual([
-    ['2026-12-17T13:00:15', '2026. 12. 17. 13:00:15'],
-    ['2026-12-17T13:00:00', '2026. 12. 17. 13:00:00'],
-    ['2026-12-17T12:59:00', '2026. 12. 17. 12:59:00'],
-    ['2026-12-17T13:00:00', '2026. 12. 17. 13:00:00'],
+    [systemAsOf, '2026. 12. 17. 13:00:15'],
+    [systemCheckedAt, '2026. 12. 17. 13:00:00'],
+    [systemLastWriteAt, '2026. 12. 17. 12:59:00'],
+    [systemCheckedAt, '2026. 12. 17. 13:00:00'],
   ])
 })
 
@@ -422,7 +424,7 @@ test('점검 지연과 미확인은 다음 행동을 안내하고 판정을 확�
     systemInfo({
       evidenceStorage: {
         status: 'stale',
-        checkedAt: '2026-12-17T12:58:44',
+        checkedAt: new Date(2026, 11, 17, 12, 58, 44).toISOString(),
         errorCode: null,
         usedBytes: null,
         lastWriteAt: null,
@@ -465,6 +467,40 @@ test('스키마 리비전이 다르면 경고 상자와 마이그레이션 안�
   expect(metricValue(database, '연결 상태').textContent).toBe('연결됨')
 })
 
+test('스키마 불일치 응답에는 alert 역할 없이 경고 내용만 보인다', async () => {
+  showSystem(systemInfo({ database: { schemaRevision: '0000' } }))
+  const database = await waitForCard('데이터베이스')
+  expect(within(database).getByText('스키마 불일치')).toBeVisible()
+  expect(within(database).getByText('현재 배포의 마이그레이션 적용 상태를 확인하세요.')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('스키마 불일치가 보이는 상태에서 재조회가 실패하면 조회 오류 하나만 alert 역할을 쓴다', async () => {
+  let fail = false
+  server.use(
+    http.get(endpoint('/system'), () => {
+      if (fail) {
+        return HttpResponse.json<ContractError>(
+          { code: 'FORBIDDEN', reason: 'Forbidden', retryable: false },
+          { status: 403 },
+        )
+      }
+      return HttpResponse.json(systemInfo({ database: { schemaRevision: '0000' } }))
+    }),
+  )
+  const input = showRoute('/admin/system')
+  expect(await screen.findByText('확인 필요')).toBeVisible()
+  expect(screen.getByText('스키마 불일치')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+  fail = true
+  await input.click(screen.getByRole('button', { name: '새로고침' }))
+  expect(await screen.findByText('시스템 정보를 볼 권한이 없습니다.')).toBeVisible()
+  const alerts = screen.getAllByRole('alert')
+  expect(alerts).toHaveLength(1)
+  expect(alerts[0]).toHaveTextContent('시스템 정보를 볼 권한이 없습니다.')
+})
+
 test('저장소 점검 실패와 스키마 불일치가 겹치면 판정은 실패이고 두 사유를 보여 준다', async () => {
   showSystem(
     systemInfo({
@@ -489,6 +525,9 @@ test.each([
   { label: '1536바이트', usedBytes: 1536, expected: '1.5 KiB' },
   { label: '1,048,575바이트', usedBytes: 1_048_575, expected: '1 MiB' },
   { label: '1,048,576바이트', usedBytes: 1_048_576, expected: '1 MiB' },
+  { label: '1,048,525바이트', usedBytes: 1_048_525, expected: '1 MiB' },
+  { label: '1,101,004바이트', usedBytes: 1_101_004, expected: '1 MiB' },
+  { label: '1,127,428,915바이트', usedBytes: 1_127_428_915, expected: '1 GiB' },
   { label: '값 없음', usedBytes: null, expected: '확인 불가' },
 ])('등록된 증거 용량을 단위에 맞게 표시한다: $label', async ({ usedBytes, expected }) => {
   showSystem(
@@ -501,6 +540,40 @@ test.each([
   )
   const storage = await waitForCard('증거 저장소')
   expect(metricValue(storage, '등록된 증거 용량').textContent).toBe(expected)
+})
+
+test('값이 없는 점검 항목은 확인 불가로 표시하고 time 요소를 쓰지 않는다', async () => {
+  showSystem(
+    systemInfo({
+      evidenceStorage: {
+        status: 'unknown',
+        checkedAt: null,
+        errorCode: null,
+        usedBytes: null,
+        lastWriteAt: null,
+      },
+      database: {
+        status: 'unknown',
+        checkedAt: null,
+        errorCode: null,
+        engineVersion: null,
+        schemaRevision: null,
+      },
+    }),
+  )
+  const storage = await waitForCard('증거 저장소')
+  const database = card('데이터베이스')
+  for (const [section, name] of [
+    [storage, '마지막 점검'],
+    [storage, '마지막 증거 등록'],
+    [database, '마지막 점검'],
+    [database, '엔진 버전'],
+    [database, '확인된 스키마 리비전'],
+  ] as const) {
+    const value = metricValue(section, name)
+    expect(value.textContent).toBe('확인 불가')
+    expect(value.querySelector('time')).not.toBeInTheDocument()
+  }
 })
 
 test('점검 실패 응답에서도 새로고침으로 정상 상태를 다시 받는다', async () => {

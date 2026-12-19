@@ -16,22 +16,17 @@ const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
 
 function formatBytes(bytes: number | null) {
   if (bytes === null) return '확인 불가'
-  if (bytes < 1024) return `${bytes} B`
-
-  let value = bytes / 1024
-  let unit = 1
-  while (unit < units.length - 1) {
-    const rounded = Math.round(value * 10) / 10
-    if (rounded < 1024) {
-      const text = rounded.toFixed(1)
-      return `${text.endsWith('.0') ? text.slice(0, -2) : text} ${units[unit]}`
-    }
-    value = rounded / 1024
-    unit += 1
+  let value = bytes
+  let unit = 0
+  if (value >= 1024) {
+    do {
+      value /= 1024
+      unit += 1
+    } while (unit < units.length - 1 && Math.round(value * 10) / 10 >= 1024)
   }
-  const rounded = Math.round(value * 10) / 10
-  const text = rounded.toFixed(1)
-  return `${text.endsWith('.0') ? text.slice(0, -2) : text} ${units[unit]}`
+  const rounded = unit === 0 ? value : Math.round(value * 10) / 10
+  const text = rounded.toFixed(unit === 0 ? 0 : 1).replace(/\.0$/, '')
+  return `${text} ${units[unit]}`
 }
 
 function failureMessage(code: Check['errorCode'], target: CheckTarget) {
@@ -74,18 +69,18 @@ function Metric({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-muted-foreground text-xs leading-4">{name}</dt>
-      <dd className="text-foreground mt-0.5 text-sm leading-5 font-normal break-words">{children}</dd>
+      <dd className="text-foreground text-sm leading-5 font-normal break-words">{children}</dd>
     </div>
   )
 }
 
 function Attributes({ children }: { children: ReactNode }) {
-  return <dl className="grid max-w-md grid-cols-2 gap-x-4 gap-y-5">{children}</dl>
+  return <dl className="grid max-w-md grid-cols-2 gap-x-4 gap-y-[22px] pb-1.5">{children}</dl>
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="bg-card border-border flex min-w-0 flex-col gap-4 rounded-[14px] border p-4">
+    <section className="bg-card border-border flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]">
       <h2 className="text-base leading-6 font-semibold">{title}</h2>
       {children}
     </section>
@@ -171,7 +166,7 @@ function SystemCards({ info }: { info: SystemInfo }) {
         </Card>
         <Card title="데이터베이스">
           {mismatch && (
-            <Alert variant="warning">
+            <Alert variant="warning" role={undefined}>
               <AlertTitle>스키마 불일치</AlertTitle>
               <AlertDescription>현재 배포의 마이그레이션 적용 상태를 확인하세요.</AlertDescription>
             </Alert>
