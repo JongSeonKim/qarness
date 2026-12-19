@@ -47,6 +47,9 @@ export function useSession() {
     clearSessionData(client)
     await client.resetQueries({ queryKey: sessionQuery.queryKey })
   }
+  async function reload() {
+    await client.invalidateQueries({ queryKey: sessionQuery.queryKey })
+  }
   async function expire() {
     const cancelled = client.cancelQueries()
     clearSessionData(client)
@@ -57,5 +60,5 @@ export function useSession() {
     await logout()
     await refresh()
   }
-  return { query: session, refresh, expire, signOut }
+  return { query: session, refresh, reload, expire, signOut }
 }

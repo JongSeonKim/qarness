@@ -4,13 +4,21 @@ import { useSession } from '@/app/session'
 import { Permissions } from '@/features/catalog/permissions'
 
 export const Route = createFileRoute('/admin/permissions')({
-  component: function Screen() {
+  component: function AdminPermissions() {
     const {
       query: { data },
+      refresh,
+      reload,
     } = useSession()
-
     if (data?.state !== 'full') return null
-    if (!data.user.isAdmin) return <p role="alert">관리자 권한이 필요합니다.</p>
-    return <Permissions userId={data.user.id} />
+    return (
+      <Permissions
+        key={data.user.id}
+        userId={data.user.id}
+        isAdmin={data.user.isAdmin}
+        refreshSession={refresh}
+        reloadSession={reload}
+      />
+    )
   },
 })

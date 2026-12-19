@@ -1,11 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Inbox } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, createUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
+import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { formText } from '@/ui/form'
@@ -23,18 +23,6 @@ function EmptyValue() {
       <span aria-hidden="true">—</span>
       <span className="sr-only">없음</span>
     </>
-  )
-}
-
-export function UsersAccessDenied() {
-  return (
-    <div role="alert" className="text-foreground flex h-48 flex-col items-center justify-center gap-2 text-center">
-      <span className="flex size-6 items-center justify-center">
-        <Inbox aria-hidden="true" className="size-4" />
-      </span>
-      <p className="text-foreground text-base leading-6 font-semibold">접근 권한이 없습니다.</p>
-      <p className="text-muted-foreground text-sm leading-5">접근이 필요하면 관리자에게 문의하세요.</p>
-    </div>
   )
 }
 
@@ -127,7 +115,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       </div>
       {notice && !forbidden && <p role="status">{notice}</p>}
       {roster.isPending && <p role="status">사용자 목록을 불러오는 중</p>}
-      {roster.isError && (forbidden ? <UsersAccessDenied /> : <p role="alert">사용자 목록을 불러오지 못했습니다.</p>)}
+      {roster.isError && (forbidden ? <AccessDenied /> : <p role="alert">사용자 목록을 불러오지 못했습니다.</p>)}
       {roster.isSuccess && (
         <div className="border-border bg-card overflow-hidden rounded-[14px] border">
           <Table aria-labelledby="users-title" className="min-w-[966px] table-fixed">
