@@ -56,7 +56,10 @@ const detail = (overrides: Partial<ProjectDetail> = {}): ProjectDetail => ({
 const contractError = (code: string, status: number) =>
   HttpResponse.json({ code, reason: code, retryable: false }, { status })
 
-const server = setupServer(http.get(endpoint('/me'), () => HttpResponse.json(admin)))
+const server = setupServer(
+  http.get(endpoint('/me'), () => HttpResponse.json(admin)),
+  http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>([])),
+)
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())
@@ -143,9 +146,10 @@ test('목록은 머리 만들기 버튼과 이름·앞글자·주소·TC 열을 
   expect(oneTarget).toHaveTextContent('orders · https://orders.example.invalid')
   expect(oneTarget).toHaveTextContent('2')
   expect(noTargets).toHaveTextContent('ETC')
-  expect(within(noTargets).getByText('—')).toBeVisible()
-  expect(within(noTargets).getByLabelText('없음')).toBeInTheDocument()
-  expect(noTargets).not.toHaveTextContent('없음')
+  const dash = within(noTargets).getByText('—')
+  expect(dash).toBeVisible()
+  expect(dash).toHaveAttribute('aria-hidden', 'true')
+  expect(within(noTargets).getByText('없음')).toBeInTheDocument()
   expect(noTargets).toHaveTextContent('0')
 })
 
@@ -694,19 +698,20 @@ test('권한 확인 중이나 실패해도 새 프로젝트의 되돌아가기�
 })
 
 test('프로젝트를 만든 뒤 목록 재조회가 끝나지 않아도 대상 저장을 바로 보낸다', async () => {
-  let listCalls = 0
+  let projectListCalls = 0
   let createCount = 0
   let targetCount = 0
   const created: ProjectView = { id: createdId, key: 'NEW', name: '새 품질', tcCount: 0 }
   const refetchStarted = holdResponse()
   const heldRefetch = holdResponse()
   server.use(
-    http.get(endpoint('/admin/projects'), async () => {
-      listCalls += 1
-      if (listCalls === 1) return HttpResponse.json<ManagedProject[]>([])
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json<ManagedProject[]>([])),
+    http.get(endpoint('/projects'), async () => {
+      projectListCalls += 1
+      if (projectListCalls === 1) return HttpResponse.json<ProjectView[]>([])
       refetchStarted.release()
       await heldRefetch.pending
-      return HttpResponse.json<ManagedProject[]>([managed(created)])
+      return HttpResponse.json<ProjectView[]>([created])
     }),
     http.post(endpoint('/projects'), () => {
       createCount += 1
@@ -753,6 +758,7 @@ test('프로젝트를 만든 뒤 목록 재조회가 끝나지 않아도 대상 
 
 test('목록 재조회와 대상 저장이 실패해도 폼과 입력을 남기고 다시 저장하면 프로젝트 생성은 한 번뿐이다', async () => {
   let listCalls = 0
+  let projectListCalls = 0
   let createCount = 0
   let targetCount = 0
   const created: ProjectView = { id: createdId, key: 'NEW', name: '새 품질', tcCount: 0 }
@@ -760,6 +766,10 @@ test('목록 재조회와 대상 저장이 실패해도 폼과 입력을 남기�
     http.get(endpoint('/admin/projects'), () => {
       listCalls += 1
       return listCalls === 1 ? HttpResponse.json<ManagedProject[]>([]) : contractError('UNAVAILABLE', 503)
+    }),
+    http.get(endpoint('/projects'), () => {
+      projectListCalls += 1
+      return projectListCalls === 1 ? HttpResponse.json<ProjectView[]>([]) : contractError('UNAVAILABLE', 503)
     }),
     http.post(endpoint('/projects'), () => {
       createCount += 1
@@ -817,6 +827,7 @@ test('목록 재조회와 대상 저장이 실패해도 폼과 입력을 남기�
   await input.click(retry)
   await waitFor(() => expect(targetCount).toBe(2))
   expect(createCount).toBe(1)
+  expect(projectListCalls).toBeGreaterThanOrEqual(2)
   await waitFor(() => expect(router.state.location.pathname).toBe(`/admin/projects/${createdId}`))
 })
 
@@ -1206,4 +1217,76 @@ test('새 프로젝트 권한 조회의 일반 실패는 다시 시도로 폼을
   expect(await main.findByRole('heading', { name: '프로젝트 정보', level: 2 })).toBeVisible()
   expect(requests).toBe(2)
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('새 프로젝트를 만들면 사이드바 프로젝트 목록에도 반영된다', async () => {
+  let listCalls = 0
+  let created = false
+  const createdProject: ProjectView = { id: createdId, key: 'NEW', name: '새 품질', tcCount: 0 }
+  server.use(
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json<ManagedProject[]>([])),
+    http.get(endpoint('/projects'), () => {
+      listCalls += 1
+      return HttpResponse.json<ProjectView[]>(created ? [createdProject] : [])
+    }),
+    http.post(endpoint('/projects'), () => {
+      created = true
+      return HttpResponse.json<ProjectView>(createdProject, { status: 201 })
+    }),
+    http.get(endpoint(`/projects/${createdId}`), () =>
+      HttpResponse.json<ProjectDetail>(detail({ id: createdId, key: 'NEW', name: '새 품질', tcCount: 0 })),
+    ),
+  )
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  const { input } = show('/admin/projects/new', client)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: '새 프로젝트', level: 1 })
+  await input.type(main.getByLabelText('이름'), '새 품질')
+  await input.type(main.getByLabelText('TC 번호 앞글자'), 'NEW')
+  await input.click(main.getByRole('button', { name: '만들기' }))
+  expect(await main.findByRole('heading', { name: '새 품질', level: 1 })).toBeVisible()
+  const sidebar = screen.getByRole('navigation', { name: '사이드바' })
+  const trigger = await within(sidebar).findByRole('button', { name: '새 품질 · 프로젝트 선택' })
+  expect(trigger).toBeVisible()
+  await input.click(trigger)
+  const menu = await screen.findByRole('menu')
+  expect(within(menu).getByRole('menuitemradio', { name: '새 품질' })).toBeVisible()
+  expect(listCalls).toBeGreaterThanOrEqual(2)
+})
+
+test('프로젝트 이름을 바꾸면 사이드바 프로젝트 목록에도 반영된다', async () => {
+  let listCalls = 0
+  let renamed = false
+  const original: ProjectView = { id: projectId, key: 'QA', name: '주문 처리 QA', tcCount: 2 }
+  const renamedProject: ProjectView = { ...original, name: '바뀐 품질' }
+  server.use(
+    http.get(endpoint('/projects'), () => {
+      listCalls += 1
+      return HttpResponse.json<ProjectView[]>(renamed ? [renamedProject] : [original])
+    }),
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(detail())),
+    http.post(endpoint(`/projects/${projectId}`), () => {
+      renamed = true
+      return HttpResponse.json<ProjectDetail>(detail({ name: '바뀐 품질' }))
+    }),
+  )
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  const { input } = show(`/admin/projects/${projectId}`, client)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: original.name, level: 1 })
+  const sidebar = screen.getByRole('navigation', { name: '사이드바' })
+  expect(await within(sidebar).findByRole('button', { name: `${original.name} · 프로젝트 선택` })).toBeVisible()
+  await input.clear(main.getByLabelText('프로젝트 이름'))
+  await input.type(main.getByLabelText('프로젝트 이름'), '바뀐 품질')
+  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  const trigger = await within(sidebar).findByRole('button', { name: '바뀐 품질 · 프로젝트 선택' })
+  expect(trigger).toBeVisible()
+  await input.click(trigger)
+  const menu = await screen.findByRole('menu')
+  expect(within(menu).getByRole('menuitemradio', { name: '바뀐 품질' })).toBeVisible()
+  expect(listCalls).toBeGreaterThanOrEqual(2)
 })

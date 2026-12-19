@@ -123,9 +123,12 @@ function ProjectPageTitle({ title }: { title: string }) {
 function TargetAddresses({ project }: { project: ManagedProject }) {
   if (!project.defaultSutUrls)
     return (
-      <span className="text-muted-foreground" aria-label="없음">
-        —
-      </span>
+      <>
+        <span className="text-muted-foreground" aria-hidden="true">
+          —
+        </span>
+        <span className="sr-only">없음</span>
+      </>
     )
   return (
     <>
