@@ -1,6 +1,9 @@
 import { Link, Outlet } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
+  Check,
+  ChevronDown,
+  ChevronsUpDown,
   CircleHelp,
   CircleUser,
   ClipboardList,
@@ -23,10 +26,20 @@ import {
 import { useState } from 'react'
 
 import { tabUser } from '@/api/accounts'
-import type { CurrentUser } from '@/api/schema.gen'
+import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { ProjectProvider } from '@/app/project'
+import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
+import { noProject } from '@/features/catalog/project-messages'
 import { Button } from '@/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/ui/dropdown-menu'
 import {
   Sidebar,
   SidebarContent,
@@ -35,6 +48,7 @@ import {
   SidebarMenuItem,
   SidebarMenuLabel,
   SidebarProvider,
+  SidebarTopSlot,
   SidebarTrigger,
 } from '@/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
@@ -60,7 +74,6 @@ interface MenuItem {
   label: string
   to: MenuPath
   icon: LucideIcon
-  search?: { project: undefined }
 }
 
 interface MenuGroup {
@@ -81,8 +94,8 @@ const groups: MenuGroup[] = [
   {
     label: '테스트 자산',
     items: [
-      { label: 'TC', to: '/tcs', icon: FileText, search: { project: undefined } },
-      { label: 'Tool', to: '/tools', icon: Wrench, search: { project: undefined } },
+      { label: 'TC', to: '/tcs', icon: FileText },
+      { label: 'Tool', to: '/tools', icon: Wrench },
     ],
   },
   {
@@ -107,12 +120,18 @@ const adminGroup: MenuGroup = {
   ],
 }
 
+const menuBoxClass =
+  'border-border bg-popover flex max-h-[440px] w-[288px] max-w-[calc(100vw-16px)] flex-col gap-1 overflow-x-hidden overflow-y-auto rounded-[10px] border p-[9px]'
+const menuRowClass =
+  'text-foreground relative flex h-8 w-full shrink-0 cursor-default items-center gap-1.5 rounded-md px-2 py-0 text-sm leading-5 font-normal no-underline select-none hover:no-underline'
+const menuTitleClass = 'text-muted-foreground h-4 shrink-0 text-xs leading-4 font-medium'
+
 function normalizePath(pathname: string) {
   return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
 }
 
 function isCurrent(pathname: string, to: MenuItem['to']) {
-  const path = normalizePath(pathname)
+  const path = normalizePath(pathname).toLowerCase()
   if (to === '/') return path === '/'
   if (to === '/environment') return path === '/environment'
   return path === to || path.startsWith(`${to}/`)
@@ -128,16 +147,191 @@ function MenuLink({ item, current }: { item: MenuItem; current: boolean }) {
   )
   return (
     <SidebarMenuButton asChild active={current} tooltip={item.label}>
-      {item.search ? (
-        <Link to={item.to} search={item.search} activeOptions={{ exact: true }}>
-          {content}
-        </Link>
-      ) : (
-        <Link to={item.to} activeOptions={{ exact: true }}>
-          {content}
-        </Link>
-      )}
+      <Link to={item.to} activeOptions={{ exact: true }}>
+        {content}
+      </Link>
     </SidebarMenuButton>
+  )
+}
+
+function ProjectMenuItem({
+  project,
+  current,
+  onSelect,
+}: {
+  project: ProjectView
+  current: boolean
+  onSelect: (project: ProjectView) => void
+}) {
+  return (
+    <DropdownMenuRadioItem
+      value={project.id}
+      className={cn(
+        menuRowClass,
+        current && 'bg-muted focus:bg-sidebar-accent data-[highlighted]:bg-sidebar-accent font-semibold',
+      )}
+      onSelect={() => onSelect(project)}
+    >
+      <span className="min-w-0 flex-1 truncate">{project.name}</span>
+      {current && <Check aria-hidden="true" className="size-4 shrink-0" />}
+    </DropdownMenuRadioItem>
+  )
+}
+
+function ProjectSwitcher({
+  user,
+  compact,
+  sheet,
+  closeMobile,
+}: {
+  user: CurrentUser
+  compact: boolean
+  sheet: boolean
+  closeMobile: () => void
+}) {
+  const {
+    project,
+    projects,
+    projectsLoading,
+    projectsError,
+    projectsFetching,
+    missingProject,
+    refetchProjects,
+    selectProject,
+  } = useProject()
+
+  const label = projectsLoading ? '프로젝트 불러오는 중' : project ? `${project.name} · 프로젝트 선택` : '프로젝트 선택'
+  const visibleText = projectsLoading ? '프로젝트 불러오는 중' : project ? project.name : '프로젝트 선택'
+
+  function choose(next: ProjectView) {
+    if (sheet) closeMobile()
+    selectProject(next)
+  }
+
+  const trigger = (
+    <DropdownMenuTrigger asChild>
+      <button
+        type="button"
+        disabled={projectsLoading}
+        aria-label={label}
+        title={!compact && project ? project.name : undefined}
+        className={cn(
+          'border-border bg-background text-foreground focus-visible:ring-ring flex h-8 shrink-0 items-center rounded-md border text-sm leading-5 font-normal outline-none focus-visible:ring-2',
+          compact ? 'w-8 justify-center px-0' : 'w-full gap-2 px-[7px] text-left',
+        )}
+      >
+        <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0" />
+        {compact ? (
+          <span className="sr-only">{visibleText}</span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate">{visibleText}</span>
+        )}
+      </button>
+    </DropdownMenuTrigger>
+  )
+
+  return (
+    <DropdownMenu>
+      {compact && project ? (
+        <Tooltip disableHoverableContent>
+          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+          <TooltipContent
+            side="right"
+            align="center"
+            className="max-w-[min(20rem,calc(100vw-58px))] break-words whitespace-normal"
+            data-project-tooltip=""
+          >
+            <span className="min-w-0 break-words">{project.name}</span>
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        trigger
+      )}
+      <DropdownMenuContent align="start" side="bottom" sideOffset={4} collisionPadding={8} className={menuBoxClass}>
+        <div className={menuTitleClass}>프로젝트</div>
+        {projects ? (
+          projects.length === 0 ? (
+            <p className="text-muted-foreground px-2 py-1 text-sm leading-5">{noProject(user.isAdmin)}</p>
+          ) : (
+            <DropdownMenuRadioGroup value={project?.id ?? ''} className="flex flex-col gap-1">
+              {projects.map((item) => (
+                <ProjectMenuItem
+                  key={item.id}
+                  project={item}
+                  current={!missingProject && project?.id === item.id}
+                  onSelect={choose}
+                />
+              ))}
+            </DropdownMenuRadioGroup>
+          )
+        ) : projectsError ? (
+          <>
+            <p className="text-muted-foreground px-2 py-1 text-sm leading-5">프로젝트 목록을 불러오지 못했습니다.</p>
+            <DropdownMenuItem
+              className={menuRowClass}
+              disabled={projectsFetching}
+              onSelect={(event) => {
+                event.preventDefault()
+                refetchProjects()
+              }}
+            >
+              다시 시도
+            </DropdownMenuItem>
+          </>
+        ) : null}
+        {user.isAdmin && (
+          <DropdownMenuItem
+            asChild
+            className={menuRowClass}
+            onSelect={() => {
+              if (sheet) closeMobile()
+            }}
+          >
+            <Link to="/admin/projects">프로젝트 관리</Link>
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function LocationSwitcher({ pathname, label, items }: { pathname: string; label: string; items: MenuItem[] }) {
+  const accessibleName = label ? `현재 위치 ${label} · 화면 전환` : '화면 전환'
+  return (
+    <nav aria-label="현재 위치" className="flex items-center">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={accessibleName}
+            className="text-foreground hover:bg-muted focus-visible:ring-ring flex h-8 items-center gap-1 rounded-md px-2 text-sm leading-5 font-medium outline-none focus-visible:ring-2"
+          >
+            <span>{label}</span>
+            <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" side="bottom" sideOffset={5} collisionPadding={8} className={menuBoxClass}>
+          {items.map((item) => {
+            const current = isCurrent(pathname, item.to)
+            return (
+              <DropdownMenuItem
+                key={item.to}
+                asChild
+                className={cn(
+                  menuRowClass,
+                  current && 'bg-muted focus:bg-sidebar-accent data-[highlighted]:bg-sidebar-accent font-semibold',
+                )}
+              >
+                <Link to={item.to} aria-current={current ? 'page' : undefined}>
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {current && <Check aria-hidden="true" className="size-4 shrink-0" />}
+                </Link>
+              </DropdownMenuItem>
+            )
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </nav>
   )
 }
 
@@ -146,9 +340,10 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
 
-  const help = normalizePath(pathname) === '/settings/help'
+  const help = normalizePath(pathname).toLowerCase() === '/settings/help'
   const menuGroups = user.isAdmin ? [...groups, adminGroup] : groups
-  const active = menuGroups.flatMap((group) => group.items).find((item) => isCurrent(pathname, item.to))
+  const menuItems = menuGroups.flatMap((group) => group.items)
+  const active = menuItems.find((item) => isCurrent(pathname, item.to))
   const locationLabel = active?.label ?? (help ? '도움말' : '')
 
   async function endSession() {
@@ -165,114 +360,116 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
   }
 
   return (
-    <SidebarProvider>
-      <TooltipProvider>
-        <div className="bg-sidebar flex h-dvh w-full overflow-hidden">
-          <Sidebar activePath={pathname}>
-            <div aria-hidden="true" className="h-8 shrink-0" />
-            <SidebarContent>
-              {menuGroups.map((group, index) => (
-                <SidebarGroup
-                  key={group.label}
-                  label={group.label}
-                  separated={index > 0}
-                  className={group.label === '관리자' ? 'mt-auto' : undefined}
-                >
-                  {group.items.map((item) => (
-                    <SidebarMenuItem key={item.to}>
-                      <MenuLink item={item} current={isCurrent(pathname, item.to)} />
-                    </SidebarMenuItem>
-                  ))}
-                </SidebarGroup>
-              ))}
-            </SidebarContent>
-          </Sidebar>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col py-2 pr-2">
-            <div className="bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] shadow-sm">
-              <header className="bg-background flex h-12 shrink-0 items-center justify-between border-b px-4">
-                <div className="flex items-center gap-2">
-                  <SidebarTrigger />
-                  <span className="flex h-8 items-center px-2 text-sm leading-5 font-medium">{locationLabel}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        asChild
-                        variant="ghost"
-                        size="icon-sm"
-                        className={cn(
-                          'text-foreground hover:bg-muted no-underline hover:no-underline',
-                          help ? 'bg-muted' : undefined,
-                        )}
-                      >
-                        <Link to="/settings/help" aria-label="도움말" aria-current={help ? 'page' : undefined}>
-                          <CircleHelp aria-hidden="true" />
-                        </Link>
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" align="center">
-                      도움말
-                    </TooltipContent>
-                  </Tooltip>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon-sm" aria-label="계정 메뉴">
-                        <User aria-hidden="true" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      sideOffset={14}
-                      className="border-border flex w-60 flex-col gap-1 rounded-[10px] border p-[3px]"
-                    >
-                      <div
-                        className="text-muted-foreground truncate px-2.5 py-1.5 text-xs leading-4"
-                        title={user.email}
-                      >
-                        {user.email}
-                      </div>
-                      <DropdownMenuItem
-                        asChild
-                        className="text-foreground h-8 px-2.5 py-0 text-sm leading-5 font-medium no-underline hover:no-underline"
-                      >
-                        <Link to="/account">계정 설정</Link>
-                      </DropdownMenuItem>
-                      {tabUser() === user.id ? (
-                        <DropdownMenuItem
-                          className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
-                          disabled={logoutPending}
-                          onSelect={() => void endSession()}
+    <ProjectProvider key={user.id} user={user}>
+      <SidebarProvider>
+        <TooltipProvider>
+          <div className="bg-sidebar flex h-dvh w-full overflow-hidden">
+            <Sidebar activePath={pathname}>
+              <SidebarTopSlot>{(top) => <ProjectSwitcher user={user} {...top} />}</SidebarTopSlot>
+              <SidebarContent>
+                {menuGroups.map((group, index) => (
+                  <SidebarGroup
+                    key={group.label}
+                    label={group.label}
+                    separated={index > 0}
+                    className={group.label === '관리자' ? 'mt-auto' : undefined}
+                  >
+                    {group.items.map((item) => (
+                      <SidebarMenuItem key={item.to}>
+                        <MenuLink item={item} current={isCurrent(pathname, item.to)} />
+                      </SidebarMenuItem>
+                    ))}
+                  </SidebarGroup>
+                ))}
+              </SidebarContent>
+            </Sidebar>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col py-2 pr-2">
+              <div className="bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] shadow-sm">
+                <header className="bg-background flex h-12 shrink-0 items-center justify-between border-b px-4">
+                  <div className="flex items-center gap-2">
+                    <SidebarTrigger />
+                    <LocationSwitcher pathname={pathname} label={locationLabel} items={menuItems} />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          asChild
+                          variant="ghost"
+                          size="icon-sm"
+                          className={cn(
+                            'text-foreground hover:bg-muted no-underline hover:no-underline',
+                            help ? 'bg-muted' : undefined,
+                          )}
                         >
-                          로그아웃
-                        </DropdownMenuItem>
-                      ) : (
+                          <Link to="/settings/help" aria-label="도움말" aria-current={help ? 'page' : undefined}>
+                            <CircleHelp aria-hidden="true" />
+                          </Link>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" align="center">
+                        도움말
+                      </TooltipContent>
+                    </Tooltip>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon-sm" aria-label="계정 메뉴">
+                          <User aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        sideOffset={14}
+                        className="border-border flex w-60 flex-col gap-1 rounded-[10px] border p-[3px]"
+                      >
+                        <div
+                          className="text-muted-foreground truncate px-2.5 py-1.5 text-xs leading-4"
+                          title={user.email}
+                        >
+                          {user.email}
+                        </div>
                         <DropdownMenuItem
                           asChild
                           className="text-foreground h-8 px-2.5 py-0 text-sm leading-5 font-medium no-underline hover:no-underline"
                         >
-                          <Link to="/login">다시 로그인</Link>
+                          <Link to="/account">계정 설정</Link>
                         </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </header>
-              {logoutError && (
-                <p role="alert" className="shrink-0 px-4 py-2 text-sm">
-                  로그아웃하지 못했습니다. 다시 시도하세요.
-                </p>
-              )}
-              <main
-                data-scroll-restoration-id="main"
-                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6"
-              >
-                <Outlet />
-              </main>
+                        {tabUser() === user.id ? (
+                          <DropdownMenuItem
+                            className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
+                            disabled={logoutPending}
+                            onSelect={() => void endSession()}
+                          >
+                            로그아웃
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            asChild
+                            className="text-foreground h-8 px-2.5 py-0 text-sm leading-5 font-medium no-underline hover:no-underline"
+                          >
+                            <Link to="/login">다시 로그인</Link>
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </header>
+                {logoutError && (
+                  <p role="alert" className="shrink-0 px-4 py-2 text-sm">
+                    로그아웃하지 못했습니다. 다시 시도하세요.
+                  </p>
+                )}
+                <main
+                  data-scroll-restoration-id="main"
+                  className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6"
+                >
+                  <Outlet />
+                </main>
+              </div>
             </div>
           </div>
-        </div>
-      </TooltipProvider>
-    </SidebarProvider>
+        </TooltipProvider>
+      </SidebarProvider>
+    </ProjectProvider>
   )
 }
