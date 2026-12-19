@@ -169,8 +169,22 @@ export function ProposalPage({
       return decideProposal(proposalId, body, attempt.current.key)
     },
     retry: false,
-    onSuccess: () => {
+    onSuccess: (data) => {
       setRejecting(false)
+      client.setQueryData<Proposal>(options.queryKey, (current) => {
+        if (!current) return current
+        const updated: Proposal = {
+          ...current,
+          state: data.state,
+          decidedBy: data.decidedBy,
+          decidedAt: data.decidedAt,
+          rejectionReason: data.rejectionReason,
+          applied: data.applied,
+          canDecide: false,
+        }
+        delete updated.decidedByEmail
+        return updated
+      })
       if (proposal.data) {
         const projectId = proposal.data.projectId
         void Promise.all([
@@ -195,17 +209,17 @@ export function ProposalPage({
   })
   const denied = isProposalDenied(proposal.error)
   const row = denied ? undefined : proposal.data
-  const result = decision.data
-  const state = result?.state ?? row?.state
+  const state = row?.state
   const stateBadge = state ? stateBadgeVariants[state] : null
   const showRejectDialog = rejecting && state === 'pending'
-  const applied = result?.applied ?? row?.applied
-  const rejectionReason = result?.rejectionReason ?? row?.rejectionReason
+  const applied = row?.applied
+  const rejectionReason = row?.rejectionReason
   const canDecide =
     !!row?.canDecide && state === 'pending' && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const error = decision.isError ? proposalError(decision.error) : null
-  const refreshFailed = proposal.isError && !denied && result !== undefined
+  const refreshFailed =
+    proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
 
   return (
     <section className="stack">

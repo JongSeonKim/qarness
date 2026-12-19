@@ -211,6 +211,54 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
   }
 })
 
+test('승인 뒤 결과 링크로 나갔다가 다시 읽기 전에 돌아와도 결정 결과를 유지한다', async () => {
+  const detailResponse = holdResponse()
+  let detailRequests = 0
+  const approved: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
+    rejectionReason: null,
+    applied,
+  }
+  let completed = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!completed) return HttpResponse.json(proposal)
+      detailRequests += 1
+      await detailResponse.pending
+      return HttpResponse.json({ ...proposal, ...approved, canDecide: false, decidedByEmail: 'decider@example.org' })
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      completed = true
+      return HttpResponse.json(approved)
+    }),
+    http.get(endpoint(`/projects/${project.id}/tools/${applied.id}`), () =>
+      HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' }),
+    ),
+  )
+  const { queryClient, input, router } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  try {
+    await waitFor(() => expect(detailRequests).toBe(1))
+    const link = screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })
+    await input.click(link)
+    expect(await screen.findByText('승인 당시 내용')).toBeVisible()
+    act(() => router.history.back())
+    expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
+    expect(screen.getByText('승인')).toBeVisible()
+    expect(screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
+    expect(screen.queryByText('· decider@example.org ·')).not.toBeInTheDocument()
+  } finally {
+    detailResponse.release()
+  }
+})
+
 test('거절 창은 결정 영향을 알리고 범위를 벗어난 사유를 차단하며 취소 뒤 초점을 돌려준다', async () => {
   const decide = vi.fn()
   server.use(
@@ -901,6 +949,7 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
 
 test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', async () => {
   const keys: (string | null)[] = []
+  let completed = false
   const result: DecisionResult = {
     proposalId,
     state: 'approved',
@@ -910,13 +959,17 @@ test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', a
     applied,
   }
   server.use(
-    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json(
+        completed ? { ...proposal, ...result, canDecide: false, decidedByEmail: 'decider@example.org' } : proposal,
+      ),
+    ),
     http.post(endpoint(`/proposals/${proposalId}/decision`), async ({ request }) => {
       expect(await request.json()).toEqual({ decision: 'approve' })
       keys.push(request.headers.get('Idempotency-Key'))
-      return keys.length === 1
-        ? HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
-        : HttpResponse.json(result)
+      if (keys.length === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      completed = true
+      return HttpResponse.json(result)
     }),
   )
   const { input } = show(`/proposals/${proposalId}`)
