@@ -24,6 +24,13 @@ const person: CurrentUser = {
   accessibleProjects: [],
   adminCounts: { activeAdminCount: 1 },
 }
+const member: CurrentUser = {
+  ...person,
+  role: 'user',
+  isAdmin: false,
+  allProjectsAccess: false,
+  adminCounts: null,
+}
 const project: ProjectView = { id: '22222222-2222-4222-8222-222222222222', key: 'QA', name: '웹 검사', tcCount: 1 }
 const provider: EnvironmentView['providers']['codex'] = {
   cliVersion: null,
@@ -168,37 +175,136 @@ test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다'
   expect(saved).not.toHaveBeenCalled()
 })
 
-test.each([
-  [1, '완료', '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', '이 환경에서는 아직 회차를 만들 수 없습니다.'],
-  [0, '미완료', '먼저 TC를 하나 이상 준비하세요.', '먼저 TC를 하나 이상 준비하세요.'],
-])('시작 체크리스트는 TC 수 %i에 맞춰 항목 상태와 차단 사유를 표시한다', async (tcCount, tc, device, round) => {
-  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([{ ...project, tcCount }])))
+async function showChecklist(user: CurrentUser, projects: ProjectView[]) {
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(user)),
+    http.get(endpoint('/projects'), () => HttpResponse.json(projects)),
+  )
+  const { client } = show('/')
+  await waitForProjects(client, person.id)
+  return await screen.findByRole('list')
+}
+
+function checklistRows(list: HTMLElement) {
+  const rows = within(list).getAllByRole('listitem')
+  expect(rows).toHaveLength(4)
+  const [first, second, third, fourth] = rows
+  if (!first || !second || !third || !fourth) throw new Error('체크리스트에 네 항목이 없습니다.')
+  return [first, second, third, fourth] as const
+}
+
+function expectRow(row: HTMLElement, title: string, status: '완료' | '미완료') {
+  expect(within(row).getByText(title, { exact: true })).toBeVisible()
+  expect(within(row).getByRole('img', { name: status })).toBeVisible()
+}
+
+test('프로젝트가 없는 관리자는 네 항목을 순서대로 보고 프로젝트를 만들 수 있다', async () => {
+  const list = await showChecklist(person, [])
+  const rows = checklistRows(list)
+  expectRow(rows[0], '프로젝트', '미완료')
+  expectRow(rows[1], 'TC', '미완료')
+  expectRow(rows[2], '실행 환경', '미완료')
+  expectRow(rows[3], '첫 회차', '미완료')
+  expect(within(rows[0]).getByText('프로젝트가 아직 없습니다.', { exact: true })).toBeVisible()
+  expect(within(rows[0]).getByRole('link', { name: '프로젝트 만들기' })).toHaveAttribute('href', '/admin/projects/new')
+  expect(rows[1].textContent).toBe('TC')
+  expect(within(rows[1]).queryByRole('link')).not.toBeInTheDocument()
+  for (const row of rows.slice(2)) {
+    expect(within(row).getByText('프로젝트가 아직 없습니다.', { exact: true })).toBeVisible()
+  }
+  const connect = within(rows[2]).getByRole('button', { name: '실행 환경 연결하기' })
+  expect(connect).toBeDisabled()
+  expect(connect).toHaveAccessibleDescription('프로젝트가 아직 없습니다.')
+  const create = within(rows[3]).getByRole('button', { name: '새 회차' })
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription('프로젝트가 아직 없습니다.')
+  expect(within(list).queryByText('완료')).not.toBeInTheDocument()
+  expect(within(list).queryByText('미완료')).not.toBeInTheDocument()
+})
+
+test('프로젝트가 없는 일반 사용자는 동작 없이 안내만 본다', async () => {
+  const list = await showChecklist(member, [])
+  const rows = checklistRows(list)
+  expectRow(rows[0], '프로젝트', '미완료')
+  expectRow(rows[1], 'TC', '미완료')
+  expectRow(rows[2], '실행 환경', '미완료')
+  expectRow(rows[3], '첫 회차', '미완료')
+  const noProjects = '참여한 프로젝트가 없습니다. 관리자에게 프로젝트 접근 권한을 요청하세요.'
+  expect(within(rows[0]).getByText(noProjects, { exact: true })).toBeVisible()
+  expect(within(rows[0]).queryByRole('link')).not.toBeInTheDocument()
+  expect(within(rows[0]).queryByRole('button')).not.toBeInTheDocument()
+  expect(rows[1].textContent).toBe('TC')
+  for (const row of rows.slice(2)) {
+    expect(within(row).getByText(noProjects, { exact: true })).toBeVisible()
+    const button = within(row).getByRole('button')
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription(noProjects)
+  }
+})
+
+test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안내한다', async () => {
+  const list = await showChecklist(person, [{ ...project, tcCount: 0 }])
+  const rows = checklistRows(list)
+  expectRow(rows[0], '프로젝트', '완료')
+  expect(within(rows[0]).getByText('웹 검사', { exact: true })).toBeVisible()
+  expect(within(rows[0]).queryByRole('link')).not.toBeInTheDocument()
+  expectRow(rows[1], 'TC', '미완료')
+  expect(within(rows[1]).getByText('이 프로젝트에 TC가 없습니다.', { exact: true })).toBeVisible()
+  const authorGuide = within(rows[1]).getByText(/작성 Agent로 TC를 제안받으려면/)
+  expect(authorGuide).toHaveTextContent('작성 Agent로 TC를 제안받으려면 계정 설정의 작성 키가 필요합니다.')
+  expect(within(authorGuide).getByRole('link', { name: '계정 설정' })).toHaveAttribute('href', '/account')
+  expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', '/tcs?project=QA')
+  for (const row of rows.slice(2)) {
+    expectRow(row, row === rows[2] ? '실행 환경' : '첫 회차', '미완료')
+    expect(within(row).getByText('먼저 TC를 하나 이상 준비하세요.', { exact: true })).toBeVisible()
+    const button = within(row).getByRole('button')
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription('먼저 TC를 하나 이상 준비하세요.')
+  }
+})
+
+test('프로젝트와 TC가 있으면 TC 행은 완료로 표시하고 동작을 두지 않는다', async () => {
+  const second: ProjectView = {
+    id: '33333333-3333-4333-8333-333333333333',
+    key: 'QB',
+    name: '모바일 검사',
+    tcCount: 0,
+  }
+  const list = await showChecklist(person, [project, second])
+  const rows = checklistRows(list)
+  expectRow(rows[0], '프로젝트', '완료')
+  expect(within(rows[0]).getByText('웹 검사, 모바일 검사', { exact: true })).toBeVisible()
+  expect(within(rows[0]).queryByRole('link')).not.toBeInTheDocument()
+  expectRow(rows[1], 'TC', '완료')
+  expect(rows[1].textContent).toBe('TC')
+  expect(within(rows[1]).queryByRole('link')).not.toBeInTheDocument()
+  expect(within(rows[1]).queryByRole('button')).not.toBeInTheDocument()
+  expectRow(rows[2], '실행 환경', '미완료')
+  expect(within(rows[2]).getByText('이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', { exact: true })).toBeVisible()
+  const connect = within(rows[2]).getByRole('button', { name: '실행 환경 연결하기' })
+  expect(connect).toBeDisabled()
+  expect(connect).toHaveAccessibleDescription('이 환경에서는 아직 실행 환경을 연결할 수 없습니다.')
+  expectRow(rows[3], '첫 회차', '미완료')
+  expect(within(rows[3]).getByText('이 환경에서는 아직 회차를 만들 수 없습니다.', { exact: true })).toBeVisible()
+  const create = within(rows[3]).getByRole('button', { name: '새 회차' })
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription('이 환경에서는 아직 회차를 만들 수 없습니다.')
+})
+
+test('TC가 있어도 홈은 프로젝트 목록 외에 TC 목록을 요청하지 않는다', async () => {
+  const requested = vi.fn()
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
+      requested()
+      return HttpResponse.json([])
+    }),
+  )
   const { client } = show('/')
   await waitForProjects(client, person.id)
   const list = await screen.findByRole('list')
-  expect(within(list).getAllByRole('listitem')).toHaveLength(4)
-  for (const [name, status] of [
-    ['프로젝트', '완료'],
-    ['TC', tc],
-    ['실행 환경', '미완료'],
-    ['첫 회차', '미완료'],
-  ] as const) {
-    const line = within(list).getByText(name, { exact: true }).closest('li')
-    if (!line) throw new Error(`체크리스트에 ${name} 항목이 없습니다.`)
-    expect(within(line).getByText(status, { exact: true })).toBeVisible()
-  }
-  const connect = within(list).getByRole('button', { name: '실행 환경 연결하기' })
-  const create = within(list).getByRole('button', { name: '새 회차' })
-  expect(connect).toBeDisabled()
-  expect(connect).toHaveAccessibleDescription(device)
-  expect(create).toBeDisabled()
-  expect(create).toHaveAccessibleDescription(round)
-  if (tcCount === 0) {
-    expect(within(list).getByRole('link', { name: 'TC 만들기' })).toBeVisible()
-    const authorGuide = within(list).getByText(/작성 Agent로 TC를 제안받으려면/)
-    expect(authorGuide).toHaveTextContent('작성 Agent로 TC를 제안받으려면 계정 설정의 작성 키가 필요합니다.')
-    expect(within(authorGuide).getByRole('link', { name: '계정 설정' })).toHaveAttribute('href', '/account')
-  }
+  expect(within(list).getByText('TC', { exact: true })).toBeVisible()
+  expect(requested).not.toHaveBeenCalled()
 })
 
 test('미할당 사용자의 시작 화면에는 프로젝트 이름이나 관리자 메뉴가 없다', async () => {
