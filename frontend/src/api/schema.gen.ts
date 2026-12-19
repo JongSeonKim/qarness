@@ -971,6 +971,24 @@ export interface components {
             /** Mustchangepassword */
             mustChangePassword: boolean;
         };
+        /** ManagedProject */
+        ManagedProject: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Tccount */
+            tcCount: number;
+            /** Defaultsuturls */
+            defaultSutUrls: {
+                [key: string]: string;
+            } | null;
+        };
         /** Pending */
         Pending: {
             /**
@@ -1556,6 +1574,7 @@ export type Issued = components['schemas']['Issued'];
 export type KeyStatus = components['schemas']['KeyStatus'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
+export type ManagedProject = components['schemas']['ManagedProject'];
 export type Pending = components['schemas']['Pending'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
 export type ProjectDetail = components['schemas']['ProjectDetail'];
@@ -2759,7 +2778,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectView"][];
+                    "application/json": components["schemas"]["ManagedProject"][];
                 };
             };
             /** @description 콘솔 요청 오류 */
