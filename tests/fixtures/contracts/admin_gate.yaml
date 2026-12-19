@@ -51,6 +51,8 @@ admin_gate:
   - [admin_required, POST, /api/v1/console/login, 409, ADMIN_REQUIRED]
   - [admin_required, POST, /api/v1/console/users, 409, ADMIN_REQUIRED]
   - [admin_required, POST, /api/v1/console/users, 409, ADMIN_REQUIRED]
+  - [admin_required, POST, /api/v1/console/users/44444444-4444-4444-8444-444444444444/reactivate, 409, ADMIN_REQUIRED]
+  - [unavailable, POST, /api/v1/console/users/44444444-4444-4444-8444-444444444444/reactivate, 503, UNAVAILABLE]
   - [admin_required, POST, /api/v1/author/tools/guide_get, 409, ADMIN_REQUIRED]
   - [unavailable, GET, /ready, 503, unavailable]
   - [unavailable, HEAD, /ready, 503, null]

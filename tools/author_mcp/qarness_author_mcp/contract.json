@@ -65,7 +65,7 @@
           "const": "tool"
         },
         "body": {
-          "$ref": "#/$defs/ToolInput"
+          "$ref": "#/$defs/ToolBody"
         }
       }
     },
@@ -98,10 +98,32 @@
         }
       }
     },
-    "ToolInput": {
+    "ToolBody": {
+      "description": "저장된 Tool 본문. 사용법이 비어 있어도 읽을 수 있다.",
       "allOf": [
         {
           "$ref": "#/$defs/ToolFields"
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ToolWriteFields": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ToolFields"
+        }
+      ],
+      "properties": {
+        "bodyMarkdown": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "ToolInput": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ToolWriteFields"
         }
       ],
       "unevaluatedProperties": false
@@ -549,7 +571,7 @@
             "const": "tool"
           },
           "body": {
-            "$ref": "#/$defs/ToolInput"
+            "$ref": "#/$defs/ToolBody"
           }
         }
       }

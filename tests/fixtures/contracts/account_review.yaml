@@ -64,6 +64,33 @@ reissue:
   - [user, admin, false, true, permanent, 2, 2, 403, FORBIDDEN, null]
   - [restricted, admin, false, true, temporary, 4, 4, 403, PASSWORD_CHANGE_REQUIRED, null]
   - [revoked, admin, false, true, permanent, 3, 3, 401, SESSION_EXPIRED, null]
+reactivate:
+  - [admin, user, false, disabled, 4, 4, null, 200, null, 5]
+  - [admin, admin, false, disabled, 4, 4, null, 200, null, 5]
+  - [admin, admin, true, active, 4, 4, null, 403, FORBIDDEN, 4]
+  - [admin, user, false, active, 4, 4, null, 409, STALE_REVISION, 4]
+  - [admin, user, false, disabled, 4, 3, null, 409, STALE_REVISION, 4]
+  - [admin, author, false, disabled, 4, 4, null, 404, NOT_FOUND, 4]
+  - [admin, daemon, false, disabled, 4, 4, null, 404, NOT_FOUND, 4]
+  - [admin, missing, false, disabled, 4, 4, null, 404, NOT_FOUND, 4]
+  - [user, user, false, disabled, 4, 4, null, 403, FORBIDDEN, 4]
+  - [restricted, user, false, disabled, 4, 4, null, 403, PASSWORD_CHANGE_REQUIRED, 4]
+  - [revoked, user, false, disabled, 4, 4, null, 401, SESSION_EXPIRED, 4]
+  - [admin, user, false, disabled, 4, 0, null, 422, INVALID_PAYLOAD, 4]
+  - [admin, user, false, disabled, 4, 4, author_keys, 503, UNAVAILABLE, 4]
+  - [admin, user, false, disabled, 4, 4, success_audit, 503, UNAVAILABLE, 4]
+  - [admin, user, false, disabled, 4, 4, commit, 503, UNAVAILABLE, 4]
+reactivate_race:
+  actors: [admin_a, admin_b]
+  expectedVersion: 4
+  results: [[200, null], [409, STALE_REVISION]]
+  success_events: [account_enabled]
+  reveals: 1
+  old_session: [401, SESSION_EXPIRED]
+  old_key: [401, INVALID_CREDENTIALS]
+  old_password: [401, INVALID_CREDENTIALS]
+  old_temporary_password: [401, INVALID_CREDENTIALS]
+  first_login: {status: 200, mustChangePassword: true, max_seconds: 600}
 reset_races:
   - [s13, s13, 409, STALE_REVISION]
   - [cli, s13, 409, STALE_REVISION]
@@ -80,6 +107,7 @@ restricted_session:
   - [GET /api/v1/console/me/password, true, 403, PASSWORD_CHANGE_REQUIRED]
   - [GET /api/v1/console/users, true, 403, PASSWORD_CHANGE_REQUIRED]
   - ["POST /api/v1/console/users/{id}/temporary-password", true, 403, PASSWORD_CHANGE_REQUIRED]
+  - ["POST /api/v1/console/users/{id}/reactivate", true, 403, PASSWORD_CHANGE_REQUIRED]
   - [GET /api/v1/console/me/daemon, true, 403, PASSWORD_CHANGE_REQUIRED]
   - [POST /api/v1/console/me/author-key, true, 403, PASSWORD_CHANGE_REQUIRED]
   - [GET /api/v1/console/projects, true, 403, PASSWORD_CHANGE_REQUIRED]
@@ -90,3 +118,5 @@ own_password_change:
   - [rate_limited, valid, 429, RATE_LIMITED, false]
   - [valid, reused, 422, INVALID_PAYLOAD, false]
   - [admin_reset, valid, 401, SESSION_EXPIRED, false]
+temporary_use:
+  - [[disable, reactivate, login], [401], 0]
