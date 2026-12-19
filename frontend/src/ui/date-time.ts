@@ -6,3 +6,8 @@ export function formatDateTime(value: string) {
   const day = `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`
   return `${day} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
 }
+
+export function formatShortDateTime(value: string) {
+  const date = new Date(value)
+  return `${date.getMonth() + 1}. ${date.getDate()}. ${two(date.getHours())}:${two(date.getMinutes())}`
+}
