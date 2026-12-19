@@ -225,7 +225,7 @@ test.each([
   {
     kind: '제안',
     path: `/proposals?project=${missingId}`,
-    title: '제안',
+    title: 'Agent 제안',
     empty: '대기 중인 Agent 제안이 없습니다.',
     material: (id: string) => `/projects/${id}/proposals`,
   },
