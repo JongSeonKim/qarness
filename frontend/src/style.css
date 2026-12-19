@@ -109,7 +109,7 @@
     @apply text-lg font-semibold;
   }
   label {
-    @apply grid gap-1.5 font-medium;
+    @apply grid gap-2 font-medium;
   }
   label input,
   label textarea,

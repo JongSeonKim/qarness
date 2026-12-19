@@ -4,15 +4,14 @@ import { AccountError, login } from '@/api/accounts'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
+import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 
 type Notice = { kind: 'danger'; message: string } | { kind: 'warning'; message: string } | { kind: 'rate-limited' }
 
 export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [formVisible, setFormVisible] = useState(true)
   const [pending, setPending] = useState(false)
   const [retryAt, setRetryAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
@@ -31,50 +30,62 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
 
   useEffect(() => {
     if (retryAt === null) return
-    const update = () => setNow(Date.now())
-    update()
-    const left = retryAt - Date.now()
-    if (left <= 0) return
-    const timeout = window.setTimeout(update, Math.min(1000, left))
+    let timeout: number | undefined
+    const clear = () => {
+      if (timeout === undefined) return
+      window.clearTimeout(timeout)
+      timeout = undefined
+    }
+    const tick = () => {
+      const current = Date.now()
+      setNow(current)
+      const left = retryAt - current
+      if (left <= 0) return
+      timeout = window.setTimeout(tick, left % 1000 || 1000)
+    }
+    tick()
     const restore = () => {
-      if (document.visibilityState === 'visible') update()
+      clear()
+      tick()
     }
     document.addEventListener('visibilitychange', restore)
+    window.addEventListener('visibilitychange', restore)
     return () => {
-      window.clearTimeout(timeout)
+      clear()
       document.removeEventListener('visibilitychange', restore)
+      window.removeEventListener('visibilitychange', restore)
     }
-  }, [retryAt, now])
+  }, [retryAt])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const submittedEmail = formText(data, 'email')
     setPending(true)
     setNotice(null)
     setRetryAt(null)
+    setEmail(submittedEmail)
     try {
-      await login({ email, password })
-      setEmail('')
-      setPassword('')
+      await login({ email: submittedEmail, password: formText(data, 'password') })
+      form.reset()
       await refresh()
     } catch (error) {
-      setPassword('')
+      const password = form.elements.namedItem('password')
+      if (password instanceof HTMLInputElement) password.value = ''
       if (error instanceof AccountError && error.code === 'RATE_LIMITED') {
         const deadline = error.retryAfter > 0 ? Date.now() + error.retryAfter * 1000 : null
-        setFormVisible(false)
         setRetryAt(deadline)
         setNow(Date.now())
         setNotice({ kind: 'rate-limited' })
         focusAfterRender.current = 'notice'
       } else if (error instanceof AccountError && error.code === 'TEMPORARY_PASSWORD_EXPIRED') {
-        setFormVisible(false)
         setNotice({ kind: 'warning', message: '임시 암호가 만료되었습니다. 관리자에게 새 암호를 요청하세요.' })
         focusAfterRender.current = 'notice'
       } else if (error instanceof AccountError && error.code === 'INVALID_CREDENTIALS') {
-        setFormVisible(true)
         setNotice({ kind: 'danger', message: '이메일 또는 암호가 올바르지 않습니다.' })
         focusAfterRender.current = 'password'
       } else {
-        setFormVisible(true)
         setNotice({ kind: 'danger', message: '로그인하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.' })
         focusAfterRender.current = 'password'
       }
@@ -86,8 +97,6 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   function returnToForm() {
     setNotice(null)
     setRetryAt(null)
-    setFormVisible(true)
-    setPassword('')
     focusAfterRender.current = 'password'
   }
 
@@ -108,36 +117,22 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
           </Alert>
         )}
         {notice?.kind === 'rate-limited' && (
-          <Alert ref={noticeBox} tabIndex={-1} variant="danger" role={undefined}>
-            <AlertTitle role="alert">로그인 시도가 너무 많습니다.</AlertTitle>
+          <Alert variant="danger" role={undefined}>
+            <AlertTitle ref={noticeBox} tabIndex={-1} role="alert">
+              로그인 시도가 너무 많습니다.
+            </AlertTitle>
             {remaining > 0 && <AlertDescription>{remaining}초 뒤에 다시 로그인하세요.</AlertDescription>}
           </Alert>
         )}
-        {formVisible ? (
+        {!notice || notice.kind === 'danger' ? (
           <form className="stack" onSubmit={submit}>
             <label>
               이메일
-              <Input
-                name="email"
-                autoComplete="username"
-                type="email"
-                required
-                maxLength={254}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
+              <Input name="email" autoComplete="username" type="email" required maxLength={254} defaultValue={email} />
             </label>
             <label>
               암호
-              <Input
-                ref={passwordInput}
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
+              <Input ref={passwordInput} name="password" type="password" autoComplete="current-password" required />
             </label>
             <Button disabled={pending}>로그인</Button>
             <p className="text-muted-foreground text-xs leading-4">암호를 잊었으면 관리자에게 문의하세요.</p>

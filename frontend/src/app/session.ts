@@ -1,6 +1,6 @@
 import { type QueryClient, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { AccountError, me } from '@/api/accounts'
+import { AccountError, logout, me } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
 
 const sessionKey = ['console-session'] as const
@@ -25,9 +25,13 @@ const sessionQuery = queryOptions<SessionData>({
         if (error.code === 'SESSION_EXPIRED') {
           if (signal.aborted) throw error
           clearSessionData(client)
-          return { state: previous?.state === 'restricted' ? 'expired' : 'anonymous' }
+          return {
+            state: previous?.state === 'restricted' || previous?.state === 'expired' ? 'expired' : 'anonymous',
+          }
         }
-        if (error.code === 'PASSWORD_CHANGE_REQUIRED') return { state: 'restricted' }
+        if (error.code === 'PASSWORD_CHANGE_REQUIRED') {
+          return { state: previous?.state === 'expired' ? 'expired' : 'restricted' }
+        }
       }
       throw error
     }
@@ -43,5 +47,15 @@ export function useSession() {
     clearSessionData(client)
     await client.resetQueries({ queryKey: sessionQuery.queryKey })
   }
-  return { query: session, refresh }
+  async function expire() {
+    const cancelled = client.cancelQueries()
+    clearSessionData(client)
+    await cancelled
+    client.setQueryData<SessionData>(sessionKey, { state: 'expired' })
+  }
+  async function signOut() {
+    await logout()
+    await refresh()
+  }
+  return { query: session, refresh, expire, signOut }
 }
