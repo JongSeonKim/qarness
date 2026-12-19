@@ -764,7 +764,7 @@ test('창으로 돌아왔을 때 제한 세션이 만료되면 변경 대신 만
   expect(screen.getByLabelText('새 암호', { exact: true })).toBeVisible()
   alive = false
   await act(async () => {
-    window.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
   const alert = await screen.findByRole('alert')
@@ -817,7 +817,7 @@ test('만료 화면의 로그인으로가 실패하면 안내 상자 아래에 �
   expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
   const callsBefore = meCalls
   await act(async () => {
-    window.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
   await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
@@ -837,7 +837,7 @@ test('일반 세션이 만료되면 만료 안내 없이 로그인 화면으로 
   expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
   alive = false
   await act(async () => {
-    window.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
@@ -876,7 +876,7 @@ test('제한 세션 만료 안내는 창으로 두 번 돌아와도 남는다', 
   for (let index = 0; index < 2; index += 1) {
     const callsBefore = meCalls
     await act(async () => {
-      window.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
       await Promise.resolve()
     })
     await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
@@ -916,7 +916,7 @@ test('임시 암호 만료 뒤 세션을 다시 조회해도 만료 안내를 �
   )
   const callsBefore = meCalls
   await act(async () => {
-    window.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
   await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
@@ -966,7 +966,7 @@ test('만료 화면에서 로그아웃 응답을 기다리는 동안 창으로 �
   expect(screen.getByRole('button', { name: '로그인으로' })).toBeDisabled()
   const callsBefore = meCalls
   await act(async () => {
-    window.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
   await waitFor(() => expect(meCalls).toBe(callsBefore + 1))
@@ -996,7 +996,7 @@ test('창으로 돌아오면 다음 정수 초 경계에 맞춰 남은 초를 �
   expect(screen.getByText('3초 뒤에 다시 로그인하세요.')).toBeVisible()
   vi.setSystemTime(Date.now() + 900)
   await act(async () => {
-    window.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
   expect(screen.getByText('3초 뒤에 다시 로그인하세요.')).toBeVisible()

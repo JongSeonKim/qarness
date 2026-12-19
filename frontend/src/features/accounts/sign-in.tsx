@@ -49,11 +49,9 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
       tick()
     }
     document.addEventListener('visibilitychange', restore)
-    window.addEventListener('visibilitychange', restore)
     return () => {
       clear()
       document.removeEventListener('visibilitychange', restore)
-      window.removeEventListener('visibilitychange', restore)
     }
   }, [retryAt])
 
