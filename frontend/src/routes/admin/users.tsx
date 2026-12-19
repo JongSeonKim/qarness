@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { useSession } from '@/app/session'
-import { Users } from '@/features/accounts/users'
+import { Users, UsersAccessDenied } from '@/features/accounts/users'
 
 export const Route = createFileRoute('/admin/users')({
   component: function AdminUsers() {
@@ -10,7 +10,13 @@ export const Route = createFileRoute('/admin/users')({
       refresh,
     } = useSession()
     if (data?.state !== 'full') return null
-    if (!data.user.isAdmin) return <p role="alert">사용자 관리 권한이 없습니다.</p>
+    if (!data.user.isAdmin)
+      return (
+        <section className="stack">
+          <h1>사용자</h1>
+          <UsersAccessDenied />
+        </section>
+      )
     return <Users key={data.user.id} userId={data.user.id} refreshSession={refresh} />
   },
 })
