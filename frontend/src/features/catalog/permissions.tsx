@@ -118,7 +118,12 @@ function PermissionEditor({
       setRoleDraft(null)
       setRoleSaved(true)
       await reflectSaved({ role: nextRole })
-      if (member.id === currentUserId && nextRole === 'user') await reloadSession()
+      if (member.id === currentUserId && nextRole === 'user') {
+        await Promise.all([
+          reloadSession(),
+          queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
+        ])
+      }
     } catch (error) {
       await handleSaveFailure(error, setRoleError)
     } finally {

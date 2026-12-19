@@ -873,9 +873,14 @@ test('관리자가 아닌 사용자가 권한 주소로 직접 들어오면 권�
 })
 
 test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안내로 바뀌고 제목에 초점이 간다', async () => {
+  const initialProject = projects[0]
+  const remainingProject = projects[1]
+  if (!initialProject || !remainingProject) throw new Error('프로젝트를 찾지 못했습니다.')
   let current: CurrentUser = fullAdmin
   let members = [selfAccess, secondAccess]
+  let visibleProjects = projects
   let meCalls = 0
+  let projectCalls = 0
   const writes: { path: string; body: unknown }[] = []
   server.use(
     http.get(endpoint('/me'), () => {
@@ -883,23 +888,32 @@ test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안
       return HttpResponse.json(current)
     }),
     http.get(endpoint('/permissions'), () => HttpResponse.json<UserAccess[]>(members)),
+    http.get(endpoint('/projects'), () => {
+      projectCalls += 1
+      return HttpResponse.json<ProjectView[]>(visibleProjects)
+    }),
     http.put('*/api/v1/console/users/:accountId/role', async ({ request }) => {
       const accountId = accountIdFrom(request.url)
       const body = (await request.json()) as { role: 'admin' | 'user' }
       writes.push({ path: new URL(request.url).pathname, body })
       members = members.map((member) => (member.id === accountId ? { ...member, role: body.role } : member))
-      current = {
-        ...fullAdmin,
-        role: 'user',
-        isAdmin: false,
-        allProjectsAccess: false,
-        adminCounts: null,
+      if (accountId === adminId && body.role === 'user') {
+        current = {
+          ...fullAdmin,
+          role: 'user',
+          isAdmin: false,
+          allProjectsAccess: false,
+          adminCounts: null,
+        }
+        visibleProjects = [remainingProject]
       }
       return new HttpResponse(null, { status: 204 })
     }),
   )
   const { input } = show()
   const initialHeading = await screen.findByRole('heading', { name: '권한', level: 1 })
+  expect(await screen.findByRole('button', { name: `${initialProject.name} · 프로젝트 선택` })).toBeVisible()
+  const projectCallsBefore = projectCalls
   const dialog = await openMemberDialog(input, selfAccess.email)
   const initialMeCalls = meCalls
   await chooseRole(input, '사용자')
@@ -913,6 +927,9 @@ test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안
   expect(screen.queryByRole('table')).toBeNull()
   expect(screen.queryByRole('dialog', { name: '권한 설정' })).toBeNull()
   expect(meCalls).toBeGreaterThan(initialMeCalls)
+  await waitFor(() => expect(projectCalls).toBeGreaterThan(projectCallsBefore))
+  expect(await screen.findByRole('button', { name: `${remainingProject.name} · 프로젝트 선택` })).toBeVisible()
+  expect(screen.queryByRole('button', { name: `${initialProject.name} · 프로젝트 선택` })).toBeNull()
   expect(writes).toEqual([{ path: consolePath(`/users/${adminId}/role`), body: { role: 'user' } }])
 })
 
