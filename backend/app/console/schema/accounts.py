@@ -15,10 +15,24 @@ from backend.app.user.service import PASSWORD_MAX_LENGTH, normalize_human_email,
 from backend.common.schema import WireModel as WireModel
 from backend.common.schema import WireOutput as WireOutput
 
+
+def require_email_format(value: str) -> str:
+    if '@' not in value:
+        raise ValueError('Invalid email address')
+    return value
+
+
 EmailInput = Annotated[
     str,
     StringConstraints(min_length=3, max_length=254),
     AfterValidator(normalize_human_email),
+    Field(json_schema_extra={'format': 'email'}),
+]
+
+EmailOutput = Annotated[
+    str,
+    StringConstraints(min_length=3, max_length=254),
+    AfterValidator(require_email_format),
     Field(json_schema_extra={'format': 'email'}),
 ]
 PasswordInput = Annotated[

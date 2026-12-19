@@ -1,4 +1,4 @@
-# qarness-bmad 95bbb00 Project/initiative-qarness-web-daemon/tickets/epic-auto-review-and-proposals/arch-epic-auto-review-and-proposals/contract-tests.yaml
+# qarness-bmad 46ca4f9 Project/initiative-qarness-web-daemon/tickets/epic-auto-review-and-proposals/arch-epic-auto-review-and-proposals/contract-tests.yaml
 fixtures:
   round: &round 01010101-0101-4101-8101-010101010101
   id: &id 02020202-0202-4202-8202-020202020202
@@ -74,6 +74,8 @@ cases:
   - [Proposal, true, *review]
   - [Proposal, true, *author]
   - [Proposal, true, *change]
+  - [Proposal, false, {<<: *change, base: {<<: *base, savedByEmail: writer@example.org}}]
+  - [Proposal, false, {<<: *change, current: {<<: *base, savedAt: *at}}]
   - [Proposal, true, {<<: *change, replacement: {<<: *tool, bodyMarkdown: ''}, base: {<<: *base, bodyMarkdown: ''}, current: {<<: *base, bodyMarkdown: ''}}]
   - [Proposal, true, {<<: *change, current: {<<: *base, revision: 4}}]
   - [Proposal, true, {<<: [*approved, *author], canDecide: false}]

@@ -3,8 +3,8 @@ import { queryOptions } from '@tanstack/react-query'
 import { AccountError, consoleRequest } from './accounts'
 import type {
   CaseChange,
+  CaseDetail,
   CaseInput,
-  CaseOutput,
   CatalogItem,
   ChangeRole,
   CreateProject,
@@ -14,9 +14,9 @@ import type {
   TargetList,
   TargetListChange,
   ToolChange,
+  ToolDetail,
   ToolInput,
   ToolListItem,
-  ToolOutput,
   UserAccess,
 } from './schema.gen'
 
@@ -58,32 +58,32 @@ export const testCases = (userId: string, id: string) =>
   })
 const revisionSearch = (revision?: number) => (revision === undefined ? '' : `?rev=${revision}`)
 export const caseDetail = (id: string, item: string, signal: AbortSignal, revision?: number) =>
-  consoleRequest<CaseOutput>(
+  consoleRequest<CaseDetail>(
     `${path(id)}/test-cases/${encodeURIComponent(item)}${revisionSearch(revision)}`,
     'GET',
     undefined,
     signal,
   )
 export const toolDetail = (id: string, item: string, signal: AbortSignal, revision: number) =>
-  consoleRequest<ToolOutput>(
+  consoleRequest<ToolDetail>(
     `${path(id)}/tools/${encodeURIComponent(item)}${revisionSearch(revision)}`,
     'GET',
     undefined,
     signal,
   )
 export const createCase = (id: string, input: CaseInput) =>
-  consoleRequest<CaseOutput>(`${path(id)}/test-cases`, 'POST', input)
+  consoleRequest<CaseDetail>(`${path(id)}/test-cases`, 'POST', input)
 export const editCase = (id: string, item: string, input: CaseChange) =>
-  consoleRequest<CaseOutput>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'PUT', input)
+  consoleRequest<CaseDetail>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'PUT', input)
 export const tools = (userId: string, id: string) =>
   queryOptions({
     queryKey: ['tools', userId, id],
     queryFn: ({ signal }) => consoleRequest<ToolListItem[]>(`${path(id)}/tools`, 'GET', undefined, signal),
   })
 export const createTool = (id: string, input: ToolInput) =>
-  consoleRequest<ToolOutput>(`${path(id)}/tools`, 'POST', input)
+  consoleRequest<ToolDetail>(`${path(id)}/tools`, 'POST', input)
 export const editTool = (id: string, item: string, input: ToolChange) =>
-  consoleRequest<ToolOutput>(`${path(id)}/tools/${encodeURIComponent(item)}`, 'PUT', input)
+  consoleRequest<ToolDetail>(`${path(id)}/tools/${encodeURIComponent(item)}`, 'PUT', input)
 
 export function catalogError(error: unknown) {
   if (error instanceof AccountError) {
