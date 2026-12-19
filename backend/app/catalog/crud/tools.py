@@ -1,10 +1,10 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.catalog.domain.projects import ToolNameTakenError
-from backend.app.catalog.model import Tool, ToolRevision
+from backend.app.catalog.model import TestCase, TestCaseTool, Tool, ToolRevision
 from backend.database.errors import is_unique_violation
 
 if TYPE_CHECKING:
@@ -27,9 +27,31 @@ def _project_revisions(project_id: UUID, revision: int | None = None) -> Select[
     )
 
 
-async def list_tools(db: AsyncSession, project_id: UUID) -> list[tuple[Tool, ToolRevision]]:
-    rows = await db.execute(_project_revisions(project_id).order_by(Tool.key, Tool.id))
-    return [(head, revision) for head, revision in rows]
+async def list_tools(db: AsyncSession, project_id: UUID) -> list[tuple[Tool, ToolRevision, int]]:
+    usage = (
+        select(
+            TestCaseTool.tool_id.label('tool_id'),
+            func.count(distinct(TestCaseTool.tc_id)).label('used_by_tc_count'),
+        )
+        .join(
+            TestCase,
+            (TestCase.id == TestCaseTool.tc_id) & (TestCase.project_id == TestCaseTool.project_id),
+        )
+        .where(
+            TestCaseTool.project_id == project_id,
+            TestCase.project_id == project_id,
+            TestCaseTool.revision == TestCase.head_revision,
+        )
+        .group_by(TestCaseTool.tool_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        _project_revisions(project_id)
+        .add_columns(func.coalesce(usage.c.used_by_tc_count, 0))
+        .outerjoin(usage, usage.c.tool_id == Tool.id)
+        .order_by(Tool.key, Tool.id)
+    )
+    return [(head, revision, used_by_tc_count) for head, revision, used_by_tc_count in rows]
 
 
 async def page_tools(

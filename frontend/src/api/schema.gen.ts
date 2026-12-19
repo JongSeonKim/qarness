@@ -649,6 +649,13 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
+            /** Tools */
+            tools: components["schemas"]["ReferencedTool"][];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
         };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
@@ -1222,6 +1229,16 @@ export interface components {
         ReadinessData: {
             state: components["schemas"]["EntryState"];
         };
+        /** ReferencedTool */
+        ReferencedTool: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** ReissuePassword */
         ReissuePassword: {
             /** Expectedversion */
@@ -1369,6 +1386,28 @@ export interface components {
             requiresBrowserSession: boolean;
             /** Bodymarkdown */
             bodyMarkdown: string;
+        };
+        /** ToolListItem */
+        ToolListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Purpose */
+            purpose: string;
+            /** Requiresbrowsersession */
+            requiresBrowserSession: boolean;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+            /** Usedbytccount */
+            usedByTcCount: number;
         };
         /** ToolOutput */
         ToolOutput: {
@@ -1587,6 +1626,7 @@ export type ProposalList = components['schemas']['ProposalList'];
 export type ProposalSummary = components['schemas']['ProposalSummary'];
 export type Providers = components['schemas']['Providers'];
 export type ReadinessData = components['schemas']['ReadinessData'];
+export type ReferencedTool = components['schemas']['ReferencedTool'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
 export type RejectProposal = components['schemas']['RejectProposal'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
@@ -1601,6 +1641,7 @@ export type TargetView = components['schemas']['TargetView'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
 export type ToolChange = components['schemas']['ToolChange'];
 export type ToolInput = components['schemas']['ToolInput'];
+export type ToolListItem = components['schemas']['ToolListItem'];
 export type ToolOutput = components['schemas']['ToolOutput'];
 export type ToolResult = components['schemas']['ToolResult'];
 export type UnobservedProvider = components['schemas']['UnobservedProvider'];
@@ -3636,7 +3677,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ToolOutput"][];
+                    "application/json": components["schemas"]["ToolListItem"][];
                 };
             };
             /** @description 콘솔 요청 오류 */

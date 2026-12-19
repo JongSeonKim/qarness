@@ -16,3 +16,9 @@ class ToolView:
     key: str
     revision: int
     content: ToolContent
+
+
+@dataclass(frozen=True, slots=True)
+class ToolListItem:
+    view: ToolView
+    used_by_tc_count: int

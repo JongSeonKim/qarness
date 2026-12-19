@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query
 
 from backend.app.console.api.authorized_writes import CreateToolWrite, EditToolWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
-from backend.app.console.schema.catalog import ToolOutput
+from backend.app.console.schema.catalog import ToolListItem, ToolOutput
 from backend.app.console.service import tools
 from backend.app.user.security.session import ProjectItemReader, ProjectReader, RequireOrigin
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
@@ -14,7 +14,7 @@ router = APIRouter()
 
 
 @router.get('/projects/{project_id}/tools', responses=CATALOG_ERRORS)
-async def list_console_tools(actor: ProjectReader, db: CurrentReadSession, project_id: UUID) -> list[ToolOutput]:
+async def list_console_tools(actor: ProjectReader, db: CurrentReadSession, project_id: UUID) -> list[ToolListItem]:
     return await tools.list_tools(db, actor, project_id)
 
 
