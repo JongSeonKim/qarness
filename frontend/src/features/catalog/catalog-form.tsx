@@ -11,6 +11,7 @@ export function CatalogForm({
   done,
   saveDisabled = false,
   loadError,
+  validate,
   children,
 }: {
   title: string
@@ -19,6 +20,7 @@ export function CatalogForm({
   done: () => void
   saveDisabled?: boolean
   loadError?: Error | null
+  validate?: (form: HTMLFormElement) => boolean
   children: ReactNode
 }) {
   const client = useQueryClient()
@@ -35,6 +37,7 @@ export function CatalogForm({
       className="stack rounded-lg border bg-white p-4"
       onSubmit={(event) => {
         event.preventDefault()
+        if (validate && !validate(event.currentTarget)) return
         action.mutate(new FormData(event.currentTarget))
       }}
     >

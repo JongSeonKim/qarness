@@ -15,6 +15,22 @@ function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.V
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
+function SelectField({ children, onClick, ...props }: React.ComponentProps<'label'>) {
+  return (
+    <label
+      {...props}
+      onClick={(event) => {
+        onClick?.(event)
+        if (event.defaultPrevented || event.target !== event.currentTarget) return
+        event.preventDefault()
+        event.currentTarget.querySelector<HTMLElement>('[data-slot="select-trigger"]')?.focus()
+      }}
+    >
+      {children}
+    </label>
+  )
+}
+
 function SelectTrigger({
   className,
   size = 'default',
@@ -155,6 +171,7 @@ function SelectScrollDownButton({
 export {
   Select,
   SelectContent,
+  SelectField,
   SelectGroup,
   SelectItem,
   SelectLabel,

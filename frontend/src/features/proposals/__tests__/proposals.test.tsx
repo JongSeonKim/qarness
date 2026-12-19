@@ -96,7 +96,7 @@ function show(path: string) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  return { queryClient, input: userEvent.setup() }
+  return { queryClient, input: userEvent.setup(), router }
 }
 
 async function chooseOption(input: ReturnType<typeof userEvent.setup>, label: string, option: string) {
@@ -400,6 +400,30 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
     'href',
     `/proposals/${proposalId}?project=${otherProject.id}&tab=decided`,
   )
+})
+
+test('고른 프로젝트가 없는 프로젝트 주소로 바뀌면 프로젝트 선택을 표시한다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json<ProposalList>({ items: [] })),
+  )
+  const { queryClient, input, router } = show('/proposals?project=missing')
+  await waitForProjects(queryClient, user.id)
+  await input.click(await screen.findByRole('combobox', { name: '프로젝트' }))
+  await input.click(await screen.findByRole('option', { name: project.name }))
+  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent(project.name)
+  await act(() =>
+    router.navigate({
+      to: '/proposals',
+      search: {
+        project: 'missing',
+        tab: 'pending',
+        entity: undefined,
+        submitterKind: undefined,
+        targetId: undefined,
+      },
+    }),
+  )
+  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent('프로젝트 선택')
 })
 
 test.each([

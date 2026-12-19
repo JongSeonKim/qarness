@@ -7,7 +7,7 @@ import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { auditEventLabels, auditOutcomeLabels } from './audit-labels'
 import { AuditTable } from './audit-table'
@@ -116,7 +116,7 @@ export function Audit({ userId }: { userId: string }) {
       >
         <input type="hidden" name="event" value={event} />
         <input type="hidden" name="outcome" value={outcome} />
-        <label>
+        <SelectField>
           이벤트
           <Select value={event || ALL} onValueChange={(value) => setEvent(value === ALL ? '' : value)}>
             <SelectTrigger aria-label="이벤트" className="w-full">
@@ -131,12 +131,12 @@ export function Audit({ userId }: { userId: string }) {
               ))}
             </SelectContent>
           </Select>
-        </label>
+        </SelectField>
         <label>
           요청 ID
           <Input name="requestId" />
         </label>
-        <label>
+        <SelectField>
           결과
           <Select value={outcome || ALL} onValueChange={(value) => setOutcome(value === ALL ? '' : value)}>
             <SelectTrigger aria-label="결과" className="w-full">
@@ -151,7 +151,7 @@ export function Audit({ userId }: { userId: string }) {
               ))}
             </SelectContent>
           </Select>
-        </label>
+        </SelectField>
         <label>
           사용자 ID
           <Input name="userId" />

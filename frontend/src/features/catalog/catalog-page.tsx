@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { catalogError, projectList, testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { noProject } from './project-messages'
 import { CaseEditor, CaseForm } from './test-cases'
@@ -85,9 +85,9 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
         </p>
       )}
       {!!projects.data?.length && (
-        <label>
+        <SelectField>
           프로젝트
-          <Select value={project?.key} onValueChange={select}>
+          <Select value={project?.key ?? ''} onValueChange={select}>
             <SelectTrigger aria-label="프로젝트" className="w-full">
               <SelectValue placeholder="프로젝트 선택" />
             </SelectTrigger>
@@ -99,7 +99,7 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
               ))}
             </SelectContent>
           </Select>
-        </label>
+        </SelectField>
       )}
       {project && <CatalogItems key={project.id} userId={user.id} project={project} kind={kind} />}
     </section>

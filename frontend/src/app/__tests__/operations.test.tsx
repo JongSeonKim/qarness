@@ -188,6 +188,19 @@ test('감사에서 이벤트를 골랐다가 전체로 되돌리면 요청에서
   expect(queries.at(-1)?.get('to')).toBeTruthy()
 })
 
+test('감사 필터 라벨을 누르면 목록을 열지 않고 선택 상자에 초점만 간다', async () => {
+  server.use(
+    http.get(endpoint('/audit-events'), () => HttpResponse.json<AuditPage>({ items: [audit], nextCursor: null })),
+  )
+  const input = showRoute('/admin/audit')
+  expect(await screen.findByText('조회 결과 1건')).toBeVisible()
+  const trigger = screen.getByRole('combobox', { name: '이벤트' })
+  await input.click(screen.getByText('이벤트', { exact: true, selector: 'label' }))
+  expect(trigger).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+})
+
 test('시스템 조회 권한이 사라지면 열린 카드의 정보를 지운다', async () => {
   let allow = true
   server.use(

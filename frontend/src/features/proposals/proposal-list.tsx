@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { projectList } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import { Button } from '@/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
 import { type ProposalSearch, proposalSearch } from './proposal-search'
@@ -51,10 +51,10 @@ export function ProposalsPage({
       {projects.data?.length === 0 && <p>접근할 수 있는 프로젝트가 없습니다.</p>}
       {!!projects.data?.length && (
         <div className="flex flex-wrap gap-3">
-          <label>
+          <SelectField>
             프로젝트
             <Select
-              value={project?.id}
+              value={project?.id ?? ''}
               onValueChange={(value) => change({ ...search, project: value, targetId: undefined })}
             >
               <SelectTrigger aria-label="프로젝트" className="w-full">
@@ -68,8 +68,8 @@ export function ProposalsPage({
                 ))}
               </SelectContent>
             </Select>
-          </label>
-          <label>
+          </SelectField>
+          <SelectField>
             대상
             <Select
               value={entity ?? ALL}
@@ -86,8 +86,8 @@ export function ProposalsPage({
                 <SelectItem value="tool">Tool</SelectItem>
               </SelectContent>
             </Select>
-          </label>
-          <label>
+          </SelectField>
+          <SelectField>
             제출 주체
             <Select
               value={submitterKind ?? ALL}
@@ -107,7 +107,7 @@ export function ProposalsPage({
                 <SelectItem value="review_agent">검토 Agent</SelectItem>
               </SelectContent>
             </Select>
-          </label>
+          </SelectField>
         </div>
       )}
       {project && (

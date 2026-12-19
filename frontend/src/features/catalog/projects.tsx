@@ -15,7 +15,7 @@ import type { ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 export function Projects({ userId }: { userId: string }) {
   const query = useQuery(managedProjects(userId))
@@ -167,7 +167,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
-          <label>
+          <SelectField>
             테스트 계정
             <Select
               value={target.kind ?? 'none'}
@@ -182,7 +182,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
                 <SelectItem value="api_key">API 키</SelectItem>
               </SelectContent>
             </Select>
-          </label>
+          </SelectField>
           {target.kind && target.kind !== 'none' && (
             <label>
               비밀 참조
