@@ -546,3 +546,16 @@ test('참조 Tool이 없는 TC는 Tool 목록을 받기 전이나 실패해도 �
   expect(screen.getByText('참조 Tool 없음')).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+test('상세 본문의 일반 링크는 같은 탭에서 연다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), () =>
+      HttpResponse.json(caseDetail({ outlineMarkdown: '[문서](https://example.org/doc)' })),
+    ),
+  )
+  const { queryClient } = show(`/tcs/${caseId}?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  const link = await screen.findByRole('link', { name: '문서' })
+  expect(link).not.toHaveAttribute('target')
+  expect(link).not.toHaveAttribute('rel')
+})
