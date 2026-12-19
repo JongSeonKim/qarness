@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type MouseEvent, useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
+import { Checkbox } from '@/ui/checkbox'
 import {
   Dialog,
   DialogBody,
@@ -18,6 +19,8 @@ import {
 } from '@/ui/dialog'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+
+const lockedButtonClass = 'aria-disabled:opacity-50'
 
 function EmptyValue() {
   return (
@@ -39,17 +42,11 @@ function ProjectNames({ member, projects }: { member: UserAccess; projects: Proj
   return <>{names.join(', ')}</>
 }
 
-function RetryError({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: (event: MouseEvent<HTMLButtonElement>) => void
-}) {
+function RetryError({ message, busy, onRetry }: { message: string; busy: boolean; onRetry: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <p role="alert">{message}</p>
-      <Button variant="outline" type="button" onClick={onRetry}>
+      <Button variant="outline" type="button" aria-disabled={busy} className={lockedButtonClass} onClick={onRetry}>
         다시 시도
       </Button>
     </div>
@@ -61,84 +58,120 @@ function PermissionEditor({
   projects,
   currentUserId,
   refreshSession,
+  reloadSession,
+  refetchMembers,
   restoreFocus,
 }: {
   member: UserAccess
   projects: ProjectView[]
   currentUserId: string
   refreshSession: () => Promise<void>
+  reloadSession: () => Promise<void>
+  refetchMembers: () => Promise<unknown>
   restoreFocus: (event: Event) => void
 }) {
   const queryClient = useQueryClient()
-  const [role, setRole] = useState<UserAccess['role']>(member.role)
-  const [selected, setSelected] = useState<string[]>(member.projectIds)
-  const [roleSaving, setRoleSaving] = useState(false)
-  const [accessSaving, setAccessSaving] = useState(false)
+  const checkboxPrefix = useId()
+  const [roleDraft, setRoleDraft] = useState<UserAccess['role'] | null>(null)
+  const [selectionDraft, setSelectionDraft] = useState<string[] | null>(null)
+  const [savingType, setSavingType] = useState<'role' | 'access' | null>(null)
+  const savingRef = useRef(false)
   const [roleError, setRoleError] = useState('')
   const [accessError, setAccessError] = useState('')
   const [roleSaved, setRoleSaved] = useState(false)
   const [accessSaved, setAccessSaved] = useState(false)
-  const saving = roleSaving || accessSaving
+  const saving = savingType !== null
+  const role = roleDraft ?? member.role
+  const selected = selectionDraft ?? member.projectIds
+  const projectIds = new Set(projects.map((project) => project.id))
+
+  async function reflectSaved(patch: Partial<Pick<UserAccess, 'role' | 'projectIds'>>) {
+    const key = accessList(currentUserId).queryKey
+    await queryClient.cancelQueries({ queryKey: key })
+    queryClient.setQueryData<UserAccess[]>(key, (current) =>
+      current?.map((item) => (item.id === member.id ? { ...item, ...patch } : item)),
+    )
+    void queryClient.invalidateQueries({ queryKey: key })
+  }
+
+  async function handleSaveFailure(error: unknown, setError: (message: string) => void) {
+    const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
+    if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
+      await refreshSession()
+    } else if (code === 'FORBIDDEN') {
+      setError(catalogError(error))
+      void refetchMembers()
+    } else {
+      setError(catalogError(error))
+    }
+  }
 
   async function submitRole() {
-    if (roleSaving || role === member.role) return
-    setRoleSaving(true)
+    const nextRole = roleDraft ?? member.role
+    if (savingRef.current || nextRole === member.role) return
+    savingRef.current = true
+    setSavingType('role')
     setRoleError('')
     setRoleSaved(false)
     try {
-      await saveRole(member.id, role)
-      if (member.id === currentUserId && role === 'user') {
-        await refreshSession()
-        return
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: accessList(currentUserId).queryKey }),
-        queryClient.invalidateQueries({ queryKey: ['users', currentUserId] }),
-      ])
+      await saveRole(member.id, nextRole)
+      setRoleDraft(null)
       setRoleSaved(true)
+      await reflectSaved({ role: nextRole })
+      if (member.id === currentUserId && nextRole === 'user') await reloadSession()
     } catch (error) {
-      setRoleError(catalogError(error))
+      await handleSaveFailure(error, setRoleError)
     } finally {
-      setRoleSaving(false)
+      savingRef.current = false
+      setSavingType(null)
     }
   }
 
   async function submitAccess() {
-    if (accessSaving) return
-    setAccessSaving(true)
+    if (savingRef.current) return
+    const nextProjectIds = selected.filter((id) => projectIds.has(id))
+    savingRef.current = true
+    setSavingType('access')
     setAccessError('')
     setAccessSaved(false)
     try {
-      await saveAccess(member.id, selected)
-      await queryClient.invalidateQueries({ queryKey: accessList(currentUserId).queryKey })
+      await saveAccess(member.id, nextProjectIds)
+      setSelectionDraft(null)
       setAccessSaved(true)
+      await reflectSaved({ projectIds: nextProjectIds })
     } catch (error) {
-      setAccessError(catalogError(error))
+      await handleSaveFailure(error, setAccessError)
     } finally {
-      setAccessSaving(false)
+      savingRef.current = false
+      setSavingType(null)
     }
   }
 
   function chooseRole(value: string) {
-    setRole(value === 'admin' ? 'admin' : 'user')
+    const nextRole = value === 'admin' ? 'admin' : 'user'
+    setRoleDraft(nextRole === member.role ? null : nextRole)
     setRoleSaved(false)
-    setAccessSaved(false)
+    setRoleError('')
   }
 
   function toggleProject(projectId: string, checked: boolean) {
-    setSelected((current) => (checked ? [...current, projectId] : current.filter((id) => id !== projectId)))
-    setRoleSaved(false)
+    setSelectionDraft((current) => {
+      const base = current ?? member.projectIds
+      if (checked) return base.includes(projectId) ? base : [...base, projectId]
+      return base.filter((id) => id !== projectId)
+    })
     setAccessSaved(false)
+    setAccessError('')
   }
 
   return (
     <DialogContent
       onCloseAutoFocus={restoreFocus}
       onEscapeKeyDown={(event) => {
-        if (saving) event.preventDefault()
+        if (savingRef.current) event.preventDefault()
       }}
       onInteractOutside={(event) => {
-        if (saving) event.preventDefault()
+        if (savingRef.current) event.preventDefault()
       }}
     >
       <DialogHeader>
@@ -149,7 +182,7 @@ function PermissionEditor({
         <div className="flex flex-col gap-4">
           <SelectField>
             역할
-            <Select value={role} disabled={roleSaving} onValueChange={chooseRole}>
+            <Select value={role} disabled={saving} onValueChange={chooseRole}>
               <SelectTrigger aria-label="역할" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -163,7 +196,8 @@ function PermissionEditor({
             <Button
               variant="outline"
               type="button"
-              disabled={roleSaving || role === member.role}
+              aria-disabled={saving || role === member.role}
+              className={lockedButtonClass}
               onClick={() => void submitRole()}
             >
               역할 저장
@@ -185,22 +219,36 @@ function PermissionEditor({
                 <p>프로젝트가 아직 없습니다.</p>
               ) : (
                 <div className="flex min-w-0 flex-col gap-2">
-                  {projects.map((project) => (
-                    <label key={project.id} className="flex min-w-0 items-center gap-2 font-normal">
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(project.id)}
-                        disabled={accessSaving}
-                        onChange={(event) => toggleProject(project.id, event.target.checked)}
-                      />
-                      <span className="min-w-0 break-words">{project.name}</span>
-                    </label>
-                  ))}
+                  {projects.map((project) => {
+                    const checkboxId = `${checkboxPrefix}-${project.id}`
+                    return (
+                      <div key={project.id} className="flex min-w-0 items-center gap-2">
+                        <Checkbox
+                          id={checkboxId}
+                          checked={selected.includes(project.id)}
+                          disabled={saving}
+                          onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                        />
+                        <label
+                          htmlFor={checkboxId}
+                          className="min-w-0 flex-1 cursor-pointer text-sm leading-5 font-normal break-words"
+                        >
+                          {project.name}
+                        </label>
+                      </div>
+                    )
+                  })}
                 </div>
               )}
             </fieldset>
             <div>
-              <Button variant="outline" type="button" disabled={accessSaving} onClick={() => void submitAccess()}>
+              <Button
+                variant="outline"
+                type="button"
+                aria-disabled={saving}
+                className={lockedButtonClass}
+                onClick={() => void submitAccess()}
+              >
                 접근 범위 저장
               </Button>
             </div>
@@ -220,25 +268,43 @@ function PermissionEditor({
   )
 }
 
-export function Permissions({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
-  const members = useQuery(accessList(userId))
-  const projects = useQuery(projectList(userId))
+export function Permissions({
+  userId,
+  isAdmin,
+  refreshSession,
+  reloadSession,
+}: {
+  userId: string
+  isAdmin: boolean
+  refreshSession: () => Promise<void>
+  reloadSession: () => Promise<void>
+}) {
+  const members = useQuery({ ...accessList(userId), retry: false, enabled: isAdmin })
+  const projects = useQuery({ ...projectList(userId), retry: false, enabled: isAdmin })
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  const retryingRef = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
 
-  const forbidden = isForbidden(members.error) || isForbidden(projects.error)
+  const forbidden = isAdmin && (isForbidden(members.error) || isForbidden(projects.error))
   const dialogMember =
-    forbidden || editingId === null ? null : (members.data?.find((member) => member.id === editingId) ?? null)
+    !isAdmin || forbidden || editingId === null
+      ? null
+      : (members.data?.find((member) => member.id === editingId) ?? null)
+
+  useEffect(() => {
+    if (!isAdmin) heading.current?.focus()
+  }, [isAdmin])
 
   // 사라진 계정의 편집 상태를 지워 목록에 다시 나타나도 창이 저절로 열리지 않게 한다.
   useEffect(() => {
     if (editingId === null) return
-    if (forbidden || (members.data && !members.data.some((member) => member.id === editingId))) {
+    if (!isAdmin || forbidden || (members.data && !members.data.some((member) => member.id === editingId))) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setEditingId(null)
     }
-  }, [editingId, forbidden, members.data])
+  }, [editingId, isAdmin, forbidden, members.data])
 
   function restoreFocus(event: Event) {
     const target = trigger.current?.isConnected ? trigger.current : heading.current
@@ -247,15 +313,25 @@ export function Permissions({ userId, refreshSession }: { userId: string; refres
     target.focus()
   }
 
-  function retry(event: MouseEvent<HTMLButtonElement>) {
-    if (event.detail > 1) return
-    if (members.isError) void members.refetch({ cancelRefetch: false })
-    if (projects.isError) void projects.refetch({ cancelRefetch: false })
+  async function retry() {
+    if (retryingRef.current) return
+    retryingRef.current = true
+    setRetrying(true)
+    try {
+      const pending: Promise<unknown>[] = []
+      if (members.isError) pending.push(members.refetch({ cancelRefetch: false }))
+      if (projects.isError) pending.push(projects.refetch({ cancelRefetch: false }))
+      await Promise.all(pending)
+    } finally {
+      retryingRef.current = false
+      setRetrying(false)
+    }
   }
 
   const hasData = members.data !== undefined && projects.data !== undefined
   const failed = members.isError || projects.isError
-  const loading = !forbidden && !hasData && (failed ? members.isFetching || projects.isFetching : true)
+  const loading =
+    isAdmin && !forbidden && !hasData && (failed ? retrying || members.isFetching || projects.isFetching : true)
   const error = members.error ?? projects.error
 
   return (
@@ -263,12 +339,14 @@ export function Permissions({ userId, refreshSession }: { userId: string; refres
       <h1 id="permissions-title" ref={heading} tabIndex={-1}>
         권한
       </h1>
-      {forbidden ? (
+      {!isAdmin || forbidden ? (
         <AccessDenied />
       ) : (
         <>
           {loading && <p role="status">권한을 불러오는 중</p>}
-          {!loading && failed && <RetryError message={catalogError(error)} onRetry={retry} />}
+          {!loading && failed && (
+            <RetryError message={catalogError(error)} busy={retrying} onRetry={() => void retry()} />
+          )}
           {hasData && (
             <div className="border-border bg-card overflow-hidden rounded-[14px] border">
               <Table aria-labelledby="permissions-title" className="min-w-[966px] table-fixed">
@@ -331,6 +409,8 @@ export function Permissions({ userId, refreshSession }: { userId: string; refres
             projects={projects.data ?? []}
             currentUserId={userId}
             refreshSession={refreshSession}
+            reloadSession={reloadSession}
+            refetchMembers={() => members.refetch({ cancelRefetch: false })}
             restoreFocus={restoreFocus}
           />
         )}

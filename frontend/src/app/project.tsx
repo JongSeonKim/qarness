@@ -92,14 +92,13 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
   const params = (match?.params ?? {}) as Record<string, unknown>
   const detailId = routeId === '/proposals/$proposalId' ? searchString(params, 'proposalId') : null
   const detail = useQuery({ ...proposalDetail(user.id, detailId ?? ''), enabled: !!detailId })
-  const skipProjects = routeId === '/admin/permissions' && !user.isAdmin
   const {
     data: projects,
     error: projectsError,
     isPending,
     isFetching,
     refetch,
-  } = useQuery({ ...projectList(user.id), retry: false, enabled: !skipProjects })
+  } = useQuery({ ...projectList(user.id), retry: false })
   const [saved, setSaved] = useState<SavedProject>(() => ({
     storedId: readStored(user.id),
     appliedAddressId: null,
@@ -181,7 +180,7 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
       value={{
         project,
         projects,
-        projectsLoading: isPending && !skipProjects,
+        projectsLoading: isPending,
         projectsError,
         projectsFetching: isFetching,
         missingProject,
