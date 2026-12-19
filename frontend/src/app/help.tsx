@@ -61,6 +61,9 @@ interface Selection {
   unknown: boolean
 }
 
+type AddressFocusTarget =
+  { kind: 'search' } | { kind: 'topic' } | { kind: 'detail' } | { kind: 'notice' } | { kind: 'row'; anchor: string }
+
 interface HelpContextValue {
   document: HelpDocument | null
   narrow: boolean
@@ -236,6 +239,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   const noticeRef = useRef<HTMLParagraphElement>(null)
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>())
   const focusMemoryRef = useRef<string | null>(null)
+  const addressFocusRef = useRef<AddressFocusTarget | null>(null)
   const previousHashRef = useRef<string | null>(null)
   const listScrollRef = useRef(0)
   const searchId = useId()
@@ -306,6 +310,37 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     return element ? element.scrollTop : window.scrollY
   }
 
+  const applyAddressFocus = useCallback(
+    (target: AddressFocusTarget) => {
+      if (target.kind === 'search') {
+        searchRef.current?.focus()
+        return
+      }
+      if (target.kind === 'topic') {
+        topicHeadingRef.current?.focus()
+        return
+      }
+      if (target.kind === 'detail') {
+        detailHeadingRef.current?.focus()
+        return
+      }
+      if (target.kind === 'notice') {
+        noticeRef.current?.focus()
+        return
+      }
+      const row = rowRefs.current.get(target.anchor)
+      if (!row) {
+        searchRef.current?.focus()
+        return
+      }
+      row.focus({ preventScroll: true })
+      const element = scrollElement()
+      if (element) element.scrollTop = listScrollRef.current
+      else window.scrollTo(0, listScrollRef.current)
+    },
+    [scrollElement],
+  )
+
   useLayoutEffect(() => {
     if (!documentModel) return
     const currentHash = addressHash
@@ -313,47 +348,42 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     if (previousHash === currentHash) return
     previousHashRef.current = currentHash
 
+    let target: AddressFocusTarget | null = null
     if (previousHash === null) {
-      if (reasonTarget !== null && reasonTarget !== currentHash) return
-      if (!currentHash) return
-      if (currentHash === 'troubleshooting') {
-        searchRef.current?.focus()
-        return
-      }
-      if (symptomMap.has(currentHash)) {
-        detailHeadingRef.current?.focus()
-        return
-      }
-      if (topicMap.has(currentHash)) {
-        topicHeadingRef.current?.focus()
-        return
-      }
-      noticeRef.current?.focus()
-      return
-    }
-
-    if (symptomMap.has(currentHash)) {
-      detailHeadingRef.current?.focus()
-      return
-    }
-    if (!currentHash || topicMap.has(currentHash)) {
-      if (narrow && previousHash && symptomMap.has(previousHash) && selection.topicId === 'troubleshooting') {
-        const row = rowRefs.current.get(previousHash)
-        if (row) {
-          row.focus({ preventScroll: true })
-          const element = scrollElement()
-          if (element) element.scrollTop = listScrollRef.current
-          else window.scrollTo(0, listScrollRef.current)
-          return
+      if ((reasonTarget === null || reasonTarget === currentHash) && currentHash) {
+        if (currentHash === 'troubleshooting') {
+          target = { kind: 'search' }
+        } else if (symptomMap.has(currentHash)) {
+          target = { kind: 'detail' }
+        } else if (topicMap.has(currentHash)) {
+          target = { kind: 'topic' }
+        } else {
+          target = { kind: 'notice' }
         }
-        searchRef.current?.focus()
-        return
       }
-      topicHeadingRef.current?.focus()
-      return
+    } else if (symptomMap.has(currentHash)) {
+      target = { kind: 'detail' }
+    } else if (!currentHash || topicMap.has(currentHash)) {
+      target =
+        narrow && previousHash && symptomMap.has(previousHash) && selection.topicId === 'troubleshooting'
+          ? { kind: 'row', anchor: previousHash }
+          : { kind: 'topic' }
+    } else {
+      target = { kind: 'notice' }
     }
-    noticeRef.current?.focus()
-  }, [addressHash, documentModel, narrow, reasonTarget, scrollElement, selection.topicId, symptomMap, topicMap])
+    addressFocusRef.current = target
+    if (target) applyAddressFocus(target)
+  }, [addressHash, applyAddressFocus, documentModel, narrow, reasonTarget, selection.topicId, symptomMap, topicMap])
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return
+      const target = addressFocusRef.current
+      if (target) applyAddressFocus(target)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [applyAddressFocus])
 
   useEffect(() => {
     const media = window.matchMedia(NARROW_QUERY)

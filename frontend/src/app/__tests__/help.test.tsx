@@ -586,3 +586,26 @@ test.each([
   expect(await screen.findByRole('heading', { level: 3, name: heading })).toHaveFocus()
   expect(router.state.location.hash).toBe(hash)
 })
+
+test('주소 앵커가 바뀐 뒤 브라우저가 초점을 지우고 hashchange를 보내도 새 제목으로 초점을 되돌린다', async () => {
+  anonymous()
+  const { router } = renderAt('/settings/help#update-recovery')
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 갱신 실패' })).toHaveFocus()
+  await act(async () => {
+    await router.navigate({ hash: 'isolation' })
+  })
+  const isolation = await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })
+  expect(isolation).toHaveFocus()
+  act(() => {
+    isolation.blur()
+    window.dispatchEvent(new Event('hashchange'))
+  })
+  expect(isolation).toHaveFocus()
+
+  const search = screen.getByLabelText('증상 검색')
+  search.focus()
+  act(() => {
+    window.dispatchEvent(new Event('hashchange'))
+  })
+  expect(search).toHaveFocus()
+})
