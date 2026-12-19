@@ -7,9 +7,52 @@ import { useEffect, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
+import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
+import { formatShortDateTime } from '@/ui/date-time'
 
 import type { CatalogKind } from './catalog-notice'
+
+export interface CatalogSavedDetail {
+  savedByEmail: string
+  savedAt: string
+}
+
+export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetail> {
+  baseRevision: number
+  current?: TDetail
+}
+
+const CONFLICT_ID = 'catalog-conflict'
+
+function CatalogConflictNotice({ kind, current }: { kind: CatalogKind; current?: CatalogSavedDetail }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    box.current?.focus()
+  }, [])
+  const body = current
+    ? `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+    : '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
+  return (
+    <>
+      <Alert
+        ref={box}
+        id={CONFLICT_ID}
+        tabIndex={-1}
+        aria-labelledby={`${CONFLICT_ID}-title`}
+        aria-describedby={`${CONFLICT_ID}-body`}
+      >
+        <AlertTitle id={`${CONFLICT_ID}-title`} className="text-base leading-6 font-semibold">
+          {kind === 'tc' ? '편집하는 동안 이 TC가 바뀌었습니다' : '편집하는 동안 이 Tool이 바뀌었습니다'}
+        </AlertTitle>
+        <AlertDescription id={`${CONFLICT_ID}-body`} className="[overflow-wrap:anywhere]">
+          {body}
+        </AlertDescription>
+      </Alert>
+      <p className="text-muted-foreground text-xs leading-4">저장 버전 충돌을 해결하세요.</p>
+    </>
+  )
+}
 
 export function CatalogEditHeading({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
@@ -43,7 +86,9 @@ export function CatalogForm({
   noValidate,
   saveDisabled = false,
   loadError,
+  conflict = null,
   onError,
+  onStaleRevision,
   children,
 }: {
   title: string
@@ -56,7 +101,9 @@ export function CatalogForm({
   noValidate?: boolean
   saveDisabled?: boolean
   loadError?: unknown
+  conflict?: CatalogConflict | null
   onError?: (error: unknown) => boolean
+  onStaleRevision?: () => boolean
   children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
   const client = useQueryClient()
@@ -81,7 +128,7 @@ export function CatalogForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || pending || saveDisabled) return
+    if (submitting.current || pending || saveDisabled || conflict) return
     setActionError(null)
     if (validate && !validate()) return
     const form = new FormData(event.currentTarget)
@@ -92,11 +139,11 @@ export function CatalogForm({
       await invalidate()
       if (mounted.current) goToList()
     } catch (error) {
-      if (error instanceof AccountError && error.code === 'STALE_REVISION') await invalidate()
-      if (mounted.current) {
-        const handled = onError?.(error) ?? false
-        if (!handled) setActionError(error)
-      }
+      const stale = error instanceof AccountError && error.code === 'STALE_REVISION'
+      if (stale) void invalidate()
+      if (!mounted.current) return
+      const handled = stale ? (onStaleRevision?.() ?? false) : (onError?.(error) ?? false)
+      if (!handled) setActionError(error)
     } finally {
       submitting.current = false
       if (mounted.current) setPending(false)
@@ -104,7 +151,7 @@ export function CatalogForm({
   }
 
   const error = actionError ?? loadError
-  const blocked = pending || saveDisabled
+  const blocked = pending || saveDisabled || !!conflict
 
   return (
     <form
@@ -122,6 +169,7 @@ export function CatalogForm({
             <Button
               type="submit"
               aria-disabled={blocked || undefined}
+              aria-describedby={conflict ? CONFLICT_ID : undefined}
               className={blocked ? 'opacity-50' : undefined}
               onClick={(event) => {
                 if (blocked) event.preventDefault()
@@ -132,6 +180,7 @@ export function CatalogForm({
           </>
         }
       />
+      {conflict && <CatalogConflictNotice kind={kind} current={conflict.current} />}
       {!!error && <p role="alert">{catalogError(error)}</p>}
       {typeof children === 'function' ? children(pending) : children}
     </form>

@@ -12,3 +12,8 @@ export function formatDate(value: string, reference = new Date()) {
   const day = `${date.getMonth() + 1}. ${date.getDate()}.`
   return date.getFullYear() === reference.getFullYear() ? day : `${date.getFullYear()}. ${day}`
 }
+
+export function formatShortDateTime(value: string) {
+  const date = new Date(value)
+  return `${date.getMonth() + 1}. ${date.getDate()}. ${two(date.getHours())}:${two(date.getMinutes())}`
+}
