@@ -90,6 +90,12 @@ function showRoute(path: string) {
   return input
 }
 
+async function chooseOption(input: ReturnType<typeof userEvent.setup>, label: string, option: string) {
+  await input.click(screen.getByRole('combobox', { name: label }))
+  const listbox = await screen.findByRole('listbox', { name: label })
+  await input.click(within(listbox).getByRole('option', { name: option }))
+}
+
 test('감사의 기본 기간을 유지하면서 다음 페이지를 열고 요청 ID로 전체 기간을 조회한다', async () => {
   const queries: URLSearchParams[] = []
   server.use(
@@ -149,7 +155,7 @@ test('감사 조회 오류와 재시도 후 빈 결과를 같은 영역에서 �
   const region = within(await screen.findByRole('region', { name: '감사 조회 결과' }))
   expect(await region.findByText('조회 결과 1건')).toBeVisible()
   available = false
-  await input.selectOptions(screen.getByRole('combobox', { name: '이벤트' }), 'login')
+  await chooseOption(input, '이벤트', '로그인')
   await input.click(screen.getByRole('button', { name: '조회' }))
   expect(await region.findByRole('alert')).toHaveTextContent('감사 기록을 불러오지 못했습니다.')
   expect(region.queryByRole('table')).not.toBeInTheDocument()
@@ -159,6 +165,41 @@ test('감사 조회 오류와 재시도 후 빈 결과를 같은 영역에서 �
   await input.click(region.getByRole('button', { name: '다시 시도' }))
   expect(await region.findByText('조건에 맞는 감사 기록이 없습니다.')).toBeVisible()
   expect(region.getByRole('status')).toHaveTextContent('조회 결과 0건')
+})
+
+test('감사에서 이벤트를 골랐다가 전체로 되돌리면 요청에서 조건이 빠진다', async () => {
+  const queries: URLSearchParams[] = []
+  server.use(
+    http.get(endpoint('/audit-events'), ({ request }) => {
+      queries.push(new URL(request.url).searchParams)
+      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: null })
+    }),
+  )
+  const input = showRoute('/admin/audit')
+  expect(await screen.findByText('조회 결과 1건')).toBeVisible()
+  await chooseOption(input, '이벤트', '로그인')
+  await input.click(screen.getByRole('button', { name: '조회' }))
+  await waitFor(() => expect(queries.at(-1)?.get('event')).toBe('login'))
+  const countAfterEvent = queries.length
+  await chooseOption(input, '이벤트', '전체')
+  await input.click(screen.getByRole('button', { name: '조회' }))
+  await waitFor(() => expect(queries.length).toBe(countAfterEvent + 1))
+  expect(queries.at(-1)?.has('event')).toBe(false)
+  expect(queries.at(-1)?.get('from')).toBeTruthy()
+  expect(queries.at(-1)?.get('to')).toBeTruthy()
+})
+
+test('감사 필터 라벨을 누르면 목록을 열지 않고 선택 상자에 초점만 간다', async () => {
+  server.use(
+    http.get(endpoint('/audit-events'), () => HttpResponse.json<AuditPage>({ items: [audit], nextCursor: null })),
+  )
+  const input = showRoute('/admin/audit')
+  expect(await screen.findByText('조회 결과 1건')).toBeVisible()
+  const trigger = screen.getByRole('combobox', { name: '이벤트' })
+  await input.click(screen.getByText('이벤트', { exact: true, selector: 'label' }))
+  expect(trigger).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 })
 
 test('시스템 조회 권한이 사라지면 열린 카드의 정보를 지운다', async () => {

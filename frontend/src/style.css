@@ -94,17 +94,15 @@
     @apply bg-background text-foreground text-sm leading-5;
   }
   h1 {
-    @apply text-xl font-semibold;
+    @apply text-lg font-semibold;
   }
   label {
     @apply grid gap-1.5 font-medium;
   }
   label input,
-  label textarea {
+  label textarea,
+  label [data-slot='select-trigger'] {
     @apply font-normal;
-  }
-  select {
-    @apply w-full rounded-md border border-zinc-300 bg-white px-3 py-2 font-normal;
   }
   a {
     @apply text-link underline-offset-4 hover:underline;
@@ -161,6 +159,10 @@
 
 #public-help h2 {
   @apply text-lg font-semibold;
+}
+
+#public-help h1 {
+  @apply text-[20px] leading-[28px] font-semibold;
 }
 
 #public-help pre {

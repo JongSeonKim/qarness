@@ -132,6 +132,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
   await input.click(screen.getByRole('button', { name: '저장' }))
 
   expect(await screen.findByRole('heading', { name: '사용자' })).toBeVisible()
+  expect(await screen.findByRole('table', { name: '사용자' })).toBeVisible()
   expect(await screen.findByRole('button', { name: '사용자 만들기' })).toBeVisible()
   expect(submitChange).toHaveBeenCalledTimes(1)
 })

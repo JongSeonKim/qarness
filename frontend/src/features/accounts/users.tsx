@@ -8,6 +8,7 @@ import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 type Intent =
   | { type: 'create' }
@@ -85,7 +86,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   return (
     <section className="stack">
       <div className="flex items-center justify-between gap-4">
-        <h1>사용자</h1>
+        <h1 id="users-title">사용자</h1>
         {roster.isSuccess && (
           <Button
             onClick={(event) => {
@@ -108,34 +109,26 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       )}
       {roster.isSuccess && (
         <div className="overflow-x-auto rounded-[10px] border border-zinc-200 bg-white">
-          <table className="w-full text-left">
-            <thead className="bg-zinc-100">
-              <tr>
-                <th scope="col" className="p-3">
-                  이메일
-                </th>
-                <th scope="col" className="p-3">
-                  역할
-                </th>
-                <th scope="col" className="p-3">
-                  상태
-                </th>
-                <th scope="col" className="p-3">
-                  작업
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table aria-labelledby="users-title">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">이메일</TableHead>
+                <TableHead scope="col">역할</TableHead>
+                <TableHead scope="col">상태</TableHead>
+                <TableHead scope="col">작업</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {roster.data.map((user) => (
-                <tr key={user.userId} className="border-t border-zinc-200">
-                  <th scope="row" className="p-3 font-medium">
+                <TableRow key={user.userId}>
+                  <TableHead scope="row" className="break-all whitespace-normal">
                     {user.email}
-                  </th>
-                  <td className="p-3">{user.role === 'admin' ? '관리자' : '사용자'}</td>
-                  <td className="p-3">
+                  </TableHead>
+                  <TableCell>{user.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                  <TableCell>
                     {user.status === 'disabled' ? '비활성' : user.mustChangePassword ? '암호 변경 필요' : '활성'}
-                  </td>
-                  <td className="p-3">
+                  </TableCell>
+                  <TableCell>
                     {user.userId !== userId && user.status === 'active' && (
                       <Button
                         variant="outline"
@@ -148,11 +141,11 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                         암호 재설정
                       </Button>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
       <Dialog.Root

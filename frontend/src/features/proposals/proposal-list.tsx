@@ -4,9 +4,12 @@ import { Link } from '@tanstack/react-router'
 import { projectList } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import { Button } from '@/ui/button'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
 import { type ProposalSearch, proposalSearch } from './proposal-search'
+
+const ALL = '__all__'
 
 export function ProposalsPage({
   userId,
@@ -48,47 +51,63 @@ export function ProposalsPage({
       {projects.data?.length === 0 && <p>접근할 수 있는 프로젝트가 없습니다.</p>}
       {!!projects.data?.length && (
         <div className="flex flex-wrap gap-3">
-          <label>
+          <SelectField>
             프로젝트
-            <select
+            <Select
               value={project?.id ?? ''}
-              onChange={(event) => change({ ...search, project: event.target.value, targetId: undefined })}
+              onValueChange={(value) => change({ ...search, project: value, targetId: undefined })}
             >
-              {!project && <option value="">프로젝트 선택</option>}
-              {projects.data.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
+              <SelectTrigger aria-label="프로젝트" className="w-full">
+                <SelectValue placeholder="프로젝트 선택" />
+              </SelectTrigger>
+              <SelectContent aria-label="프로젝트">
+                {projects.data.map(({ id, name }) => (
+                  <SelectItem key={id} value={id}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SelectField>
+          <SelectField>
             대상
-            <select
-              value={entity ?? ''}
-              onChange={(event) => change({ ...search, entity: proposalSearch({ entity: event.target.value }).entity })}
+            <Select
+              value={entity ?? ALL}
+              onValueChange={(value) =>
+                change({ ...search, entity: proposalSearch({ entity: value === ALL ? '' : value }).entity })
+              }
             >
-              <option value="">전체</option>
-              <option value="tc">TC</option>
-              <option value="tool">Tool</option>
-            </select>
-          </label>
-          <label>
+              <SelectTrigger aria-label="대상" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent aria-label="대상">
+                <SelectItem value={ALL}>전체</SelectItem>
+                <SelectItem value="tc">TC</SelectItem>
+                <SelectItem value="tool">Tool</SelectItem>
+              </SelectContent>
+            </Select>
+          </SelectField>
+          <SelectField>
             제출 주체
-            <select
-              value={submitterKind ?? ''}
-              onChange={(event) =>
+            <Select
+              value={submitterKind ?? ALL}
+              onValueChange={(value) =>
                 change({
                   ...search,
-                  submitterKind: proposalSearch({ submitterKind: event.target.value }).submitterKind,
+                  submitterKind: proposalSearch({ submitterKind: value === ALL ? '' : value }).submitterKind,
                 })
               }
             >
-              <option value="">전체</option>
-              <option value="author_agent">작성 Agent</option>
-              <option value="review_agent">검토 Agent</option>
-            </select>
-          </label>
+              <SelectTrigger aria-label="제출 주체" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent aria-label="제출 주체">
+                <SelectItem value={ALL}>전체</SelectItem>
+                <SelectItem value="author_agent">작성 Agent</SelectItem>
+                <SelectItem value="review_agent">검토 Agent</SelectItem>
+              </SelectContent>
+            </Select>
+          </SelectField>
         </div>
       )}
       {project && (

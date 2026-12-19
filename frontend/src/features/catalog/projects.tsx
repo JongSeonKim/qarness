@@ -15,6 +15,7 @@ import type { ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 export function Projects({ userId }: { userId: string }) {
   const query = useQuery(managedProjects(userId))
@@ -166,19 +167,22 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
-          <label>
+          <SelectField>
             테스트 계정
-            <select
+            <Select
               value={target.kind ?? 'none'}
-              onChange={(event) =>
-                edit(index, { kind: event.target.value as TargetInput['kind'], testAccountRef: null })
-              }
+              onValueChange={(value) => edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })}
             >
-              <option value="none">없음</option>
-              <option value="account">계정</option>
-              <option value="api_key">API 키</option>
-            </select>
-          </label>
+              <SelectTrigger aria-label="테스트 계정" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent aria-label="테스트 계정">
+                <SelectItem value="none">없음</SelectItem>
+                <SelectItem value="account">계정</SelectItem>
+                <SelectItem value="api_key">API 키</SelectItem>
+              </SelectContent>
+            </Select>
+          </SelectField>
           {target.kind && target.kind !== 'none' && (
             <label>
               비밀 참조

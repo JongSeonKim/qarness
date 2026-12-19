@@ -1,5 +1,6 @@
 import type { AuditItem } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import {
   auditEventLabels,
@@ -42,66 +43,66 @@ export function AuditTable({ items, reference, copy }: { items: AuditItem[]; ref
   return (
     <>
       <div className="hidden overflow-x-auto rounded-[10px] border border-zinc-200 bg-white min-[641px]:block">
-        <table aria-label="감사 기록" className="w-full min-w-[700px] table-fixed text-left">
-          <thead className="bg-zinc-100">
-            <tr>
-              <th scope="col" className="w-36 px-3 py-2">
+        <Table aria-label="감사 기록" className="w-full min-w-[700px] table-fixed text-left">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col" className="w-36">
                 시각
-              </th>
-              <th scope="col" className="w-40 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-40">
                 이벤트
-              </th>
-              <th scope="col" className="w-24 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-24">
                 출처
-              </th>
-              <th scope="col" className="w-32 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-32">
                 결과
-              </th>
-              <th scope="col" className="w-24 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-24">
                 행위자
-              </th>
-              <th scope="col" className="w-24 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-24">
                 대상
-              </th>
-              <th scope="col" className="w-24 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-24">
                 프로젝트
-              </th>
-              <th scope="col" className="w-24 px-3 py-2">
+              </TableHead>
+              <TableHead scope="col" className="w-24">
                 요청 ID
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {items.map((row) => (
-              <tr key={row.id} className="border-t border-zinc-200">
-                <td className="px-3 py-2 whitespace-nowrap">
+              <TableRow key={row.id}>
+                <TableCell className="whitespace-nowrap">
                   <time dateTime={row.at} title={fullAuditTime(row.at)}>
                     {formatAuditTime(row.at, reference)}
                   </time>
-                </td>
-                <th scope="row" className="px-3 py-2 font-medium">
+                </TableCell>
+                <TableHead scope="row" className="break-words whitespace-normal">
                   {auditEventLabels[row.event]}
-                </th>
-                <td className="px-3 py-2">{auditSourceLabels[row.source]}</td>
-                <td className="px-3 py-2">
+                </TableHead>
+                <TableCell className="break-words whitespace-normal">{auditSourceLabels[row.source]}</TableCell>
+                <TableCell className="break-words whitespace-normal">
                   <Outcome row={row} />
-                </td>
-                <td className="px-3 py-2">
+                </TableCell>
+                <TableCell className="break-words whitespace-normal">
                   <Id label="행위자 ID" value={row.actorId} copy={copy} />
-                </td>
-                <td className="px-3 py-2">
+                </TableCell>
+                <TableCell className="break-words whitespace-normal">
                   <Id label="대상 ID" value={row.subjectId} copy={copy} />
-                </td>
-                <td className="px-3 py-2">
+                </TableCell>
+                <TableCell className="break-words whitespace-normal">
                   <Id label="프로젝트 ID" value={row.projectId} copy={copy} />
-                </td>
-                <td className="px-3 py-2">
+                </TableCell>
+                <TableCell className="break-words whitespace-normal">
                   <Id label="요청 ID" value={row.requestId} copy={copy} />
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
       <ul aria-label="감사 기록" className="grid gap-3 min-[641px]:hidden">
         {items.map((row) => (

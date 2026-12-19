@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { catalogError, projectList, testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { noProject } from './project-messages'
 import { CaseEditor, CaseForm } from './test-cases'
@@ -76,7 +77,7 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
     projects.data?.find((item) => item.key === preference) ?? (!preference ? projects.data?.[0] : undefined)
   return (
     <section className="stack">
-      <h1>{kind === 'tc' ? 'TC' : 'Tool 정의'}</h1>
+      <h1>{kind === 'tc' ? 'TC 목록' : 'Tool 목록'}</h1>
       {projects.isError && <p role="alert">{catalogError(projects.error)}</p>}
       {projects.data?.length === 0 && (
         <p>
@@ -84,17 +85,21 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
         </p>
       )}
       {!!projects.data?.length && (
-        <label>
+        <SelectField>
           프로젝트
-          <select value={project?.key ?? ''} onChange={(event) => select(event.target.value)}>
-            {!project && <option value="">프로젝트 선택</option>}
-            {projects.data.map((item) => (
-              <option key={item.id} value={item.key}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Select value={project?.key ?? ''} onValueChange={select}>
+            <SelectTrigger aria-label="프로젝트" className="w-full">
+              <SelectValue placeholder="프로젝트 선택" />
+            </SelectTrigger>
+            <SelectContent aria-label="프로젝트">
+              {projects.data.map((item) => (
+                <SelectItem key={item.id} value={item.key}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SelectField>
       )}
       {project && <CatalogItems key={project.id} userId={user.id} project={project} kind={kind} />}
     </section>
