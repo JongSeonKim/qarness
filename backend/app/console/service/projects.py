@@ -63,7 +63,9 @@ async def create_project(
             db,
             event=audit.AuditEvent.PROJECT_CREATED,
             project_id=project.id,
+            project_name=project.name,
             actor_id=actor.account.id,
+            actor_role=actor.role,
             request_id=event_id,
         )
         return ProjectView(id=project.id, name=project.name, key=project.key, tc_count=0)
@@ -85,7 +87,9 @@ async def rename_project(
                 db,
                 event=audit.AuditEvent.PROJECT_UPDATED,
                 project_id=project.id,
+                project_name=project.name,
                 actor_id=actor.account.id,
+                actor_role=actor.role,
                 request_id=event_id,
             )
         return await catalog_responses.project_detail(db, actor, project)
@@ -123,7 +127,9 @@ async def replace_sut_targets(
                 db,
                 event=audit.AuditEvent.PROJECT_UPDATED,
                 project_id=project.id,
+                project_name=project.name,
                 actor_id=actor.account.id,
+                actor_role=actor.role,
                 request_id=event_id,
             )
         return await catalog_responses.target_list(db, project_id, version)

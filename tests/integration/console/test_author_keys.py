@@ -247,7 +247,7 @@ async def test_author_key_lifecycle(
                 key_id,
                 'success',
             )
-            assert not entry.details
+            assert entry.details == {'actorRole': role}
 
 
 @pytest.mark.parametrize(

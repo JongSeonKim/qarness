@@ -528,7 +528,7 @@ async def test_reactivate_vectors(
                     code,
                 )
                 assert (rejected.actor_id, rejected.subject_id) == (actor_id, target_id)
-                assert not rejected.details
+                assert rejected.details == {'actorRole': 'admin'}
     else:
         assert response.status_code == status
         assert response.headers['cache-control'] == 'no-store'
@@ -565,7 +565,7 @@ async def test_reactivate_vectors(
                 recorded.outcome,
                 recorded.reason_code,
             ) == ('account_enabled', 's13', actor_id, target_id, 'success', None)
-            assert not recorded.details
+            assert recorded.details == {'actorRole': 'admin'}
             assert payload['temporaryPassword'] not in str(recorded.details)
 
 

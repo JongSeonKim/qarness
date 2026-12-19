@@ -139,7 +139,13 @@ async def _login(db: AsyncSession, credentials: Login, *, ip: str, request_id: U
     retry = await limiter.retry_after(db, now=now)
     if retry:
         audit.record_account_event(
-            db, request_id=request_id, event='login', source='web', reason_code='RATE_LIMITED', outcome='rejected'
+            db,
+            request_id=request_id,
+            event='login',
+            source='web',
+            actor_role=None,
+            reason_code='RATE_LIMITED',
+            outcome='rejected',
         )
         raise _CommitBeforeRejectError('RATE_LIMITED', retry_after=retry)
 
@@ -160,14 +166,28 @@ async def _login(db: AsyncSession, credentials: Login, *, ip: str, request_id: U
         if account.must_change_password:
             await accounts.consume_temporary_password(db, account.id, now)
         session = issue_session(db, account, now=now)
+        account_role = await accounts.find_human_role(db, account.id)
+        assert account_role is not None
         audit.record_account_event(
-            db, request_id=request_id, event='login', source='web', actor_id=account.id, subject_id=account.id
+            db,
+            request_id=request_id,
+            event='login',
+            source='web',
+            actor_role=account_role,
+            actor_id=account.id,
+            subject_id=account.id,
         )
         return LoginSuccess(LoginResult(user_id=account.id, must_change_password=account.must_change_password), session)
 
     await limiter.record(db, now=now)
     audit.record_account_event(
-        db, request_id=request_id, event='login', source='web', reason_code=code, outcome='rejected'
+        db,
+        request_id=request_id,
+        event='login',
+        source='web',
+        actor_role=None,
+        reason_code=code,
+        outcome='rejected',
     )
     raise _CommitBeforeRejectError(code)
 
@@ -203,6 +223,7 @@ async def _change_password(
             request_id=request_id,
             event='password_changed',
             source='web',
+            actor_role=principal.role,
             actor_id=account.id,
             subject_id=account.id,
             reason_code=code,
@@ -217,6 +238,12 @@ async def _change_password(
     account = await replace_password(db, account.id, hashed=hashed, temporary=False, now=now)
     session = issue_session(db, account, now=now)
     audit.record_account_event(
-        db, request_id=request_id, event='password_changed', source='web', actor_id=account.id, subject_id=account.id
+        db,
+        request_id=request_id,
+        event='password_changed',
+        source='web',
+        actor_role=principal.role,
+        actor_id=account.id,
+        subject_id=account.id,
     )
     return session

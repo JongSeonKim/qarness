@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.domain.accounts import AccountIdentity as AccountIdentity
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 
 type LockedAccounts = dict[UUID, AccountSummary]
+type WebRole = Literal['admin', 'user']
 
 
 def account_state(row: user_model.Account) -> AccountState:
@@ -46,6 +47,11 @@ def _summary(row: user_model.Account) -> AccountSummary:
 async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> AccountState | None:
     row = await accounts_crud.find_human(db, email, lock=lock)
     return account_state(row) if row is not None else None
+
+
+async def find_human_role(db: AsyncSession, account_id: UUID) -> WebRole | None:
+    role = await accounts_crud.find_human_role(db, account_id)
+    return role if role in ('admin', 'user') else None
 
 
 async def lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = False) -> LockedAccounts:

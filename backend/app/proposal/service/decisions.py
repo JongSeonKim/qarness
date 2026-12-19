@@ -23,6 +23,7 @@ async def decide(
     proposal_id: UUID,
     scope: list[UUID] | None,
     actor_id: UUID,
+    actor_role: audit.ActorRole,
     idempotency_key: str,
     rejection_reason: str | None,
     *,
@@ -30,7 +31,8 @@ async def decide(
     now: datetime,
 ) -> DecisionReceipt:
     proposal = await proposals_crud.find_proposal(db, proposal_id, scope, lock=True)
-    if proposal is None or await projects.read_project(db, proposal.project_id, scope, lock=False) is None:
+    project = await projects.read_project(db, proposal.project_id, scope, lock=False) if proposal is not None else None
+    if proposal is None or project is None:
         raise ContractFailureError('NOT_FOUND')
     if proposal.submitter_kind != 'author_agent':
         raise ContractFailureError('FORBIDDEN')
@@ -53,7 +55,8 @@ async def decide(
 
     applied = None
     if rejection_reason is None:
-        if await projects.read_project(db, proposal.project_id, scope, lock=True) is None:
+        project = await projects.read_project(db, proposal.project_id, scope, lock=True)
+        if project is None:
             raise ContractFailureError('NOT_FOUND')
         applied = await _apply(db, proposal, actor_id)
     decision = proposal_model.ProposalDecision(
@@ -77,7 +80,9 @@ async def decide(
         db,
         approved=applied is not None,
         actor_id=actor_id,
+        actor_role=actor_role,
         project_id=proposal.project_id,
+        project_name=project.name,
         proposal_id=proposal_id,
         request_id=request_id,
         decided_at=now,

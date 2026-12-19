@@ -8,10 +8,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from sqlalchemy import select
+
 from backend.app.catalog.model import ProjectDeletion
 from backend.app.console.schema import CreateUser
 from backend.app.console.schema import catalog as payloads
 from backend.app.console.service import projects, test_cases, tools, user_access, user_management
+from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, WebSession
 from backend.app.user.service import add_human, sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -541,6 +544,17 @@ async def test_write_use_cases_recheck_after_authentication(
     with pytest.raises(ContractFailureError) as error:
         await calls[operation]()
     assert (error.value.status, error.value.code) == (status, code)
+    if operation == 'create_user':
+        async with isolated_db() as db:
+            rejected = await db.scalar(select(Audit).where(Audit.request_id == request_id))
+        assert rejected is not None
+        assert (rejected.event, rejected.source, rejected.outcome, rejected.reason_code) == (
+            'user_created',
+            's13',
+            'rejected',
+            'FORBIDDEN',
+        )
+        assert (rejected.actor_id, rejected.details) == (administrator, {'actorRole': 'user'})
 
 
 async def test_write_dependency_checks_permission_before_use_case(
