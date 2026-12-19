@@ -8,6 +8,11 @@ const sessionKey = ['console-session'] as const
 type SessionData =
   { state: 'full'; user: CurrentUser } | { state: 'restricted' } | { state: 'anonymous' } | { state: 'expired' }
 
+export function currentSessionUserId(client: QueryClient) {
+  const session = client.getQueryData<SessionData>(sessionKey)
+  return session?.state === 'full' ? session.user.id : null
+}
+
 function clearSessionData(client: QueryClient) {
   // Keep the active identity observer; its data is replaced by the caller.
   client.removeQueries({

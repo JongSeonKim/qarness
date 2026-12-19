@@ -1294,7 +1294,7 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 �
   }
   const first: Issued = {
     keyId: '11111111-1111-4111-8111-111111111111',
-    issuedAt: '2026-12-18T00:00:00Z',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
     secret: 'qwa_' + 'A'.repeat(44),
   }
   const second: Issued = {
@@ -1336,42 +1336,58 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 �
   await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
   const issued = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
   expect(issued.getByText(first.secret)).toBeVisible()
+  expect(issued.getByText('한 번만 볼 수 있는 작성 키이므로 MCP 설정의 비밀값 칸에 등록하세요.')).toBeVisible()
+  expect(issued.getByText('잃어버리면 작성 키를 교체하세요.')).toBeVisible()
+  expect(issued.getAllByRole('status').length).toBeGreaterThanOrEqual(2)
   const acknowledgement = issued.getByRole('checkbox', { name: '복사했거나 전달했습니다' })
   const close = issued.getByRole('button', { name: '닫기' })
   expect(close).toBeDisabled()
-  await input.click(issued.getByRole('button', { name: '결과 창 닫기' }))
-  expect(acknowledgement).toHaveFocus()
-  await input.keyboard('{Escape}')
-  expect(issued.getByText(first.secret)).toBeVisible()
-  expect(issued.getByRole('status')).toHaveTextContent('복사했거나 전달했는지 확인하세요.')
   await input.click(issued.getByRole('button', { name: '작성 키 복사' }))
   expect(await navigator.clipboard.readText()).toBe(first.secret)
+  expect(await issued.findByText('작성 키를 복사했습니다.')).toBeVisible()
   expect(acknowledgement).not.toBeChecked()
   await input.click(acknowledgement)
   await waitFor(() => expect(close).toBeEnabled())
   await input.click(close)
   expect(screen.queryByText(first.secret)).not.toBeInTheDocument()
-  expect(await within(panel).findByText(first.keyId)).toBeVisible()
+  expect(document.body.innerHTML).not.toContain(first.secret)
+  const keyLine = await within(panel).findByText(/키 ID/)
+  expect(keyLine).toHaveTextContent(`키 ID ${first.keyId} · 발급 12. 15. 14:20`)
+  expect(within(keyLine).getByText('12. 15. 14:20').tagName).toBe('TIME')
+  expect(within(keyLine).getByText('12. 15. 14:20')).toHaveAttribute('dateTime', first.issuedAt)
   expect(client.getQueryData(['author-key-status', memberId])).toEqual({ keyId: first.keyId, issuedAt: first.issuedAt })
+  await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
 
   await input.click(within(panel).getByRole('button', { name: '교체' }))
   const rotate = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
   expect(rotate.getByText(first.keyId)).toBeVisible()
-  await input.click(rotate.getByRole('button', { name: '교체' }))
+  await input.click(rotate.getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(within(panel).getByRole('button', { name: '교체' })).toHaveFocus())
+
+  await input.click(within(panel).getByRole('button', { name: '교체' }))
+  const rotateAgain = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(rotateAgain.getByRole('button', { name: '교체' }))
   const rotated = within(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' }))
   expect(rotated.getByText(second.secret)).toBeVisible()
+  expect(rotated.getByText('한 번만 볼 수 있는 작성 키이므로 MCP 설정의 비밀값 칸에 등록하세요.')).toBeVisible()
   expect(rotated.getByText('작성 Agent MCP를 다시 연결하세요.')).toBeVisible()
+  expect(rotated.getByText('잃어버리면 작성 키를 교체하세요.')).toBeVisible()
   await input.click(rotated.getByRole('checkbox'))
   const closeRotated = rotated.getByRole('button', { name: '닫기' })
   await waitFor(() => expect(closeRotated).toBeEnabled())
   await input.click(closeRotated)
   expect(screen.queryByText(second.secret)).not.toBeInTheDocument()
+  expect(document.body.innerHTML).not.toContain(second.secret)
+  await waitFor(() => expect(within(panel).getByRole('button', { name: '교체' })).toHaveFocus())
 
   await input.click(within(panel).getByRole('button', { name: '폐기' }))
   const revoke = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
   expect(revoke.getByText(second.keyId)).toBeVisible()
   await input.click(revoke.getByRole('button', { name: '폐기' }))
   expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(within(panel).getByText('작성 Agent 키를 폐기했습니다.')).toHaveAttribute('role', 'status')
+  await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
 })
 
 const expiredSession = () =>
@@ -2124,7 +2140,7 @@ test('/account에서 일반 세션이 만료되면 로그인 화면이 나오고
   )
   showRoute('/account', client)
   await screen.findByRole('heading', { name: '계정 설정' })
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   const current = screen.getByLabelText<HTMLInputElement>('현재 암호')
   const newField = screen.getByLabelText<HTMLInputElement>('새 암호', { exact: true })
   const confirmField = screen.getByLabelText<HTMLInputElement>('새 암호 확인')
@@ -2198,4 +2214,1724 @@ test('암호 저장 요청 중에는 저장과 로그아웃 버튼이 비활성�
   expect(screen.getByRole('button', { name: '로그아웃' })).toBeDisabled()
   held.release()
   expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+})
+
+function accountFixtures() {
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+  )
+}
+
+test('계정 설정은 내 계정 카드에 세션 사용자의 역할과 프로젝트를 보여 준다', async () => {
+  accountFixtures()
+  showRoute('/account')
+  const myAccount = await screen.findByRole('heading', { name: '내 계정' })
+  expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
+    '계정 설정',
+    '내 계정',
+    '암호 변경',
+    '작성 Agent 키',
+  ])
+  const card = within(myAccount.closest('section')!)
+  expect(card.getByText(fullAdmin.email)).toBeVisible()
+  expect(card.getByText('관리자')).toBeVisible()
+  expect(card.getByText('모든 프로젝트')).toBeVisible()
+})
+
+test('내 계정 카드는 접근 가능한 프로젝트 이름을 쉼표로 잇고 없으면 안내를 보인다', async () => {
+  const member: CurrentUser = {
+    ...fullAdmin,
+    id: memberId,
+    email: 'writer@example.org',
+    role: 'user',
+    isAdmin: false,
+    allProjectsAccess: false,
+    accessibleProjects: [
+      { id: 'project-a', key: 'A', name: '프로젝트 A' },
+      { id: 'project-b', key: 'B', name: '프로젝트 B' },
+    ],
+    adminCounts: null,
+  }
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(member)),
+    http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+  )
+  showRoute('/account')
+  const heading = await screen.findByRole('heading', { name: '내 계정' })
+  let card = within(heading.closest('section')!)
+  expect(card.getByText('writer@example.org')).toBeVisible()
+  expect(card.getByText('사용자')).toBeVisible()
+  expect(card.getByText('프로젝트 A, 프로젝트 B')).toBeVisible()
+
+  cleanup()
+  server.resetHandlers()
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json({ ...member, accessibleProjects: [] })),
+    http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+  )
+  showRoute('/account')
+  card = within((await screen.findByRole('heading', { name: '내 계정' })).closest('section')!)
+  expect(card.getByText('접근 가능한 프로젝트가 없습니다.')).toBeVisible()
+})
+
+test('일반 암호 변경은 현재·새·확인 순서와 안내를 보이고 규칙 오류와 불일치에 초점을 옮긴다', async () => {
+  let changes = 0
+  accountFixtures()
+  server.use(
+    http.put(endpoint('/me/password'), () => {
+      changes += 1
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/account')
+  const heading = await screen.findByRole('heading', { name: '암호 변경' })
+  const form = within(heading.closest('form')!)
+  const current = form.getByLabelText('현재 암호')
+  const newField = form.getByLabelText('새 암호', { exact: true })
+  const confirmField = form.getByLabelText('새 암호 확인')
+  expect(current.compareDocumentPosition(newField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(newField.compareDocumentPosition(confirmField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(form.getByRole('button', { name: '암호 바꾸기' })).toBeVisible()
+  expect(form.getByText('현재 암호를 모르면 관리자에게 재설정을 요청하세요.')).toBeVisible()
+  expect(form.getByText('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')).toBeVisible()
+  expect(newField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
+
+  await input.type(current, 'old-pass1')
+  await input.type(newField, 'bad')
+  await input.type(confirmField, 'different')
+  await input.click(form.getByRole('button', { name: '암호 바꾸기' }))
+  expect(await form.findByText('암호 조건을 모두 충족해 주세요.')).toBeVisible()
+  expect(form.getByText('새 암호와 암호 확인이 일치하지 않습니다.')).toBeVisible()
+  expect(newField).toHaveFocus()
+  expect(newField).toHaveAttribute('aria-invalid', 'true')
+
+  await input.clear(newField)
+  await input.type(newField, 'abcd1234')
+  await input.clear(confirmField)
+  await input.type(confirmField, 'abcd1235{Enter}')
+  expect(await form.findByText('새 암호와 암호 확인이 일치하지 않습니다.')).toBeVisible()
+  expect(confirmField).toHaveFocus()
+
+  await input.type(confirmField, 'x')
+  await input.click(form.getByRole('button', { name: '암호 바꾸기' }))
+  expect(await form.findByText('새 암호와 암호 확인이 일치하지 않습니다.')).toBeVisible()
+  expect(confirmField).toHaveFocus()
+  expect(changes).toBe(0)
+})
+
+test('현재 암호 오류는 현재 암호 입력에 연결하고 고치면 지운다', async () => {
+  const bodies: unknown[] = []
+  accountFixtures()
+  server.use(
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json<ContractError>(
+        { code: 'INVALID_CREDENTIALS', reason: 'invalid', retryable: false },
+        { status: 401 },
+      )
+    }),
+  )
+  const input = showRoute('/account')
+  const heading = await screen.findByRole('heading', { name: '암호 변경' })
+  const form = within(heading.closest('form')!)
+  const current = form.getByLabelText('현재 암호')
+  await input.type(current, 'wrong-old')
+  await input.type(form.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(form.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(form.getByRole('button', { name: '암호 바꾸기' }))
+  const error = await form.findByText('현재 암호가 올바르지 않습니다.')
+  expect(error).toHaveAttribute('role', 'alert')
+  expect(current).toHaveAttribute('aria-invalid', 'true')
+  expect(current).toHaveAttribute('aria-describedby', error.id)
+  expect(current).toHaveAccessibleDescription('현재 암호가 올바르지 않습니다.')
+  expect(current).toHaveFocus()
+  expect(current).toHaveValue('wrong-old')
+  expect(bodies).toEqual([{ newPassword: 'abcd1234', currentPassword: 'wrong-old' }])
+
+  await input.type(current, 'x')
+  expect(form.queryByText('현재 암호가 올바르지 않습니다.')).toBeNull()
+  expect(current).not.toHaveAttribute('aria-invalid')
+})
+
+test('INVALID_PAYLOAD는 현재 암호가 1,024자를 넘을 때만 현재 암호에 안내하고 요청을 막지 않는다', async () => {
+  const bodies: unknown[] = []
+  accountFixtures()
+  server.use(
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json<ContractError>(
+        { code: 'INVALID_PAYLOAD', reason: 'rule', retryable: false },
+        { status: 422 },
+      )
+    }),
+  )
+  const input = showRoute('/account')
+  const heading = await screen.findByRole('heading', { name: '암호 변경' })
+  const form = within(heading.closest('form')!)
+  const current = form.getByLabelText<HTMLInputElement>('현재 암호')
+  const newField = form.getByLabelText('새 암호', { exact: true })
+  const confirmField = form.getByLabelText('새 암호 확인')
+  await input.type(newField, 'abcd1234')
+  await input.type(confirmField, 'abcd1234')
+  const button = form.getByRole('button', { name: '암호 바꾸기' })
+
+  const atLimit = '\u{1F600}'.repeat(1024)
+  fireEvent.change(current, { target: { value: atLimit } })
+  await input.click(button)
+  expect(await form.findByText('암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.')).toBeVisible()
+  expect(newField).toHaveFocus()
+  expect(current).not.toHaveAttribute('aria-invalid')
+  expect(current).toHaveValue(atLimit)
+  expect(bodies).toEqual([{ newPassword: 'abcd1234', currentPassword: atLimit }])
+
+  const overLimit = '\u{1F600}'.repeat(1025)
+  fireEvent.change(current, { target: { value: overLimit } })
+  await input.click(button)
+  const error = await form.findByText('암호는 1,024자까지 입력할 수 있습니다.')
+  expect(error).toHaveAttribute('role', 'alert')
+  expect(current).toHaveAttribute('aria-invalid', 'true')
+  expect(current).toHaveAttribute('aria-describedby', error.id)
+  expect(current).toHaveAccessibleDescription('암호는 1,024자까지 입력할 수 있습니다.')
+  expect(current).toHaveFocus()
+  expect(current).toHaveValue(overLimit)
+  expect(current.hasAttribute('maxlength')).toBe(false)
+  expect(bodies).toHaveLength(2)
+  expect(bodies[1]).toEqual({ newPassword: 'abcd1234', currentPassword: overLimit })
+})
+
+test('암호 변경을 같은 순간 두 번 제출하면 한 번만 보내고 성공 뒤 /me를 다시 읽지 않는다', async () => {
+  const held = holdResponse()
+  const bodies: unknown[] = []
+  let changes = 0
+  let meCalls = 0
+  let rejectReload = false
+  accountFixtures()
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return rejectReload
+        ? HttpResponse.json<ContractError>({ code: 'UNAVAILABLE', reason: 'offline', retryable: true }, { status: 503 })
+        : HttpResponse.json(fullAdmin)
+    }),
+    http.put(endpoint('/me/password'), async ({ request }) => {
+      changes += 1
+      bodies.push(await request.json())
+      await held.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/account')
+  const heading = await screen.findByRole('heading', { name: '암호 변경' })
+  const form = within(heading.closest('form')!)
+  await input.type(form.getByLabelText('현재 암호'), 'old-pass1')
+  await input.type(form.getByLabelText('새 암호', { exact: true }), 'abcd1234')
+  await input.type(form.getByLabelText('새 암호 확인'), 'abcd1234')
+  const button = form.getByRole('button', { name: '암호 바꾸기' })
+  button.focus()
+  await act(async () => {
+    fireEvent.click(button)
+    fireEvent.click(button)
+    fireEvent.submit(form.getByLabelText('새 암호 확인').closest('form')!)
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(changes).toBe(1))
+  expect(button).toHaveFocus()
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  expect(button).not.toHaveAttribute('disabled')
+
+  const meCallsBefore = meCalls
+  rejectReload = true
+  held.release()
+  await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'))
+  expect(screen.getByText('암호를 바꿨습니다.')).toHaveAttribute('role', 'status')
+  expect(button).toHaveFocus()
+  expect(meCalls).toBe(meCallsBefore)
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(meCalls).toBe(meCallsBefore)
+  expect(screen.getByRole('heading', { name: '암호 변경' })).toBeVisible()
+  expect(screen.getByLabelText('현재 암호')).toHaveValue('')
+  expect(screen.getByLabelText('새 암호', { exact: true })).toHaveValue('')
+  expect(screen.getByLabelText('새 암호 확인')).toHaveValue('')
+  expect(changes).toBe(1)
+  expect(bodies).toEqual([{ newPassword: 'abcd1234', currentPassword: 'old-pass1' }])
+})
+
+test('로그인 INVALID_PAYLOAD는 1,024자를 넘는 암호에만 길이 안내를 보이고 암호에 초점을 둔다', async () => {
+  const bodies: unknown[] = []
+  server.use(
+    http.get(endpoint('/me'), () => expiredSession()),
+    http.post(endpoint('/login'), async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json<ContractError>(
+        { code: 'INVALID_PAYLOAD', reason: 'payload', retryable: false },
+        { status: 422 },
+      )
+    }),
+  )
+  const input = showRoute('/')
+  const email = await screen.findByLabelText('이메일')
+  const password = screen.getByLabelText<HTMLInputElement>('암호', { exact: true })
+  await input.type(email, fullAdmin.email)
+  const atLimit = '\u{1F600}'.repeat(1024)
+  fireEvent.change(password, { target: { value: atLimit } })
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await screen.findByText('로그인하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
+  expect(screen.queryByText('암호는 1,024자까지 입력할 수 있습니다.')).toBeNull()
+  expect(password).toHaveFocus()
+  expect(password).toHaveValue('')
+  expect(email).toHaveValue(fullAdmin.email)
+
+  const overLimit = '\u{1F600}'.repeat(1025)
+  fireEvent.change(password, { target: { value: overLimit } })
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('암호는 1,024자까지 입력할 수 있습니다.')
+  expect(password).toHaveFocus()
+  expect(password).toHaveValue('')
+  expect(email).toHaveValue(fullAdmin.email)
+  expect(bodies).toEqual([
+    { email: fullAdmin.email, password: atLimit },
+    { email: fullAdmin.email, password: overLimit },
+  ])
+})
+
+test('작성 키 결과 창을 닫고 다시 들어와도 원문이 문서와 저장소와 캐시에 없다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_' + 'Z'.repeat(44),
+  }
+  let current: KeyStatus | null = null
+  const keyPath = endpoint('/me/author-key')
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(keyPath, () => HttpResponse.json(current)),
+    http.post(keyPath, () => {
+      current = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
+  expect(dialog.getByText(issued.secret)).toBeVisible()
+  await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(dialog.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+  expect(window.location.href).not.toContain(issued.secret)
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain(issued.secret)
+  expect(JSON.stringify({ ...localStorage })).not.toContain(issued.secret)
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain(issued.secret)
+
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ['author-key-status', adminId] })
+  })
+  expect(screen.queryByText(issued.secret)).toBeNull()
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+  expect(await screen.findByRole('region', { name: '작성 Agent 키' })).toBeVisible()
+  expect(screen.queryByText(issued.secret)).toBeNull()
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+})
+
+test('작성 키 교체 요청 중에는 두 번 눌러도 한 번만 보내고 창을 닫지 않는다', async () => {
+  const held = holdResponse()
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const rotated: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+    secret: 'qwa_' + 'B'.repeat(44),
+  }
+  const bodies: unknown[] = []
+  let puts = 0
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => HttpResponse.json(existing)),
+    http.put(keyPath, async ({ request }) => {
+      puts += 1
+      bodies.push(await request.json())
+      await held.pending
+      return HttpResponse.json(rotated)
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  expect(dialog.getByText('이 키로 연결한 작성 Agent는 키를 교체하면 사용할 수 없습니다.')).toBeVisible()
+  const submit = dialog.getByRole('button', { name: '교체' })
+  submit.focus()
+  await act(async () => {
+    fireEvent.click(submit)
+    fireEvent.click(submit)
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(puts).toBe(1))
+  expect(submit).toHaveFocus()
+  expect(submit).toHaveAttribute('aria-disabled', 'true')
+  expect(submit).not.toHaveAttribute('disabled')
+  const cancel = dialog.getByRole('button', { name: '취소' })
+  expect(cancel).toHaveAttribute('aria-disabled', 'true')
+  await input.click(cancel)
+  await input.keyboard('{Escape}')
+  expect(screen.getByRole('dialog', { name: '작성 키를 교체할까요?' })).toBeVisible()
+  expect(puts).toBe(1)
+  held.release()
+  expect(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' })).toBeVisible()
+  expect(puts).toBe(1)
+  expect(bodies).toEqual([{ keyId: existing.keyId }])
+})
+
+test('작성 키 교체 경합과 폐기 실패는 창을 닫고 지금 문구를 보인다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => HttpResponse.json(existing)),
+    http.put(keyPath, () =>
+      HttpResponse.json<ContractError>({ code: 'STALE_REVISION', reason: 'stale', retryable: false }, { status: 409 }),
+    ),
+    http.delete(keyPath, () =>
+      HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 }),
+    ),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const rotateButton = await within(panel).findByRole('button', { name: '교체' })
+  await input.click(rotateButton)
+  const rotate = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(rotate.getByRole('button', { name: '교체' }))
+  expect(await within(panel).findByText('작성 키 상태를 다시 확인하세요.')).toHaveAttribute('role', 'alert')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(rotateButton).toHaveFocus())
+
+  await input.click(within(panel).getByRole('button', { name: '폐기' }))
+  const revoke = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  await input.click(revoke.getByRole('button', { name: '폐기' }))
+  expect(await within(panel).findByText('이 탭에서 다시 로그인한 뒤 시도하세요.')).toHaveAttribute('role', 'alert')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(within(panel).getByRole('button', { name: '폐기' })).toHaveFocus()
+})
+
+test('작성 키 교체 중 세션이 만료되면 로그인 화면으로 돌아간다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  let expired = false
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(endpoint('/me'), () => (expired ? expiredSession() : HttpResponse.json(fullAdmin))),
+    http.get(keyPath, () => HttpResponse.json(existing)),
+    http.put(keyPath, () => {
+      expired = true
+      return expiredSession()
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const rotate = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(rotate.getByRole('button', { name: '교체' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('작성 키 결과의 복사 실패와 늦게 끝난 복사는 다음 창에 남지 않는다', async () => {
+  const first: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_' + 'C'.repeat(44),
+  }
+  const second: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+    secret: 'qwa_' + 'D'.repeat(44),
+  }
+  let current: KeyStatus | null = null
+  let rejectLate!: (reason?: unknown) => void
+  const late = new Promise<void>((_, reject) => {
+    rejectLate = reject
+  })
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => HttpResponse.json(current)),
+    http.post(keyPath, () => {
+      current = { keyId: first.keyId, issuedAt: first.issuedAt }
+      return HttpResponse.json(first, { status: 201 })
+    }),
+    http.put(keyPath, () => {
+      current = { keyId: second.keyId, issuedAt: second.issuedAt }
+      return HttpResponse.json(second)
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  const firstDialog = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
+  writeText.mockImplementationOnce(() => Promise.reject(new Error('copy failed')))
+  await input.click(firstDialog.getByRole('button', { name: '작성 키 복사' }))
+  expect(await firstDialog.findByText('작성 키를 선택해 직접 복사하세요.')).toBeVisible()
+  writeText.mockImplementationOnce(() => late)
+  await input.click(firstDialog.getByRole('button', { name: '작성 키 복사' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+  await input.click(firstDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(firstDialog.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '교체' }))
+  const secondDialog = within(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' }))
+  expect(secondDialog.getByText(second.secret)).toBeVisible()
+  expect(secondDialog.queryByText('작성 키를 선택해 직접 복사하세요.')).toBeNull()
+  expect(secondDialog.queryByText('작성 키를 복사했습니다.')).toBeNull()
+  await act(async () => {
+    rejectLate(new Error('late copy failed'))
+    await Promise.resolve()
+  })
+  expect(secondDialog.queryByText('작성 키를 선택해 직접 복사하세요.')).toBeNull()
+  expect(secondDialog.queryByText('작성 키를 복사했습니다.')).toBeNull()
+  writeText.mockRestore()
+})
+
+function delayedIssueSetup() {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_' + 'E'.repeat(44),
+  }
+  const keyPath = endpoint('/me/author-key')
+  const refetch = holdResponse()
+  let current: KeyStatus | null = null
+  let gets = 0
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json<KeyStatus | null>(null)
+      await refetch.pending
+      return HttpResponse.json(current)
+    }),
+    http.post(keyPath, () => {
+      current = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+  return { issued, refetch, gets: () => gets }
+}
+
+async function openDelayedIssue() {
+  const setup = delayedIssueSetup()
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  const dialogElement = await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' })
+  const dialog = within(dialogElement)
+  await waitFor(() => expect(setup.gets()).toBe(2))
+  const copy = dialog.getByRole('button', { name: '작성 키 복사' })
+  copy.focus()
+  expect(copy).toHaveFocus()
+  return { ...setup, input, panel, dialog, dialogElement }
+}
+
+function expectBlockedResultClose(element: HTMLElement, secret: string) {
+  const dialog = within(element)
+  expect(dialog.getByText(secret)).toBeVisible()
+  expect(dialog.getByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toHaveAttribute('role', 'status')
+  expect(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' })).toHaveFocus()
+  expect(dialog.getByRole('button', { name: '닫기' })).toBeDisabled()
+}
+
+test('작성 키 결과 창은 확인 전 닫기 아이콘을 눌러도 지연된 재조회와 관계없이 확인란으로 초점을 둔다', async () => {
+  const { issued, refetch, input, panel, dialog, dialogElement } = await openDelayedIssue()
+  await input.click(dialog.getByRole('button', { name: '결과 창 닫기' }))
+  expectBlockedResultClose(dialogElement, issued.secret)
+  await act(async () => {
+    refetch.release()
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(within(panel).getByText(/키 ID/)).toBeVisible())
+})
+
+test('작성 키 결과 창은 확인 전 Escape에도 지연된 재조회와 관계없이 확인란으로 초점을 둔다', async () => {
+  const { issued, refetch, input, panel, dialogElement } = await openDelayedIssue()
+  await input.keyboard('{Escape}')
+  expectBlockedResultClose(dialogElement, issued.secret)
+  await act(async () => {
+    refetch.release()
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(within(panel).getByText(/키 ID/)).toBeVisible())
+})
+
+test('작성 키 결과 창은 확인 전 창 밖을 눌러도 지연된 재조회와 관계없이 확인란으로 초점을 둔다', async () => {
+  const { issued, refetch, input, panel, dialogElement } = await openDelayedIssue()
+  const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')
+  expect(overlay).not.toBeNull()
+  await input.click(overlay!)
+  expectBlockedResultClose(dialogElement, issued.secret)
+  await act(async () => {
+    refetch.release()
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(within(panel).getByText(/키 ID/)).toBeVisible())
+})
+
+test('작성 키 발급 결과 창은 재조회가 끝나지 않아도 확인 후 닫고 원문을 버린다', async () => {
+  const { issued, refetch, input, panel, dialog } = await openDelayedIssue()
+  expect(screen.queryByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeNull()
+  await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(dialog.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+  expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
+  await act(async () => {
+    refetch.release()
+    await Promise.resolve()
+  })
+  expect(await within(panel).findByText(/키 ID/)).toBeVisible()
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+})
+
+test('작성 키 교체 결과 창은 재조회가 실패해도 원문을 유지하고 닫을 수 있다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const rotated: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+    secret: 'qwa_' + 'F'.repeat(44),
+  }
+  const refetch = holdResponse()
+  let gets = 0
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json(existing)
+      await refetch.pending
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+    http.put(keyPath, () => HttpResponse.json(rotated)),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '교체' }))
+  const dialogElement = await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' })
+  const dialog = within(dialogElement)
+  await waitFor(() => expect(gets).toBe(2))
+  const copy = dialog.getByRole('button', { name: '작성 키 복사' })
+  copy.focus()
+  await input.keyboard('{Escape}')
+  expectBlockedResultClose(dialogElement, rotated.secret)
+  await act(async () => {
+    refetch.release()
+    await Promise.resolve()
+  })
+  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  expect(dialog.getByText(rotated.secret)).toBeVisible()
+  await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(dialog.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.body.innerHTML).not.toContain(rotated.secret)
+  expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
+})
+
+test('작성 키 교체·폐기 실패는 재조회 중이어도 누른 버튼으로 초점을 돌리고 잠긴 동안 요청하지 않는다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const rotateRefetch = holdResponse()
+  const revokeRefetch = holdResponse()
+  let gets = 0
+  let puts = 0
+  let deletes = 0
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json(existing)
+      if (gets === 2) {
+        await rotateRefetch.pending
+        return HttpResponse.json(existing)
+      }
+      await revokeRefetch.pending
+      return HttpResponse.json(existing)
+    }),
+    http.put(keyPath, () => {
+      puts += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+        { status: 409 },
+      )
+    }),
+    http.delete(keyPath, () => {
+      deletes += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'FORBIDDEN', reason: 'forbidden', retryable: false },
+        { status: 403 },
+      )
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const rotateButton = await within(panel).findByRole('button', { name: '교체' })
+  await input.click(rotateButton)
+  const rotate = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(rotate.getByRole('button', { name: '교체' }))
+  expect(await within(panel).findByText('작성 키 상태를 다시 확인하세요.')).toHaveAttribute('role', 'alert')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(gets).toBe(2))
+  expect(rotateButton).toHaveFocus()
+  expect(rotateButton).toHaveAttribute('aria-disabled', 'true')
+  expect(rotateButton).not.toHaveAttribute('disabled')
+  await input.click(rotateButton)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(puts).toBe(1)
+  await act(async () => {
+    rotateRefetch.release()
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(rotateButton).toHaveAttribute('aria-disabled', 'false'))
+
+  const revokeButton = within(panel).getByRole('button', { name: '폐기' })
+  await input.click(revokeButton)
+  const revoke = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  await input.click(revoke.getByRole('button', { name: '폐기' }))
+  expect(await within(panel).findByText('이 탭에서 다시 로그인한 뒤 시도하세요.')).toHaveAttribute('role', 'alert')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(gets).toBe(3))
+  expect(revokeButton).toHaveFocus()
+  expect(revokeButton).toHaveAttribute('aria-disabled', 'true')
+  expect(revokeButton).not.toHaveAttribute('disabled')
+  await input.click(revokeButton)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(deletes).toBe(1)
+  await act(async () => {
+    revokeRefetch.release()
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(revokeButton).toHaveAttribute('aria-disabled', 'false'))
+})
+
+test('작성 키 발급 실패는 재조회 중에도 발급 버튼에 초점을 남기고 잠긴 동안 요청하지 않는다', async () => {
+  const postHeld = holdResponse()
+  const refetchHeld = holdResponse()
+  let gets = 0
+  let posts = 0
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json<KeyStatus | null>(null)
+      await refetchHeld.pending
+      return HttpResponse.json<KeyStatus | null>(null)
+    }),
+    http.post(keyPath, async () => {
+      posts += 1
+      await postHeld.pending
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const issueButton = await within(panel).findByRole('button', { name: '작성 키 발급' })
+  await input.click(issueButton)
+  await waitFor(() => expect(posts).toBe(1))
+  expect(issueButton).toHaveFocus()
+  expect(issueButton).toHaveAttribute('aria-disabled', 'true')
+  expect(issueButton).not.toHaveAttribute('disabled')
+  await input.click(issueButton)
+  expect(posts).toBe(1)
+  postHeld.release()
+  expect(
+    await within(panel).findByText('작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.'),
+  ).toHaveAttribute('role', 'alert')
+  await waitFor(() => expect(gets).toBe(2))
+  expect(issueButton).toHaveFocus()
+  expect(issueButton).toHaveAttribute('aria-disabled', 'true')
+  await input.click(issueButton)
+  expect(posts).toBe(1)
+  await act(async () => {
+    refetchHeld.release()
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(issueButton).toHaveAttribute('aria-disabled', 'false'))
+  expect(issueButton).toHaveFocus()
+})
+
+test('작성 키 확인 창은 백그라운드 상태 조회가 진행 중이어도 같은 사용자면 요청을 보낸다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const rotated: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+    secret: 'qwa_' + 'G'.repeat(44),
+  }
+  const statusHeld = holdResponse()
+  let gets = 0
+  let puts = 0
+  let current: KeyStatus = existing
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json(current)
+      await statusHeld.pending
+      return HttpResponse.json(current)
+    }),
+    http.put(keyPath, async ({ request }) => {
+      puts += 1
+      expect(await request.json()).toEqual({ keyId: existing.keyId })
+      current = { keyId: rotated.keyId, issuedAt: rotated.issuedAt }
+      return HttpResponse.json(rotated)
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await act(async () => {
+    void client.invalidateQueries({ queryKey: ['author-key-status', adminId] })
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(gets).toBe(2))
+  const submit = dialog.getByRole('button', { name: '교체' })
+  expect(submit).toHaveAttribute('aria-disabled', 'false')
+  await input.click(submit)
+  expect(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' })).toBeVisible()
+  expect(puts).toBe(1)
+  await act(async () => {
+    statusHeld.release()
+    await Promise.resolve()
+  })
+})
+
+test('작성 키 확인 창은 상태 조회가 실패한 뒤에도 같은 사용자면 요청을 보낸다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const rotated: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+    secret: 'qwa_' + 'H'.repeat(44),
+  }
+  let gets = 0
+  let puts = 0
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json(existing)
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+    http.put(keyPath, () => {
+      puts += 1
+      return HttpResponse.json(rotated)
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ['author-key-status', adminId] })
+  })
+  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  expect(screen.getByRole('dialog', { name: '작성 키를 교체할까요?' })).toBeVisible()
+  const submit = dialog.getByRole('button', { name: '교체' })
+  expect(submit).toHaveAttribute('aria-disabled', 'false')
+  await input.click(submit)
+  expect(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' })).toBeVisible()
+  expect(puts).toBe(1)
+})
+
+test('작성 키 확인 창을 연 뒤 이 탭 사용자가 달라지면 창을 닫고 다시 로그인 안내를 보인다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  let puts = 0
+  const keyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => HttpResponse.json(existing)),
+    http.put(keyPath, () => {
+      puts += 1
+      return HttpResponse.json(existing)
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  await input.click(dialog.getByRole('button', { name: '교체' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await within(panel).findByText('이 탭에서 다시 로그인한 뒤 시도하세요.')).toHaveAttribute('role', 'alert')
+  expect(puts).toBe(0)
+})
+
+for (const code of ['SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'] as const) {
+  test(`작성 키 상태 조회가 ${code}를 알리면 결과 창과 원문을 버리고 /me만 다시 읽는다`, async () => {
+    const issued: Issued = {
+      keyId: '11111111-1111-4111-8111-111111111111',
+      issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+      secret: 'qwa_status_session_expired_secret',
+    }
+    const keyPath = endpoint('/me/author-key')
+    const status = code === 'SESSION_EXPIRED' ? 401 : 403
+    const errorGate = holdResponse()
+    let getCalls = 0
+    let meCalls = 0
+    accountFixtures()
+    server.use(
+      http.get(endpoint('/me'), () => {
+        meCalls += 1
+        return HttpResponse.json(fullAdmin)
+      }),
+      http.get(keyPath, async () => {
+        getCalls += 1
+        if (getCalls === 1) return HttpResponse.json<KeyStatus | ContractError | null>(null)
+        await errorGate.pending
+        return HttpResponse.json<KeyStatus | ContractError | null>({ code, reason: code, retryable: false }, { status })
+      }),
+      http.post(keyPath, () => HttpResponse.json(issued, { status: 201 })),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const input = showRoute('/account', client)
+    const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+    await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
+    expect(dialog.getByText(issued.secret)).toBeVisible()
+    await waitFor(() => expect(getCalls).toBe(2))
+    const meCallsBefore = meCalls
+    errorGate.release()
+    expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+    expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.innerHTML).not.toContain(issued.secret)
+    expect(
+      JSON.stringify(
+        client
+          .getQueryCache()
+          .getAll()
+          .map((query) => query.state.data ?? null),
+      ),
+    ).not.toContain(issued.secret)
+    await waitFor(() => expect(meCalls).toBe(meCallsBefore + 1))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    })
+    expect(getCalls).toBe(2)
+    expect(meCalls).toBe(meCallsBefore + 1)
+    expect(within(panel).getByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+    expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
+  })
+}
+
+test('상태 조회가 계속 SESSION_EXPIRED여도 /me가 정상이면 조회가 반복되지 않고 다시 시도를 남긴다', async () => {
+  const keyPath = endpoint('/me/author-key')
+  let getCalls = 0
+  let meCalls = 0
+  accountFixtures()
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return HttpResponse.json(fullAdmin)
+    }),
+    http.get(keyPath, () => {
+      getCalls += 1
+      return HttpResponse.json<ContractError>(
+        { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+        { status: 401 },
+      )
+    }),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  const settledGets = getCalls
+  const settledMe = meCalls
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(getCalls).toBe(settledGets)
+  expect(meCalls).toBe(settledMe)
+  await input.click(within(panel).getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(getCalls).toBe(settledGets + 1))
+  await waitFor(() => expect(meCalls).toBe(settledMe + 1))
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(getCalls).toBe(settledGets + 1)
+  expect(meCalls).toBe(settledMe + 1)
+  expect(within(panel).getByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
+})
+
+test('작성 키 쓰기 성공은 재조회를 기다리지 않고 상태 캐시를 바꾸며 원문을 캐시에 넣지 않는다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_optimistic_issue_secret',
+  }
+  const rotated: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 14, 25, 0).toISOString(),
+    secret: 'qwa_optimistic_rotate_secret',
+  }
+  const keyPath = endpoint('/me/author-key')
+  const issueGate = holdResponse()
+  const rotateGate = holdResponse()
+  const revokeGate = holdResponse()
+  let current: KeyStatus | null = null
+  let gets = 0
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json<KeyStatus | null>(null)
+      if (gets === 2) {
+        await issueGate.pending
+        return HttpResponse.json(current)
+      }
+      if (gets === 3) {
+        await rotateGate.pending
+        return HttpResponse.json<ContractError>(
+          { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+          { status: 503 },
+        )
+      }
+      if (gets === 4) return HttpResponse.json(current)
+      await revokeGate.pending
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+    http.post(keyPath, () => {
+      current = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+    http.put(keyPath, () => {
+      current = { keyId: rotated.keyId, issuedAt: rotated.issuedAt }
+      return HttpResponse.json(rotated)
+    }),
+    http.delete(keyPath, () => {
+      current = null
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  const issueDialog = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
+  await waitFor(() => expect(gets).toBe(2))
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
+    keyId: issued.keyId,
+    issuedAt: issued.issuedAt,
+  })
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain(issued.secret)
+  expect(within(panel).getByText(/키 ID/)).toHaveTextContent(issued.keyId)
+  expect(within(panel).queryByText('발급한 작성 키가 없습니다.')).toBeNull()
+  issueGate.release()
+  await waitFor(() => expect(client.getQueryState(['author-key-status', adminId])?.fetchStatus).toBe('idle'))
+  await input.click(issueDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(issueDialog.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  const rotateButton = await within(panel).findByRole('button', { name: '교체' })
+  await waitFor(() => expect(rotateButton).toHaveAttribute('aria-disabled', 'false'))
+  await input.click(rotateButton)
+  const rotateConfirm = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(rotateConfirm.getByRole('button', { name: '교체' }))
+  const rotateDialog = within(await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' }))
+  await waitFor(() => expect(gets).toBe(3))
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
+    keyId: rotated.keyId,
+    issuedAt: rotated.issuedAt,
+  })
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain(rotated.secret)
+  const rotatedLine = within(panel).getByText(/키 ID/)
+  expect(rotatedLine).toHaveTextContent(rotated.keyId)
+  expect(rotatedLine).not.toHaveTextContent(issued.keyId)
+  rotateGate.release()
+  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
+    keyId: rotated.keyId,
+    issuedAt: rotated.issuedAt,
+  })
+  await input.click(rotateDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
+  await input.click(rotateDialog.getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await input.click(await within(panel).findByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(gets).toBe(4))
+  const revokeButton = await within(panel).findByRole('button', { name: '폐기' })
+  await waitFor(() => expect(revokeButton).toHaveAttribute('aria-disabled', 'false'))
+  await input.click(revokeButton)
+  const revokeConfirm = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  await input.click(revokeConfirm.getByRole('button', { name: '폐기' }))
+  await waitFor(() => expect(gets).toBe(5))
+  expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  revokeGate.release()
+  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain(issued.secret)
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain(rotated.secret)
+})
+
+test('진행 중이던 상태 조회가 늦게 와도 쓰기 성공 응답의 상태를 덮지 않는다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_cancel_old_status_secret',
+  }
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  const oldGate = holdResponse()
+  const newGate = holdResponse()
+  let current: KeyStatus | null = null
+  let gets = 0
+  let posts = 0
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json<KeyStatus | null>(null)
+      if (gets === 2) {
+        await oldGate.pending
+        return HttpResponse.json<KeyStatus | null>(null)
+      }
+      await newGate.pending
+      return HttpResponse.json(current)
+    }),
+    http.post(keyPath, async () => {
+      posts += 1
+      await postGate.pending
+      current = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  await act(async () => {
+    void client.invalidateQueries({ queryKey: ['author-key-status', adminId] })
+    await Promise.resolve()
+  })
+  await waitFor(() => expect(gets).toBe(2))
+  postGate.release()
+  const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
+  await waitFor(() => expect(gets).toBeGreaterThanOrEqual(3))
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
+    keyId: issued.keyId,
+    issuedAt: issued.issuedAt,
+  })
+  await act(async () => {
+    oldGate.release()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
+    keyId: issued.keyId,
+    issuedAt: issued.issuedAt,
+  })
+  expect(within(panel).getByText(/키 ID/)).toHaveTextContent(issued.keyId)
+  newGate.release()
+  await waitFor(() => expect(client.getQueryState(['author-key-status', adminId])?.fetchStatus).toBe('idle'))
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
+    keyId: issued.keyId,
+    issuedAt: issued.issuedAt,
+  })
+  expect(dialog.getByText(issued.secret)).toBeVisible()
+})
+
+test('작성 키 요청 중 화면을 떠나면 성공을 원문 없는 토스트로 알리고 다시 들어올 때 이전 상태를 보이지 않는다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_left_screen_secret',
+  }
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  const refetchGate = holdResponse()
+  let current: KeyStatus | null = null
+  let posts = 0
+  let holdGet = false
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      if (holdGet) await refetchGate.pending
+      return HttpResponse.json<KeyStatus | null>(current)
+    }),
+    http.post(keyPath, async () => {
+      posts += 1
+      await postGate.pending
+      current = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  postGate.release()
+  const toastItem = await screen.findByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
+  expect(toastItem.closest('[data-sonner-toast]')).toHaveTextContent(
+    '작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.',
+  )
+  expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain(issued.secret)
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+  expect(client.getQueryState(['author-key-status', adminId])).toBeUndefined()
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain(issued.secret)
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  holdGet = true
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+  const returnedPanel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  expect(await within(returnedPanel).findByText('작성 키를 불러오는 중')).toBeVisible()
+  expect(within(returnedPanel).queryByText('발급한 작성 키가 없습니다.')).toBeNull()
+  await act(async () => {
+    refetchGate.release()
+    await Promise.resolve()
+  })
+  expect(await within(returnedPanel).findByText(/키 ID/)).toHaveTextContent(issued.keyId)
+})
+
+test('작성 키 폐기 요청 중 화면을 떠나면 폐기 토스트를 띄우고 다시 들어올 때 이전 키를 보이지 않는다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const keyPath = endpoint('/me/author-key')
+  const deleteGate = holdResponse()
+  const refetchGate = holdResponse()
+  let serverKey: KeyStatus | null = existing
+  let deletes = 0
+  let holdGet = false
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      if (holdGet) await refetchGate.pending
+      return HttpResponse.json<KeyStatus | null>(serverKey)
+    }),
+    http.delete(keyPath, async () => {
+      deletes += 1
+      await deleteGate.pending
+      serverKey = null
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '폐기' }))
+  const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '폐기' }))
+  await waitFor(() => expect(deletes).toBe(1))
+  fireEvent.click(screen.getByRole('link', { name: '홈', hidden: true }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  deleteGate.release()
+  const toastItem = await screen.findByText('작성 Agent 키를 폐기했습니다.')
+  expect(toastItem.closest('[data-sonner-toast]')).toHaveTextContent('작성 Agent 키를 폐기했습니다.')
+  expect(client.getQueryState(['author-key-status', adminId])).toBeUndefined()
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  holdGet = true
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+  const returnedPanel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  expect(await within(returnedPanel).findByText('작성 키를 불러오는 중')).toBeVisible()
+  expect(returnedPanel.textContent).not.toContain(existing.keyId)
+  await act(async () => {
+    refetchGate.release()
+    await Promise.resolve()
+  })
+  expect(await within(returnedPanel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+})
+
+test('작성 키 교체 요청 중 화면을 떠나면 안내 토스트를 띄우고 다시 들어올 때 이전 키를 보이지 않는다', async () => {
+  const existing: KeyStatus = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+  }
+  const rotated: Issued = {
+    keyId: '22222222-2222-4222-8222-222222222222',
+    issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+    secret: 'qwa_' + 'R'.repeat(44),
+  }
+  const keyPath = endpoint('/me/author-key')
+  const putGate = holdResponse()
+  const refetchGate = holdResponse()
+  let serverKey: KeyStatus | null = existing
+  let puts = 0
+  let holdGet = false
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      if (holdGet) await refetchGate.pending
+      return HttpResponse.json<KeyStatus | null>(serverKey)
+    }),
+    http.put(keyPath, async () => {
+      puts += 1
+      await putGate.pending
+      serverKey = { keyId: rotated.keyId, issuedAt: rotated.issuedAt }
+      return HttpResponse.json(rotated)
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '교체' }))
+  const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '교체' }))
+  await waitFor(() => expect(puts).toBe(1))
+  fireEvent.click(screen.getByRole('link', { name: '홈', hidden: true }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  putGate.release()
+  const toastItem = await screen.findByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
+  expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain(rotated.secret)
+  expect(client.getQueryState(['author-key-status', adminId])).toBeUndefined()
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  holdGet = true
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+  const returnedPanel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  expect(await within(returnedPanel).findByText('작성 키를 불러오는 중')).toBeVisible()
+  expect(returnedPanel.textContent).not.toContain(existing.keyId)
+  await act(async () => {
+    refetchGate.release()
+    await Promise.resolve()
+  })
+  expect(await within(returnedPanel).findByText(/키 ID/)).toHaveTextContent(rotated.keyId)
+})
+
+test('작성 키 요청 중 화면을 떠난 뒤 실패하면 화면과 같은 실패 문구를 토스트로 알린다', async () => {
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  let posts = 0
+  accountFixtures()
+  server.use(
+    http.post(keyPath, async () => {
+      posts += 1
+      await postGate.pending
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  postGate.release()
+  const toastItem = await screen.findByText('작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.')
+  expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain('qwa_')
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state.data ?? null),
+    ),
+  ).not.toContain('qwa_')
+})
+
+test('A의 요청 중 세션이 B로 바뀌면 늦은 발급 성공은 토스트·캐시·재조회를 하지 않는다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_other_session_secret',
+  }
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  let signedIn: CurrentUser = fullAdmin
+  let posts = 0
+  let gets = 0
+  accountFixtures()
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(signedIn)),
+    http.get(keyPath, () => {
+      gets += 1
+      return HttpResponse.json<KeyStatus | null>(null)
+    }),
+    http.post(keyPath, async () => {
+      posts += 1
+      await postGate.pending
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panelA = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panelA).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  signedIn = { ...fullAdmin, id: memberId, email: 'other@example.org' }
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(await screen.findByText('other@example.org')).toBeVisible()
+  expect(tabUser()).toBe(adminId)
+  await waitFor(() => expect(client.getQueryState(['author-key-status', memberId])?.fetchStatus).toBe('idle'))
+  const getsBefore = gets
+  postGate.release()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(gets).toBe(getsBefore)
+  expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+})
+
+test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 B의 세션과 화면을 건드리지 않는다', async () => {
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  let signedIn: CurrentUser = fullAdmin
+  let posts = 0
+  let meCalls = 0
+  accountFixtures()
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return HttpResponse.json(signedIn)
+    }),
+    http.get(keyPath, () => HttpResponse.json<KeyStatus | null>(null)),
+    http.post(keyPath, async () => {
+      posts += 1
+      if (posts === 1) {
+        await postGate.pending
+        return HttpResponse.json<ContractError | Issued>(
+          { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+          { status: 401 },
+        )
+      }
+      return HttpResponse.json<ContractError | Issued>(
+        {
+          keyId: '22222222-2222-4222-8222-222222222222',
+          issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+          secret: 'qwa_b_session_secret',
+        },
+        { status: 201 },
+      )
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panelA = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panelA).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  signedIn = { ...fullAdmin, id: memberId, email: 'other@example.org' }
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(await screen.findByText('other@example.org')).toBeVisible()
+  await waitFor(() => expect(client.getQueryState(['author-key-status', memberId])?.fetchStatus).toBe('idle'))
+  const meBefore = meCalls
+  postGate.release()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(screen.getByText('other@example.org')).toBeVisible()
+  expect(meCalls).toBe(meBefore)
+  expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
+  expect(screen.queryByText('작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.')).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+})
+
+test('떠난 뒤 늦게 온 발급 성공이 이미 폐기한 상태를 덮지 않는다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_late_issue_secret',
+  }
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  let serverKey: KeyStatus | null = null
+  let posts = 0
+  let deletes = 0
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => HttpResponse.json(serverKey)),
+    http.post(keyPath, async () => {
+      posts += 1
+      serverKey = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      await postGate.pending
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+    http.delete(keyPath, () => {
+      deletes += 1
+      serverKey = null
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  let panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+  panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const revokeButton = await within(panel).findByRole('button', { name: '폐기' })
+  await waitFor(() => expect(revokeButton).toHaveAttribute('aria-disabled', 'false'))
+  await input.click(revokeButton)
+  const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '폐기' }))
+  await waitFor(() => expect(deletes).toBe(1))
+  expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  postGate.release()
+  expect(await screen.findByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeVisible()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(within(panel).getByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+})
+
+test('쓰기 뒤 상태 조회가 버튼을 없애면 초점이 있던 버튼 대신 카드 제목으로 옮긴다', async () => {
+  for (const mode of ['failure', 'empty'] as const) {
+    cleanup()
+    toast.dismiss()
+    server.resetHandlers()
+    sessionStorage.clear()
+    const existing: KeyStatus = {
+      keyId: '11111111-1111-4111-8111-111111111111',
+      issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    }
+    const keyPath = endpoint('/me/author-key')
+    const refetchGate = holdResponse()
+    let gets = 0
+    accountFixtures()
+    server.use(
+      http.get(keyPath, async () => {
+        gets += 1
+        if (gets === 1) return HttpResponse.json(existing)
+        await refetchGate.pending
+        if (mode === 'failure') {
+          return HttpResponse.json<ContractError>(
+            { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+            { status: 503 },
+          )
+        }
+        return HttpResponse.json<KeyStatus | null>(null)
+      }),
+      http.put(keyPath, () =>
+        HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+          { status: 409 },
+        ),
+      ),
+    )
+    const input = showRoute('/account')
+    const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+    const rotateButton = await within(panel).findByRole('button', { name: '교체' })
+    await input.click(rotateButton)
+    const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 교체할까요?' }))
+    await input.click(confirm.getByRole('button', { name: '교체' }))
+    expect(await within(panel).findByText('작성 키 상태를 다시 확인하세요.')).toHaveAttribute('role', 'alert')
+    await waitFor(() => expect(gets).toBe(2))
+    expect(rotateButton).toHaveFocus()
+    await act(async () => {
+      refetchGate.release()
+      await Promise.resolve()
+    })
+    if (mode === 'failure') {
+      expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+    } else {
+      expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+    }
+    await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
+  }
+
+  cleanup()
+  toast.dismiss()
+  server.resetHandlers()
+  sessionStorage.clear()
+  const retryGate = holdResponse()
+  let retryGets = 0
+  const retryKeyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(retryKeyPath, async () => {
+      retryGets += 1
+      if (retryGets === 1) {
+        return HttpResponse.json<KeyStatus | ContractError | null>(
+          { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+          { status: 503 },
+        )
+      }
+      await retryGate.pending
+      return HttpResponse.json<KeyStatus | null>(null)
+    }),
+  )
+  const retryInput = showRoute('/account')
+  const retryPanel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const retryButton = await within(retryPanel).findByRole('button', { name: '다시 시도' })
+  expect(await within(retryPanel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  await retryInput.click(retryButton)
+  await waitFor(() => expect(retryGets).toBe(2))
+  expect(await within(retryPanel).findByText('작성 키를 불러오는 중')).toBeVisible()
+  await waitFor(() => expect(within(retryPanel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
+  await act(async () => {
+    retryGate.release()
+    await Promise.resolve()
+  })
+  expect(await within(retryPanel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(within(retryPanel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
+})
+
+test('쓰기 뒤 상태 조회가 실패해도 사용자가 초점을 옮겼으면 그대로 둔다', async () => {
+  const keyPath = endpoint('/me/author-key')
+  const refetchGate = holdResponse()
+  let gets = 0
+  accountFixtures()
+  server.use(
+    http.get(keyPath, async () => {
+      gets += 1
+      if (gets === 1) return HttpResponse.json<KeyStatus | ContractError | null>(null)
+      await refetchGate.pending
+      return HttpResponse.json<KeyStatus | ContractError | null>(
+        { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+        { status: 503 },
+      )
+    }),
+    http.post(keyPath, () =>
+      HttpResponse.json<ContractError>({ code: 'UNAVAILABLE', reason: 'offline', retryable: true }, { status: 503 }),
+    ),
+  )
+  const input = showRoute('/account')
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const issueButton = await within(panel).findByRole('button', { name: '작성 키 발급' })
+  await input.click(issueButton)
+  expect(
+    await within(panel).findByText('작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.'),
+  ).toHaveAttribute('role', 'alert')
+  await waitFor(() => expect(gets).toBe(2))
+  expect(issueButton).toHaveFocus()
+  const currentField = screen.getByLabelText('현재 암호')
+  currentField.focus()
+  expect(currentField).toHaveFocus()
+  await act(async () => {
+    refetchGate.release()
+    await Promise.resolve()
+  })
+  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).not.toHaveFocus())
+  expect(currentField).toHaveFocus()
 })
