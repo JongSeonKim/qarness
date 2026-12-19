@@ -83,6 +83,7 @@ interface HelpContextValue {
   rowRefs: RefObject<Map<string, HTMLAnchorElement>>
   focusMemoryRef: RefObject<string | null>
   failed: boolean
+  applyPendingFocus: () => void
   openTopic: (topicId: string) => void
   openSymptom: (anchor: string) => void
   showList: () => void
@@ -240,6 +241,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>())
   const focusMemoryRef = useRef<string | null>(null)
   const addressFocusRef = useRef<AddressFocusTarget | null>(null)
+  const pendingFocusRef = useRef<AddressFocusTarget | null>(null)
   const previousHashRef = useRef<string | null>(null)
   const listScrollRef = useRef(0)
   const searchId = useId()
@@ -313,33 +315,50 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   const applyAddressFocus = useCallback(
     (target: AddressFocusTarget) => {
       if (target.kind === 'search') {
-        searchRef.current?.focus()
-        return
+        const search = searchRef.current
+        if (!search) return false
+        search.focus()
+        return true
       }
       if (target.kind === 'topic') {
-        topicHeadingRef.current?.focus()
-        return
+        const heading = topicHeadingRef.current
+        if (!heading) return false
+        heading.focus()
+        return true
       }
       if (target.kind === 'detail') {
-        detailHeadingRef.current?.focus()
-        return
+        const heading = detailHeadingRef.current
+        if (!heading) return false
+        heading.focus()
+        return true
       }
       if (target.kind === 'notice') {
-        noticeRef.current?.focus()
-        return
+        const notice = noticeRef.current
+        if (!notice) return false
+        notice.focus()
+        return true
       }
       const row = rowRefs.current.get(target.anchor)
       if (!row) {
-        searchRef.current?.focus()
-        return
+        const search = searchRef.current
+        if (!search) return false
+        search.focus()
+        return true
       }
       row.focus({ preventScroll: true })
       const element = scrollElement()
       if (element) element.scrollTop = listScrollRef.current
       else window.scrollTo(0, listScrollRef.current)
+      return true
     },
     [scrollElement],
   )
+
+  const applyPendingFocus = useCallback(() => {
+    const target = pendingFocusRef.current
+    if (!target) return
+    if (applyAddressFocus(target)) pendingFocusRef.current = null
+  }, [applyAddressFocus])
 
   useLayoutEffect(() => {
     if (!documentModel) return
@@ -372,14 +391,19 @@ export function HelpProvider({ children }: { children: ReactNode }) {
       target = { kind: 'notice' }
     }
     addressFocusRef.current = target
-    if (target) applyAddressFocus(target)
+    if (!target) {
+      pendingFocusRef.current = null
+      return
+    }
+    if (applyAddressFocus(target)) pendingFocusRef.current = null
+    else pendingFocusRef.current = target
   }, [addressHash, applyAddressFocus, documentModel, narrow, reasonTarget, selection.topicId, symptomMap, topicMap])
 
   useEffect(() => {
     const onHashChange = () => {
       if (document.activeElement !== document.body && document.activeElement !== document.documentElement) return
       const target = addressFocusRef.current
-      if (target) applyAddressFocus(target)
+      if (target && !applyAddressFocus(target)) pendingFocusRef.current = target
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
@@ -481,6 +505,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
         rowRefs,
         focusMemoryRef,
         failed,
+        applyPendingFocus,
         openTopic,
         openSymptom,
         showList,
@@ -813,7 +838,11 @@ function CommandTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'commands' 
 
 export function HelpPage({ layout }: { layout: HelpLayout }) {
   const help = useHelp()
-  const { document: helpDocument, selection, rootRef, failed, focusMemoryRef } = help
+  const { document: helpDocument, selection, rootRef, failed, focusMemoryRef, applyPendingFocus } = help
+
+  useLayoutEffect(() => {
+    if (helpDocument) applyPendingFocus()
+  }, [applyPendingFocus, helpDocument, selection])
 
   useLayoutEffect(() => {
     const key = focusMemoryRef.current
