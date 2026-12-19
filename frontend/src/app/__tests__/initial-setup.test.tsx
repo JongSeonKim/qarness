@@ -399,18 +399,37 @@ test.each([
     show('/environment')
     expect(await screen.findByText(installation)).toBeVisible()
     expect(screen.getByText(update)).toBeVisible()
+    expect(screen.getByRole('link', { name: '설치 안내' })).toHaveAttribute('href', '/settings/help#s-install')
     if (result.installations.length > 0) {
       expect(screen.getByText('platform-a · v1')).toBeVisible()
     }
     if (result.update?.phase === 'failed') {
-      expect(screen.getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
+      const updateCard = screen
+        .getByRole('heading', { level: 2, name: '갱신과 복구 정보' })
+        .closest<HTMLElement>('section')
+      expect(updateCard).not.toBeNull()
+      expect(within(updateCard!).getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
         'href',
         '/settings/help#update-recovery',
       )
     }
-    expect(screen.getByText('연결된 실행 환경이 없습니다.')).toBeVisible()
+    expect(screen.getByText('연결된 PC가 없습니다.')).toBeVisible()
   },
 )
+
+test('연결되지 않은 실행 환경은 연결 상태 카드와 설치 도움말을 보여 준다', async () => {
+  server.use(
+    http.get(endpoint('/me/daemon'), () => HttpResponse.json(none)),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
+  )
+  const { input } = show('/environment')
+  const card = (await screen.findByRole('heading', { level: 2, name: '연결 상태' })).closest<HTMLElement>('section')
+  expect(card).not.toBeNull()
+  expect(within(card!).getByText('연결 안 됨')).toBeVisible()
+  expect(within(card!).getByText('연결된 PC가 없습니다.')).toBeVisible()
+  await input.click(within(card!).getByRole('link', { name: '도움말 보기' }))
+  expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
+})
 
 test('상단바 도움말은 같은 공개 본문을 일반 세션의 앱 틀 안에서 연다', async () => {
   server.use(
