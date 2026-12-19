@@ -1,4 +1,4 @@
-# qarness-bmad 46ca4f9 Project/initiative-qarness-web-daemon/tickets/epic-auto-review-and-proposals/arch-epic-auto-review-and-proposals/contract-tests.yaml
+# qarness-bmad e0ad9dd Project/initiative-qarness-web-daemon/tickets/epic-auto-review-and-proposals/arch-epic-auto-review-and-proposals/contract-tests.yaml
 fixtures:
   round: &round 01010101-0101-4101-8101-010101010101
   id: &id 02020202-0202-4202-8202-020202020202
@@ -31,7 +31,7 @@ fixtures:
     canDecide: true
   reviewed: &reviewed
     <<: *summary
-    proposalId: 06060606-0606-4606-8606-060606060606
+    proposalId: &reviewId 06060606-0606-4606-8606-060606060606
     proposalKey: P-19
     submitterKind: review_agent
     originRoundId: *round
@@ -58,6 +58,8 @@ fixtures:
   applied: &applied {id: *asset, key: QA-104, revision: 1}
   approved: &approved {proposalId: *id, state: approved, decidedBy: *human, decidedAt: *at, rejectionReason: null, applied: *applied}
   rejected: &rejected {<<: *approved, state: rejected, applied: null, rejectionReason: 중복}
+  approvedRow: &approvedRow {<<: [*approved, *summary], canDecide: false, decidedByEmail: &email decider@example.org}
+  rejectedRow: &rejectedRow {<<: [*rejected, *reviewed], proposalId: *reviewId, canDecide: false, decidedByEmail: *email}
   approve: &approve {decision: approve}
   reject: &reject {decision: reject, reason: 중복}
 
@@ -69,7 +71,12 @@ cases:
   - [ProposalQuery, false, {tab: approved}]
   - [ProposalList, true, {items: [*summary]}]
   - [ProposalList, true, {items: [*reviewed, *summary]}]
-  - [ProposalList, true, {items: [{<<: [*rejected, *summary], canDecide: false}]}]
+  - [ProposalList, true, {items: [*rejectedRow, *approvedRow]}]
+  - [ProposalList, false, {items: [{<<: [*rejected, *summary], canDecide: false}]}]
+  - [ProposalList, false, {items: [{<<: *approvedRow, decidedByEmail: null}]}]
+  - [ProposalList, false, {items: [{<<: *rejectedRow, decidedByEmail: invalid}]}]
+  - [ProposalList, false, {items: [{<<: *summary, decidedByEmail: *email}]}]
+  - [ProposalList, false, {items: [{<<: *reviewed, decidedByEmail: null}]}]
   - [ProposalList, false, {items: [*reviewed, {<<: *summary, submitterKind: null}]}]
   - [Proposal, true, *review]
   - [Proposal, true, *author]
@@ -78,8 +85,14 @@ cases:
   - [Proposal, false, {<<: *change, current: {<<: *base, savedAt: *at}}]
   - [Proposal, true, {<<: *change, replacement: {<<: *tool, bodyMarkdown: ''}, base: {<<: *base, bodyMarkdown: ''}, current: {<<: *base, bodyMarkdown: ''}}]
   - [Proposal, true, {<<: *change, current: {<<: *base, revision: 4}}]
-  - [Proposal, true, {<<: [*approved, *author], canDecide: false}]
-  - [Proposal, false, {<<: [*approved, *author], canDecide: true}]
+  - [Proposal, true, {<<: [*approvedRow, *author]}]
+  - [Proposal, true, {<<: [*rejectedRow, *review]}]
+  - [Proposal, false, {<<: [*approvedRow, *author], canDecide: true}]
+  - [Proposal, false, {<<: [*approved, *author], canDecide: false}]
+  - [Proposal, false, {<<: [*rejectedRow, *review], decidedByEmail: null}]
+  - [Proposal, false, {<<: [*approvedRow, *author], decidedByEmail: *human}]
+  - [Proposal, false, {<<: *author, decidedByEmail: *email}]
+  - [Proposal, false, {<<: *review, decidedByEmail: null}]
   - [Proposal, false, {<<: *review, submitterKind: null}]
   - [Proposal, false, {<<: *review, submitterKind: orchestrator}]
   - [Proposal, false, {<<: *author, submitterKind: human}]
@@ -98,12 +111,28 @@ cases:
   - [ProposalDecision, false, {decision: approve, baseRevision: 4}]
   - [ProposalDecision, false, {decision: approve, replacement: *case}]
   - [ProposalDecision, false, {decision: approve, decidedBy: *human}]
+  - [ProposalDecision, false, {<<: *approve, decidedByEmail: *email}]
   - [DecisionResult, true, *approved]
+  - [DecisionResult, false, {<<: *approved, decidedByEmail: *email}]
+  - [DecisionResult, false, {<<: *rejected, decidedByEmail: null}]
   - [DecisionResult, true, *rejected]
   - [DecisionResult, false, {<<: *approved, applied: null}]
   - [DecisionResult, false, {<<: *approved, rejectionReason: 중복}]
   - [DecisionResult, false, {<<: *rejected, applied: *applied}]
   - [DecisionResult, false, {<<: *rejected, rejectionReason: null}]
+
+# [읽을 행, 조회 시점의 사람 계정, 계정 조회 횟수, 행별 이메일]
+# 대기 행은 이메일 필드 자체를 생략한다. 같은 결정자는 한 번만 조회한다.
+decision_emails:
+  - [[], {}, 0, []]
+  - [[*summary, *reviewed], {}, 0, []]
+  - [[*approvedRow], { *human : {status: active, email_norm: current@example.org}}, 1, [current@example.org]]
+  - [[*rejectedRow, *approvedRow], { *human : {status: disabled, email_norm: *email}}, 1, [*email, *email]]
+  - - [*rejectedRow, {<<: *approvedRow, decidedBy: &otherHuman 07070707-0707-4707-8707-070707070707}]
+    - *human : {status: disabled, email_norm: *email}
+      *otherHuman : {status: active, email_norm: other@example.org}
+    - 1
+    - [*email, other@example.org]
 
 # [거절 사유의 유니코드 코드 포인트 수, 허용]
 reason_lengths: [[0, false], [1, true], [1000, true], [1001, false]]
