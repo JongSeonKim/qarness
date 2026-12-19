@@ -183,6 +183,7 @@ export function AuthorKey({
           if (sameUser) setNotice('작성 Agent 키를 폐기했습니다.')
           revalidateStatus()
         } else if (currentSessionUserId() === userId) {
+          client.removeQueries({ queryKey, exact: true, type: 'inactive' })
           toast('작성 Agent 키를 폐기했습니다.')
           revalidateStatus()
         }
@@ -204,6 +205,7 @@ export function AuthorKey({
         }
         revalidateStatus()
       } else if (currentSessionUserId() === userId) {
+        client.removeQueries({ queryKey, exact: true, type: 'inactive' })
         toast('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
         revalidateStatus()
       }
