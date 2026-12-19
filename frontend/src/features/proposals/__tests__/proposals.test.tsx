@@ -9,7 +9,7 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { CurrentUser, DecisionResult, Proposal, ProposalList, ProposalSummary, ToolOutput } from '@/api/schema.gen'
+import type { CurrentUser, DecisionResult, Proposal, ProposalList, ProposalSummary, ToolDetail } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -181,8 +181,16 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
     }),
     http.get(endpoint(`/projects/${project.id}/tools/${applied.id}`), ({ request }) => {
       expect(new URL(request.url).searchParams.get('rev')).toBe('3')
-      return HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' })
+      return HttpResponse.json<ToolDetail>({
+        savedByEmail: user.email,
+        savedAt: '2026-12-18T00:00:00Z',
+        ...definition,
+        ...applied,
+        bodyMarkdown: '승인 당시 내용',
+      })
     }),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
   )
   const input = await showList('/proposals')
   await input.click(await screen.findByRole('link', { name: 'P-18' }))
@@ -205,6 +213,7 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
     expect(within(decisionLine).getByText('12. 15. 14:20')).toBeVisible()
     expect(screen.queryByText(user.id)).not.toBeInTheDocument()
     await input.click(link)
+    expect(await screen.findByRole('heading', { name: '브라우저', level: 1 })).toBeVisible()
     expect(await screen.findByText('승인 당시 내용')).toBeVisible()
   } finally {
     detailResponse.release()
@@ -235,8 +244,16 @@ test('승인 뒤 결과 링크로 나갔다가 다시 읽기 전에 돌아와도
       return HttpResponse.json(approved)
     }),
     http.get(endpoint(`/projects/${project.id}/tools/${applied.id}`), () =>
-      HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' }),
+      HttpResponse.json<ToolDetail>({
+        savedByEmail: user.email,
+        savedAt: '2026-12-18T00:00:00Z',
+        ...definition,
+        ...applied,
+        bodyMarkdown: '승인 당시 내용',
+      }),
     ),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
   )
   const { queryClient, input, router } = show(`/proposals/${proposalId}?project=${project.id}`)
   await waitForProjects(queryClient, user.id)
@@ -246,6 +263,7 @@ test('승인 뒤 결과 링크로 나갔다가 다시 읽기 전에 돌아와도
     await waitFor(() => expect(detailRequests).toBe(1))
     const link = screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })
     await input.click(link)
+    expect(await screen.findByRole('heading', { name: '브라우저', level: 1 })).toBeVisible()
     expect(await screen.findByText('승인 당시 내용')).toBeVisible()
     act(() => router.history.back())
     expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()

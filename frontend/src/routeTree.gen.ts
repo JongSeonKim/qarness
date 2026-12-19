@@ -31,7 +31,9 @@ import { Route as ToolsNewRouteImport } from './routes/tools/new'
 import { Route as AdminProjectsIndexRouteImport } from './routes/admin/projects/index'
 import { Route as AdminProjectsProjectIdRouteImport } from './routes/admin/projects/$projectId'
 import { Route as AdminProjectsNewRouteImport } from './routes/admin/projects/new'
+import { Route as TcsCaseIdIndexRouteImport } from './routes/tcs/$caseId/index'
 import { Route as TcsCaseIdEditRouteImport } from './routes/tcs/$caseId/edit'
+import { Route as ToolsToolIdIndexRouteImport } from './routes/tools/$toolId/index'
 import { Route as ToolsToolIdEditRouteImport } from './routes/tools/$toolId/edit'
 
 const IndexRoute = IndexRouteImport.update({
@@ -144,9 +146,19 @@ const AdminProjectsNewRoute = AdminProjectsNewRouteImport.update({
   path: '/admin/projects/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TcsCaseIdIndexRoute = TcsCaseIdIndexRouteImport.update({
+  id: '/tcs/$caseId/',
+  path: '/tcs/$caseId/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TcsCaseIdEditRoute = TcsCaseIdEditRouteImport.update({
   id: '/tcs/$caseId/edit',
   path: '/tcs/$caseId/edit',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ToolsToolIdIndexRoute = ToolsToolIdIndexRouteImport.update({
+  id: '/tools/$toolId/',
+  path: '/tools/$toolId/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ToolsToolIdEditRoute = ToolsToolIdEditRouteImport.update({
@@ -180,6 +192,8 @@ export interface FileRoutesByFullPath {
   '/tcs/$caseId/edit': typeof TcsCaseIdEditRoute
   '/tools/$toolId/edit': typeof ToolsToolIdEditRoute
   '/admin/projects/': typeof AdminProjectsIndexRoute
+  '/tcs/$caseId/': typeof TcsCaseIdIndexRoute
+  '/tools/$toolId/': typeof ToolsToolIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -206,6 +220,8 @@ export interface FileRoutesByTo {
   '/tcs/$caseId/edit': typeof TcsCaseIdEditRoute
   '/tools/$toolId/edit': typeof ToolsToolIdEditRoute
   '/admin/projects': typeof AdminProjectsIndexRoute
+  '/tcs/$caseId': typeof TcsCaseIdIndexRoute
+  '/tools/$toolId': typeof ToolsToolIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -233,6 +249,8 @@ export interface FileRoutesById {
   '/tcs/$caseId/edit': typeof TcsCaseIdEditRoute
   '/tools/$toolId/edit': typeof ToolsToolIdEditRoute
   '/admin/projects/': typeof AdminProjectsIndexRoute
+  '/tcs/$caseId/': typeof TcsCaseIdIndexRoute
+  '/tools/$toolId/': typeof ToolsToolIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -261,6 +279,8 @@ export interface FileRouteTypes {
     | '/tcs/$caseId/edit'
     | '/tools/$toolId/edit'
     | '/admin/projects/'
+    | '/tcs/$caseId/'
+    | '/tools/$toolId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -287,6 +307,8 @@ export interface FileRouteTypes {
     | '/tcs/$caseId/edit'
     | '/tools/$toolId/edit'
     | '/admin/projects'
+    | '/tcs/$caseId'
+    | '/tools/$toolId'
   id:
     | '__root__'
     | '/'
@@ -313,6 +335,8 @@ export interface FileRouteTypes {
     | '/tcs/$caseId/edit'
     | '/tools/$toolId/edit'
     | '/admin/projects/'
+    | '/tcs/$caseId/'
+    | '/tools/$toolId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -340,6 +364,8 @@ export interface RootRouteChildren {
   TcsCaseIdEditRoute: typeof TcsCaseIdEditRoute
   ToolsToolIdEditRoute: typeof ToolsToolIdEditRoute
   AdminProjectsIndexRoute: typeof AdminProjectsIndexRoute
+  TcsCaseIdIndexRoute: typeof TcsCaseIdIndexRoute
+  ToolsToolIdIndexRoute: typeof ToolsToolIdIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -498,11 +524,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminProjectsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tcs/$caseId/': {
+      id: '/tcs/$caseId/'
+      path: '/tcs/$caseId'
+      fullPath: '/tcs/$caseId/'
+      preLoaderRoute: typeof TcsCaseIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tcs/$caseId/edit': {
       id: '/tcs/$caseId/edit'
       path: '/tcs/$caseId/edit'
       fullPath: '/tcs/$caseId/edit'
       preLoaderRoute: typeof TcsCaseIdEditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tools/$toolId/': {
+      id: '/tools/$toolId/'
+      path: '/tools/$toolId'
+      fullPath: '/tools/$toolId/'
+      preLoaderRoute: typeof ToolsToolIdIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tools/$toolId/edit': {
@@ -540,6 +580,8 @@ const rootRouteChildren: RootRouteChildren = {
   TcsCaseIdEditRoute: TcsCaseIdEditRoute,
   ToolsToolIdEditRoute: ToolsToolIdEditRoute,
   AdminProjectsIndexRoute: AdminProjectsIndexRoute,
+  TcsCaseIdIndexRoute: TcsCaseIdIndexRoute,
+  ToolsToolIdIndexRoute: ToolsToolIdIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

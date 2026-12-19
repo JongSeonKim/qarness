@@ -10,7 +10,7 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { testCases } from '@/api/catalog'
-import type { CaseOutput, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
+import type { CaseDetail, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 
@@ -102,7 +102,9 @@ const toolDetail = (entry: ToolListItem): ToolDetail => ({
   bodyMarkdown: entry.bodyMarkdown,
 })
 
-const caseOutput = (item: CatalogItem): CaseOutput => ({
+const caseOutput = (item: CatalogItem): CaseDetail => ({
+  savedByEmail: user.email,
+  savedAt: '2026-12-16T04:00:00Z',
   id: item.id,
   key: item.key,
   name: item.name,
@@ -118,6 +120,7 @@ const server = setupServer(
   http.get(endpoint('/projects'), () => HttpResponse.json([project])),
   http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(mainCases)),
   http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+  http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json({ items: [] })),
   http.get(endpoint(`/projects/${project.id}/test-cases/${loginCase.id}`), () =>
     HttpResponse.json(caseOutput(loginCase)),
   ),
@@ -362,7 +365,7 @@ test('모든 조건 해제와 Tool 검색어 지우기는 조건을 모두 푼 �
   await waitFor(() => expect(searchParams(second.router).get('q')).toBeNull())
 })
 
-test('조건을 건 TC 목록에서 편집 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
+test('조건을 건 TC 목록에서 상세 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
   let cases = mainCases
   server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(cases)))
   const { input, router } = show(`/tcs?project=${project.key}&q=로그인&tool=${toolOrderId}`)
@@ -371,9 +374,7 @@ test('조건을 건 TC 목록에서 편집 화면에 갔다가 뒤로 가면 조
   expect(screen.getByRole('status')).toHaveTextContent('1 / 4개')
 
   await input.click(link)
-  expect(
-    await screen.findByRole('heading', { name: `${loginCase.key} ${loginCase.name} 편집`, level: 1 }),
-  ).toBeVisible()
+  expect(await screen.findByRole('heading', { name: loginCase.name, level: 1 })).toBeVisible()
   act(() => router.history.back())
 
   const restored = await screen.findByRole('link', { name: loginCase.name })
@@ -390,9 +391,7 @@ test('조건을 건 TC 목록에서 편집 화면에 갔다가 뒤로 가면 조
   expect(await screen.findByRole('link', { name: loginCase.name })).toBeVisible()
 
   act(() => router.history.forward())
-  expect(
-    await screen.findByRole('heading', { name: `${loginCase.key} ${loginCase.name} 편집`, level: 1 }),
-  ).toBeVisible()
+  expect(await screen.findByRole('heading', { name: loginCase.name, level: 1 })).toBeVisible()
   act(() => router.history.back())
   const restoredAfterReplace = await screen.findByRole('link', { name: loginCase.name })
   expect(screen.getByRole('status')).toHaveTextContent('1 / 1개')
@@ -406,9 +405,7 @@ test('앞으로 가기로 다시 연 목록에서는 누른 링크로 초점을 
   const { input, router } = show(path, [`/tools?project=${project.key}`, path])
   const link = await screen.findByRole('link', { name: loginCase.name })
   await input.click(link)
-  expect(
-    await screen.findByRole('heading', { name: `${loginCase.key} ${loginCase.name} 편집`, level: 1 }),
-  ).toBeVisible()
+  expect(await screen.findByRole('heading', { name: loginCase.name, level: 1 })).toBeVisible()
   act(() => router.history.back())
   await waitFor(() => expect(screen.getByRole('link', { name: loginCase.name })).toHaveFocus())
 
@@ -578,7 +575,7 @@ test('캐시 목록에 참조가 없어도 재조회가 끝나기 전에는 주�
   expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('전체')
 })
 
-test('조건을 건 Tool 목록에서 편집 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
+test('조건을 건 Tool 목록에서 상세 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
   const selected = toolCases[1]!
   server.use(
     http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(toolCases)),
@@ -589,7 +586,7 @@ test('조건을 건 Tool 목록에서 편집 화면에 갔다가 뒤로 가면 �
   expect(screen.getByRole('status')).toHaveTextContent('1 / 3개')
 
   await input.click(link)
-  expect(await screen.findByRole('heading', { name: `${selected.name} 편집`, level: 1 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: selected.name, level: 1 })).toBeVisible()
   act(() => router.history.back())
 
   const restored = await screen.findByRole('link', { name: selected.name })
