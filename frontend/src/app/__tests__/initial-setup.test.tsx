@@ -148,7 +148,7 @@ test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다'
     }),
   )
   const { input } = show('/tools')
-  await input.click(await screen.findByRole('button', { name: 'Tool 정의 만들기' }))
+  await input.click(await screen.findByRole('button', { name: 'Tool 만들기' }))
   await input.type(screen.getByLabelText('이름'), '브라우저')
   await input.type(screen.getByLabelText('용도'), '화면 확인')
   const browser = screen.getByRole('combobox', { name: '브라우저 세션' })

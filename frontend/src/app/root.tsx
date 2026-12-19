@@ -76,10 +76,10 @@ export function Root() {
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
 
-  const proposalList = path === '/proposals' || path === '/proposals/'
+  const fillsHeight = ['/proposals', '/proposals/', '/tcs', '/tcs/', '/tools', '/tools/'].includes(path)
 
   return (
-    <div className={proposalList ? 'flex min-h-dvh flex-col' : 'contents'}>
+    <div className={fillsHeight ? 'flex min-h-dvh flex-col' : 'contents'}>
       <header className="top-bar">
         <nav aria-label="콘솔">
           <Link to="/">qarness-web</Link>
@@ -115,7 +115,7 @@ export function Root() {
       <div
         className={[
           'mx-auto grid max-w-[1440px] md:grid-cols-[11rem_minmax(0,1fr)]',
-          proposalList ? 'w-full flex-1 grid-rows-[auto_1fr] md:grid-rows-1' : '',
+          fillsHeight ? 'w-full flex-1 grid-rows-[auto_1fr] md:grid-rows-1' : '',
         ].join(' ')}
       >
         <nav
@@ -154,7 +154,7 @@ export function Root() {
             </div>
           )}
         </nav>
-        <main className={['content w-full min-w-0', proposalList ? 'flex flex-col' : ''].join(' ')}>
+        <main className={['content w-full min-w-0', fillsHeight ? 'flex flex-col' : ''].join(' ')}>
           <Outlet />
         </main>
       </div>
