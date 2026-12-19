@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 
+import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { CatalogPage } from '@/features/catalog/catalog-page'
 import { RevisionDetail } from '@/features/catalog/revision-detail'
@@ -11,9 +12,19 @@ export const Route = createFileRoute('/tools')({
     const {
       query: { data },
     } = useSession()
-    const { project, projectId, item, rev } = Route.useSearch()
+    const { project: currentProject, projects, projectsError, missingProject } = useProject()
+    const { projectId, item, rev } = Route.useSearch()
     if (data?.state === 'full' && projectId && item && rev)
       return <RevisionDetail userId={data.user.id} projectId={projectId} item={item} revision={rev} kind="tool" />
-    return data?.state === 'full' ? <CatalogPage key={project} user={data.user} selected={project} kind="tool" /> : null
+    return data?.state === 'full' ? (
+      <CatalogPage
+        user={data.user}
+        kind="tool"
+        project={currentProject}
+        projects={projects}
+        projectsError={projectsError}
+        missingProject={missingProject}
+      />
+    ) : null
   },
 })

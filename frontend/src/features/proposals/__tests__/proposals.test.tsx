@@ -393,7 +393,7 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
   expect(requests).toEqual([filters, { tab: 'decided' }])
   await input.click(screen.getByRole('button', { name: '필터 초기화' }))
   expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
-  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent(otherProject.name)
+  expect(screen.getByRole('button', { name: `${otherProject.name} · 프로젝트 선택` })).toBeVisible()
   expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('combobox', { name: '대상' })).toHaveTextContent('전체')
   expect(screen.getByRole('combobox', { name: '제출 주체' })).toHaveTextContent('전체')
@@ -403,16 +403,26 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
   )
 })
 
-test('고른 프로젝트가 없는 프로젝트 주소로 바뀌면 프로젝트 선택을 표시한다', async () => {
+test('고른 프로젝트가 없는 프로젝트 주소에서는 안내를 보이고 사이드바에서 프로젝트를 고르면 목록을 보여 준다', async () => {
+  const listRequests = vi.fn()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json<ProposalList>({ items: [] })),
+    http.get(endpoint(`/projects/${project.id}/proposals`), () => {
+      listRequests()
+      return HttpResponse.json<ProposalList>({ items: [proposal] })
+    }),
   )
   const { queryClient, input, router } = show('/proposals?project=missing')
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('combobox', { name: '프로젝트' }))
-  const projectListbox = await screen.findByRole('listbox', { name: '프로젝트' })
-  await input.click(within(projectListbox).getByRole('option', { name: project.name }))
-  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent(project.name)
+  expect(await screen.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
+  expect(screen.getByText('사이드바에서 다른 프로젝트를 선택하세요.')).toBeVisible()
+  expect(listRequests).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: '프로젝트 선택' })).toBeVisible()
+  expect(screen.queryByRole('combobox', { name: '프로젝트' })).not.toBeInTheDocument()
+  await input.click(screen.getByRole('button', { name: '프로젝트 선택' }))
+  const menu = await screen.findByRole('menu')
+  await input.click(within(menu).getByRole('menuitemradio', { name: project.name }))
+  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(router.state.location.search).toMatchObject({ project: project.id })
   await act(() =>
     router.navigate({
       to: '/proposals',
@@ -425,7 +435,8 @@ test('고른 프로젝트가 없는 프로젝트 주소로 바뀌면 프로젝�
       },
     }),
   )
-  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent('프로젝트 선택')
+  expect(await screen.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
+  expect(screen.getByRole('button', { name: '프로젝트 선택' })).toBeVisible()
 })
 
 test.each([

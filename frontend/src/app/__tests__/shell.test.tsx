@@ -308,21 +308,22 @@ test('시트를 연 채 넓혔다가 다시 좁히면 시트가 닫혀 있다', 
   expect(screen.queryByRole('dialog', { name: '사이드바' })).not.toBeInTheDocument()
 })
 
-test('선택 목록이 열려 있으면 단축키를 처리하지 않는다', async () => {
+test('프로젝트 목록이 열려 있으면 단축키를 처리하지 않는다', async () => {
   const project = { id: 'ed2dedf8-825e-494c-a377-dbd662dd3739', key: 'QA', name: '프로젝트', tcCount: 0 }
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
     http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
   )
   const { input } = renderAt('/tcs?project=QA')
-  await input.click(await screen.findByRole('combobox', { name: '프로젝트' }))
-  const listbox = await screen.findByRole('listbox', { name: '프로젝트' })
-  const option = within(listbox).getByRole('option', { name: project.name })
+  await input.click(await screen.findByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+  const menu = await screen.findByRole('menu')
+  const option = within(menu).getByRole('menuitemradio', { name: project.name })
+  expect(option).toHaveAttribute('aria-checked', 'true')
   const notPrevented = fireEvent.keyDown(option, { key: 'b', ctrlKey: true })
   expect(notPrevented).toBe(true)
   expect(screen.getByRole('button', { name: '사이드바 접기', hidden: true })).toHaveAttribute('aria-expanded', 'true')
   expect(localStorage.getItem('qarness-web:sidebar')).toBeNull()
-  expect(listbox).toBeVisible()
+  expect(menu).toBeVisible()
 })
 
 test('계정 메뉴가 열려 있으면 단축키를 처리하지 않는다', async () => {
@@ -424,6 +425,8 @@ test('도움말 링크는 키보드 초점에서 이름 툴팁을 보인다', as
   const help = await screen.findByRole('link', { name: '도움말' })
   const toggle = screen.getByRole('button', { name: '사이드바 접기' })
   act(() => toggle.focus())
+  await input.tab()
+  expect(screen.getByRole('button', { name: '현재 위치 받은 일 · 화면 전환' })).toHaveFocus()
   await input.tab()
   expect(help).toHaveFocus()
   expect(await screen.findByRole('tooltip')).toHaveTextContent('도움말')
