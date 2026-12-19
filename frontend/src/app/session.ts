@@ -2,7 +2,6 @@ import { type QueryClient, queryOptions, useQuery, useQueryClient } from '@tanst
 
 import { AccountError, logout, me } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
-import { resetAuthorKeyMemory } from '@/features/accounts/author-key-memory'
 
 const sessionKey = ['console-session'] as const
 
@@ -10,7 +9,6 @@ type SessionData =
   { state: 'full'; user: CurrentUser } | { state: 'restricted' } | { state: 'anonymous' } | { state: 'expired' }
 
 function clearSessionData(client: QueryClient) {
-  resetAuthorKeyMemory()
   // Keep the active identity observer; its data is replaced by the caller.
   client.removeQueries({
     predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',

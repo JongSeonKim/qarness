@@ -1,15 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
-import {
-  type FocusEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { type FocusEvent, type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import {
   AccountError,
@@ -21,17 +13,6 @@ import {
 } from '@/api/accounts'
 import type { Issued } from '@/api/schema.gen'
 import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
-import {
-  adoptAuthorKeyMemory,
-  beginAuthorKeyWrite,
-  consumeMissedAuthorKeySecret,
-  endAuthorKeyWrite,
-  getAuthorKeyMemorySnapshot,
-  isAuthorKeyMemoryCurrent,
-  isAuthorKeyWritePending,
-  subscribeAuthorKeyMemory,
-  subscribeMissedAuthorKeySecret,
-} from '@/features/accounts/author-key-memory'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -53,11 +34,26 @@ type Intent =
 
 const lockedButtonClass = 'aria-disabled:opacity-50'
 
-export function AuthorKey({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
+function writeFailureMessage(code: string) {
+  return code === 'STALE_REVISION'
+    ? '작성 키 상태를 다시 확인하세요.'
+    : code === 'FORBIDDEN'
+      ? '이 탭에서 다시 로그인한 뒤 시도하세요.'
+      : '작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.'
+}
+
+export function AuthorKey({
+  userId,
+  refreshSession,
+  reloadSession,
+}: {
+  userId: string
+  refreshSession: () => Promise<void>
+  reloadSession: () => Promise<void>
+}) {
   const client = useQueryClient()
   const queryKey = ['author-key-status', userId] as const
   const status = useQuery({ queryKey, queryFn: ({ signal }) => authorKeyStatus(signal), retry: false })
-  const memory = useSyncExternalStore(subscribeAuthorKeyMemory, getAuthorKeyMemorySnapshot)
   const [intent, setIntent] = useState<Intent | null>(null)
   const [pending, setPending] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
@@ -74,9 +70,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const acknowledgementId = useId()
-  const memoryValid = memory.userId === userId && tabUser() === userId
-  const memoryPending = memoryValid && memory.pending
-  const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending && !memoryPending
+  const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending
 
   const open = useCallback((next: Intent | null) => {
     copyToken.current += 1
@@ -96,35 +90,22 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
   }, [])
 
   useEffect(() => {
-    adoptAuthorKeyMemory(userId)
-  }, [userId])
-
-  const announceMissedSecret = useCallback(() => {
-    if (consumeMissedAuthorKeySecret(userId)) {
-      setFeedback('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
-    }
-  }, [userId])
-
-  useEffect(() => subscribeMissedAuthorKeySecret(announceMissedSecret), [announceMissedSecret])
-
-  useEffect(() => {
     const error = status.error
     if (!(error instanceof AccountError)) return
     if (error.code !== 'SESSION_EXPIRED' && error.code !== 'PASSWORD_CHANGE_REQUIRED') return
     if (sessionErrorRef.current === error) return
     sessionErrorRef.current = error
     open(null)
-    void refreshSession().catch(() => undefined)
-  }, [open, refreshSession, status.error])
+    void reloadSession().catch(() => undefined)
+  }, [open, reloadSession, status.error])
 
   useEffect(() => {
-    if (!status.isError) return
     const button = focusedWriteButton.current
     if (!button || button.isConnected) return
     focusedWriteButton.current = null
     if (document.activeElement && document.activeElement !== document.body) return
     heading.current?.focus()
-  }, [status.isError])
+  })
 
   function restoreFocus(event: Event) {
     const button = trigger.current
@@ -167,7 +148,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
   }
 
   async function run(action: 'issue' | ConfirmAction, keyId?: string) {
-    if (pendingRef.current || isAuthorKeyWritePending(userId)) return
+    if (pendingRef.current) return
     if (action === 'issue') {
       if (!canWrite || tabUser() !== userId) return
     } else {
@@ -180,7 +161,6 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     }
     pendingRef.current = true
     setPending(true)
-    const token = beginAuthorKeyWrite(userId)
     setFeedback('')
     setNotice('')
     try {
@@ -188,49 +168,57 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
         await revokeAuthorKey(keyId)
         pendingRef.current = false
         setPending(false)
-        const active = endAuthorKeyWrite(userId, token, false)
-        if (!active) return
-        await client.cancelQueries({ queryKey, exact: true })
-        client.setQueryData(queryKey, null)
-        trigger.current = null
-        open(null)
-        setNotice('작성 Agent 키를 폐기했습니다.')
+        const mounted = mountedRef.current
+        const sameUser = tabUser() === userId
+        if (sameUser) {
+          await client.cancelQueries({ queryKey, exact: true })
+          client.setQueryData(queryKey, null)
+        }
+        if (mounted) {
+          trigger.current = null
+          open(null)
+          if (sameUser) setNotice('작성 Agent 키를 폐기했습니다.')
+        } else if (sameUser) {
+          toast('작성 Agent 키를 폐기했습니다.')
+        }
         revalidateStatus()
         return
       }
       const issued = action === 'rotate' && keyId ? await rotateAuthorKey(keyId) : await issueAuthorKey()
-      const visible = mountedRef.current && tabUser() === userId
       pendingRef.current = false
       setPending(false)
-      const active = endAuthorKeyWrite(userId, token, !visible)
-      if (!active) return
-      await client.cancelQueries({ queryKey, exact: true })
-      client.setQueryData(queryKey, { keyId: issued.keyId, issuedAt: issued.issuedAt })
-      if (visible && mountedRef.current) {
-        open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
-        if (action === 'issue') trigger.current = null
+      const mounted = mountedRef.current
+      const sameUser = tabUser() === userId
+      if (sameUser) {
+        await client.cancelQueries({ queryKey, exact: true })
+        client.setQueryData(queryKey, { keyId: issued.keyId, issuedAt: issued.issuedAt })
+      }
+      if (mounted) {
+        if (sameUser) {
+          open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
+          if (action === 'issue') trigger.current = null
+        } else {
+          open(null)
+        }
+      } else if (sameUser) {
+        toast('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
       }
       revalidateStatus()
     } catch (error) {
       pendingRef.current = false
       setPending(false)
-      const memoryCurrent = isAuthorKeyMemoryCurrent(token)
-      const active = endAuthorKeyWrite(userId, token, false)
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
-        if (memoryCurrent) {
-          open(null)
-          await refreshSession()
-        }
-      } else if (active) {
         open(null)
-        setFeedback(
-          code === 'STALE_REVISION'
-            ? '작성 키 상태를 다시 확인하세요.'
-            : code === 'FORBIDDEN'
-              ? '이 탭에서 다시 로그인한 뒤 시도하세요.'
-              : '작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.',
-        )
+        await refreshSession()
+      } else {
+        const message = writeFailureMessage(code)
+        if (mountedRef.current) {
+          open(null)
+          setFeedback(message)
+        } else if (tabUser() === userId) {
+          toast(message)
+        }
         revalidateStatus()
       }
     } finally {
