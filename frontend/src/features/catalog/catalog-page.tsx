@@ -28,6 +28,11 @@ const ALL_TOOLS = '__all__'
 
 type FilterFocus = 'search' | 'tool' | 'searchChip' | 'toolChip'
 
+function withCatalogProject(next: RevisionSearch, project: ProjectView): RevisionSearch {
+  if (next.project || (!next.q && !next.tool)) return next
+  return { ...next, project: project.key }
+}
+
 function CatalogItems({
   user,
   project,
@@ -56,6 +61,7 @@ function CatalogItems({
   const toolChipRef = useRef<HTMLButtonElement>(null)
   const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map())
   const pendingFocusRef = useRef<FilterFocus | null>(null)
+  const restoreScrollRef = useRef<HTMLAnchorElement | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
   const active = kind === 'tc' ? cases : definitions
@@ -79,8 +85,10 @@ function CatalogItems({
   const tcItems = kind === 'tc' ? cases.data : undefined
   const toolItems = kind === 'tool' ? definitions.data : undefined
   const toolOptions = useMemo(() => (tcItems ? catalogToolOptions(tcItems) : []), [tcItems])
-  const selectedToolId =
-    kind === 'tc' && search.tool && toolOptions.some((tool) => tool.id === search.tool) ? search.tool : undefined
+  const requestedToolId = kind === 'tc' && search.tool ? search.tool : undefined
+  const toolExists = requestedToolId !== undefined && toolOptions.some((tool) => tool.id === requestedToolId)
+  const selectedToolId = toolExists ? requestedToolId : undefined
+  const invalidToolId = requestedToolId !== undefined && !toolExists ? requestedToolId : undefined
   const filteredCases = useMemo(
     () => (tcItems ? filterCases(tcItems, query, selectedToolId) : []),
     [query, selectedToolId, tcItems],
@@ -93,13 +101,29 @@ function CatalogItems({
   const toolActive = kind === 'tc' && selectedToolId !== undefined
   const selectedToolName = toolActive ? (toolOptions.find((tool) => tool.id === selectedToolId)?.name ?? '') : ''
   const conditionsActive = searchActive || toolActive
+  const settled = active.isSuccess && active.isFetchedAfterMount && !active.isFetching
+
+  useEffect(() => {
+    if (!invalidToolId || !settled) return
+    change({ ...search, tool: undefined })
+  }, [change, invalidToolId, search, settled])
 
   useEffect(() => {
     const id = restoreIdRef.current
     if (!id || active.data === undefined) return
     restoreIdRef.current = null
-    linkRefs.current.get(id)?.focus()
+    const link = linkRefs.current.get(id)
+    if (!link) return
+    link.focus()
+    restoreScrollRef.current = link
   }, [active.data, restoreIdRef])
+
+  useEffect(() => {
+    const link = restoreScrollRef.current
+    if (!link || !settled || invalidToolId) return
+    restoreScrollRef.current = null
+    if (document.activeElement === link && link.isConnected) link.scrollIntoView({ block: 'nearest' })
+  }, [invalidToolId, settled])
 
   useEffect(() => {
     const target = pendingFocusRef.current
@@ -354,7 +378,7 @@ export function CatalogPage({
           kind={kind}
           title={title}
           search={search}
-          change={change}
+          change={(next) => change(withCatalogProject(next, project))}
         />
       ) : (
         <>

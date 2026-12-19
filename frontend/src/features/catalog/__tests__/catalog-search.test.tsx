@@ -9,8 +9,10 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
+import { testCases } from '@/api/catalog'
 import type { CaseOutput, CatalogItem, CurrentUser, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const user: CurrentUser = {
@@ -125,13 +127,16 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-function show(path: string, entries?: string[]) {
+function show(
+  path: string,
+  entries?: string[],
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
   const history = entries
     ? createMemoryHistory({ initialEntries: entries, initialIndex: entries.length - 1 })
     : createMemoryHistory({ initialEntries: [path] })
   const router = makeRouter(history)
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -143,6 +148,12 @@ function show(path: string, entries?: string[]) {
 }
 
 const searchParams = (router: ReturnType<typeof makeRouter>) => new URLSearchParams(router.state.location.searchStr)
+
+function visibilityRefetch() {
+  act(() => {
+    window.dispatchEvent(new Event('visibilitychange'))
+  })
+}
 
 test('TC 검색어와 참조 Tool을 함께 걸면 둘 다 맞는 TC만 남고 결과 수와 주소가 맞으며 하나를 풀면 남은 조건으로 거른다', async () => {
   const { input, router } = show(`/tcs?project=${project.key}`)
@@ -411,13 +422,131 @@ test('프로젝트를 바꾸면 검색어와 참조 Tool 조건이 모두 사라
 })
 
 test('주소의 참조 Tool이 지금 목록이 참조하는 Tool이 아니면 전체로 보고 거르지 않는다', async () => {
-  show(`/tcs?project=${project.key}&tool=missing-tool`)
+  const { router } = show(`/tcs?project=${project.key}&tool=missing-tool`)
   expect(await screen.findByRole('link', { name: loginCase.name })).toBeVisible()
   expect(screen.getByRole('link', { name: logoutCase.name })).toBeVisible()
   expect(screen.getByRole('link', { name: loginPayCase.name })).toBeVisible()
   expect(screen.getByRole('link', { name: detailCase.name })).toBeVisible()
   expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('전체')
   expect(screen.getByRole('status')).toHaveTextContent('4개')
+  await waitFor(() => expect(searchParams(router).get('tool')).toBeNull())
+})
+
+test.each([
+  { kind: 'tc', path: '/tcs' },
+  { kind: 'tool', path: '/tools' },
+] as const)(
+  '$path project가 없는 주소에서 검색하고 프로젝트를 바꾼 뒤 뒤로 가면 처음 프로젝트와 조건이 함께 돌아온다',
+  async ({ kind, path }) => {
+    const projectBCase = caseItem({
+      id: '55555555-5555-4555-8555-555555555555',
+      key: 'QB-001',
+      name: '프로젝트 B 검사',
+      tools: [],
+    })
+    const projectBTool = toolItem({ id: '66666666-6666-4666-8666-666666666666', key: 'QB-001', name: 'B 도구' })
+    server.use(
+      http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])),
+      http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(mainCases)),
+      http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(toolCases)),
+      http.get(endpoint(`/projects/${projectB.id}/test-cases`), () => HttpResponse.json([projectBCase])),
+      http.get(endpoint(`/projects/${projectB.id}/tools`), () => HttpResponse.json([projectBTool])),
+    )
+    const { input, router } = show(path)
+    expect(await screen.findByRole('link', { name: kind === 'tc' ? loginCase.name : toolCases[0]!.name })).toBeVisible()
+    expect(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` })).toBeVisible()
+
+    const query = kind === 'tc' ? '로그인' : '쿠폰'
+    await input.type(screen.getByLabelText(kind === 'tc' ? '이름 · 키 검색' : '이름 또는 용도 검색'), query)
+    await waitFor(() => expect(searchParams(router).get('q')).toBe(query))
+    expect(searchParams(router).get('project')).toBe(project.key)
+    if (kind === 'tc') {
+      await input.click(screen.getByRole('combobox', { name: '참조 Tool' }))
+      const listbox = await screen.findByRole('listbox', { name: '참조 Tool' })
+      await input.click(within(listbox).getByRole('option', { name: '주문 API 응답 확인' }))
+      await waitFor(() => expect(searchParams(router).get('tool')).toBe(toolOrderId))
+      expect(searchParams(router).get('project')).toBe(project.key)
+    }
+
+    await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+    const menu = await screen.findByRole('menu')
+    await input.click(within(menu).getByRole('menuitemradio', { name: projectB.name }))
+    expect(
+      await screen.findByRole('link', { name: kind === 'tc' ? projectBCase.name : projectBTool.name }),
+    ).toBeVisible()
+    expect(searchParams(router).get('project')).toBe(projectB.key)
+    expect(searchParams(router).get('q')).toBeNull()
+    expect(searchParams(router).get('tool')).toBeNull()
+
+    act(() => router.history.back())
+    expect(await screen.findByRole('link', { name: kind === 'tc' ? loginCase.name : toolCases[1]!.name })).toBeVisible()
+    await waitFor(() => expect(searchParams(router).get('project')).toBe(project.key))
+    expect(searchParams(router).get('q')).toBe(query)
+    expect(searchParams(router).get('tool')).toBe(kind === 'tc' ? toolOrderId : null)
+    expect(screen.getByLabelText(kind === 'tc' ? '이름 · 키 검색' : '이름 또는 용도 검색')).toHaveValue(query)
+    if (kind === 'tc') {
+      expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('주문 API 응답 확인')
+    }
+    expect(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` })).toBeVisible()
+  },
+)
+
+test('재조회에서 참조가 사라지면 주소에서 tool을 빼고 다음 재조회에서 참조가 돌아와도 전체다', async () => {
+  let responseItems = mainCases
+  let listRequests = 0
+  let hold: ReturnType<typeof holdResponse> | null = null
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), async () => {
+      listRequests += 1
+      if (hold) await hold.pending
+      return HttpResponse.json(responseItems)
+    }),
+  )
+  const { router } = show(`/tcs?project=${project.key}&tool=${toolOrderId}`)
+  expect(await screen.findByRole('link', { name: loginCase.name })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('주문 API 응답 확인')
+  expect(searchParams(router).get('tool')).toBe(toolOrderId)
+
+  responseItems = [loginPayCase]
+  hold = holdResponse()
+  visibilityRefetch()
+  await waitFor(() => expect(listRequests).toBe(2))
+  expect(searchParams(router).get('tool')).toBe(toolOrderId)
+  hold.release()
+  await waitFor(() => expect(searchParams(router).get('tool')).toBeNull())
+  expect(await screen.findByRole('link', { name: loginPayCase.name })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('전체')
+  expect(screen.getByRole('status')).toHaveTextContent('1개')
+
+  hold = null
+  responseItems = mainCases
+  visibilityRefetch()
+  await waitFor(() => expect(listRequests).toBe(3))
+  expect(await screen.findByText('4개')).toBeVisible()
+  expect(screen.getByRole('link', { name: detailCase.name })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('전체')
+  expect(searchParams(router).get('tool')).toBeNull()
+})
+
+test('캐시 목록에 참조가 없어도 재조회가 끝나기 전에는 주소의 tool을 빼지 않는다', async () => {
+  const hold = holdResponse()
+  let started = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), async () => {
+      started = true
+      await hold.pending
+      return HttpResponse.json([loginPayCase])
+    }),
+  )
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  queryClient.setQueryData(testCases(user.id, project.id).queryKey, [loginPayCase])
+  const { router } = show(`/tcs?project=${project.key}&tool=${toolOrderId}`, undefined, queryClient)
+  await waitFor(() => expect(started).toBe(true))
+  expect(screen.getByRole('link', { name: loginPayCase.name })).toBeVisible()
+  expect(searchParams(router).get('tool')).toBe(toolOrderId)
+  hold.release()
+  await waitFor(() => expect(searchParams(router).get('tool')).toBeNull())
+  expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('전체')
 })
 
 test('조건을 건 Tool 목록에서 편집 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
