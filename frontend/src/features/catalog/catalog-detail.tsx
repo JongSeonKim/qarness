@@ -167,7 +167,7 @@ function DetailFrame({
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
       <DetailHeader kind={kind} project={project} itemId={itemId} />
-      <div className="flex min-w-0 flex-col gap-3">{children}</div>
+      <div className="flex min-w-0 flex-col gap-4">{children}</div>
     </section>
   )
 }
@@ -255,7 +255,7 @@ function DefinitionMeta({
 
 function MarkdownBody({ children }: { children: string }) {
   return (
-    <div className="[&_code]:bg-muted [&_pre]:bg-muted flex min-w-0 flex-col gap-2 text-sm leading-5 [overflow-wrap:anywhere] [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
+    <div className="[&_code]:bg-muted [&_pre]:bg-muted flex min-w-0 flex-col gap-2 text-sm leading-5 [overflow-wrap:anywhere] [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
       <AgentMarkdown>{children}</AgentMarkdown>
     </div>
   )
@@ -322,7 +322,7 @@ function CaseBodyCard({ definition }: { definition: CaseDetail }) {
     setTocOpen(false)
     const target = stepTitles.current[index]
     if (!target) return
-    target.scrollIntoView({ block: 'nearest' })
+    target.scrollIntoView({ block: 'start' })
     target.focus({ preventScroll: true })
   }
 
@@ -366,7 +366,7 @@ function CaseBodyCard({ definition }: { definition: CaseDetail }) {
                   key={`${step.stepNo}:${index}`}
                   type="button"
                   aria-label={`S${index + 1} ${step.title}`}
-                  className="hover:bg-muted flex min-h-8 w-full min-w-0 items-center gap-3 py-1 text-left text-sm leading-5"
+                  className="hover:bg-muted flex min-h-8 w-full min-w-0 shrink-0 items-center gap-3 py-1 text-left text-sm leading-5"
                   onClick={() => chooseStep(index)}
                 >
                   <span className="font-mono text-xs leading-4">S{index + 1}</span>
@@ -406,10 +406,10 @@ function StepSection({
         ref={setTitle}
         id={`step-S${index + 1}`}
         tabIndex={-1}
-        className="flex min-w-0 flex-wrap items-center gap-1 text-sm leading-5 font-semibold outline-none focus-visible:outline-2 focus-visible:outline-offset-4"
+        className="flex min-w-0 scroll-mt-6 items-start gap-1 text-sm leading-5 font-semibold outline-none focus-visible:outline-2 focus-visible:outline-offset-4"
       >
         <Badge variant="outline">S{index + 1}</Badge>
-        <span className="min-w-0 [overflow-wrap:anywhere]">{step.title}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{step.title}</span>
       </h3>
       <MarkdownBody>{step.bodyMarkdown}</MarkdownBody>
     </section>
@@ -435,12 +435,12 @@ function ToolReferences({
   }
 
   let content: ReactNode
-  if (loading) {
+  if (definition.toolIds.length === 0) {
+    content = <p className="text-muted-foreground text-sm leading-5">참조 Tool 없음</p>
+  } else if (loading) {
     content = <InlineLoading />
   } else if (query.isError) {
     content = <InlineFailure onRetry={retry} />
-  } else if (definition.toolIds.length === 0) {
-    content = <p className="text-muted-foreground text-sm leading-5">참조 Tool 없음</p>
   } else {
     const currentTools = definition.toolIds.flatMap((id) => {
       const tool = query.data?.find((item) => item.id === id)
@@ -450,7 +450,7 @@ function ToolReferences({
       <div className="flex min-w-0 flex-col gap-3">
         {currentTools.map((tool) => (
           <div key={tool.id} className="flex min-w-0 flex-col gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
               <Button
                 variant="link"
                 size="sm"
@@ -569,7 +569,7 @@ function RelatedCasesCard({
           ))}
         </ul>
         {cases.length > 4 && (
-          <Button variant="link" size="sm" asChild className="h-auto min-h-7 self-start">
+          <Button variant="link" asChild className="self-start">
             <Link to="/tcs" search={{ project: project.key, tool: definition.id }}>
               TC 목록에서 모두 보기
             </Link>

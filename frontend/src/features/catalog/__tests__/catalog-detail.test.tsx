@@ -520,3 +520,29 @@ test('다른 rev로 옮기는 동안 앞 화면의 정의를 남기지 않는다
   held.release()
   expect(await screen.findByRole('heading', { name: '첫 번째 버전', level: 1 })).toBeVisible()
 })
+
+test('참조 Tool이 없는 TC는 Tool 목록을 받기 전이나 실패해도 참조 Tool 없음이다', async () => {
+  const hold = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), () =>
+      HttpResponse.json(caseDetail({ toolIds: [] })),
+    ),
+    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+      await hold.pending
+      return HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'Unavailable', retryable: true },
+        { status: 503 },
+      )
+    }),
+  )
+  const { queryClient } = show(`/tcs/${caseId}?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  expect(screen.getByText('참조 Tool 없음')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+  hold.release()
+  await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('error'))
+  expect(screen.getByText('참조 Tool 없음')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
