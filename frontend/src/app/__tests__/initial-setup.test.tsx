@@ -94,6 +94,7 @@ test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 �
   const { client } = show('/')
   try {
     await requested.pending
+    expect(screen.getByRole('heading', { name: '홈', level: 1 })).toBeVisible()
     const loading = await screen.findByText('시작 상태를 확인하는 중')
     expect(loading).toBeVisible()
     expect(loading).toHaveAttribute('role', 'status')
@@ -102,9 +103,38 @@ test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 �
     projects.release()
   }
   await waitForProjects(client, person.id)
-  expect(await screen.findByRole('heading', { name: '시작 체크리스트' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '홈', level: 1 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '시작 체크리스트', level: 2 })).toBeVisible()
   expect(screen.queryByText('시작 상태를 확인하는 중')).not.toBeInTheDocument()
   expect(screen.getByText(project.name)).toBeVisible()
+})
+
+test('홈은 프로젝트 조회에 실패해도 제목을 유지하고 오류를 알린다', async () => {
+  server.use(
+    http.get(endpoint('/projects'), () =>
+      HttpResponse.json<ContractError>(
+        { code: 'UNAVAILABLE', reason: 'Unavailable', retryable: true },
+        { status: 503 },
+      ),
+    ),
+  )
+  show('/')
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  expect(screen.getByRole('heading', { name: '홈', level: 1 })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '시작 체크리스트' })).not.toBeInTheDocument()
+})
+
+test.each([
+  ['/tcs', 'TC 목록'],
+  ['/tools', 'Tool 목록'],
+])('%s 화면은 제목 %s을 표시한다', async (path, title) => {
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+  )
+  show(path)
+  expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible()
 })
 
 test.each([

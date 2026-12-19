@@ -94,7 +94,7 @@
     @apply bg-background text-foreground text-sm leading-5;
   }
   h1 {
-    @apply text-xl font-semibold;
+    @apply text-lg font-semibold;
   }
   label {
     @apply grid gap-1.5 font-medium;
@@ -161,6 +161,10 @@
 
 #public-help h2 {
   @apply text-lg font-semibold;
+}
+
+#public-help h1 {
+  @apply text-[20px] leading-[28px] font-semibold;
 }
 
 #public-help pre {

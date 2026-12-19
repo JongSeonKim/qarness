@@ -76,7 +76,7 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
     projects.data?.find((item) => item.key === preference) ?? (!preference ? projects.data?.[0] : undefined)
   return (
     <section className="stack">
-      <h1>{kind === 'tc' ? 'TC' : 'Tool 정의'}</h1>
+      <h1>{kind === 'tc' ? 'TC 목록' : 'Tool 목록'}</h1>
       {projects.isError && <p role="alert">{catalogError(projects.error)}</p>}
       {projects.data?.length === 0 && (
         <p>
