@@ -316,27 +316,29 @@ async def test_managed_project_list_includes_default_target_urls(
         assert all('defaultSutUrls' not in row for row in normal_rows)
 
 
+async def _count_queries(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> tuple[int, list[dict]]:
+    """Read a console URL while counting executed SQL statements."""
+    from backend.database.db import async_engine
+
+    statements: list[str] = []
+
+    def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
+    try:
+        response = await client.get(url, headers=headers)
+    finally:
+        event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
+    assert response.status_code == 200
+    return len(statements), response.json()
+
+
 async def test_managed_project_list_query_count_is_constant(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Read target addresses in a fixed number of queries as the project count grows."""
-    from backend.database.db import async_engine
-
     admin = await issue_session_headers(isolated_db, administrator)
-
-    async def count_queries(client: httpx.AsyncClient) -> tuple[int, list[dict]]:
-        statements: list[str] = []
-
-        def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
-            statements.append(statement)
-
-        event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
-        try:
-            response = await client.get(f'{API}/admin/projects', headers=admin)
-        finally:
-            event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
-        assert response.status_code == 200
-        return len(statements), response.json()
 
     async with client_for_console() as client:
 
@@ -353,11 +355,11 @@ async def test_managed_project_list_query_count_is_constant(
 
         one_target = [{'name': 'orders', 'url': 'https://orders.example.invalid'}]
         await add_project('AA', [*one_target, {'name': 'payments', 'url': 'https://payments.example.invalid'}])
-        first_count, first_rows = await count_queries(client)
+        first_count, first_rows = await _count_queries(client, f'{API}/admin/projects', admin)
         assert len(first_rows) == 1
         await add_project('BB', one_target)
         await add_project('CC', one_target)
-        second_count, second_rows = await count_queries(client)
+        second_count, second_rows = await _count_queries(client, f'{API}/admin/projects', admin)
         assert len(second_rows) == 3
         assert second_count == first_count
 
@@ -604,8 +606,6 @@ async def test_catalog_list_query_count_is_constant(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Read both catalog lists in a fixed number of queries as the item count grows."""
-    from backend.database.db import async_engine
-
     admin = await issue_session_headers(isolated_db, administrator)
     tool_input = {
         'name': '검색',
@@ -620,20 +620,6 @@ async def test_catalog_list_query_count_is_constant(
         'steps': [{'title': '열기', 'bodyMarkdown': '연다.'}],
     }
 
-    async def count_queries(client: httpx.AsyncClient, url: str) -> tuple[int, list[dict]]:
-        statements: list[str] = []
-
-        def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
-            statements.append(statement)
-
-        event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
-        try:
-            response = await client.get(url, headers=admin)
-        finally:
-            event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
-        assert response.status_code == 200
-        return len(statements), response.json()
-
     async with client_for_console() as client:
         project_id = (await client.post(f'{API}/projects', headers=admin, json={'key': 'QA', 'name': 'QA'})).json()[
             'id'
@@ -643,8 +629,8 @@ async def test_catalog_list_query_count_is_constant(
         created = await client.post(f'{root}/test-cases', headers=admin, json=case_input | {'toolIds': [first_tool]})
         assert created.status_code == 201
 
-        one_case_count, one_cases = await count_queries(client, f'{root}/test-cases')
-        one_tool_count, one_tools = await count_queries(client, f'{root}/tools')
+        one_case_count, one_cases = await _count_queries(client, f'{root}/test-cases', admin)
+        one_tool_count, one_tools = await _count_queries(client, f'{root}/tools', admin)
         assert (len(one_cases), len(one_tools)) == (1, 1)
 
         second_tool = (await client.post(f'{root}/tools', headers=admin, json=tool_input | {'name': '확인'})).json()[
@@ -659,8 +645,13 @@ async def test_catalog_list_query_count_is_constant(
             )
             assert created.status_code == 201
 
-        many_case_count, many_cases = await count_queries(client, f'{root}/test-cases')
-        many_tool_count, many_tools = await count_queries(client, f'{root}/tools')
+        many_case_count, many_cases = await _count_queries(client, f'{root}/test-cases', admin)
+        many_tool_count, many_tools = await _count_queries(client, f'{root}/tools', admin)
         assert (len(many_cases), len(many_tools)) == (3, 3)
+        second_case = next(row for row in many_cases if row['name'] == '두 번째')
+        assert second_case['tools'] == [
+            {'id': third_tool, 'name': '저장'},
+            {'id': second_tool, 'name': '확인'},
+        ]
         assert many_case_count == one_case_count
         assert many_tool_count == one_tool_count

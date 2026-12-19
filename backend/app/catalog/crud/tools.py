@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import distinct, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.catalog.domain.projects import ToolNameTakenError
@@ -31,7 +31,7 @@ async def list_tools(db: AsyncSession, project_id: UUID) -> list[tuple[Tool, Too
     usage = (
         select(
             TestCaseTool.tool_id.label('tool_id'),
-            func.count(distinct(TestCaseTool.tc_id)).label('used_by_tc_count'),
+            func.count().label('used_by_tc_count'),
         )
         .join(
             TestCase,
