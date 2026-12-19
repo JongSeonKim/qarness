@@ -19,11 +19,13 @@ function validPassword(value: string) {
 
 export function PasswordForm({
   refresh,
+  reload,
   expire,
   signOut,
   restricted = false,
 }: {
   refresh: () => Promise<void>
+  reload: () => Promise<void>
   expire: () => Promise<void>
   signOut: () => Promise<void>
   restricted?: boolean
@@ -38,6 +40,7 @@ export function PasswordForm({
   const currentInput = useRef<HTMLInputElement>(null)
   const newInput = useRef<HTMLInputElement>(null)
   const confirmInput = useRef<HTMLInputElement>(null)
+  const submitButton = useRef<HTMLButtonElement>(null)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -71,7 +74,12 @@ export function PasswordForm({
       form.reset()
       setSuccess(true)
       setFeedback('암호를 바꿨습니다.')
-      await refresh()
+      if (restricted) {
+        await refresh()
+      } else {
+        submitButton.current?.focus()
+        await reload()
+      }
     } catch (error) {
       if (error instanceof AccountError && error.code === 'SESSION_EXPIRED' && !restricted) {
         form.reset()
@@ -148,7 +156,7 @@ export function PasswordForm({
           <AlertDescription>{feedback}</AlertDescription>
         </Alert>
       )}
-      <div className={restricted ? 'contents' : 'flex flex-col gap-3'}>
+      <div className={restricted ? 'contents' : 'mt-1 flex flex-col gap-3'}>
         {!restricted && (
           <div className="flex flex-col gap-[5px]">
             <label>
@@ -220,7 +228,12 @@ export function PasswordForm({
         <Button disabled={pending}>저장</Button>
       ) : (
         <>
-          <Button type="submit" aria-disabled={pending} className={`self-start ${lockedButtonClass}`}>
+          <Button
+            ref={submitButton}
+            type="submit"
+            aria-disabled={pending}
+            className={`self-start ${lockedButtonClass}`}
+          >
             암호 바꾸기
           </Button>
           <p className="text-muted-foreground text-xs leading-4">현재 암호를 모르면 관리자에게 재설정을 요청하세요.</p>

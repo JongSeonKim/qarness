@@ -64,7 +64,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
 
   function restoreFocus(event: Event) {
     const button = trigger.current
-    const target = button?.isConnected && !button.disabled ? button : heading.current
+    const target = button?.isConnected ? button : heading.current
     if (!target) return
     event.preventDefault()
     target.focus()
@@ -90,9 +90,22 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     open(null)
   }
 
+  function revalidateStatus() {
+    void client.invalidateQueries({ queryKey, exact: true }).catch(() => undefined)
+  }
+
   async function run(action: 'issue' | ConfirmAction, keyId?: string) {
     if (pendingRef.current) return
-    if (!canWrite || tabUser() !== userId) return
+    if (action === 'issue') {
+      if (!canWrite || tabUser() !== userId) return
+    } else {
+      if (tabUser() !== userId) {
+        open(null)
+        setFeedback('이 탭에서 다시 로그인한 뒤 시도하세요.')
+        return
+      }
+      if (!keyId) return
+    }
     pendingRef.current = true
     setPending(true)
     setFeedback('')
@@ -100,27 +113,28 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     try {
       if (action === 'revoke' && keyId) {
         await revokeAuthorKey(keyId)
-        await client.invalidateQueries({ queryKey, exact: true })
         pendingRef.current = false
         setPending(false)
+        trigger.current = null
         open(null)
         setNotice('작성 Agent 키를 폐기했습니다.')
+        revalidateStatus()
         return
       }
-      if (action === 'rotate' && keyId) {
-        open({ type: 'result', action: 'rotate', issued: await rotateAuthorKey(keyId) })
-      } else {
-        open({ type: 'result', action: 'issue', issued: await issueAuthorKey() })
-      }
-      await client.invalidateQueries({ queryKey, exact: true })
+      const issued = action === 'rotate' && keyId ? await rotateAuthorKey(keyId) : await issueAuthorKey()
+      pendingRef.current = false
+      setPending(false)
+      open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
+      if (action === 'issue') trigger.current = null
+      revalidateStatus()
     } catch (error) {
+      pendingRef.current = false
+      setPending(false)
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
         open(null)
         await refreshSession()
       } else {
-        pendingRef.current = false
-        setPending(false)
         open(null)
         setFeedback(
           code === 'STALE_REVISION'
@@ -129,7 +143,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
               ? '이 탭에서 다시 로그인한 뒤 시도하세요.'
               : '작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.',
         )
-        await client.invalidateQueries({ queryKey, exact: true })
+        revalidateStatus()
       }
     } finally {
       pendingRef.current = false
@@ -185,8 +199,10 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
               <Button
                 variant="outline"
                 type="button"
-                disabled={!canWrite}
+                aria-disabled={!canWrite}
+                className={lockedButtonClass}
                 onClick={(event) => {
+                  if (!canWrite) return
                   trigger.current = event.currentTarget
                   open({ type: 'confirm', action: 'rotate', keyId: current.keyId })
                 }}
@@ -196,8 +212,10 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
               <Button
                 variant="outline"
                 type="button"
-                disabled={!canWrite}
+                aria-disabled={!canWrite}
+                className={lockedButtonClass}
                 onClick={(event) => {
+                  if (!canWrite) return
                   trigger.current = event.currentTarget
                   open({ type: 'confirm', action: 'revoke', keyId: current.keyId })
                 }}
@@ -211,9 +229,10 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
             <p>발급한 작성 키가 없습니다.</p>
             <Button
               type="button"
-              className="self-start"
-              disabled={!canWrite}
+              aria-disabled={!canWrite}
+              className={`self-start ${lockedButtonClass}`}
               onClick={(event) => {
+                if (!canWrite) return
                 trigger.current = event.currentTarget
                 void run('issue')
               }}

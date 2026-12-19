@@ -18,7 +18,7 @@ export function Root() {
   )
   const help = path === '/settings/help'
   const skipSession = help && servedPublicHelp && !mayRestoreSession()
-  const { query: session, refresh, expire, signOut } = useSession(!skipSession)
+  const { query: session, refresh, reload, expire, signOut } = useSession(!skipSession)
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
   const expiredNotice = useRef<HTMLDivElement>(null)
@@ -106,7 +106,7 @@ export function Root() {
   }
   if (session.data.state === 'restricted') {
     return tabUser() ? (
-      <PasswordForm restricted refresh={refresh} expire={expire} signOut={signOut} />
+      <PasswordForm restricted refresh={refresh} reload={reload} expire={expire} signOut={signOut} />
     ) : (
       <EntryCard>
         <h1>암호 변경은 처음 로그인한 탭에서 계속하세요</h1>
