@@ -28,6 +28,12 @@ const ALL_TOOLS = '__all__'
 
 type FilterFocus = 'search' | 'tool' | 'searchChip' | 'toolChip'
 
+interface RestoredScroll {
+  link: HTMLAnchorElement
+  scrollTop: number
+  scrollLeft: number
+}
+
 function withCatalogProject(next: RevisionSearch, project: ProjectView): RevisionSearch {
   if (next.project || (!next.q && !next.tool)) return next
   return { ...next, project: project.key }
@@ -61,7 +67,7 @@ function CatalogItems({
   const toolChipRef = useRef<HTMLButtonElement>(null)
   const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map())
   const pendingFocusRef = useRef<FilterFocus | null>(null)
-  const restoreScrollRef = useRef<HTMLAnchorElement | null>(null)
+  const restoreScrollRef = useRef<RestoredScroll | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
   const active = kind === 'tc' ? cases : definitions
@@ -115,14 +121,25 @@ function CatalogItems({
     const link = linkRefs.current.get(id)
     if (!link) return
     link.focus()
-    restoreScrollRef.current = link
+    const box = link.closest<HTMLElement>('main[data-scroll-restoration-id="main"]')
+    restoreScrollRef.current = {
+      link,
+      scrollTop: box ? box.scrollTop : window.scrollY,
+      scrollLeft: box ? box.scrollLeft : window.scrollX,
+    }
   }, [active.data, restoreIdRef])
 
   useEffect(() => {
-    const link = restoreScrollRef.current
-    if (!link || !settled || invalidToolId) return
+    const restored = restoreScrollRef.current
+    if (!restored || !settled || invalidToolId) return
     restoreScrollRef.current = null
-    if (document.activeElement === link && link.isConnected) link.scrollIntoView({ block: 'nearest' })
+    const { link } = restored
+    if (document.activeElement !== link || !link.isConnected) return
+    const box = link.closest<HTMLElement>('main[data-scroll-restoration-id="main"]')
+    const scrollTop = box ? box.scrollTop : window.scrollY
+    const scrollLeft = box ? box.scrollLeft : window.scrollX
+    if (scrollTop !== restored.scrollTop || scrollLeft !== restored.scrollLeft) return
+    link.scrollIntoView({ block: 'nearest' })
   }, [invalidToolId, settled])
 
   useEffect(() => {

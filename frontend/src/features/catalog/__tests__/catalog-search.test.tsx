@@ -352,6 +352,8 @@ test('모든 조건 해제와 Tool 검색어 지우기는 조건을 모두 푼 �
 })
 
 test('조건을 건 TC 목록에서 편집 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
+  let cases = mainCases
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(cases)))
   const { input, router } = show(`/tcs?project=${project.key}&q=로그인&tool=${toolOrderId}`)
   const link = await screen.findByRole('link', { name: loginCase.name })
   expect(link).not.toHaveFocus()
@@ -370,6 +372,22 @@ test('조건을 건 TC 목록에서 편집 화면에 갔다가 뒤로 가면 조
   await waitFor(() => expect(restored).toHaveFocus())
   expect(searchParams(router).get('q')).toBe('로그인')
   expect(searchParams(router).get('tool')).toBe(toolOrderId)
+
+  cases = [{ ...loginCase, tools: [] }]
+  visibilityRefetch()
+  await waitFor(() => expect(searchParams(router).get('tool')).toBeNull())
+  expect(await screen.findByRole('link', { name: loginCase.name })).toBeVisible()
+
+  act(() => router.history.forward())
+  expect(
+    await screen.findByRole('heading', { name: `${loginCase.key} ${loginCase.name} 편집`, level: 1 }),
+  ).toBeVisible()
+  act(() => router.history.back())
+  const restoredAfterReplace = await screen.findByRole('link', { name: loginCase.name })
+  expect(screen.getByRole('status')).toHaveTextContent('1 / 1개')
+  await waitFor(() => expect(restoredAfterReplace).toHaveFocus())
+  expect(searchParams(router).get('q')).toBe('로그인')
+  expect(searchParams(router).get('tool')).toBeNull()
 })
 
 test('앞으로 가기로 다시 연 목록에서는 누른 링크로 초점을 옮기지 않는다', async () => {

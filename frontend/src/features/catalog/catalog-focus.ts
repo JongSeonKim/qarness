@@ -15,6 +15,7 @@ type HistorySubscriber = Parameters<Parameters<RouterHistory['subscribe']>[0]>[0
 interface CatalogHistoryMemory {
   action: 'back' | 'other' | null
   clicked: Map<string, string>
+  entry: string | null
 }
 
 const memories = new WeakMap<object, CatalogHistoryMemory>()
@@ -23,12 +24,23 @@ const observed = new WeakSet<object>()
 function memoryOf(router: CatalogRouter) {
   let memory = memories.get(router)
   if (!memory) {
-    memory = { action: null, clicked: new Map() }
+    memory = { action: null, clicked: new Map(), entry: null }
     memories.set(router, memory)
   }
   if (!observed.has(router)) {
     observed.add(router)
-    router.history.subscribe(({ action }: HistorySubscriber) => {
+    memory.entry = entryKey(router.state.location.state)
+    router.history.subscribe(({ action, location }: HistorySubscriber) => {
+      const previous = memory.entry
+      const next = entryKey(location.state)
+      if (action.type === 'REPLACE' && previous && previous !== next) {
+        const id = memory.clicked.get(previous)
+        if (id) {
+          memory.clicked.delete(previous)
+          memory.clicked.set(next, id)
+        }
+      }
+      memory.entry = next
       memory.action = action.type === 'BACK' || (action.type === 'GO' && action.index < 0) ? 'back' : 'other'
     })
   }
@@ -45,15 +57,19 @@ export function useCatalogHistoryFocus() {
 
   useLayoutEffect(() => {
     const memory = memoryOf(router)
+    const key = entryKey(router.state.location.state)
+    memory.entry = key
     if (memory.action !== 'back') return
     memory.action = null
-    const id = memory.clicked.get(entryKey(router.state.location.state))
+    const id = memory.clicked.get(key)
     if (id) restoreIdRef.current = id
   }, [router])
 
   function rememberClicked(id: string) {
     const memory = memoryOf(router)
-    memory.clicked.set(entryKey(router.state.location.state), id)
+    const key = entryKey(router.state.location.state)
+    memory.entry = key
+    memory.clicked.set(key, id)
   }
 
   return { restoreIdRef, rememberClicked }
