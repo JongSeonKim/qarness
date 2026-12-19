@@ -20,6 +20,7 @@ import type {
   ToolOutput,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -377,12 +378,12 @@ test('주소로 B에 들어갔다가 A를 고르고 뒤로 가면 B의 자료가
   )
   const { queryClient, router, input } = show(`/tcs?project=${projectB.key}`)
   await waitForProjects(queryClient, member.id)
-  expect(await screen.findByRole('button', { name: caseB.name })).toBeVisible()
+  expect(await screen.findByRole('link', { name: caseB.name })).toBeVisible()
   await chooseProject(input, `${projectB.name} · 프로젝트 선택`, projectA)
-  expect(await screen.findByRole('button', { name: caseA.name })).toBeVisible()
+  expect(await screen.findByRole('link', { name: caseA.name })).toBeVisible()
   expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(projectA.key)
   act(() => router.history.back())
-  expect(await screen.findByRole('button', { name: caseB.name })).toBeVisible()
+  expect(await screen.findByRole('link', { name: caseB.name })).toBeVisible()
   expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(projectB.key)
 })
 
@@ -555,9 +556,7 @@ test('상단 화면 전환 목록은 사이드바와 같은 순서로 링크를 
 
   server.use(
     http.get(endpoint('/me'), () => HttpResponse.json(member)),
-    http.get('*/settings/help', () =>
-      HttpResponse.html('<article id="public-help"><h1>도움말</h1><p>도움말 본문</p></article>'),
-    ),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   const help = show('/settings/help')
   await waitForProjects(help.queryClient, member.id)

@@ -42,3 +42,17 @@ async def reissue_console_password(
     event_id: RequestId,
 ) -> TemporaryPassword:
     return await user_management.reissue_password(command.actor.identity, user_id, command.body, sessions, event_id)
+
+
+@router.post(
+    '/users/{user_id}/reactivate',
+    dependencies=[RequireOrigin],
+    responses=console_errors(401, 403, 404, 409, 422, 503),
+)
+async def reactivate_console_user(
+    command: ReissuePasswordWrite,
+    user_id: UUID,
+    sessions: CurrentSessionFactory,
+    event_id: RequestId,
+) -> TemporaryPassword:
+    return await user_management.reactivate_user(command.actor.identity, user_id, command.body, sessions, event_id)

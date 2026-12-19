@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 
 import type { ContractError, CurrentUser, EnvironmentView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -68,9 +69,7 @@ const server = setupServer(
   http.get(endpoint('/me/daemon'), () => HttpResponse.json(environment)),
   http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
   http.get(endpoint('/users'), () => HttpResponse.json([])),
-  http.get('*/settings/help', () =>
-    HttpResponse.html('<article id="public-help"><h1>도움말</h1><p>도움말 본문</p></article>'),
-  ),
+  http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
 )
 
 beforeAll(() => {
@@ -197,7 +196,7 @@ test('하위 주소와 도움말에서 현재 메뉴와 상단 현재 위치가 
     if (entry.path === '/settings/help') {
       const help = within(header).getByRole('link', { name: '도움말' })
       expect(help).toHaveAttribute('aria-current', 'page')
-      expect(await screen.findByText('도움말 본문')).toBeVisible()
+      expect(await screen.findByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
     }
     view.unmount()
     cleanup()

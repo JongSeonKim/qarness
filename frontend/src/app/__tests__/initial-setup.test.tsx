@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -91,7 +92,7 @@ function show(path: string) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  return { client, input: userEvent.setup() }
+  return { client, input: userEvent.setup(), router }
 }
 
 test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 상태를 표시한다', async () => {
@@ -150,7 +151,7 @@ test.each([
   expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible()
 })
 
-test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다', async () => {
+test('Tool 만들기에서 브라우저 세션을 고르지 않으면 만들지 않고 고친 칸의 오류만 지운다', async () => {
   const saved = vi.fn()
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
@@ -161,21 +162,24 @@ test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다'
     }),
   )
   const { input } = show('/tools')
-  await input.click(await screen.findByRole('button', { name: 'Tool 만들기' }))
+  await input.click(await screen.findByRole('link', { name: 'Tool 만들기' }))
+  expect(await screen.findByRole('heading', { name: '새 Tool', level: 1 })).toBeVisible()
   await input.type(screen.getByLabelText('이름'), '브라우저')
   await input.type(screen.getByLabelText('용도'), '화면 확인')
-  const browser = screen.getByRole('combobox', { name: '브라우저 세션' })
-  await input.click(screen.getByRole('button', { name: '저장' }))
+  const browser = screen.getByRole('combobox', { name: '실행에 필요한 브라우저' })
+  await input.click(screen.getByRole('button', { name: '만들기' }))
   const message = await screen.findByText('브라우저가 필요한지 선택하세요')
   expect(message).toBeVisible()
+  expect(screen.getByText('사용법을 입력하세요')).toBeVisible()
   expect(browser).toHaveAttribute('aria-invalid', 'true')
   expect(browser).toHaveAttribute('aria-describedby', message.id)
   expect(browser).toHaveFocus()
   expect(saved).not.toHaveBeenCalled()
   await input.click(browser)
-  expect(await screen.findByRole('listbox', { name: '브라우저 세션' })).toBeVisible()
-  await input.click(await screen.findByRole('option', { name: '필요 없음' }))
+  expect(await screen.findByRole('listbox', { name: '실행에 필요한 브라우저' })).toBeVisible()
+  await input.click(await screen.findByRole('option', { name: '불필요' }))
   expect(screen.queryByText('브라우저가 필요한지 선택하세요')).not.toBeInTheDocument()
+  expect(screen.getByText('사용법을 입력하세요')).toBeVisible()
   expect(browser).not.toHaveAttribute('aria-invalid')
   expect(browser).not.toHaveAttribute('aria-describedby')
   expect(saved).not.toHaveBeenCalled()
@@ -398,29 +402,83 @@ test.each([
     show('/environment')
     expect(await screen.findByText(installation)).toBeVisible()
     expect(screen.getByText(update)).toBeVisible()
+    expect(screen.getByRole('link', { name: '설치 안내' })).toHaveAttribute('href', '/settings/help#s-install')
     if (result.installations.length > 0) {
       expect(screen.getByText('platform-a · v1')).toBeVisible()
     }
     if (result.update?.phase === 'failed') {
-      expect(screen.getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
+      const updateCard = screen
+        .getByRole('heading', { level: 2, name: '갱신과 복구 정보' })
+        .closest<HTMLElement>('section')
+      expect(updateCard).not.toBeNull()
+      expect(within(updateCard!).getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
         'href',
         '/settings/help#update-recovery',
       )
     }
-    expect(screen.getByText('연결된 실행 환경이 없습니다.')).toBeVisible()
+    expect(screen.getByText('연결된 PC가 없습니다.')).toBeVisible()
   },
 )
+
+test('연결되지 않은 실행 환경은 연결 상태 카드와 설치 도움말을 보여 준다', async () => {
+  server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.json(none)))
+  show('/environment')
+  const card = (await screen.findByRole('heading', { level: 2, name: '연결 상태' })).closest<HTMLElement>('section')
+  expect(card).not.toBeNull()
+  expect(within(card!).getByText('연결 안 됨')).toBeVisible()
+  expect(within(card!).getByText('연결된 PC가 없습니다.')).toBeVisible()
+  expect(within(card!).getByRole('link', { name: '도움말 보기' })).toBeVisible()
+})
+
+test('실행 환경 도움말 링크는 같은 화면에서 열고 다시 들어와도 제목에 초점을 준다', async () => {
+  server.use(
+    http.get(endpoint('/me/daemon'), () =>
+      HttpResponse.json({
+        ...none,
+        update: { phase: 'failed', error: { reason: '설치가 중단되었습니다.', action: '운영자에게 문의하세요.' } },
+      } satisfies EnvironmentView),
+    ),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
+  )
+  const { input, router } = show('/environment')
+  const card = async (name: string) => {
+    const section = (await screen.findByRole('heading', { level: 2, name })).closest<HTMLElement>('section')
+    if (!section) throw new Error(`${name} 카드를 찾지 못했습니다.`)
+    return section
+  }
+  const installCard = await card('설치 대상과 호환 정보')
+
+  await input.click(within(installCard).getByRole('link', { name: '설치 안내' }))
+  expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
+  expect(router.state.location.pathname).toBe('/settings/help')
+  expect(router.state.location.hash).toBe('s-install')
+  expect(screen.getByRole('navigation', { name: '사이드바' })).toBeVisible()
+
+  act(() => router.history.back())
+  await input.click(within(await card('설치 대상과 호환 정보')).getByRole('link', { name: '설치 안내' }))
+  expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
+
+  act(() => router.history.back())
+  await input.click(within(await card('갱신과 복구 정보')).getByRole('link', { name: '도움말 보기' }))
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 갱신 실패' })).toHaveFocus()
+  expect(router.state.location.hash).toBe('update-recovery')
+
+  act(() => router.history.back())
+  await input.click(within(await card('연결 상태')).getByRole('link', { name: '도움말 보기' }))
+  expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
+  expect(router.state.location.hash).toBe('s-install')
+})
 
 test('상단바 도움말은 같은 공개 본문을 일반 세션의 앱 틀 안에서 연다', async () => {
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
-    http.get('*/settings/help', () =>
-      HttpResponse.html('<article id="public-help"><h1>도움말</h1><p>공개 설치 안내</p></article>'),
-    ),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   const { input } = show('/')
   await input.click(await screen.findByRole('link', { name: '도움말' }))
-  expect(await screen.findByText('공개 설치 안내')).toBeVisible()
+  expect(await screen.findByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
+  expect(screen.getByLabelText('증상 검색')).toBeVisible()
   expect(screen.getByRole('link', { name: '도움말' })).toHaveAttribute('aria-current', 'page')
   expect(
     within(screen.getByRole('navigation', { name: '사이드바' })).getByRole('link', { name: '홈' }),
@@ -435,10 +493,11 @@ test('제한 세션의 도움말은 암호 변경 창 대신 공개 본문을 �
         { status: 403 },
       ),
     ),
-    http.get('*/settings/help', () => HttpResponse.html('<article id="public-help"><h1>도움말</h1></article>')),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   show('/settings/help')
   expect(await screen.findByRole('heading', { name: '도움말' })).toBeVisible()
+  expect(screen.getByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
   expect(screen.queryByRole('navigation', { name: '계정' })).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: '암호 바꾸기' })).not.toBeInTheDocument()
 })

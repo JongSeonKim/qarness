@@ -1,21 +1,54 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
-import { AccountError, createUser, reissuePassword, users } from '@/api/accounts'
+import { AccountError, createUser, reactivateUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
+import { Checkbox } from '@/ui/checkbox'
 import { formatDateTime } from '@/ui/date-time'
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/ui/dialog'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
+type ConfirmAction = 'reset' | 'reactivate'
 type Intent =
   | { type: 'create' }
-  | { type: 'reset'; user: User }
-  | { type: 'result'; action: 'create' | 'reset'; value: TemporaryPassword; email: string }
+  | { type: 'confirm'; action: ConfirmAction; user: User; stale: boolean }
+  | { type: 'result'; action: 'create' | ConfirmAction; value: TemporaryPassword; email: string }
+
+const lockedButtonClass = 'aria-disabled:opacity-50'
+const staleNotice = '사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.'
+
+const confirmMeta = {
+  reset: {
+    title: '암호를 재설정할까요?',
+    description:
+      '기존 암호를 사용할 수 없고, 모든 세션이 즉시 종료됩니다. 새 임시 암호로 로그인하면 암호를 바꿔야 합니다.',
+    submit: '암호 재설정',
+    resultTitle: '암호를 재설정했습니다',
+  },
+  reactivate: {
+    title: '계정을 재활성화할까요?',
+    description:
+      '이 계정으로 다시 로그인할 수 있게 하고 새 임시 암호를 발급합니다. 이전 세션과 작성 키는 다시 쓸 수 없습니다.',
+    submit: '재활성화',
+    resultTitle: '계정을 재활성화했습니다',
+  },
+} as const
 
 function EmptyValue() {
   return (
@@ -26,6 +59,14 @@ function EmptyValue() {
   )
 }
 
+function roleLabel(role: User['role']) {
+  return role === 'admin' ? '관리자' : '사용자'
+}
+
+function errorCode(error: unknown) {
+  return error instanceof AccountError ? error.code : 'UNAVAILABLE'
+}
+
 export function Users({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const queryClient = useQueryClient()
   const queryKey = ['users', userId] as const
@@ -33,67 +74,157 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const [intent, setIntent] = useState<Intent | null>(null)
   const projects = useQuery({ ...projectList(userId), enabled: intent?.type === 'create', retry: false })
   const [error, setError] = useState('')
+  const [emailError, setEmailError] = useState('')
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
+  const [closeHint, setCloseHint] = useState('')
+  const pendingRef = useRef(false)
+  const resultClosingRef = useRef(false)
+  const copyToken = useRef(0)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const emailInput = useRef<HTMLInputElement>(null)
+  const acknowledgement = useRef<HTMLButtonElement>(null)
+  const emailErrorId = useId()
+  const acknowledgementId = useId()
+  const projectPrefix = useId()
+
+  useEffect(() => {
+    if (emailError) emailInput.current?.focus()
+  }, [emailError])
 
   function open(next: Intent | null) {
+    copyToken.current += 1
+    if (next?.type === 'result') resultClosingRef.current = false
     setIntent(next)
     setError('')
+    setEmailError('')
     setAcknowledged(false)
     setCopyStatus('')
+    setCloseHint('')
+  }
+
+  function restoreFocus(event: Event) {
+    const target = trigger.current?.isConnected ? trigger.current : heading.current
+    if (!target) return
+    event.preventDefault()
+    target.focus()
+  }
+
+  function explainAcknowledgement() {
+    if (intent?.type !== 'result' || acknowledged) return
+    setCloseHint('닫으려면 복사했거나 전달했는지 확인하세요.')
+    acknowledgement.current?.focus()
+  }
+
+  function finishResultClose() {
+    if (resultClosingRef.current) return
+    resultClosingRef.current = true
+    if (intent?.type === 'result' && intent.action === 'create') toast('사용자를 만들었습니다.')
+    open(null)
+  }
+
+  function handleOpenChange(active: boolean) {
+    if (active) return
+    if (pendingRef.current) return
+    if (intent?.type === 'result') {
+      if (!acknowledged) {
+        explainAcknowledgement()
+        return
+      }
+      finishResultClose()
+      return
+    }
+    open(null)
+  }
+
+  async function handleSessionEnd(code: string) {
+    if (code !== 'SESSION_EXPIRED' && code !== 'PASSWORD_CHANGE_REQUIRED') return false
+    await refreshSession()
+    return true
+  }
+
+  async function reloadRoster() {
+    const refreshed = await roster.refetch({ cancelRefetch: true })
+    if (!refreshed.isError && refreshed.data) return refreshed.data
+    if (await handleSessionEnd(errorCode(refreshed.error))) return 'session' as const
+    return null
+  }
+
+  async function reloadAfterConflict(current: Exclude<Intent, { type: 'result' }>, stale: boolean) {
+    const reloaded = await reloadRoster()
+    if (reloaded === 'session') return
+    if (stale && current.type === 'confirm' && reloaded) {
+      const latest = reloaded.find((user) => user.userId === current.user.userId)
+      const eligible =
+        latest && (current.action === 'reset' ? latest.status === 'active' : latest.status === 'disabled')
+      if (latest && eligible) {
+        setIntent({ type: 'confirm', action: current.action, user: latest, stale: true })
+        return
+      }
+    }
+    open(null)
+    setNotice(staleNotice)
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!intent || intent.type === 'result') return
+    if (!intent || intent.type === 'result' || pendingRef.current) return
+    const current = intent
     const form = new FormData(event.currentTarget)
-    const email = intent.type === 'create' ? formText(form, 'email') : intent.user.email
-    const projectIds = form.getAll('project').map(String)
+    const email = current.type === 'create' ? formText(form, 'email') : current.user.email
+    const projectIds = current.type === 'create' ? form.getAll('project').map(String) : []
+    if (current.type === 'confirm' && current.stale) setIntent({ ...current, stale: false })
+    pendingRef.current = true
     setPending(true)
     setError('')
+    setEmailError('')
     setNotice('')
     try {
       const value =
-        intent.type === 'create'
+        current.type === 'create'
           ? await createUser(projectIds.length ? { email, projectIds } : { email })
-          : await reissuePassword(intent.user.userId, { expectedVersion: intent.user.version })
-      open({ type: 'result', action: intent.type, value, email })
+          : current.action === 'reset'
+            ? await reissuePassword(current.user.userId, { expectedVersion: current.user.version })
+            : await reactivateUser(current.user.userId, { expectedVersion: current.user.version })
+      const action = current.type === 'create' ? 'create' : current.action
+      open({ type: 'result', action, value, email })
       void queryClient.invalidateQueries({ queryKey })
     } catch (error) {
-      const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
-      if (code === 'EMAIL_IN_USE') {
-        setError('이미 사용 중인 이메일입니다.')
-      } else if (['STALE_REVISION', 'ACCOUNT_DISABLED', 'NOT_FOUND'].includes(code)) {
-        open(null)
-        setNotice('사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.')
-        void queryClient.invalidateQueries({ queryKey })
-      } else if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
-        await refreshSession()
+      const code = errorCode(error)
+      if (current.type === 'create' && code === 'EMAIL_IN_USE') {
+        setEmailError('이미 사용 중인 이메일입니다.')
+      } else if (current.type === 'confirm' && code === 'STALE_REVISION') {
+        await reloadAfterConflict(current, true)
+      } else if (code === 'ACCOUNT_DISABLED' || code === 'NOT_FOUND') {
+        await reloadAfterConflict(current, false)
+      } else if (await handleSessionEnd(code)) {
+        return
       } else if (code === 'FORBIDDEN') {
         setError('이 사용자에 대해 작업할 권한이 없습니다.')
       } else {
         setError('요청을 완료하지 못했습니다. 다시 시도하세요.')
       }
     } finally {
+      pendingRef.current = false
       setPending(false)
     }
   }
 
   async function copy(value: string) {
+    const token = ++copyToken.current
+    let status: string
     try {
       await navigator.clipboard.writeText(value)
-      setCopyStatus('임시 암호를 복사했습니다.')
+      status = '임시 암호를 복사했습니다.'
     } catch {
-      setCopyStatus('임시 암호를 선택해 직접 복사하세요.')
+      status = '임시 암호를 선택해 직접 복사하세요.'
     }
+    if (token === copyToken.current) setCopyStatus(status)
   }
 
-  const resultOpen = intent?.type === 'result'
-  const canClose = !pending && (!resultOpen || acknowledged)
   const forbidden = roster.error instanceof AccountError && roster.error.code === 'FORBIDDEN'
 
   return (
@@ -142,7 +273,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     {user.email}
                     {user.userId === userId && ' 나'}
                   </TableHead>
-                  <TableCell>{user.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                  <TableCell>{roleLabel(user.role)}</TableCell>
                   <TableCell>
                     {user.status === 'disabled' ? '비활성' : user.mustChangePassword ? '암호 변경 필요' : '활성'}
                   </TableCell>
@@ -158,12 +289,25 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       <Button
                         variant="outline"
                         size="sm"
+                        aria-label={`${user.email} 암호 재설정`}
                         onClick={(event) => {
                           trigger.current = event.currentTarget
-                          open({ type: 'reset', user })
+                          open({ type: 'confirm', action: 'reset', user, stale: false })
                         }}
                       >
                         암호 재설정
+                      </Button>
+                    ) : user.userId !== userId && user.status === 'disabled' ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={`${user.email} 재활성화`}
+                        onClick={(event) => {
+                          trigger.current = event.currentTarget
+                          open({ type: 'confirm', action: 'reactivate', user, stale: false })
+                        }}
+                      >
+                        재활성화
                       </Button>
                     ) : (
                       <EmptyValue />
@@ -175,113 +319,221 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
           </Table>
         </div>
       )}
-      <Dialog.Root
-        open={intent !== null}
-        onOpenChange={(active) => {
-          if (!active && canClose) open(null)
-        }}
-      >
+      <Dialog open={intent !== null} onOpenChange={handleOpenChange}>
         {intent && (
-          <Dialog.Portal>
-            <Dialog.Overlay className="dialog-overlay" />
-            <Dialog.Content
-              className="dialog-content stack"
-              onCloseAutoFocus={(event) => {
-                const target = trigger.current?.isConnected ? trigger.current : heading.current
-                if (!target) return
+          <DialogContent
+            onCloseAutoFocus={restoreFocus}
+            onEscapeKeyDown={(event) => {
+              if (pendingRef.current) {
                 event.preventDefault()
-                target.focus()
-              }}
-              onInteractOutside={(event) => {
-                if (!canClose) event.preventDefault()
-              }}
-              onEscapeKeyDown={(event) => {
-                if (!canClose) event.preventDefault()
-              }}
-            >
-              <Dialog.Title className="text-lg font-semibold">
-                {resultOpen
-                  ? intent.action === 'create'
-                    ? '사용자를 만들었습니다'
-                    : '암호를 재설정했습니다'
-                  : intent.type === 'create'
-                    ? '사용자 만들기'
-                    : '암호를 재설정할까요?'}
-              </Dialog.Title>
-              {resultOpen ? (
-                <>
-                  <Dialog.Description>
+                return
+              }
+              if (intent.type === 'result' && !acknowledged) {
+                event.preventDefault()
+                explainAcknowledgement()
+              }
+            }}
+            onInteractOutside={(event) => {
+              if (pendingRef.current) {
+                event.preventDefault()
+                return
+              }
+              if (intent.type === 'result' && !acknowledged) {
+                event.preventDefault()
+                explainAcknowledgement()
+              }
+            }}
+          >
+            {intent.type === 'result' ? (
+              <>
+                <DialogHeader>
+                  <DialogTitle>
+                    {intent.action === 'create' ? '사용자를 만들었습니다' : confirmMeta[intent.action].resultTitle}
+                  </DialogTitle>
+                  <DialogDescription>
                     이 임시 암호는 지금 한 번만 볼 수 있습니다. 사용자에게 안전하게 전달하세요.
-                  </Dialog.Description>
-                  <p>{intent.email}</p>
-                  <code className="rounded-md bg-zinc-100 p-3 font-mono">{intent.value.temporaryPassword}</code>
-                  <p>
-                    만료{' '}
-                    <time dateTime={intent.value.expiresAt}>
-                      {new Date(intent.value.expiresAt).toLocaleString('ko-KR')}
-                    </time>
-                  </p>
-                  <Button variant="outline" onClick={() => void copy(intent.value.temporaryPassword)}>
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogClose asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="결과 창 닫기"
+                    className="absolute top-3.5 right-2"
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                </DialogClose>
+                <DialogBody>
+                  <div className="flex flex-col gap-2">
+                    <p className="text-sm leading-5 break-all">{intent.email}</p>
+                    <p className="font-mono text-sm leading-5 break-all">{intent.value.temporaryPassword}</p>
+                    <p className="text-muted-foreground text-xs leading-4">
+                      만료 · <time dateTime={intent.value.expiresAt}>{formatDateTime(intent.value.expiresAt)}</time>
+                    </p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    className="self-start"
+                    onClick={() => void copy(intent.value.temporaryPassword)}
+                  >
                     임시 암호 복사
                   </Button>
-                  {copyStatus && <p role="status">{copyStatus}</p>}
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
+                  <p role="status" className={copyStatus ? undefined : 'sr-only'}>
+                    {copyStatus}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      ref={acknowledgement}
+                      id={acknowledgementId}
                       checked={acknowledged}
-                      onChange={(event) => setAcknowledged(event.target.checked)}
+                      onCheckedChange={(checked) => {
+                        const next = checked === true
+                        setAcknowledged(next)
+                        if (next) setCloseHint('')
+                      }}
                     />
-                    복사했거나 전달했습니다
-                  </label>
-                  <Dialog.Close asChild>
-                    <Button disabled={!canClose}>닫기</Button>
-                  </Dialog.Close>
-                </>
-              ) : (
-                <form className="stack" onSubmit={submit}>
-                  {intent.type === 'create' ? (
-                    <>
-                      <Dialog.Description>이메일을 입력하면 첫 로그인용 임시 암호가 발급됩니다.</Dialog.Description>
+                    <label htmlFor={acknowledgementId} className="cursor-pointer text-sm leading-5 font-normal">
+                      복사했거나 전달했습니다
+                    </label>
+                  </div>
+                  <p role="status" className={closeHint ? undefined : 'sr-only'}>
+                    {closeHint}
+                  </p>
+                </DialogBody>
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button type="button" disabled={!acknowledged}>
+                      닫기
+                    </Button>
+                  </DialogClose>
+                </DialogFooter>
+              </>
+            ) : intent.type === 'create' ? (
+              <>
+                <DialogHeader>
+                  <DialogTitle>사용자 만들기</DialogTitle>
+                  <DialogDescription className="sr-only">
+                    이메일을 입력하면 첫 로그인용 임시 암호가 발급됩니다.
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={submit}>
+                  <DialogBody>
+                    <div className="grid gap-2">
                       <label>
                         이메일
-                        <Input type="email" name="email" required maxLength={254} />
+                        <Input
+                          ref={emailInput}
+                          type="email"
+                          name="email"
+                          required
+                          maxLength={254}
+                          disabled={pending}
+                          aria-invalid={emailError ? true : undefined}
+                          aria-describedby={emailError ? emailErrorId : undefined}
+                          onChange={() => {
+                            if (emailError) setEmailError('')
+                          }}
+                        />
                       </label>
-                      {!!projects.data?.length && (
-                        <fieldset>
-                          <legend>접근할 프로젝트 (선택)</legend>
-                          {projects.data.map((project) => (
-                            <label key={project.id} className="flex items-center gap-2">
-                              <input type="checkbox" name="project" value={project.id} />
-                              {project.name}
-                            </label>
-                          ))}
-                        </fieldset>
+                      {emailError && (
+                        <p id={emailErrorId} role="alert" className="text-destructive">
+                          {emailError}
+                        </p>
                       )}
-                    </>
-                  ) : (
-                    <>
-                      <p>{intent.user.email}</p>
-                      <Dialog.Description>
-                        이 사용자의 기존 암호는 더 이상 사용할 수 없고, 모든 세션이 즉시 종료됩니다. 새 임시 암호로
-                        로그인하면 암호를 바꿔야 합니다.
-                      </Dialog.Description>
-                    </>
-                  )}
-                  {error && <p role="alert">{error}</p>}
-                  <div className="flex justify-end gap-2">
-                    <Dialog.Close asChild>
-                      <Button variant="outline" disabled={!canClose}>
+                    </div>
+                    {!!projects.data?.length && (
+                      <fieldset className="flex min-w-0 flex-col gap-2 rounded-[10px] border p-3">
+                        <legend className="sr-only">접근 가능한 프로젝트 (선택)</legend>
+                        <p aria-hidden="true" className="text-sm leading-5 font-medium">
+                          접근 가능한 프로젝트 (선택)
+                        </p>
+                        {projects.data.map((project) => {
+                          const checkboxId = `${projectPrefix}-${project.id}`
+                          return (
+                            <div key={project.id} className="flex min-w-0 items-center gap-2">
+                              <Checkbox id={checkboxId} name="project" value={project.id} disabled={pending} />
+                              <label
+                                htmlFor={checkboxId}
+                                className="min-w-0 flex-1 cursor-pointer text-sm leading-5 font-normal break-words"
+                              >
+                                {project.name}
+                              </label>
+                            </div>
+                          )
+                        })}
+                      </fieldset>
+                    )}
+                    <p className="text-muted-foreground text-xs leading-4">사용자 역할로 생성합니다.</p>
+                    {error && <p role="alert">{error}</p>}
+                  </DialogBody>
+                  <DialogFooter>
+                    <DialogClose asChild>
+                      <Button
+                        variant="outline"
+                        type="button"
+                        aria-disabled={pending}
+                        className={lockedButtonClass}
+                        onClick={(event) => {
+                          if (pendingRef.current) event.preventDefault()
+                        }}
+                      >
                         취소
                       </Button>
-                    </Dialog.Close>
-                    <Button disabled={pending}>{intent.type === 'create' ? '만들기' : '암호 재설정'}</Button>
-                  </div>
+                    </DialogClose>
+                    <Button type="submit" aria-disabled={pending} className={lockedButtonClass}>
+                      만들기
+                    </Button>
+                  </DialogFooter>
                 </form>
-              )}
-            </Dialog.Content>
-          </Dialog.Portal>
+              </>
+            ) : (
+              <>
+                <DialogHeader>
+                  <DialogTitle>{confirmMeta[intent.action].title}</DialogTitle>
+                </DialogHeader>
+                <form onSubmit={submit}>
+                  <DialogBody>
+                    <p className="text-sm leading-5 break-words">
+                      <span className="font-bold break-all">{intent.user.email}</span>
+                      {' · '}
+                      {roleLabel(intent.user.role)}
+                      {intent.stale && ` · 최신 버전 ${intent.user.version}`}
+                    </p>
+                    <DialogDescription>{confirmMeta[intent.action].description}</DialogDescription>
+                    {intent.stale && (
+                      <p role="alert" className="text-danger-foreground text-xs leading-4">
+                        다른 변경이 먼저 저장됐습니다. 최신 정보를 확인하고 다시 시도하세요.
+                      </p>
+                    )}
+                    {error && <p role="alert">{error}</p>}
+                  </DialogBody>
+                  <DialogFooter>
+                    <DialogClose asChild>
+                      <Button
+                        variant="outline"
+                        type="button"
+                        aria-disabled={pending}
+                        className={lockedButtonClass}
+                        onClick={(event) => {
+                          if (pendingRef.current) event.preventDefault()
+                        }}
+                      >
+                        취소
+                      </Button>
+                    </DialogClose>
+                    <Button type="submit" aria-disabled={pending} className={lockedButtonClass}>
+                      {confirmMeta[intent.action].submit}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </>
+            )}
+          </DialogContent>
         )}
-      </Dialog.Root>
+      </Dialog>
     </section>
   )
 }
