@@ -99,6 +99,11 @@ function show(path: string) {
   return { queryClient, input: userEvent.setup() }
 }
 
+async function chooseOption(input: ReturnType<typeof userEvent.setup>, label: string, option: string) {
+  await input.click(screen.getByRole('combobox', { name: label }))
+  await input.click(await screen.findByRole('option', { name: option }))
+}
+
 async function showList(path: string) {
   const { queryClient, input } = show(path)
   await waitForProjects(queryClient, user.id)
@@ -387,10 +392,10 @@ test('필터 때문에만 목록이 비었으면 탭과 프로젝트를 유지�
   expect(requests).toEqual([filters, { tab: 'decided' }])
   await input.click(screen.getByRole('button', { name: '필터 초기화' }))
   expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
-  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveValue(otherProject.id)
+  expect(screen.getByRole('combobox', { name: '프로젝트' })).toHaveTextContent(otherProject.name)
   expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByRole('combobox', { name: '대상' })).toHaveValue('')
-  expect(screen.getByRole('combobox', { name: '제출 주체' })).toHaveValue('')
+  expect(screen.getByRole('combobox', { name: '대상' })).toHaveTextContent('전체')
+  expect(screen.getByRole('combobox', { name: '제출 주체' })).toHaveTextContent('전체')
   expect(screen.getByRole('link', { name: 'P-18 브라우저' })).toHaveAttribute(
     'href',
     `/proposals/${proposalId}?project=${otherProject.id}&tab=decided`,
@@ -488,7 +493,7 @@ test('이전 조건의 전체 조회가 늦게 끝나도 새 조건에서 찾은
   const input = await showList('/proposals?entity=tc')
   try {
     await waitFor(() => expect(requests).toEqual(['tc', '전체']))
-    await input.selectOptions(screen.getByRole('combobox', { name: '대상' }), 'tool')
+    await chooseOption(input, '대상', 'Tool')
     await screen.findByRole('link', { name: 'P-18 브라우저' })
     await act(async () => {
       unfiltered.release()
@@ -517,8 +522,8 @@ test('탭과 필터를 바꾸면 선택한 조건으로 목록을 다시 읽는�
   await input.click(screen.getByRole('button', { name: '결정 완료' }))
   expect(await screen.findByText('결정된 제안이 없습니다.')).toBeVisible()
   expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
-  await input.selectOptions(screen.getByRole('combobox', { name: '대상' }), 'tool')
-  await input.selectOptions(screen.getByRole('combobox', { name: '제출 주체' }), 'author_agent')
+  await chooseOption(input, '대상', 'Tool')
+  await chooseOption(input, '제출 주체', '작성 Agent')
   expect(await screen.findByText('결정된 제안이 없습니다.')).toBeVisible()
   expect(requests).toContainEqual({
     tab: 'decided',

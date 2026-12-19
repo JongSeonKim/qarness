@@ -4,9 +4,12 @@ import { Link } from '@tanstack/react-router'
 import { projectList } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import { Button } from '@/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
 import { type ProposalSearch, proposalSearch } from './proposal-search'
+
+const ALL = '__all__'
 
 export function ProposalsPage({
   userId,
@@ -50,44 +53,60 @@ export function ProposalsPage({
         <div className="flex flex-wrap gap-3">
           <label>
             프로젝트
-            <select
-              value={project?.id ?? ''}
-              onChange={(event) => change({ ...search, project: event.target.value, targetId: undefined })}
+            <Select
+              value={project?.id}
+              onValueChange={(value) => change({ ...search, project: value, targetId: undefined })}
             >
-              {!project && <option value="">프로젝트 선택</option>}
-              {projects.data.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger aria-label="프로젝트" className="w-full">
+                <SelectValue placeholder="프로젝트 선택" />
+              </SelectTrigger>
+              <SelectContent>
+                {projects.data.map(({ id, name }) => (
+                  <SelectItem key={id} value={id}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </label>
           <label>
             대상
-            <select
-              value={entity ?? ''}
-              onChange={(event) => change({ ...search, entity: proposalSearch({ entity: event.target.value }).entity })}
+            <Select
+              value={entity ?? ALL}
+              onValueChange={(value) =>
+                change({ ...search, entity: proposalSearch({ entity: value === ALL ? '' : value }).entity })
+              }
             >
-              <option value="">전체</option>
-              <option value="tc">TC</option>
-              <option value="tool">Tool</option>
-            </select>
+              <SelectTrigger aria-label="대상" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>전체</SelectItem>
+                <SelectItem value="tc">TC</SelectItem>
+                <SelectItem value="tool">Tool</SelectItem>
+              </SelectContent>
+            </Select>
           </label>
           <label>
             제출 주체
-            <select
-              value={submitterKind ?? ''}
-              onChange={(event) =>
+            <Select
+              value={submitterKind ?? ALL}
+              onValueChange={(value) =>
                 change({
                   ...search,
-                  submitterKind: proposalSearch({ submitterKind: event.target.value }).submitterKind,
+                  submitterKind: proposalSearch({ submitterKind: value === ALL ? '' : value }).submitterKind,
                 })
               }
             >
-              <option value="">전체</option>
-              <option value="author_agent">작성 Agent</option>
-              <option value="review_agent">검토 Agent</option>
-            </select>
+              <SelectTrigger aria-label="제출 주체" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>전체</SelectItem>
+                <SelectItem value="author_agent">작성 Agent</SelectItem>
+                <SelectItem value="review_agent">검토 Agent</SelectItem>
+              </SelectContent>
+            </Select>
           </label>
         </div>
       )}

@@ -2,6 +2,7 @@ import { createTool, editTool, tools } from '@/api/catalog'
 import type { ToolOutput } from '@/api/schema.gen'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
 
 import { CatalogForm } from './catalog-form'
@@ -46,11 +47,19 @@ export function ToolForm({
       </label>
       <label>
         브라우저 세션
-        <select name="browser" required defaultValue={current ? (current.requiresBrowserSession ? 'yes' : 'no') : ''}>
-          <option value="">선택</option>
-          <option value="yes">필요</option>
-          <option value="no">필요 없음</option>
-        </select>
+        <Select
+          name="browser"
+          required
+          defaultValue={current ? (current.requiresBrowserSession ? 'yes' : 'no') : undefined}
+        >
+          <SelectTrigger aria-label="브라우저 세션" className="w-full">
+            <SelectValue placeholder="선택" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="yes">필요</SelectItem>
+            <SelectItem value="no">필요 없음</SelectItem>
+          </SelectContent>
+        </Select>
       </label>
       <label>
         사용 방법

@@ -7,11 +7,13 @@ import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { auditEventLabels, auditOutcomeLabels } from './audit-labels'
 import { AuditTable } from './audit-table'
 
 const thirtyDays = 720 * 60 * 60 * 1000
+const ALL = '__all__'
 
 function readFilters(data: FormData, reference: Date, clearPeriod: boolean): AuditFilters {
   const event = formText(data, 'event') as AuditEvent | ''
@@ -53,6 +55,8 @@ export function Audit({ userId }: { userId: string }) {
   const [reference] = useState(() => new Date())
   const [applied, setApplied] = useState({ filters: period('', '', '', reference), version: 0 })
   const [copied, setCopied] = useState('')
+  const [event, setEvent] = useState('')
+  const [outcome, setOutcome] = useState('')
   const form = useRef<HTMLFormElement>(null)
   const resultFocus = useRef<HTMLParagraphElement>(null)
   const focusAfterQuery = useRef(false)
@@ -110,16 +114,23 @@ export function Audit({ userId }: { userId: string }) {
         onSubmit={submit}
         className="grid gap-3 rounded-[10px] border border-zinc-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
       >
+        <input type="hidden" name="event" value={event} />
+        <input type="hidden" name="outcome" value={outcome} />
         <label>
           이벤트
-          <select name="event" className="rounded-md border border-zinc-300 bg-white px-3 py-2">
-            <option value="">전체</option>
-            {Object.entries(auditEventLabels).map(([event, label]) => (
-              <option key={event} value={event}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select value={event || ALL} onValueChange={(value) => setEvent(value === ALL ? '' : value)}>
+            <SelectTrigger aria-label="이벤트" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>전체</SelectItem>
+              {Object.entries(auditEventLabels).map(([eventValue, label]) => (
+                <SelectItem key={eventValue} value={eventValue}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
         <label>
           요청 ID
@@ -127,14 +138,19 @@ export function Audit({ userId }: { userId: string }) {
         </label>
         <label>
           결과
-          <select name="outcome" className="rounded-md border border-zinc-300 bg-white px-3 py-2">
-            <option value="">전체</option>
-            {Object.entries(auditOutcomeLabels).map(([outcome, label]) => (
-              <option key={outcome} value={outcome}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select value={outcome || ALL} onValueChange={(value) => setOutcome(value === ALL ? '' : value)}>
+            <SelectTrigger aria-label="결과" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>전체</SelectItem>
+              {Object.entries(auditOutcomeLabels).map(([outcomeValue, label]) => (
+                <SelectItem key={outcomeValue} value={outcomeValue}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
         <label>
           사용자 ID

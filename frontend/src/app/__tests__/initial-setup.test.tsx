@@ -137,6 +137,25 @@ test.each([
   expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible()
 })
 
+test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다', async () => {
+  const saved = vi.fn()
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.post(endpoint(`/projects/${project.id}/tools`), () => {
+      saved()
+      return HttpResponse.json({}, { status: 201 })
+    }),
+  )
+  const { input } = show('/tools')
+  await input.click(await screen.findByRole('button', { name: 'Tool 정의 만들기' }))
+  await input.type(screen.getByLabelText('이름'), '브라우저')
+  await input.type(screen.getByLabelText('용도'), '화면 확인')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(saved).not.toHaveBeenCalled()
+})
+
 test.each([
   [1, '완료', '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', '이 환경에서는 아직 회차를 만들 수 없습니다.'],
   [0, '미완료', '먼저 TC를 하나 이상 준비하세요.', '먼저 TC를 하나 이상 준비하세요.'],

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 function MemberAccess({ userId, member, projects }: { userId: string; member: UserAccess; projects: ProjectView[] }) {
   const client = useQueryClient()
@@ -34,10 +35,15 @@ function MemberAccess({ userId, member, projects }: { userId: string; member: Us
       <h2>{member.email}</h2>
       <label>
         역할
-        <select value={role} onChange={(event) => setRole(event.target.value === 'admin' ? 'admin' : 'user')}>
-          <option value="admin">관리자</option>
-          <option value="user">사용자</option>
-        </select>
+        <Select value={role} onValueChange={(value) => setRole(value === 'admin' ? 'admin' : 'user')}>
+          <SelectTrigger aria-label="역할" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="admin">관리자</SelectItem>
+            <SelectItem value="user">사용자</SelectItem>
+          </SelectContent>
+        </Select>
       </label>
       <div>
         <Button
