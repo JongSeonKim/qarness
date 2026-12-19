@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy import and_, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import defer
 
 from backend.app.system.domain.audit import AuditEvent
 from backend.app.system.model import Audit
@@ -34,11 +33,7 @@ async def list_audit(
     after: AuditPosition | None,
     limit: int,
 ) -> list[Audit]:
-    query = (
-        select(Audit)
-        .options(defer(Audit.details, raiseload=True))
-        .where(Audit.event.in_(list(AuditEvent)), Audit.at < upper_bound)
-    )
+    query = select(Audit).where(Audit.event.in_(list(AuditEvent)), Audit.at < upper_bound)
     if lower_bound is not None:
         query = query.where(Audit.at >= lower_bound)
     for column, value in (

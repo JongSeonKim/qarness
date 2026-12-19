@@ -62,6 +62,7 @@ async def decide_proposal(
             proposal_id,
             await sessions.project_scope(db, actor),
             actor.account.id,
+            actor.role,
             key,
             body.reason if body.decision == 'reject' else None,
             request_id=request_id,

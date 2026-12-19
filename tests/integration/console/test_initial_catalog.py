@@ -12,6 +12,7 @@ from backend.app.catalog.model import Project, ProjectDeletion, SutTarget
 from backend.app.catalog.model import TestCase as CaseHead
 from backend.app.catalog.model import TestCaseRevision as CaseRevision
 from backend.app.catalog.model import TestCaseTool as CaseTool
+from backend.app.system.model import Audit
 from backend.app.user.service import add_human
 from backend.core.conf import settings
 from tests.support.catalog_contract import CASES
@@ -121,6 +122,13 @@ async def test_project_prefix_and_sut_references(
         stored = (await db.scalars(select(SutTarget))).one()
         assert stored.test_account_ref == secret_version
         assert stored.test_account_name == 'QA_ACCOUNT'
+        changed_audit = await db.scalar(select(Audit).where(Audit.request_id == UUID(changed.headers['x-request-id'])))
+        assert changed_audit is not None
+        assert (changed_audit.event, changed_audit.project_id, changed_audit.details) == (
+            'project_updated',
+            UUID(item['id']),
+            {'actorRole': 'admin', 'projectName': 'Edited'},
+        )
     rotated = uuid4()
     monkeypatch.setattr(settings, 'SUT_SECRET_VERSIONS', {'QA_ACCOUNT': rotated})
     (tmp_path / f'sut_{rotated}').write_text(json.dumps(metadata | {'version': str(rotated)}))
@@ -212,11 +220,21 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
             409,
             'STALE_REVISION',
         )
-        assert (await client.put(access, headers=admin, json={'projectIds': []})).status_code == 204
+        async with isolated_db.begin() as db:
+            await db.execute(update(Project).where(Project.id == UUID(first)).values(retired_at=datetime.now(UTC)))
+        removed = await client.put(access, headers=admin, json={'projectIds': []})
+        assert removed.status_code == 204
         assert_contract_error(await client.get(case_url, headers=member), 404, 'NOT_FOUND')
     async with isolated_db() as db:
         pins = (await db.execute(select(CaseTool.revision, CaseTool.tool_revision).order_by(CaseTool.revision))).all()
         assert pins == [(1, 1), (2, 2)]
+        removal = await db.scalar(select(Audit).where(Audit.request_id == UUID(removed.headers['x-request-id'])))
+        assert removal is not None
+        assert (removal.event, removal.project_id, removal.details) == (
+            'project_access_changed',
+            UUID(first),
+            {'actorRole': 'admin', 'projectName': 'Renamed project'},
+        )
 
 
 async def test_disconnected_environment_has_no_current_or_required_version(

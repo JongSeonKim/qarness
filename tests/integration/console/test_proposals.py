@@ -235,7 +235,7 @@ async def test_decision_contract(
                 project_actors.project,
                 project_actors.writer,
                 None,
-                {},
+                {'actorRole': 'user', 'projectName': 'Proposal project'},
             )
             assert await db.scalar(select(RequestReplay.proposal_id)) == proposal.id
         model = catalog_model.TestCase if entity == 'tc' else catalog_model.Tool

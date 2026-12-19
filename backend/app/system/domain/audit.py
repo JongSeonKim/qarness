@@ -1,7 +1,15 @@
 from dataclasses import dataclass
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from enum import StrEnum
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+type ActorRole = Literal['admin', 'user']
+
+NO_ACCOUNT_SOURCES = frozenset({'server_cli', 'operator', 'system', 'daemon', 'author'})
 
 
 class AuditEvent(StrEnum):
@@ -55,6 +63,24 @@ class AuditPosition:
     id: UUID
 
 
+def stored_actor_role(actor_id: UUID | None, source: str, metadata: Mapping[str, object]) -> str | None:
+    if actor_id is None:
+        return None if source in NO_ACCOUNT_SOURCES else 'unknown'
+    role = metadata.get('actorRole')
+    if role == 'admin':
+        return 'admin'
+    if role == 'user':
+        return 'user'
+    return 'unknown'
+
+
+def stored_project_name(project_id: UUID | None, metadata: Mapping[str, object]) -> str | None:
+    if project_id is None:
+        return None
+    name = metadata.get('projectName')
+    return name if isinstance(name, str) and name.strip() else None
+
+
 @dataclass(frozen=True, slots=True)
 class AuditRecord:
     id: UUID
@@ -68,3 +94,5 @@ class AuditRecord:
     subject_id: UUID | None
     project_id: UUID | None
     reason_code: str | None
+    actor_role: str | None
+    project_name: str | None
