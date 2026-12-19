@@ -115,8 +115,8 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
     }
 
     function selectStep(key: string | null) {
+      if (key !== selectedKey) setBodyPreview(false)
       setSelectedKey(key)
-      setBodyPreview(false)
     }
 
     function openStep(key: string) {

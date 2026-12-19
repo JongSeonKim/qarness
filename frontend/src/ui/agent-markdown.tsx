@@ -29,7 +29,8 @@ const newTabLinkComponents: Components = {
   ...components,
   a: (props) => {
     const { href, ...rest } = withoutNode(props)
-    if (!href || href.startsWith('#')) return <a href={href} {...rest} />
+    if (!href?.trim()) return <a {...rest} />
+    if (href.startsWith('#')) return <a href={href} {...rest} />
     return <a href={href} {...rest} target="_blank" rel="noopener noreferrer" />
   },
 }

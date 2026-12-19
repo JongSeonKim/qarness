@@ -2667,3 +2667,43 @@ test('미리 보기로 바꿨다가 돌아와도 같은 입력 칸과 선택 범
   expect(textarea.selectionStart).toBe(1)
   expect(textarea.selectionEnd).toBe(3)
 })
+
+test('미리 보기의 주소가 빈 링크는 href 없이 그리고 # 링크는 그대로 둔다', async () => {
+  const body = '[빈]() [위험](javascript:alert(1)) [해시](#overview)'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () =>
+      HttpResponse.json(asToolDetail({ ...tool, bodyMarkdown: body })),
+    ),
+  )
+  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  await input.click(
+    within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: '미리 보기' }),
+  )
+  const region = screen.getByRole('region', { name: '사용법 미리 보기' })
+  for (const name of ['빈', '위험']) {
+    const link = within(region).getByText(name)
+    expect(link.tagName).toBe('A')
+    expect(link).not.toHaveAttribute('href')
+  }
+  const hash = within(region).getByRole('link', { name: '해시' })
+  expect(hash).toHaveAttribute('href', '#overview')
+  expect(hash).not.toHaveAttribute('target')
+})
+
+test('단계 제목을 비운 채 본문 미리 보기에서 저장하면 제목에 초점을 두고 미리 보기를 유지한다', async () => {
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)))
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  await input.clear(screen.getByLabelText('제목'))
+  const group = screen.getByRole('group', { name: 'S1 본문 보기' })
+  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
+  expect(screen.getByRole('region', { name: 'S1 본문 미리 보기' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByText('S1 제목을 입력하세요.')).toBeVisible()
+  await waitFor(() => expect(screen.getByLabelText('제목')).toHaveFocus())
+  expect(screen.getByRole('region', { name: 'S1 본문 미리 보기' })).toBeVisible()
+  expect(within(group).getByRole('button', { name: '미리 보기' })).toHaveAttribute('aria-pressed', 'true')
+})
