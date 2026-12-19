@@ -1,9 +1,4 @@
-/// <reference types="node" />
-
 import '@testing-library/jest-dom/vitest'
-
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
@@ -16,16 +11,11 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
-const installLink =
-  '<p><a href="https://downloads.example.org/qarness" target="_blank" rel="noopener noreferrer">설치 도구 받기</a> <span>(downloads.example.org)</span></p>'
-const helpHtml = readFileSync(join(process.cwd(), 'help.html'), 'utf8').replace(
-  '<!-- INSTALL_GUIDE_LINK -->',
-  installLink,
-)
 const firstAdminCommand = 'qarness users create --role admin --email admin@example.invalid'
 const passwordResetCommand = 'qarness users reset-password --email admin@example.invalid'
 const admin: CurrentUser = {
@@ -42,7 +32,7 @@ const server = setupServer(
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json([])),
   http.get(endpoint('/admin/projects'), () => HttpResponse.json([])),
-  http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
+  http.get('*/settings/help', () => HttpResponse.html(helpHtmlWithInstallLink)),
 )
 
 beforeAll(() => {
@@ -56,7 +46,6 @@ afterEach(() => {
   server.resetHandlers()
   setViewportWidth(1024)
   Reflect.deleteProperty(navigator, 'clipboard')
-  vi.useRealTimers()
 })
 afterAll(() => {
   vi.unstubAllGlobals()
@@ -112,6 +101,7 @@ test.each([
   expect(links[0]!).toHaveAttribute('aria-current', 'true')
   expect(links.slice(1).every((link) => !link.hasAttribute('aria-current'))).toBe(true)
   expect(screen.getByRole('heading', { level: 1, name: '도움말' })).toBeVisible()
+  expect(screen.getByRole('navigation', { name: '도움말 주제' })).toBeVisible()
   expect(screen.getByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
   expect(document.activeElement).toBe(document.body)
 
@@ -457,4 +447,142 @@ test('좁은 화면에서는 증상 상세만 보이고 증상 목록으로 돌�
   )
   expect(screen.getByLabelText('증상 검색')).toHaveValue('격리')
   expect(main!.scrollTop).toBe(180)
+})
+
+test('아는 reason으로 들어온 뒤 isolation을 고르면 주소에 reason이 없고 다시 열어도 isolation이다', async () => {
+  anonymous()
+  const first = renderAt('/settings/help?reason=permission_denied#isolation')
+  const reasonDetail = await screen.findByRole('heading', { level: 3, name: '격리 공간을 사용할 권한이 없습니다' })
+  expect(reasonDetail).toHaveFocus()
+  await waitFor(() => expect(first.router.state.location.searchStr).not.toContain('reason'))
+  expect(first.router.state.location.hash).toBe('isolation-permission_denied')
+
+  await first.input.click(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' }))
+  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(first.router.state.location.hash).toBe('isolation')
+  expect(first.router.state.location.searchStr).not.toContain('reason')
+  cleanup()
+
+  const reopened = renderAt('/settings/help#isolation')
+  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(reopened.router.state.location.hash).toBe('isolation')
+  expect(reopened.router.state.location.searchStr).toBe('')
+})
+
+test('공개 본문으로 열면 세션 흔적에 따라 세션을 조회하지 않거나 조회해 앱 안 화면으로 바꾼다', async () => {
+  let meRequests = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meRequests += 1
+      return HttpResponse.json(admin)
+    }),
+  )
+  const publicHelp = new DOMParser().parseFromString(helpHtml, 'text/html').getElementById('public-help')!
+  const fallback = document.createElement('main')
+  fallback.id = 'help-fallback'
+  fallback.innerHTML = publicHelp.outerHTML
+  document.body.append(fallback)
+
+  renderAt('/settings/help')
+  expect(await screen.findByRole('navigation', { name: '도움말 주제' })).toBeVisible()
+  expect(screen.getByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
+  await act(async () => {
+    await Promise.resolve()
+  })
+  expect(meRequests).toBe(0)
+  expect(screen.queryByRole('navigation', { name: '사이드바' })).not.toBeInTheDocument()
+  cleanup()
+  fallback.remove()
+
+  sessionStorage.setItem('qarness-web:tab-user', admin.id)
+  const traced = document.createElement('main')
+  traced.id = 'help-fallback'
+  traced.innerHTML = publicHelp.outerHTML
+  document.body.append(traced)
+  renderAt('/settings/help')
+  expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
+  expect(screen.getByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
+  expect(meRequests).toBeGreaterThan(0)
+  cleanup()
+  traced.remove()
+})
+
+test('세션을 확인하는 동안 검색어를 입력하면 세션이 끝나도 검색 입력의 초점과 검색어가 남는다', async () => {
+  const response = holdResponse()
+  server.use(
+    http.get(endpoint('/me'), async () => {
+      await response.pending
+      return HttpResponse.json(admin)
+    }),
+  )
+  const { input } = renderAt('/settings/help')
+  const search = await screen.findByLabelText('증상 검색')
+  await input.type(search, '격리')
+  expect(search).toHaveFocus()
+
+  response.release()
+  await screen.findByRole('navigation', { name: '사이드바' })
+  const appSearch = await screen.findByLabelText('증상 검색')
+  expect(appSearch).toHaveValue('격리')
+  expect(appSearch).toHaveFocus()
+})
+
+test('검색에서 빠진 행을 좁은 화면에서 목록으로 돌아오면 검색 입력에 초점을 주고 검색어를 지워도 옮기지 않는다', async () => {
+  setViewportWidth(640)
+  anonymous()
+  const { input, router } = renderAt('/settings/help')
+  const search = await screen.findByLabelText('증상 검색')
+  await input.type(search, '격리')
+  act(() => {
+    void router.navigate({ hash: 'update-recovery' })
+  })
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 갱신 실패' })).toHaveFocus()
+  await input.click(screen.getByRole('link', { name: '증상 목록' }))
+  const returnedSearch = await screen.findByLabelText('증상 검색')
+  expect(returnedSearch).toHaveValue('격리')
+  await waitFor(() => expect(returnedSearch).toHaveFocus())
+  expect(screen.queryByRole('link', { name: '실행 환경 갱신 실패' })).not.toBeInTheDocument()
+
+  await input.clear(returnedSearch)
+  expect(await screen.findByRole('link', { name: '실행 환경 갱신 실패' })).toBeVisible()
+  expect(returnedSearch).toHaveFocus()
+})
+
+test('복사가 진행되는 동안 주제를 바꾸면 늦은 결과가 새 주제에 보이지 않는다', async () => {
+  anonymous()
+  let resolveCopy!: () => void
+  const pending = new Promise<void>((resolve) => {
+    resolveCopy = resolve
+  })
+  const writeText = vi.fn().mockReturnValue(pending)
+  const { input } = renderAt('/settings/help#first-admin')
+  setClipboard({ writeText })
+  await input.click(await screen.findByRole('button', { name: '명령 복사, 첫 관리자' }))
+  expect(screen.getByRole('status')).toBeEmptyDOMElement()
+
+  await input.click(screen.getByRole('link', { name: '관리자 암호 복구' }))
+  expect(await screen.findByRole('heading', { level: 2, name: '관리자 암호 복구' })).toHaveFocus()
+  expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  await act(async () => {
+    resolveCopy()
+    await pending
+    await Promise.resolve()
+  })
+  expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  expect(screen.queryByText('명령을 복사했습니다.')).not.toBeInTheDocument()
+})
+
+test.each([
+  ['꺼져 있음', '격리 도구가 꺼져 있어 실행할 수 없습니다', 'isolation-runtime_stopped'],
+  ['권한 필요', '격리 공간을 사용할 권한이 없습니다', 'isolation-permission_denied'],
+  ['업데이트 필요', '격리 도구 업데이트가 필요합니다', 'isolation-runtime_outdated'],
+  ['기능 미지원', '필요한 격리 기능을 사용할 수 없습니다', 'isolation-capability_unsupported'],
+  ['원인 확인 불가', '격리 공간의 준비 여부를 판단할 수 없습니다', 'isolation-undetermined'],
+])('격리 공간 본문의 사유 링크 %s를 누르면 그 증상이 열린다', async (label, heading, hash) => {
+  anonymous()
+  const { input, router } = renderAt('/settings/help#isolation')
+  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  await input.click(screen.getByRole('link', { name: label }))
+  expect(await screen.findByRole('heading', { level: 3, name: heading })).toHaveFocus()
+  expect(router.state.location.hash).toBe(hash)
 })

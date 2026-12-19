@@ -9,13 +9,19 @@
   <body>
     <div id="root"></div>
     <main id="help-fallback">
-      <article id="public-help">
+      <article id="public-help" class="help-content">
         <h1>도움말</h1>
         <section id="troubleshooting" data-help-topic>
           <h2>문제 해결</h2>
-          <article id="isolation" data-symptom data-category="격리 공간" data-search="격리 공간 isolation_not_ready">
+          <article
+            class="help-symptom"
+            id="isolation"
+            data-symptom
+            data-category="격리 공간"
+            data-search="격리 공간 isolation_not_ready"
+          >
             <h3>격리 공간 때문에 새 실행이 막혔습니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>증상</dt>
               <dd>
                 <div>새 실행 불가</div>
@@ -47,70 +53,74 @@
             </dl>
           </article>
           <article
+            class="help-symptom"
             id="isolation-runtime_stopped"
             data-symptom
             data-category="격리 공간"
             data-search="격리 공간이 꺼져 있습니다"
           >
             <h3>격리 도구가 꺼져 있어 실행할 수 없습니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>해결 단계</dt>
               <dd>실행 환경 도구를 열어 격리 공간을 시작한 뒤 상태를 다시 확인하세요.</dd>
             </dl>
           </article>
           <article
+            class="help-symptom"
             id="isolation-permission_denied"
             data-symptom
             data-category="격리 공간"
             data-search="격리 공간을 열 권한이 필요합니다"
           >
             <h3>격리 공간을 사용할 권한이 없습니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>해결 단계</dt>
               <dd>PC에서 쓰는 계정에 격리 공간을 사용할 권한이 부여되었는지 확인하세요.</dd>
             </dl>
           </article>
           <article
+            class="help-symptom"
             id="isolation-runtime_outdated"
             data-symptom
             data-category="격리 공간"
             data-search="격리 공간의 버전이 오래되었습니다"
           >
             <h3>격리 도구 업데이트가 필요합니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>해결 단계</dt>
               <dd>운영자가 알려 준 공식 경로에서 지원 버전을 확인하고 갱신하세요.</dd>
             </dl>
           </article>
-          <article id="isolation-capability_unsupported" data-symptom data-category="격리 공간">
+          <article class="help-symptom" id="isolation-capability_unsupported" data-symptom data-category="격리 공간">
             <h3>필요한 격리 기능을 사용할 수 없습니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>해결 단계</dt>
               <dd>현재 실행 환경과 운영체제가 필요한 기능을 지원하는지 운영자에게 확인하세요.</dd>
             </dl>
           </article>
-          <article id="isolation-undetermined" data-symptom data-category="격리 공간">
+          <article class="help-symptom" id="isolation-undetermined" data-symptom data-category="격리 공간">
             <h3>격리 공간의 준비 여부를 판단할 수 없습니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>해결 단계</dt>
               <dd>실행 환경에서 격리 공간 점검을 다시 확인하세요. 계속되면 운영자에게 문의하세요.</dd>
             </dl>
           </article>
           <article
+            class="help-symptom"
             id="isolation-isolation_unknown"
             data-symptom
             data-category="격리 공간"
             data-search="격리 공간의 상태가 확인되지 않았습니다"
           >
             <h3>격리 공간 상태가 아직 확인되지 않았습니다</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>해결 단계</dt>
               <dd>담당 PC의 연결과 실행 환경을 확인한 뒤 상태를 다시 확인하세요.</dd>
             </dl>
           </article>
-          <article id="update-recovery" data-symptom data-category="실행 환경 업데이트">
+          <article class="help-symptom" id="update-recovery" data-symptom data-category="실행 환경 업데이트">
             <h3>실행 환경 갱신 실패</h3>
-            <dl>
+            <dl class="help-detail">
               <dt>확인 방법</dt>
               <dd>「실행 환경」에 갱신 실패가 표시되면 마지막으로 확인된 버전과 화면의 확인 방법을 먼저 살펴보세요.</dd>
               <dt>그래도 안 될 때</dt>
@@ -126,33 +136,47 @@
         </section>
         <section id="first-admin" data-help-topic data-command-topic>
           <h2>첫 관리자</h2>
-          <div data-command-example>
-            <p data-command-name>Fly.io</p>
-            <pre><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users create --role admin --email owner@example.org"</code></pre>
+          <div class="help-command-box" data-command-example>
+            <p class="help-command-name" data-command-name>Fly.io</p>
+            <pre
+              class="help-command-entry"
+            ><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users create --role admin --email owner@example.org"</code></pre>
           </div>
-          <div data-command-example>
-            <p data-command-name>로컬 Compose</p>
-            <pre><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
+          <div class="help-command-box" data-command-example>
+            <p class="help-command-name" data-command-name>로컬 Compose</p>
+            <pre
+              class="help-command-entry"
+            ><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
           </div>
-          <p data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
-          <pre data-help-command><code>qarness users create --role admin --email admin@example.invalid</code></pre>
-          <div data-command-guidance>
+          <p class="help-command-intro" data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
+          <pre
+            class="help-single-command"
+            data-help-command
+          ><code>qarness users create --role admin --email admin@example.invalid</code></pre>
+          <div class="help-content help-guidance" data-command-guidance>
             <p>컨트롤러가 실행되는 서버에서 명령을 실행한 뒤, 표시되지 않는 프롬프트에 암호를 입력하세요.</p>
           </div>
         </section>
         <section id="password-reset" data-help-topic data-command-topic>
           <h2>관리자 암호 복구</h2>
-          <div data-command-example>
-            <p data-command-name>Fly.io</p>
-            <pre><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users reset-password --email owner@example.org"</code></pre>
+          <div class="help-command-box" data-command-example>
+            <p class="help-command-name" data-command-name>Fly.io</p>
+            <pre
+              class="help-command-entry"
+            ><code>fly ssh console -a &lt;앱&gt; --pty -C "qarness users reset-password --email owner@example.org"</code></pre>
           </div>
-          <div data-command-example>
-            <p data-command-name>로컬 Compose</p>
-            <pre><code>docker compose -f deploy/compose.local.yml exec controller qarness users reset-password --email owner@example.org</code></pre>
+          <div class="help-command-box" data-command-example>
+            <p class="help-command-name" data-command-name>로컬 Compose</p>
+            <pre
+              class="help-command-entry"
+            ><code>docker compose -f deploy/compose.local.yml exec controller qarness users reset-password --email owner@example.org</code></pre>
           </div>
-          <p data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
-          <pre data-help-command><code>qarness users reset-password --email admin@example.invalid</code></pre>
-          <div data-command-guidance>
+          <p class="help-command-intro" data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
+          <pre
+            class="help-single-command"
+            data-help-command
+          ><code>qarness users reset-password --email admin@example.invalid</code></pre>
+          <div class="help-content help-guidance" data-command-guidance>
             <p>발급된 임시 암호로 로그인하면 암호를 바꿔야 합니다.</p>
             <p>출력이 기록되지 않는 개인 터미널에서 암호를 재설정하세요. 기존 세션은 종료됩니다.</p>
           </div>

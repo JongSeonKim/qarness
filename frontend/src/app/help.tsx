@@ -3,6 +3,7 @@ import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
   createContext,
+  Fragment,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -51,13 +52,7 @@ type HelpTopic =
 interface HelpDocument {
   title: string
   topics: HelpTopic[]
-  legacy: Node[]
 }
-
-type FocusTarget =
-  { kind: 'search' } | { kind: 'topic' } | { kind: 'detail' } | { kind: 'notice' } | { kind: 'row'; anchor: string }
-
-type FocusRequest = FocusTarget & { seq: number }
 
 interface Selection {
   topic: HelpTopic | undefined
@@ -67,7 +62,7 @@ interface Selection {
 }
 
 interface HelpContextValue {
-  document: HelpDocument
+  document: HelpDocument | null
   narrow: boolean
   rootRef: RefObject<HTMLDivElement | null>
   query: string
@@ -75,7 +70,6 @@ interface HelpContextValue {
   category: string
   setCategory: (value: string) => void
   categories: string[]
-  symptoms: HelpSymptom[]
   filtered: HelpSymptom[]
   selection: Selection
   searchId: string
@@ -84,8 +78,8 @@ interface HelpContextValue {
   detailHeadingRef: RefObject<HTMLHeadingElement | null>
   noticeRef: RefObject<HTMLParagraphElement | null>
   rowRefs: RefObject<Map<string, HTMLAnchorElement>>
+  focusMemoryRef: RefObject<string | null>
   failed: boolean
-  reapplyFocus: () => void
   openTopic: (topicId: string) => void
   openSymptom: (anchor: string) => void
   showList: () => void
@@ -104,19 +98,10 @@ function useHelp() {
   return context
 }
 
-let standaloneSnapshot: string | null = null
-let standaloneCaptured = false
-
-function takeStandaloneHelp() {
-  if (standaloneCaptured) return standaloneSnapshot
+function readStandaloneHelp() {
   const fallback = document.getElementById('help-fallback')
   const node = fallback?.querySelector('#public-help')
-  if (!fallback || !node) return null
-  standaloneCaptured = true
-  standaloneSnapshot = node.outerHTML
-  node.remove()
-  fallback.hidden = true
-  return standaloneSnapshot
+  return node ? node.outerHTML : null
 }
 
 function elementChildren(element: Element) {
@@ -138,10 +123,7 @@ function parseHelpHtml(html: string): HelpDocument | null {
   const heading = children.find((child) => child.tagName === 'H1')
   const title = heading?.textContent?.trim() ?? ''
   const sections = children.filter((child) => child.tagName === 'SECTION' && child.hasAttribute('data-help-topic'))
-  if (sections.length === 0) {
-    const legacy = meaningfulNodes(root).filter((node) => !(node instanceof Element && node === heading))
-    return { title, topics: [], legacy }
-  }
+  if (sections.length === 0) return null
 
   const topics: HelpTopic[] = []
   for (const section of sections) {
@@ -192,12 +174,36 @@ function parseHelpHtml(html: string): HelpDocument | null {
     const body = meaningfulNodes(section).filter((node) => node !== topicHeading)
     topics.push({ kind: 'install', id, title: topicTitle, body })
   }
-  return { title, topics, legacy: [] }
+  return topics.length > 0 ? { title, topics } : null
 }
 
-function HelpStateProvider({ children }: { children: ReactNode }) {
-  const [standaloneHtml] = useState(takeStandaloneHelp)
+function focusKey(element: Element | Node | null) {
+  if (!(element instanceof HTMLElement)) return null
+  if (element.dataset.helpFocus) return element.dataset.helpFocus
+  if (element instanceof HTMLAnchorElement) {
+    const href = element.getAttribute('href')
+    if (href) return `href:${href}`
+  }
+  return null
+}
+
+function findFocusTarget(root: HTMLElement, key: string) {
+  for (const element of root.querySelectorAll<HTMLElement>('[data-help-focus], a')) {
+    if (focusKey(element) === key) return element
+  }
+  return null
+}
+
+export function HelpProvider({ children }: { children: ReactNode }) {
+  const [standaloneHtml] = useState(readStandaloneHelp)
   const standalone = standaloneHtml !== null
+  useLayoutEffect(() => {
+    if (!standalone) return
+    const fallback = document.getElementById('help-fallback')
+    fallback?.querySelector('#public-help')?.remove()
+    if (fallback) fallback.hidden = true
+  }, [standalone])
+
   const help = useQuery({
     queryKey: ['public-help'],
     enabled: !standalone,
@@ -214,16 +220,14 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
   })
   const html = standalone ? standaloneHtml : help.data
   const documentModel = useMemo(() => (html ? parseHelpHtml(html) : null), [html])
-  const failed = !standalone && (help.isError || (html !== undefined && documentModel === null))
+  const failed = !documentModel && (standalone || help.isError || html !== undefined)
 
   const location = useRouterState({ select: (state) => state.location })
   const navigate = useNavigate()
+  const addressHash = location.hash
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
-  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null)
-  const [initialized, setInitialized] = useState(false)
-  const [overrideHash, setOverrideHash] = useState<string | null>(null)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -231,21 +235,10 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
   const detailHeadingRef = useRef<HTMLHeadingElement>(null)
   const noticeRef = useRef<HTMLParagraphElement>(null)
   const rowRefs = useRef(new Map<string, HTMLAnchorElement>())
-  const focusSeq = useRef(0)
-  const lastAppliedFocus = useRef(0)
-  const lastFocusTargetRef = useRef<FocusTarget | null>(null)
-  const initializedRef = useRef(false)
-  const initialLocationRef = useRef<{ hash: string; reason: string | null } | null>(null)
-  if (initialLocationRef.current === null) {
-    const params = new URLSearchParams(location.searchStr)
-    initialLocationRef.current = { hash: location.hash, reason: params.get('reason') }
-  }
+  const focusMemoryRef = useRef<string | null>(null)
   const previousHashRef = useRef<string | null>(null)
-  const lastSelectedAnchorRef = useRef<string | null>(null)
   const listScrollRef = useRef(0)
   const searchId = useId()
-
-  const effectiveHash = overrideHash && location.hash !== overrideHash ? overrideHash : location.hash
 
   const symptoms = useMemo(
     () => documentModel?.topics.flatMap((topic) => (topic.kind === 'troubleshooting' ? topic.symptoms : [])) ?? [],
@@ -260,26 +253,25 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
     () => Array.from(new Set(symptoms.map((symptom) => symptom.category).filter(Boolean))),
     [symptoms],
   )
-  const defaultTopicId = documentModel?.topics[0]?.id ?? ''
+  const troubleshooting = useMemo(
+    () => documentModel?.topics.find((topic) => topic.kind === 'troubleshooting') ?? documentModel?.topics[0],
+    [documentModel],
+  )
 
   const selection = useMemo<Selection>(() => {
-    if (!documentModel) {
+    if (!documentModel || !troubleshooting) {
       return { topic: undefined, topicId: '', symptom: null, unknown: false }
     }
-    if (!effectiveHash || effectiveHash === 'troubleshooting') {
-      const topic = topicMap.get('troubleshooting') ?? documentModel.topics[0]
-      return { topic, topicId: topic?.id ?? defaultTopicId, symptom: null, unknown: false }
+    if (!addressHash || addressHash === 'troubleshooting') {
+      const topic = topicMap.get('troubleshooting') ?? troubleshooting
+      return { topic, topicId: topic.id, symptom: null, unknown: false }
     }
-    const topic = topicMap.get(effectiveHash)
+    const topic = topicMap.get(addressHash)
     if (topic) return { topic, topicId: topic.id, symptom: null, unknown: false }
-    const symptom = symptomMap.get(effectiveHash)
-    if (symptom) {
-      const troubleshooting = topicMap.get('troubleshooting') ?? documentModel.topics[0]
-      return { topic: troubleshooting, topicId: troubleshooting?.id ?? defaultTopicId, symptom, unknown: false }
-    }
-    const troubleshooting = topicMap.get('troubleshooting') ?? documentModel.topics[0]
-    return { topic: troubleshooting, topicId: troubleshooting?.id ?? defaultTopicId, symptom: null, unknown: true }
-  }, [defaultTopicId, documentModel, effectiveHash, symptomMap, topicMap])
+    const symptom = symptomMap.get(addressHash)
+    if (symptom) return { topic: troubleshooting, topicId: troubleshooting.id, symptom, unknown: false }
+    return { topic: troubleshooting, topicId: troubleshooting.id, symptom: null, unknown: true }
+  }, [addressHash, documentModel, symptomMap, topicMap, troubleshooting])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -288,70 +280,138 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
     )
   }, [category, query, symptoms])
 
-  const applyFocus = useCallback((target: FocusTarget) => {
-    const element: HTMLElement | null =
-      target.kind === 'search'
-        ? searchRef.current
-        : target.kind === 'topic'
-          ? topicHeadingRef.current
-          : target.kind === 'detail'
-            ? detailHeadingRef.current
-            : target.kind === 'notice'
-              ? noticeRef.current
-              : (rowRefs.current.get(target.anchor) ?? null)
-    if (!element) return false
-    if (target.kind === 'row') {
-      element.focus({ preventScroll: true })
-      const container = rootRef.current?.closest<HTMLElement>('main[data-scroll-restoration-id="main"]') ?? null
-      if (container) container.scrollTop = listScrollRef.current
-      else window.scrollTo(0, listScrollRef.current)
-    } else {
-      element.focus()
-    }
-    return true
-  }, [])
+  const reasonParam = addressHash === 'isolation' ? new URLSearchParams(location.searchStr).get('reason') : null
+  const reasonTarget =
+    reasonParam === null ? null : symptomMap.has(`isolation-${reasonParam}`) ? `isolation-${reasonParam}` : 'isolation'
 
-  const requestFocus = (target: FocusTarget) => {
-    lastFocusTargetRef.current = target
-    focusSeq.current += 1
-    setFocusRequest({ ...target, seq: focusSeq.current })
-  }
+  useLayoutEffect(() => {
+    if (!documentModel || reasonTarget === null) return
+    const nextSearch = { ...(location.search as Record<string, unknown>) }
+    delete nextSearch.reason
+    void navigate({
+      hash: reasonTarget,
+      search: nextSearch as never,
+      replace: true,
+      resetScroll: false,
+      hashScrollIntoView: false,
+    })
+  }, [documentModel, location.search, navigate, reasonTarget])
 
-  const reapplyFocus = useCallback(() => {
-    const target = lastFocusTargetRef.current
-    if (target) applyFocus(target)
-  }, [applyFocus])
-
-  const scrollContainer = () => rootRef.current?.closest<HTMLElement>('main[data-scroll-restoration-id="main"]') ?? null
+  const scrollElement = useCallback(
+    () => rootRef.current?.closest<HTMLElement>('main[data-scroll-restoration-id="main"]') ?? null,
+    [],
+  )
   const readScroll = () => {
-    const container = scrollContainer()
-    return container ? container.scrollTop : window.scrollY
+    const element = scrollElement()
+    return element ? element.scrollTop : window.scrollY
   }
-  const goHash = (next: string) => {
-    if (next === effectiveHash) {
-      if (next === 'troubleshooting') requestFocus({ kind: 'search' })
+
+  useLayoutEffect(() => {
+    if (!documentModel) return
+    const currentHash = addressHash
+    const previousHash = previousHashRef.current
+    if (previousHash === currentHash) return
+    previousHashRef.current = currentHash
+
+    if (previousHash === null) {
+      if (reasonTarget !== null && reasonTarget !== currentHash) return
+      if (!currentHash) return
+      if (currentHash === 'troubleshooting') {
+        searchRef.current?.focus()
+        return
+      }
+      if (symptomMap.has(currentHash)) {
+        detailHeadingRef.current?.focus()
+        return
+      }
+      if (topicMap.has(currentHash)) {
+        topicHeadingRef.current?.focus()
+        return
+      }
+      noticeRef.current?.focus()
       return
     }
-    setOverrideHash(null)
+
+    if (symptomMap.has(currentHash)) {
+      detailHeadingRef.current?.focus()
+      return
+    }
+    if (!currentHash || topicMap.has(currentHash)) {
+      if (narrow && previousHash && symptomMap.has(previousHash) && selection.topicId === 'troubleshooting') {
+        const row = rowRefs.current.get(previousHash)
+        if (row) {
+          row.focus({ preventScroll: true })
+          const element = scrollElement()
+          if (element) element.scrollTop = listScrollRef.current
+          else window.scrollTo(0, listScrollRef.current)
+          return
+        }
+        searchRef.current?.focus()
+        return
+      }
+      topicHeadingRef.current?.focus()
+      return
+    }
+    noticeRef.current?.focus()
+  }, [addressHash, documentModel, narrow, reasonTarget, scrollElement, selection.topicId, symptomMap, topicMap])
+
+  useEffect(() => {
+    const media = window.matchMedia(NARROW_QUERY)
+    const update = () => setNarrow(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const root = rootRef.current
+      const target = event.target
+      if (!root || !(target instanceof Node) || !root.contains(target)) {
+        if (target !== document.body) focusMemoryRef.current = null
+        return
+      }
+      focusMemoryRef.current = focusKey(target)
+    }
+    const onFocusOut = (event: FocusEvent) => {
+      const root = rootRef.current
+      const target = event.target
+      if (!root || !(target instanceof Node) || !root.contains(target)) return
+      const next = event.relatedTarget
+      if (next instanceof Node && root.contains(next)) return
+      queueMicrotask(() => {
+        if (!rootRef.current) return
+        const active = document.activeElement
+        if (active === document.body || active === document.documentElement) focusMemoryRef.current = null
+      })
+    }
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('focusin', onFocusIn)
+      document.removeEventListener('focusout', onFocusOut)
+    }
+  }, [])
+
+  const navigateHash = (next: string) => {
+    if (next === addressHash) return
     void navigate({ hash: next, search: true, resetScroll: false, hashScrollIntoView: false })
   }
 
   const openTopic = (topicId: string) => {
-    goHash(topicId)
+    navigateHash(topicId)
   }
 
   const openSymptom = (anchor: string) => {
-    lastSelectedAnchorRef.current = anchor
-    if (narrow && !selection.symptom) listScrollRef.current = readScroll()
-    if (anchor === effectiveHash) {
-      requestFocus({ kind: 'detail' })
+    if (anchor === addressHash) {
+      detailHeadingRef.current?.focus()
       return
     }
-    goHash(anchor)
+    if (narrow && !selection.symptom) listScrollRef.current = readScroll()
+    navigateHash(anchor)
   }
 
   const showList = () => {
-    goHash('troubleshooting')
+    navigateHash('troubleshooting')
   }
 
   const clearFilters = () => {
@@ -370,92 +430,10 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
     else if (topicMap.has(anchor)) openTopic(anchor)
   }
 
-  useEffect(() => {
-    const media = window.matchMedia(NARROW_QUERY)
-    const update = () => setNarrow(media.matches)
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-
-  useLayoutEffect(() => {
-    if (!documentModel || initializedRef.current) return
-    initializedRef.current = true
-    const initial = initialLocationRef.current ?? { hash: '', reason: null }
-    let target = initial.hash
-    if (initial.hash === 'isolation' && initial.reason) {
-      const candidate = `isolation-${initial.reason}`
-      target = symptomMap.has(candidate) ? candidate : 'isolation'
-    }
-    if (symptomMap.has(target)) {
-      setQuery('')
-      setCategory('')
-      lastSelectedAnchorRef.current = target
-    }
-    if (target !== initial.hash) {
-      setOverrideHash(target)
-      void navigate({ hash: target, search: true, replace: true, resetScroll: false, hashScrollIntoView: false })
-    }
-    previousHashRef.current = target
-    if (target && target !== initial.hash && symptomMap.has(target)) {
-      requestFocus({ kind: 'detail' })
-    } else if (target === 'troubleshooting') {
-      requestFocus({ kind: 'search' })
-    } else if (symptomMap.has(target)) {
-      requestFocus({ kind: 'detail' })
-    } else if (topicMap.has(target)) {
-      requestFocus({ kind: 'topic' })
-    } else if (target) {
-      requestFocus({ kind: 'notice' })
-    }
-    setInitialized(true)
-    // 초기 앵커는 한 번만 해석한다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentModel])
-
-  useEffect(() => {
-    if (!initialized || !documentModel) return
-    const nextHash = effectiveHash
-    if (previousHashRef.current === null) {
-      previousHashRef.current = nextHash
-      return
-    }
-    if (previousHashRef.current === nextHash) return
-    const previous = previousHashRef.current
-    previousHashRef.current = nextHash
-    const previousSelection = symptomMap.has(previous)
-      ? { topicId: 'troubleshooting', symptom: symptomMap.get(previous) ?? null, unknown: false }
-      : { topicId: topicMap.get(previous) ? previous : 'troubleshooting', symptom: null, unknown: false }
-    const nextSelection = symptomMap.has(nextHash)
-      ? { topicId: 'troubleshooting', symptom: symptomMap.get(nextHash) ?? null, unknown: false }
-      : { topicId: topicMap.get(nextHash) ? nextHash : 'troubleshooting', symptom: null, unknown: false }
-    if (symptomMap.has(nextHash)) {
-      lastSelectedAnchorRef.current = nextHash
-      requestFocus({ kind: 'detail' })
-    } else if (!nextHash || topicMap.has(nextHash)) {
-      const returningToTroubleshootingList =
-        narrow &&
-        Boolean(previousSelection.symptom) &&
-        previousSelection.topicId === 'troubleshooting' &&
-        nextSelection.topicId === 'troubleshooting'
-      if (returningToTroubleshootingList && lastSelectedAnchorRef.current) {
-        requestFocus({ kind: 'row', anchor: lastSelectedAnchorRef.current })
-      } else {
-        requestFocus({ kind: 'topic' })
-      }
-    } else {
-      requestFocus({ kind: 'notice' })
-    }
-  }, [effectiveHash, initialized, documentModel, narrow, symptomMap, topicMap])
-
-  useLayoutEffect(() => {
-    if (!focusRequest || lastAppliedFocus.current === focusRequest.seq) return
-    if (applyFocus(focusRequest)) lastAppliedFocus.current = focusRequest.seq
-  })
-
   return (
     <HelpContext.Provider
       value={{
-        document: documentModel ?? { title: '', topics: [], legacy: [] },
+        document: documentModel,
         narrow,
         rootRef,
         query,
@@ -463,7 +441,6 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
         category,
         setCategory,
         categories,
-        symptoms,
         filtered,
         selection,
         searchId,
@@ -472,8 +449,8 @@ function HelpStateProvider({ children }: { children: ReactNode }) {
         detailHeadingRef,
         noticeRef,
         rowRefs,
+        focusMemoryRef,
         failed,
-        reapplyFocus,
         openTopic,
         openSymptom,
         showList,
@@ -502,7 +479,7 @@ function ClonedNodes({ nodes, className }: { nodes: Node[]; className?: string }
 
 function TopicHeading({ topic, headingRef }: { topic: HelpTopic; headingRef: RefObject<HTMLHeadingElement | null> }) {
   return (
-    <h2 ref={headingRef} tabIndex={-1} className="text-base leading-6 font-semibold">
+    <h2 ref={headingRef} tabIndex={-1} data-help-focus="topic-heading" className="help-topic-title">
       {topic.title}
     </h2>
   )
@@ -510,14 +487,16 @@ function TopicHeading({ topic, headingRef }: { topic: HelpTopic; headingRef: Ref
 
 function TopicTabs({ layout }: { layout: HelpLayout }) {
   const { document, selection, openTopic } = useHelp()
+  if (!document) return null
   return (
-    <nav className="flex flex-wrap gap-2">
+    <nav aria-label="도움말 주제" className={cn('flex flex-wrap gap-2', layout === 'public' && 'min-h-8 items-center')}>
       {document.topics.map((topic) => {
         const current = topic.id === selection.topicId
         return (
           <a
             key={topic.id}
             href={`#${topic.id}`}
+            data-help-focus={`topic:${topic.id}`}
             aria-current={current ? 'true' : undefined}
             onClick={(event) => {
               event.preventDefault()
@@ -546,24 +525,17 @@ function TopicTabs({ layout }: { layout: HelpLayout }) {
 function SymptomDetail({ symptom, layout }: { symptom: HelpSymptom; layout: HelpLayout }) {
   const { detailHeadingRef, onContentClick } = useHelp()
   return (
-    <div id={symptom.anchor} className="flex min-w-0 flex-col gap-4">
+    <div id={symptom.anchor} className={cn('help-symptom', layout === 'app' && 'help-symptom-app')}>
       <h3
         ref={detailHeadingRef}
         tabIndex={-1}
-        className={cn('font-semibold', layout === 'public' ? 'text-base leading-6' : 'text-sm leading-5')}
+        data-help-focus="detail-heading"
+        className={layout === 'public' ? 'help-symptom-title' : 'help-detail-title-app'}
       >
         {symptom.title}
       </h3>
-      <div onClick={onContentClick}>
-        <ClonedNodes
-          nodes={symptom.detail}
-          className={cn(
-            '[&_dl]:grid [&_dl]:grid-cols-[110px_minmax(0,1fr)] [&_dl]:gap-x-4 [&_dl]:gap-y-3',
-            '[&_dt]:text-xs [&_dt]:leading-4 [&_dt]:font-semibold',
-            '[&_dd]:min-w-0 [&_dd]:text-sm [&_dd]:leading-5 [&_dd]:break-words',
-            '[&_dd_code]:bg-muted [&_dd_code]:rounded [&_dd_code]:px-1.5 [&_dd_code]:py-0.5',
-          )}
-        />
+      <div onClick={onContentClick} className="help-content">
+        <ClonedNodes nodes={symptom.detail} />
       </div>
     </div>
   )
@@ -576,7 +548,6 @@ function TroubleshootingTopic({
   topic: Extract<HelpTopic, { kind: 'troubleshooting' }>
   layout: HelpLayout
 }) {
-  const help = useHelp()
   const {
     narrow,
     query,
@@ -594,23 +565,31 @@ function TroubleshootingTopic({
     openSymptom,
     showList,
     clearFilters,
-  } = help
+  } = useHelp()
   const selectedAnchor = selection.symptom?.anchor ?? null
   const listVisible = !narrow || !selection.symptom
   const detailVisible = !narrow || Boolean(selection.symptom)
+  const headingInLeft = layout === 'app' && !narrow
   const notice = selection.unknown ? (
-    <p ref={noticeRef} tabIndex={-1} className="text-sm leading-5">
+    <p ref={noticeRef} tabIndex={-1} data-help-focus="notice" className="text-sm leading-5">
       항목을 찾을 수 없습니다.
     </p>
   ) : null
 
-  const controls = (
-    <div className="flex flex-col gap-4">
+  const left = (
+    <div
+      className={cn(
+        'flex flex-col gap-2',
+        !narrow && (layout === 'public' ? 'w-[394px] shrink-0' : 'w-[310px] shrink-0'),
+      )}
+    >
+      {headingInLeft && <TopicHeading topic={topic} headingRef={topicHeadingRef} />}
       <label htmlFor={searchId}>
         증상 검색
         <Input
           ref={searchRef}
           id={searchId}
+          data-help-focus="search"
           type="search"
           placeholder="증상 또는 오류 문구"
           value={query}
@@ -623,7 +602,7 @@ function TroubleshootingTopic({
           value={category || ALL_CATEGORIES}
           onValueChange={(value) => setCategory(value === ALL_CATEGORIES ? '' : value)}
         >
-          <SelectTrigger aria-label="주제" className="w-full">
+          <SelectTrigger aria-label="주제" data-help-focus="topic-select" className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent aria-label="주제">
@@ -636,16 +615,12 @@ function TroubleshootingTopic({
           </SelectContent>
         </Select>
       </SelectField>
-    </div>
-  )
-
-  const list = (
-    <div className="flex flex-col">
-      <p role="status" className="text-muted-foreground mt-4 text-xs leading-4">
+      {narrow && notice}
+      <p role="status" className="text-muted-foreground text-xs leading-4">
         {filtered.length}개 결과
       </p>
       {filtered.length === 0 ? (
-        <div className="mt-2 flex flex-col items-start gap-2">
+        <div className="flex flex-col items-start gap-2">
           <p className="text-sm leading-5">검색 조건에 맞는 증상이 없습니다.</p>
           <Button variant="outline" type="button" onClick={clearFilters}>
             검색 조건 지우기
@@ -653,52 +628,41 @@ function TroubleshootingTopic({
         </div>
       ) : (
         <div
-          className={cn('mt-2 flex flex-col', layout === 'app' ? 'border-border rounded-[10px] border p-[2px]' : '')}
+          className={cn('flex flex-col', layout === 'app' ? 'border-border rounded-[10px] border p-[2px]' : undefined)}
         >
           {filtered.map((symptom, index) => {
             const selected = symptom.anchor === selectedAnchor
             return (
-              <a
-                key={symptom.anchor}
-                href={`#${symptom.anchor}`}
-                data-help-row={symptom.anchor}
-                aria-current={selected ? 'true' : undefined}
-                ref={(element) => {
-                  if (element) rowRefs.current.set(symptom.anchor, element)
-                  else rowRefs.current.delete(symptom.anchor)
-                }}
-                onClick={(event) => {
-                  event.preventDefault()
-                  openSymptom(symptom.anchor)
-                }}
-                className={cn(
-                  'text-link flex h-9 shrink-0 items-center px-2 text-sm leading-5 no-underline hover:no-underline',
-                  selected ? 'bg-muted font-semibold' : 'font-normal',
-                  layout === 'app' && index > 0 ? 'border-border border-t' : '',
-                )}
-              >
-                {symptom.title}
-              </a>
+              <Fragment key={symptom.anchor}>
+                {layout === 'app' && index > 0 && <div aria-hidden="true" className="bg-border h-px shrink-0" />}
+                <a
+                  href={`#${symptom.anchor}`}
+                  data-help-row={symptom.anchor}
+                  data-help-focus={`row:${symptom.anchor}`}
+                  aria-current={selected ? 'true' : undefined}
+                  ref={(element) => {
+                    if (element) rowRefs.current.set(symptom.anchor, element)
+                    else rowRefs.current.delete(symptom.anchor)
+                  }}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    openSymptom(symptom.anchor)
+                  }}
+                  className={cn(
+                    'text-link flex min-h-9 shrink-0 items-center px-2 py-2 text-sm leading-5 no-underline hover:no-underline',
+                    selected ? 'bg-muted font-semibold' : 'font-normal',
+                    layout === 'app' &&
+                      (index === 0 ? 'rounded-t-[7px]' : index === filtered.length - 1 ? 'rounded-b-[7px]' : ''),
+                    layout === 'app' && index === 0 && index === filtered.length - 1 && 'rounded-[7px]',
+                  )}
+                >
+                  {symptom.title}
+                </a>
+              </Fragment>
             )
           })}
         </div>
       )}
-    </div>
-  )
-
-  const headingInLeft = layout === 'app' && !narrow
-  const left = (
-    <div
-      className={cn('flex flex-col', !narrow && (layout === 'public' ? 'w-[394px] shrink-0' : 'w-[310px] shrink-0'))}
-    >
-      {headingInLeft && (
-        <div className="mb-4">
-          <TopicHeading topic={topic} headingRef={topicHeadingRef} />
-        </div>
-      )}
-      {controls}
-      {narrow && notice}
-      {listVisible && list}
     </div>
   )
 
@@ -707,6 +671,7 @@ function TroubleshootingTopic({
       {narrow && selection.symptom && (
         <a
           href={`#${topic.id}`}
+          data-help-focus="back-to-list"
           onClick={(event) => {
             event.preventDefault()
             showList()
@@ -727,13 +692,22 @@ function TroubleshootingTopic({
     </div>
   )
 
+  const grid = (
+    <div className={narrow ? 'flex min-w-0 flex-col gap-4' : 'flex min-w-0 items-start gap-6'}>
+      {listVisible && left}
+      {detailVisible && right}
+    </div>
+  )
   return (
-    <section id={topic.id} className="flex min-w-0 flex-col gap-4">
+    <section
+      id={topic.id}
+      className={cn(
+        'flex min-w-0 flex-col',
+        headingInLeft ? undefined : layout === 'public' && !narrow ? 'gap-4' : 'gap-2',
+      )}
+    >
       {!headingInLeft && <TopicHeading topic={topic} headingRef={topicHeadingRef} />}
-      <div className={narrow ? 'flex min-w-0 flex-col gap-4' : 'flex min-w-0 items-start gap-6'}>
-        {listVisible && left}
-        {detailVisible && right}
-      </div>
+      {grid}
     </section>
   )
 }
@@ -743,17 +717,14 @@ function InstallTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'install' }
   return (
     <section id={topic.id} className="flex min-w-0 flex-col gap-4">
       <TopicHeading topic={topic} headingRef={topicHeadingRef} />
-      <ClonedNodes
-        nodes={topic.body}
-        className="[&_a]:text-link flex flex-col gap-4 text-sm leading-5 [&_a]:underline-offset-4"
-      />
+      <ClonedNodes nodes={topic.body} className="help-content flex flex-col gap-4 text-sm leading-5" />
     </section>
   )
 }
 
 function CommandTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'commands' }> }) {
   const { topicHeadingRef } = useHelp()
-  const [copyStatus, setCopyStatus] = useState<string | null>(null)
+  const [copyStatus, setCopyStatus] = useState('')
   const copyIdRef = useRef(0)
   useEffect(
     () => () => {
@@ -780,37 +751,57 @@ function CommandTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'commands' 
     <section id={topic.id} className="flex min-w-0 flex-col gap-4">
       <TopicHeading topic={topic} headingRef={topicHeadingRef} />
       {topic.examples.map((example) => (
-        <div
-          key={example.name}
-          className="border-border bg-card flex w-full max-w-[1200px] flex-col gap-2 rounded-[10px] border p-4"
-        >
-          <p className="text-sm leading-5 font-medium">{example.name}</p>
-          <pre className="font-mono text-xs leading-4 break-words whitespace-pre-wrap">
+        <div key={example.name} className="help-command-box">
+          <p className="help-command-name">{example.name}</p>
+          <pre className="help-command-entry">
             <code>{example.command}</code>
           </pre>
         </div>
       ))}
-      <p className="text-sm leading-5">{topic.intro}</p>
-      <pre className="font-mono text-xs leading-4 break-words whitespace-pre-wrap">
+      <p className="help-command-intro">{topic.intro}</p>
+      <pre className="help-single-command">
         <code>{topic.command}</code>
       </pre>
-      <div className="flex flex-col items-start gap-2">
-        <Button variant="outline" type="button" aria-label={`명령 복사, ${topic.title}`} onClick={copyCommand}>
+      <div className="flex flex-col items-start">
+        <Button
+          variant="outline"
+          type="button"
+          data-help-focus={`copy:${topic.id}`}
+          aria-label={`명령 복사, ${topic.title}`}
+          onClick={copyCommand}
+        >
           명령 복사
         </Button>
-        {copyStatus && <p role="status">{copyStatus}</p>}
+        <p role="status" className={cn(copyStatus && 'mt-2')}>
+          {copyStatus}
+        </p>
       </div>
-      <ClonedNodes nodes={topic.guidance} className="flex flex-col gap-4 text-sm leading-5" />
+      <ClonedNodes nodes={topic.guidance} className="help-content help-guidance" />
     </section>
   )
 }
 
-function HelpInterior({ layout }: { layout: HelpLayout }) {
+export function HelpPage({ layout }: { layout: HelpLayout }) {
   const help = useHelp()
-  const { document, selection, rootRef, failed, reapplyFocus } = help
+  const { document: helpDocument, selection, rootRef, failed, focusMemoryRef } = help
+
   useLayoutEffect(() => {
-    reapplyFocus()
-  }, [layout, reapplyFocus])
+    const key = focusMemoryRef.current
+    if (!key) return
+    const root = rootRef.current
+    if (!root) return
+    findFocusTarget(root, key)?.focus()
+  }, [focusMemoryRef, layout, rootRef])
+
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    return () => {
+      if (!root?.isConnected) return
+      const active = document.activeElement
+      focusMemoryRef.current = active instanceof Node && root.contains(active) ? focusKey(active) : null
+    }
+  }, [focusMemoryRef, layout, rootRef])
+
   if (failed) {
     return (
       <div className={layout === 'public' ? 'p-6' : undefined}>
@@ -820,21 +811,13 @@ function HelpInterior({ layout }: { layout: HelpLayout }) {
       </div>
     )
   }
-  if (!document.topics.length && !document.title && !document.legacy.length) return null
-  if (document.topics.length === 0) {
-    return (
-      <div ref={rootRef} className="flex flex-col gap-4">
-        <h1 className="text-lg leading-7 font-semibold">{document.title}</h1>
-        <ClonedNodes nodes={document.legacy} className="[&_a]:text-link flex flex-col gap-4 text-sm leading-5" />
-      </div>
-    )
-  }
+  if (!helpDocument) return null
   const topic = selection.topic
   const className = layout === 'public' ? 'bg-background min-h-screen p-6' : 'min-w-0'
   return (
     <div className={className}>
       <div ref={rootRef} className="flex min-w-0 flex-col gap-4">
-        <h1 className="text-lg leading-7 font-semibold">{document.title}</h1>
+        <h1 className="help-page-title">{helpDocument.title}</h1>
         <TopicTabs layout={layout} />
         {topic?.kind === 'troubleshooting' && <TroubleshootingTopic topic={topic} layout={layout} />}
         {topic?.kind === 'install' && <InstallTopic topic={topic} />}
@@ -842,13 +825,4 @@ function HelpInterior({ layout }: { layout: HelpLayout }) {
       </div>
     </div>
   )
-}
-
-export function HelpProvider({ children }: { children: ReactNode }) {
-  return <HelpStateProvider>{children}</HelpStateProvider>
-}
-
-export function HelpPage({ layout }: { layout: HelpLayout }) {
-  useHelp()
-  return <HelpInterior layout={layout} />
 }
