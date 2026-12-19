@@ -42,6 +42,30 @@ function refusalNotice(error: unknown): Refusal | null {
   return null
 }
 
+function fatalProjectError(error: unknown) {
+  return (
+    error instanceof AccountError &&
+    (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'SESSION_EXPIRED')
+  )
+}
+
+function RetryError({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry: (event: MouseEvent<HTMLButtonElement>) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <p role="alert">{message}</p>
+      <Button variant="outline" type="button" onClick={onRetry}>
+        다시 시도
+      </Button>
+    </div>
+  )
+}
+
 function ProjectNotice({
   icon: Icon,
   title,
@@ -85,7 +109,7 @@ function ProjectNotice({
 function ProjectPageTitle({ title }: { title: string }) {
   return (
     <div className="flex flex-col items-start">
-      <Button asChild variant="ghost" size="sm">
+      <Button asChild variant="ghost" size="sm" className="border-0 pr-2.5 pl-1.5">
         <Link to="/admin/projects">
           <ChevronLeft aria-hidden="true" className="size-3.5" />
           프로젝트
@@ -97,7 +121,12 @@ function ProjectPageTitle({ title }: { title: string }) {
 }
 
 function TargetAddresses({ project }: { project: ManagedProject }) {
-  if (!project.defaultSutUrls) return <span className="text-muted-foreground">없음</span>
+  if (!project.defaultSutUrls)
+    return (
+      <span className="text-muted-foreground" aria-label="없음">
+        —
+      </span>
+    )
   return (
     <>
       {Object.entries(project.defaultSutUrls).map(([name, url]) => (
@@ -167,12 +196,12 @@ export function Projects({ userId }: { userId: string }) {
     )
   } else {
     content = (
-      <div className="bg-card min-w-0 rounded-[14px] border">
-        <Table className="min-w-[968px] table-fixed">
+      <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
+        <Table className="min-w-[966px] table-fixed">
           <colgroup>
             <col className="w-[235px]" />
             <col className="w-[128px]" />
-            <col className="w-[512px]" />
+            <col className="w-[510px]" />
             <col className="w-[93px]" />
           </colgroup>
           <TableHeader>
@@ -186,7 +215,7 @@ export function Projects({ userId }: { userId: string }) {
           <TableBody>
             {query.data.map((project) => (
               <TableRow key={project.id}>
-                <TableHead scope="row" className="h-auto font-normal break-words whitespace-normal">
+                <TableHead scope="row" className="h-auto py-2 font-normal break-words whitespace-normal">
                   <Link
                     to="/admin/projects/$projectId"
                     params={{ projectId: project.id }}
@@ -235,92 +264,116 @@ const emptyTarget = { name: '', url: '', kind: 'none', testAccountRef: null } sa
 export function NewProject({ userId }: { userId: string }) {
   const navigate = useNavigate()
   const client = useQueryClient()
-  const access = useQuery(managedProjects(userId))
+  const access = useQuery({ ...managedProjects(userId), retry: false })
   const [created, setCreated] = useState<string | null>(null)
+  const container = useRef<HTMLDivElement>(null)
+  const submitting = useRef(false)
   const action = useMutation({
     mutationFn: async (form: FormData) => {
       let id = created
       if (id === null) {
         id = (await createProject({ name: formText(form, 'name'), key: formText(form, 'key') })).id
         setCreated(id)
-        await client.invalidateQueries({ queryKey: projectList(userId).queryKey })
+        void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
       }
       const url = formText(form, 'url').trim()
-      if (url)
+      if (url) {
         await saveTargets(id, {
           expectedVersion: 0,
           targets: [{ name: formText(form, 'target'), url, kind: 'none' }],
         })
+        void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
+      }
       return id
     },
     onSuccess: async (id) => {
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id } })
     },
+    onSettled: () => {
+      submitting.current = false
+    },
   })
   const pending = action.isPending
+  const refusal = refusalNotice(access.error)
+  const accessError = access.isError && !refusal
+  const showForm = !refusal && access.data !== undefined
+  function retryAccess(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void access.refetch({ cancelRefetch: false })
+    container.current?.focus()
+  }
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
       <ProjectPageTitle title="새 프로젝트" />
-      {access.isPending && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
-      {access.isError && <p role="alert">{catalogError(access.error)}</p>}
-      {access.isSuccess && (
-        <form
-          className="bg-card flex flex-col gap-4 rounded-[14px] border p-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            action.mutate(new FormData(event.currentTarget))
-          }}
-        >
-          <h2 className="text-base leading-6 font-semibold">프로젝트 정보</h2>
-          <label>
-            이름
-            <Input name="name" maxLength={100} required readOnly={created !== null} disabled={pending} />
-          </label>
-          <label>
-            TC 번호 앞글자
-            <Input
-              name="key"
-              pattern="[A-Z][A-Z0-9]{1,11}"
-              minLength={2}
-              maxLength={12}
-              required
-              readOnly={created !== null}
-              disabled={pending}
-              aria-describedby="project-key-help"
-            />
-          </label>
-          <p id="project-key-help" className="text-muted-foreground text-xs leading-4">
-            영문 대문자로 시작 · 대문자와 숫자 2~12자 · 생성 후 변경 불가
-          </p>
-          <fieldset>
-            <legend className="text-sm leading-5 font-medium">첫 테스트 대상 (선택)</legend>
-            <div className="flex flex-col gap-3 pt-3">
-              <label>
-                대상 이름
-                <Input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required disabled={pending} />
-              </label>
-              <label>
-                SUT 주소
-                <Input name="url" type="url" placeholder="https://test.example.org" disabled={pending} />
-              </label>
-            </div>
-          </fieldset>
-          {action.isError && (
-            <p role="alert">
-              {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
-              {catalogError(action.error)}
+      <div
+        ref={container}
+        tabIndex={-1}
+        className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+      >
+        {access.isPending && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
+        {refusal && <p role="alert">{catalogError(access.error)}</p>}
+        {accessError && <RetryError message={catalogError(access.error)} onRetry={retryAccess} />}
+        {showForm && (
+          <form
+            className="bg-card flex flex-col gap-4 rounded-[14px] border p-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (submitting.current) return
+              submitting.current = true
+              action.mutate(new FormData(event.currentTarget))
+            }}
+          >
+            <h2 className="text-base leading-6 font-semibold">프로젝트 정보</h2>
+            <label>
+              이름
+              <Input name="name" maxLength={100} required readOnly={created !== null} disabled={pending} />
+            </label>
+            <label>
+              TC 번호 앞글자
+              <Input
+                name="key"
+                pattern="[A-Z][A-Z0-9]{1,11}"
+                minLength={2}
+                maxLength={12}
+                required
+                readOnly={created !== null}
+                disabled={pending}
+                aria-describedby="project-key-help"
+              />
+            </label>
+            <p id="project-key-help" className="text-muted-foreground text-xs leading-4">
+              영문 대문자로 시작 · 대문자와 숫자 2~12자 · 생성 후 변경 불가
             </p>
-          )}
-          <div className="flex items-center gap-3">
-            <Button disabled={pending}>{created ? '테스트 대상 저장' : '만들기'}</Button>
-            {created && (
-              <Link to="/admin/projects/$projectId" params={{ projectId: created }}>
-                프로젝트 열기
-              </Link>
+            <fieldset>
+              <legend className="text-sm leading-5 font-medium">첫 테스트 대상 (선택)</legend>
+              <div className="flex flex-col gap-3 pt-3">
+                <label>
+                  대상 이름
+                  <Input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required disabled={pending} />
+                </label>
+                <label>
+                  SUT 주소
+                  <Input name="url" type="url" placeholder="https://test.example.org" disabled={pending} />
+                </label>
+              </div>
+            </fieldset>
+            {action.isError && (
+              <p role="alert">
+                {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
+                {catalogError(action.error)}
+              </p>
             )}
-          </div>
-        </form>
-      )}
+            <div className="flex items-center gap-3">
+              <Button disabled={pending}>{created ? '테스트 대상 저장' : '만들기'}</Button>
+              {created && (
+                <Link to="/admin/projects/$projectId" params={{ projectId: created }}>
+                  프로젝트 열기
+                </Link>
+              )}
+            </div>
+          </form>
+        )}
+      </div>
     </section>
   )
 }
@@ -329,12 +382,27 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
   const client = useQueryClient()
   const saved = item.sutTargets
   const [targets, setTargets] = useState<TargetInput[]>(saved?.targets ?? [])
+  const submitting = useRef(false)
   const action = useMutation({
     mutationFn: () => saveTargets(item.id, { expectedVersion: saved?.version ?? 0, targets }),
-    onSuccess: async (updated) => {
+    onSuccess: (updated) => {
       setTargets(updated.targets)
-      await client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
-      await client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
+      client.setQueryData<ProjectDetail>(projectDetail(userId, item.id).queryKey, (current) =>
+        current
+          ? {
+              ...current,
+              defaultSutUrls: updated.targets.length
+                ? Object.fromEntries(updated.targets.map((target) => [target.name, target.url]))
+                : null,
+              sutTargets: updated,
+            }
+          : current,
+      )
+      void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
+      void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
+    },
+    onSettled: () => {
+      submitting.current = false
     },
   })
   const pending = action.isPending
@@ -345,6 +413,8 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
       className="stack"
       onSubmit={(event) => {
         event.preventDefault()
+        if (submitting.current) return
+        submitting.current = true
         action.mutate()
       }}
     >
@@ -444,7 +514,8 @@ function ProjectNotFound() {
 
 export function ProjectEditor({ userId, projectId }: { userId: string; projectId: string }) {
   const client = useQueryClient()
-  const query = useQuery(projectDetail(userId, projectId))
+  const query = useQuery({ ...projectDetail(userId, projectId), retry: false })
+  const container = useRef<HTMLDivElement>(null)
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
     onSuccess: (result) => {
@@ -453,9 +524,16 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
     },
   })
   const failed = query.isError
-  const item = failed ? undefined : query.data
+  const fatal = failed && fatalProjectError(query.error)
+  const item = fatal ? undefined : query.data
   const title = item?.name ?? '프로젝트 상세'
   const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
+  const generalError = failed && !fatal
+  function retry(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void query.refetch({ cancelRefetch: false })
+    container.current?.focus()
+  }
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     mutation.mutate(formText(new FormData(event.currentTarget), 'name'))
@@ -463,41 +541,49 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
       <ProjectPageTitle title={title} />
-      {query.isPending && <p role="status">프로젝트를 불러오는 중</p>}
-      {failed && (notFound ? <ProjectNotFound /> : <p role="alert">{catalogError(query.error)}</p>)}
-      {item &&
-        (item.sutTargets === null ? (
-          <p role="alert">프로젝트 관리 권한이 없습니다.</p>
-        ) : (
-          <>
-            <form className="stack" onSubmit={rename} key={item.name}>
-              <label>
-                프로젝트 이름
-                <Input name="name" maxLength={100} required defaultValue={item.name} />
-              </label>
+      <div
+        ref={container}
+        tabIndex={-1}
+        className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+      >
+        {query.isPending && <p role="status">프로젝트를 불러오는 중</p>}
+        {failed && notFound && <ProjectNotFound />}
+        {failed && fatal && !notFound && <p role="alert">{catalogError(query.error)}</p>}
+        {generalError && <RetryError message={catalogError(query.error)} onRetry={retry} />}
+        {item &&
+          (item.sutTargets === null ? (
+            <p role="alert">프로젝트 관리 권한이 없습니다.</p>
+          ) : (
+            <>
+              <form className="stack" onSubmit={rename} key={item.name}>
+                <label>
+                  프로젝트 이름
+                  <Input name="name" maxLength={100} required defaultValue={item.name} />
+                </label>
+                <div>
+                  <Button variant="outline" disabled={mutation.isPending}>
+                    이름 저장
+                  </Button>
+                </div>
+              </form>
+              {mutation.isError && <p role="alert">{catalogError(mutation.error)}</p>}
+              <dl className="rounded-lg border bg-white p-4">
+                <dt>TC 번호 앞글자</dt>
+                <dd className="font-semibold">{item.key}</dd>
+              </dl>
+              <Targets item={item} userId={userId} />
               <div>
-                <Button variant="outline" disabled={mutation.isPending}>
-                  이름 저장
-                </Button>
+                <Link to="/tcs" search={{ project: item.key }}>
+                  TC 열기
+                </Link>{' '}
+                ·{' '}
+                <Link to="/tools" search={{ project: item.key }}>
+                  Tool 정의 열기
+                </Link>
               </div>
-            </form>
-            {mutation.isError && <p role="alert">{catalogError(mutation.error)}</p>}
-            <dl className="rounded-lg border bg-white p-4">
-              <dt>TC 번호 앞글자</dt>
-              <dd className="font-semibold">{item.key}</dd>
-            </dl>
-            <Targets item={item} userId={userId} />
-            <div>
-              <Link to="/tcs" search={{ project: item.key }}>
-                TC 열기
-              </Link>{' '}
-              ·{' '}
-              <Link to="/tools" search={{ project: item.key }}>
-                Tool 정의 열기
-              </Link>
-            </div>
-          </>
-        ))}
+            </>
+          ))}
+      </div>
     </section>
   )
 }
