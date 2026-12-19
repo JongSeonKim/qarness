@@ -87,6 +87,7 @@
   --neutral: #e4e4e7;
   --neutral-border: #d4d4d8;
   --neutral-foreground: #3f3f46;
+  --neutral-dot: #71717a;
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
   --ring: #2563eb;
