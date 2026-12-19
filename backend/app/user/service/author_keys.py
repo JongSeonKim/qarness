@@ -66,6 +66,13 @@ async def revoke(db: AsyncSession, owner_id: UUID, key_id: UUID, *, now: datetim
     await _revoke_current(db, owner_id, key_id, now=now)
 
 
+async def revoke_owner_keys(db: AsyncSession, owner_id: UUID, *, now: datetime) -> None:
+    account = await author_keys_crud.personal_account(db, owner_id, lock=True)
+    if account is None:
+        return
+    await author_keys_crud.revoke_unrevoked_keys(db, account.id, now=now)
+
+
 async def rotate(db: AsyncSession, owner_id: UUID, key_id: UUID, *, now: datetime) -> Issued:
     account_id = await _revoke_current(db, owner_id, key_id, now=now)
     return _insert(db, account_id, now=now)
