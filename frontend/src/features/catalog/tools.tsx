@@ -1,101 +1,273 @@
+import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 
-import { createTool, editTool, tools } from '@/api/catalog'
-import type { ToolOutput } from '@/api/schema.gen'
-import { formText } from '@/ui/form'
+import { AccountError } from '@/api/accounts'
+import { catalogError, createTool, editTool, tools } from '@/api/catalog'
+import type { CurrentUser, ProjectView, ToolOutput } from '@/api/schema.gen'
+import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
+import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
 
-import { CatalogForm } from './catalog-form'
+interface FieldErrors {
+  name?: string
+  purpose?: string
+  browser?: string
+  body?: string
+}
 
-export function ToolForm({
-  userId,
-  projectId,
-  current,
-  done,
-}: {
-  userId: string
-  projectId: string
-  current?: ToolOutput
-  done: () => void
-}) {
+function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolOutput }) {
   const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
+  const [name, setName] = useState(initial?.name ?? '')
+  const [purpose, setPurpose] = useState(initial?.purpose ?? '')
   const [browser, setBrowser] = useState(initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '')
-  const [browserError, setBrowserError] = useState(false)
+  const [body, setBody] = useState(initial?.bodyMarkdown ?? '')
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const nameInput = useRef<HTMLInputElement>(null)
+  const purposeInput = useRef<HTMLTextAreaElement>(null)
   const browserTrigger = useRef<HTMLButtonElement>(null)
+  const bodyInput = useRef<HTMLTextAreaElement>(null)
 
-  function save(form: FormData) {
+  function clearError(field: keyof FieldErrors) {
+    setErrors((old) => (old[field] ? { ...old, [field]: undefined } : old))
+  }
+
+  function save() {
     const input = {
-      name: formText(form, 'name'),
-      purpose: formText(form, 'purpose'),
-      requiresBrowserSession: formText(form, 'browser') === 'yes',
-      bodyMarkdown: formText(form, 'body'),
+      name,
+      purpose,
+      requiresBrowserSession: browser === 'yes',
+      bodyMarkdown: body,
     }
     return initial
-      ? editTool(projectId, initial.id, { ...input, expectedRevision: initial.revision })
-      : createTool(projectId, input)
+      ? editTool(project.id, initial.id, { ...input, expectedRevision: initial.revision })
+      : createTool(project.id, input)
+  }
+
+  function validate() {
+    const next: FieldErrors = {}
+    if (!name.trim()) next.name = '이름을 입력하세요'
+    if (!purpose.trim()) next.purpose = '용도를 입력하세요'
+    if (!browser) next.browser = '브라우저가 필요한지 선택하세요'
+    if (!body.trim()) next.body = '사용법을 입력하세요'
+    setErrors(next)
+    if (next.name) {
+      nameInput.current?.focus()
+      return false
+    }
+    if (next.purpose) {
+      purposeInput.current?.focus()
+      return false
+    }
+    if (next.browser) {
+      browserTrigger.current?.focus()
+      return false
+    }
+    if (next.body) {
+      bodyInput.current?.focus()
+      return false
+    }
+    return true
+  }
+
+  function handleError(error: unknown) {
+    if (error instanceof AccountError && error.code === 'TOOL_NAME_TAKEN') {
+      setErrors((old) => ({ ...old, name: catalogError(error) }))
+      nameInput.current?.focus()
+      return true
+    }
+    return false
   }
 
   return (
     <CatalogForm
-      title={initial ? 'Tool 정의 편집' : 'Tool 정의 만들기'}
+      title={initial ? `${initial.name} 편집` : '새 Tool'}
+      kind="tool"
+      project={project}
+      creating={!initial}
       save={save}
-      refresh={[tools(userId, projectId).queryKey]}
-      done={done}
-      validate={() => {
-        if (browser) {
-          setBrowserError(false)
-          return true
-        }
-        setBrowserError(true)
-        browserTrigger.current?.focus()
-        return false
-      }}
+      refresh={[tools(userId, project.id).queryKey]}
+      validate={validate}
+      noValidate
+      onError={handleError}
     >
-      <label>
-        이름
-        <Input name="name" required maxLength={100} defaultValue={initial?.name} />
-      </label>
-      <label>
-        용도
-        <Input name="purpose" required maxLength={100} defaultValue={initial?.purpose} />
-      </label>
-      <SelectField>
-        브라우저 세션
-        <Select
-          name="browser"
-          value={browser}
-          onValueChange={(value) => {
-            setBrowser(value)
-            setBrowserError(false)
-          }}
-        >
-          <SelectTrigger
-            ref={browserTrigger}
-            aria-label="브라우저 세션"
-            aria-invalid={browserError || undefined}
-            aria-describedby={browserError ? 'tool-browser-error' : undefined}
-            className="w-full"
+      <CatalogCard>
+        {initial && <BaseRevision revision={initial.revision} />}
+        <div className="flex min-w-0 flex-col gap-2">
+          <label htmlFor="tool-name" className="text-sm leading-5 font-medium">
+            이름
+          </label>
+          <Input
+            id="tool-name"
+            ref={nameInput}
+            name="name"
+            maxLength={100}
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value)
+              clearError('name')
+            }}
+            aria-invalid={errors.name ? true : undefined}
+            aria-describedby={errors.name ? 'tool-name-error' : undefined}
+          />
+          {errors.name && (
+            <p id="tool-name-error" className="text-destructive text-sm leading-5 font-normal">
+              {errors.name}
+            </p>
+          )}
+        </div>
+      </CatalogCard>
+      <CatalogCard>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor="tool-purpose" className="text-sm leading-5 font-normal">
+            용도
+          </label>
+          <Textarea
+            id="tool-purpose"
+            ref={purposeInput}
+            name="purpose"
+            maxLength={100}
+            value={purpose}
+            onChange={(event) => {
+              setPurpose(event.target.value)
+              clearError('purpose')
+            }}
+            aria-invalid={errors.purpose ? true : undefined}
+            aria-describedby={errors.purpose ? 'tool-purpose-error' : undefined}
+            className="min-h-[68px] font-mono text-sm leading-5"
+          />
+          {errors.purpose && (
+            <p id="tool-purpose-error" className="text-danger-foreground text-xs leading-4 font-normal">
+              {errors.purpose}
+            </p>
+          )}
+        </div>
+        <SelectField className="flex min-w-0 flex-col gap-2">
+          <span className="text-sm leading-5 font-medium">실행에 필요한 브라우저</span>
+          <Select
+            name="browser"
+            value={browser}
+            onValueChange={(value) => {
+              setBrowser(value)
+              clearError('browser')
+            }}
           >
-            <SelectValue placeholder="선택" />
-          </SelectTrigger>
-          <SelectContent aria-label="브라우저 세션">
-            <SelectItem value="yes">필요</SelectItem>
-            <SelectItem value="no">필요 없음</SelectItem>
-          </SelectContent>
-        </Select>
-        {browserError && (
-          <p id="tool-browser-error" className="text-destructive text-sm font-normal">
-            브라우저가 필요한지 선택하세요
-          </p>
-        )}
-      </SelectField>
-      <label>
-        사용 방법
-        <Textarea name="body" rows={5} maxLength={60000} defaultValue={initial?.bodyMarkdown} />
-      </label>
+            <SelectTrigger
+              ref={browserTrigger}
+              aria-label="실행에 필요한 브라우저"
+              aria-invalid={errors.browser ? true : undefined}
+              aria-describedby={errors.browser ? 'tool-browser-error' : undefined}
+              className="h-8 w-full"
+            >
+              <SelectValue placeholder="필요 여부 선택" />
+            </SelectTrigger>
+            <SelectContent aria-label="실행에 필요한 브라우저">
+              <SelectItem value="yes">필요</SelectItem>
+              <SelectItem value="no">불필요</SelectItem>
+            </SelectContent>
+          </Select>
+          {errors.browser && (
+            <p id="tool-browser-error" className="text-danger-foreground text-sm leading-5 font-normal">
+              {errors.browser}
+            </p>
+          )}
+        </SelectField>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <label htmlFor="tool-body" className="text-sm leading-5 font-normal">
+            사용법
+          </label>
+          <Textarea
+            id="tool-body"
+            ref={bodyInput}
+            name="body"
+            maxLength={60000}
+            value={body}
+            onChange={(event) => {
+              setBody(event.target.value)
+              clearError('body')
+            }}
+            aria-invalid={errors.body ? true : undefined}
+            aria-describedby={errors.body ? 'tool-body-error' : undefined}
+            className="min-h-[400px] font-mono text-sm leading-5"
+          />
+          {errors.body && (
+            <p id="tool-body-error" className="text-danger-foreground text-xs leading-4 font-normal">
+              {errors.body}
+            </p>
+          )}
+        </div>
+      </CatalogCard>
     </CatalogForm>
+  )
+}
+
+export function ToolCreatePage({
+  user,
+  project,
+  projects,
+  projectsError,
+  missingProject,
+}: {
+  user: CurrentUser
+  project: ProjectView | null
+  projects: ProjectView[] | undefined
+  projectsError: unknown
+  missingProject: boolean
+}) {
+  return (
+    <CatalogProjectPage
+      title="새 Tool"
+      user={user}
+      project={project}
+      projects={projects}
+      projectsError={projectsError}
+      missingProject={missingProject}
+    >
+      {(project) => <ToolForm userId={user.id} project={project} />}
+    </CatalogProjectPage>
+  )
+}
+
+function ToolEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
+  const definitions = useQuery({ ...tools(userId, project.id), retry: false })
+  const current = definitions.data?.find((tool) => tool.id === itemId)
+  return (
+    <CatalogEditLookup
+      query={definitions}
+      item={current}
+      renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
+    />
+  )
+}
+
+export function ToolEditPage({
+  user,
+  project,
+  projects,
+  projectsError,
+  missingProject,
+  toolId,
+}: {
+  user: CurrentUser
+  project: ProjectView | null
+  projects: ProjectView[] | undefined
+  projectsError: unknown
+  missingProject: boolean
+  toolId: string
+}) {
+  return (
+    <CatalogProjectPage
+      user={user}
+      project={project}
+      projects={projects}
+      projectsError={projectsError}
+      missingProject={missingProject}
+    >
+      {(project) => (
+        <ToolEditQuery key={`${project.id}:${toolId}`} userId={user.id} project={project} itemId={toolId} />
+      )}
+    </CatalogProjectPage>
   )
 }

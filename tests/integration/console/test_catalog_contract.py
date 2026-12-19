@@ -10,7 +10,8 @@ import pytest
 
 from sqlalchemy import select
 
-from backend.app.catalog.model import ProjectDeletion
+from backend.app.catalog.model import ProjectDeletion, Tool
+from backend.app.catalog.service import tools as stored_tools
 from backend.app.console.schema import CreateUser
 from backend.app.console.schema import catalog as payloads
 from backend.app.console.service import projects, test_cases, tools, user_access, user_management
@@ -313,6 +314,69 @@ async def test_catalog_rejections(
                 'non_human': {'role': 'admin'},
             }[condition]
         assert_contract_error(await client.request(method, url, headers=setup.admin, json=body), status, code)
+
+
+@pytest.mark.parametrize('method', ['POST', 'PUT'])
+async def test_blank_tool_usage_write_is_rejected(
+    setup: CatalogSetup,
+    isolated_db: async_sessionmaker[AsyncSession],
+    method: str,
+) -> None:
+    """Reject an empty Tool usage on create or update without changing the catalog."""
+    url = f'{API}/projects/{setup.project_id}/tools'
+    body = _TOOL | {'bodyMarkdown': ''}
+    if method == 'POST':
+        body = body | {'name': 'Second tool'}
+    else:
+        url = f'{url}/{setup.tool_id}'
+        body = body | {'expectedRevision': 1}
+    async with client_for_console() as client:
+        response = await client.request(method, url, headers=setup.admin, json=body)
+    assert_contract_error(response, 422, 'INVALID_PAYLOAD')
+    async with isolated_db() as db:
+        tools = (await db.scalars(select(Tool).where(Tool.project_id == UUID(setup.project_id)))).all()
+        assert [(tool.id, tool.head_revision) for tool in tools] == [(UUID(setup.tool_id), 1)]
+
+
+async def test_blank_tool_usage_reads_and_updates(
+    setup: CatalogSetup,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Read stored blank usage, reject another blank update and save the next revision when filled."""
+    async with isolated_db.begin() as db:
+        blank = await stored_tools.create_tool(
+            db,
+            UUID(setup.project_id),
+            stored_tools.ToolContent('Blank usage', 'Existing tool', False, ''),
+            actor_id=administrator,
+        )
+    collection = f'{API}/projects/{setup.project_id}/tools'
+    tool = {
+        'name': 'Blank usage',
+        'purpose': 'Existing tool',
+        'requiresBrowserSession': False,
+    }
+    async with client_for_console() as client:
+        listing = await client.get(collection, headers=setup.admin)
+        assert listing.status_code == 200
+        entry = next(item for item in listing.json() if item['id'] == str(blank.id))
+        assert not entry['bodyMarkdown']
+        detail = await client.get(f'{collection}/{blank.id}', headers=setup.admin)
+        assert detail.status_code == 200 and not detail.json()['bodyMarkdown']
+        rejected = await client.put(
+            f'{collection}/{blank.id}',
+            headers=setup.admin,
+            json=tool | {'bodyMarkdown': '', 'expectedRevision': 1},
+        )
+        assert_contract_error(rejected, 422, 'INVALID_PAYLOAD')
+        updated = await client.put(
+            f'{collection}/{blank.id}',
+            headers=setup.admin,
+            json=tool | {'bodyMarkdown': 'Open it.', 'expectedRevision': 1},
+        )
+        assert updated.status_code == 200
+        assert (updated.json()['revision'], updated.json()['bodyMarkdown']) == (2, 'Open it.')
 
 
 @pytest.mark.parametrize(('kind', 'current', 'expected', 'change', 'status', 'version'), CASES['catalog_versions'])
