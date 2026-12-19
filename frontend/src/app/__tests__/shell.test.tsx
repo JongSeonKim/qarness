@@ -340,6 +340,25 @@ test('계정 메뉴가 열려 있으면 단축키를 처리하지 않는다', as
   expect(menu).toBeVisible()
 })
 
+test('선택 목록이 열려 있으면 단축키를 처리하지 않는다', async () => {
+  const project = { id: 'ed2dedf8-825e-494c-a377-dbd662dd3739', key: 'QA', name: '프로젝트', tcCount: 0 }
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
+    http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json({ items: [] })),
+  )
+  const { input } = renderAt(`/proposals?project=${project.id}`)
+  await input.click(await screen.findByRole('combobox', { name: '대상' }))
+  const listbox = await screen.findByRole('listbox', { name: '대상' })
+  const notPrevented = fireEvent.keyDown(within(listbox).getByRole('option', { name: 'TC' }), {
+    key: 'b',
+    ctrlKey: true,
+  })
+  expect(notPrevented).toBe(true)
+  expect(screen.getByRole('button', { name: '사이드바 접기', hidden: true })).toHaveAttribute('aria-expanded', 'true')
+  expect(localStorage.getItem('qarness-web:sidebar')).toBeNull()
+  expect(listbox).toBeVisible()
+})
+
 test('다른 주소로 이동하면 본문이 맨 위로 가고 뒤로 가면 이전 위치로 돌아간다', async () => {
   const { input, router } = renderAt('/account')
   await screen.findByRole('heading', { name: '계정 설정' })

@@ -131,7 +131,7 @@ function normalizePath(pathname: string) {
 }
 
 function isCurrent(pathname: string, to: MenuItem['to']) {
-  const path = normalizePath(pathname)
+  const path = normalizePath(pathname).toLowerCase()
   if (to === '/') return path === '/'
   if (to === '/environment') return path === '/environment'
   return path === to || path.startsWith(`${to}/`)
@@ -239,6 +239,7 @@ function ProjectSwitcher({
             side="right"
             align="center"
             className="max-w-[min(20rem,calc(100vw-58px))] break-words whitespace-normal"
+            data-project-tooltip=""
           >
             <span className="min-w-0 break-words">{project.name}</span>
           </TooltipContent>
@@ -339,7 +340,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
 
-  const help = normalizePath(pathname) === '/settings/help'
+  const help = normalizePath(pathname).toLowerCase() === '/settings/help'
   const menuGroups = user.isAdmin ? [...groups, adminGroup] : groups
   const menuItems = menuGroups.flatMap((group) => group.items)
   const active = menuItems.find((item) => isCurrent(pathname, item.to))

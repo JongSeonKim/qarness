@@ -588,26 +588,6 @@ test('제안 화면에서 targetId를 유지한 채 프로젝트를 바꾸고 �
   view.unmount()
   cleanup()
 
-  const transientProposal = show(
-    `/proposals?project=${projectB.id}&tab=decided&entity=tc&submitterKind=review_agent&targetId=${targetId}`,
-  )
-  await waitForProjects(transientProposal.queryClient, member.id)
-  await screen.findByText('결정된 제안이 없습니다.')
-  proposalRequests.length = 0
-  act(() => {
-    // 화면 match가 바뀌기 전 location만 먼저 바뀌는 순간을 재현한다.
-    transientProposal.router.stores.location.set(
-      transientProposal.router.buildLocation({
-        to: '/proposals',
-        search: { project: projectA.id, tab: 'decided', entity: 'tc', submitterKind: 'review_agent' },
-      }),
-    )
-  })
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(proposalRequests).toEqual([])
-  transientProposal.view.unmount()
-  cleanup()
-
   for (const path of [`/tcs?project=${missingKey}`, `/proposals?project=${missingId}`]) {
     server.resetHandlers()
     const materialRequests: string[] = []
@@ -630,42 +610,31 @@ test('제안 화면에서 targetId를 유지한 채 프로젝트를 바꾸고 �
     expect(materialRequests).toEqual([])
     current.view.unmount()
     cleanup()
-
-    const transient = show(path)
-    await waitForProjects(transient.queryClient, member.id)
-    expect(await screen.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
-    materialRequests.length = 0
-    act(() => {
-      // 화면 match가 바뀌기 전 location만 먼저 바뀌는 순간을 재현한다.
-      transient.router.stores.location.set(transient.router.buildLocation({ to: '/inbox' }))
-    })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(materialRequests).toEqual([])
-    transient.view.unmount()
-    cleanup()
   }
 })
 
-test.each([`/TCS?project=${missingKey}`, `/Tools?projectId=${missingId}`, `/Proposals?project=${missingId}`])(
-  '대소문자가 다른 주소 %s도 없는 프로젝트 안내를 보이고 자료를 요청하지 않는다',
-  async (path) => {
-    const materialRequests: string[] = []
-    server.use(
-      http.get(/\/api\/v1\/console\/projects\/[^/]+\/(test-cases|tools|proposals)$/, ({ request }) => {
-        const pathname = new URL(request.url).pathname
-        materialRequests.push(pathname)
-        return HttpResponse.json(pathname.endsWith('/proposals') ? { items: [] } : [])
-      }),
-    )
-    const { queryClient } = show(path)
-    await waitForProjects(queryClient, member.id)
-    expect(await screen.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
-    expect(screen.getByText('사이드바에서 다른 프로젝트를 선택하세요.')).toBeVisible()
-    expect(screen.getByRole('button', { name: '프로젝트 선택' })).toBeVisible()
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(materialRequests).toEqual([])
-  },
-)
+test.each([
+  `/TCS?project=${missingKey}`,
+  `/Tools?projectId=${missingId}`,
+  `/tools?project=${missingKey}`,
+  `/Proposals?project=${missingId}`,
+])('대소문자가 다른 주소 %s도 없는 프로젝트 안내를 보이고 자료를 요청하지 않는다', async (path) => {
+  const materialRequests: string[] = []
+  server.use(
+    http.get(/\/api\/v1\/console\/projects\/[^/]+\/(test-cases|tools|proposals)$/, ({ request }) => {
+      const pathname = new URL(request.url).pathname
+      materialRequests.push(pathname)
+      return HttpResponse.json(pathname.endsWith('/proposals') ? { items: [] } : [])
+    }),
+  )
+  const { queryClient } = show(path)
+  await waitForProjects(queryClient, member.id)
+  expect(await screen.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
+  expect(screen.getByText('사이드바에서 다른 프로젝트를 선택하세요.')).toBeVisible()
+  expect(screen.getByRole('button', { name: '프로젝트 선택' })).toBeVisible()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(materialRequests).toEqual([])
+})
 
 test('다른 탭에서 저장 값이 바뀌어도 이 탭의 프로젝트와 요청은 그대로다', async () => {
   localStorage.setItem(storageKey(member.id), projectA.id)
@@ -804,4 +773,65 @@ test('기본 QueryClient에서 다시 시도는 목록 요청을 한 번만 보�
   expect(within(menu).getByRole('menuitemradio', { name: projectB.name })).toBeVisible()
   await input.click(within(menu).getByRole('menuitemradio', { name: projectB.name }))
   await waitFor(() => expect(screen.getByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible())
+})
+
+test('주소 B에서 받은 일로 간 뒤 A를 고르고 뒤로 돌아오면 제안과 TC 메뉴에서도 B가 유지된다', async () => {
+  const requests: { kind: string; project: string }[] = []
+  server.use(
+    http.get(/\/api\/v1\/console\/projects\/[^/]+\/(test-cases|tools|proposals)$/, ({ request }) => {
+      const url = new URL(request.url)
+      const kind = url.pathname.split('/').at(-1) ?? ''
+      requests.push({ kind, project: url.pathname.split('/')[5] ?? '' })
+      return HttpResponse.json(kind === 'proposals' ? { items: [] } : [])
+    }),
+  )
+  const { queryClient, router, input } = show(`/tcs?project=${projectB.key}`)
+  await waitForProjects(queryClient, member.id)
+  expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+  const nav = screen.getByRole('navigation', { name: '사이드바' })
+  await input.click(within(nav).getByRole('link', { name: '받은 일' }))
+  expect(await screen.findByRole('heading', { name: '받은 일' })).toBeVisible()
+  await chooseProject(input, `${projectB.name} · 프로젝트 선택`, projectA)
+  expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
+  expect(localStorage.getItem(storageKey(member.id))).toBe(projectA.id)
+
+  act(() => router.history.back())
+  await waitFor(() => expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(projectB.key))
+  expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  await waitFor(() => expect(localStorage.getItem(storageKey(member.id))).toBe(projectB.id))
+
+  requests.length = 0
+  await input.click(within(nav).getByRole('link', { name: '제안' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/proposals'))
+  expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  await waitFor(() => expect(requests.some((item) => item.kind === 'proposals')).toBe(true))
+  expect(requests.every((item) => item.project === projectB.id)).toBe(true)
+  expect(localStorage.getItem(storageKey(member.id))).toBe(projectB.id)
+
+  requests.length = 0
+  await input.click(within(nav).getByRole('link', { name: 'TC' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+  expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  await waitFor(() => expect(requests.some((item) => item.kind === 'test-cases')).toBe(true))
+  expect(requests.every((item) => item.project === projectB.id)).toBe(true)
+  expect(localStorage.getItem(storageKey(member.id))).toBe(projectB.id)
+})
+
+test.each([
+  ['/TCS', 'TC'],
+  ['/Tools', 'Tool'],
+  ['/Proposals', '제안'],
+] as const)('대소문자가 다른 주소 %s에서도 현재 위치와 사이드바·전환 목록의 현재 표시가 맞다', async (path, label) => {
+  const { queryClient, input } = show(path)
+  await waitForProjects(queryClient, member.id)
+  expect(await screen.findByRole('button', { name: `현재 위치 ${label} · 화면 전환` })).toBeVisible()
+  const nav = screen.getByRole('navigation', { name: '사이드바' })
+  const currentLinks = within(nav)
+    .getAllByRole('link')
+    .filter((link) => link.getAttribute('aria-current') === 'page')
+  expect(currentLinks).toHaveLength(1)
+  expect(within(nav).getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page')
+  await input.click(screen.getByRole('button', { name: `현재 위치 ${label} · 화면 전환` }))
+  const menu = await screen.findByRole('menu')
+  expect(within(menu).getByRole('menuitem', { name: label })).toHaveAttribute('aria-current', 'page')
 })

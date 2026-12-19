@@ -109,13 +109,17 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     projects && reference
       ? projects.find((item) => (reference.kind === 'key' ? item.key === reference.value : item.id === reference.value))
       : undefined
+  const addressProjectId = addressProject?.id
   const missingProject = Boolean(projects && reference && !addressProject)
 
   let effectiveSaved = saved
-  if (addressProject && saved.appliedAddressId !== addressProject.id) {
-    effectiveSaved = { storedId: addressProject.id, appliedAddressId: addressProject.id }
-    setSaved(effectiveSaved)
+  if (reference === null && saved.appliedAddressId !== null) {
+    effectiveSaved = { ...effectiveSaved, appliedAddressId: null }
   }
+  if (addressProjectId && effectiveSaved.appliedAddressId !== addressProjectId) {
+    effectiveSaved = { storedId: addressProjectId, appliedAddressId: addressProjectId }
+  }
+  if (effectiveSaved !== saved) setSaved(effectiveSaved)
   const storedId = effectiveSaved.storedId
 
   let project: ProjectView | null = null
@@ -130,10 +134,10 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
   }
 
   useEffect(() => {
-    if (addressProject?.id === saved.appliedAddressId) {
-      writeStored(user.id, addressProject.id)
+    if (addressProjectId && saved.appliedAddressId === addressProjectId) {
+      writeStored(user.id, addressProjectId)
     }
-  }, [addressProject, saved.appliedAddressId, user.id])
+  }, [addressProjectId, saved.appliedAddressId, user.id])
 
   const listRoute = isListScreen(routeId, search) ? routeId : null
   const previousListRoute = useRef(listRoute)
