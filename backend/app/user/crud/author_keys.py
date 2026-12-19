@@ -42,6 +42,19 @@ async def revoke_key(db: AsyncSession, key: AuthorKey, *, now: datetime) -> None
     await db.flush()
 
 
+async def revoke_unrevoked_keys(db: AsyncSession, account_id: UUID, *, now: datetime) -> None:
+    keys = await db.scalars(
+        select(AuthorKey)
+        .where(AuthorKey.account_id == account_id, AuthorKey.revoked_at.is_(None))
+        .order_by(AuthorKey.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for key in keys:
+        key.revoked_at = now
+    await db.flush()
+
+
 async def find_key_identity(
     db: AsyncSession, *, digest: bytes | None = None, key_id: UUID | None = None
 ) -> tuple[UUID, UUID, UUID, str] | None:

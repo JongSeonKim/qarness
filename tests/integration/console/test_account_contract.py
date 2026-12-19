@@ -3,8 +3,10 @@ import io
 import re
 import sys
 
+from collections import Counter
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,12 +22,23 @@ from sqlalchemy.exc import OperationalError
 
 from backend.app.console.service import account_sessions, user_management
 from backend.app.system.model import Audit
-from backend.app.user.model import Account, AccountPermission, LoginFailure, WebSession
+from backend.app.user.model import (
+    Account,
+    AccountPermission,
+    AccountProject,
+    AccountRole,
+    AgentProfile,
+    AuthorKey,
+    LoginFailure,
+    WebSession,
+)
 from backend.app.user.service import add_human, passwords, prepare_account, sessions
 from backend.app.user.service.accounts import AccountIdentity, reset_temporary
 from backend.app.user.service.passwords import FailureLimit, replace_password
 from backend.app.user.service.sessions import end_sessions, issue_session
 from backend.cli import reset_password as cli
+from backend.common.http import COOKIE_NAME
+from backend.common.response.contract_error import ContractError
 from tests.support.cli import cli_environment
 from tests.support.console_accounts import (
     ADMIN_EMAIL,
@@ -222,6 +235,106 @@ def _fingerprint(account: Account | None) -> tuple | None:
     )
 
 
+async def _seed_personal_key(db: AsyncSession, owner_id: UUID) -> None:
+    personal_id = uuid4()
+    db.add(Account(id=personal_id, kind='author', owner_id=owner_id))
+    await db.flush()
+    db.add(AccountRole(account_id=personal_id, role='agent'))
+    key_id = uuid4()
+    db.add(
+        AuthorKey(
+            id=key_id,
+            account_id=personal_id,
+            digest=sha256(str(key_id).encode()).digest(),
+            issued_at=_NOW,
+        )
+    )
+    await db.flush()
+
+
+async def _author_state(db: AsyncSession, owner_id: UUID) -> tuple[UUID | None, list[tuple]]:
+    personal_id = await db.scalar(select(Account.id).where(Account.owner_id == owner_id, Account.kind == 'author'))
+    rows = await db.execute(
+        select(AuthorKey.id, AuthorKey.account_id, AuthorKey.digest, AuthorKey.issued_at, AuthorKey.revoked_at)
+        .where(AuthorKey.account_id == personal_id)
+        .order_by(AuthorKey.id)
+    )
+    return personal_id, [tuple(row) for row in rows]
+
+
+async def _session_state(db: AsyncSession, account_id: UUID) -> list[tuple]:
+    rows = await db.execute(
+        select(WebSession.id, WebSession.revoked_at, WebSession.epoch, WebSession.scope, WebSession.expires_at)
+        .where(WebSession.account_id == account_id)
+        .order_by(WebSession.id)
+    )
+    return [tuple(row) for row in rows]
+
+
+async def _access_state(db: AsyncSession, account_id: UUID) -> tuple[list[str], list[UUID], list[tuple]]:
+    roles = list(
+        await db.scalars(
+            select(AccountRole.role).where(AccountRole.account_id == account_id).order_by(AccountRole.role)
+        )
+    )
+    projects = list(
+        await db.scalars(
+            select(AccountProject.project_id)
+            .where(AccountProject.account_id == account_id)
+            .order_by(AccountProject.project_id)
+        )
+    )
+    profiles = [
+        tuple(row)
+        for row in await db.execute(
+            select(
+                AgentProfile.id,
+                AgentProfile.kind,
+                AgentProfile.name,
+                AgentProfile.revision,
+                AgentProfile.model,
+            )
+            .where(AgentProfile.owner_id == account_id)
+            .order_by(AgentProfile.kind, AgentProfile.id)
+        )
+    ]
+    return roles, projects, profiles
+
+
+async def _arrange_reactivate_fault(db: AsyncSession, condition: str | None) -> None:
+    if condition == 'author_keys':
+        await db.execute(text('ALTER TABLE author_key ADD CONSTRAINT reject_reactivate_key CHECK (revoked_at IS NULL)'))
+    elif condition == 'success_audit':
+        await db.execute(
+            text("ALTER TABLE audit ADD CONSTRAINT reject_account_enabled CHECK (event <> 'account_enabled')")
+        )
+    elif condition == 'commit':
+        await db.execute(
+            text(
+                """
+                CREATE FUNCTION reject_account_enabled_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.event = 'account_enabled' THEN
+                        RAISE EXCEPTION 'synthetic commit failure';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$
+                """
+            )
+        )
+        await db.execute(
+            text(
+                """
+                CREATE CONSTRAINT TRIGGER reject_account_enabled_commit
+                AFTER INSERT ON audit
+                DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW EXECUTE FUNCTION reject_account_enabled_commit()
+                """
+            )
+        )
+
+
 @pytest.mark.parametrize(
     (
         'actor_role',
@@ -305,10 +418,382 @@ async def test_reissue_vectors(
         assert response.json()['version'] == version
 
 
+@pytest.mark.parametrize(
+    (
+        'actor_role',
+        'target_role',
+        'self_reactivate',
+        'target_status',
+        'epoch',
+        'requested',
+        'failure_point',
+        'status',
+        'code',
+        'version',
+    ),
+    [
+        pytest.param(*case, marks=pytest.mark.fresh_db)
+        if case[6] in ('author_keys', 'success_audit', 'commit')
+        else case
+        for case in _CASES['reactivate']
+    ],
+)
+async def test_reactivate_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: SimpleNamespace,
+    actor_role: str,
+    target_role: str,
+    *,
+    self_reactivate: bool,
+    target_status: str,
+    epoch: int,
+    requested: int,
+    failure_point: str | None,
+    status: int,
+    code: str | None,
+    version: int,
+) -> None:
+    """Exercise reactivation authority, version conflicts, rollback faults and the new generation."""
+    consumed_start = (
+        actor_role == 'admin'
+        and target_role == 'user'
+        and not self_reactivate
+        and target_status == 'disabled'
+        and failure_point is None
+        and status == 200
+    )
+    async with isolated_db.begin() as db:
+        target = await _account(
+            db,
+            role=target_role,
+            status=target_status,
+            password_state='consumed' if consumed_start else 'permanent',
+            epoch=epoch,
+            existing=administrator if self_reactivate else None,
+        )
+        target_id = target.id if target is not None else uuid4()
+        if target_role in ('admin', 'user'):
+            assert target is not None
+            await _seed_personal_key(db, target.id)
+            issue_session(db, target, now=_NOW)
+        before = _fingerprint(target)
+        before_authors = await _author_state(db, target_id)
+        actor = await db.get_one(Account, administrator)
+        if actor_role in ('restricted', 'user'):
+            actor = await _account(
+                db,
+                role='user' if actor_role == 'user' else 'admin',
+                password_state='consumed' if actor_role == 'restricted' else 'permanent',
+            )
+            assert actor is not None
+        if actor_role == 'user':
+            db.add(AccountPermission(account_id=actor.id, code='console.user.manage', effect='allow'))
+        issued = issue_session(db, actor, now=_NOW)
+        if actor_role == 'revoked':
+            await end_sessions(db, actor.id, now=_NOW)
+        actor_id = actor.id
+        await db.flush()
+        before_sessions = await _session_state(db, target_id)
+        await _arrange_reactivate_fault(db, failure_point)
+
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/users/{target_id}/reactivate',
+            headers=actor_headers(actor_id) | session_cookie(issued.token),
+            json={'expectedVersion': requested},
+        )
+    if code is not None:
+        assert_contract_error(response, status, code)
+        assert 'temporaryPassword' not in response.text
+        if before is not None and before[1] is not None:
+            assert before[1] not in response.text
+        async with isolated_db() as db:
+            assert _fingerprint(await db.get(Account, target_id)) == before
+            assert await _author_state(db, target_id) == before_authors
+            assert await _session_state(db, target_id) == before_sessions
+            assert not (
+                await db.scalars(select(Audit).where(Audit.event == 'account_enabled', Audit.outcome == 'success'))
+            ).all()
+            if status >= 500:
+                assert not (await db.scalars(select(Audit).where(Audit.event == 'account_enabled'))).all()
+            if actor_role == 'admin' and requested >= 1 and status < 500:
+                rejected = (
+                    await db.scalars(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+                ).one()
+                assert (rejected.event, rejected.source, rejected.outcome, rejected.reason_code) == (
+                    'account_enabled',
+                    's13',
+                    'rejected',
+                    code,
+                )
+                assert (rejected.actor_id, rejected.subject_id) == (actor_id, target_id)
+                assert not rejected.details
+    else:
+        assert response.status_code == status
+        assert response.headers['cache-control'] == 'no-store'
+        payload = response.json()
+        assert payload['userId'] == str(target_id)
+        assert payload['version'] == version
+        assert re.fullmatch(r'[A-HJ-NP-Za-km-z2-9_-]{16}', payload['temporaryPassword'])
+        assert datetime.fromisoformat(payload['expiresAt']) == clock.now + timedelta(hours=24)
+        async with isolated_db() as db:
+            current = await db.get(Account, target_id)
+            assert current is not None and before is not None
+            assert (current.status, current.session_epoch, current.must_change_password) == ('active', version, True)
+            if consumed_start:
+                assert before[4] == _NOW
+            assert current.temporary_password_used_at is None
+            assert current.temporary_password_expires_at == clock.now + timedelta(hours=24)
+            assert current.password_hash is not None
+            assert current.password_hash != before[1]
+            assert current.password_hash not in response.text
+            personal_id, after_authors = await _author_state(db, target_id)
+            assert personal_id == before_authors[0]
+            before_keys = before_authors[1]
+            assert len(after_authors) == len(before_keys) == 1
+            assert after_authors[0][:4] == before_keys[0][:4]
+            assert after_authors[0][4] is not None
+            recorded = (
+                await db.scalars(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+            ).one()
+            assert (
+                recorded.event,
+                recorded.source,
+                recorded.actor_id,
+                recorded.subject_id,
+                recorded.outcome,
+                recorded.reason_code,
+            ) == ('account_enabled', 's13', actor_id, target_id, 'success', None)
+            assert not recorded.details
+            assert payload['temporaryPassword'] not in str(recorded.details)
+
+
+async def test_reactivate_flow_restores_access_and_invalidates_old_credentials(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: SimpleNamespace,
+) -> None:
+    """Disable a member with a session and author key, then reactivate and recover through the new password."""
+    async with client_for_console() as admin, client_for_console() as member, client_for_console() as fresh:
+        assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
+        project = await admin.post(
+            f'{API}/projects', headers=actor_headers(administrator), json={'name': '품질', 'key': 'QA'}
+        )
+        assert project.status_code == 201
+        project_id = UUID(project.json()['id'])
+        issued = await create_member(admin, administrator, project_ids=[str(project_id)])
+        user_id = UUID(issued['userId'])
+        assert (await log_in(member, USER_EMAIL, issued['temporaryPassword'])).status_code == 200
+        changed = await member.put(
+            f'{API}/me/password', headers=actor_headers(user_id), json={'newPassword': NEW_PASSWORD}
+        )
+        assert changed.status_code == 204
+        old_session = member.cookies[COOKIE_NAME]
+        key = await member.post(f'{API}/me/author-key', headers=actor_headers(user_id))
+        assert key.status_code == 201
+        old_key = key.json()['secret']
+        async with isolated_db.begin() as db:
+            target = await db.get_one(Account, user_id)
+            access = await _access_state(db, user_id)
+            old_session_id = await db.scalar(
+                select(WebSession.id).where(WebSession.account_id == user_id, WebSession.revoked_at.is_(None))
+            )
+            assert old_session_id is not None
+            target.status = 'disabled'
+            expected_version = target.session_epoch
+
+        response = await admin.post(
+            f'{API}/users/{user_id}/reactivate',
+            headers=actor_headers(administrator),
+            json={'expectedVersion': expected_version},
+        )
+        assert response.status_code == 200
+        assert response.headers['cache-control'] == 'no-store'
+        payload = response.json()
+        assert payload['version'] == expected_version + 1
+        assert datetime.fromisoformat(payload['expiresAt']) == clock.now + timedelta(hours=24)
+        new_temporary = payload['temporaryPassword']
+
+        assert_contract_error(await fresh.get(f'{API}/me', headers=session_cookie(old_session)), 401, 'SESSION_EXPIRED')
+        assert_contract_error(
+            await fresh.post(
+                '/api/v1/author/tools/guide_get',
+                headers={'Authorization': f'Bearer {old_key}'},
+                json={},
+            ),
+            401,
+            'INVALID_CREDENTIALS',
+        )
+        assert_contract_error(await log_in(fresh, USER_EMAIL, NEW_PASSWORD), 401, 'INVALID_CREDENTIALS')
+        new_login = await log_in(fresh, USER_EMAIL, new_temporary)
+        assert new_login.status_code == 200
+        assert new_login.json() == {'userId': str(user_id), 'mustChangePassword': True}
+        assert_contract_error(await fresh.get(f'{API}/me'), 403, 'PASSWORD_CHANGE_REQUIRED')
+        new_change = await fresh.put(
+            f'{API}/me/password', headers=actor_headers(user_id), json={'newPassword': NEW_PASSWORD}
+        )
+        assert new_change.status_code == 204
+        me = await fresh.get(f'{API}/me')
+        assert me.status_code == 200
+        body = me.json()
+        assert body['role'] == 'user'
+        assert body['accessibleProjects'] == [{'id': str(project_id), 'key': 'QA', 'name': '품질'}]
+    async with isolated_db() as db:
+        assert (await db.get_one(Account, user_id)).status == 'active'
+        assert await _access_state(db, user_id) == access
+        personal_id = await db.scalar(select(Account.id).where(Account.owner_id == user_id, Account.kind == 'author'))
+        assert personal_id is not None
+        keys = list(await db.scalars(select(AuthorKey).where(AuthorKey.account_id == personal_id)))
+        assert len(keys) == 1 and keys[0].revoked_at is not None
+        assert (await db.get_one(WebSession, old_session_id)).revoked_at is not None
+
+
+async def test_reactivate_race_vector(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Run two concurrent reactivations and keep only one winner and its newly issued credentials."""
+    race = _CASES['reactivate_race']
+    async with client_for_console() as admin, client_for_console() as target_client:
+        assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
+        issued = await create_member(admin, administrator)
+        target_id = UUID(issued['userId'])
+        old_temporary = issued['temporaryPassword']
+        assert (await log_in(target_client, USER_EMAIL, old_temporary)).status_code == 200
+        changed = await target_client.put(
+            f'{API}/me/password', headers=actor_headers(target_id), json={'newPassword': NEW_PASSWORD}
+        )
+        assert changed.status_code == 204
+        key = await target_client.post(f'{API}/me/author-key', headers=actor_headers(target_id))
+        assert key.status_code == 201
+        old_key = key.json()['secret']
+        async with isolated_db.begin() as db:
+            target = await db.get_one(Account, target_id)
+            target.status = 'disabled'
+            target.session_epoch = race['expectedVersion']
+            await db.flush()
+            old_session = issue_session(db, target, now=_NOW).token
+            admin_b = await _account(db, role='admin')
+            assert admin_b is not None
+            admin_a_token = issue_session(db, await db.get_one(Account, administrator), now=_NOW).token
+            admin_b_token = issue_session(db, admin_b, now=_NOW).token
+            admin_b_id = admin_b.id
+    actor_a_headers = actor_headers(administrator) | session_cookie(admin_a_token)
+    actor_b_headers = actor_headers(admin_b_id) | session_cookie(admin_b_token)
+    async with client_for_console() as fresh:
+        responses = await asyncio.gather(
+            fresh.post(
+                f'{API}/users/{target_id}/reactivate',
+                headers=actor_a_headers,
+                json={'expectedVersion': race['expectedVersion']},
+            ),
+            fresh.post(
+                f'{API}/users/{target_id}/reactivate',
+                headers=actor_b_headers,
+                json={'expectedVersion': race['expectedVersion']},
+            ),
+        )
+        actual: list[tuple[int, str | None]] = []
+        reveals = 0
+        winner_temporary = None
+        for response in responses:
+            if response.status_code == 200:
+                reveals += 1
+                winner_temporary = response.json()['temporaryPassword']
+                actual.append((response.status_code, None))
+            else:
+                code = ContractError.model_validate(response.json()).code
+                assert_contract_error(response, response.status_code, code)
+                actual.append((response.status_code, code))
+        assert Counter(actual) == Counter(tuple(row) for row in race['results'])
+        assert reveals == race['reveals']
+        assert winner_temporary is not None
+
+        old_session_status, old_session_code = race['old_session']
+        assert_contract_error(
+            await fresh.get(f'{API}/me', headers=session_cookie(old_session)), old_session_status, old_session_code
+        )
+        old_key_status, old_key_code = race['old_key']
+        assert_contract_error(
+            await fresh.post('/api/v1/author/tools/guide_get', headers={'Authorization': f'Bearer {old_key}'}, json={}),
+            old_key_status,
+            old_key_code,
+        )
+        old_password_status, old_password_code = race['old_password']
+        assert_contract_error(await log_in(fresh, USER_EMAIL, NEW_PASSWORD), old_password_status, old_password_code)
+        old_temp_status, old_temp_code = race['old_temporary_password']
+        assert_contract_error(await log_in(fresh, USER_EMAIL, old_temporary), old_temp_status, old_temp_code)
+        first = race['first_login']
+        first_login = await log_in(fresh, USER_EMAIL, winner_temporary)
+        assert first_login.status_code == first['status']
+        assert first_login.json() == {'userId': str(target_id), 'mustChangePassword': first['mustChangePassword']}
+        cookie = SimpleCookie(first_login.headers['set-cookie'])['__Host-qarness-web-session']
+        assert int(cookie['max-age']) <= first['max_seconds']
+    async with isolated_db() as db:
+        success_events = list(
+            await db.scalars(select(Audit.event).where(Audit.event == 'account_enabled', Audit.outcome == 'success'))
+        )
+        assert success_events == race['success_events']
+
+
+async def test_reactivate_does_not_create_a_personal_author_account(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Reactivate a human without a personal author identity without provisioning one."""
+    async with isolated_db.begin() as db:
+        target = await _account(db, role='user', status='disabled', epoch=4)
+        assert target is not None
+        target_id = target.id
+        token = issue_session(db, await db.get_one(Account, administrator), now=_NOW).token
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/users/{target_id}/reactivate',
+            headers=actor_headers(administrator) | session_cookie(token),
+            json={'expectedVersion': 4},
+        )
+    assert response.status_code == 200
+    assert response.json()['version'] == 5
+    async with isolated_db() as db:
+        assert (
+            await db.scalar(select(Account.id).where(Account.owner_id == target_id, Account.kind == 'author'))
+        ) is None
+        assert not (await db.scalars(select(AuthorKey))).all()
+
+
+async def test_temporary_use_reactivation_vector(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Disable and reactivate an account, then reject login with the earlier temporary password."""
+    actions, results, restricted_sessions = next(row for row in _CASES['temporary_use'] if 'reactivate' in row[0])
+    assert actions == ['disable', 'reactivate', 'login']
+    async with client_for_console() as admin, client_for_console() as member:
+        assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
+        issued = await create_member(admin, administrator)
+        user_id = UUID(issued['userId'])
+        async with isolated_db.begin() as db:
+            target = await db.get_one(Account, user_id)
+            target.status = 'disabled'
+            expected_version = target.session_epoch
+        response = await admin.post(
+            f'{API}/users/{user_id}/reactivate',
+            headers=actor_headers(administrator),
+            json={'expectedVersion': expected_version},
+        )
+        assert response.status_code == 200
+        login = await log_in(member, USER_EMAIL, issued['temporaryPassword'])
+        assert_contract_error(login, results[0], 'INVALID_CREDENTIALS')
+    async with isolated_db() as db:
+        sessions = list(await db.scalars(select(WebSession).where(WebSession.account_id == user_id)))
+        assert len(sessions) == restricted_sessions
+
+
 async def test_user_management_requires_the_effective_permission(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Apply an administrator's individual deny to both the list and reset endpoints."""
+    """Apply an administrator's individual deny to the list and account write endpoints."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
         token = issue_session(db, actor, now=_NOW).token
@@ -323,6 +808,43 @@ async def test_user_management_requires_the_effective_permission(
             f'{API}/users/{target_id}/temporary-password', headers=headers, json={'expectedVersion': 1}
         )
         assert_contract_error(response, 403, 'FORBIDDEN')
+        response = await client.post(
+            f'{API}/users/{target_id}/reactivate', headers=headers, json={'expectedVersion': 1}
+        )
+        assert_contract_error(response, 403, 'FORBIDDEN')
+
+
+@pytest.mark.parametrize('suffix', ['temporary-password', 'reactivate'])
+@pytest.mark.parametrize('origin', [None, 'https://other.example.org'], ids=['missing', 'mismatched'])
+async def test_user_management_writes_require_origin(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    suffix: str,
+    origin: str | None,
+) -> None:
+    """Apply the Origin check to both administrator account writes."""
+    async with isolated_db.begin() as db:
+        target = await _account(
+            db,
+            role='user',
+            status='active' if suffix == 'temporary-password' else 'disabled',
+            epoch=4,
+        )
+        assert target is not None
+        target_id = target.id
+        token = issue_session(db, await db.get_one(Account, administrator), now=_NOW).token
+    headers = actor_headers(administrator) | session_cookie(token)
+    if origin is None:
+        headers.pop('Origin')
+    else:
+        headers['Origin'] = origin
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/users/{target_id}/{suffix}',
+            headers=headers,
+            json={'expectedVersion': 4},
+        )
+    assert_contract_error(response, 403, 'ORIGIN_MISMATCH')
 
 
 @pytest.mark.parametrize(
@@ -815,3 +1337,52 @@ async def test_reissue_rechecks_authorized_actor_before_writing(
     assert_contract_error(response, status, code)
     async with isolated_db() as db:
         assert _fingerprint(await db.get(Account, target_id)) == before
+
+
+@pytest.mark.parametrize(
+    ('removed', 'status', 'code'), [('session', 401, 'SESSION_EXPIRED'), ('permission', 403, 'FORBIDDEN')]
+)
+async def test_reactivate_rechecks_authorized_actor_before_writing(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    removed: str,
+    status: int,
+    code: str,
+) -> None:
+    """Reject reactivation if its exact session or permission disappears before locking."""
+    async with isolated_db.begin() as db:
+        actor = await db.get_one(Account, administrator)
+        token = issue_session(db, actor, now=_NOW).token
+        await db.flush()
+        session_id = await db.scalar(select(WebSession.id).where(WebSession.account_id == administrator))
+        assert session_id is not None
+        issue_session(db, actor, now=_NOW)
+        target = await _account(db, role='user', status='disabled', epoch=4)
+        assert target is not None
+        target_id = target.id
+        await _seed_personal_key(db, target_id)
+        before = _fingerprint(target)
+        before_authors = await _author_state(db, target_id)
+
+    original_new_temporary = passwords.new_temporary
+
+    async def prepare_after_revocation() -> tuple[str, str]:
+        async with isolated_db.begin() as db:
+            if removed == 'session':
+                await sessions.revoke_session(db, session_id, now=_NOW)
+            else:
+                db.add(AccountPermission(account_id=administrator, code='console.user.manage', effect='deny'))
+        return await original_new_temporary()
+
+    monkeypatch.setattr(passwords, 'new_temporary', prepare_after_revocation)
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/users/{target_id}/reactivate',
+            headers=actor_headers(administrator) | session_cookie(token),
+            json={'expectedVersion': 4},
+        )
+    assert_contract_error(response, status, code)
+    async with isolated_db() as db:
+        assert _fingerprint(await db.get(Account, target_id)) == before
+        assert await _author_state(db, target_id) == before_authors
