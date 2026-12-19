@@ -1,107 +1,425 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useId, useRef, useState } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
+import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
+import { Checkbox } from '@/ui/checkbox'
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/ui/dialog'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-function MemberAccess({ userId, member, projects }: { userId: string; member: UserAccess; projects: ProjectView[] }) {
-  const client = useQueryClient()
-  const [selected, select] = useState(member.projectIds)
-  const [role, setRole] = useState(member.role)
-  const roleChange = useMutation({
-    mutationFn: () => saveRole(member.id, role),
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: accessList(userId).queryKey }),
-        client.invalidateQueries({ queryKey: ['console-session'] }),
-        client.invalidateQueries({ queryKey: ['users', userId] }),
-      ])
-    },
-  })
-  const change = useMutation({
-    mutationFn: () => saveAccess(member.id, selected),
-    onSuccess: () => client.invalidateQueries({ queryKey: accessList(userId).queryKey }),
-  })
+const lockedButtonClass = 'aria-disabled:opacity-50'
+
+function EmptyValue() {
   return (
-    <form
-      className="stack rounded-lg border bg-white p-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        change.mutate()
-      }}
-    >
-      <h2>{member.email}</h2>
-      <SelectField>
-        역할
-        <Select value={role} onValueChange={(value) => setRole(value === 'admin' ? 'admin' : 'user')}>
-          <SelectTrigger aria-label="역할" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent aria-label="역할">
-            <SelectItem value="admin">관리자</SelectItem>
-            <SelectItem value="user">사용자</SelectItem>
-          </SelectContent>
-        </Select>
-      </SelectField>
-      <div>
-        <Button
-          variant="outline"
-          type="button"
-          disabled={roleChange.isPending || role === member.role}
-          onClick={() => roleChange.mutate()}
-        >
-          역할 저장
-        </Button>
-      </div>
-      {roleChange.isError && <p role="alert">{catalogError(roleChange.error)}</p>}
-      {member.role === 'admin' ? (
-        <p>관리자 · 모든 프로젝트에 접근할 수 있습니다.</p>
-      ) : (
-        <>
-          <fieldset>
-            <legend>접근할 프로젝트</legend>
-            {projects.map((project) => (
-              <label key={project.id} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={selected.includes(project.id)}
-                  onChange={(event) => {
-                    select(
-                      event.target.checked ? [...selected, project.id] : selected.filter((id) => id !== project.id),
-                    )
-                  }}
-                />
-                {project.name}
-              </label>
-            ))}
-            {projects.length === 0 && <p>프로젝트가 아직 없습니다.</p>}
-          </fieldset>
-          <div>
-            <Button variant="outline" disabled={change.isPending}>
-              접근 범위 저장
-            </Button>
-          </div>
-          {change.isError && <p role="alert">{catalogError(change.error)}</p>}
-          {change.isSuccess && <p role="status">프로젝트 접근 범위를 저장했습니다.</p>}
-        </>
-      )}
-    </form>
+    <>
+      <span aria-hidden="true">—</span>
+      <span className="sr-only">없음</span>
+    </>
   )
 }
 
-export function Permissions({ userId }: { userId: string }) {
-  const users = useQuery(accessList(userId))
-  const projects = useQuery({ ...projectList(userId), enabled: users.isSuccess })
-  if (users.isError || projects.isError) return <p role="alert">{catalogError(users.error ?? projects.error)}</p>
-  if (!users.data || !projects.data) return <p role="status">권한을 불러오는 중</p>
+function isForbidden(error: unknown) {
+  return error instanceof AccountError && error.code === 'FORBIDDEN'
+}
+
+function ProjectNames({ member, projects }: { member: UserAccess; projects: ProjectView[] }) {
+  if (member.role === 'admin') return <>모든 프로젝트</>
+  const names = projects.filter((project) => member.projectIds.includes(project.id)).map((project) => project.name)
+  if (names.length === 0) return <EmptyValue />
+  return <>{names.join(', ')}</>
+}
+
+function RetryError({ message, busy, onRetry }: { message: string; busy: boolean; onRetry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <p role="alert">{message}</p>
+      <Button variant="outline" type="button" aria-disabled={busy} className={lockedButtonClass} onClick={onRetry}>
+        다시 시도
+      </Button>
+    </div>
+  )
+}
+
+function PermissionEditor({
+  member,
+  projects,
+  currentUserId,
+  refreshSession,
+  reloadSession,
+  refetchMembers,
+  restoreFocus,
+}: {
+  member: UserAccess
+  projects: ProjectView[]
+  currentUserId: string
+  refreshSession: () => Promise<void>
+  reloadSession: () => Promise<void>
+  refetchMembers: () => Promise<unknown>
+  restoreFocus: (event: Event) => void
+}) {
+  const queryClient = useQueryClient()
+  const checkboxPrefix = useId()
+  const [roleDraft, setRoleDraft] = useState<UserAccess['role'] | null>(null)
+  const [selectionDraft, setSelectionDraft] = useState<string[] | null>(null)
+  const [savingType, setSavingType] = useState<'role' | 'access' | null>(null)
+  const savingRef = useRef(false)
+  const [roleError, setRoleError] = useState('')
+  const [accessError, setAccessError] = useState('')
+  const [roleSaved, setRoleSaved] = useState(false)
+  const [accessSaved, setAccessSaved] = useState(false)
+  const saving = savingType !== null
+  const role = roleDraft ?? member.role
+  const selected = selectionDraft ?? member.projectIds
+  const projectIds = new Set(projects.map((project) => project.id))
+
+  async function reflectSaved(patch: Partial<Pick<UserAccess, 'role' | 'projectIds'>>) {
+    const key = accessList(currentUserId).queryKey
+    await queryClient.cancelQueries({ queryKey: key })
+    queryClient.setQueryData<UserAccess[]>(key, (current) =>
+      current?.map((item) => (item.id === member.id ? { ...item, ...patch } : item)),
+    )
+    void queryClient.invalidateQueries({ queryKey: key })
+  }
+
+  async function handleSaveFailure(error: unknown, setError: (message: string) => void) {
+    const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
+    if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
+      await refreshSession()
+    } else if (code === 'FORBIDDEN') {
+      setError(catalogError(error))
+      void refetchMembers()
+    } else {
+      setError(catalogError(error))
+    }
+  }
+
+  async function submitRole() {
+    const nextRole = roleDraft ?? member.role
+    if (savingRef.current || nextRole === member.role) return
+    savingRef.current = true
+    setSavingType('role')
+    setRoleError('')
+    setRoleSaved(false)
+    try {
+      await saveRole(member.id, nextRole)
+      setRoleDraft(null)
+      setRoleSaved(true)
+      await reflectSaved({ role: nextRole })
+      if (member.id === currentUserId && nextRole === 'user') {
+        await Promise.all([
+          reloadSession(),
+          queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
+        ])
+      }
+    } catch (error) {
+      await handleSaveFailure(error, setRoleError)
+    } finally {
+      savingRef.current = false
+      setSavingType(null)
+    }
+  }
+
+  async function submitAccess() {
+    if (savingRef.current) return
+    const nextProjectIds = selected.filter((id) => projectIds.has(id))
+    savingRef.current = true
+    setSavingType('access')
+    setAccessError('')
+    setAccessSaved(false)
+    try {
+      await saveAccess(member.id, nextProjectIds)
+      setSelectionDraft(null)
+      setAccessSaved(true)
+      await reflectSaved({ projectIds: nextProjectIds })
+    } catch (error) {
+      await handleSaveFailure(error, setAccessError)
+    } finally {
+      savingRef.current = false
+      setSavingType(null)
+    }
+  }
+
+  function chooseRole(value: string) {
+    const nextRole = value === 'admin' ? 'admin' : 'user'
+    setRoleDraft(nextRole === member.role ? null : nextRole)
+    setRoleSaved(false)
+    setRoleError('')
+  }
+
+  function toggleProject(projectId: string, checked: boolean) {
+    setSelectionDraft((current) => {
+      const base = current ?? member.projectIds
+      if (checked) return base.includes(projectId) ? base : [...base, projectId]
+      return base.filter((id) => id !== projectId)
+    })
+    setAccessSaved(false)
+    setAccessError('')
+  }
+
+  return (
+    <DialogContent
+      onCloseAutoFocus={restoreFocus}
+      onEscapeKeyDown={(event) => {
+        if (savingRef.current) event.preventDefault()
+      }}
+      onInteractOutside={(event) => {
+        if (savingRef.current) event.preventDefault()
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>권한 설정</DialogTitle>
+        <DialogDescription className="break-all">{member.email}</DialogDescription>
+      </DialogHeader>
+      <DialogBody>
+        <div className="flex flex-col gap-4">
+          <SelectField>
+            역할
+            <Select value={role} disabled={saving} onValueChange={chooseRole}>
+              <SelectTrigger aria-label="역할" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent aria-label="역할">
+                <SelectItem value="admin">관리자</SelectItem>
+                <SelectItem value="user">사용자</SelectItem>
+              </SelectContent>
+            </Select>
+          </SelectField>
+          <div>
+            <Button
+              variant="outline"
+              type="button"
+              aria-disabled={saving || role === member.role}
+              className={lockedButtonClass}
+              onClick={() => void submitRole()}
+            >
+              역할 저장
+            </Button>
+          </div>
+          {roleError && <p role="alert">{roleError}</p>}
+          {roleSaved && <p role="status">역할을 저장했습니다.</p>}
+        </div>
+        {member.role === 'admin' ? (
+          <p>관리자 · 모든 프로젝트에 접근할 수 있습니다.</p>
+        ) : (
+          <>
+            <fieldset className="flex min-w-0 flex-col gap-2 rounded-[10px] border p-3">
+              <legend className="sr-only">접근할 프로젝트</legend>
+              <p aria-hidden="true" className="text-sm leading-5 font-medium">
+                접근할 프로젝트
+              </p>
+              {projects.length === 0 ? (
+                <p>프로젝트가 아직 없습니다.</p>
+              ) : (
+                <div className="flex min-w-0 flex-col gap-2">
+                  {projects.map((project) => {
+                    const checkboxId = `${checkboxPrefix}-${project.id}`
+                    return (
+                      <div key={project.id} className="flex min-w-0 items-center gap-2">
+                        <Checkbox
+                          id={checkboxId}
+                          checked={selected.includes(project.id)}
+                          disabled={saving}
+                          onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                        />
+                        <label
+                          htmlFor={checkboxId}
+                          className="min-w-0 flex-1 cursor-pointer text-sm leading-5 font-normal break-words"
+                        >
+                          {project.name}
+                        </label>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </fieldset>
+            <div>
+              <Button
+                variant="outline"
+                type="button"
+                aria-disabled={saving}
+                className={lockedButtonClass}
+                onClick={() => void submitAccess()}
+              >
+                접근 범위 저장
+              </Button>
+            </div>
+            {accessError && <p role="alert">{accessError}</p>}
+            {accessSaved && <p role="status">프로젝트 접근 범위를 저장했습니다.</p>}
+          </>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button variant="outline" disabled={saving}>
+            닫기
+          </Button>
+        </DialogClose>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
+export function Permissions({
+  userId,
+  isAdmin,
+  refreshSession,
+  reloadSession,
+}: {
+  userId: string
+  isAdmin: boolean
+  refreshSession: () => Promise<void>
+  reloadSession: () => Promise<void>
+}) {
+  const members = useQuery({ ...accessList(userId), retry: false, enabled: isAdmin })
+  const projects = useQuery({ ...projectList(userId), retry: false, enabled: isAdmin })
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  const retryingRef = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  const forbidden = isAdmin && (isForbidden(members.error) || isForbidden(projects.error))
+  const dialogMember =
+    !isAdmin || forbidden || editingId === null
+      ? null
+      : (members.data?.find((member) => member.id === editingId) ?? null)
+
+  useEffect(() => {
+    if (!isAdmin) heading.current?.focus()
+  }, [isAdmin])
+
+  // 사라진 계정의 편집 상태를 지워 목록에 다시 나타나도 창이 저절로 열리지 않게 한다.
+  useEffect(() => {
+    if (editingId === null) return
+    if (!isAdmin || forbidden || (members.data && !members.data.some((member) => member.id === editingId))) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setEditingId(null)
+    }
+  }, [editingId, isAdmin, forbidden, members.data])
+
+  function restoreFocus(event: Event) {
+    const target = trigger.current?.isConnected ? trigger.current : heading.current
+    if (!target) return
+    event.preventDefault()
+    target.focus()
+  }
+
+  async function retry() {
+    if (retryingRef.current) return
+    retryingRef.current = true
+    setRetrying(true)
+    try {
+      const pending: Promise<unknown>[] = []
+      if (members.isError) pending.push(members.refetch({ cancelRefetch: false }))
+      if (projects.isError) pending.push(projects.refetch({ cancelRefetch: false }))
+      await Promise.all(pending)
+    } finally {
+      retryingRef.current = false
+      setRetrying(false)
+    }
+  }
+
+  const hasData = members.data !== undefined && projects.data !== undefined
+  const failed = members.isError || projects.isError
+  const loading =
+    isAdmin && !forbidden && !hasData && (failed ? retrying || members.isFetching || projects.isFetching : true)
+  const error = members.error ?? projects.error
+
   return (
     <section className="stack">
-      <h1>권한</h1>
-      {users.data.map((member) => (
-        <MemberAccess key={member.id} userId={userId} member={member} projects={projects.data} />
-      ))}
+      <h1 id="permissions-title" ref={heading} tabIndex={-1}>
+        권한
+      </h1>
+      {!isAdmin || forbidden ? (
+        <AccessDenied />
+      ) : (
+        <>
+          {loading && <p role="status">권한을 불러오는 중</p>}
+          {!loading && failed && (
+            <RetryError message={catalogError(error)} busy={retrying} onRetry={() => void retry()} />
+          )}
+          {hasData && (
+            <div className="border-border bg-card overflow-hidden rounded-[14px] border">
+              <Table aria-labelledby="permissions-title" className="min-w-[966px] table-fixed">
+                <colgroup>
+                  <col className="w-[310px]" />
+                  <col className="w-[145px]" />
+                  <col className="w-[360px]" />
+                  <col className="w-[151px]" />
+                </colgroup>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">이메일</TableHead>
+                    <TableHead scope="col">역할</TableHead>
+                    <TableHead scope="col">접근 프로젝트</TableHead>
+                    <TableHead scope="col">동작</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {members.data.map((member) => (
+                    <TableRow key={member.id}>
+                      <TableHead scope="row" className="py-2 font-normal break-all whitespace-normal">
+                        {member.email}
+                        {member.id === userId && ' 나'}
+                      </TableHead>
+                      <TableCell>{member.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                      <TableCell className="break-words whitespace-normal">
+                        <ProjectNames member={member} projects={projects.data} />
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label={`${member.email} 권한 설정`}
+                          onClick={(event) => {
+                            trigger.current = event.currentTarget
+                            setEditingId(member.id)
+                          }}
+                        >
+                          권한 설정
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </>
+      )}
+      <Dialog
+        open={dialogMember !== null}
+        onOpenChange={(active) => {
+          if (!active) setEditingId(null)
+        }}
+      >
+        {dialogMember && (
+          <PermissionEditor
+            key={dialogMember.id}
+            member={dialogMember}
+            projects={projects.data ?? []}
+            currentUserId={userId}
+            refreshSession={refreshSession}
+            reloadSession={reloadSession}
+            refetchMembers={() => members.refetch({ cancelRefetch: false })}
+            restoreFocus={restoreFocus}
+          />
+        )}
+      </Dialog>
     </section>
   )
 }
