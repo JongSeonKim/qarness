@@ -654,6 +654,7 @@ _WRITE_PATHS = [
     (row[0], row[2]) for row in CASES['catalog_routes'] if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
 ] + [
     ('POST C/users/{id}/temporary-password', None),
+    ('POST C/users/{id}/reactivate', None),
     ('POST C/proposals/{id}/decision', 'ProposalDecision'),
 ]
 

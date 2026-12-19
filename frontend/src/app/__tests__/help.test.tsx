@@ -177,6 +177,26 @@ test('세션 확인이 끝나도 고른 설치 주제를 유지한다', async ()
   expect(screen.getByRole('link', { name: '설치와 업데이트' })).toHaveAttribute('aria-current', 'true')
 })
 
+test.each([
+  ['s-install', '설치와 업데이트', 2],
+  ['update-recovery', '실행 환경 갱신 실패', 3],
+] as const)('로그인 전 공개 도움말을 떠났다가 다시 열어도 %s 제목에 초점을 준다', async (hash, heading, level) => {
+  anonymous()
+  const { router } = renderAt(`/settings/help#${hash}`)
+  expect(await screen.findByRole('heading', { level, name: heading })).toHaveFocus()
+
+  await act(async () => {
+    await router.navigate({ to: '/' })
+  })
+  expect(await screen.findByRole('heading', { level: 1, name: '로그인' })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: heading })).not.toBeInTheDocument()
+
+  await act(async () => {
+    await router.navigate({ to: '/settings/help', hash })
+  })
+  expect(await screen.findByRole('heading', { level, name: heading })).toHaveFocus()
+})
+
 test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대소문자와 앞뒤 공백을 무시한다', async () => {
   anonymous()
   const { input } = renderAt('/settings/help')

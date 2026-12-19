@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 
 import { consoleRequest } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
@@ -17,31 +18,52 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
       {state.isError && <p role="alert">{catalogError(state.error)}</p>}
       {data && (
         <>
-          <p>연결된 실행 환경이 없습니다.</p>
+          {heading !== '실행 환경' && <p>연결된 실행 환경이 없습니다.</p>}
           {heading === '실행 환경' && (
             <>
-              <section className="stack rounded-lg border bg-white p-4">
-                <h2>설치 대상과 호환 정보</h2>
+              <section className="bg-card border-border flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]">
+                <h2 className="text-base leading-6 font-semibold">연결 상태</h2>
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--neutral-dot)]" />
+                  <span className="text-sm leading-5 font-normal">연결 안 됨</span>
+                  <span className="min-w-0 grow text-sm leading-5 font-semibold">연결된 PC가 없습니다.</span>
+                  <Link
+                    to="/settings/help"
+                    hash="s-install"
+                    className="text-link ml-auto shrink-0 text-sm leading-5 underline underline-offset-4"
+                  >
+                    도움말 보기
+                  </Link>
+                </div>
+              </section>
+              <section className="bg-card border-border flex min-w-0 flex-col gap-4 rounded-[10px] border p-[15px]">
+                <h2 className="text-base leading-6 font-semibold">설치 대상과 호환 정보</h2>
                 {data.installations.length === 0 ? (
-                  <p>외부 호환 정보가 제공되지 않았습니다.</p>
+                  <p className="text-muted-foreground text-sm leading-5">외부 호환 정보가 제공되지 않았습니다.</p>
                 ) : (
-                  <ul className="stack">
+                  <ul className="stack min-w-0">
                     {data.installations.map((item) => (
-                      <li key={item.linuxPlatform}>
-                        <strong>
+                      <li key={item.linuxPlatform} className="min-w-0">
+                        <strong className="break-words">
                           {item.linuxPlatform} · {item.environmentVersion}
                         </strong>
-                        <p>{item.releaseNotes}</p>
+                        <p className="break-words">{item.releaseNotes}</p>
                       </li>
                     ))}
                   </ul>
                 )}
-                <a href="/settings/help#s-install">설치 안내</a>
+                <Link
+                  to="/settings/help"
+                  hash="s-install"
+                  className="text-link self-start text-sm leading-5 underline underline-offset-4"
+                >
+                  설치 안내
+                </Link>
               </section>
-              <section className="stack rounded-lg border bg-white p-4">
-                <h2>갱신과 복구 정보</h2>
+              <section className="bg-card border-border flex min-w-0 flex-col gap-4 rounded-[10px] border p-[15px]">
+                <h2 className="text-base leading-6 font-semibold">갱신과 복구 정보</h2>
                 {data.update === null ? (
-                  <p>정보가 제공되지 않았습니다.</p>
+                  <p className="text-muted-foreground text-sm leading-5">정보가 제공되지 않았습니다.</p>
                 ) : (
                   <>
                     <p>
@@ -51,9 +73,17 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
                           ? '갱신 실패'
                           : '갱신 대기'}
                     </p>
-                    {data.update.phase === 'failed' && <a href="/settings/help#update-recovery">도움말 보기</a>}
+                    {data.update.phase === 'failed' && (
+                      <Link
+                        to="/settings/help"
+                        hash="update-recovery"
+                        className="text-link self-start text-sm leading-5 underline underline-offset-4"
+                      >
+                        도움말 보기
+                      </Link>
+                    )}
                     {data.update.error && (
-                      <p>
+                      <p className="min-w-0 break-words">
                         {data.update.error.reason} {data.update.error.action}
                       </p>
                     )}

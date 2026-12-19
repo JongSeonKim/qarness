@@ -51,6 +51,7 @@ import {
   SidebarTopSlot,
   SidebarTrigger,
 } from '@/ui/sidebar'
+import { Toaster } from '@/ui/sonner'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 
 type MenuPath =
@@ -469,6 +470,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
               </div>
             </div>
           </div>
+          <Toaster />
         </TooltipProvider>
       </SidebarProvider>
     </ProjectProvider>
