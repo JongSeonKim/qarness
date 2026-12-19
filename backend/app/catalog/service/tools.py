@@ -6,6 +6,7 @@ from backend.app.catalog import model as catalog_model
 from backend.app.catalog.crud import tools as tools_crud
 from backend.app.catalog.domain.projects import ToolNameTakenError as ToolNameTakenError
 from backend.app.catalog.domain.tools import ToolContent as ToolContent
+from backend.app.catalog.domain.tools import ToolListItem as ToolListItem
 from backend.app.catalog.domain.tools import ToolView as ToolView
 from backend.app.catalog.service import revisions
 
@@ -15,13 +16,16 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-async def list_tools(db: AsyncSession, project_id: UUID) -> list[ToolView]:
-    return list(starmap(_tool_view, await tools_crud.list_tools(db, project_id)))
+async def list_tools(db: AsyncSession, project_id: UUID) -> list[ToolListItem]:
+    return [
+        ToolListItem(_tool_view(head, revision), used_by_tc_count)
+        for head, revision, used_by_tc_count in await tools_crud.list_tools(db, project_id)
+    ]
 
 
 def _tool_view(head: catalog_model.Tool, revision: catalog_model.ToolRevision) -> ToolView:
     content = ToolContent(revision.name, revision.purpose, revision.requires_browser_session, revision.body_markdown)
-    return ToolView(head.id, revision.name, revision.revision, content)
+    return ToolView(head.id, revision.name, revision.revision, content, revision.created_by, revision.created_at)
 
 
 async def read_tool(
