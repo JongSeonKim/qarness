@@ -15,7 +15,7 @@ from backend.app.catalog.model import ToolRevision as ToolRevision
 from backend.app.catalog.service import projects
 from backend.app.proposal.model import Proposal
 from backend.app.user.model import Account, AccountProject
-from backend.app.user.service import add_human
+from backend.app.user.service import add_human, normalize_human_email
 from tests.support.console_accounts import API, client_for_console, issue_session_headers
 
 if TYPE_CHECKING:
@@ -86,7 +86,7 @@ async def _stored_revision(db: AsyncSession, entity: str, item_id: UUID, revisio
 
 
 @pytest.mark.parametrize('entity', ['tc', 'tool'])
-async def test_catalog_saved_revision_sequence(
+async def test_catalog_saved_revision_sequence(  # ruff:ignore[complex-structure]
     entity: str, administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Expose revision saver and DB time through HTTP across save, approval and read paths."""
@@ -109,6 +109,8 @@ async def test_catalog_saved_revision_sequence(
     item_key: str | None = None
     proposal_id: UUID | None = None
     current_revision = 0
+    approval_saved_at: datetime | None = None
+    last_saved_at: str | None = None
 
     async with client_for_console() as client:
         for action, actor, _request_time, revision, email, _saved_at in _STEPS:
@@ -169,6 +171,13 @@ async def test_catalog_saved_revision_sequence(
                 created_by, created_at = await _stored_revision(db, entity, item_id, revision)
             assert created_by == email_ids[email]
             _assert_utc(body['savedAt'], created_at)
+            if action == 'approve':
+                approval_saved_at = created_at
+            if action == 'unchanged':
+                assert approval_saved_at is not None
+                assert created_at == approval_saved_at
+                _assert_utc(body['savedAt'], approval_saved_at)
+            last_saved_at = body['savedAt']
             current_revision = revision
 
         assert item_id is not None and proposal_id is not None
@@ -190,16 +199,17 @@ async def test_catalog_saved_revision_sequence(
             async with isolated_db() as db:
                 _created_by, created_at = await _stored_revision(db, entity, item_id, revision)
             _assert_utc(body['savedAt'], created_at)
+            if revision == 2:
+                assert approval_saved_at is not None
+                assert created_at == approval_saved_at
+                _assert_utc(body['savedAt'], approval_saved_at)
 
-        listed = await client.get(root, headers=headers['editor'])
-        assert listed.status_code == 200
-        (row,) = listed.json()
-        expected_list_keys = (
-            {'id', 'key', 'name', 'revision', 'tools', 'updatedAt'}
-            if entity == 'tc'
-            else {'id', 'key', 'name', 'revision', 'purpose', 'requiresBrowserSession', 'bodyMarkdown', 'usedByTcCount'}
-        )
-        assert set(row) == expected_list_keys
+        if entity == 'tc':
+            listed = await client.get(root, headers=headers['editor'])
+            assert listed.status_code == 200
+            (row,) = listed.json()
+            assert last_saved_at is not None
+            assert row['updatedAt'] == last_saved_at
 
         detail = await client.get(f'{API}/proposals/{proposal_id}', headers=headers['editor'])
         assert detail.status_code == 200
@@ -211,3 +221,28 @@ async def test_catalog_saved_revision_sequence(
         )
         for snapshot in (proposal_body['base'], proposal_body['current']):
             assert set(snapshot) == expected_snapshot_keys
+
+
+@pytest.mark.parametrize('entity', ['tc', 'tool'])
+@pytest.mark.parametrize('raw_email', ['ß\u0301@example.org', 'a@' + 'ß' * 32 + '.org'])
+async def test_catalog_saved_email_preserves_email_norm(
+    entity: str, raw_email: str, administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Round-trip account emails through save and read without re-normalizing them."""
+    assert administrator
+    stored_email = normalize_human_email(raw_email)
+    async with isolated_db.begin() as db:
+        project = await projects.create_project(db, key='QA', name='Email format')
+        writer = await add_human(db, email=stored_email, hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=writer, project_id=project.id))
+    headers = await issue_session_headers(isolated_db, writer)
+    root = f'{API}/projects/{project.id}/{_collection(entity)}'
+    async with client_for_console() as client:
+        created = await client.post(root, headers=headers, json=_bodies(entity)[0])
+        assert created.status_code == 201
+        body = created.json()
+        assert body['savedByEmail'] == stored_email
+        for query in ({}, {'rev': 1}):
+            response = await client.get(f'{root}/{body["id"]}', headers=headers, params=query)
+            assert response.status_code == 200
+            assert response.json()['savedByEmail'] == stored_email

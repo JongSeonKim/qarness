@@ -90,4 +90,3 @@ async def insert_tool_revision(db: AsyncSession, head: Tool, revision: ToolRevis
         raise ToolNameTakenError from None
     db.add(revision)
     await db.flush()
-    await db.refresh(revision)
