@@ -5,6 +5,7 @@ from backend.app.catalog.service import projects as catalog_projects
 from backend.app.catalog.service import revisions
 from backend.app.console.schema.catalog import (
     CreateProject,
+    ManagedProject,
     ProjectDetail,
     ProjectName,
     ProjectView,
@@ -30,8 +31,11 @@ async def list_projects(db: AsyncSession, actor: Principal) -> list[ProjectView]
     return await _project_views(db, await user_sessions.project_scope(db, actor))
 
 
-async def list_managed_projects(db: AsyncSession) -> list[ProjectView]:
-    return await _project_views(db, None)
+async def list_managed_projects(db: AsyncSession) -> list[ManagedProject]:
+    return [
+        ManagedProject.model_validate(project, from_attributes=True)
+        for project in await catalog_projects.list_managed_projects(db)
+    ]
 
 
 async def _project_views(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectView]:

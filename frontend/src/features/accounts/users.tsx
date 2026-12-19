@@ -1,11 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Inbox } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, createUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+import { formatDateTime } from '@/ui/date-time'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -14,6 +16,27 @@ type Intent =
   | { type: 'create' }
   | { type: 'reset'; user: User }
   | { type: 'result'; action: 'create' | 'reset'; value: TemporaryPassword; email: string }
+
+function EmptyValue() {
+  return (
+    <>
+      <span aria-hidden="true">—</span>
+      <span className="sr-only">없음</span>
+    </>
+  )
+}
+
+export function UsersAccessDenied() {
+  return (
+    <div role="alert" className="text-foreground flex h-48 flex-col items-center justify-center gap-2 text-center">
+      <span className="flex size-6 items-center justify-center">
+        <Inbox aria-hidden="true" className="size-4" />
+      </span>
+      <p className="text-foreground text-base leading-6 font-semibold">접근 권한이 없습니다.</p>
+      <p className="text-muted-foreground text-sm leading-5">접근이 필요하면 관리자에게 문의하세요.</p>
+    </div>
+  )
+}
 
 export function Users({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const queryClient = useQueryClient()
@@ -27,6 +50,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const [acknowledged, setAcknowledged] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   function open(next: Intent | null) {
     setIntent(next)
@@ -82,11 +106,14 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
 
   const resultOpen = intent?.type === 'result'
   const canClose = !pending && (!resultOpen || acknowledged)
+  const forbidden = roster.error instanceof AccountError && roster.error.code === 'FORBIDDEN'
 
   return (
     <section className="stack">
       <div className="flex items-center justify-between gap-4">
-        <h1 id="users-title">사용자</h1>
+        <h1 id="users-title" ref={heading} tabIndex={-1}>
+          사용자
+        </h1>
         {roster.isSuccess && (
           <Button
             onClick={(event) => {
@@ -98,38 +125,48 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
           </Button>
         )}
       </div>
-      {notice && <p role="status">{notice}</p>}
+      {notice && !forbidden && <p role="status">{notice}</p>}
       {roster.isPending && <p role="status">사용자 목록을 불러오는 중</p>}
-      {roster.isError && (
-        <p role="alert">
-          {roster.error instanceof AccountError && roster.error.code === 'FORBIDDEN'
-            ? '사용자 관리 권한이 없습니다.'
-            : '사용자 목록을 불러오지 못했습니다.'}
-        </p>
-      )}
+      {roster.isError && (forbidden ? <UsersAccessDenied /> : <p role="alert">사용자 목록을 불러오지 못했습니다.</p>)}
       {roster.isSuccess && (
-        <div className="overflow-x-auto rounded-[10px] border border-zinc-200 bg-white">
-          <Table aria-labelledby="users-title">
+        <div className="border-border bg-card overflow-hidden rounded-[14px] border">
+          <Table aria-labelledby="users-title" className="min-w-[966px] table-fixed">
+            <colgroup>
+              <col className="w-[240px]" />
+              <col className="w-[108px]" />
+              <col className="w-[140px]" />
+              <col className="w-[210px]" />
+              <col className="w-[268px]" />
+            </colgroup>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">이메일</TableHead>
                 <TableHead scope="col">역할</TableHead>
                 <TableHead scope="col">상태</TableHead>
-                <TableHead scope="col">작업</TableHead>
+                <TableHead scope="col">임시 암호 만료</TableHead>
+                <TableHead scope="col">동작</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {roster.data.map((user) => (
                 <TableRow key={user.userId}>
-                  <TableHead scope="row" className="break-all whitespace-normal">
+                  <TableHead scope="row" className="py-2 font-normal break-all whitespace-normal">
                     {user.email}
+                    {user.userId === userId && ' 나'}
                   </TableHead>
                   <TableCell>{user.role === 'admin' ? '관리자' : '사용자'}</TableCell>
                   <TableCell>
                     {user.status === 'disabled' ? '비활성' : user.mustChangePassword ? '암호 변경 필요' : '활성'}
                   </TableCell>
                   <TableCell>
-                    {user.userId !== userId && user.status === 'active' && (
+                    {user.expiresAt ? (
+                      <time dateTime={user.expiresAt}>{formatDateTime(user.expiresAt)}</time>
+                    ) : (
+                      <EmptyValue />
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {user.userId !== userId && user.status === 'active' ? (
                       <Button
                         variant="outline"
                         size="sm"
@@ -140,6 +177,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       >
                         암호 재설정
                       </Button>
+                    ) : (
+                      <EmptyValue />
                     )}
                   </TableCell>
                 </TableRow>
@@ -160,10 +199,10 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             <Dialog.Content
               className="dialog-content stack"
               onCloseAutoFocus={(event) => {
-                if (trigger.current) {
-                  event.preventDefault()
-                  trigger.current.focus()
-                }
+                const target = trigger.current?.isConnected ? trigger.current : heading.current
+                if (!target) return
+                event.preventDefault()
+                target.focus()
               }}
               onInteractOutside={(event) => {
                 if (!canClose) event.preventDefault()

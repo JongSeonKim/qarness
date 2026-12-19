@@ -204,6 +204,31 @@ test('하위 주소와 도움말에서 현재 메뉴와 상단 현재 위치가 
   }
 })
 
+test('관리자가 아닌 사용자도 관리자 주소의 현재 위치 이름을 전체 메뉴에서 찾고 관리자 메뉴는 숨긴다', async () => {
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  server.use(http.get(endpoint('/me'), () => HttpResponse.json(member)))
+  const cases = [
+    { path: '/admin/users', location: '사용자' },
+    { path: '/admin/audit', location: '감사 기록' },
+    { path: '/admin/system', location: '시스템 정보' },
+  ]
+  for (const entry of cases) {
+    const { input, view } = renderAt(entry.path)
+    const header = await screen.findByRole('banner')
+    const location = within(header).getByRole('button', { name: `현재 위치 ${entry.location} · 화면 전환` })
+    expect(location).toHaveTextContent(entry.location)
+    const nav = screen.getByRole('navigation', { name: '사이드바' })
+    expect(within(nav).getAllByRole('link')).toHaveLength(10)
+    expect(within(nav).queryByRole('link', { name: entry.location })).toBeNull()
+    await input.click(location)
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(10)
+    expect(within(menu).queryByRole('menuitem', { name: entry.location })).toBeNull()
+    view.unmount()
+    cleanup()
+  }
+})
+
 test('토글과 단축키로 접고 다시 그려도 접힘이 유지되며 입력과 대화상자에서는 단축키를 쓰지 않는다', async () => {
   const { input, view } = renderAt('/inbox')
   const collapse = await screen.findByRole('button', { name: '사이드바 접기' })

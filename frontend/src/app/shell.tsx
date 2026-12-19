@@ -343,7 +343,8 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
   const help = normalizePath(pathname).toLowerCase() === '/settings/help'
   const menuGroups = user.isAdmin ? [...groups, adminGroup] : groups
   const menuItems = menuGroups.flatMap((group) => group.items)
-  const active = menuItems.find((item) => isCurrent(pathname, item.to))
+  const allMenuItems = [...groups, adminGroup].flatMap((group) => group.items)
+  const active = allMenuItems.find((item) => isCurrent(pathname, item.to))
   const locationLabel = active?.label ?? (help ? '도움말' : '')
 
   async function endSession() {
