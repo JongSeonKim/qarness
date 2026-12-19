@@ -615,11 +615,12 @@ async def test_installed_blank_usage_rejected_before_http_and_readable(
     port, secrets = vault
     secrets[controller.origin] = token
     request = _arguments(controller)['proposal_submit']
-    request['replacement'] = request['replacement'] | {'bodyMarkdown': ''}
     async with _stdio(installation, controller, port, token) as server:
         before = list(controller.request_targets)
-        _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
-        assert controller.request_targets == before
+        for usage in ('', ' \t\n\u3000'):
+            request['replacement'] = request['replacement'] | {'bodyMarkdown': usage}
+            _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
+            assert controller.request_targets == before
         detail = await server.call('tool_get', _arguments(controller)['tool_get'] | {'id': str(controller.blank_tool)})
         assert not detail['isError']
         assert not detail['structuredContent']['body']['bodyMarkdown']
