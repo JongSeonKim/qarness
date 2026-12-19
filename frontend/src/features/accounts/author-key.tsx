@@ -1,6 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
-import { type FormEvent, useId, useRef, useState } from 'react'
+import {
+  type FocusEvent,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import {
   AccountError,
@@ -12,6 +21,17 @@ import {
 } from '@/api/accounts'
 import type { Issued } from '@/api/schema.gen'
 import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
+import {
+  adoptAuthorKeyMemory,
+  beginAuthorKeyWrite,
+  consumeMissedAuthorKeySecret,
+  endAuthorKeyWrite,
+  getAuthorKeyMemorySnapshot,
+  isAuthorKeyMemoryCurrent,
+  isAuthorKeyWritePending,
+  subscribeAuthorKeyMemory,
+  subscribeMissedAuthorKeySecret,
+} from '@/features/accounts/author-key-memory'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -37,6 +57,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
   const client = useQueryClient()
   const queryKey = ['author-key-status', userId] as const
   const status = useQuery({ queryKey, queryFn: ({ signal }) => authorKeyStatus(signal), retry: false })
+  const memory = useSyncExternalStore(subscribeAuthorKeyMemory, getAuthorKeyMemorySnapshot)
   const [intent, setIntent] = useState<Intent | null>(null)
   const [pending, setPending] = useState(false)
   const [acknowledged, setAcknowledged] = useState(false)
@@ -45,14 +66,19 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
   const [feedback, setFeedback] = useState('')
   const [notice, setNotice] = useState('')
   const pendingRef = useRef(false)
+  const mountedRef = useRef(false)
+  const sessionErrorRef = useRef<unknown>(null)
+  const focusedWriteButton = useRef<HTMLButtonElement | null>(null)
   const copyToken = useRef(0)
   const acknowledgement = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const acknowledgementId = useId()
-  const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending
+  const memoryValid = memory.userId === userId && tabUser() === userId
+  const memoryPending = memoryValid && memory.pending
+  const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending && !memoryPending
 
-  function open(next: Intent | null) {
+  const open = useCallback((next: Intent | null) => {
     copyToken.current += 1
     setIntent(next)
     setAcknowledged(false)
@@ -60,7 +86,45 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     setCloseHint('')
     setFeedback('')
     setNotice('')
-  }
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    adoptAuthorKeyMemory(userId)
+  }, [userId])
+
+  const announceMissedSecret = useCallback(() => {
+    if (consumeMissedAuthorKeySecret(userId)) {
+      setFeedback('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
+    }
+  }, [userId])
+
+  useEffect(() => subscribeMissedAuthorKeySecret(announceMissedSecret), [announceMissedSecret])
+
+  useEffect(() => {
+    const error = status.error
+    if (!(error instanceof AccountError)) return
+    if (error.code !== 'SESSION_EXPIRED' && error.code !== 'PASSWORD_CHANGE_REQUIRED') return
+    if (sessionErrorRef.current === error) return
+    sessionErrorRef.current = error
+    open(null)
+    void refreshSession().catch(() => undefined)
+  }, [open, refreshSession, status.error])
+
+  useEffect(() => {
+    if (!status.isError) return
+    const button = focusedWriteButton.current
+    if (!button || button.isConnected) return
+    focusedWriteButton.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    heading.current?.focus()
+  }, [status.isError])
 
   function restoreFocus(event: Event) {
     const button = trigger.current
@@ -94,8 +158,16 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     void client.invalidateQueries({ queryKey, exact: true }).catch(() => undefined)
   }
 
+  function trackWriteFocus(event: FocusEvent<HTMLButtonElement>) {
+    focusedWriteButton.current = event.currentTarget
+  }
+
+  function releaseWriteFocus(event: FocusEvent<HTMLButtonElement>) {
+    if (focusedWriteButton.current === event.currentTarget) focusedWriteButton.current = null
+  }
+
   async function run(action: 'issue' | ConfirmAction, keyId?: string) {
-    if (pendingRef.current) return
+    if (pendingRef.current || isAuthorKeyWritePending(userId)) return
     if (action === 'issue') {
       if (!canWrite || tabUser() !== userId) return
     } else {
@@ -108,6 +180,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
     }
     pendingRef.current = true
     setPending(true)
+    const token = beginAuthorKeyWrite(userId)
     setFeedback('')
     setNotice('')
     try {
@@ -115,6 +188,10 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
         await revokeAuthorKey(keyId)
         pendingRef.current = false
         setPending(false)
+        const active = endAuthorKeyWrite(userId, token, false)
+        if (!active) return
+        await client.cancelQueries({ queryKey, exact: true })
+        client.setQueryData(queryKey, null)
         trigger.current = null
         open(null)
         setNotice('작성 Agent 키를 폐기했습니다.')
@@ -122,19 +199,30 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
         return
       }
       const issued = action === 'rotate' && keyId ? await rotateAuthorKey(keyId) : await issueAuthorKey()
+      const visible = mountedRef.current && tabUser() === userId
       pendingRef.current = false
       setPending(false)
-      open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
-      if (action === 'issue') trigger.current = null
+      const active = endAuthorKeyWrite(userId, token, !visible)
+      if (!active) return
+      await client.cancelQueries({ queryKey, exact: true })
+      client.setQueryData(queryKey, { keyId: issued.keyId, issuedAt: issued.issuedAt })
+      if (visible && mountedRef.current) {
+        open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
+        if (action === 'issue') trigger.current = null
+      }
       revalidateStatus()
     } catch (error) {
       pendingRef.current = false
       setPending(false)
+      const memoryCurrent = isAuthorKeyMemoryCurrent(token)
+      const active = endAuthorKeyWrite(userId, token, false)
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
-        open(null)
-        await refreshSession()
-      } else {
+        if (memoryCurrent) {
+          open(null)
+          await refreshSession()
+        }
+      } else if (active) {
         open(null)
         setFeedback(
           code === 'STALE_REVISION'
@@ -201,6 +289,8 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
                 type="button"
                 aria-disabled={!canWrite}
                 className={lockedButtonClass}
+                onFocus={trackWriteFocus}
+                onBlur={releaseWriteFocus}
                 onClick={(event) => {
                   if (!canWrite) return
                   trigger.current = event.currentTarget
@@ -214,6 +304,8 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
                 type="button"
                 aria-disabled={!canWrite}
                 className={lockedButtonClass}
+                onFocus={trackWriteFocus}
+                onBlur={releaseWriteFocus}
                 onClick={(event) => {
                   if (!canWrite) return
                   trigger.current = event.currentTarget
@@ -231,6 +323,8 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
               type="button"
               aria-disabled={!canWrite}
               className={`self-start ${lockedButtonClass}`}
+              onFocus={trackWriteFocus}
+              onBlur={releaseWriteFocus}
               onClick={(event) => {
                 if (!canWrite) return
                 trigger.current = event.currentTarget

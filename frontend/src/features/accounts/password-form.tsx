@@ -19,13 +19,11 @@ function validPassword(value: string) {
 
 export function PasswordForm({
   refresh,
-  reload,
   expire,
   signOut,
   restricted = false,
 }: {
   refresh: () => Promise<void>
-  reload: () => Promise<void>
   expire: () => Promise<void>
   signOut: () => Promise<void>
   restricted?: boolean
@@ -78,7 +76,6 @@ export function PasswordForm({
         await refresh()
       } else {
         submitButton.current?.focus()
-        await reload()
       }
     } catch (error) {
       if (error instanceof AccountError && error.code === 'SESSION_EXPIRED' && !restricted) {
