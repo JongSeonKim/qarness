@@ -1,60 +1,133 @@
-import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { type QueryKey, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
+import type { ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+
+import type { CatalogKind } from './catalog-notice'
+
+export function CatalogEditHeading({ title, actions }: { title: string; actions?: ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="min-w-0 flex-1 basis-[12rem] [overflow-wrap:anywhere]">{title}</h1>
+      {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
+    </header>
+  )
+}
+
+export function CatalogCard({ children }: { children: ReactNode }) {
+  return <section className="bg-card flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]">{children}</section>
+}
+
+export function BaseRevision({ revision }: { revision: number }) {
+  return <p className="text-muted-foreground text-xs leading-4">기준 rev.{revision}</p>
+}
 
 export function CatalogForm({
   title,
+  kind,
+  project,
+  creating,
   save,
   refresh,
-  done,
+  validate,
+  noValidate,
   saveDisabled = false,
   loadError,
-  validate,
+  onError,
   children,
 }: {
   title: string
+  kind: CatalogKind
+  project: ProjectView
+  creating: boolean
   save: (form: FormData) => Promise<unknown>
   refresh: QueryKey[]
-  done: () => void
+  validate?: () => boolean
+  noValidate?: boolean
   saveDisabled?: boolean
-  loadError?: Error | null
-  validate?: (form: HTMLFormElement) => boolean
+  loadError?: unknown
+  onError?: (error: unknown) => boolean
   children: ReactNode
 }) {
   const client = useQueryClient()
+  const navigate = useNavigate()
+  const [pending, setPending] = useState(false)
+  const [actionError, setActionError] = useState<unknown>(null)
+  const submitting = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
   const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
-  const action = useMutation({
-    mutationFn: save,
-    onSuccess: async () => {
+
+  function goToList() {
+    const to = kind === 'tc' ? '/tcs' : '/tools'
+    void navigate({ to, search: { project: project.key } })
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting.current || pending || saveDisabled) return
+    setActionError(null)
+    if (validate && !validate()) return
+    const form = new FormData(event.currentTarget)
+    submitting.current = true
+    setPending(true)
+    try {
+      await save(form)
       await invalidate()
-      done()
-    },
-    onError: async (error) => {
+      if (mounted.current) goToList()
+    } catch (error) {
       if (error instanceof AccountError && error.code === 'STALE_REVISION') await invalidate()
-    },
-  })
-  const error = action.error ?? loadError
+      if (mounted.current) {
+        const handled = onError?.(error) ?? false
+        if (!handled) setActionError(error)
+      }
+    } finally {
+      submitting.current = false
+      if (mounted.current) setPending(false)
+    }
+  }
+
+  const error = actionError ?? loadError
+  const blocked = pending || saveDisabled
+
   return (
     <form
-      className="stack rounded-lg border bg-white p-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (validate && !validate(event.currentTarget)) return
-        action.mutate(new FormData(event.currentTarget))
-      }}
+      noValidate={noValidate}
+      className="flex min-w-0 flex-1 flex-col gap-4"
+      onSubmit={(event) => void submit(event)}
     >
-      <h2>{title}</h2>
+      <CatalogEditHeading
+        title={title}
+        actions={
+          <>
+            <Button variant="outline" type="button" onClick={goToList}>
+              취소
+            </Button>
+            <Button
+              type="submit"
+              aria-disabled={blocked || undefined}
+              className={blocked ? 'opacity-50' : undefined}
+              onClick={(event) => {
+                if (blocked) event.preventDefault()
+              }}
+            >
+              {creating ? '만들기' : '저장'}
+            </Button>
+          </>
+        }
+      />
+      {!!error && <p role="alert">{catalogError(error)}</p>}
       {children}
-      <div className="flex gap-3">
-        <Button disabled={action.isPending || saveDisabled}>저장</Button>
-        <Button variant="outline" type="button" onClick={done}>
-          취소
-        </Button>
-      </div>
-      {error && <p role="alert">{catalogError(error)}</p>}
     </form>
   )
 }

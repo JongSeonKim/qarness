@@ -6,7 +6,7 @@ import { CatalogPage } from '@/features/catalog/catalog-page'
 import { RevisionDetail } from '@/features/catalog/revision-detail'
 import { revisionDetailTarget, revisionSearch } from '@/features/catalog/revision-search'
 
-export const Route = createFileRoute('/tcs')({
+export const Route = createFileRoute('/tools/')({
   validateSearch: revisionSearch,
   component: function Screen() {
     const {
@@ -21,13 +21,13 @@ export const Route = createFileRoute('/tcs')({
           projectId={detail.projectId}
           item={detail.item}
           revision={detail.revision}
-          kind="tc"
+          kind="tool"
         />
       )
     return data?.state === 'full' ? (
       <CatalogPage
         user={data.user}
-        kind="tc"
+        kind="tool"
         project={currentProject}
         projects={projects}
         projectsError={projectsError}
