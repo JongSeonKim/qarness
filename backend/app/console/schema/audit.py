@@ -70,10 +70,10 @@ class AuditItem(WireOutput):
             raise ValueError('Server commands do not expose an actor ID')
         if self.event in (events.FIRST_ADMIN_CREATED, events.PASSWORD_RESET_CLI) and self.source != 'server_cli':
             raise ValueError('A server command must record its source')
-        if self.event == events.PASSWORD_RESET_ADMIN and (
+        if self.event in (events.PASSWORD_RESET_ADMIN, events.ACCOUNT_ENABLED) and (
             self.source != 's13' or self.actor_id is None or self.subject_type != 'user'
         ):
-            raise ValueError('A web password reset requires a human actor and subject')
+            raise ValueError('A web account operation requires a human actor and subject')
         if (
             self.event
             in (
@@ -84,10 +84,17 @@ class AuditItem(WireOutput):
                 events.LOGIN,
                 events.PASSWORD_CHANGED,
                 events.ACCOUNT_DISABLED,
+                events.ACCOUNT_ENABLED,
             )
             and self.outcome == outcomes.FAILED
         ):
             raise ValueError('Invalid account event outcome')
+        if (
+            self.event == events.ACCOUNT_ENABLED
+            and self.outcome == outcomes.SUCCESS
+            and (self.subject_id is None or self.reason_code is not None)
+        ):
+            raise ValueError('A successful account enabling requires a subject and no reason')
         proposal_event = self.event in (events.PROPOSAL_APPROVED, events.PROPOSAL_REJECTED)
         if proposal_event != (self.subject_type == 'proposal') or (
             proposal_event
