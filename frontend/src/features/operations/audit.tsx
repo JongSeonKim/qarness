@@ -4,12 +4,16 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { auditEvents, type AuditFilters } from '@/api/operations'
 import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { auditEventLabels, auditOutcomeLabels } from './audit-labels'
 import { AuditTable } from './audit-table'
 
 const thirtyDays = 720 * 60 * 60 * 1000
+const ALL = '__all__'
 
 function readFilters(data: FormData, reference: Date, clearPeriod: boolean): AuditFilters {
   const event = formText(data, 'event') as AuditEvent | ''
@@ -51,6 +55,8 @@ export function Audit({ userId }: { userId: string }) {
   const [reference] = useState(() => new Date())
   const [applied, setApplied] = useState({ filters: period('', '', '', reference), version: 0 })
   const [copied, setCopied] = useState('')
+  const [event, setEvent] = useState('')
+  const [outcome, setOutcome] = useState('')
   const form = useRef<HTMLFormElement>(null)
   const resultFocus = useRef<HTMLParagraphElement>(null)
   const focusAfterQuery = useRef(false)
@@ -108,55 +114,65 @@ export function Audit({ userId }: { userId: string }) {
         onSubmit={submit}
         className="grid gap-3 rounded-[10px] border border-zinc-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4"
       >
-        <label>
+        <input type="hidden" name="event" value={event} />
+        <input type="hidden" name="outcome" value={outcome} />
+        <SelectField>
           이벤트
-          <select name="event" className="rounded-md border border-zinc-300 bg-white px-3 py-2">
-            <option value="">전체</option>
-            {Object.entries(auditEventLabels).map(([event, label]) => (
-              <option key={event} value={event}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Select value={event || ALL} onValueChange={(value) => setEvent(value === ALL ? '' : value)}>
+            <SelectTrigger aria-label="이벤트" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent aria-label="이벤트">
+              <SelectItem value={ALL}>전체</SelectItem>
+              {Object.entries(auditEventLabels).map(([eventValue, label]) => (
+                <SelectItem key={eventValue} value={eventValue}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SelectField>
         <label>
           요청 ID
-          <input name="requestId" />
+          <Input name="requestId" />
         </label>
-        <label>
+        <SelectField>
           결과
-          <select name="outcome" className="rounded-md border border-zinc-300 bg-white px-3 py-2">
-            <option value="">전체</option>
-            {Object.entries(auditOutcomeLabels).map(([outcome, label]) => (
-              <option key={outcome} value={outcome}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Select value={outcome || ALL} onValueChange={(value) => setOutcome(value === ALL ? '' : value)}>
+            <SelectTrigger aria-label="결과" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent aria-label="결과">
+              <SelectItem value={ALL}>전체</SelectItem>
+              {Object.entries(auditOutcomeLabels).map(([outcomeValue, label]) => (
+                <SelectItem key={outcomeValue} value={outcomeValue}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SelectField>
         <label>
           사용자 ID
-          <input name="userId" />
+          <Input name="userId" />
         </label>
         <label>
           프로젝트 ID
-          <input name="projectId" />
+          <Input name="projectId" />
         </label>
         <label>
           시작 시각
-          <input name="from" type="datetime-local" />
+          <Input name="from" type="datetime-local" />
         </label>
         <label>
           끝 시각
-          <input name="to" type="datetime-local" />
+          <Input name="to" type="datetime-local" />
         </label>
         <div className="flex items-end gap-2">
-          <button type="submit" className="primary">
-            조회
-          </button>
-          <button type="button" onClick={() => apply(true)}>
+          <Button type="submit">조회</Button>
+          <Button variant="outline" type="button" onClick={() => apply(true)}>
             기간 지우기
-          </button>
+          </Button>
         </div>
       </form>
       <section id="results" aria-label="감사 조회 결과" className="stack" aria-busy={query.isFetching}>
@@ -170,7 +186,9 @@ export function Audit({ userId }: { userId: string }) {
         {query.isError ? (
           <div className="stack items-start rounded-[10px] border border-zinc-200 bg-white p-4">
             <p role="alert">{errorMessage(query.error)}</p>
-            <button onClick={() => void query.refetch()}>다시 시도</button>
+            <Button variant="outline" onClick={() => void query.refetch()}>
+              다시 시도
+            </Button>
           </div>
         ) : (
           query.isSuccess &&
@@ -181,9 +199,14 @@ export function Audit({ userId }: { userId: string }) {
           ))
         )}
         {query.hasNextPage && !query.isError && (
-          <button className="self-start" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          <Button
+            variant="outline"
+            className="self-start"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
             더 보기
-          </button>
+          </Button>
         )}
         {copied && <p role="status">{copied}</p>}
       </section>

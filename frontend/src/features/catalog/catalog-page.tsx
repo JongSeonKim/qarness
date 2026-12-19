@@ -4,6 +4,8 @@ import { useState } from 'react'
 
 import { catalogError, projectList, testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { noProject } from './project-messages'
 import { CaseEditor, CaseForm } from './test-cases'
@@ -24,9 +26,7 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
     <>
       {editing === null && (
         <div>
-          <button className="primary" onClick={() => setEditing('new')}>
-            {title} 만들기
-          </button>
+          <Button onClick={() => setEditing('new')}>{title} 만들기</Button>
         </div>
       )}
       {active.data.length === 0 && editing === null && (
@@ -35,10 +35,16 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
       <ul className="stack">
         {active.data.map((item) => (
           <li key={item.id} className="flex items-center gap-3 rounded-md border bg-white p-3">
-            <button type="button" onClick={() => setEditing(item.id)}>
+            {/* 공통 Button은 한 줄 고정이라 이 목록에서만 긴 이름을 줄바꿈한다. */}
+            <Button
+              variant="outline"
+              type="button"
+              className="h-auto min-h-8 min-w-0 shrink break-words whitespace-normal"
+              onClick={() => setEditing(item.id)}
+            >
               {item.name}
-            </button>
-            <span className="muted">
+            </Button>
+            <span className="muted shrink-0 whitespace-nowrap">
               {kind === 'tc' && `${item.key} · `}리비전 {item.revision}
             </span>
           </li>
@@ -71,7 +77,7 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
     projects.data?.find((item) => item.key === preference) ?? (!preference ? projects.data?.[0] : undefined)
   return (
     <section className="stack">
-      <h1>{kind === 'tc' ? 'TC' : 'Tool 정의'}</h1>
+      <h1>{kind === 'tc' ? 'TC 목록' : 'Tool 목록'}</h1>
       {projects.isError && <p role="alert">{catalogError(projects.error)}</p>}
       {projects.data?.length === 0 && (
         <p>
@@ -79,17 +85,21 @@ export function CatalogPage({ kind, user, selected }: { kind: Kind; user: Curren
         </p>
       )}
       {!!projects.data?.length && (
-        <label>
+        <SelectField>
           프로젝트
-          <select value={project?.key ?? ''} onChange={(event) => select(event.target.value)}>
-            {!project && <option value="">프로젝트 선택</option>}
-            {projects.data.map((item) => (
-              <option key={item.id} value={item.key}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
+          <Select value={project?.key ?? ''} onValueChange={select}>
+            <SelectTrigger aria-label="프로젝트" className="w-full">
+              <SelectValue placeholder="프로젝트 선택" />
+            </SelectTrigger>
+            <SelectContent aria-label="프로젝트">
+              {projects.data.map((item) => (
+                <SelectItem key={item.id} value={item.key}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SelectField>
       )}
       {project && <CatalogItems key={project.id} userId={user.id} project={project} kind={kind} />}
     </section>

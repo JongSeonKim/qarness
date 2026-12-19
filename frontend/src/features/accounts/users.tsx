@@ -5,7 +5,10 @@ import { type FormEvent, useRef, useState } from 'react'
 import { AccountError, createUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 type Intent =
   | { type: 'create' }
@@ -83,17 +86,16 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   return (
     <section className="stack">
       <div className="flex items-center justify-between gap-4">
-        <h1>사용자</h1>
+        <h1 id="users-title">사용자</h1>
         {roster.isSuccess && (
-          <button
-            className="primary"
+          <Button
             onClick={(event) => {
               trigger.current = event.currentTarget
               open({ type: 'create' })
             }}
           >
             사용자 만들기
-          </button>
+          </Button>
         )}
       </div>
       {notice && <p role="status">{notice}</p>}
@@ -107,49 +109,43 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       )}
       {roster.isSuccess && (
         <div className="overflow-x-auto rounded-[10px] border border-zinc-200 bg-white">
-          <table className="w-full text-left">
-            <thead className="bg-zinc-100">
-              <tr>
-                <th scope="col" className="p-3">
-                  이메일
-                </th>
-                <th scope="col" className="p-3">
-                  역할
-                </th>
-                <th scope="col" className="p-3">
-                  상태
-                </th>
-                <th scope="col" className="p-3">
-                  작업
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table aria-labelledby="users-title">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">이메일</TableHead>
+                <TableHead scope="col">역할</TableHead>
+                <TableHead scope="col">상태</TableHead>
+                <TableHead scope="col">작업</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {roster.data.map((user) => (
-                <tr key={user.userId} className="border-t border-zinc-200">
-                  <th scope="row" className="p-3 font-medium">
+                <TableRow key={user.userId}>
+                  <TableHead scope="row" className="break-all whitespace-normal">
                     {user.email}
-                  </th>
-                  <td className="p-3">{user.role === 'admin' ? '관리자' : '사용자'}</td>
-                  <td className="p-3">
+                  </TableHead>
+                  <TableCell>{user.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                  <TableCell>
                     {user.status === 'disabled' ? '비활성' : user.mustChangePassword ? '암호 변경 필요' : '활성'}
-                  </td>
-                  <td className="p-3">
+                  </TableCell>
+                  <TableCell>
                     {user.userId !== userId && user.status === 'active' && (
-                      <button
+                      <Button
+                        variant="outline"
+                        size="sm"
                         onClick={(event) => {
                           trigger.current = event.currentTarget
                           open({ type: 'reset', user })
                         }}
                       >
                         암호 재설정
-                      </button>
+                      </Button>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
       <Dialog.Root
@@ -198,7 +194,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       {new Date(intent.value.expiresAt).toLocaleString('ko-KR')}
                     </time>
                   </p>
-                  <button onClick={() => void copy(intent.value.temporaryPassword)}>임시 암호 복사</button>
+                  <Button variant="outline" onClick={() => void copy(intent.value.temporaryPassword)}>
+                    임시 암호 복사
+                  </Button>
                   {copyStatus && <p role="status">{copyStatus}</p>}
                   <label className="flex items-center gap-2">
                     <input
@@ -208,8 +206,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     />
                     복사했거나 전달했습니다
                   </label>
-                  <Dialog.Close className="primary" disabled={!canClose}>
-                    닫기
+                  <Dialog.Close asChild>
+                    <Button disabled={!canClose}>닫기</Button>
                   </Dialog.Close>
                 </>
               ) : (
@@ -219,7 +217,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       <Dialog.Description>이메일을 입력하면 첫 로그인용 임시 암호가 발급됩니다.</Dialog.Description>
                       <label>
                         이메일
-                        <input type="email" name="email" required maxLength={254} />
+                        <Input type="email" name="email" required maxLength={254} />
                       </label>
                       {!!projects.data?.length && (
                         <fieldset>
@@ -244,10 +242,12 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   )}
                   {error && <p role="alert">{error}</p>}
                   <div className="flex justify-end gap-2">
-                    <Dialog.Close disabled={!canClose}>취소</Dialog.Close>
-                    <button className="primary" disabled={pending}>
-                      {intent.type === 'create' ? '만들기' : '암호 재설정'}
-                    </button>
+                    <Dialog.Close asChild>
+                      <Button variant="outline" disabled={!canClose}>
+                        취소
+                      </Button>
+                    </Dialog.Close>
+                    <Button disabled={pending}>{intent.type === 'create' ? '만들기' : '암호 재설정'}</Button>
                   </div>
                 </form>
               )}

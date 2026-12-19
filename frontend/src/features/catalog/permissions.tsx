@@ -3,6 +3,8 @@ import { useState } from 'react'
 
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 function MemberAccess({ userId, member, projects }: { userId: string; member: UserAccess; projects: ProjectView[] }) {
   const client = useQueryClient()
@@ -31,21 +33,27 @@ function MemberAccess({ userId, member, projects }: { userId: string; member: Us
       }}
     >
       <h2>{member.email}</h2>
-      <label>
+      <SelectField>
         역할
-        <select value={role} onChange={(event) => setRole(event.target.value === 'admin' ? 'admin' : 'user')}>
-          <option value="admin">관리자</option>
-          <option value="user">사용자</option>
-        </select>
-      </label>
+        <Select value={role} onValueChange={(value) => setRole(value === 'admin' ? 'admin' : 'user')}>
+          <SelectTrigger aria-label="역할" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent aria-label="역할">
+            <SelectItem value="admin">관리자</SelectItem>
+            <SelectItem value="user">사용자</SelectItem>
+          </SelectContent>
+        </Select>
+      </SelectField>
       <div>
-        <button
+        <Button
+          variant="outline"
           type="button"
           disabled={roleChange.isPending || role === member.role}
           onClick={() => roleChange.mutate()}
         >
           역할 저장
-        </button>
+        </Button>
       </div>
       {roleChange.isError && <p role="alert">{catalogError(roleChange.error)}</p>}
       {member.role === 'admin' ? (
@@ -71,7 +79,9 @@ function MemberAccess({ userId, member, projects }: { userId: string; member: Us
             {projects.length === 0 && <p>프로젝트가 아직 없습니다.</p>}
           </fieldset>
           <div>
-            <button disabled={change.isPending}>접근 범위 저장</button>
+            <Button variant="outline" disabled={change.isPending}>
+              접근 범위 저장
+            </Button>
           </div>
           {change.isError && <p role="alert">{catalogError(change.error)}</p>}
           {change.isSuccess && <p role="status">프로젝트 접근 범위를 저장했습니다.</p>}

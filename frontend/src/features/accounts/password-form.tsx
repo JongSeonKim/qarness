@@ -1,7 +1,9 @@
 import { type FormEvent, useState } from 'react'
 
 import { AccountError, changePassword, logout } from '@/api/accounts'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
 
 const rules = '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.'
 const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower, upper; required: digit;' }
@@ -80,12 +82,12 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
           {!restricted && (
             <label>
               현재 암호
-              <input name="current" type="password" autoComplete="current-password" required />
+              <Input name="current" type="password" autoComplete="current-password" required />
             </label>
           )}
           <label>
             새 암호
-            <input
+            <Input
               name="new"
               type="password"
               autoComplete="new-password"
@@ -99,18 +101,16 @@ export function PasswordForm({ refresh, restricted = false }: { refresh: () => P
           </p>
           <label>
             새 암호 확인
-            <input name="confirm" type="password" autoComplete="new-password" required />
+            <Input name="confirm" type="password" autoComplete="new-password" required />
           </label>
-          <button className="primary" disabled={pending}>
-            저장
-          </button>
+          <Button disabled={pending}>저장</Button>
         </>
       )}
       {feedback && <p role={success ? 'status' : 'alert'}>{feedback}</p>}
       {restricted && (
-        <button type="button" onClick={() => void exit()} disabled={pending}>
+        <Button variant="outline" type="button" onClick={() => void exit()} disabled={pending}>
           로그아웃
-        </button>
+        </Button>
       )}
     </form>
   )

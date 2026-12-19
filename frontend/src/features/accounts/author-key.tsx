@@ -11,6 +11,7 @@ import {
   tabUser,
 } from '@/api/accounts'
 import type { Issued } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 
 type KeyAction = { type: 'issue' } | { type: 'rotate' | 'revoke'; keyId: string }
 
@@ -108,9 +109,9 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
       {status.isError && (
         <>
           <p role="alert">작성 키 상태를 불러오지 못했습니다.</p>
-          <button type="button" onClick={() => void status.refetch()}>
+          <Button variant="outline" type="button" onClick={() => void status.refetch()}>
             다시 시도
-          </button>
+          </Button>
         </>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -132,28 +133,29 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
             </dl>
             <p>작성 키를 잃어버렸다면 교체해서 새 키를 발급받을 수 있습니다.</p>
             <div className="flex gap-3">
-              <button
+              <Button
+                variant="outline"
                 type="button"
                 disabled={!canWrite}
                 onClick={(event) => open(event, { type: 'rotate', keyId: current.keyId })}
               >
                 교체
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="outline"
                 type="button"
                 disabled={!canWrite}
                 onClick={(event) => open(event, { type: 'revoke', keyId: current.keyId })}
               >
                 폐기
-              </button>
+              </Button>
             </div>
           </>
         ) : (
           <div className="stack">
             <p>발급한 작성 키가 없습니다.</p>
-            <button
+            <Button
               type="button"
-              className="primary"
               disabled={!canWrite}
               onClick={(event) => {
                 const next = { type: 'issue' } as const
@@ -162,7 +164,7 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
               }}
             >
               작성 키 발급
-            </button>
+            </Button>
           </div>
         ))}
       {status.isSuccess && tabUser() !== userId && <p>이 탭에서 다시 로그인한 뒤 키를 관리하세요.</p>}
@@ -204,8 +206,10 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
                   <Dialog.Title className="text-lg font-semibold">
                     {action?.type === 'rotate' ? '작성 키를 교체했습니다' : '작성 키를 발급했습니다'}
                   </Dialog.Title>
-                  <Dialog.Close aria-label="결과 창 닫기" type="button">
-                    <span aria-hidden="true">×</span>
+                  <Dialog.Close asChild>
+                    <Button variant="outline" aria-label="결과 창 닫기" type="button">
+                      <span aria-hidden="true">×</span>
+                    </Button>
                   </Dialog.Close>
                 </div>
                 <Dialog.Description>
@@ -213,9 +217,9 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
                 </Dialog.Description>
                 {action?.type === 'rotate' && <p>작성 Agent MCP를 다시 연결하세요.</p>}
                 <code className="rounded-md bg-zinc-100 p-3 font-mono break-all">{issued.secret}</code>
-                <button type="button" onClick={() => void copy(issued.secret)}>
+                <Button variant="outline" type="button" onClick={() => void copy(issued.secret)}>
                   작성 키 복사
-                </button>
+                </Button>
                 {copyStatus && <p role="status">{copyStatus}</p>}
                 <label className="flex items-center gap-2">
                   <input
@@ -230,8 +234,8 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
                   복사했거나 전달했습니다
                 </label>
                 {closeHint && <p role="status">닫으려면 복사했거나 전달했는지 확인하세요.</p>}
-                <Dialog.Close className="primary" disabled={!canClose}>
-                  닫기
+                <Dialog.Close asChild>
+                  <Button disabled={!canClose}>닫기</Button>
                 </Dialog.Close>
               </>
             ) : action && action.type !== 'issue' ? (
@@ -244,10 +248,14 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
                   키 ID <code className="break-all">{action.keyId}</code>
                 </p>
                 <div className="flex gap-3">
-                  <Dialog.Close disabled={pending}>취소</Dialog.Close>
-                  <button type="button" className="primary" disabled={!canWrite} onClick={() => void save(action)}>
+                  <Dialog.Close asChild>
+                    <Button variant="outline" disabled={pending}>
+                      취소
+                    </Button>
+                  </Dialog.Close>
+                  <Button type="button" disabled={!canWrite} onClick={() => void save(action)}>
                     {confirmAction}
-                  </button>
+                  </Button>
                 </div>
               </>
             ) : null}
