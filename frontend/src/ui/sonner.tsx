@@ -21,6 +21,7 @@ function Toaster({ ...props }: ToasterProps) {
       duration={8000}
       visibleToasts={1}
       offset={16}
+      customAriaLabel="알림"
       style={{ '--width': '320px' } as CSSProperties}
       toastOptions={{
         style: toastStyle,

@@ -63,6 +63,10 @@ function roleLabel(role: User['role']) {
   return role === 'admin' ? '관리자' : '사용자'
 }
 
+function errorCode(error: unknown) {
+  return error instanceof AccountError ? error.code : 'UNAVAILABLE'
+}
+
 export function Users({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const queryClient = useQueryClient()
   const queryKey = ['users', userId] as const
@@ -78,6 +82,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const [closeHint, setCloseHint] = useState('')
   const pendingRef = useRef(false)
   const resultClosingRef = useRef(false)
+  const copyToken = useRef(0)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
@@ -91,6 +96,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   }, [emailError])
 
   function open(next: Intent | null) {
+    copyToken.current += 1
     if (next?.type === 'result') resultClosingRef.current = false
     setIntent(next)
     setError('')
@@ -134,21 +140,33 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     open(null)
   }
 
-  async function handleStale(current: Extract<Intent, { type: 'confirm' }>) {
-    const refreshed = await roster.refetch({ cancelRefetch: false })
-    if (refreshed.isError || !refreshed.data) {
-      open(null)
-      setNotice(staleNotice)
-      return
+  async function handleSessionEnd(code: string) {
+    if (code !== 'SESSION_EXPIRED' && code !== 'PASSWORD_CHANGE_REQUIRED') return false
+    await refreshSession()
+    return true
+  }
+
+  async function reloadRoster() {
+    const refreshed = await roster.refetch({ cancelRefetch: true })
+    if (!refreshed.isError && refreshed.data) return refreshed.data
+    if (await handleSessionEnd(errorCode(refreshed.error))) return 'session' as const
+    return null
+  }
+
+  async function reloadAfterConflict(current: Exclude<Intent, { type: 'result' }>, stale: boolean) {
+    const reloaded = await reloadRoster()
+    if (reloaded === 'session') return
+    if (stale && current.type === 'confirm' && reloaded) {
+      const latest = reloaded.find((user) => user.userId === current.user.userId)
+      const eligible =
+        latest && (current.action === 'reset' ? latest.status === 'active' : latest.status === 'disabled')
+      if (latest && eligible) {
+        setIntent({ type: 'confirm', action: current.action, user: latest, stale: true })
+        return
+      }
     }
-    const latest = refreshed.data.find((user) => user.userId === current.user.userId)
-    const eligible = latest && (current.action === 'reset' ? latest.status === 'active' : latest.status === 'disabled')
-    if (!latest || !eligible) {
-      open(null)
-      setNotice(staleNotice)
-      return
-    }
-    setIntent({ type: 'confirm', action: current.action, user: latest, stale: true })
+    open(null)
+    setNotice(staleNotice)
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -175,17 +193,15 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       open({ type: 'result', action, value, email })
       void queryClient.invalidateQueries({ queryKey })
     } catch (error) {
-      const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
+      const code = errorCode(error)
       if (current.type === 'create' && code === 'EMAIL_IN_USE') {
         setEmailError('이미 사용 중인 이메일입니다.')
       } else if (current.type === 'confirm' && code === 'STALE_REVISION') {
-        await handleStale(current)
-      } else if (['ACCOUNT_DISABLED', 'NOT_FOUND', 'STALE_REVISION'].includes(code)) {
-        open(null)
-        setNotice(staleNotice)
-        void queryClient.invalidateQueries({ queryKey })
-      } else if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
-        await refreshSession()
+        await reloadAfterConflict(current, true)
+      } else if (code === 'ACCOUNT_DISABLED' || code === 'NOT_FOUND') {
+        await reloadAfterConflict(current, false)
+      } else if (await handleSessionEnd(code)) {
+        return
       } else if (code === 'FORBIDDEN') {
         setError('이 사용자에 대해 작업할 권한이 없습니다.')
       } else {
@@ -198,12 +214,15 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   }
 
   async function copy(value: string) {
+    const token = ++copyToken.current
+    let status: string
     try {
       await navigator.clipboard.writeText(value)
-      setCopyStatus('임시 암호를 복사했습니다.')
+      status = '임시 암호를 복사했습니다.'
     } catch {
-      setCopyStatus('임시 암호를 선택해 직접 복사하세요.')
+      status = '임시 암호를 선택해 직접 복사하세요.'
     }
+    if (token === copyToken.current) setCopyStatus(status)
   }
 
   const forbidden = roster.error instanceof AccountError && roster.error.code === 'FORBIDDEN'
@@ -270,6 +289,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       <Button
                         variant="outline"
                         size="sm"
+                        aria-label={`${user.email} 암호 재설정`}
                         onClick={(event) => {
                           trigger.current = event.currentTarget
                           open({ type: 'confirm', action: 'reset', user, stale: false })
