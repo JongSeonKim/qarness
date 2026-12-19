@@ -26,6 +26,12 @@ const user: CurrentUser = {
   adminCounts: null,
 }
 const project: ProjectView = { id: 'ed2dedf8-825e-494c-a377-dbd662dd3739', key: 'QA', name: '프로젝트', tcCount: 0 }
+const projectB: ProjectView = {
+  id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  key: 'QB',
+  name: '프로젝트 B',
+  tcCount: 0,
+}
 const item: CatalogItem = {
   id: '11111111-1111-4111-8111-111111111111',
   key: 'QA-001',
@@ -78,26 +84,26 @@ function refocus() {
 function show(path: string, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
-  render(
+  const view = render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
       </QueryClientProvider>
     </StrictMode>,
   )
-  return { queryClient, input: userEvent.setup(), router }
+  return { queryClient, input: userEvent.setup(), router, view }
 }
 
 const lists = [
   {
     kind: 'tc',
     path: '/tcs',
+    newPath: '/tcs/new',
     listPath: `/projects/${project.id}/test-cases`,
     create: 'TC 만들기',
+    newTitle: '새 TC',
     emptyTitle: '이 프로젝트에 TC가 없습니다.',
     emptyDescription: '계정 설정에서 작성 키를 발급하면 작성 Agent의 제안을 받을 수 있습니다.',
-    formTitle: 'TC 만들기',
-    formField: '개요',
     failureDescription: '연결 상태를 확인한 뒤 TC 목록을 다시 불러오세요.',
     rows: [item],
     row: item,
@@ -105,19 +111,19 @@ const lists = [
   {
     kind: 'tool',
     path: '/tools',
+    newPath: '/tools/new',
     listPath: `/projects/${project.id}/tools`,
     create: 'Tool 만들기',
+    newTitle: '새 Tool',
     emptyTitle: '등록된 Tool이 없습니다',
     emptyDescription: 'TC에서 참조할 Tool을 등록하세요.',
-    formTitle: 'Tool 정의 만들기',
-    formField: '용도',
     failureDescription: '연결 상태를 확인한 뒤 목록을 다시 불러오세요.',
     rows: [tool],
     row: tool,
   },
 ] as const
 
-test.each(lists)('$path 목록을 읽는 동안 로딩 안내만 보이고 버튼은 없다', async (list) => {
+test.each(lists)('$path 목록을 읽는 동안 로딩 안내만 보이고 만들기 링크는 없다', async (list) => {
   const requested = holdResponse()
   const held = holdResponse()
   server.use(
@@ -134,28 +140,32 @@ test.each(lists)('$path 목록을 읽는 동안 로딩 안내만 보이고 버�
     expect(status).toHaveTextContent('불러오는 중')
     expect(status).toHaveTextContent('목록이 표시될 때까지 잠시 기다려 주세요.')
     expect(screen.getByRole('heading', { name: '불러오는 중', level: 2 })).toBeVisible()
-    expect(screen.queryByRole('button', { name: list.create })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    const main = within(screen.getByRole('main'))
+    expect(main.queryByRole('link', { name: list.create })).not.toBeInTheDocument()
+    expect(main.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
+    expect(main.queryByRole('list')).not.toBeInTheDocument()
   } finally {
     held.release()
   }
   await screen.findByRole('heading', { name: list.emptyTitle, level: 2 })
 })
 
-test.each(lists)('$path 빈 목록은 안내와 만들기 버튼 하나를 보여 주고 폼을 연다', async (list) => {
-  const { input } = show(list.path)
+test.each(lists)('$path 빈 목록의 만들기 링크는 새 화면으로 가고 취소하면 목록으로 돌아온다', async (list) => {
+  const { input, router } = show(list.path)
   expect(await screen.findByRole('heading', { name: list.emptyTitle, level: 2 })).toBeVisible()
   expect(screen.getByText(list.emptyDescription)).toBeVisible()
   const main = within(screen.getByRole('main'))
-  expect(main.getAllByRole('button', { name: list.create })).toHaveLength(1)
+  expect(main.getAllByRole('link', { name: list.create })).toHaveLength(1)
   expect(screen.queryByRole('list')).not.toBeInTheDocument()
-  await input.click(main.getByRole('button', { name: list.create }))
-  expect(await screen.findByRole('heading', { name: list.formTitle, level: 2 })).toBeVisible()
-  expect(screen.getByText(list.formField)).toBeVisible()
-  expect(screen.queryByRole('button', { name: list.create })).not.toBeInTheDocument()
+  await input.click(main.getByRole('link', { name: list.create }))
+  expect(await screen.findByRole('heading', { name: list.newTitle, level: 1 })).toBeVisible()
+  expect(router.state.location.pathname).toBe(list.newPath)
+  expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+  expect(screen.queryByRole('list')).not.toBeInTheDocument()
   await input.click(screen.getByRole('button', { name: '취소' }))
   expect(await screen.findByRole('heading', { name: list.emptyTitle, level: 2 })).toBeVisible()
+  expect(router.state.location.pathname).toBe(list.path)
+  expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
 })
 
 test.each(lists)('$path 실패 뒤 다시 시도는 요청을 한 번만 늘리고 성공하면 목록을 보여 준다', async (list) => {
@@ -180,7 +190,7 @@ test.each(lists)('$path 실패 뒤 다시 시도는 요청을 한 번만 늘리�
   expect(alert).toHaveTextContent(list.failureDescription)
   expect(alert).not.toHaveTextContent('다시 시도')
   expect(requests).toBe(1)
-  expect(screen.queryByRole('button', { name: list.create })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: list.create })).not.toBeInTheDocument()
 
   held = holdResponse()
   phase = 'hold-fail'
@@ -194,7 +204,7 @@ test.each(lists)('$path 실패 뒤 다시 시도는 요청을 한 번만 늘리�
 
   phase = 'success'
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  expect(await screen.findByRole('button', { name: list.row.name })).toBeVisible()
+  expect(await screen.findByRole('link', { name: list.row.name })).toBeVisible()
   expect(requests).toBe(3)
 })
 
@@ -220,7 +230,7 @@ test('즉시 503이면 다시 시도를 빠르게 두 번 눌러도 요청은 �
   await waitFor(() => expect(requests).toBe(3))
 })
 
-test('다시 시도가 성공해 목록이 나와도 초점이 감싸는 요소에 남고 Tab은 만들기 버튼으로 간다', async () => {
+test('다시 시도가 성공해 목록이 나와도 초점이 감싸는 요소에 남고 Tab은 만들기 링크로 간다', async () => {
   let requests = 0
   server.use(
     http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
@@ -235,10 +245,10 @@ test('다시 시도가 성공해 목록이 나와도 초점이 감싸는 요소�
   const wrapper = screen.getByRole('main').querySelector('[tabindex="-1"]')
   expect(wrapper).not.toBeNull()
   await input.click(retry)
-  expect(await screen.findByRole('button', { name: item.name })).toBeVisible()
+  expect(await screen.findByRole('link', { name: item.name })).toBeVisible()
   expect(wrapper).toHaveFocus()
   await input.tab()
-  expect(screen.getByRole('button', { name: 'TC 만들기' })).toHaveFocus()
+  expect(screen.getByRole('link', { name: 'TC 만들기' })).toHaveFocus()
   expect(requests).toBe(2)
 })
 
@@ -284,7 +294,30 @@ test('세션이 만료되면 로그인 만료 안내만 보여 준다', async ()
   expect(main.queryByRole('button')).not.toBeInTheDocument()
 })
 
-test('편집 중 일반 재조회 실패는 입력값을 유지하고 폼을 닫으면 실패 안내를 보여 준다', async () => {
+test('목록의 이름 링크는 편집 주소로 가고 편집 화면에는 목록이 보이지 않는다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([item])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  for (const entry of [
+    { listPath: '/tcs', name: item.name, editPath: `/tcs/${item.id}/edit` },
+    { listPath: '/tools', name: tool.name, editPath: `/tools/${tool.id}/edit` },
+  ]) {
+    const { queryClient, input, router, view } = show(entry.listPath)
+    await waitForProjects(queryClient, user.id)
+    await input.click(await screen.findByRole('link', { name: entry.name }))
+    expect(await screen.findByRole('heading', { name: /편집$/, level: 1 })).toBeVisible()
+    expect(router.state.location.pathname).toBe(entry.editPath)
+    expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    view.unmount()
+    cleanup()
+    localStorage.clear()
+  }
+})
+
+test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하면 실패 안내를 보여 준다', async () => {
   let requests = 0
   let failure = false
   const held = holdResponse()
@@ -296,10 +329,9 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 폼을 닫
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input } = show('/tools')
+  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: tool.name }))
-  expect(await screen.findByRole('heading', { name: 'Tool 정의 편집', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
@@ -309,7 +341,7 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 폼을 닫
   refocus()
   await waitFor(() => expect(requests).toBe(2))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
-  expect(screen.getByRole('heading', { name: 'Tool 정의 편집', level: 2 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   held.release()
   await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('error'))
@@ -317,14 +349,15 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 폼을 닫
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
   await input.click(screen.getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('목록을 불러오지 못했습니다.')
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: tool.name })).not.toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: 'Tool 정의 편집', level: 2 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: tool.name })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: `${tool.name} 편집`, level: 1 })).not.toBeInTheDocument()
 })
 
-test('편집 중 접근 거절은 편집을 닫고 다음 조회 실패에서도 이전 폼과 목록을 보이지 않는다', async () => {
+test('편집 중 접근 거절은 편집을 숨기고 목록으로 돌아가도 이전 폼과 목록을 보이지 않는다', async () => {
   let requests = 0
   let state: 'list' | 'forbidden' | 'unavailable' = 'list'
   server.use(
@@ -339,17 +372,16 @@ test('편집 중 접근 거절은 편집을 닫고 다음 조회 실패에서도
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input } = show('/tools')
+  const { queryClient } = show(`/tools/${tool.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: tool.name }))
-  expect(await screen.findByRole('heading', { name: 'Tool 정의 편집', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   state = 'forbidden'
   refocus()
   await waitFor(() => expect(requests).toBe(2))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('접근 권한이 없습니다.')
-  expect(screen.queryByRole('heading', { name: 'Tool 정의 편집', level: 2 })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: tool.name })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: `${tool.name} 편집`, level: 1 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: tool.name })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
 
   state = 'unavailable'
@@ -358,8 +390,8 @@ test('편집 중 접근 거절은 편집을 닫고 다음 조회 실패에서도
   const failure = await screen.findByRole('alert')
   expect(failure).toHaveTextContent('목록을 불러오지 못했습니다.')
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
-  expect(screen.queryByRole('heading', { name: 'Tool 정의 편집', level: 2 })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: tool.name })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: `${tool.name} 편집`, level: 1 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: tool.name })).not.toBeInTheDocument()
 })
 
 const rev2Tool: ToolOutput = {
@@ -378,7 +410,7 @@ const rev2Case: CaseOutput = {
   steps: [{ stepNo: 1, title: '새 단계', bodyMarkdown: '새 단계 내용' }],
 }
 
-test('Tool 편집은 연 시점 리비전으로 저장하고 STALE_REVISION 뒤 최신 리비전을 다시 읽는다', async () => {
+test('Tool 편집은 연 시점 리비전과 기준 표시로 저장하고 STALE_REVISION 뒤 최신 리비전을 다시 읽는다', async () => {
   let revision = 1
   let listRequests = 0
   let saved: unknown
@@ -395,10 +427,10 @@ test('Tool 편집은 연 시점 리비전으로 저장하고 STALE_REVISION 뒤 
       )
     }),
   )
-  const { queryClient, input } = show('/tools')
+  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: tool.name }))
-  expect(await screen.findByRole('heading', { name: 'Tool 정의 편집', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  expect(screen.getByText('기준 rev.1')).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
@@ -409,6 +441,7 @@ test('Tool 편집은 연 시점 리비전으로 저장하고 STALE_REVISION 뒤 
     expect(queryClient.getQueryData<ToolOutput[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
+  expect(screen.getByText('기준 rev.1')).toBeVisible()
 
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(saved).toBeDefined())
@@ -416,15 +449,17 @@ test('Tool 편집은 연 시점 리비전으로 저장하고 STALE_REVISION 뒤 
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('다른 곳에서 변경했습니다. 입력을 확인하고 최신 내용을 불러오세요.')
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
-  expect(screen.getByRole('heading', { name: 'Tool 정의 편집', level: 2 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   await waitFor(() => expect(listRequests).toBe(3))
 
   await input.click(screen.getByRole('button', { name: '취소' }))
-  await input.click(await screen.findByRole('button', { name: rev2Tool.name }))
-  expect(await screen.findByRole('heading', { name: 'Tool 정의 편집', level: 2 })).toBeVisible()
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+  await input.click(await screen.findByRole('link', { name: rev2Tool.name }))
+  expect(await screen.findByRole('heading', { name: `${rev2Tool.name} 편집`, level: 1 })).toBeVisible()
+  expect(screen.getByText('기준 rev.2')).toBeVisible()
   expect(screen.getByLabelText('이름')).toHaveValue(rev2Tool.name)
   expect(screen.getByLabelText('용도')).toHaveValue(rev2Tool.purpose)
-  expect(screen.getByLabelText('사용 방법')).toHaveValue(rev2Tool.bodyMarkdown)
+  expect(screen.getByLabelText('사용법')).toHaveValue(rev2Tool.bodyMarkdown)
 })
 
 test('Tool 저장이 STALE_REVISION으로 거절되면 폼을 유지한 채 목록을 무효화하고 다시 열면 최신 값을 보여 준다', async () => {
@@ -445,10 +480,9 @@ test('Tool 저장이 STALE_REVISION으로 거절되면 폼을 유지한 채 목�
       )
     }),
   )
-  const { queryClient, input } = show('/tools')
+  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: tool.name }))
-  const name = screen.getByLabelText('이름')
+  const name = await screen.findByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -458,11 +492,12 @@ test('Tool 저장이 STALE_REVISION으로 거절되면 폼을 유지한 채 목�
   await waitFor(() => expect(listRequests).toBe(2))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   await input.click(screen.getByRole('button', { name: '취소' }))
-  await input.click(await screen.findByRole('button', { name: rev2Tool.name }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+  await input.click(await screen.findByRole('link', { name: rev2Tool.name }))
   expect(screen.getByLabelText('이름')).toHaveValue(rev2Tool.name)
 })
 
-test('TC 편집은 연 시점 리비전으로 저장한다', async () => {
+test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async () => {
   let revision = 1
   let listRequests = 0
   let detailRequests = 0
@@ -481,36 +516,35 @@ test('TC 편집은 연 시점 리비전으로 저장한다', async () => {
       return HttpResponse.json(rev2Case)
     }),
   )
-  const { queryClient, input } = show('/tcs')
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: item.name }))
-  expect(await screen.findByRole('heading', { name: 'TC 편집', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  expect(screen.getByText('기준 rev.1')).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
   revision = 2
   refocus()
-  await waitFor(() => expect(listRequests).toBe(2))
   await waitFor(() => expect(detailRequests).toBe(2))
   await waitFor(() =>
     expect(queryClient.getQueryData<CaseOutput>(['test-case', user.id, project.id, item.id])?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
+  expect(screen.getByText('기준 rev.1')).toBeVisible()
+  expect(listRequests).toBe(0)
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(saved).toBeDefined())
   expect(saved).toMatchObject({ expectedRevision: 1, name: '변경한 이름' })
 })
 
-test('TC 편집 중 목록과 상세 재조회가 모두 실패해도 입력을 유지하고 닫으면 목록 실패 안내를 보여 준다', async () => {
+test('TC 편집 중 상세 일반 재조회 실패는 입력을 유지하고 취소하면 목록을 다시 읽는다', async () => {
   let failure = false
-  let listRequests = 0
+  let listFailure = false
   let detailRequests = 0
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), async () => {
-      listRequests += 1
-      if (!failure) return HttpResponse.json([item])
-      await held.pending
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
+      if (!listFailure) return HttpResponse.json([item])
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
@@ -520,38 +554,36 @@ test('TC 편집 중 목록과 상세 재조회가 모두 실패해도 입력을 
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input } = show('/tcs')
+  const { queryClient, input, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: item.name }))
-  expect(await screen.findByRole('heading', { name: 'TC 편집', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
   failure = true
   refocus()
-  await waitFor(() => expect(listRequests).toBe(2))
   await waitFor(() => expect(detailRequests).toBe(2))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   held.release()
-  await waitFor(() => expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('error'))
   await waitFor(() =>
     expect(queryClient.getQueryState(['test-case', user.id, project.id, item.id])?.status).toBe('error'),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
-  expect(screen.getByRole('heading', { name: 'TC 편집', level: 2 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  listFailure = true
   await input.click(screen.getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
   expect(await screen.findByRole('alert')).toHaveTextContent('목록을 불러오지 못했습니다.')
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
-  expect(screen.queryByRole('heading', { name: 'TC 편집', level: 2 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).not.toBeInTheDocument()
 })
 
-test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 오류를 보여 준다', async () => {
+test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록과 같은 오류를 보여 준다', async () => {
   let forbidden = false
   let detailRequests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([item])),
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => {
       detailRequests += 1
       if (!forbidden) return HttpResponse.json(caseOutput)
@@ -561,14 +593,272 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 오류�
       )
     }),
   )
-  const { queryClient, input } = show('/tcs')
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
-  await input.click(await screen.findByRole('button', { name: item.name }))
-  expect(await screen.findByRole('heading', { name: 'TC 편집', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
   forbidden = true
   refocus()
   await waitFor(() => expect(detailRequests).toBe(2))
-  expect(await screen.findByRole('alert')).toHaveTextContent('이 화면에 접근할 권한이 없습니다.')
-  expect(screen.queryByRole('heading', { name: 'TC 편집', level: 2 })).not.toBeInTheDocument()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('접근 권한이 없습니다.')
+  expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
+  expect(screen.queryByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
+})
+
+test('Tool의 네 칸이 비면 문구 네 개와 첫 오류 초점을 보이고 요청하지 않으며 고친 칸의 오류만 지운다', async () => {
+  const { queryClient, input } = show(`/tools/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByLabelText('이름')
+  expect(screen.getByRole('heading', { name: '새 Tool', level: 1 })).toBeVisible()
+  const requests: string[] = []
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/tools`), () => {
+      requests.push('create')
+      return HttpResponse.json({}, { status: 201 })
+    }),
+  )
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  expect(await screen.findByText('이름을 입력하세요')).toBeVisible()
+  expect(screen.getByText('용도를 입력하세요')).toBeVisible()
+  expect(screen.getByText('브라우저가 필요한지 선택하세요')).toBeVisible()
+  expect(screen.getByText('사용법을 입력하세요')).toBeVisible()
+  expect(screen.getByLabelText('이름')).toHaveFocus()
+  expect(screen.getByLabelText('이름')).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByLabelText('이름')).toHaveAttribute('aria-describedby', 'tool-name-error')
+  expect(screen.getByText('이름을 입력하세요')).toHaveAttribute('id', 'tool-name-error')
+  expect(screen.getByLabelText('용도')).toHaveAttribute('aria-describedby', 'tool-purpose-error')
+  expect(screen.getByRole('combobox', { name: '실행에 필요한 브라우저' })).toHaveAttribute(
+    'aria-describedby',
+    'tool-browser-error',
+  )
+  expect(screen.getByLabelText('사용법')).toHaveAttribute('aria-describedby', 'tool-body-error')
+  expect(requests).toEqual([])
+
+  await input.type(screen.getByLabelText('이름'), '이름')
+  expect(screen.queryByText('이름을 입력하세요')).not.toBeInTheDocument()
+  expect(screen.getByText('용도를 입력하세요')).toBeVisible()
+  expect(screen.getByText('브라우저가 필요한지 선택하세요')).toBeVisible()
+  expect(screen.getByText('사용법을 입력하세요')).toBeVisible()
+})
+
+test('Tool에서 사용법만 공백이면 사용법에 초점을 두고 요청하지 않는다', async () => {
+  const requests: string[] = []
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/tools`), () => {
+      requests.push('create')
+      return HttpResponse.json({}, { status: 201 })
+    }),
+  )
+  const { queryClient, input } = show(`/tools/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 Tool', level: 1 })
+  await input.type(screen.getByLabelText('이름'), '이름')
+  await input.type(screen.getByLabelText('용도'), '용도')
+  await input.click(screen.getByRole('combobox', { name: '실행에 필요한 브라우저' }))
+  await input.click(await screen.findByRole('option', { name: '불필요' }))
+  await input.type(screen.getByLabelText('사용법'), '   ')
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  expect(await screen.findByText('사용법을 입력하세요')).toBeVisible()
+  expect(screen.getByLabelText('사용법')).toHaveFocus()
+  expect(screen.queryByText('이름을 입력하세요')).not.toBeInTheDocument()
+  expect(requests).toEqual([])
+})
+
+test('사용법이 빈 기존 Tool을 열어 채운 뒤 저장하면 요청을 한 번만 보낸다', async () => {
+  const emptyBodyTool: ToolOutput = { ...tool, bodyMarkdown: '' }
+  let requests = 0
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([emptyBodyTool])),
+    http.put(endpoint(`/projects/${project.id}/tools/${emptyBodyTool.id}`), async ({ request }) => {
+      requests += 1
+      saved = await request.json()
+      return HttpResponse.json({ ...emptyBodyTool, bodyMarkdown: '채운 사용법', revision: 2 })
+    }),
+  )
+  const { queryClient, input, router } = show(`/tools/${emptyBodyTool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${emptyBodyTool.name} 편집`, level: 1 })).toBeVisible()
+  expect(screen.getByLabelText('사용법')).toHaveValue('')
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '이름만 고침')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  expect(await screen.findByText('사용법을 입력하세요')).toBeVisible()
+  expect(screen.getByLabelText('사용법')).toHaveFocus()
+  expect(requests).toBe(0)
+  await input.type(screen.getByLabelText('사용법'), '채운 사용법')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(requests).toBe(1))
+  expect(saved).toMatchObject({ bodyMarkdown: '채운 사용법', expectedRevision: 1 })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+})
+
+test('Tool 이름이 겹치면 이름 칸 아래에 오류를 보이고 입력을 남긴 채 이름에 초점을 둔다', async () => {
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/tools`), () =>
+      HttpResponse.json<ContractError>({ code: 'TOOL_NAME_TAKEN', reason: 'Taken', retryable: false }, { status: 409 }),
+    ),
+  )
+  const { queryClient, input } = show(`/tools/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 Tool', level: 1 })
+  await input.type(screen.getByLabelText('이름'), '주문 확인')
+  await input.type(screen.getByLabelText('용도'), '용도')
+  await input.click(screen.getByRole('combobox', { name: '실행에 필요한 브라우저' }))
+  await input.click(await screen.findByRole('option', { name: '필요' }))
+  await input.type(screen.getByLabelText('사용법'), '사용법')
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  const name = screen.getByLabelText('이름')
+  expect(await screen.findByText('이 프로젝트에 같은 이름의 Tool 정의가 있습니다.')).toBeVisible()
+  expect(name).toHaveValue('주문 확인')
+  expect(name).toHaveAttribute('aria-invalid', 'true')
+  expect(name).toHaveAttribute('aria-describedby', 'tool-name-error')
+  expect(name).toHaveFocus()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await input.type(name, ' 2')
+  expect(screen.queryByText('이 프로젝트에 같은 이름의 Tool 정의가 있습니다.')).not.toBeInTheDocument()
+  expect(name).not.toHaveAttribute('aria-invalid')
+  expect(name).toHaveValue('주문 확인 2')
+})
+
+test('저장 응답을 붙잡은 동안 다른 화면으로 가면 응답 뒤에도 그 화면에 머물고 목록은 무효화한다', async () => {
+  const held = holdResponse()
+  const put = holdResponse()
+  let sawRequest = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([item])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+      sawRequest = true
+      put.release()
+      await held.pending
+      return HttpResponse.json({ ...caseOutput, revision: 2 })
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await input.click(await screen.findByRole('link', { name: item.name }))
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await put.pending
+  expect(sawRequest).toBe(true)
+  const nav = screen.getByRole('navigation', { name: '사이드바' })
+  await input.click(within(nav).getByRole('link', { name: '받은 일' }))
+  expect(await screen.findByRole('heading', { name: '받은 일', level: 1 })).toBeVisible()
+  held.release()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.isInvalidated).toBe(true),
+  )
+  expect(router.state.location.pathname).toBe('/inbox')
+  expect(screen.getByRole('heading', { name: '받은 일', level: 1 })).toBeVisible()
+})
+
+test.each([
+  {
+    label: 'Tool',
+    path: `/tools/${tool.id}/edit?project=QB`,
+    title: `${tool.name} 편집`,
+    handlers: [http.get(endpoint(`/projects/${projectB.id}/tools`), () => HttpResponse.json([tool]))],
+  },
+  {
+    label: 'TC',
+    path: `/tcs/${item.id}/edit?project=QB`,
+    title: `${item.key} ${item.name} 편집`,
+    handlers: [
+      http.get(endpoint(`/projects/${projectB.id}/tools`), () => HttpResponse.json([])),
+      http.get(endpoint(`/projects/${projectB.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    ],
+  },
+])('$label 편집 주소를 새로 그려도 같은 항목과 프로젝트가 열린다', async ({ path, title, handlers }) => {
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])),
+    ...handlers,
+  )
+  const first = show(path)
+  await waitForProjects(first.queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible()
+  expect(screen.getByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  expect(screen.getByLabelText('이름')).toBeVisible()
+  first.view.unmount()
+  cleanup()
+
+  localStorage.setItem(`qarness-web:project:${user.id}`, project.id)
+  const second = show(path)
+  await waitForProjects(second.queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible()
+  expect(screen.getByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  expect(screen.getByLabelText('이름')).toBeVisible()
+})
+
+test('저장 중에는 같은 순간 두 번 눌러도 요청이 하나이고 버튼 초점을 유지한다', async () => {
+  const held = holdResponse()
+  const started = holdResponse()
+  let requests = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+      requests += 1
+      held.release()
+      await started.pending
+      return HttpResponse.json({ ...caseOutput, revision: 2 })
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const save = screen.getByRole('button', { name: '저장' })
+  save.focus()
+  await input.click(save)
+  await held.pending
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(save).toHaveFocus()
+  await input.click(save)
+  await input.keyboard('{Enter}')
+  expect(requests).toBe(1)
+  started.release()
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+})
+
+test('편집 화면에서 다른 프로젝트를 고르면 그 프로젝트의 목록으로 가고 같은 프로젝트는 그대로 남는다', async () => {
+  const requested: string[] = []
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${projectB.id}/tools`), () => {
+      requested.push('B tools')
+      return HttpResponse.json([])
+    }),
+  )
+  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+  const menu = await screen.findByRole('menu')
+  await input.click(within(menu).getByRole('menuitemradio', { name: project.name }))
+  expect(router.state.location.pathname).toBe(`/tools/${tool.id}/edit`)
+  expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+  expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+
+  await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+  const nextMenu = await screen.findByRole('menu')
+  await input.click(within(nextMenu).getByRole('menuitemradio', { name: projectB.name }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+  expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(projectB.key)
+  expect(await screen.findByRole('heading', { name: '등록된 Tool이 없습니다', level: 2 })).toBeVisible()
+  expect(requested).toEqual(['B tools'])
+})
+
+test.each([
+  { kind: 'tool', path: '/tools/new' },
+  { kind: 'tc', path: '/tcs/new' },
+  { kind: 'tool', path: `/tools/${tool.id}/edit` },
+  { kind: 'tc', path: `/tcs/${item.id}/edit` },
+])('$path 주소의 프로젝트에 접근할 수 없으면 목록과 같은 프로젝트 없음 안내를 보인다', async ({ path }) => {
+  const { queryClient } = show(`${path}?project=NOACCESS`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
+  expect(screen.getByText('사이드바에서 다른 프로젝트를 선택하세요.')).toBeVisible()
   expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
 })

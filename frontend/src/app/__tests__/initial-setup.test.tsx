@@ -150,7 +150,7 @@ test.each([
   expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeVisible()
 })
 
-test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다', async () => {
+test('Tool 만들기에서 브라우저 세션을 고르지 않으면 만들지 않고 고친 칸의 오류만 지운다', async () => {
   const saved = vi.fn()
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
@@ -161,21 +161,24 @@ test('Tool의 브라우저 세션을 고르지 않으면 저장하지 않는다'
     }),
   )
   const { input } = show('/tools')
-  await input.click(await screen.findByRole('button', { name: 'Tool 만들기' }))
+  await input.click(await screen.findByRole('link', { name: 'Tool 만들기' }))
+  expect(await screen.findByRole('heading', { name: '새 Tool', level: 1 })).toBeVisible()
   await input.type(screen.getByLabelText('이름'), '브라우저')
   await input.type(screen.getByLabelText('용도'), '화면 확인')
-  const browser = screen.getByRole('combobox', { name: '브라우저 세션' })
-  await input.click(screen.getByRole('button', { name: '저장' }))
+  const browser = screen.getByRole('combobox', { name: '실행에 필요한 브라우저' })
+  await input.click(screen.getByRole('button', { name: '만들기' }))
   const message = await screen.findByText('브라우저가 필요한지 선택하세요')
   expect(message).toBeVisible()
+  expect(screen.getByText('사용법을 입력하세요')).toBeVisible()
   expect(browser).toHaveAttribute('aria-invalid', 'true')
   expect(browser).toHaveAttribute('aria-describedby', message.id)
   expect(browser).toHaveFocus()
   expect(saved).not.toHaveBeenCalled()
   await input.click(browser)
-  expect(await screen.findByRole('listbox', { name: '브라우저 세션' })).toBeVisible()
-  await input.click(await screen.findByRole('option', { name: '필요 없음' }))
+  expect(await screen.findByRole('listbox', { name: '실행에 필요한 브라우저' })).toBeVisible()
+  await input.click(await screen.findByRole('option', { name: '불필요' }))
   expect(screen.queryByText('브라우저가 필요한지 선택하세요')).not.toBeInTheDocument()
+  expect(screen.getByText('사용법을 입력하세요')).toBeVisible()
   expect(browser).not.toHaveAttribute('aria-invalid')
   expect(browser).not.toHaveAttribute('aria-describedby')
   expect(saved).not.toHaveBeenCalled()
