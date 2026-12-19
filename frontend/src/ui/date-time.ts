@@ -7,13 +7,16 @@ export function formatDateTime(value: string) {
   return `${day} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
 }
 
-export function formatShortDateTime(value: string) {
-  const date = new Date(value)
-  return `${date.getMonth() + 1}. ${date.getDate()}. ${two(date.getHours())}:${two(date.getMinutes())}`
-}
-
 export function formatDate(value: string, reference = new Date()) {
   const date = new Date(value)
   const day = `${date.getMonth() + 1}. ${date.getDate()}.`
   return date.getFullYear() === reference.getFullYear() ? day : `${date.getFullYear()}. ${day}`
+}
+
+export function formatShortDateTime(value: string, reference = new Date()) {
+  const date = new Date(value)
+  const day = `${date.getMonth() + 1}. ${date.getDate()}.`
+  const time = `${two(date.getHours())}:${two(date.getMinutes())}`
+  const short = `${day} ${time}`
+  return date.getFullYear() === reference.getFullYear() ? short : `${date.getFullYear()}. ${short}`
 }

@@ -371,9 +371,9 @@ test('선택 목록이 열려 있으면 단축키를 처리하지 않는다', as
     http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json({ items: [] })),
   )
   const { input } = renderAt(`/proposals?project=${project.id}`)
-  await input.click(await screen.findByRole('combobox', { name: '대상' }))
-  const listbox = await screen.findByRole('listbox', { name: '대상' })
-  const notPrevented = fireEvent.keyDown(within(listbox).getByRole('option', { name: 'TC' }), {
+  await input.click(await screen.findByRole('combobox', { name: '제출' }))
+  const listbox = await screen.findByRole('listbox', { name: '제출' })
+  const notPrevented = fireEvent.keyDown(within(listbox).getByRole('option', { name: '작성 Agent' }), {
     key: 'b',
     ctrlKey: true,
   })
