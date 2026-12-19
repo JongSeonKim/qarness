@@ -159,34 +159,94 @@
   }
 }
 
-#public-help {
-  @apply mx-auto flex w-full max-w-4xl flex-col gap-6;
-}
-
 #help-fallback {
   @apply p-6;
 }
 
+#help-fallback[hidden] {
+  display: none;
+}
+
+#public-help {
+  @apply flex w-full flex-col gap-4;
+}
+
 #public-help section {
-  @apply flex flex-col gap-3;
+  @apply flex flex-col gap-4;
 }
 
-#public-help h2 {
-  @apply text-lg font-semibold;
+#public-help h1,
+.help-page-title {
+  @apply text-lg leading-7 font-semibold;
 }
 
-#public-help h1 {
-  @apply text-[20px] leading-[28px] font-semibold;
+#public-help h2,
+.help-topic-title {
+  @apply text-base leading-6 font-semibold;
 }
 
-#public-help pre {
-  @apply overflow-x-auto rounded-md bg-zinc-100 p-3 text-sm;
+#public-help h3,
+.help-symptom-title {
+  @apply text-base leading-6 font-semibold;
 }
 
-#public-help dd + dt {
-  @apply mt-3;
+.help-detail-title-app {
+  @apply text-sm leading-5 font-semibold;
 }
 
-#public-help dt {
-  @apply font-semibold;
+.help-content a {
+  @apply text-link underline underline-offset-4;
+}
+
+.help-symptom {
+  @apply flex min-w-0 flex-col gap-2.5;
+}
+
+.help-symptom-app {
+  gap: 8px;
+}
+
+.help-detail {
+  @apply grid grid-cols-[110px_minmax(0,1fr)] gap-x-[10px] gap-y-[10px];
+}
+
+.help-symptom-app .help-detail {
+  row-gap: 8px;
+}
+
+.help-detail dt {
+  @apply text-xs leading-4 font-semibold;
+}
+
+.help-detail dd {
+  @apply min-w-0 text-sm leading-5 break-words;
+}
+
+.help-detail dd > div + div {
+  margin-top: 2px;
+}
+
+.help-detail code {
+  @apply bg-muted rounded-[6px] px-1 py-0.5;
+}
+
+.help-command-box {
+  @apply border-border bg-card flex w-full max-w-[1200px] flex-col gap-1.5 rounded-[10px] border p-4;
+}
+
+.help-command-name {
+  @apply text-sm leading-5 font-medium;
+}
+
+.help-command-entry,
+.help-single-command {
+  @apply font-mono text-xs leading-4 break-words whitespace-pre-wrap;
+}
+
+.help-command-intro {
+  @apply text-sm leading-5;
+}
+
+.help-guidance {
+  @apply flex flex-col gap-4 text-sm leading-5;
 }
