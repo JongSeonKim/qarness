@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
@@ -172,7 +172,7 @@ function DateTimeField({
 }) {
   const inputId = useId()
   return (
-    <div className="flex w-full max-w-full min-w-0 shrink-0 flex-col gap-2 min-[641px]:w-[184px]">
+    <div className="flex w-full max-w-full min-w-0 shrink-0 flex-col gap-2 md:w-[184px]">
       <label htmlFor={inputId} className="text-sm leading-5 font-medium">
         {label}
       </label>
@@ -207,7 +207,7 @@ function DateTimeField({
   )
 }
 
-export function Audit({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
+export function Audit({ userId, reloadSession }: { userId: string; reloadSession: () => Promise<void> }) {
   const [reference] = useState(() => new Date())
   const [applied, setApplied] = useState(() => ({ ...buildQuery(emptyValues, reference), version: 0 }))
   const [event, setEvent] = useState('')
@@ -226,15 +226,17 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
   const resultFocus = useRef<HTMLParagraphElement>(null)
   const moreButton = useRef<HTMLButtonElement>(null)
   const focusAfterQuery = useRef<{ element: Element | null } | null>(null)
-  const focusAfterAction = useRef<HTMLElement | null>(null)
-  const handledSessionError = useRef<string | null>(null)
+  const focusAfterAction = useRef<{ button: HTMLElement; target: 'summary' | 'more' } | null>(null)
+  const handledSessionError = useRef<{ error: Error; updatedAt: number } | null>(null)
   const periodErrorId = useId()
+  const queryClient = useQueryClient()
 
   const usersQuery = useQuery({ queryKey: ['users', userId], queryFn: ({ signal }) => users(signal), retry: false })
   const projectsQuery = useQuery({ ...projectList(userId), retry: false })
 
+  const auditQueryKey = ['audit-events', userId, applied] as const
   const query = useInfiniteQuery({
-    queryKey: ['audit-events', userId, applied],
+    queryKey: auditQueryKey,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) => auditEvents(applied.filters, pageParam, signal),
     getNextPageParam: (page) => page.nextCursor,
@@ -249,18 +251,21 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
   const retrying = retryingError !== null
 
   useEffect(() => {
-    if (!sessionError || handledSessionError.current === sessionError) return
-    handledSessionError.current = sessionError
-    void refreshSession()
-  }, [refreshSession, sessionError])
+    const error = query.error
+    if (!sessionError || !error) return
+    const handled = handledSessionError.current
+    if (handled?.error === error && handled.updatedAt === query.errorUpdatedAt) return
+    handledSessionError.current = { error, updatedAt: query.errorUpdatedAt }
+    void reloadSession()
+  }, [query.error, query.errorUpdatedAt, reloadSession, sessionError])
 
   useEffect(() => {
     if (query.isFetching || retrying) return
     if (focusAfterAction.current) {
-      const button = focusAfterAction.current
+      const action = focusAfterAction.current
       focusAfterAction.current = null
-      if (button.isConnected || !focusLost()) return
-      if (moreButton.current?.isConnected) moreButton.current.focus()
+      if (action.button.isConnected || !focusLost()) return
+      if (action.target === 'more' && moreButton.current?.isConnected) moreButton.current.focus()
       else resultFocus.current?.focus()
       return
     }
@@ -343,10 +348,6 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
       </section>
     )
   }
-  if (sessionError) {
-    return <section className="flex flex-col gap-4">{header}</section>
-  }
-
   const userOptions = usersQuery.isError ? [] : (usersQuery.data ?? [])
   const projects = projectsQuery.isError ? [] : (projectsQuery.data ?? [])
   const projectNames = projectLabels(projects)
@@ -358,27 +359,28 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
   }
 
   const items = query.data?.pages.flatMap((page) => page.items) ?? []
-  const failed = query.isError && !nextPageError
+  const failed =
+    (query.isError && !nextPageError) || sessionError !== null || (nextPageError && errorCode === 'INVALID_PAYLOAD')
   const failure = failed ? query.error : retryingError
   const hasResults = !query.isPending && !failed && !retrying
   const lockedButtonClass = 'aria-disabled:opacity-50'
 
   function retryFailed(button: HTMLButtonElement) {
     if (query.isFetching || retryingError || focusAfterAction.current || !query.error) return
-    focusAfterAction.current = button
+    focusAfterAction.current = { button, target: 'summary' }
     setRetryingError(query.error)
-    void query.refetch().finally(() => setRetryingError(null))
+    void queryClient.resetQueries({ queryKey: auditQueryKey, exact: true }).finally(() => setRetryingError(null))
   }
 
   function retryNextPage(button: HTMLButtonElement) {
     if (query.isFetchingNextPage || focusAfterAction.current) return
-    focusAfterAction.current = button
+    focusAfterAction.current = { button, target: 'more' }
     void query.fetchNextPage()
   }
 
   function loadNextPage(button: HTMLButtonElement) {
     if (query.isFetchingNextPage || focusAfterAction.current) return
-    focusAfterAction.current = button
+    focusAfterAction.current = { button, target: 'more' }
     void query.fetchNextPage()
   }
 
@@ -413,7 +415,7 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
             invalid={periodError !== null}
             describedBy={periodErrorId}
           />
-          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
+          <SelectField className="w-full max-w-full shrink-0 md:w-[156px]">
             이벤트
             <Select value={event || ALL} onValueChange={(value) => setEvent(value === ALL ? '' : value)}>
               <SelectTrigger aria-label="이벤트" className="w-full">
@@ -429,7 +431,7 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
               </SelectContent>
             </Select>
           </SelectField>
-          <label className="w-full max-w-full shrink-0 min-[641px]:w-[184px]">
+          <label className="w-full max-w-full shrink-0 md:w-[184px]">
             요청 ID
             <div className="relative w-full min-w-0">
               <Input
@@ -446,7 +448,7 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
           </label>
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
+          <SelectField className="w-full max-w-full shrink-0 md:w-[156px]">
             결과
             <Select value={outcome || ALL} onValueChange={(value) => setOutcome(value === ALL ? '' : value)}>
               <SelectTrigger aria-label="결과" className="w-full">
@@ -462,7 +464,7 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
               </SelectContent>
             </Select>
           </SelectField>
-          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
+          <SelectField className="w-full max-w-full shrink-0 md:w-[156px]">
             사용자
             <Select
               value={selectedUserId || ALL}
@@ -482,7 +484,7 @@ export function Audit({ userId, refreshSession }: { userId: string; refreshSessi
               </SelectContent>
             </Select>
           </SelectField>
-          <SelectField className="w-full max-w-full shrink-0 min-[641px]:w-[156px]">
+          <SelectField className="w-full max-w-full shrink-0 md:w-[156px]">
             프로젝트
             <Select
               value={selectedProjectId || ALL}

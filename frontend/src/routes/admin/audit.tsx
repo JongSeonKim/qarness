@@ -8,10 +8,10 @@ export const Route = createFileRoute('/admin/audit')({
   component: function AdminAudit() {
     const {
       query: { data },
-      refresh,
+      reload,
     } = useSession()
     if (data?.state !== 'full') return null
     if (!data.user.isAdmin) return <AccessDenied />
-    return <Audit key={data.user.id} userId={data.user.id} refreshSession={refresh} />
+    return <Audit key={data.user.id} userId={data.user.id} reloadSession={reload} />
   },
 })

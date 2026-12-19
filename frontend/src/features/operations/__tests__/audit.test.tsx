@@ -568,7 +568,7 @@ test('다시 시도 중에는 버튼에 초점을 두고 중복 요청을 막으
       calls += 1
       if (calls === 1) return contractError('UNAVAILABLE', 503)
       await held.pending
-      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: null })
+      return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'next_page' })
     }),
   )
   const { input } = showRoute()
@@ -584,9 +584,10 @@ test('다시 시도 중에는 버튼에 초점을 두고 중복 요청을 막으
     held.release()
     await Promise.resolve()
   })
-  const summary = await screen.findByText('최근 30일 · 감사 기록 1건')
+  const summary = await screen.findByText('최근 30일 · 감사 기록 1건 이상')
   expect(summary).toBeVisible()
   await waitFor(() => expect(summary).toHaveFocus())
+  expect(screen.getByRole('button', { name: '더 보기' })).not.toHaveFocus()
 })
 
 test('더 보기 중에는 버튼에 초점을 두고 중복 요청을 막으며 마지막 쪽이면 요약으로 옮긴다', async () => {
@@ -707,6 +708,103 @@ test('더 보기가 403이면 읽은 기록을 내리고 접근 거절 안내를
   const denied = await screen.findByRole('alert')
   expect(within(denied).getByText('접근 권한이 없습니다.')).toBeVisible()
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
+})
+
+test('더 보기가 422면 이전 행을 내리고 첫 조회 실패 안내를 보여 주며 다시 시도는 첫 쪽부터 조회한다', async () => {
+  let page = 0
+  const queries: URLSearchParams[] = []
+  server.use(
+    http.get(endpoint('/audit-events'), ({ request }): HttpResponse<AuditPage | ContractError> => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      page += 1
+      if (page === 1) return HttpResponse.json<AuditPage>({ items: [audit], nextCursor: 'next_page' })
+      if (page === 2) return contractError('INVALID_PAYLOAD', 422)
+      return HttpResponse.json<AuditPage>({
+        items: [{ ...audit, id: 'b4aa07f7-3a62-40ee-99aa-5066043b4914', event: 'login' }],
+        nextCursor: null,
+      })
+    }),
+  )
+  const { input } = showRoute()
+  expect(await screen.findByText('최근 30일 · 감사 기록 1건 이상')).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('불러오지 못했습니다.')
+  expect(alert).toHaveTextContent('필터 값과 기간을 확인하세요.')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('최근 30일')
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  const summary = await screen.findByText('최근 30일 · 감사 기록 1건')
+  expect(summary).toBeVisible()
+  await waitFor(() => expect(summary).toHaveFocus())
+  expect(queries.at(-1)!.has('cursor')).toBe(false)
+  const table = await screen.findByRole('table', { name: '감사 기록' })
+  expect(auditRow(table, 'login').row).toBeVisible()
+  expect(within(table).queryByText(auditEventLabels[audit.event])).not.toBeInTheDocument()
+})
+
+test('감사 조회가 계속 401이고 /me가 정상이면 세션 확인을 한 번만 하고 실패 안내를 보여 준다', async () => {
+  let meCalls = 0
+  let auditCalls = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return HttpResponse.json(admin)
+    }),
+    http.get(endpoint('/audit-events'), () => {
+      auditCalls += 1
+      return contractError('SESSION_EXPIRED', 401)
+    }),
+  )
+  const { input } = showRoute()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('불러오지 못했습니다.')
+  expect(alert).toHaveTextContent('연결 상태를 확인한 뒤 목록을 다시 불러오세요.')
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
+  await waitFor(() => expect(meCalls).toBeGreaterThanOrEqual(2))
+  await waitFor(() => expect(auditCalls).toBe(1))
+  const checkedMe = meCalls
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  })
+  expect(meCalls).toBe(checkedMe)
+  expect(auditCalls).toBe(1)
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(auditCalls).toBe(2))
+  await waitFor(() => expect(meCalls).toBe(checkedMe + 1))
+  expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  })
+  expect(meCalls).toBe(checkedMe + 1)
+  expect(auditCalls).toBe(2)
+})
+
+test('감사 조회가 401이고 /me가 503이면 반복하지 않고 서버 상태 안내를 보여 준다', async () => {
+  let meCalls = 0
+  let auditCalls = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return meCalls === 1 ? HttpResponse.json(admin) : contractError('UNAVAILABLE', 503)
+    }),
+    http.get(endpoint('/audit-events'), () => {
+      auditCalls += 1
+      return contractError('SESSION_EXPIRED', 401)
+    }),
+  )
+  showRoute()
+  expect(await screen.findByRole('heading', { name: '서버 상태를 확인할 수 없습니다' })).toBeVisible()
+  await waitFor(() => expect(meCalls).toBeGreaterThanOrEqual(2))
+  const checkedMe = meCalls
+  const checkedAudit = auditCalls
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  })
+  expect(meCalls).toBe(checkedMe)
+  expect(auditCalls).toBe(checkedAudit)
 })
 
 test('권한이 사라지면 이전 결과와 조회 조건을 함께 내리고 접근 거절 안내를 보여 준다', async () => {
