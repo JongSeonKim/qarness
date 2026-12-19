@@ -370,6 +370,18 @@ function SidebarMenuLabel({ className, ...props }: React.ComponentProps<'span'>)
   return <span className={cn('truncate', compact && 'sr-only', className)} {...props} />
 }
 
+interface SidebarTopState {
+  compact: boolean
+  sheet: boolean
+  closeMobile: () => void
+}
+
+function SidebarTopSlot({ children }: { children: (state: SidebarTopState) => React.ReactNode }) {
+  const { compact, sheet } = useSidebarAppearance()
+  const { closeMobile } = useSidebar()
+  return <>{children({ compact, sheet, closeMobile })}</>
+}
+
 export {
   Sidebar,
   SidebarContent,
@@ -378,5 +390,6 @@ export {
   SidebarMenuItem,
   SidebarMenuLabel,
   SidebarProvider,
+  SidebarTopSlot,
   SidebarTrigger,
 }

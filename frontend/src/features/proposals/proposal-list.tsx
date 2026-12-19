@@ -2,8 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { InboxIcon } from 'lucide-react'
 
-import { projectList } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
+import type { ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -17,14 +17,21 @@ export function ProposalsPage({
   userId,
   search,
   change,
+  project,
+  projects,
+  projectsLoading,
+  projectsError,
+  missingProject,
 }: {
   userId: string
   search: ProposalSearch
   change: (next: ProposalSearch) => void
+  project: ProjectView | null
+  projects: ProjectView[] | undefined
+  projectsLoading: boolean
+  projectsError: unknown
+  missingProject: boolean
 }) {
-  const projects = useQuery(projectList(userId))
-  const project =
-    projects.data?.find(({ id }) => id === search.project) ?? (!search.project ? projects.data?.[0] : undefined)
   const { tab, entity, submitterKind, targetId } = search
   const proposals = useQuery({
     ...proposalList(userId, project?.id ?? '', { tab, entity, submitterKind, targetId }),
@@ -48,29 +55,22 @@ export function ProposalsPage({
   return (
     <section className="stack flex-1">
       <h1>제안</h1>
-      {projects.isPending && <p role="status">프로젝트를 불러오는 중</p>}
-      {projects.isError && <p role="alert">{proposalError(projects.error)}</p>}
-      {projects.data?.length === 0 && <p>접근할 수 있는 프로젝트가 없습니다.</p>}
-      {!!projects.data?.length && (
+      {projectsLoading && <p role="status">프로젝트를 불러오는 중</p>}
+      {!!projectsError && <p role="alert">{proposalError(projectsError)}</p>}
+      {!missingProject && projects?.length === 0 && <p>접근할 수 있는 프로젝트가 없습니다.</p>}
+      {missingProject && (
+        <Empty className="border border-solid">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <InboxIcon aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>프로젝트를 찾을 수 없습니다.</EmptyTitle>
+            <EmptyDescription>사이드바에서 다른 프로젝트를 선택하세요.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+      {project && (
         <div className="flex flex-wrap gap-3">
-          <SelectField>
-            프로젝트
-            <Select
-              value={project?.id ?? ''}
-              onValueChange={(value) => change({ ...search, project: value, targetId: undefined })}
-            >
-              <SelectTrigger aria-label="프로젝트" className="w-full">
-                <SelectValue placeholder="프로젝트 선택" />
-              </SelectTrigger>
-              <SelectContent aria-label="프로젝트">
-                {projects.data.map(({ id, name }) => (
-                  <SelectItem key={id} value={id}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </SelectField>
           <SelectField>
             대상
             <Select

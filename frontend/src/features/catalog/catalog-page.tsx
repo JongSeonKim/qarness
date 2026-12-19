@@ -4,11 +4,10 @@ import { Clock, InboxIcon, type LucideIcon, TriangleAlert } from 'lucide-react'
 import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
-import { catalogError, projectList, testCases, tools } from '@/api/catalog'
+import { catalogError, testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
-import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { noProject } from './project-messages'
 import { CaseEditor, CaseForm } from './test-cases'
@@ -208,36 +207,37 @@ function CatalogItems({ userId, project, kind }: { userId: string; project: Proj
   )
 }
 
-export function CatalogPage({ kind, user, selected }: { kind: Kind; user: CurrentUser; selected?: string }) {
-  const projects = useQuery(projectList(user.id))
-  const [preference, select] = useState(selected)
-  const project =
-    projects.data?.find((item) => item.key === preference) ?? (!preference ? projects.data?.[0] : undefined)
+export function CatalogPage({
+  kind,
+  user,
+  project,
+  projects,
+  projectsError,
+  missingProject,
+}: {
+  kind: Kind
+  user: CurrentUser
+  project: ProjectView | null
+  projects: ProjectView[] | undefined
+  projectsError: unknown
+  missingProject: boolean
+}) {
   return (
     <section className="stack flex-1">
       <h1>{kind === 'tc' ? 'TC 목록' : 'Tool 목록'}</h1>
-      {projects.isError && <p role="alert">{catalogError(projects.error)}</p>}
-      {projects.data?.length === 0 && (
-        <p>
-          {noProject(user.isAdmin)} {user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
-        </p>
-      )}
-      {!!projects.data?.length && (
-        <SelectField>
-          프로젝트
-          <Select value={project?.key ?? ''} onValueChange={select}>
-            <SelectTrigger aria-label="프로젝트" className="w-full">
-              <SelectValue placeholder="프로젝트 선택" />
-            </SelectTrigger>
-            <SelectContent aria-label="프로젝트">
-              {projects.data.map((item) => (
-                <SelectItem key={item.id} value={item.key}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SelectField>
+      {!!projectsError && <p role="alert">{catalogError(projectsError)}</p>}
+      {missingProject ? (
+        <CatalogNotice
+          icon={InboxIcon}
+          title="프로젝트를 찾을 수 없습니다."
+          description="사이드바에서 다른 프로젝트를 선택하세요."
+        />
+      ) : (
+        projects?.length === 0 && (
+          <p>
+            {noProject(user.isAdmin)} {user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+          </p>
+        )
       )}
       {project && <CatalogItems key={project.id} userId={user.id} project={project} kind={kind} />}
     </section>
