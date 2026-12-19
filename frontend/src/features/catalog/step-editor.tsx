@@ -360,7 +360,12 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
           ) : (
             <>
               <div className="@container min-w-0" onDragLeave={clearDropIfOutside}>
-                <ol className="flex min-w-0 flex-col gap-2" onDragOver={dragOverList} onDrop={dropOnList}>
+                <ol
+                  className="flex min-w-0 flex-col gap-2"
+                  onDragEnter={dragOverList}
+                  onDragOver={dragOverList}
+                  onDrop={dropOnList}
+                >
                   {steps.map((step, index) => {
                     const selected = selectedKey === step.key
                     const saved = initialSteps?.[index]
@@ -386,6 +391,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                           'relative flex min-h-12 min-w-0 flex-wrap items-center gap-1 rounded-[10px] border p-[5px_6px]',
                           selected ? 'border-ring bg-muted' : 'border-border bg-card',
                         )}
+                        onDragEnter={(event) => dragOverRow(event, step.key)}
                         onDragOver={(event) => dragOverRow(event, step.key)}
                         onDrop={(event) => dropOnRow(event, step.key)}
                       >
@@ -433,14 +439,14 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                             )}
                           </span>
                         )}
-                        <div className="flex shrink-0 items-center gap-1 @max-[448px]:basis-full @max-[448px]:justify-end">
+                        <div className="flex shrink-0 flex-wrap items-center gap-1 @max-[448px]:basis-full @max-[448px]:justify-end">
                           <Button
                             variant="ghost"
                             size="icon"
                             type="button"
                             aria-label={`S${index + 1} 위로`}
                             aria-disabled={locked || index === 0 || undefined}
-                            disabled={!locked && index === 0}
+                            className={index === 0 ? 'aria-disabled:opacity-50' : undefined}
                             onClick={() => moveStep(step.key, -1)}
                           >
                             <ArrowUp aria-hidden="true" />
@@ -451,7 +457,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                             type="button"
                             aria-label={`S${index + 1} 아래로`}
                             aria-disabled={locked || index === steps.length - 1 || undefined}
-                            disabled={!locked && index === steps.length - 1}
+                            className={index === steps.length - 1 ? 'aria-disabled:opacity-50' : undefined}
                             onClick={() => moveStep(step.key, 1)}
                           >
                             <ArrowDown aria-hidden="true" />
