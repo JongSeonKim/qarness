@@ -42,9 +42,16 @@ body.entry main {
   gap: 16px;
   max-width: 400px;
   margin: auto;
-  border: 0;
+  padding: 23px;
+  border: 1px solid #e4e4e7;
   border-radius: 14px;
-  box-shadow: inset 0 0 0 1px #e4e4e7;
+}
+
+@media (max-height: 700px) {
+  body.entry:has(.entry-toast:not(:empty)) {
+    padding-bottom: 92px;
+    min-height: calc(100vh + 68px);
+  }
 }
 
 h1 {
@@ -135,16 +142,17 @@ body.entry .entry-action {
 
 body.entry .entry-copy {
   align-self: flex-start;
+  padding: 0 9px 0 7px;
 }
 
 body.entry .entry-command {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 7px 9px;
+  border: 1px solid #e4e4e7;
   border-radius: 8px;
   background: #f4f4f5;
-  box-shadow: inset 0 0 0 1px #e4e4e7;
 }
 
 body.entry .entry-command-name {
@@ -188,10 +196,10 @@ body.entry .entry-toast {
   align-items: center;
   width: min(320px, calc(100vw - 32px));
   height: 52px;
-  padding: 0 16px;
+  padding: 0 13px;
+  border: 1px solid #e4e4e7;
   border-radius: 10px;
   background: #fff;
-  box-shadow: inset 0 0 0 1px #e4e4e7;
   font-size: 14px;
   line-height: 20px;
   color: #09090b;

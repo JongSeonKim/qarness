@@ -98,55 +98,42 @@
       ;(() => {
         const toast = document.querySelector('[role="status"]')
         const copyButtons = document.querySelectorAll('.entry-copy')
-        const iconTimers = new WeakMap()
-        const iconVersions = new WeakMap()
+        let copyId = 0
+        let buttonTimer
         let toastTimer
-        let toastVersion = 0
 
-        function showToast(message, duration) {
-          const version = ++toastVersion
-          clearTimeout(toastTimer)
-          toast.textContent = message
-          if (duration) {
-            toastTimer = setTimeout(() => {
-              if (toastVersion === version) toast.textContent = ''
-            }, duration)
-          }
-        }
-
-        function showCopied(button) {
-          const copyIcon = button.querySelector('[data-icon="copy"]')
-          const checkIcon = button.querySelector('[data-icon="check"]')
-          const label = button.querySelector('.entry-copy-label')
-          const name = button.dataset.copyName
-          copyIcon.hidden = true
-          checkIcon.hidden = false
-          label.textContent = '복사됨'
-          button.setAttribute('aria-label', `복사됨, ${name}`)
-          const version = (iconVersions.get(button) ?? 0) + 1
-          iconVersions.set(button, version)
-          clearTimeout(iconTimers.get(button))
-          iconTimers.set(
-            button,
-            setTimeout(() => {
-              if (iconVersions.get(button) !== version) return
-              copyIcon.hidden = false
-              checkIcon.hidden = true
-              label.textContent = '명령 복사'
-              button.setAttribute('aria-label', `명령 복사, ${name}`)
-            }, 1500),
-          )
+        function resetButton(button) {
+          button.querySelector('[data-icon="copy"]').hidden = false
+          button.querySelector('[data-icon="check"]').hidden = true
+          button.querySelector('.entry-copy-label').textContent = '명령 복사'
+          button.setAttribute('aria-label', `명령 복사, ${button.dataset.copyName}`)
         }
 
         for (const button of copyButtons) {
           button.addEventListener('click', async () => {
+            const id = ++copyId
+            clearTimeout(buttonTimer)
+            clearTimeout(toastTimer)
+            toast.textContent = ''
+            for (const each of copyButtons) resetButton(each)
             const command = button.closest('.entry-command').querySelector('code').textContent
             try {
               await navigator.clipboard.writeText(command)
-              showCopied(button)
-              showToast('명령을 복사했습니다.', 4000)
+              if (id !== copyId) return
+              const copyIcon = button.querySelector('[data-icon="copy"]')
+              const checkIcon = button.querySelector('[data-icon="check"]')
+              copyIcon.hidden = true
+              checkIcon.hidden = false
+              button.querySelector('.entry-copy-label').textContent = '복사됨'
+              button.setAttribute('aria-label', `복사됨, ${button.dataset.copyName}`)
+              buttonTimer = setTimeout(() => resetButton(button), 1500)
+              toast.textContent = '명령을 복사했습니다.'
+              toastTimer = setTimeout(() => {
+                toast.textContent = ''
+              }, 4000)
             } catch {
-              showToast('명령을 선택해 직접 복사하세요.')
+              if (id !== copyId) return
+              toast.textContent = '명령을 선택해 직접 복사하세요.'
             }
           })
         }
