@@ -60,12 +60,13 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
     const form = event.currentTarget
     const data = new FormData(form)
     const submittedEmail = formText(data, 'email')
+    const submittedPassword = formText(data, 'password')
     setPending(true)
     setNotice(null)
     setRetryAt(null)
     setEmail(submittedEmail)
     try {
-      await login({ email: submittedEmail, password: formText(data, 'password') })
+      await login({ email: submittedEmail, password: submittedPassword })
       form.reset()
       await refresh()
     } catch (error) {
@@ -82,6 +83,13 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
         focusAfterRender.current = 'notice'
       } else if (error instanceof AccountError && error.code === 'INVALID_CREDENTIALS') {
         setNotice({ kind: 'danger', message: '이메일 또는 암호가 올바르지 않습니다.' })
+        focusAfterRender.current = 'password'
+      } else if (
+        error instanceof AccountError &&
+        error.code === 'INVALID_PAYLOAD' &&
+        Array.from(submittedPassword).length > 1024
+      ) {
+        setNotice({ kind: 'danger', message: '암호는 1,024자까지 입력할 수 있습니다.' })
         focusAfterRender.current = 'password'
       } else {
         setNotice({ kind: 'danger', message: '로그인하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.' })
