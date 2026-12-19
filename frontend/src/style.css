@@ -142,15 +142,6 @@
   .muted {
     @apply text-muted-foreground;
   }
-  .top-bar {
-    @apply flex min-h-12 flex-wrap items-center justify-between gap-4 border-b border-zinc-200 bg-white px-6 py-2;
-  }
-  .top-bar nav {
-    @apply flex flex-wrap items-center gap-4;
-  }
-  .content {
-    @apply mx-auto w-full max-w-5xl p-6;
-  }
   .dialog-overlay {
     @apply fixed inset-0 z-10 bg-zinc-950/40;
   }
