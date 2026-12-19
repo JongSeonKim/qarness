@@ -19,6 +19,7 @@ from backend.app.catalog import model as catalog_model
 from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.guide.service import guides
 from backend.app.proposal.crud import proposals as proposal_crud
+from backend.app.proposal.domain import replay
 from backend.app.proposal.model import Proposal, RequestReplay
 from backend.app.user.crud import author_keys as author_keys_crud
 from backend.app.user.model import Account, AccountPermission, AccountProject, AuthorKey
@@ -96,7 +97,7 @@ async def workspace(administrator: UUID, isolated_db: async_sessionmaker[AsyncSe
             actor_id=administrator,
         )
         await tools.create_tool(
-            db, outside.id, tools.ToolContent('Hidden', 'Hidden tool', False, ''), actor_id=administrator
+            db, outside.id, tools.ToolContent('Hidden', 'Hidden tool', False, 'Guide'), actor_id=administrator
         )
         db.add(
             catalog_model.SutTarget(
@@ -299,7 +300,7 @@ async def test_page_is_bounded_before_fetching(
             await tools.create_tool(
                 db,
                 workspace.project,
-                tools.ToolContent(f'Tool {index}', 'Use this', False, ''),
+                tools.ToolContent(f'Tool {index}', 'Use this', False, 'Guide'),
                 actor_id=workspace.owner,
             )
     body = {'project_id': str(workspace.project)}
@@ -832,7 +833,7 @@ async def _seed_page(db: AsyncSession, actor: UUID, listing: str, ids: list[int]
                 name=f'Tool {id_}',
                 purpose='page cursor',
                 requires_browser_session=False,
-                body_markdown='',
+                body_markdown='Guide',
                 created_by=actor,
             )
             for id_ in ids
@@ -1059,7 +1060,10 @@ async def test_author_cursor_does_not_carry_project_access(
     """Reauthorize project access when a previously issued cursor is sent for the next page."""
     async with isolated_db.begin() as db:
         await tools.create_tool(
-            db, workspace.project, tools.ToolContent('Another tool', 'Pagination', False, ''), actor_id=workspace.owner
+            db,
+            workspace.project,
+            tools.ToolContent('Another tool', 'Pagination', False, 'Guide'),
+            actor_id=workspace.owner,
         )
     body = {'project_id': str(workspace.project), 'size': 1}
     async with client_for_console() as client:
@@ -1101,6 +1105,78 @@ async def test_author_digest_preserves_uuid_string_case(
         assert (await db.scalars(select(Proposal.project_id))).one() == project_id
         expected = sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode())
         assert (await db.scalars(select(RequestReplay.body_digest))).one() == expected.digest()
+
+
+async def test_author_reads_blank_tool_usage(
+    workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Return stored blank Tool usage through both author read tools."""
+    async with isolated_db.begin() as db:
+        blank = await tools.create_tool(
+            db,
+            workspace.project,
+            tools.ToolContent('Blank usage', 'Existing tool', False, ''),
+            actor_id=workspace.owner,
+        )
+    project = {'project_id': str(workspace.project)}
+    async with client_for_console() as client:
+        detail = await client.post(f'{_PATH}/tool_get', headers=workspace.headers, json=project | {'id': str(blank.id)})
+        listing = await client.post(f'{_PATH}/tool_list', headers=workspace.headers, json=project)
+    assert detail.status_code == 200 and not detail.json()['body']['bodyMarkdown']
+    assert listing.status_code == 200
+    entry = next(item for item in listing.json()['items'] if item['id'] == str(blank.id))
+    assert not entry['body']['bodyMarkdown']
+
+
+async def test_submission_rejects_blank_tool_usage_and_preserves_replay(
+    workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Reject a direct blank Tool usage submission but replay an existing receipt."""
+    body = workspace.proposal() | {'replacement': _TOOL | {'name': 'Draft tool', 'bodyMarkdown': ''}}
+    async with client_for_console() as client:
+        rejected = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=body)
+    assert_contract_error(rejected, 422, 'INVALID_PAYLOAD')
+    async with isolated_db() as db:
+        assert await db.scalar(select(Proposal.id)) is None
+        assert await db.scalar(select(RequestReplay.proposal_id)) is None
+
+    proposal_id = uuid4()
+    async with isolated_db.begin() as db:
+        db.add(
+            Proposal(
+                id=proposal_id,
+                project_id=workspace.project,
+                proposal_key='P-1',
+                author_id=workspace.personal,
+                submitter_kind='author_agent',
+                origin_round_id=None,
+                entity='tool',
+                operation='create',
+                target_id=None,
+                target_key=None,
+                base_revision=None,
+                replacement=body['replacement'],
+                reason=body['reason'],
+                submitted_at=sessions.now_utc(),
+                state='pending',
+            )
+        )
+        db.add(
+            RequestReplay(
+                owner_id=workspace.owner,
+                operation='proposal_submit',
+                key_digest=sha256(workspace.headers['Idempotency-Key'].encode()).digest(),
+                body_digest=replay.body_digest(body),
+                proposal_id=proposal_id,
+            )
+        )
+    async with client_for_console() as client:
+        replayed = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=body)
+    assert replayed.status_code == 200
+    assert replayed.json() == {'proposal_id': str(proposal_id), 'state': 'pending'}
+    async with isolated_db() as db:
+        assert (await db.scalars(select(Proposal.id))).all() == [proposal_id]
+        assert (await db.scalars(select(RequestReplay.proposal_id))).all() == [proposal_id]
 
 
 @pytest.mark.parametrize(('stage', 'matches', 'status', 'code', 'retryable'), _VECTORS['author_server_errors'])
