@@ -5,7 +5,7 @@ from backend.app.catalog.service import projects as catalog_projects
 from backend.app.console.schema import TemporaryPassword, User
 from backend.app.console.service import write_access
 from backend.app.system.service import audit
-from backend.app.user.service import accounts, passwords
+from backend.app.user.service import accounts, author_keys, passwords
 from backend.app.user.service import sessions as user_sessions
 from backend.app.user.service.accounts import (
     AccountEmailInUseError,
@@ -97,6 +97,33 @@ async def reissue_password(
         )
 
 
+async def reactivate_user(
+    identity: user_sessions.SessionIdentity,
+    user_id: UUID,
+    body: ReissuePassword,
+    sessions: SessionFactory,
+    event_id: UUID,
+) -> TemporaryPassword:
+    actor_id = identity.account_id
+    temporary, hashed = await passwords.new_temporary()
+    async with (
+        _audit_rejection(sessions, event_id, actor_id, event='account_enabled', subject_id=user_id),
+        request_transaction(sessions) as db,
+    ):
+        locked = await accounts.lock_accounts(db, [actor_id, user_id])
+        await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
+        return await _reactivate_user(
+            db,
+            user_id,
+            locked,
+            actor_id=actor_id,
+            version=body.expected_version,
+            temporary=temporary,
+            hashed=hashed,
+            request_id=event_id,
+        )
+
+
 @asynccontextmanager
 async def _audit_rejection(
     sessions: SessionFactory,
@@ -175,6 +202,36 @@ async def _reissue_password(
     new_version = await reset_temporary(db, target.id, hashed=hashed, now=now)
     audit.record_account_event(
         db, request_id=request_id, event='password_reset_admin', source='s13', actor_id=actor_id, subject_id=target_id
+    )
+    return TemporaryPassword(
+        user_id=target_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=new_version
+    )
+
+
+async def _reactivate_user(
+    db: AsyncSession,
+    target_id: UUID,
+    targets: LockedAccounts,
+    *,
+    actor_id: UUID,
+    version: int,
+    temporary: str,
+    hashed: str,
+    request_id: UUID,
+) -> TemporaryPassword:
+    if target_id == actor_id:
+        raise ContractFailureError('FORBIDDEN')
+    target = targets.get(target_id)
+    if target is None or not await is_web_account(db, target_id):
+        raise ContractFailureError('NOT_FOUND')
+    if target.status != 'disabled' or target.session_epoch != version:
+        raise ContractFailureError('STALE_REVISION')
+    now = now_utc()
+    await author_keys.revoke_owner_keys(db, target_id, now=now)
+    await accounts.activate(db, target.id)
+    new_version = await reset_temporary(db, target.id, hashed=hashed, now=now)
+    audit.record_account_event(
+        db, request_id=request_id, event='account_enabled', source='s13', actor_id=actor_id, subject_id=target_id
     )
     return TemporaryPassword(
         user_id=target_id, temporary_password=temporary, expires_at=now + TEMPORARY_TTL, version=new_version
