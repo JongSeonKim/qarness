@@ -32,6 +32,12 @@ const member: CurrentUser = {
   adminCounts: null,
 }
 const project: ProjectView = { id: '22222222-2222-4222-8222-222222222222', key: 'QA', name: '웹 검사', tcCount: 1 }
+const secondProject: ProjectView = {
+  id: '33333333-3333-4333-8333-333333333333',
+  key: 'QB',
+  name: '모바일 검사',
+  tcCount: 0,
+}
 const provider: EnvironmentView['providers']['codex'] = {
   cliVersion: null,
   revision: 0,
@@ -198,6 +204,24 @@ function expectRow(row: HTMLElement, title: string, status: '완료' | '미완�
   expect(within(row).getByRole('img', { name: status })).toBeVisible()
 }
 
+function expectNoAction(row: HTMLElement) {
+  expect(within(row).queryByRole('link')).not.toBeInTheDocument()
+  expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+}
+
+function expectBlockedButtons(
+  rows: readonly [HTMLElement, HTMLElement, HTMLElement, HTMLElement],
+  device: string,
+  round = device,
+) {
+  const connect = within(rows[2]).getByRole('button', { name: '실행 환경 연결하기' })
+  expect(connect).toBeDisabled()
+  expect(connect).toHaveAccessibleDescription(device)
+  const create = within(rows[3]).getByRole('button', { name: '새 회차' })
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription(round)
+}
+
 test('프로젝트가 없는 관리자는 네 항목을 순서대로 보고 프로젝트를 만들 수 있다', async () => {
   const list = await showChecklist(person, [])
   const rows = checklistRows(list)
@@ -208,16 +232,11 @@ test('프로젝트가 없는 관리자는 네 항목을 순서대로 보고 프�
   expect(within(rows[0]).getByText('프로젝트가 아직 없습니다.', { exact: true })).toBeVisible()
   expect(within(rows[0]).getByRole('link', { name: '프로젝트 만들기' })).toHaveAttribute('href', '/admin/projects/new')
   expect(rows[1].textContent).toBe('TC')
-  expect(within(rows[1]).queryByRole('link')).not.toBeInTheDocument()
+  expectNoAction(rows[1])
   for (const row of rows.slice(2)) {
     expect(within(row).getByText('프로젝트가 아직 없습니다.', { exact: true })).toBeVisible()
   }
-  const connect = within(rows[2]).getByRole('button', { name: '실행 환경 연결하기' })
-  expect(connect).toBeDisabled()
-  expect(connect).toHaveAccessibleDescription('프로젝트가 아직 없습니다.')
-  const create = within(rows[3]).getByRole('button', { name: '새 회차' })
-  expect(create).toBeDisabled()
-  expect(create).toHaveAccessibleDescription('프로젝트가 아직 없습니다.')
+  expectBlockedButtons(rows, '프로젝트가 아직 없습니다.')
   expect(within(list).queryByText('완료')).not.toBeInTheDocument()
   expect(within(list).queryByText('미완료')).not.toBeInTheDocument()
 })
@@ -231,15 +250,13 @@ test('프로젝트가 없는 일반 사용자는 동작 없이 안내만 본다'
   expectRow(rows[3], '첫 회차', '미완료')
   const noProjects = '참여한 프로젝트가 없습니다. 관리자에게 프로젝트 접근 권한을 요청하세요.'
   expect(within(rows[0]).getByText(noProjects, { exact: true })).toBeVisible()
-  expect(within(rows[0]).queryByRole('link')).not.toBeInTheDocument()
-  expect(within(rows[0]).queryByRole('button')).not.toBeInTheDocument()
+  expectNoAction(rows[0])
   expect(rows[1].textContent).toBe('TC')
+  expectNoAction(rows[1])
   for (const row of rows.slice(2)) {
     expect(within(row).getByText(noProjects, { exact: true })).toBeVisible()
-    const button = within(row).getByRole('button')
-    expect(button).toBeDisabled()
-    expect(button).toHaveAccessibleDescription(noProjects)
   }
+  expectBlockedButtons(rows, noProjects)
 })
 
 test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안내한다', async () => {
@@ -247,7 +264,7 @@ test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안�
   const rows = checklistRows(list)
   expectRow(rows[0], '프로젝트', '완료')
   expect(within(rows[0]).getByText('웹 검사', { exact: true })).toBeVisible()
-  expect(within(rows[0]).queryByRole('link')).not.toBeInTheDocument()
+  expectNoAction(rows[0])
   expectRow(rows[1], 'TC', '미완료')
   expect(within(rows[1]).getByText('이 프로젝트에 TC가 없습니다.', { exact: true })).toBeVisible()
   const authorGuide = within(rows[1]).getByText(/작성 Agent로 TC를 제안받으려면/)
@@ -257,53 +274,72 @@ test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안�
   for (const row of rows.slice(2)) {
     expectRow(row, row === rows[2] ? '실행 환경' : '첫 회차', '미완료')
     expect(within(row).getByText('먼저 TC를 하나 이상 준비하세요.', { exact: true })).toBeVisible()
-    const button = within(row).getByRole('button')
-    expect(button).toBeDisabled()
-    expect(button).toHaveAccessibleDescription('먼저 TC를 하나 이상 준비하세요.')
   }
+  expectBlockedButtons(rows, '먼저 TC를 하나 이상 준비하세요.')
 })
 
 test('프로젝트와 TC가 있으면 TC 행은 완료로 표시하고 동작을 두지 않는다', async () => {
-  const second: ProjectView = {
-    id: '33333333-3333-4333-8333-333333333333',
-    key: 'QB',
-    name: '모바일 검사',
-    tcCount: 0,
-  }
-  const list = await showChecklist(person, [project, second])
+  const list = await showChecklist(person, [project, secondProject])
   const rows = checklistRows(list)
   expectRow(rows[0], '프로젝트', '완료')
   expect(within(rows[0]).getByText('웹 검사, 모바일 검사', { exact: true })).toBeVisible()
-  expect(within(rows[0]).queryByRole('link')).not.toBeInTheDocument()
+  expectNoAction(rows[0])
   expectRow(rows[1], 'TC', '완료')
   expect(rows[1].textContent).toBe('TC')
-  expect(within(rows[1]).queryByRole('link')).not.toBeInTheDocument()
-  expect(within(rows[1]).queryByRole('button')).not.toBeInTheDocument()
+  expectNoAction(rows[1])
   expectRow(rows[2], '실행 환경', '미완료')
   expect(within(rows[2]).getByText('이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', { exact: true })).toBeVisible()
-  const connect = within(rows[2]).getByRole('button', { name: '실행 환경 연결하기' })
-  expect(connect).toBeDisabled()
-  expect(connect).toHaveAccessibleDescription('이 환경에서는 아직 실행 환경을 연결할 수 없습니다.')
   expectRow(rows[3], '첫 회차', '미완료')
   expect(within(rows[3]).getByText('이 환경에서는 아직 회차를 만들 수 없습니다.', { exact: true })).toBeVisible()
-  const create = within(rows[3]).getByRole('button', { name: '새 회차' })
-  expect(create).toBeDisabled()
-  expect(create).toHaveAccessibleDescription('이 환경에서는 아직 회차를 만들 수 없습니다.')
+  expectBlockedButtons(
+    rows,
+    '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.',
+    '이 환경에서는 아직 회차를 만들 수 없습니다.',
+  )
 })
 
-test('TC가 있어도 홈은 프로젝트 목록 외에 TC 목록을 요청하지 않는다', async () => {
+test('두 번째 프로젝트에만 TC가 있으면 TC 행을 완료로 표시한다', async () => {
+  const list = await showChecklist(person, [
+    { ...project, tcCount: 0 },
+    { ...secondProject, tcCount: 2 },
+  ])
+  const rows = checklistRows(list)
+  expectRow(rows[1], 'TC', '완료')
+  expect(rows[1].textContent).toBe('TC')
+  expectNoAction(rows[1])
+})
+
+test('TC가 없는 프로젝트가 둘이면 첫 프로젝트 key로 TC를 만든다', async () => {
+  const list = await showChecklist(person, [
+    { ...project, tcCount: 0 },
+    { ...secondProject, tcCount: 0 },
+  ])
+  const rows = checklistRows(list)
+  expectRow(rows[1], 'TC', '미완료')
+  expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', '/tcs?project=QA')
+})
+
+test('프로젝트가 둘이어도 홈은 프로젝트 목록 외에 TC 목록을 요청하지 않는다', async () => {
   const requested = vi.fn()
+  const record = () => {
+    requested()
+    return HttpResponse.json([])
+  }
   server.use(
-    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
-      requested()
-      return HttpResponse.json([])
-    }),
+    http.get(endpoint('/projects'), () =>
+      HttpResponse.json([
+        { ...project, tcCount: 1 },
+        { ...secondProject, tcCount: 1 },
+      ]),
+    ),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), record),
+    http.get(endpoint(`/projects/${secondProject.id}/test-cases`), record),
   )
   const { client } = show('/')
   await waitForProjects(client, person.id)
   const list = await screen.findByRole('list')
-  expect(within(list).getByText('TC', { exact: true })).toBeVisible()
+  const rows = checklistRows(list)
+  expectRow(rows[1], 'TC', '완료')
   expect(requested).not.toHaveBeenCalled()
 })
 

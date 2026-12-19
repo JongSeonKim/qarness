@@ -19,14 +19,14 @@ function ChecklistStatus({ complete }: { complete: boolean }) {
 
 function ChecklistRow({
   complete,
-  current,
+  current = false,
   title,
   description,
   descriptionId,
   action,
 }: {
   complete: boolean
-  current: boolean
+  current?: boolean
   title: string
   description?: ReactNode
   descriptionId?: string
@@ -72,7 +72,7 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
   const first = projects[0]
   const hasCase = projects.some((project) => project.tcCount > 0)
   const blocked = !first ? noProject(user.isAdmin) : !hasCase ? '먼저 TC를 하나 이상 준비하세요.' : null
-  const current: number = !first ? 0 : !hasCase ? 1 : 2
+  const current = !first ? 0 : !hasCase ? 1 : 2
   return (
     <section className="stack">
       <h1>홈</h1>
@@ -100,7 +100,11 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
               <>
                 <span>이 프로젝트에 TC가 없습니다.</span>
                 <span className="block">
-                  작성 Agent로 TC를 제안받으려면 <Link to="/account">계정 설정</Link>의 작성 키가 필요합니다.
+                  작성 Agent로 TC를 제안받으려면{' '}
+                  <Link to="/account" className="underline">
+                    계정 설정
+                  </Link>
+                  의 작성 키가 필요합니다.
                 </span>
               </>
             ) : undefined
@@ -129,7 +133,6 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
         />
         <ChecklistRow
           complete={false}
-          current={current === 3}
           title="첫 회차"
           description={blocked ?? '이 환경에서는 아직 회차를 만들 수 없습니다.'}
           descriptionId="start-round"
