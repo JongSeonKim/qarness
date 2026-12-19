@@ -10,7 +10,8 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { DecidedProposalList } from './proposal-decided-list'
-import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
+import { proposalError } from './proposal-labels'
+import { PendingProposalList } from './proposal-pending-list'
 import { type ProposalSearch, proposalSearch } from './proposal-search'
 
 const ALL = '__all__'
@@ -249,30 +250,7 @@ export function ProposalsPage({
             (tab === 'decided' ? (
               <DecidedProposalList items={proposals.data.items} project={project} search={search} />
             ) : (
-              <ul className="stack">
-                {proposals.data.items.map((row) => (
-                  <li key={row.proposalId} className="stack rounded-md border bg-white p-3">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Link
-                        to="/proposals/$proposalId"
-                        params={{ proposalId: row.proposalId }}
-                        search={{ ...search, project: project.id }}
-                        className="font-semibold"
-                      >
-                        {row.proposalKey} {row.name}
-                      </Link>
-                      <span className="rounded-full bg-zinc-100 px-2 py-1 text-xs">
-                        {submitterLabels[row.submitterKind]}
-                      </span>
-                      <span>{stateLabels[row.state]}</span>
-                      <span className="muted">
-                        {entityLabels[row.entity]} {row.operation === 'create' ? '생성' : '수정'}
-                      </span>
-                    </div>
-                    <p>{row.reason}</p>
-                  </li>
-                ))}
-              </ul>
+              <PendingProposalList items={proposals.data.items} project={project} search={search} />
             ))}
         </>
       )}

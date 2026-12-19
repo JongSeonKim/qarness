@@ -141,7 +141,7 @@ test('프로젝트를 읽는 동안 제안 목록을 조회하지 않고 불러�
     projects.release()
   }
   await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
   expect(requests).toEqual([{ path: listPath, projectsReleased: true }])
   expect(screen.queryByText('프로젝트를 불러오는 중')).not.toBeInTheDocument()
 })
@@ -177,7 +177,7 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
     }),
   )
   const input = await showList('/proposals')
-  await input.click(await screen.findByRole('link', { name: 'P-18 브라우저' }))
+  await input.click(await screen.findByRole('link', { name: 'P-18' }))
   expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
   expect(screen.getByText('작성 Agent')).toBeVisible()
   expect(screen.getByRole('heading', { name: '사용 방법' })).toBeVisible()
@@ -489,7 +489,7 @@ test('고른 프로젝트가 없는 프로젝트 주소에서는 안내를 보�
   await input.click(screen.getByRole('button', { name: '프로젝트 선택' }))
   const menu = await screen.findByRole('menu')
   await input.click(within(menu).getByRole('menuitemradio', { name: project.name }))
-  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
   expect(router.state.location.search).toMatchObject({ project: project.id })
   await act(() =>
     router.navigate({
@@ -552,7 +552,7 @@ test.each([
     expect(requests).toEqual(['tool', '전체', 'tool', '전체'])
 
     reactivate()
-    expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
     expect(requests).toEqual(['tool', '전체', 'tool', '전체', 'tool'])
   } finally {
     filtered.release()
@@ -601,12 +601,12 @@ test('이전 조건의 전체 조회가 늦게 끝나도 새 조건에서 찾은
     await input.click(
       within(screen.getByRole('group', { name: '제안 종류' })).getByRole('button', { name: 'Tool 제안' }),
     )
-    await screen.findByRole('link', { name: 'P-18 브라우저' })
+    await screen.findByRole('link', { name: 'P-18' })
     await act(async () => {
       unfiltered.release()
       await responded.pending
     })
-    expect(screen.getByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+    expect(screen.getByRole('link', { name: 'P-18' })).toBeVisible()
     expect(screen.queryByText('불러오는 중')).not.toBeInTheDocument()
     expect(requests).toEqual(['tc', '전체', 'tool'])
   } finally {
@@ -625,7 +625,7 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
   )
   const { queryClient, input, router } = show(`/proposals?targetId=${applied.id}`)
   await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
   expect(requests).toEqual([{ tab: 'pending', targetId: applied.id }])
   const kinds = screen.getByRole('group', { name: '제안 종류' })
   const states = screen.getByRole('group', { name: '제안 상태' })
@@ -694,7 +694,7 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
   await waitFor(() => expect(toolButton).toHaveFocus())
 
   await input.click(within(states).getByRole('button', { name: '대기 1' }))
-  expect(await screen.findByRole('link', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('link', { name: 'P-18' })).toBeVisible()
   expectSearch({ tab: 'pending', entity: 'tool', submitterKind: 'author_agent' })
   expect(requests.at(-1)).toEqual({ tab: 'pending', entity: 'tool', submitterKind: 'author_agent' })
 })
@@ -726,6 +726,93 @@ test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', a
   expect(await screen.findByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
   expect(keys[0]).toMatch(/^[0-9a-f-]+$/)
   expect(keys).toEqual([keys[0], keys[0]])
+})
+
+test('대기 목록은 같은 대상의 수정 제안을 한 카드로 묶고 새 제안은 따로 표시한다', async () => {
+  const pendingBase: ProposalSummary = {
+    ...decidedBase,
+    state: 'pending',
+    canDecide: true,
+    decidedBy: null,
+    decidedAt: null,
+  }
+  const firstUpdate: ProposalSummary = {
+    ...pendingBase,
+    proposalId: '77777777-7777-4777-8777-777777777777',
+    proposalKey: 'P-17',
+    operation: 'update',
+    targetId: applied.id,
+    targetKey: 'TC-107',
+    baseRevision: 2,
+    name: '환불 이력 조회',
+    reason: '첫 번째 수정 제안입니다.',
+    submittedAt: localDateTime(currentYear, 12, 15, 14, 19),
+  }
+  const secondUpdate: ProposalSummary = {
+    ...firstUpdate,
+    proposalId: '88888888-8888-4888-8888-888888888888',
+    proposalKey: 'P-24',
+    baseRevision: 3,
+    reason: '두 번째 수정 제안입니다.',
+    submittedAt: localDateTime(currentYear, 12, 15, 14, 25),
+  }
+  const created: ProposalSummary = {
+    ...pendingBase,
+    proposalId: '99999999-9999-4999-8999-999999999999',
+    proposalKey: 'P-22',
+    name: '장바구니 할인 한도 확인',
+    reason: '새로 만드는 제안입니다.',
+    baseRevision: null,
+    targetId: null,
+    targetKey: null,
+    submittedAt: localDateTime(currentYear - 1, 12, 15, 14, 21),
+  }
+  const toolUpdate: ProposalSummary = {
+    ...firstUpdate,
+    proposalId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    proposalKey: 'P-25',
+    entity: 'tool',
+    targetKey: '브라우저',
+    name: '브라우저',
+    reason: 'Tool 수정 제안입니다.',
+  }
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), ({ request }) => {
+      const tab = new URL(request.url).searchParams.get('tab')
+      return HttpResponse.json<ProposalList>({
+        items: tab === 'pending' ? [firstUpdate, created, secondUpdate, toolUpdate] : [],
+      })
+    }),
+  )
+  await showList('/proposals')
+  const updatedTable = await screen.findByRole('table', { name: 'TC · TC-107 · 환불 이력 조회' })
+  const updatedCard = updatedTable.closest('article')!
+  expect(within(updatedCard).getByText('대기 2')).toBeVisible()
+  expect(
+    within(updatedTable)
+      .getAllByRole('link')
+      .map((link) => link.textContent),
+  ).toEqual(['P-17', 'P-24'])
+  const updatedRows = within(updatedTable).getAllByRole('row')
+  expect(updatedRows[1]).toHaveTextContent('rev.2')
+  expect(updatedRows[2]).toHaveTextContent('rev.3')
+  expect(within(updatedTable).getByText('첫 번째 수정 제안입니다.')).toBeVisible()
+
+  const createdTable = screen.getByRole('table', { name: '새 TC · 장바구니 할인 한도 확인' })
+  const createdCard = createdTable.closest('article')!
+  expect(within(createdCard).getByText('대기 1')).toBeVisible()
+  const createdRow = within(createdTable).getAllByRole('row')[1]!
+  expect(createdRow).toHaveTextContent('P-22')
+  expect(createdRow).toHaveTextContent('새로 만듦')
+  expect(createdRow).toHaveTextContent('작성 Agent')
+  const time = within(createdRow).getByText(new RegExp(`${currentYear - 1}\\. 12\\. 15\\.`))
+  expect(time.tagName).toBe('TIME')
+  expect(time).toHaveAttribute('dateTime', localDateTime(currentYear - 1, 12, 15, 14, 21))
+  expect(time).toHaveAttribute('title', `${currentYear - 1}. 12. 15. 14:21:00`)
+
+  const toolTable = screen.getByRole('table', { name: 'Tool · 브라우저' })
+  expect(within(toolTable.closest('article')!).getByText('대기 1')).toBeVisible()
+  expect(screen.getAllByRole('table')).toEqual([updatedTable, createdTable, toolTable])
 })
 
 test('결정 완료 목록은 승인된 새 제안·수정·거절된 새 제안과 결정 시각을 표시하고 대기 건수를 보여 준다', async () => {
