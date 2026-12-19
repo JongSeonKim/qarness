@@ -20,6 +20,7 @@ import type {
   ToolOutput,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -537,9 +538,7 @@ test('상단 화면 전환 목록은 사이드바와 같은 순서로 링크를 
 
   server.use(
     http.get(endpoint('/me'), () => HttpResponse.json(member)),
-    http.get('*/settings/help', () =>
-      HttpResponse.html('<article id="public-help"><h1>도움말</h1><p>도움말 본문</p></article>'),
-    ),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   const help = show('/settings/help')
   await waitForProjects(help.queryClient, member.id)

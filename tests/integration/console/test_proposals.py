@@ -196,6 +196,8 @@ async def test_decision_contract(
     """Apply the contract's approval, rejection, stale and rollback vectors through HTTP."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors, entity, operation, base, head, state)
+        if condition == 'blank_usage':
+            proposal.replacement = _TOOL | {'bodyMarkdown': ''}
         if condition == 'name_taken':
             await _asset(db, project_actors, 'tool', 1)
         elif condition == 'audit_failure':
@@ -437,6 +439,31 @@ async def test_detail_shows_distinct_current_and_base_snapshots(
         assert (detail['base']['revision'], detail['current']['revision']) == (1, 3)
         assert (detail['base']['purpose'], detail['current']['purpose']) == ('Baseline 1', 'Baseline 3')
         assert detail['replacement'] == _TOOL and detail['canDecide']
+
+
+async def test_blank_usage_tool_reads_in_proposal_detail(
+    project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Expose stored blank Tool usage in proposal snapshots and replacement."""
+    async with isolated_db.begin() as db:
+        tool = await tools.create_tool(
+            db,
+            project_actors.project,
+            tools.ToolContent(_TOOL['name'], _TOOL['purpose'], _TOOL['requiresBrowserSession'], ''),
+            actor_id=project_actors.writer,
+        )
+        proposal = await _seed_proposal(
+            db, project_actors, 'tool', 'update', 1, None, existing_target=(tool.id, tool.key)
+        )
+        proposal.replacement = _TOOL | {'bodyMarkdown': ''}
+    headers = await issue_session_headers(isolated_db, project_actors.writer)
+    async with client_for_console() as client:
+        response = await client.get(f'{API}/proposals/{proposal.id}', headers=headers)
+    assert response.status_code == 200
+    detail = response.json()
+    assert not detail['base']['bodyMarkdown']
+    assert not detail['current']['bodyMarkdown']
+    assert not detail['replacement']['bodyMarkdown']
 
 
 async def test_pending_orders_by_submission_and_filters_target(

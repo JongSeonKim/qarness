@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -417,13 +418,12 @@ test.each([
 test('상단바 도움말은 같은 공개 본문을 일반 세션의 앱 틀 안에서 연다', async () => {
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
-    http.get('*/settings/help', () =>
-      HttpResponse.html('<article id="public-help"><h1>도움말</h1><p>공개 설치 안내</p></article>'),
-    ),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   const { input } = show('/')
   await input.click(await screen.findByRole('link', { name: '도움말' }))
-  expect(await screen.findByText('공개 설치 안내')).toBeVisible()
+  expect(await screen.findByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
+  expect(screen.getByLabelText('증상 검색')).toBeVisible()
   expect(screen.getByRole('link', { name: '도움말' })).toHaveAttribute('aria-current', 'page')
   expect(
     within(screen.getByRole('navigation', { name: '사이드바' })).getByRole('link', { name: '홈' }),
@@ -438,10 +438,11 @@ test('제한 세션의 도움말은 암호 변경 창 대신 공개 본문을 �
         { status: 403 },
       ),
     ),
-    http.get('*/settings/help', () => HttpResponse.html('<article id="public-help"><h1>도움말</h1></article>')),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   show('/settings/help')
   expect(await screen.findByRole('heading', { name: '도움말' })).toBeVisible()
+  expect(screen.getByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
   expect(screen.queryByRole('navigation', { name: '계정' })).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: '암호 바꾸기' })).not.toBeInTheDocument()
 })

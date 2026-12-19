@@ -10,7 +10,9 @@ type SessionData =
 
 function clearSessionData(client: QueryClient) {
   // Keep the active identity observer; its data is replaced by the caller.
-  client.removeQueries({ predicate: (query) => query.queryKey[0] !== sessionKey[0] })
+  client.removeQueries({
+    predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',
+  })
   client.getMutationCache().clear()
 }
 
@@ -39,13 +41,16 @@ const sessionQuery = queryOptions<SessionData>({
   retry: false,
 })
 
-export function useSession() {
+export function useSession(enabled = true) {
   const client = useQueryClient()
-  const session = useQuery(sessionQuery)
+  const session = useQuery({ ...sessionQuery, enabled })
   async function refresh() {
     await client.cancelQueries()
     clearSessionData(client)
     await client.resetQueries({ queryKey: sessionQuery.queryKey })
+  }
+  async function reload() {
+    await client.invalidateQueries({ queryKey: sessionQuery.queryKey })
   }
   async function expire() {
     const cancelled = client.cancelQueries()
@@ -57,5 +62,5 @@ export function useSession() {
     await logout()
     await refresh()
   }
-  return { query: session, refresh, expire, signOut }
+  return { query: session, refresh, reload, expire, signOut }
 }
