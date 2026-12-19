@@ -4,7 +4,7 @@ import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { CatalogPage } from '@/features/catalog/catalog-page'
 import { RevisionDetail } from '@/features/catalog/revision-detail'
-import { revisionSearch } from '@/features/catalog/revision-search'
+import { revisionDetailTarget, revisionSearch } from '@/features/catalog/revision-search'
 
 export const Route = createFileRoute('/tcs')({
   validateSearch: revisionSearch,
@@ -13,9 +13,17 @@ export const Route = createFileRoute('/tcs')({
       query: { data },
     } = useSession()
     const { project: currentProject, projects, projectsError, missingProject } = useProject()
-    const { projectId, item, rev } = Route.useSearch()
-    if (data?.state === 'full' && projectId && item && rev)
-      return <RevisionDetail userId={data.user.id} projectId={projectId} item={item} revision={rev} kind="tc" />
+    const detail = revisionDetailTarget(Route.useSearch())
+    if (data?.state === 'full' && detail)
+      return (
+        <RevisionDetail
+          userId={data.user.id}
+          projectId={detail.projectId}
+          item={detail.item}
+          revision={detail.revision}
+          kind="tc"
+        />
+      )
     return data?.state === 'full' ? (
       <CatalogPage
         user={data.user}

@@ -127,9 +127,6 @@
   [role='alert'] {
     @apply text-red-700;
   }
-  [data-radix-popper-content-wrapper]:has(> [data-slot='tooltip-content']) {
-    pointer-events: none;
-  }
 }
 
 @layer components {

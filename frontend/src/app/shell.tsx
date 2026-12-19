@@ -166,7 +166,10 @@ function ProjectMenuItem({
   return (
     <DropdownMenuRadioItem
       value={project.id}
-      className={cn(menuRowClass, current && 'bg-muted font-semibold')}
+      className={cn(
+        menuRowClass,
+        current && 'bg-muted focus:bg-sidebar-accent data-[highlighted]:bg-sidebar-accent font-semibold',
+      )}
       onSelect={() => onSelect(project)}
     >
       <span className="min-w-0 flex-1 truncate">{project.name}</span>
@@ -230,10 +233,14 @@ function ProjectSwitcher({
   return (
     <DropdownMenu>
       {compact && project ? (
-        <Tooltip>
+        <Tooltip disableHoverableContent>
           <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-          <TooltipContent side="right" align="center">
-            {project.name}
+          <TooltipContent
+            side="right"
+            align="center"
+            className="max-w-[min(20rem,calc(100vw-58px))] break-words whitespace-normal"
+          >
+            <span className="min-w-0 break-words">{project.name}</span>
           </TooltipContent>
         </Tooltip>
       ) : (
@@ -241,7 +248,22 @@ function ProjectSwitcher({
       )}
       <DropdownMenuContent align="start" side="bottom" sideOffset={4} collisionPadding={8} className={menuBoxClass}>
         <div className={menuTitleClass}>프로젝트</div>
-        {projectsError ? (
+        {projects ? (
+          projects.length === 0 ? (
+            <p className="text-muted-foreground px-2 py-1 text-sm leading-5">{noProject(user.isAdmin)}</p>
+          ) : (
+            <DropdownMenuRadioGroup value={project?.id ?? ''} className="flex flex-col gap-1">
+              {projects.map((item) => (
+                <ProjectMenuItem
+                  key={item.id}
+                  project={item}
+                  current={!missingProject && project?.id === item.id}
+                  onSelect={choose}
+                />
+              ))}
+            </DropdownMenuRadioGroup>
+          )
+        ) : projectsError ? (
           <>
             <p className="text-muted-foreground px-2 py-1 text-sm leading-5">프로젝트 목록을 불러오지 못했습니다.</p>
             <DropdownMenuItem
@@ -255,19 +277,6 @@ function ProjectSwitcher({
               다시 시도
             </DropdownMenuItem>
           </>
-        ) : projects?.length === 0 ? (
-          <p className="text-muted-foreground px-2 py-1 text-sm leading-5">{noProject(user.isAdmin)}</p>
-        ) : projects ? (
-          <DropdownMenuRadioGroup value={project?.id ?? ''} className="flex flex-col gap-1">
-            {projects.map((item) => (
-              <ProjectMenuItem
-                key={item.id}
-                project={item}
-                current={!missingProject && project?.id === item.id}
-                onSelect={choose}
-              />
-            ))}
-          </DropdownMenuRadioGroup>
         ) : null}
         {user.isAdmin && (
           <DropdownMenuItem
@@ -294,7 +303,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
           <button
             type="button"
             aria-label={accessibleName}
-            className="text-foreground hover:bg-muted flex h-8 items-center gap-1 rounded-md px-2 text-sm leading-5 font-medium outline-none"
+            className="text-foreground hover:bg-muted focus-visible:ring-ring flex h-8 items-center gap-1 rounded-md px-2 text-sm leading-5 font-medium outline-none focus-visible:ring-2"
           >
             <span>{label}</span>
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
@@ -304,7 +313,14 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
           {items.map((item) => {
             const current = isCurrent(pathname, item.to)
             return (
-              <DropdownMenuItem key={item.to} asChild className={cn(menuRowClass, current && 'bg-muted font-semibold')}>
+              <DropdownMenuItem
+                key={item.to}
+                asChild
+                className={cn(
+                  menuRowClass,
+                  current && 'bg-muted focus:bg-sidebar-accent data-[highlighted]:bg-sidebar-accent font-semibold',
+                )}
+              >
                 <Link to={item.to} aria-current={current ? 'page' : undefined}>
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   {current && <Check aria-hidden="true" className="size-4 shrink-0" />}
