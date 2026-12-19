@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from backend.app.console.schema.catalog import (
         ToolChange,
         ToolInput,
+        ToolListItem,
         ToolOutput,
     )
     from backend.app.user.service.sessions import Principal, SessionIdentity
@@ -18,9 +19,9 @@ if TYPE_CHECKING:
     from backend.database.db import SessionFactory
 
 
-async def list_tools(db: AsyncSession, actor: Principal, project_id: UUID) -> list[ToolOutput]:
+async def list_tools(db: AsyncSession, actor: Principal, project_id: UUID) -> list[ToolListItem]:
     await project_access.project_for(db, actor, project_id)
-    return [catalog_responses.tool_output(tool) for tool in await tools.list_tools(db, project_id)]
+    return [catalog_responses.tool_list_item(tool) for tool in await tools.list_tools(db, project_id)]
 
 
 async def read_tool(

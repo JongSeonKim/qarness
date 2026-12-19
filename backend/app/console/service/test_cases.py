@@ -1,12 +1,6 @@
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import definitions, revisions, test_cases
-from backend.app.console.schema.catalog import (
-    CaseChange,
-    CaseInput,
-    CaseOutput,
-    CatalogItem,
-)
 from backend.app.console.service import catalog_responses, project_access, write_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
@@ -14,6 +8,12 @@ from backend.database.db import request_transaction
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from backend.app.console.schema.catalog import (
+        CaseChange,
+        CaseInput,
+        CaseOutput,
+        CatalogItem,
+    )
     from backend.app.user.service.sessions import Principal, SessionIdentity
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
@@ -21,10 +21,7 @@ if TYPE_CHECKING:
 
 async def list_test_cases(db: AsyncSession, actor: Principal, project_id: UUID) -> list[CatalogItem]:
     await project_access.project_for(db, actor, project_id)
-    return [
-        CatalogItem(id=item_id, key=key, name=name, revision=revision)
-        for item_id, key, name, revision in await test_cases.list_cases(db, project_id)
-    ]
+    return [catalog_responses.case_list_item(item) for item in await test_cases.list_cases(db, project_id)]
 
 
 async def read_test_case(
