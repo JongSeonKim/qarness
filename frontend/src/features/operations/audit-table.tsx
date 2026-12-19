@@ -16,10 +16,9 @@ function Id({ label, value, copy }: { label: string; value: string | null; copy:
   if (!value) return '—'
   return (
     <Button
-      variant="outline"
-      size="sm"
+      variant="ghost"
       type="button"
-      className="font-mono text-xs"
+      className="h-5 border-0 bg-transparent px-1 py-0.5 font-mono text-xs"
       title={value}
       aria-label={`${label} 복사 ${value}`}
       onClick={() => copy(value)}
