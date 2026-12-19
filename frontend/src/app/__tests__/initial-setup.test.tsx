@@ -119,7 +119,7 @@ test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 �
   expect(await screen.findByRole('heading', { name: '홈', level: 1 })).toBeVisible()
   expect(screen.getByRole('heading', { name: '시작 체크리스트', level: 2 })).toBeVisible()
   expect(screen.queryByText('시작 상태를 확인하는 중')).not.toBeInTheDocument()
-  expect(screen.getByText(project.name)).toBeVisible()
+  expect(within(screen.getByRole('main')).getByText(project.name)).toBeVisible()
 })
 
 test('홈은 프로젝트 조회에 실패해도 제목을 유지하고 오류를 알린다', async () => {
