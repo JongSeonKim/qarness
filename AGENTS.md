@@ -77,6 +77,7 @@
 
 ## 절차 규칙
 
+- CI나 시험을 수정할 때 [학습 문서](docs/solutions/)에서 관련 사례를 찾는다. 문서는 주제별로 두며 머리말의 `module`, `problem_type`, `tags`로 검색할 수 있다.
 - `main`에 직접 push하지 않는다. 스토리 통합 브랜치에는 리뷰를 통과한 PR을 소유자가 병합한다. 스토리 완료 시 소유자 승인으로 통합 브랜치를 `main`에 병합한다. 에이전트는 스스로 병합하지 않는다.
 - CI는 `main` push와 Merge Queue에서 전체 검사를 실행한다. `main` 대상 PR은 변경 경로로 검사 범위를 정한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. 스토리 통합 브랜치의 PR은 로컬에서 검증한다.
 - 모든 PR 본문에 로컬 `uv run prek run --all-files`, `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest`, `pnpm --dir frontend test` 결과를 기록한다.
