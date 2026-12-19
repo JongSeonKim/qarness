@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 
 function MemberAccess({ userId, member, projects }: { userId: string; member: UserAccess; projects: ProjectView[] }) {
   const client = useQueryClient()
@@ -39,13 +40,14 @@ function MemberAccess({ userId, member, projects }: { userId: string; member: Us
         </select>
       </label>
       <div>
-        <button
+        <Button
+          variant="outline"
           type="button"
           disabled={roleChange.isPending || role === member.role}
           onClick={() => roleChange.mutate()}
         >
           역할 저장
-        </button>
+        </Button>
       </div>
       {roleChange.isError && <p role="alert">{catalogError(roleChange.error)}</p>}
       {member.role === 'admin' ? (
@@ -71,7 +73,9 @@ function MemberAccess({ userId, member, projects }: { userId: string; member: Us
             {projects.length === 0 && <p>프로젝트가 아직 없습니다.</p>}
           </fieldset>
           <div>
-            <button disabled={change.isPending}>접근 범위 저장</button>
+            <Button variant="outline" disabled={change.isPending}>
+              접근 범위 저장
+            </Button>
           </div>
           {change.isError && <p role="alert">{catalogError(change.error)}</p>}
           {change.isSuccess && <p role="status">프로젝트 접근 범위를 저장했습니다.</p>}

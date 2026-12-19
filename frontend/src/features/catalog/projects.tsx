@@ -12,7 +12,9 @@ import {
   saveTargets,
 } from '@/api/catalog'
 import type { ProjectDetail, TargetInput } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
 
 export function Projects({ userId }: { userId: string }) {
   const query = useQuery(managedProjects(userId))
@@ -75,11 +77,11 @@ export function NewProject({ userId }: { userId: string }) {
       >
         <label>
           프로젝트 이름
-          <input name="name" maxLength={100} required readOnly={created !== null} />
+          <Input name="name" maxLength={100} required readOnly={created !== null} />
         </label>
         <label>
           TC 번호 앞글자
-          <input
+          <Input
             name="key"
             pattern="[A-Z][A-Z0-9]{1,11}"
             minLength={2}
@@ -93,11 +95,11 @@ export function NewProject({ userId }: { userId: string }) {
           <legend>첫 테스트 대상 (선택)</legend>
           <label>
             대상 이름
-            <input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required />
+            <Input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required />
           </label>
           <label>
             SUT 주소
-            <input name="url" type="url" placeholder="https://test.example.org" />
+            <Input name="url" type="url" placeholder="https://test.example.org" />
           </label>
         </fieldset>
         {action.isError && (
@@ -107,9 +109,7 @@ export function NewProject({ userId }: { userId: string }) {
           </p>
         )}
         <div className="flex items-center gap-3">
-          <button className="primary" disabled={action.isPending}>
-            {created ? '테스트 대상 저장' : '만들기'}
-          </button>
+          <Button disabled={action.isPending}>{created ? '테스트 대상 저장' : '만들기'}</Button>
           {created ? (
             <Link to="/admin/projects/$projectId" params={{ projectId: created }}>
               프로젝트 열기
@@ -150,7 +150,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
           <legend>테스트 대상 {index + 1}</legend>
           <label>
             대상 이름
-            <input
+            <Input
               pattern="[a-z][a-z0-9_]*"
               required
               value={target.name}
@@ -159,7 +159,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
           </label>
           <label>
             SUT 주소
-            <input
+            <Input
               type="url"
               required
               value={target.url}
@@ -182,7 +182,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
           {target.kind && target.kind !== 'none' && (
             <label>
               비밀 참조
-              <input
+              <Input
                 required
                 pattern="secret://[A-Z][A-Z0-9_]{1,127}"
                 placeholder="secret://QA_SUT_ACCOUNT"
@@ -192,19 +192,21 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
             </label>
           )}
           <div>
-            <button type="button" onClick={() => setTargets((old) => old.filter((_, i) => i !== index))}>
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => setTargets((old) => old.filter((_, i) => i !== index))}
+            >
               대상 제거
-            </button>
+            </Button>
           </div>
         </fieldset>
       ))}
       <div className="flex gap-3">
-        <button type="button" onClick={() => setTargets((old) => [...old, emptyTarget])}>
+        <Button variant="outline" type="button" onClick={() => setTargets((old) => [...old, emptyTarget])}>
           대상 추가
-        </button>
-        <button className="primary" disabled={action.isPending}>
-          테스트 대상 저장
-        </button>
+        </Button>
+        <Button disabled={action.isPending}>테스트 대상 저장</Button>
       </div>
       {action.isError && <p role="alert">{catalogError(action.error)}</p>}
       {action.isSuccess && <p role="status">테스트 대상을 저장했습니다.</p>}
@@ -236,10 +238,12 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
       <form className="stack" onSubmit={rename} key={item.name}>
         <label>
           프로젝트 이름
-          <input name="name" maxLength={100} required defaultValue={item.name} />
+          <Input name="name" maxLength={100} required defaultValue={item.name} />
         </label>
         <div>
-          <button disabled={mutation.isPending}>이름 저장</button>
+          <Button variant="outline" disabled={mutation.isPending}>
+            이름 저장
+          </Button>
         </div>
       </form>
       {mutation.isError && <p role="alert">{catalogError(mutation.error)}</p>}

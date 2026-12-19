@@ -6,6 +6,7 @@ import { HelpContent } from '@/app/help'
 import { useSession } from '@/app/session'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { SignIn } from '@/features/accounts/sign-in'
+import { Button } from '@/ui/button'
 
 export function Root() {
   const { query: session, refresh } = useSession()
@@ -47,7 +48,9 @@ export function Root() {
       <main className="entry-layout">
         <div className="account-card stack">
           <h1>서버 상태를 확인할 수 없습니다</h1>
-          <button onClick={() => void session.refetch()}>다시 시도</button>
+          <Button variant="outline" onClick={() => void session.refetch()}>
+            다시 시도
+          </Button>
         </div>
       </main>
     )
@@ -63,9 +66,9 @@ export function Root() {
       <main className="entry-layout">
         <div className="account-card stack">
           <h1>암호 변경은 처음 로그인한 탭에서 계속하세요</h1>
-          <button type="button" onClick={() => void endSession()}>
+          <Button variant="outline" type="button" onClick={() => void endSession()}>
             로그아웃
-          </button>
+          </Button>
           {logoutError && <p role="alert">로그아웃하지 못했습니다. 다시 시도하세요.</p>}
         </div>
       </main>
@@ -102,9 +105,9 @@ export function Root() {
           </Link>
           <Link to="/account">{user.email}</Link>
           {tabUser() === user.id ? (
-            <button type="button" onClick={() => void endSession()}>
+            <Button variant="outline" type="button" onClick={() => void endSession()}>
               로그아웃
-            </button>
+            </Button>
           ) : (
             <Link to="/login">다시 로그인</Link>
           )}

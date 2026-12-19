@@ -1,6 +1,8 @@
 import { createTool, editTool, tools } from '@/api/catalog'
 import type { ToolOutput } from '@/api/schema.gen'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { Textarea } from '@/ui/textarea'
 
 import { CatalogForm } from './catalog-form'
 
@@ -36,11 +38,11 @@ export function ToolForm({
     >
       <label>
         이름
-        <input name="name" required maxLength={100} defaultValue={current?.name} />
+        <Input name="name" required maxLength={100} defaultValue={current?.name} />
       </label>
       <label>
         용도
-        <input name="purpose" required maxLength={100} defaultValue={current?.purpose} />
+        <Input name="purpose" required maxLength={100} defaultValue={current?.purpose} />
       </label>
       <label>
         브라우저 세션
@@ -52,7 +54,7 @@ export function ToolForm({
       </label>
       <label>
         사용 방법
-        <textarea name="body" rows={5} maxLength={60000} defaultValue={current?.bodyMarkdown} />
+        <Textarea name="body" rows={5} maxLength={60000} defaultValue={current?.bodyMarkdown} />
       </label>
     </CatalogForm>
   )

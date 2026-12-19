@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { AccountError } from '@/api/accounts'
 import { systemInfo } from '@/api/operations'
 import type { DatabaseStatus, EvidenceStorageStatus, SystemInfo } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 
 type Check = DatabaseStatus | EvidenceStorageStatus
 
@@ -143,18 +144,18 @@ export function System({ userId }: { userId: string }) {
       <div className="flex items-center justify-between gap-3">
         <h1>시스템 정보</h1>
         {!query.isError && (
-          <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button variant="outline" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
             새로고침
-          </button>
+          </Button>
         )}
       </div>
       {query.isPending && <p role="status">시스템 정보를 불러오는 중</p>}
       {query.isError ? (
         <div className="stack items-start rounded-[10px] border border-zinc-200 bg-white p-4">
           <p role="alert">{errorMessage(query.error)}</p>
-          <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button variant="outline" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
             다시 시도
-          </button>
+          </Button>
         </div>
       ) : (
         query.isSuccess && <SystemCards info={query.data} />

@@ -3,7 +3,10 @@ import { useState } from 'react'
 
 import { caseDetail, catalogError, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseOutput, ProjectView, StepInput } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { Textarea } from '@/ui/textarea'
 
 import { CatalogForm } from './catalog-form'
 
@@ -46,11 +49,11 @@ export function CaseForm({
     >
       <label>
         이름
-        <input name="name" required maxLength={100} defaultValue={current?.name} />
+        <Input name="name" required maxLength={100} defaultValue={current?.name} />
       </label>
       <label>
         개요
-        <textarea name="outline" rows={4} maxLength={60000} defaultValue={current?.outlineMarkdown} />
+        <Textarea name="outline" rows={4} maxLength={60000} defaultValue={current?.outlineMarkdown} />
       </label>
       <label className="flex items-center gap-2">
         <input type="checkbox" name="exclusive" defaultChecked={current?.exclusiveRun} />
@@ -61,7 +64,7 @@ export function CaseForm({
           <legend>단계 {index + 1}</legend>
           <label>
             제목
-            <input
+            <Input
               required
               maxLength={100}
               value={step.title}
@@ -70,7 +73,7 @@ export function CaseForm({
           </label>
           <label>
             본문
-            <textarea
+            <Textarea
               rows={3}
               maxLength={60000}
               value={step.bodyMarkdown}
@@ -79,17 +82,25 @@ export function CaseForm({
           </label>
           {steps.length > 1 && (
             <div>
-              <button type="button" onClick={() => setSteps((old) => old.filter((_, i) => i !== index))}>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setSteps((old) => old.filter((_, i) => i !== index))}
+              >
                 단계 제거
-              </button>
+              </Button>
             </div>
           )}
         </fieldset>
       ))}
       <div>
-        <button type="button" onClick={() => setSteps((old) => [...old, { title: '', bodyMarkdown: '' }])}>
+        <Button
+          variant="outline"
+          type="button"
+          onClick={() => setSteps((old) => [...old, { title: '', bodyMarkdown: '' }])}
+        >
           단계 추가
-        </button>
+        </Button>
       </div>
       {!!available.data?.length && (
         <fieldset>

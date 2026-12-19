@@ -5,7 +5,9 @@ import { type FormEvent, useRef, useState } from 'react'
 import { AccountError, createUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
+import { Button } from '@/ui/button'
 import { formText } from '@/ui/form'
+import { Input } from '@/ui/input'
 
 type Intent =
   | { type: 'create' }
@@ -85,15 +87,14 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       <div className="flex items-center justify-between gap-4">
         <h1>사용자</h1>
         {roster.isSuccess && (
-          <button
-            className="primary"
+          <Button
             onClick={(event) => {
               trigger.current = event.currentTarget
               open({ type: 'create' })
             }}
           >
             사용자 만들기
-          </button>
+          </Button>
         )}
       </div>
       {notice && <p role="status">{notice}</p>}
@@ -136,14 +137,16 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   </td>
                   <td className="p-3">
                     {user.userId !== userId && user.status === 'active' && (
-                      <button
+                      <Button
+                        variant="outline"
+                        size="sm"
                         onClick={(event) => {
                           trigger.current = event.currentTarget
                           open({ type: 'reset', user })
                         }}
                       >
                         암호 재설정
-                      </button>
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -198,7 +201,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       {new Date(intent.value.expiresAt).toLocaleString('ko-KR')}
                     </time>
                   </p>
-                  <button onClick={() => void copy(intent.value.temporaryPassword)}>임시 암호 복사</button>
+                  <Button variant="outline" onClick={() => void copy(intent.value.temporaryPassword)}>
+                    임시 암호 복사
+                  </Button>
                   {copyStatus && <p role="status">{copyStatus}</p>}
                   <label className="flex items-center gap-2">
                     <input
@@ -208,8 +213,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     />
                     복사했거나 전달했습니다
                   </label>
-                  <Dialog.Close className="primary" disabled={!canClose}>
-                    닫기
+                  <Dialog.Close asChild>
+                    <Button disabled={!canClose}>닫기</Button>
                   </Dialog.Close>
                 </>
               ) : (
@@ -219,7 +224,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       <Dialog.Description>이메일을 입력하면 첫 로그인용 임시 암호가 발급됩니다.</Dialog.Description>
                       <label>
                         이메일
-                        <input type="email" name="email" required maxLength={254} />
+                        <Input type="email" name="email" required maxLength={254} />
                       </label>
                       {!!projects.data?.length && (
                         <fieldset>
@@ -244,10 +249,12 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   )}
                   {error && <p role="alert">{error}</p>}
                   <div className="flex justify-end gap-2">
-                    <Dialog.Close disabled={!canClose}>취소</Dialog.Close>
-                    <button className="primary" disabled={pending}>
-                      {intent.type === 'create' ? '만들기' : '암호 재설정'}
-                    </button>
+                    <Dialog.Close asChild>
+                      <Button variant="outline" disabled={!canClose}>
+                        취소
+                      </Button>
+                    </Dialog.Close>
+                    <Button disabled={pending}>{intent.type === 'create' ? '만들기' : '암호 재설정'}</Button>
                   </div>
                 </form>
               )}
