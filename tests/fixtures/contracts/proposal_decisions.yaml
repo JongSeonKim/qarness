@@ -74,6 +74,7 @@ cases:
   - [Proposal, true, *review]
   - [Proposal, true, *author]
   - [Proposal, true, *change]
+  - [Proposal, true, {<<: *change, replacement: {<<: *tool, bodyMarkdown: ''}, base: {<<: *base, bodyMarkdown: ''}, current: {<<: *base, bodyMarkdown: ''}}]
   - [Proposal, true, {<<: *change, current: {<<: *base, revision: 4}}]
   - [Proposal, true, {<<: [*approved, *author], canDecide: false}]
   - [Proposal, false, {<<: [*approved, *author], canDecide: true}]
@@ -131,6 +132,9 @@ access:
 # 활성 사람의 단건 요청. 생성의 기준과 현재는 null이다.
 # [종류, 작업, 기준, 현재, 시작 상태, 입력, 조건, HTTP, 오류, 최종 상태, 반영 rev, 새 결정 감사]
 decisions:
+  - [tool, create, null, null, pending, *approve, blank_usage, 422, INVALID_PAYLOAD, pending, null, null]
+  - [tool, update, 3, 3, pending, *approve, blank_usage, 422, INVALID_PAYLOAD, pending, null, null]
+  - [tool, update, 3, 3, pending, *reject, blank_usage, 200, null, rejected, null, proposal_rejected]
   - [tc, create, null, null, pending, *approve, normal, 200, null, approved, 1, proposal_approved]
   - [tool, create, null, null, pending, *approve, normal, 200, null, approved, 1, proposal_approved]
   - [tc, update, 3, 3, pending, *approve, normal, 200, null, approved, 4, proposal_approved]

@@ -14,6 +14,7 @@ def no_nul(value: str) -> str:
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), AfterValidator(no_nul)]
 Markdown = Annotated[str, StringConstraints(max_length=60_000), AfterValidator(no_nul)]
+NonblankMarkdown = Annotated[str, StringConstraints(max_length=60_000, pattern=r'\S'), AfterValidator(no_nul)]
 
 
 class StepInput(WireModel):
@@ -48,4 +49,4 @@ class ToolInput(WireModel):
     name: Name
     purpose: Name
     requires_browser_session: StrictBool
-    body_markdown: Markdown
+    body_markdown: NonblankMarkdown
