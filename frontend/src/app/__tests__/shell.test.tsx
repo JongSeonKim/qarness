@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 
 import type { ContractError, CurrentUser, EnvironmentView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const adminId = '2bfb72c0-e61f-434a-b00a-afc512a1c1c9'
@@ -72,55 +73,19 @@ const server = setupServer(
   ),
 )
 
-const originalMatchMedia = Object.getOwnPropertyDescriptor(window, 'matchMedia')
-let narrow = false
-const mediaListeners = new Set<(event: Event) => void>()
-
-function installMatchMedia(initial: boolean) {
-  narrow = initial
-  mediaListeners.clear()
-  window.matchMedia = (query: string) => ({
-    get matches() {
-      return query === '(max-width: 1023px)' ? narrow : false
-    },
-    media: query,
-    onchange: null,
-    addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener === 'function') mediaListeners.add(listener)
-    },
-    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener === 'function') mediaListeners.delete(listener)
-    },
-    addListener: (listener: () => void) => {
-      mediaListeners.add(listener)
-    },
-    removeListener: (listener: () => void) => {
-      mediaListeners.delete(listener)
-    },
-    dispatchEvent: () => true,
-  })
-}
-
-function setNarrow(next: boolean) {
-  narrow = next
-  for (const listener of [...mediaListeners]) listener(new Event('change'))
-  window.dispatchEvent(new Event('resize'))
-}
-
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   server.listen({ onUnhandledFrame: 'error' })
 })
 beforeEach(() => {
-  installMatchMedia(false)
+  setViewportWidth(1024)
 })
 afterEach(() => {
   cleanup()
   sessionStorage.clear()
   localStorage.clear()
   server.resetHandlers()
-  if (originalMatchMedia) Object.defineProperty(window, 'matchMedia', originalMatchMedia)
-  else Reflect.deleteProperty(window, 'matchMedia')
+  setViewportWidth(1024)
 })
 afterAll(() => {
   vi.unstubAllGlobals()
@@ -284,7 +249,7 @@ test('토글과 단축키로 접고 다시 그려도 접힘이 유지되며 입�
 })
 
 test('좁은 화면 시트는 토글과 단축키로 열고 닫으며 초점을 돌려주고 메뉴 선택과 넓은 화면 전환에 닫힌다', async () => {
-  installMatchMedia(true)
+  setViewportWidth(640)
   localStorage.setItem('qarness-web:sidebar', 'collapsed')
   const { input, router } = renderAt('/inbox')
   const toggle = await screen.findByRole('button', { name: '사이드바 펼치기' })
@@ -322,11 +287,71 @@ test('좁은 화면 시트는 토글과 단축키로 열고 닫으며 초점을 
 
   await input.click(toggle)
   await screen.findByRole('dialog', { name: '사이드바' })
-  act(() => setNarrow(false))
+  act(() => setViewportWidth(1280))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '사이드바' })).not.toBeInTheDocument())
   const wideToggle = await screen.findByRole('button', { name: '사이드바 펼치기' })
   expect(wideToggle).toHaveAttribute('aria-expanded', 'false')
   expect(localStorage.getItem('qarness-web:sidebar')).toBe('collapsed')
+})
+
+test('시트를 연 채 넓혔다가 다시 좁히면 시트가 닫혀 있다', async () => {
+  setViewportWidth(640)
+  const { input } = renderAt('/inbox')
+  const toggle = await screen.findByRole('button', { name: '사이드바 펼치기' })
+  await input.click(toggle)
+  await screen.findByRole('dialog', { name: '사이드바' })
+  act(() => setViewportWidth(1280))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '사이드바' })).not.toBeInTheDocument())
+  expect(await screen.findByRole('button', { name: '사이드바 접기' })).toHaveAttribute('aria-expanded', 'true')
+  act(() => setViewportWidth(640))
+  expect(await screen.findByRole('button', { name: '사이드바 펼치기' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('dialog', { name: '사이드바' })).not.toBeInTheDocument()
+})
+
+test('선택 목록이 열려 있으면 단축키를 처리하지 않는다', async () => {
+  const project = { id: 'ed2dedf8-825e-494c-a377-dbd662dd3739', key: 'QA', name: '프로젝트', tcCount: 0 }
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
+  )
+  const { input } = renderAt('/tcs?project=QA')
+  await input.click(await screen.findByRole('combobox', { name: '프로젝트' }))
+  const listbox = await screen.findByRole('listbox', { name: '프로젝트' })
+  const option = within(listbox).getByRole('option', { name: project.name })
+  const notPrevented = fireEvent.keyDown(option, { key: 'b', ctrlKey: true })
+  expect(notPrevented).toBe(true)
+  expect(screen.getByRole('button', { name: '사이드바 접기', hidden: true })).toHaveAttribute('aria-expanded', 'true')
+  expect(localStorage.getItem('qarness-web:sidebar')).toBeNull()
+  expect(listbox).toBeVisible()
+})
+
+test('계정 메뉴가 열려 있으면 단축키를 처리하지 않는다', async () => {
+  const { input } = renderAt('/inbox')
+  await input.click(await screen.findByRole('button', { name: '계정 메뉴' }))
+  const menu = await screen.findByRole('menu')
+  const notPrevented = fireEvent.keyDown(within(menu).getByRole('menuitem', { name: '계정 설정' }), {
+    key: 'b',
+    ctrlKey: true,
+  })
+  expect(notPrevented).toBe(true)
+  expect(screen.getByRole('button', { name: '사이드바 접기', hidden: true })).toHaveAttribute('aria-expanded', 'true')
+  expect(localStorage.getItem('qarness-web:sidebar')).toBeNull()
+  expect(menu).toBeVisible()
+})
+
+test('다른 주소로 이동하면 본문이 맨 위로 가고 뒤로 가면 이전 위치로 돌아간다', async () => {
+  const { input, router } = renderAt('/account')
+  await screen.findByRole('heading', { name: '계정 설정' })
+  const main = document.querySelector<HTMLElement>('main[data-scroll-restoration-id="main"]')
+  expect(main).not.toBeNull()
+  main!.scrollTop = 120
+  fireEvent.scroll(main!)
+  await input.click(screen.getByRole('link', { name: '받은 일' }))
+  await screen.findByRole('heading', { name: '받은 일' })
+  await waitFor(() => expect(main!.scrollTop).toBe(0))
+  act(() => router.history.back())
+  await screen.findByRole('heading', { name: '계정 설정' })
+  await waitFor(() => expect(main!.scrollTop).toBe(120))
 })
 
 test('계정 메뉴를 키보드로 열어 로그아웃하고 탭 계정이 다르면 다시 로그인으로 연결한다', async () => {

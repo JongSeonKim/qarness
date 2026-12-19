@@ -1,4 +1,4 @@
-import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { Link, Outlet } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
   CircleHelp,
@@ -20,7 +20,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { logout, tabUser } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
@@ -140,22 +140,21 @@ function MenuLink({ item, current }: { item: MenuItem; current: boolean }) {
   )
 }
 
-export function Shell({ user, refresh }: { user: CurrentUser; refresh: () => Promise<void> }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname })
-  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
-  const hash = useRouterState({ select: (state) => state.location.hash })
-  const main = useRef<HTMLElement>(null)
+export function Shell({
+  user,
+  refresh,
+  pathname,
+}: {
+  user: CurrentUser
+  refresh: () => Promise<void>
+  pathname: string
+}) {
   const [logoutError, setLogoutError] = useState(false)
 
   const help = normalizePath(pathname) === '/settings/help'
   const menuGroups = user.isAdmin ? [...groups, adminGroup] : groups
   const active = menuGroups.flatMap((group) => group.items).find((item) => isCurrent(pathname, item.to))
   const locationLabel = active?.label ?? (help ? '도움말' : '')
-
-  useEffect(() => {
-    if (help && hash) return
-    if (main.current) main.current.scrollTop = 0
-  }, [help, hash, pathname, searchStr])
 
   async function endSession() {
     try {
@@ -227,7 +226,7 @@ export function Shell({ user, refresh }: { user: CurrentUser; refresh: () => Pro
                     <DropdownMenuContent
                       align="end"
                       sideOffset={14}
-                      className="border-border flex w-60 flex-col gap-1 rounded-[10px] border p-1 ring-0"
+                      className="border-border flex w-60 flex-col gap-1 rounded-[10px] border p-[3px]"
                     >
                       <div
                         className="text-muted-foreground truncate px-2.5 py-1.5 text-xs leading-4"
@@ -265,7 +264,10 @@ export function Shell({ user, refresh }: { user: CurrentUser; refresh: () => Pro
                   로그아웃하지 못했습니다. 다시 시도하세요.
                 </p>
               )}
-              <main ref={main} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6">
+              <main
+                data-scroll-restoration-id="main"
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6"
+              >
                 <Outlet />
               </main>
             </div>

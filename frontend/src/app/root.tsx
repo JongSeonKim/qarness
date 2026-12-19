@@ -77,5 +77,5 @@ export function Root() {
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
 
-  return <Shell user={user} refresh={refresh} />
+  return <Shell user={user} refresh={refresh} pathname={path} />
 }

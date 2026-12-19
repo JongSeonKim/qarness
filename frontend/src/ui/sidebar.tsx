@@ -8,7 +8,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/ui/sheet'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 const STORAGE_KEY = 'qarness-web:sidebar'
-const NARROW_QUERY = '(max-width: 1023px)'
+const NARROW_QUERY = '(width < 1024px)'
 
 function readExpanded() {
   try {
@@ -18,43 +18,19 @@ function readExpanded() {
   }
 }
 
-function useNarrow() {
-  const [narrow, setNarrow] = React.useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-    return window.matchMedia(NARROW_QUERY).matches
-  })
-
-  React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
-    const query = window.matchMedia(NARROW_QUERY)
-    const update = () => setNarrow(query.matches)
-    update()
-    if (typeof query.addEventListener === 'function') query.addEventListener('change', update)
-    else query.addListener(update)
-    window.addEventListener('resize', update)
-    return () => {
-      if (typeof query.removeEventListener === 'function') query.removeEventListener('change', update)
-      else query.removeListener(update)
-      window.removeEventListener('resize', update)
-    }
-  }, [])
-
-  return narrow
-}
-
 function isTextEntry(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return true
   if (target.isContentEditable) return true
   if (target.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')) return true
-  return Boolean(target.closest('[role="combobox"]'))
+  return Boolean(target.closest('[role="combobox"], [role="listbox"], [role="menu"]'))
 }
 
-function hasOtherDialog() {
-  const dialogs = document.querySelectorAll<HTMLElement>(
-    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+function hasOpenOverlay() {
+  const overlays = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="listbox"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"])',
   )
-  return [...dialogs].some((dialog) => !dialog.hasAttribute('data-sidebar-sheet'))
+  return [...overlays].some((overlay) => !overlay.hasAttribute('data-sidebar-sheet'))
 }
 
 interface SidebarContextProps {
@@ -75,25 +51,19 @@ function useSidebar() {
 }
 
 function SidebarProvider({ children }: { children: React.ReactNode }) {
-  const isNarrow = useNarrow()
+  const [isNarrow, setIsNarrow] = React.useState(() => window.matchMedia(NARROW_QUERY).matches)
   const [expanded, setExpanded] = React.useState(readExpanded)
   const [openMobile, setOpenMobile] = React.useState(false)
   const returnFocus = React.useRef<HTMLElement | null>(null)
 
   React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
     const query = window.matchMedia(NARROW_QUERY)
-    const closeOnWide = () => {
+    const update = () => {
+      setIsNarrow(query.matches)
       if (!query.matches) setOpenMobile(false)
     }
-    if (typeof query.addEventListener === 'function') query.addEventListener('change', closeOnWide)
-    else query.addListener(closeOnWide)
-    window.addEventListener('resize', closeOnWide)
-    return () => {
-      if (typeof query.removeEventListener === 'function') query.removeEventListener('change', closeOnWide)
-      else query.removeListener(closeOnWide)
-      window.removeEventListener('resize', closeOnWide)
-    }
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
   }, [])
 
   const closeMobile = React.useCallback(() => {
@@ -103,7 +73,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
   const restoreFocus = React.useCallback(() => {
     const target = returnFocus.current
     returnFocus.current = null
-    if (target && document.contains(target)) target.focus()
+    if (target && document.contains(target)) target.focus({ preventScroll: true })
   }, [])
 
   const toggleSidebar = React.useCallback(
@@ -135,7 +105,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     function handleKeyDown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
       if (event.key.toLowerCase() !== 'b') return
-      if (isTextEntry(event.target) || hasOtherDialog()) return
+      if (isTextEntry(event.target) || hasOpenOverlay()) return
       event.preventDefault()
       const active = document.activeElement
       toggleSidebar(active instanceof HTMLElement ? active : null)
@@ -248,7 +218,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       size="icon-sm"
       aria-label={open ? '사이드바 접기' : '사이드바 펼치기'}
       aria-expanded={open}
-      className={className}
+      className={cn('aria-expanded:hover:bg-muted aria-expanded:bg-transparent', className)}
       onClick={(event) => {
         onClick?.(event)
         toggleSidebar(event.currentTarget)
@@ -265,26 +235,47 @@ function SidebarContent({ className, ...props }: React.ComponentProps<'div'>) {
   const { compact, sheet } = useSidebarAppearance()
   const activePath = React.useContext(SidebarContentContext)
 
-  React.useLayoutEffect(() => {
+  const reveal = React.useCallback((preferFocused: boolean) => {
     const container = ref.current
     if (!container) return
     const focused =
       document.activeElement instanceof HTMLElement && container.contains(document.activeElement)
         ? document.activeElement
         : null
-    const target = focused ?? container.querySelector<HTMLElement>('[aria-current="page"]')
+    const active = container.querySelector<HTMLElement>('[aria-current="page"]')
+    const target = preferFocused ? (focused ?? active) : (active ?? focused)
     if (!target) return
     const box = container.getBoundingClientRect()
     const rect = target.getBoundingClientRect()
     if (rect.top < box.top) container.scrollTop -= box.top - rect.top
     else if (rect.bottom > box.bottom) container.scrollTop += rect.bottom - box.bottom
-  }, [activePath, compact, sheet])
+  }, [])
+
+  React.useLayoutEffect(() => {
+    reveal(false)
+  }, [activePath, reveal])
+
+  React.useLayoutEffect(() => {
+    reveal(true)
+  }, [compact, sheet, reveal])
+
+  React.useEffect(() => {
+    const container = ref.current
+    if (!container) return
+    const observer = new ResizeObserver(() => reveal(true))
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [reveal])
 
   return (
     <div
       ref={ref}
       data-slot="sidebar-content"
-      className={cn('mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto', className)}
+      className={cn(
+        'mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto',
+        compact && '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        className,
+      )}
       {...props}
     />
   )
@@ -314,7 +305,9 @@ function SidebarGroup({
           {label}
         </div>
       )}
-      <div className={cn('flex w-full min-w-0 flex-col gap-0.5', compact ? 'mt-0' : 'mt-0.5')}>{children}</div>
+      <div className={cn('flex w-full min-w-0 flex-col gap-0.5', compact && !separated ? 'mt-0' : 'mt-0.5')}>
+        {children}
+      </div>
     </div>
   )
 }
@@ -345,7 +338,7 @@ function SidebarMenuButton({
       data-active={active}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'text-sidebar-foreground focus-visible:outline-ring hover:bg-sidebar-accent hover:text-sidebar-foreground active:bg-sidebar-accent data-[active=true]:bg-sidebar-accent flex h-8 min-w-0 items-center overflow-hidden rounded-md text-left text-sm leading-5 font-normal no-underline outline-hidden transition-colors hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 data-[active=true]:font-medium',
+        'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground active:bg-sidebar-accent data-[active=true]:bg-sidebar-accent focus-visible:inset-ring-ring flex h-8 min-w-0 items-center overflow-hidden rounded-md text-left text-sm leading-5 font-normal no-underline transition-colors hover:no-underline focus-visible:inset-ring-2 focus-visible:outline-none data-[active=true]:font-medium',
         compact ? 'w-8 justify-center px-0' : 'w-full gap-2 px-2',
         className,
       )}
