@@ -1,0 +1,8 @@
+const two = (number: number) => number.toString().padStart(2, '0')
+
+// Intl의 한국어 날짜 표기는 실행 환경마다 구분 기호가 달라 직접 조합한다.
+export function formatDateTime(value: string) {
+  const date = new Date(value)
+  const day = `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`
+  return `${day} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
+}
