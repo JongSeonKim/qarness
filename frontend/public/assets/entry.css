@@ -1,4 +1,4 @@
-:root {
+:where(html:has(body.entry), html:has(#help-fallback:not([hidden]))) {
   color: #18181b;
   background: #fbfbfb;
   font:
@@ -10,7 +10,7 @@
     sans-serif;
 }
 
-body {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) {
   box-sizing: border-box;
   margin: 0;
   padding: 24px;
@@ -25,7 +25,7 @@ body.entry {
   line-height: 20px;
 }
 
-main {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) main {
   box-sizing: border-box;
   width: 100%;
   max-width: 720px;
@@ -54,20 +54,20 @@ body.entry main {
   }
 }
 
-h1 {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) h1 {
   margin: 0;
   font-size: 20px;
 }
 
-h2 {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) h2 {
   font-size: 16px;
 }
 
-a {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) a {
   color: #1d4ed8;
 }
 
-button {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) button {
   padding: 6px 12px;
   border: 1px solid #e4e4e7;
   border-radius: 6px;
@@ -77,12 +77,12 @@ button {
   cursor: pointer;
 }
 
-:focus-visible {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) :focus-visible {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 
-pre {
+:where(body.entry, body:has(#help-fallback:not([hidden]))) pre {
   padding: 12px;
   border-radius: 6px;
   background: #f4f4f5;

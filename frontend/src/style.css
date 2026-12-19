@@ -23,6 +23,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-success-foreground: var(--success-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -70,6 +71,7 @@
   --secondary-foreground: oklch(0.21 0.006 285.885);
   --muted: oklch(0.967 0.001 286.375);
   --muted-foreground: #64636e;
+  --success-foreground: #166534;
   --accent: oklch(0.967 0.001 286.375);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
@@ -139,15 +141,6 @@
   }
   .muted {
     @apply text-muted-foreground;
-  }
-  .top-bar {
-    @apply flex min-h-12 flex-wrap items-center justify-between gap-4 border-b border-zinc-200 bg-white px-6 py-2;
-  }
-  .top-bar nav {
-    @apply flex flex-wrap items-center gap-4;
-  }
-  .content {
-    @apply mx-auto w-full max-w-5xl p-6;
   }
   .dialog-overlay {
     @apply fixed inset-0 z-10 bg-zinc-950/40;
