@@ -6,9 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from sqlalchemy import select
+from sqlalchemy import event, select, update
 
-from backend.app.catalog.model import ProjectDeletion, SutTarget
+from backend.app.catalog.model import Project, ProjectDeletion, SutTarget
 from backend.app.catalog.model import TestCaseTool as CaseTool
 from backend.app.user.service import add_human
 from backend.core.conf import settings
@@ -22,6 +22,8 @@ from tests.support.console_accounts import (
 if TYPE_CHECKING:
     from pathlib import Path
     from uuid import UUID
+
+    import httpx
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -228,3 +230,131 @@ async def test_disconnected_environment_has_no_current_or_required_version(
     assert payload['connection'] == 'none'
     assert payload['installations'] == []
     assert {'environmentVersion', 'requiredVersion'}.isdisjoint(payload)
+
+
+async def test_managed_project_list_includes_default_target_urls(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Include managed target addresses without leaking references or retired projects."""
+    admin = await issue_session_headers(isolated_db, administrator)
+    secret_version = uuid4()
+    monkeypatch.setattr(settings, 'SUT_SECRET_DIRECTORY', tmp_path)
+    monkeypatch.setattr(settings, 'SUT_SECRET_VERSIONS', {'QA_ACCOUNT': secret_version})
+    async with client_for_console() as client:
+        created = {}
+        for key, name in [('NONE', 'A none'), ('ONE', 'B one'), ('TWO', 'C two'), ('OLD', 'D retired')]:
+            response = await client.post(f'{API}/projects', headers=admin, json={'key': key, 'name': name})
+            assert response.status_code == 201
+            created[key] = response.json()['id']
+        one_url = 'https://orders.example.invalid'
+        (tmp_path / f'sut_{secret_version}').write_text(
+            json.dumps({
+                'instanceId': settings.INSTANCE_ID,
+                'projectId': created['ONE'],
+                'targetName': 'orders',
+                'url': one_url,
+                'kind': 'account',
+                'version': str(secret_version),
+                'credentials': {'username': 'synthetic-user', 'password': 'synthetic-password'},
+            })
+        )
+        one_targets = await client.post(
+            f'{API}/projects/{created["ONE"]}/sut-targets',
+            headers=admin,
+            json={
+                'expectedVersion': 0,
+                'targets': [
+                    {
+                        'name': 'orders',
+                        'url': one_url,
+                        'kind': 'account',
+                        'testAccountRef': 'secret://QA_ACCOUNT',
+                    }
+                ],
+            },
+        )
+        assert one_targets.status_code == 200
+        two_targets = await client.post(
+            f'{API}/projects/{created["TWO"]}/sut-targets',
+            headers=admin,
+            json={
+                'expectedVersion': 0,
+                'targets': [
+                    {'name': 'payments', 'url': 'https://payments.example.invalid'},
+                    {'name': 'orders', 'url': 'https://orders.example.invalid'},
+                ],
+            },
+        )
+        assert two_targets.status_code == 200
+        async with isolated_db.begin() as db:
+            await db.execute(update(Project).where(Project.id == created['OLD']).values(retired_at=datetime.now(UTC)))
+
+        managed = await client.get(f'{API}/admin/projects', headers=admin)
+        assert managed.status_code == 200
+        rows = managed.json()
+        assert [row['name'] for row in rows] == ['A none', 'B one', 'C two']
+        assert rows[0]['defaultSutUrls'] is None
+        assert rows[1]['defaultSutUrls'] == {'orders': one_url}
+        assert rows[2]['defaultSutUrls'] == {
+            'orders': 'https://orders.example.invalid',
+            'payments': 'https://payments.example.invalid',
+        }
+        assert list(rows[2]['defaultSutUrls']) == ['orders', 'payments']
+        assert all(set(row) == {'id', 'key', 'name', 'tcCount', 'defaultSutUrls'} for row in rows)
+        assert 'QA_ACCOUNT' not in managed.text
+        assert 'secret://' not in managed.text
+
+        normal = await client.get(f'{API}/projects', headers=admin)
+        assert normal.status_code == 200
+        normal_rows = normal.json()
+        assert {row['id'] for row in normal_rows} == {created['NONE'], created['ONE'], created['TWO']}
+        assert all('defaultSutUrls' not in row for row in normal_rows)
+
+
+async def test_managed_project_list_query_count_is_constant(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Read target addresses in a fixed number of queries as the project count grows."""
+    from backend.database.db import async_engine
+
+    admin = await issue_session_headers(isolated_db, administrator)
+
+    async def count_queries(client: httpx.AsyncClient) -> tuple[int, list[dict]]:
+        statements: list[str] = []
+
+        def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
+            statements.append(statement)
+
+        event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
+        try:
+            response = await client.get(f'{API}/admin/projects', headers=admin)
+        finally:
+            event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
+        assert response.status_code == 200
+        return len(statements), response.json()
+
+    async with client_for_console() as client:
+
+        async def add_project(key: str, targets: list[dict]) -> str:
+            project = await client.post(f'{API}/projects', headers=admin, json={'key': key, 'name': f'Project {key}'})
+            assert project.status_code == 201
+            saved = await client.post(
+                f'{API}/projects/{project.json()["id"]}/sut-targets',
+                headers=admin,
+                json={'expectedVersion': 0, 'targets': targets},
+            )
+            assert saved.status_code == 200
+            return project.json()['id']
+
+        one_target = [{'name': 'orders', 'url': 'https://orders.example.invalid'}]
+        await add_project('AA', [*one_target, {'name': 'payments', 'url': 'https://payments.example.invalid'}])
+        first_count, first_rows = await count_queries(client)
+        assert len(first_rows) == 1
+        await add_project('BB', one_target)
+        await add_project('CC', one_target)
+        second_count, second_rows = await count_queries(client)
+        assert len(second_rows) == 3
+        assert second_count == first_count

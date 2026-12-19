@@ -30,6 +30,7 @@ SutAddress = Annotated[str, StringConstraints(min_length=1, max_length=2048), Af
 ProjectKey = Annotated[str, StringConstraints(pattern=projects.PROJECT_KEY_PATTERN)]
 TargetName = Annotated[str, StringConstraints(max_length=64, pattern=r'^[a-z][a-z0-9_]*$')]
 SecretReference = Annotated[str, StringConstraints(pattern=r'^secret://[A-Z][A-Z0-9_]{1,127}$')]
+DefaultSutUrls = Annotated[dict[TargetName, SutAddress], Field(min_length=1, max_length=50)] | None
 
 
 class ProjectName(WireModel):
@@ -88,7 +89,7 @@ class ProjectMember(WireOutput):
 
 
 class ProjectDetail(ProjectView):
-    default_sut_urls: Annotated[dict[TargetName, SutAddress], Field(min_length=1, max_length=50)] | None
+    default_sut_urls: DefaultSutUrls
     sut_targets: TargetList | None
     accounts: list[ProjectMember]
 
@@ -99,6 +100,10 @@ class ProjectDetail(ProjectView):
         if bool(self.sut_targets and self.sut_targets.targets) != (self.default_sut_urls is not None):
             raise ValueError('Default addresses require SUT targets')
         return self
+
+
+class ManagedProject(ProjectView):
+    default_sut_urls: DefaultSutUrls
 
 
 class ProjectAssignments(WireModel):

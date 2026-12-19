@@ -1,7 +1,7 @@
-# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad c7a16ec Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 catalog_routes:
   - [GET C/projects, console.qa.read, null, 200, ProjectList, []]
-  - [GET C/admin/projects, console.project.manage, null, 200, ProjectList, []]
+  - [GET C/admin/projects, console.project.manage, null, 200, ManagedProjectList, []]
   - [POST C/projects, console.project.manage, CreateProject, 201, ProjectView, [PROJECT_KEY_TAKEN]]
   - ['GET C/projects/{projectId}', console.qa.read, null, 200, ProjectDetail, []]
   - ['POST C/projects/{projectId}', console.project.manage, ProjectName, 200, ProjectDetail, []]
@@ -73,6 +73,13 @@ web_cases:
   - [ProjectList, true, []]
   - [ProjectList, true, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2}]]
   - [ProjectList, false, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2, accounts: []}]]
+  - [ProjectList, false, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2, defaultSutUrls: null}]]
+  - [ManagedProjectList, true, []]
+  - [ManagedProjectList, true, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2, defaultSutUrls: null}]]
+  - [ManagedProjectList, true, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2, defaultSutUrls: {shop: 'https://qa.example.org'}}]]
+  - [ManagedProjectList, false, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2}]]
+  - [ManagedProjectList, false, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2, defaultSutUrls: {}}]]
+  - [ManagedProjectList, false, [{id: 33333333-3333-4333-8333-333333333333, key: QA, name: 품질, tcCount: 2, defaultSutUrls: null, sutTargets: null}]]
   - [TargetInput, true, {name: shop, url: 'https://qa.example.org'}]
   - [TargetInput, true, {name: shop, url: 'https://qa.example.org', kind: account, testAccountRef: 'secret://QA_ACCOUNT'}]
   - [TargetInput, true, {name: shop, url: 'https://qa.example.org', kind: api_key, testAccountRef: 'secret://QA_ACCOUNT'}]

@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from backend.app.console.api.authorized_writes import CreateProjectWrite, RenameProjectWrite, ReplaceSutTargetsWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.catalog import (
+    ManagedProject,
     ProjectDetail,
     ProjectView,
     TargetList,
@@ -29,7 +30,7 @@ async def list_console_projects(actor: QAReader, db: CurrentReadSession) -> list
 
 
 @router.get('/admin/projects', responses=CATALOG_ERRORS)
-async def list_console_managed_projects(actor: ProjectManager, db: CurrentReadSession) -> list[ProjectView]:
+async def list_console_managed_projects(actor: ProjectManager, db: CurrentReadSession) -> list[ManagedProject]:
     return await projects.list_managed_projects(db)
 
 
