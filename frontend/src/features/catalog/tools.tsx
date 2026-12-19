@@ -20,7 +20,9 @@ export function ToolForm({
   current?: ToolOutput
   done: () => void
 }) {
-  const [browser, setBrowser] = useState(current ? (current.requiresBrowserSession ? 'yes' : 'no') : '')
+  const [initial] = useState(current)
+  // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
+  const [browser, setBrowser] = useState(initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '')
   const [browserError, setBrowserError] = useState(false)
   const browserTrigger = useRef<HTMLButtonElement>(null)
 
@@ -31,14 +33,14 @@ export function ToolForm({
       requiresBrowserSession: formText(form, 'browser') === 'yes',
       bodyMarkdown: formText(form, 'body'),
     }
-    return current
-      ? editTool(projectId, current.id, { ...input, expectedRevision: current.revision })
+    return initial
+      ? editTool(projectId, initial.id, { ...input, expectedRevision: initial.revision })
       : createTool(projectId, input)
   }
 
   return (
     <CatalogForm
-      title={current ? 'Tool 정의 편집' : 'Tool 정의 만들기'}
+      title={initial ? 'Tool 정의 편집' : 'Tool 정의 만들기'}
       save={save}
       refresh={[tools(userId, projectId).queryKey]}
       done={done}
@@ -54,11 +56,11 @@ export function ToolForm({
     >
       <label>
         이름
-        <Input name="name" required maxLength={100} defaultValue={current?.name} />
+        <Input name="name" required maxLength={100} defaultValue={initial?.name} />
       </label>
       <label>
         용도
-        <Input name="purpose" required maxLength={100} defaultValue={current?.purpose} />
+        <Input name="purpose" required maxLength={100} defaultValue={initial?.purpose} />
       </label>
       <SelectField>
         브라우저 세션
@@ -92,7 +94,7 @@ export function ToolForm({
       </SelectField>
       <label>
         사용 방법
-        <Textarea name="body" rows={5} maxLength={60000} defaultValue={current?.bodyMarkdown} />
+        <Textarea name="body" rows={5} maxLength={60000} defaultValue={initial?.bodyMarkdown} />
       </label>
     </CatalogForm>
   )

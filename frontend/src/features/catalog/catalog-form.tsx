@@ -1,6 +1,7 @@
 import { type QueryKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
 import { Button } from '@/ui/button'
 
@@ -24,11 +25,15 @@ export function CatalogForm({
   children: ReactNode
 }) {
   const client = useQueryClient()
+  const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
   const action = useMutation({
     mutationFn: save,
     onSuccess: async () => {
-      await Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
+      await invalidate()
       done()
+    },
+    onError: async (error) => {
+      if (error instanceof AccountError && error.code === 'STALE_REVISION') await invalidate()
     },
   })
   const error = action.error ?? loadError

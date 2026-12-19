@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { InboxIcon } from 'lucide-react'
 
 import { projectList } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import { Button } from '@/ui/button'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { entityLabels, proposalError, stateLabels, submitterLabels } from './proposal-labels'
@@ -160,35 +162,28 @@ export function ProposalsPage({
               ) : tab === 'decided' ? (
                 <p>결정된 제안이 없습니다.</p>
               ) : (
-                <div className="stack items-center text-center">
-                  <span className="grid size-8 place-items-center rounded-xl bg-zinc-100">
-                    <svg
-                      aria-hidden="true"
-                      className="size-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                <Empty className="p-0 text-wrap">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <InboxIcon aria-hidden="true" />
+                    </EmptyMedia>
+                    <EmptyTitle>대기 중인 Agent 제안이 없습니다.</EmptyTitle>
+                    <EmptyDescription>
+                      {entity === 'tool'
+                        ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'
+                        : '현재 등록된 테스트 케이스는 TC 목록에서 확인할 수 있습니다.'}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Link
+                      to={entity === 'tool' ? '/tools' : '/tcs'}
+                      search={{ project: project.key }}
+                      className="rounded-xl bg-zinc-900 px-2.5 py-1.5 font-medium text-white hover:bg-zinc-700 hover:no-underline"
                     >
-                      <path d="M3 13h5l2 3h4l2-3h5M3 13l3-7a2 2 0 0 1 2-1h8a2 2 0 0 1 2 1l3 7v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                    </svg>
-                  </span>
-                  <h2 className="text-muted-foreground text-base font-semibold">대기 중인 Agent 제안이 없습니다.</h2>
-                  <p className="muted">
-                    {entity === 'tool'
-                      ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'
-                      : '현재 등록된 테스트 케이스는 TC 목록에서 확인할 수 있습니다.'}
-                  </p>
-                  <Link
-                    to={entity === 'tool' ? '/tools' : '/tcs'}
-                    search={{ project: project.key }}
-                    className="rounded-xl bg-zinc-900 px-2.5 py-1.5 font-medium text-white hover:bg-zinc-700 hover:no-underline"
-                  >
-                    {entity === 'tool' ? 'Tool 목록 열기' : 'TC 목록 열기'}
-                  </Link>
-                </div>
+                      {entity === 'tool' ? 'Tool 목록 열기' : 'TC 목록 열기'}
+                    </Link>
+                  </EmptyContent>
+                </Empty>
               )}
             </div>
           )}
