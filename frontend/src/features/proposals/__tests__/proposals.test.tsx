@@ -9,7 +9,7 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { CurrentUser, DecisionResult, Proposal, ProposalList, ToolOutput } from '@/api/schema.gen'
+import type { CurrentUser, DecisionResult, Proposal, ProposalList, ToolDetail } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -173,8 +173,16 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
     }),
     http.get(endpoint(`/projects/${project.id}/tools/${applied.id}`), ({ request }) => {
       expect(new URL(request.url).searchParams.get('rev')).toBe('3')
-      return HttpResponse.json<ToolOutput>({ ...definition, ...applied, bodyMarkdown: '승인 당시 내용' })
+      return HttpResponse.json<ToolDetail>({
+        savedByEmail: user.email,
+        savedAt: '2026-12-18T00:00:00Z',
+        ...definition,
+        ...applied,
+        bodyMarkdown: '승인 당시 내용',
+      })
     }),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
   )
   const input = await showList('/proposals')
   await input.click(await screen.findByRole('link', { name: 'P-18 브라우저' }))
@@ -185,6 +193,7 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
   await input.click(screen.getByRole('button', { name: '승인' }))
   const link = await screen.findByRole('link', { name: '브라우저 · 리비전 3 보기' })
   await input.click(link)
+  expect(await screen.findByRole('heading', { name: '브라우저', level: 1 })).toBeVisible()
   expect(await screen.findByText('승인 당시 내용')).toBeVisible()
 })
 

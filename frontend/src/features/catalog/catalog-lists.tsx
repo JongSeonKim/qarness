@@ -45,7 +45,7 @@ export function CaseListTable({
                     {item.key}
                   </span>
                   <Link
-                    to="/tcs/$caseId/edit"
+                    to="/tcs/$caseId"
                     params={{ caseId: item.id }}
                     search={{ project: project.key }}
                     ref={(node) => {
@@ -118,7 +118,7 @@ export function ToolListTable({
             <TableRow key={tool.id} className="h-10">
               <TableHead scope="row" className="p-2 align-middle font-normal whitespace-normal">
                 <Link
-                  to="/tools/$toolId/edit"
+                  to="/tools/$toolId"
                   params={{ toolId: tool.id }}
                   search={{ project: project.key }}
                   ref={(node) => {
