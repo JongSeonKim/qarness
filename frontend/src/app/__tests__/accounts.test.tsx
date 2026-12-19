@@ -2812,6 +2812,7 @@ test('작성 키 결과 창은 확인 전 창 밖을 눌러도 지연된 재조�
 
 test('작성 키 발급 결과 창은 재조회가 끝나지 않아도 확인 후 닫고 원문을 버린다', async () => {
   const { issued, refetch, input, panel, dialog } = await openDelayedIssue()
+  expect(screen.queryByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeNull()
   await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(dialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -3438,7 +3439,7 @@ test('진행 중이던 상태 조회가 늦게 와도 쓰기 성공 응답의 �
   expect(dialog.getByText(issued.secret)).toBeVisible()
 })
 
-test('작성 키 요청 중 화면을 떠나면 성공을 원문 없는 토스트로 알리고 캐시에 원문을 넣지 않는다', async () => {
+test('작성 키 요청 중 화면을 떠나면 성공을 원문 없는 토스트로 알리고 상태 캐시를 쓰지 않는다', async () => {
   const issued: Issued = {
     keyId: '11111111-1111-4111-8111-111111111111',
     issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
@@ -3472,10 +3473,8 @@ test('작성 키 요청 중 화면을 떠나면 성공을 원문 없는 토스�
   )
   expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain(issued.secret)
   expect(document.body.innerHTML).not.toContain(issued.secret)
-  expect(client.getQueryData(['author-key-status', adminId])).toEqual({
-    keyId: issued.keyId,
-    issuedAt: issued.issuedAt,
-  })
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(client.getQueryState(['author-key-status', adminId])?.isInvalidated).toBe(true)
   expect(
     JSON.stringify(
       client
@@ -3487,7 +3486,7 @@ test('작성 키 요청 중 화면을 떠나면 성공을 원문 없는 토스�
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test('작성 키 폐기 요청 중 화면을 떠나면 폐기 토스트를 띄우고 상태 캐시를 비운다', async () => {
+test('작성 키 폐기 요청 중 화면을 떠나면 폐기 토스트를 띄우고 상태 캐시를 쓰지 않는다', async () => {
   const existing: KeyStatus = {
     keyId: '11111111-1111-4111-8111-111111111111',
     issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
@@ -3516,7 +3515,8 @@ test('작성 키 폐기 요청 중 화면을 떠나면 폐기 토스트를 띄�
   deleteGate.release()
   const toastItem = await screen.findByText('작성 Agent 키를 폐기했습니다.')
   expect(toastItem.closest('[data-sonner-toast]')).toHaveTextContent('작성 Agent 키를 폐기했습니다.')
-  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toEqual(existing)
+  expect(client.getQueryState(['author-key-status', adminId])?.isInvalidated).toBe(true)
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
@@ -3555,17 +3555,24 @@ test('작성 키 요청 중 화면을 떠난 뒤 실패하면 화면과 같은 �
   ).not.toContain('qwa_')
 })
 
-test('작성 키 요청 중 탭 사용자가 바뀌면 늦은 응답을 캐시와 토스트에 쓰지 않는다', async () => {
+test('A의 요청 중 세션이 B로 바뀌면 늦은 발급 성공은 토스트·캐시·재조회를 하지 않는다', async () => {
   const issued: Issued = {
     keyId: '11111111-1111-4111-8111-111111111111',
     issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
-    secret: 'qwa_tab_changed_secret',
+    secret: 'qwa_other_session_secret',
   }
   const keyPath = endpoint('/me/author-key')
   const postGate = holdResponse()
+  let signedIn: CurrentUser = fullAdmin
   let posts = 0
+  let gets = 0
   accountFixtures()
   server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(signedIn)),
+    http.get(keyPath, () => {
+      gets += 1
+      return HttpResponse.json<KeyStatus | null>(null)
+    }),
     http.post(keyPath, async () => {
       posts += 1
       await postGate.pending
@@ -3574,15 +3581,134 @@ test('작성 키 요청 중 탭 사용자가 바뀌면 늦은 응답을 캐시�
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const input = showRoute('/account', client)
-  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const panelA = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panelA).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  signedIn = { ...fullAdmin, id: memberId, email: 'other@example.org' }
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(await screen.findByText('other@example.org')).toBeVisible()
+  expect(tabUser()).toBe(adminId)
+  await waitFor(() => expect(client.getQueryState(['author-key-status', memberId])?.fetchStatus).toBe('idle'))
+  const getsBefore = gets
+  postGate.release()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(gets).toBe(getsBefore)
+  expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(document.body.innerHTML).not.toContain(issued.secret)
+})
+
+test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 B의 세션과 화면을 건드리지 않는다', async () => {
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  let signedIn: CurrentUser = fullAdmin
+  let posts = 0
+  let meCalls = 0
+  accountFixtures()
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return HttpResponse.json(signedIn)
+    }),
+    http.get(keyPath, () => HttpResponse.json<KeyStatus | null>(null)),
+    http.post(keyPath, async () => {
+      posts += 1
+      if (posts === 1) {
+        await postGate.pending
+        return HttpResponse.json<ContractError | Issued>(
+          { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+          { status: 401 },
+        )
+      }
+      return HttpResponse.json<ContractError | Issued>(
+        {
+          keyId: '22222222-2222-4222-8222-222222222222',
+          issuedAt: new Date(2026, 11, 15, 15, 5, 0).toISOString(),
+          secret: 'qwa_b_session_secret',
+        },
+        { status: 201 },
+      )
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  const panelA = await screen.findByRole('region', { name: '작성 Agent 키' })
+  await input.click(await within(panelA).findByRole('button', { name: '작성 키 발급' }))
+  await waitFor(() => expect(posts).toBe(1))
+  signedIn = { ...fullAdmin, id: memberId, email: 'other@example.org' }
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    await Promise.resolve()
+  })
+  expect(await screen.findByText('other@example.org')).toBeVisible()
+  await waitFor(() => expect(client.getQueryState(['author-key-status', memberId])?.fetchStatus).toBe('idle'))
+  const meBefore = meCalls
+  postGate.release()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(screen.getByText('other@example.org')).toBeVisible()
+  expect(meCalls).toBe(meBefore)
+  expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
+  expect(screen.queryByText('작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.')).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+})
+
+test('떠난 뒤 늦게 온 발급 성공이 이미 폐기한 상태를 덮지 않는다', async () => {
+  const issued: Issued = {
+    keyId: '11111111-1111-4111-8111-111111111111',
+    issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
+    secret: 'qwa_late_issue_secret',
+  }
+  const keyPath = endpoint('/me/author-key')
+  const postGate = holdResponse()
+  let serverKey: KeyStatus | null = null
+  let posts = 0
+  let deletes = 0
+  accountFixtures()
+  server.use(
+    http.get(keyPath, () => HttpResponse.json(serverKey)),
+    http.post(keyPath, async () => {
+      posts += 1
+      serverKey = { keyId: issued.keyId, issuedAt: issued.issuedAt }
+      await postGate.pending
+      return HttpResponse.json(issued, { status: 201 })
+    }),
+    http.delete(keyPath, () => {
+      deletes += 1
+      serverKey = null
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
+  let panel = await screen.findByRole('region', { name: '작성 Agent 키' })
   await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
   await waitFor(() => expect(posts).toBe(1))
   await input.click(screen.getByRole('link', { name: '홈' }))
   expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
-  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+  panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const revokeButton = await within(panel).findByRole('button', { name: '폐기' })
+  await waitFor(() => expect(revokeButton).toHaveAttribute('aria-disabled', 'false'))
+  await input.click(revokeButton)
+  const confirm = within(await screen.findByRole('dialog', { name: '작성 키를 폐기할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '폐기' }))
+  await waitFor(() => expect(deletes).toBe(1))
+  expect(await within(panel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
   postGate.release()
-  await waitFor(() => expect(client.getQueryState(['author-key-status', adminId])?.isInvalidated).toBe(true))
-  expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
+  expect(await screen.findByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeVisible()
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  })
+  expect(within(panel).getByText('발급한 작성 키가 없습니다.')).toBeVisible()
   expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
   expect(document.body.innerHTML).not.toContain(issued.secret)
 })
@@ -3641,6 +3767,42 @@ test('쓰기 뒤 상태 조회가 버튼을 없애면 초점이 있던 버튼 �
     }
     await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
   }
+
+  cleanup()
+  toast.dismiss()
+  server.resetHandlers()
+  sessionStorage.clear()
+  const retryGate = holdResponse()
+  let retryGets = 0
+  const retryKeyPath = endpoint('/me/author-key')
+  accountFixtures()
+  server.use(
+    http.get(retryKeyPath, async () => {
+      retryGets += 1
+      if (retryGets === 1) {
+        return HttpResponse.json<KeyStatus | ContractError | null>(
+          { code: 'UNAVAILABLE', reason: 'offline', retryable: true },
+          { status: 503 },
+        )
+      }
+      await retryGate.pending
+      return HttpResponse.json<KeyStatus | null>(null)
+    }),
+  )
+  const retryInput = showRoute('/account')
+  const retryPanel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const retryButton = await within(retryPanel).findByRole('button', { name: '다시 시도' })
+  expect(await within(retryPanel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
+  await retryInput.click(retryButton)
+  await waitFor(() => expect(retryGets).toBe(2))
+  expect(await within(retryPanel).findByText('작성 키를 불러오는 중')).toBeVisible()
+  await waitFor(() => expect(within(retryPanel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
+  await act(async () => {
+    retryGate.release()
+    await Promise.resolve()
+  })
+  expect(await within(retryPanel).findByText('발급한 작성 키가 없습니다.')).toBeVisible()
+  expect(within(retryPanel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
 })
 
 test('쓰기 뒤 상태 조회가 실패해도 사용자가 초점을 옮겼으면 그대로 둔다', async () => {

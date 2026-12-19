@@ -46,10 +46,12 @@ export function AuthorKey({
   userId,
   refreshSession,
   reloadSession,
+  currentSessionUserId,
 }: {
   userId: string
   refreshSession: () => Promise<void>
   reloadSession: () => Promise<void>
+  currentSessionUserId: () => string | null
 }) {
   const client = useQueryClient()
   const queryKey = ['author-key-status', userId] as const
@@ -100,6 +102,7 @@ export function AuthorKey({
   }, [open, reloadSession, status.error])
 
   useEffect(() => {
+    if (intent) return
     const button = focusedWriteButton.current
     if (!button || button.isConnected) return
     focusedWriteButton.current = null
@@ -169,57 +172,60 @@ export function AuthorKey({
         pendingRef.current = false
         setPending(false)
         const mounted = mountedRef.current
-        const sameUser = tabUser() === userId
-        if (sameUser) {
-          await client.cancelQueries({ queryKey, exact: true })
-          client.setQueryData(queryKey, null)
-        }
         if (mounted) {
+          const sameUser = tabUser() === userId
+          if (sameUser) {
+            await client.cancelQueries({ queryKey, exact: true })
+            client.setQueryData(queryKey, null)
+          }
           trigger.current = null
           open(null)
           if (sameUser) setNotice('작성 Agent 키를 폐기했습니다.')
-        } else if (sameUser) {
+          revalidateStatus()
+        } else if (currentSessionUserId() === userId) {
           toast('작성 Agent 키를 폐기했습니다.')
+          revalidateStatus()
         }
-        revalidateStatus()
         return
       }
       const issued = action === 'rotate' && keyId ? await rotateAuthorKey(keyId) : await issueAuthorKey()
       pendingRef.current = false
       setPending(false)
       const mounted = mountedRef.current
-      const sameUser = tabUser() === userId
-      if (sameUser) {
-        await client.cancelQueries({ queryKey, exact: true })
-        client.setQueryData(queryKey, { keyId: issued.keyId, issuedAt: issued.issuedAt })
-      }
       if (mounted) {
+        const sameUser = tabUser() === userId
         if (sameUser) {
+          await client.cancelQueries({ queryKey, exact: true })
+          client.setQueryData(queryKey, { keyId: issued.keyId, issuedAt: issued.issuedAt })
           open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
           if (action === 'issue') trigger.current = null
         } else {
           open(null)
         }
-      } else if (sameUser) {
+        revalidateStatus()
+      } else if (currentSessionUserId() === userId) {
         toast('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
+        revalidateStatus()
       }
-      revalidateStatus()
     } catch (error) {
       pendingRef.current = false
       setPending(false)
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
-        open(null)
-        await refreshSession()
+        if (mountedRef.current || currentSessionUserId() === userId) {
+          open(null)
+          await refreshSession()
+        }
       } else {
         const message = writeFailureMessage(code)
         if (mountedRef.current) {
           open(null)
           setFeedback(message)
-        } else if (tabUser() === userId) {
+          revalidateStatus()
+        } else if (currentSessionUserId() === userId) {
           toast(message)
+          revalidateStatus()
         }
-        revalidateStatus()
       }
     } finally {
       pendingRef.current = false
@@ -257,7 +263,13 @@ export function AuthorKey({
       {status.isError && (
         <>
           <p role="alert">작성 키 상태를 불러오지 못했습니다.</p>
-          <Button variant="outline" type="button" onClick={() => void status.refetch()}>
+          <Button
+            variant="outline"
+            type="button"
+            onFocus={trackWriteFocus}
+            onBlur={releaseWriteFocus}
+            onClick={() => void status.refetch()}
+          >
             다시 시도
           </Button>
         </>
