@@ -622,6 +622,38 @@ export interface components {
             /** Expectedrevision */
             expectedRevision: number;
         };
+        /** CaseDetail */
+        CaseDetail: {
+            /**
+             * Savedbyemail
+             * Format: email
+             */
+            savedByEmail: string;
+            /**
+             * Savedat
+             * Format: date-time
+             */
+            savedAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Outlinemarkdown */
+            outlineMarkdown: string;
+            /** Exclusiverun */
+            exclusiveRun: boolean;
+            /** Steps */
+            steps: components["schemas"]["StepView"][];
+            /** Toolids */
+            toolIds: string[];
+        };
         /** CaseInput */
         CaseInput: {
             /** Name */
@@ -670,6 +702,13 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
+            /** Tools */
+            tools: components["schemas"]["ReferencedTool"][];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
         };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
@@ -1243,6 +1282,16 @@ export interface components {
         ReadinessData: {
             state: components["schemas"]["EntryState"];
         };
+        /** ReferencedTool */
+        ReferencedTool: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** ReissuePassword */
         ReissuePassword: {
             /** Expectedversion */
@@ -1380,6 +1429,36 @@ export interface components {
             /** Expectedrevision */
             expectedRevision: number;
         };
+        /** ToolDetail */
+        ToolDetail: {
+            /**
+             * Savedbyemail
+             * Format: email
+             */
+            savedByEmail: string;
+            /**
+             * Savedat
+             * Format: date-time
+             */
+            savedAt: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Purpose */
+            purpose: string;
+            /** Requiresbrowsersession */
+            requiresBrowserSession: boolean;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+        };
         /** ToolInput */
         ToolInput: {
             /** Name */
@@ -1390,6 +1469,28 @@ export interface components {
             requiresBrowserSession: boolean;
             /** Bodymarkdown */
             bodyMarkdown: string;
+        };
+        /** ToolListItem */
+        ToolListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+            /** Purpose */
+            purpose: string;
+            /** Requiresbrowsersession */
+            requiresBrowserSession: boolean;
+            /** Bodymarkdown */
+            bodyMarkdown: string;
+            /** Usedbytccount */
+            usedByTcCount: number;
         };
         /** ToolOutput */
         ToolOutput: {
@@ -1568,6 +1669,7 @@ export type AuditOutcome = components['schemas']['AuditOutcome'];
 export type AuditPage = components['schemas']['AuditPage'];
 export type BlockedExecution = components['schemas']['BlockedExecution'];
 export type CaseChange = components['schemas']['CaseChange'];
+export type CaseDetail = components['schemas']['CaseDetail'];
 export type CaseInput = components['schemas']['CaseInput'];
 export type CaseOutput = components['schemas']['CaseOutput'];
 export type CatalogItem = components['schemas']['CatalogItem'];
@@ -1608,6 +1710,7 @@ export type ProposalList = components['schemas']['ProposalList'];
 export type ProposalSummary = components['schemas']['ProposalSummary'];
 export type Providers = components['schemas']['Providers'];
 export type ReadinessData = components['schemas']['ReadinessData'];
+export type ReferencedTool = components['schemas']['ReferencedTool'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
 export type RejectProposal = components['schemas']['RejectProposal'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
@@ -1621,7 +1724,9 @@ export type TargetListChange = components['schemas']['TargetListChange'];
 export type TargetView = components['schemas']['TargetView'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
 export type ToolChange = components['schemas']['ToolChange'];
+export type ToolDetail = components['schemas']['ToolDetail'];
 export type ToolInput = components['schemas']['ToolInput'];
+export type ToolListItem = components['schemas']['ToolListItem'];
 export type ToolOutput = components['schemas']['ToolOutput'];
 export type ToolResult = components['schemas']['ToolResult'];
 export type UnobservedProvider = components['schemas']['UnobservedProvider'];
@@ -3501,7 +3606,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaseOutput"];
+                    "application/json": components["schemas"]["CaseDetail"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -3580,7 +3685,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaseOutput"];
+                    "application/json": components["schemas"]["CaseDetail"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -3661,7 +3766,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CaseOutput"];
+                    "application/json": components["schemas"]["CaseDetail"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -3737,7 +3842,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ToolOutput"][];
+                    "application/json": components["schemas"]["ToolListItem"][];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -3817,7 +3922,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ToolOutput"];
+                    "application/json": components["schemas"]["ToolDetail"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -3896,7 +4001,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ToolOutput"];
+                    "application/json": components["schemas"]["ToolDetail"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -3977,7 +4082,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ToolOutput"];
+                    "application/json": components["schemas"]["ToolDetail"];
                 };
             };
             /** @description 콘솔 요청 오류 */

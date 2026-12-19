@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -10,7 +10,7 @@ import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { testCases, tools } from '@/api/catalog'
-import type { CaseOutput, CatalogItem, ContractError, CurrentUser, ProjectView, ToolOutput } from '@/api/schema.gen'
+import type { CaseDetail, CatalogItem, ContractError, CurrentUser, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -37,15 +37,26 @@ const item: CatalogItem = {
   key: 'QA-001',
   name: '로그인 검사',
   revision: 1,
+  tools: [],
+  updatedAt: '2026-12-16T04:00:00Z',
 }
-const tool: ToolOutput = {
-  ...item,
+const tool: ToolListItem = {
+  id: item.id,
+  key: item.key,
+  name: item.name,
+  revision: item.revision,
   purpose: '화면 확인',
   requiresBrowserSession: false,
   bodyMarkdown: '사용 방법',
+  usedByTcCount: 0,
 }
-const caseOutput: CaseOutput = {
-  ...item,
+const caseOutput: CaseDetail = {
+  savedByEmail: user.email,
+  savedAt: '2026-12-16T04:00:00Z',
+  id: item.id,
+  key: item.key,
+  name: item.name,
+  revision: item.revision,
   outlineMarkdown: '개요 내용',
   exclusiveRun: false,
   steps: [{ stepNo: 1, title: '첫 단계', bodyMarkdown: '단계 내용' }],
@@ -149,25 +160,26 @@ test.each(lists)('$path 목록을 읽는 동안 로딩 안내만 보이고 만�
     const main = within(screen.getByRole('main'))
     expect(main.queryByRole('link', { name: list.create })).not.toBeInTheDocument()
     expect(main.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
-    expect(main.queryByRole('list')).not.toBeInTheDocument()
+    expect(main.queryByRole('table')).not.toBeInTheDocument()
   } finally {
     held.release()
   }
   await screen.findByRole('heading', { name: list.emptyTitle, level: 2 })
 })
 
-test.each(lists)('$path 빈 목록의 만들기 링크는 새 화면으로 가고 취소하면 목록으로 돌아온다', async (list) => {
+test.each(lists)('$path 빈 목록은 만들기 링크가 하나뿐이고 결과 수가 없으며 새 화면과 취소를 오간다', async (list) => {
   const { input, router } = show(list.path)
   expect(await screen.findByRole('heading', { name: list.emptyTitle, level: 2 })).toBeVisible()
   expect(screen.getByText(list.emptyDescription)).toBeVisible()
   const main = within(screen.getByRole('main'))
   expect(main.getAllByRole('link', { name: list.create })).toHaveLength(1)
-  expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  expect(main.queryByText(/^\d+개$/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
   await input.click(main.getByRole('link', { name: list.create }))
   expect(await screen.findByRole('heading', { name: list.newTitle, level: 1 })).toBeVisible()
   expect(router.state.location.pathname).toBe(list.newPath)
   expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
-  expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
   await input.click(screen.getByRole('button', { name: '취소' }))
   expect(await screen.findByRole('heading', { name: list.emptyTitle, level: 2 })).toBeVisible()
   expect(router.state.location.pathname).toBe(list.path)
@@ -277,7 +289,7 @@ test.each([
   )
   expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   const main = within(screen.getByRole('main'))
-  expect(main.queryByRole('list')).not.toBeInTheDocument()
+  expect(main.queryByRole('table')).not.toBeInTheDocument()
   expect(main.queryByRole('button')).not.toBeInTheDocument()
 })
 
@@ -296,31 +308,128 @@ test('세션이 만료되면 로그인 만료 안내만 보여 준다', async ()
   expect(alert).toHaveTextContent('로그인 세션이 만료되었습니다.')
   expect(alert).not.toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   const main = within(screen.getByRole('main'))
-  expect(main.queryByRole('list')).not.toBeInTheDocument()
+  expect(main.queryByRole('table')).not.toBeInTheDocument()
   expect(main.queryByRole('button')).not.toBeInTheDocument()
 })
 
-test('목록의 이름 링크는 편집 주소로 가고 편집 화면에는 목록이 보이지 않는다', async () => {
+test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 편집 화면을 연다', async () => {
+  const updatedAt = new Date(new Date().getFullYear(), 11, 14, 12, 0, 0)
+  const rowItem: CatalogItem = {
+    ...item,
+    tools: [{ id: tool.id, name: '주문 API 응답 확인' }],
+    updatedAt: updatedAt.toISOString(),
+  }
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([item])),
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([rowItem])),
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
   )
-  for (const entry of [
-    { listPath: '/tcs', name: item.name, editPath: `/tcs/${item.id}/edit` },
-    { listPath: '/tools', name: tool.name, editPath: `/tools/${tool.id}/edit` },
-  ]) {
-    const { queryClient, input, router, view } = show(entry.listPath)
-    await waitForProjects(queryClient, user.id)
-    await input.click(await screen.findByRole('link', { name: entry.name }))
-    expect(await screen.findByRole('heading', { name: /편집$/, level: 1 })).toBeVisible()
-    expect(router.state.location.pathname).toBe(entry.editPath)
-    expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
-    expect(screen.queryByRole('list')).not.toBeInTheDocument()
-    view.unmount()
-    cleanup()
-    localStorage.clear()
+  const { queryClient, input, router } = show('/tcs')
+  await waitForProjects(queryClient, user.id)
+  const link = await screen.findByRole('link', { name: rowItem.name })
+  const row = link.closest('tr')
+  expect(row).not.toBeNull()
+  expect(link).toHaveAccessibleDescription(rowItem.key)
+  const table = within(screen.getByRole('table', { name: 'TC 목록' }))
+  for (const name of ['TC', '저장 버전', '참조 Tool', '수정']) {
+    expect(table.getByRole('columnheader', { name })).toBeVisible()
   }
+  expect(within(row!).getByText(rowItem.key)).toBeVisible()
+  expect(within(row!).getByText('rev.1')).toBeVisible()
+  const badge = within(row!).getByTitle('주문 API 응답 확인')
+  expect(badge).toHaveTextContent('주문 API 응답 확인')
+  expect(badge.closest('a')).toBeNull()
+  const time = within(row!).getByText('12. 14.')
+  expect(time.tagName).toBe('TIME')
+  expect(time).toHaveAttribute('dateTime', rowItem.updatedAt)
+  expect(time).toHaveAttribute('title', `${updatedAt.getFullYear()}. 12. 14. 12:00:00`)
+  expect(screen.getByText('1개')).toBeVisible()
+
+  await input.click(link)
+  expect(await screen.findByRole('heading', { name: `${rowItem.key} ${rowItem.name} 편집`, level: 1 })).toBeVisible()
+  expect(router.state.location.pathname).toBe(`/tcs/${rowItem.id}/edit`)
+  expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+})
+
+test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 편집 화면을 연다', async () => {
+  const rowTool: ToolListItem = {
+    ...tool,
+    name: '주문 API 확인',
+    purpose: '주문 흐름의 응답을 확인한다.',
+    usedByTcCount: 0,
+  }
+  server.use(http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([rowTool])))
+  const { queryClient, input, router } = show('/tools')
+  await waitForProjects(queryClient, user.id)
+  const link = await screen.findByRole('link', { name: rowTool.name })
+  const row = link.closest('tr')
+  expect(row).not.toBeNull()
+  const table = within(screen.getByRole('table', { name: 'Tool 목록' }))
+  for (const name of ['이름', '용도', '사용 중인 TC']) {
+    expect(table.getByRole('columnheader', { name })).toBeVisible()
+  }
+  expect(within(row!).getByText(rowTool.purpose)).toBeVisible()
+  expect(within(row!).getByText('0')).toBeVisible()
+  expect(screen.getByText('1개')).toBeVisible()
+
+  await input.click(link)
+  expect(await screen.findByRole('heading', { name: `${rowTool.name} 편집`, level: 1 })).toBeVisible()
+  expect(router.state.location.pathname).toBe(`/tools/${rowTool.id}/edit`)
+  expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+})
+
+test('참조 Tool이 없는 TC와 여러 도구를 쓴 TC, 다른 해 수정일과 사용 TC 0개를 한 흐름에서 보여 준다', async () => {
+  const year = new Date().getFullYear()
+  const thisYear = new Date(year, 11, 14, 12, 0, 0).toISOString()
+  const lastYear = new Date(year - 1, 11, 14, 12, 0, 0).toISOString()
+  const longTool = { id: '22222222-2222-4222-8222-222222222222', name: `주문 ${'확인'.repeat(30)}` }
+  const shortTool = { id: '33333333-3333-4333-8333-333333333333', name: '검색' }
+  const bareItem: CatalogItem = {
+    ...item,
+    id: '44444444-4444-4444-8444-444444444444',
+    key: 'QA-002',
+    name: '참조 없는 검사',
+    updatedAt: lastYear,
+  }
+  const linkedItem: CatalogItem = {
+    ...item,
+    tools: [longTool, shortTool],
+    updatedAt: thisYear,
+  }
+  const unusedTool: ToolListItem = {
+    ...tool,
+    id: '55555555-5555-4555-8555-555555555555',
+    name: '아직 쓰지 않는 Tool',
+    usedByTcCount: 0,
+  }
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([bareItem, linkedItem])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([unusedTool])),
+  )
+  const { queryClient, input } = show('/tcs')
+  await waitForProjects(queryClient, user.id)
+
+  const bareRow = (await screen.findByRole('link', { name: bareItem.name })).closest('tr')
+  expect(bareRow).not.toBeNull()
+  expect(within(bareRow!).getByText('—')).toBeVisible()
+  expect(within(bareRow!).getByText(`${year - 1}. 12. 14.`)).toBeVisible()
+
+  const linkedRow = screen.getByRole('link', { name: linkedItem.name }).closest('tr')
+  expect(linkedRow).not.toBeNull()
+  const longBadge = within(linkedRow!).getByTitle(longTool.name)
+  expect(longBadge).toHaveTextContent(longTool.name)
+  expect(longBadge.closest('a')).toBeNull()
+  const shortBadge = within(linkedRow!).getByText(shortTool.name)
+  expect(longBadge.compareDocumentPosition(shortBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(linkedRow!).getByText('12. 14.')).toBeVisible()
+  expect(screen.getByText('2개')).toBeVisible()
+
+  const nav = screen.getByRole('navigation', { name: '사이드바' })
+  await input.click(within(nav).getByRole('link', { name: 'Tool' }))
+  const toolRow = (await screen.findByRole('link', { name: unusedTool.name })).closest('tr')
+  expect(toolRow).not.toBeNull()
+  expect(within(toolRow!).getByText('0')).toBeVisible()
 })
 
 test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하면 실패 안내를 보여 준다', async () => {
@@ -363,7 +472,7 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하�
   expect(screen.queryByRole('heading', { name: `${tool.name} 편집`, level: 1 })).not.toBeInTheDocument()
 })
 
-const rev2Tool: ToolOutput = {
+const rev2Tool: ToolListItem = {
   ...tool,
   revision: 2,
   name: '브라우저 2',
@@ -371,7 +480,7 @@ const rev2Tool: ToolOutput = {
   requiresBrowserSession: true,
   bodyMarkdown: '새 방법',
 }
-const rev2Case: CaseOutput = {
+const rev2Case: CaseDetail = {
   ...caseOutput,
   revision: 2,
   name: '리비전 2 검사',
@@ -435,7 +544,7 @@ test('Tool 편집은 연 시점 리비전과 기준 표시로 저장하고 STALE
   expect(screen.getByText('기준 rev.1')).toBeVisible()
   expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   await waitFor(() =>
-    expect(queryClient.getQueryData<ToolOutput[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
+    expect(queryClient.getQueryData<ToolListItem[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
   )
 
   await input.click(screen.getByRole('button', { name: '취소' }))
@@ -478,7 +587,7 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
   refocus()
   await waitFor(() => expect(detailRequests).toBe(2))
   await waitFor(() =>
-    expect(queryClient.getQueryData<CaseOutput>(['test-case', user.id, project.id, item.id])?.revision).toBe(2),
+    expect(queryClient.getQueryData<CaseDetail>(['test-case', user.id, project.id, item.id])?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -617,7 +726,7 @@ test('Tool에서 사용법만 공백이면 사용법에 초점을 두고 요청�
 })
 
 test('사용법이 빈 기존 Tool을 열어 채운 뒤 저장하면 요청을 한 번만 보낸다', async () => {
-  const emptyBodyTool: ToolOutput = { ...tool, bodyMarkdown: '' }
+  const emptyBodyTool: ToolListItem = { ...tool, bodyMarkdown: '' }
   let requests = 0
   let saved: unknown
   server.use(
@@ -924,7 +1033,7 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
   expect(screen.getByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
   held.release()
   await waitFor(() =>
-    expect(queryClient.getQueryData<ToolOutput[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
+    expect(queryClient.getQueryData<ToolListItem[]>(tools(user.id, project.id).queryKey)?.[0]?.revision).toBe(2),
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -958,6 +1067,7 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   const { queryClient, input, router } = show(`/tcs/new?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
   await input.type(screen.getByLabelText('이름'), '새 검사')
   await input.type(screen.getByLabelText('제목'), '단계 제목')
   expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
@@ -1035,6 +1145,7 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
   retryAgain.focus()
   await second.input.keyboard('{Enter}')
   await started.pending
+  await second.input.click(screen.getByRole('button', { name: '개요 (선택)' }))
   const outline = screen.getByLabelText('개요')
   await second.input.click(outline)
   await second.input.type(outline, '작성 중')
@@ -1068,6 +1179,7 @@ test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실�
   expect(screen.queryByText('불러오지 못했습니다.')).not.toBeInTheDocument()
   const save = screen.getByRole('button', { name: '만들기' })
   expect(save).not.toHaveAttribute('aria-disabled')
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
   await input.type(screen.getByLabelText('이름'), '새 검사')
   await input.type(screen.getByLabelText('제목'), '단계 제목')
   await input.click(save)
@@ -1108,4 +1220,673 @@ test('저장 실패 뒤 입력을 유지해 다시 저장하고 입력 검사에
   await input.click(screen.getByRole('button', { name: '만들기' }))
   await waitFor(() => expect(requests).toBe(2))
   await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+})
+
+const threeStepsCase: CaseDetail = {
+  ...caseOutput,
+  steps: [
+    { stepNo: 1, title: '첫 단계', bodyMarkdown: '본문1' },
+    { stepNo: 2, title: '둘째 단계', bodyMarkdown: '본문2' },
+    { stepNo: 3, title: '셋째 단계', bodyMarkdown: '본문3' },
+  ],
+}
+
+function stepRow(title: string) {
+  const row = screen.getByRole('button', { name: title }).closest('li')
+  expect(row).not.toBeNull()
+  return row as HTMLElement
+}
+
+function stepTitles() {
+  return within(screen.getByRole('main'))
+    .getAllByRole('listitem')
+    .map((row) => within(row).getAllByRole('button')[0]?.textContent ?? '')
+}
+
+function fireDrag(target: Element, type: string, dataTransfer: unknown, clientY = 0) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 })
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer })
+  fireEvent(target, event)
+}
+
+function dropLines() {
+  return [...document.querySelectorAll('ol > li')].flatMap((row) => [
+    ...row.querySelectorAll(':scope > div[aria-hidden="true"]'),
+  ])
+}
+
+function dragStep(from: string, to: string, position: 'before' | 'after') {
+  const handle = stepRow(from).querySelector('[draggable="true"]')
+  expect(handle).not.toBeNull()
+  const target = stepRow(to)
+  const dataTransfer = {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  }
+  target.getBoundingClientRect = () => ({
+    top: 100,
+    height: 48,
+    left: 0,
+    right: 300,
+    bottom: 148,
+    width: 300,
+    x: 0,
+    y: 100,
+    toJSON: () => ({}),
+  })
+  const clientY = position === 'before' ? 110 : 140
+  fireDrag(handle!, 'dragstart', dataTransfer, clientY)
+  fireDrag(target, 'dragover', dataTransfer, clientY)
+  fireDrag(target, 'drop', dataTransfer, clientY)
+  fireDrag(handle!, 'dragend', dataTransfer, clientY)
+}
+
+test('새 TC는 단계 0개로 시작하고 이름·단계·제목 오류를 보이며 초점을 앞의 것부터 옮기고 요청하지 않는다', async () => {
+  const requests: string[] = []
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/test-cases`), () => {
+      requests.push('create')
+      return HttpResponse.json(caseOutput, { status: 201 })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  expect(screen.getByRole('heading', { name: '단계 0', level: 2 })).toBeVisible()
+  expect(within(screen.getByRole('main')).queryAllByRole('listitem')).toHaveLength(0)
+  expect(screen.queryByLabelText('제목')).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: /편집$/, level: 2 })).not.toBeInTheDocument()
+
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  expect(await screen.findByText('이름을 입력하세요')).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('단계를 하나 이상 추가하세요')
+  expect(screen.getByLabelText('이름')).toHaveFocus()
+  expect(requests).toEqual([])
+
+  await input.type(screen.getByLabelText('이름'), '새 검사')
+  expect(screen.queryByText('이름을 입력하세요')).not.toBeInTheDocument()
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  expect(screen.getByRole('alert')).toHaveTextContent('단계를 하나 이상 추가하세요')
+  expect(screen.getByRole('button', { name: '+ 단계 추가' })).toHaveFocus()
+  expect(requests).toEqual([])
+
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  expect(screen.queryByText('단계를 하나 이상 추가하세요')).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '단계 1', level: 2 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  expect(screen.getByRole('heading', { name: '단계 2', level: 2 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'S2 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  expect(screen.getAllByText('오류')).toHaveLength(2)
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+  expect(screen.getByText('S1 제목을 입력하세요.')).toBeVisible()
+  expect(screen.getAllByRole('button', { name: '제목 없음' })[0]).toHaveAccessibleDescription(/오류.*편집 중/)
+  expect(requests).toEqual([])
+
+  await input.type(screen.getByLabelText('제목'), '첫 제목')
+  expect(screen.getAllByText('오류')).toHaveLength(1)
+  expect(screen.queryByText('S1 제목을 입력하세요.')).not.toBeInTheDocument()
+  await input.click(screen.getByRole('button', { name: 'S2 펼치기' }))
+  expect(screen.getByRole('heading', { name: 'S2 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+  expect(screen.getByText('S2 제목을 입력하세요.')).toBeVisible()
+  await input.type(screen.getByLabelText('제목'), '둘째 제목')
+  expect(screen.queryByText('오류')).not.toBeInTheDocument()
+})
+
+test('이름과 제목 오류가 함께 있으면 모두 보이고 Enter도 만들어 두 번째 오류에 초점을 두지 않는다', async () => {
+  const requests: string[] = []
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/test-cases`), () => {
+      requests.push('create')
+      return HttpResponse.json(caseOutput, { status: 201 })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  const name = screen.getByLabelText('이름')
+  await input.click(name)
+  await input.keyboard('{Enter}')
+  expect(await screen.findByText('이름을 입력하세요')).toBeVisible()
+  expect(screen.getByText('S1 제목을 입력하세요.')).toBeVisible()
+  expect(screen.getByText('오류')).toBeVisible()
+  expect(name).toHaveFocus()
+  expect(requests).toEqual([])
+})
+
+test('단계를 열고 접고 다시 펼쳐도 입력이 남고 저장 요청에는 내부 키와 stepNo가 없다', async () => {
+  const savedCases: unknown[] = []
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/test-cases`), async ({ request }) => {
+      savedCases.push(await request.json())
+      return HttpResponse.json(caseOutput, { status: 201 })
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  await input.type(screen.getByLabelText('이름'), '순서 검사')
+
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await input.type(screen.getByLabelText('제목'), '첫')
+  await input.type(screen.getByLabelText('S1 본문'), '본문1')
+  await input.click(screen.getByRole('button', { name: '+ 맨 아래에 단계 추가' }))
+  await input.type(screen.getByLabelText('제목'), '둘')
+  await input.type(screen.getByLabelText('S2 본문'), '본문2')
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await input.type(screen.getByLabelText('제목'), '셋')
+  await input.type(screen.getByLabelText('S3 본문'), '본문3')
+
+  await input.click(screen.getByRole('button', { name: '둘' }))
+  expect(screen.getByRole('heading', { name: 'S2 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('둘')
+  expect(screen.getByLabelText('S2 본문')).toHaveValue('본문2')
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+  await input.type(screen.getByLabelText('제목'), ' 고침')
+
+  await input.click(screen.getByRole('button', { name: '첫' }))
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('S1 본문')).toHaveValue('본문1')
+  await input.click(screen.getByRole('button', { name: '첫' }))
+  expect(screen.queryByRole('heading', { name: /편집$/, level: 2 })).not.toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: /^S\d 펼치기$/ })).toHaveLength(3)
+  expect(screen.queryByText('편집 중')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '첫' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S2 펼치기' }))
+  expect(screen.getByRole('heading', { name: 'S2 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('둘 고침')
+  expect(screen.getByLabelText('S2 본문')).toHaveValue('본문2')
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S2 위로' }))
+  expect(stepTitles()).toEqual(['둘 고침', '첫', '셋'])
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('둘 고침')
+  expect(screen.getByRole('button', { name: '둘 고침' })).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'S1 위로' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByRole('button', { name: 'S3 아래로' })).toHaveAttribute('aria-disabled', 'true')
+
+  await input.click(screen.getByRole('button', { name: 'S1 아래로' }))
+  expect(stepTitles()).toEqual(['첫', '둘 고침', '셋'])
+  expect(screen.getByRole('heading', { name: 'S2 편집', level: 2 })).toBeVisible()
+  expect(screen.getByRole('button', { name: '둘 고침' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S1 삭제' }))
+  expect(stepTitles()).toEqual(['둘 고침', '셋'])
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('둘 고침')
+  expect(screen.getByRole('button', { name: '둘 고침' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S2 삭제' }))
+  expect(stepTitles()).toEqual(['둘 고침'])
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(savedCases).toHaveLength(1))
+  expect(savedCases[0]).toMatchObject({ name: '순서 검사', steps: [{ title: '둘 고침', bodyMarkdown: '본문2' }] })
+  const steps = (savedCases[0] as { steps: Record<string, unknown>[] }).steps
+  expect(Object.keys(steps[0] ?? {}).sort()).toEqual(['bodyMarkdown', 'title'])
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+})
+
+test('편집의 단계 순서를 바꾸면 선택·입력·stepNo가 따라가고 새 단계에는 stepNo가 없다', async () => {
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(threeStepsCase)
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+
+  await input.click(screen.getByRole('button', { name: 'S2 위로' }))
+  expect(stepTitles()).toEqual(['둘째 단계', '첫 단계', '셋째 단계'])
+  expect(within(stepRow('둘째 단계')).getByText('S1')).toBeVisible()
+  expect(within(stepRow('첫 단계')).getByText('S2')).toBeVisible()
+  expect(within(stepRow('첫 단계')).getByText('편집 중')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'S2 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('첫 단계')
+  expect(screen.getByRole('button', { name: '둘째 단계' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S1 펼치기' }))
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('둘째 단계')
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+  await input.type(screen.getByLabelText('S1 본문'), ' 고침')
+
+  dragStep('셋째 단계', '첫 단계', 'before')
+  expect(stepTitles()).toEqual(['둘째 단계', '셋째 단계', '첫 단계'])
+  expect(within(stepRow('둘째 단계')).getByText('S1')).toBeVisible()
+  expect(within(stepRow('둘째 단계')).getByText('편집 중')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('S1 본문')).toHaveValue('본문2 고침')
+  expect(screen.getByRole('button', { name: '셋째 단계' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: '+ 맨 아래에 단계 추가' }))
+  await input.type(screen.getByLabelText('제목'), '새 단계')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({
+    expectedRevision: 1,
+    steps: [
+      { stepNo: 2, title: '둘째 단계', bodyMarkdown: '본문2 고침' },
+      { stepNo: 3, title: '셋째 단계', bodyMarkdown: '본문3' },
+      { stepNo: 1, title: '첫 단계', bodyMarkdown: '본문1' },
+      { title: '새 단계', bodyMarkdown: '' },
+    ],
+  })
+  const savedSteps = (saved as { steps: Record<string, unknown>[] }).steps
+  expect(Object.keys(savedSteps[3] ?? {}).sort()).toEqual(['bodyMarkdown', 'title'])
+})
+
+test('단계 삭제는 선택하지 않은 행의 선택을 유지하고 선택한 행은 다음·이전 행을 선택하며 초점을 옮긴다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+
+  await input.click(screen.getByRole('button', { name: 'S2 펼치기' }))
+  expect(screen.getByLabelText('제목')).toHaveValue('둘째 단계')
+  await input.click(screen.getByRole('button', { name: 'S1 삭제' }))
+  expect(stepTitles()).toEqual(['둘째 단계', '셋째 단계'])
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('둘째 단계')
+  expect(within(stepRow('둘째 단계')).getByText('편집 중')).toBeVisible()
+  expect(screen.getByRole('button', { name: '둘째 단계' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S1 삭제' }))
+  expect(stepTitles()).toEqual(['셋째 단계'])
+  expect(screen.getByRole('heading', { name: 'S1 편집', level: 2 })).toBeVisible()
+  expect(screen.getByLabelText('제목')).toHaveValue('셋째 단계')
+  expect(screen.getByRole('button', { name: '셋째 단계' })).toHaveFocus()
+
+  await input.click(screen.getByRole('button', { name: 'S1 삭제' }))
+  expect(screen.getByRole('heading', { name: '단계 0', level: 2 })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: /편집$/, level: 2 })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '+ 단계 추가' })).toHaveFocus()
+})
+
+test('끌기 취소, 목록 밖 놓기, 파일 끌어놓기는 단계 순서와 값을 바꾸지 않는다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+
+  const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
+  expect(handle).not.toBeNull()
+  const target = stepRow('셋째 단계')
+  const dataTransfer = {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  }
+  target.getBoundingClientRect = () => ({
+    top: 100,
+    height: 48,
+    left: 0,
+    right: 300,
+    bottom: 148,
+    width: 300,
+    x: 0,
+    y: 100,
+    toJSON: () => ({}),
+  })
+  fireDrag(handle!, 'dragstart', dataTransfer, 110)
+  fireDrag(target, 'dragover', dataTransfer, 110)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  fireDrag(target, 'drop', dataTransfer, 110)
+  fireDrag(handle!, 'dragend', dataTransfer, 110)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+
+  const outsideHandle = stepRow('첫 단계').querySelector('[draggable="true"]')
+  fireDrag(outsideHandle!, 'dragstart', dataTransfer, 110)
+  fireDrag(document.body, 'drop', dataTransfer, 110)
+  fireDrag(outsideHandle!, 'dragend', dataTransfer, 110)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+
+  const files = { types: ['Files'], effectAllowed: '', dropEffect: '', setData: vi.fn(), getData: vi.fn(() => '') }
+  fireDrag(stepRow('둘째 단계'), 'dragover', files, 110)
+  fireDrag(stepRow('둘째 단계'), 'drop', files, 110)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+  expect(screen.getByLabelText('제목')).toHaveValue('첫 단계')
+  expect(screen.getByLabelText('S1 본문')).toHaveValue('본문1')
+})
+
+test('목록 간격에 놓아도 포인터 위치로 놓을 자리를 다시 계산해 선 자리로 옮긴다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+
+  const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
+  expect(handle).not.toBeNull()
+  const target = stepRow('셋째 단계')
+  const list = stepRow('첫 단계').closest('ol')
+  expect(list).not.toBeNull()
+  const dataTransfer = {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  }
+  const rect = (top: number) => ({
+    top,
+    height: 48,
+    left: 0,
+    right: 300,
+    bottom: top + 48,
+    width: 300,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  })
+  stepRow('첫 단계').getBoundingClientRect = () => rect(100)
+  stepRow('둘째 단계').getBoundingClientRect = () => rect(156)
+  stepRow('셋째 단계').getBoundingClientRect = () => rect(212)
+
+  fireDrag(handle!, 'dragstart', dataTransfer, 250)
+  fireDrag(target, 'dragover', dataTransfer, 250)
+  expect(dropLines()).toHaveLength(1)
+  fireDrag(list!, 'dragover', dataTransfer, 208)
+  fireDrag(list!, 'drop', dataTransfer, 208)
+  fireDrag(handle!, 'dragend', dataTransfer, 208)
+  expect(stepTitles()).toEqual(['둘째 단계', '첫 단계', '셋째 단계'])
+})
+
+test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 막고 실패하면 다시 편집할 수 있다', async () => {
+  const started = holdResponse()
+  const finish = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+      started.release()
+      await finish.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await screen.findByRole('checkbox', { name: tool.name })
+  const titleInput = screen.getByLabelText('제목')
+  const form = titleInput.closest('form')
+  expect(form).not.toBeNull()
+  titleInput.focus()
+  fireEvent.submit(form!)
+  await started.pending
+  const up = screen.getByRole('button', { name: 'S2 위로' })
+  const firstUp = screen.getByRole('button', { name: 'S1 위로' })
+  const lastDown = screen.getByRole('button', { name: 'S3 아래로' })
+  await waitFor(() => expect(up).toHaveAttribute('aria-disabled', 'true'))
+  expect(screen.getByRole('button', { name: '+ 단계 추가' })).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByRole('button', { name: 'S1 삭제' })).toHaveAttribute('aria-disabled', 'true')
+  expect(firstUp).toHaveAttribute('aria-disabled', 'true')
+  expect(lastDown).toHaveAttribute('aria-disabled', 'true')
+  expect(firstUp).not.toBeDisabled()
+  expect(lastDown).not.toBeDisabled()
+  expect(titleInput).toHaveProperty('readOnly', true)
+  expect(titleInput).toHaveFocus()
+  await input.type(titleInput, ' 변경')
+  expect(titleInput).toHaveValue('첫 단계')
+  await input.click(up)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+  expect(up).toHaveFocus()
+  const exclusive = screen.getByRole('checkbox', { name: '단독 실행' })
+  const refTool = screen.getByRole('checkbox', { name: tool.name })
+  expect(exclusive).toHaveAttribute('aria-disabled', 'true')
+  expect(refTool).toHaveAttribute('aria-disabled', 'true')
+  await input.click(exclusive)
+  await input.click(refTool)
+  expect(exclusive).not.toBeChecked()
+  expect(refTool).not.toBeChecked()
+  expect(refTool).toHaveFocus()
+  firstUp.focus()
+  expect(firstUp).toHaveFocus()
+
+  finish.release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  await waitFor(() => expect(up).not.toHaveAttribute('aria-disabled'))
+  expect(titleInput).toHaveProperty('readOnly', false)
+  expect(firstUp).toHaveFocus()
+  expect(firstUp).toHaveAttribute('aria-disabled', 'true')
+  expect(firstUp).not.toBeDisabled()
+  expect(lastDown).toHaveAttribute('aria-disabled', 'true')
+  expect(lastDown).not.toBeDisabled()
+  await input.click(firstUp)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
+  expect(firstUp).toHaveFocus()
+  await input.click(up)
+  expect(stepTitles()).toEqual(['둘째 단계', '첫 단계', '셋째 단계'])
+  await input.click(exclusive)
+  await input.click(refTool)
+  expect(exclusive).toBeChecked()
+  expect(refTool).toBeChecked()
+  titleInput.focus()
+  await input.type(titleInput, ' 고침')
+  expect(titleInput).toHaveValue('첫 단계 고침')
+})
+
+test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을 막고 실패하면 다시 편집할 수 있다', async () => {
+  const started = holdResponse()
+  const finish = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+      started.release()
+      await finish.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })
+  const name = screen.getByLabelText('이름')
+  const trigger = screen.getByRole('combobox', { name: '실행에 필요한 브라우저' })
+  const form = name.closest('form')
+  expect(form).not.toBeNull()
+  name.focus()
+  fireEvent.submit(form!)
+  await started.pending
+  const save = screen.getByRole('button', { name: '저장' })
+  await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'true'))
+  expect(name).toHaveProperty('readOnly', true)
+  expect(screen.getByLabelText('용도')).toHaveProperty('readOnly', true)
+  expect(screen.getByLabelText('사용법')).toHaveProperty('readOnly', true)
+  expect(trigger).toHaveAttribute('aria-disabled', 'true')
+  expect(name).toHaveFocus()
+  await input.type(name, ' 변경')
+  expect(name).toHaveValue(tool.name)
+  await input.click(trigger)
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+  finish.release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+  expect(name).toHaveProperty('readOnly', false)
+  expect(trigger).not.toHaveAttribute('aria-disabled')
+  await input.click(trigger)
+  expect(await screen.findByRole('listbox')).toBeVisible()
+})
+
+test('끌던 행으로 돌아오거나 끄는 도중 단계를 삭제하면 놓기 선과 끌기 상태를 지운다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+
+  const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
+  expect(handle).not.toBeNull()
+  const dataTransfer = {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: vi.fn(),
+    getData: vi.fn(() => ''),
+  }
+  fireDrag(handle!, 'dragstart', dataTransfer, 110)
+  fireDrag(stepRow('둘째 단계'), 'dragover', dataTransfer, 110)
+  expect(dropLines()).toHaveLength(1)
+  fireDrag(stepRow('첫 단계'), 'dragover', dataTransfer, 110)
+  expect(dropLines()).toHaveLength(0)
+
+  fireDrag(stepRow('둘째 단계'), 'dragover', dataTransfer, 110)
+  expect(dropLines()).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'S3 삭제' }))
+  expect(dropLines()).toHaveLength(0)
+  const files = { types: ['Files'], effectAllowed: '', dropEffect: '', setData: vi.fn(), getData: vi.fn(() => '') }
+  fireDrag(stepRow('둘째 단계'), 'dragover', files, 110)
+  expect(dropLines()).toHaveLength(0)
+  expect(stepTitles()).toEqual(['첫 단계', '둘째 단계'])
+})
+
+test('편집에서 단계를 바꾸면 미저장 배지와 이름 버튼 설명이 바뀌고 새 TC에는 미저장이 보이지 않는다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
+  )
+  const first = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(first.queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  expect(screen.queryByText('미저장')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '첫 단계' })).toHaveAccessibleDescription('편집 중')
+  await first.input.type(screen.getByLabelText('제목'), ' 고침')
+  expect(within(stepRow('첫 단계 고침')).getByText('미저장')).toBeVisible()
+  expect(screen.getByRole('button', { name: '첫 단계 고침' })).toHaveAccessibleDescription('미저장 편집 중')
+  first.view.unmount()
+  cleanup()
+
+  const second = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(second.queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  await second.input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await second.input.type(screen.getByLabelText('제목'), '단계')
+  expect(screen.queryByText('미저장')).not.toBeInTheDocument()
+})
+
+test('도움말을 연 채 다른 칸을 누르면 초점이 그곳에 남고 Esc로 닫으면 버튼으로 돌아간다', async () => {
+  const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  const name = screen.getByLabelText('이름')
+  const checkbox = screen.getByRole('checkbox', { name: '단독 실행' })
+  await input.click(checkbox)
+  expect(checkbox).toBeChecked()
+  const help = screen.getByRole('button', { name: '단독 실행 도움말' })
+  const firstParagraph =
+    '이 TC를 실행하는 사람의 다른 실행이 모두 끝나면 이 TC만 시작합니다. 이 TC가 끝날 때까지 그 사람의 다음 실행은 기다립니다.'
+  const secondParagraph = '실행 한도를 시험하거나 공용 데이터를 바꿔 다른 실행과 겹치면 결과가 달라지는 TC에 켜세요.'
+
+  await input.click(help)
+  expect(await screen.findByText(firstParagraph)).toBeVisible()
+  expect(screen.getByText(secondParagraph)).toBeVisible()
+  await input.click(help)
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  await waitFor(() => expect(help).toHaveFocus())
+
+  await input.click(help)
+  await screen.findByText(firstParagraph)
+  await input.click(name)
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  expect(name).toHaveFocus()
+  await input.keyboard('도움말 검사')
+  expect(name).toHaveValue('도움말 검사')
+  expect(checkbox).toBeChecked()
+
+  await input.click(help)
+  await screen.findByText(firstParagraph)
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  await waitFor(() => expect(help).toHaveFocus())
+  expect(name).toHaveValue('도움말 검사')
+  expect(checkbox).toBeChecked()
+
+  await input.click(help)
+  await screen.findByText(firstParagraph)
+  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  expect(screen.getByLabelText('제목')).toHaveFocus()
+
+  await input.click(help)
+  await screen.findByText(firstParagraph)
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(screen.queryByText(firstParagraph)).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByLabelText('제목')).toHaveFocus())
+  expect(screen.getByText('S1 제목을 입력하세요.')).toBeVisible()
+  expect(name).toHaveValue('도움말 검사')
+})
+
+test('처음 개요가 비었거나 공백뿐이면 접고 내용이 있으면 펼치며 접은 개요의 값도 저장 요청에 들어간다', async () => {
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json({ ...caseOutput, outlineMarkdown: '개요 내용' }),
+    ),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(caseOutput)
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const toggle = screen.getByRole('button', { name: '개요 (선택)' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(toggle).toHaveAttribute('aria-controls', 'tc-outline-panel')
+  const outline = screen.getByLabelText('개요')
+  expect(outline).toHaveValue('개요 내용')
+  await input.clear(outline)
+  await input.type(outline, '접힌 개요')
+  await input.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByLabelText('개요')).not.toBeInTheDocument()
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({ outlineMarkdown: '접힌 개요' })
+})
+
+test('공백뿐인 개요는 처음에 접혀 있고 펼쳐서 고친 값도 저장 요청에 들어간다', async () => {
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json({ ...caseOutput, outlineMarkdown: '   ' }),
+    ),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(caseOutput)
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const toggle = screen.getByRole('button', { name: '개요 (선택)' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByLabelText('개요')).not.toBeInTheDocument()
+  await input.click(toggle)
+  const outline = screen.getByLabelText('개요')
+  expect(outline).toHaveValue('   ')
+  await input.type(outline, '내용')
+  await input.click(toggle)
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({ outlineMarkdown: '   내용' })
 })

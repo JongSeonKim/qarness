@@ -278,6 +278,7 @@ def upgrade() -> None:
         sa.Column('outline_markdown', sa.Text(), nullable=False),
         sa.Column('exclusive_run', sa.Boolean(), nullable=False),
         sa.Column('created_by', sa.Uuid(), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.ForeignKeyConstraint(
             ['created_by'],
             ['account.id'],
@@ -297,6 +298,7 @@ def upgrade() -> None:
         sa.Column('requires_browser_session', sa.Boolean(), nullable=False),
         sa.Column('body_markdown', sa.Text(), nullable=False),
         sa.Column('created_by', sa.Uuid(), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.ForeignKeyConstraint(
             ['created_by'],
             ['account.id'],

@@ -1,6 +1,7 @@
+from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database.base import Base
@@ -26,6 +27,7 @@ class TestCaseRevision(Base):
     outline_markdown: Mapped[str] = mapped_column(Text)
     exclusive_run: Mapped[bool]
     created_by: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TestCaseStep(Base):

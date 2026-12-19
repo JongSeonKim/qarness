@@ -169,3 +169,7 @@ async def replace_human_role(db: AsyncSession, account_id: UUID, role: str) -> N
 
 async def read_account(db: AsyncSession, account_id: UUID) -> Account:
     return await db.get_one(Account, account_id)
+
+
+async def read_account_email(db: AsyncSession, account_id: UUID) -> str | None:
+    return await db.scalar(select(Account.email_norm).where(Account.id == account_id))
