@@ -2,16 +2,19 @@ import json
 
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from sqlalchemy import event, select, update
 
 from backend.app.catalog.model import Project, ProjectDeletion, SutTarget
+from backend.app.catalog.model import TestCase as CaseHead
+from backend.app.catalog.model import TestCaseRevision as CaseRevision
 from backend.app.catalog.model import TestCaseTool as CaseTool
 from backend.app.user.service import add_human
 from backend.core.conf import settings
+from tests.support.catalog_contract import CASES
 from tests.support.console_accounts import (
     API,
     assert_contract_error,
@@ -21,7 +24,6 @@ from tests.support.console_accounts import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-    from uuid import UUID
 
     import httpx
 
@@ -314,27 +316,29 @@ async def test_managed_project_list_includes_default_target_urls(
         assert all('defaultSutUrls' not in row for row in normal_rows)
 
 
+async def _count_queries(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> tuple[int, list[dict]]:
+    """Read a console URL while counting executed SQL statements."""
+    from backend.database.db import async_engine
+
+    statements: list[str] = []
+
+    def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
+    try:
+        response = await client.get(url, headers=headers)
+    finally:
+        event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
+    assert response.status_code == 200
+    return len(statements), response.json()
+
+
 async def test_managed_project_list_query_count_is_constant(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
     """Read target addresses in a fixed number of queries as the project count grows."""
-    from backend.database.db import async_engine
-
     admin = await issue_session_headers(isolated_db, administrator)
-
-    async def count_queries(client: httpx.AsyncClient) -> tuple[int, list[dict]]:
-        statements: list[str] = []
-
-        def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
-            statements.append(statement)
-
-        event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
-        try:
-            response = await client.get(f'{API}/admin/projects', headers=admin)
-        finally:
-            event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
-        assert response.status_code == 200
-        return len(statements), response.json()
 
     async with client_for_console() as client:
 
@@ -351,10 +355,303 @@ async def test_managed_project_list_query_count_is_constant(
 
         one_target = [{'name': 'orders', 'url': 'https://orders.example.invalid'}]
         await add_project('AA', [*one_target, {'name': 'payments', 'url': 'https://payments.example.invalid'}])
-        first_count, first_rows = await count_queries(client)
+        first_count, first_rows = await _count_queries(client, f'{API}/admin/projects', admin)
         assert len(first_rows) == 1
         await add_project('BB', one_target)
         await add_project('CC', one_target)
-        second_count, second_rows = await count_queries(client)
+        second_count, second_rows = await _count_queries(client, f'{API}/admin/projects', admin)
         assert len(second_rows) == 3
         assert second_count == first_count
+
+
+def _assert_catalog_lists(
+    fixture: dict,
+    stored: dict[str, tuple[int, datetime]],
+    case_rows: list[dict],
+    tool_rows: list[dict],
+    other_case_rows: list[dict],
+    other_tool_rows: list[dict],
+) -> None:
+    """Compare both project lists with fixture rows and stored timestamps."""
+    revisions = fixture['revisions']
+    tool_names = fixture['tool_names']
+    assert [row['key'] for row in case_rows] == sorted(stored)
+    by_key = {row['key']: row for row in case_rows}
+    expected_cases = {
+        tc_key: (name, revision)
+        for project, tc_key, name, revision, head, _at, _references in revisions
+        if project == fixture['project'] and revision == head
+    }
+    for key, (revision, created_at) in stored.items():
+        row = by_key[key]
+        assert set(row) == {'id', 'key', 'name', 'revision', 'tools', 'updatedAt'}
+        assert (row['name'], row['revision']) == expected_cases[key]
+        assert row['revision'] == revision
+        assert row['updatedAt'].endswith('Z')
+        assert datetime.fromisoformat(row['updatedAt']) == created_at
+        assert all(set(tool) == {'id', 'name'} for tool in row['tools'])
+    for key, (at, names) in fixture['visible'].items():
+        assert by_key[key]['updatedAt'] == at
+        assert [tool['name'] for tool in by_key[key]['tools']] == names
+
+    symbols_by_project: dict[str, set[str]] = {}
+    for project, _tc_key, _name, _revision, _head, _at, references in revisions:
+        symbols_by_project.setdefault(project, set()).update(symbol for symbol, _ in references)
+    expected_tool_counts = {
+        tool_names[symbol][max(tool_names[symbol])]: fixture['counts'][symbol]
+        for symbol in symbols_by_project[fixture['project']]
+    }
+    assert {row['name']: row['usedByTcCount'] for row in tool_rows} == expected_tool_counts
+    assert [row['name'] for row in tool_rows] == sorted(expected_tool_counts)
+    for row in tool_rows:
+        assert set(row) == {
+            'id',
+            'key',
+            'name',
+            'revision',
+            'purpose',
+            'requiresBrowserSession',
+            'bodyMarkdown',
+            'usedByTcCount',
+        }
+    assert [row['key'] for row in other_case_rows] == ['QB-001']
+    assert [(row['name'], row['usedByTcCount']) for row in other_tool_rows] == [('외부', 1)]
+
+
+async def test_catalog_lists_follow_contract_fixture(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Serve fixture list rows with pinned tool names, project scope and database timestamps."""
+    fixture = CASES['catalog_lists']
+    admin = await issue_session_headers(isolated_db, administrator)
+    revisions = fixture['revisions']
+    tool_names = fixture['tool_names']
+    project_ids: dict[str, str] = {}
+    tool_ids: dict[tuple[str, str], str] = {}
+    tool_revisions: dict[tuple[str, str], int] = {}
+    case_ids: dict[tuple[str, str], str] = {}
+    case_revisions: dict[tuple[str, str], int] = {}
+
+    def case_body(name: str, tool_ids_for_case: list[str]) -> dict:
+        return {
+            'name': name,
+            'outlineMarkdown': '',
+            'exclusiveRun': False,
+            'steps': [{'title': '열기', 'bodyMarkdown': '연다.'}],
+            'toolIds': tool_ids_for_case,
+        }
+
+    def tool_body(name: str) -> dict:
+        return {
+            'name': name,
+            'purpose': '용도',
+            'requiresBrowserSession': False,
+            'bodyMarkdown': f'{name} 방법',
+        }
+
+    async def ensure_tool(client: httpx.AsyncClient, project_label: str, symbol: str, revision: int) -> str:
+        key = (project_label, symbol)
+        if key not in tool_ids:
+            created = await client.post(
+                f'{API}/projects/{project_ids[project_label]}/tools',
+                headers=admin,
+                json=tool_body(tool_names[symbol][1]),
+            )
+            assert created.status_code == 201
+            tool_ids[key] = created.json()['id']
+            tool_revisions[key] = 1
+        while tool_revisions[key] < revision:
+            next_revision = tool_revisions[key] + 1
+            updated = await client.put(
+                f'{API}/projects/{project_ids[project_label]}/tools/{tool_ids[key]}',
+                headers=admin,
+                json=tool_body(tool_names[symbol][next_revision]) | {'expectedRevision': next_revision - 1},
+            )
+            assert updated.status_code == 200
+            tool_revisions[key] = updated.json()['revision']
+        return tool_ids[key]
+
+    async with client_for_console() as client:
+        for project_label, tc_key, name, revision, _head, _at, references in revisions:
+            if project_label not in project_ids:
+                project_key = tc_key.split('-', 1)[0]
+                created_project = await client.post(
+                    f'{API}/projects', headers=admin, json={'key': project_key, 'name': f'Project {project_label}'}
+                )
+                assert created_project.status_code == 201
+                project_ids[project_label] = created_project.json()['id']
+            referenced_ids = [
+                await ensure_tool(client, project_label, symbol, tool_revision) for symbol, tool_revision in references
+            ]
+            case_key = (project_label, tc_key)
+            body = case_body(name, referenced_ids)
+            if case_key not in case_ids:
+                created_case = await client.post(
+                    f'{API}/projects/{project_ids[project_label]}/test-cases', headers=admin, json=body
+                )
+                assert created_case.status_code == 201
+                assert created_case.json()['key'] == tc_key
+                case_ids[case_key] = created_case.json()['id']
+                case_revisions[case_key] = created_case.json()['revision']
+            else:
+                body['steps'] = [body['steps'][0] | {'stepNo': 1}]
+                updated_case = await client.put(
+                    f'{API}/projects/{project_ids[project_label]}/test-cases/{case_ids[case_key]}',
+                    headers=admin,
+                    json=body | {'expectedRevision': case_revisions[case_key]},
+                )
+                assert updated_case.status_code == 200
+                case_revisions[case_key] = updated_case.json()['revision']
+            assert case_revisions[case_key] == revision
+
+        async with isolated_db.begin() as db:
+            for project_label, tc_key, _name, revision, _head, at, _references in revisions:
+                await db.execute(
+                    update(CaseRevision)
+                    .where(
+                        CaseRevision.tc_id == UUID(case_ids[project_label, tc_key]),
+                        CaseRevision.revision == revision,
+                    )
+                    .values(created_at=datetime.fromisoformat(at))
+                )
+
+        project_a = project_ids[fixture['project']]
+        cases_response = await client.get(f'{API}/projects/{project_a}/test-cases', headers=admin)
+        tools_response = await client.get(f'{API}/projects/{project_a}/tools', headers=admin)
+        other_project = next(label for label in project_ids if label != fixture['project'])
+        other_cases = await client.get(f'{API}/projects/{project_ids[other_project]}/test-cases', headers=admin)
+        other_tools = await client.get(f'{API}/projects/{project_ids[other_project]}/tools', headers=admin)
+
+    assert cases_response.status_code == 200
+    assert tools_response.status_code == 200
+    assert other_cases.status_code == other_tools.status_code == 200
+    async with isolated_db() as db:
+        stored_rows = await db.execute(
+            select(CaseHead.key, CaseRevision.revision, CaseRevision.created_at)
+            .join(
+                CaseRevision,
+                (CaseRevision.tc_id == CaseHead.id) & (CaseRevision.revision == CaseHead.head_revision),
+            )
+            .where(CaseHead.project_id == UUID(project_a))
+            .order_by(CaseHead.key, CaseHead.id)
+        )
+        stored = {key: (revision, created_at) for key, revision, created_at in stored_rows}
+    _assert_catalog_lists(
+        fixture,
+        stored,
+        cases_response.json(),
+        tools_response.json(),
+        other_cases.json(),
+        other_tools.json(),
+    )
+
+
+async def test_catalog_case_updated_at_survives_unchanged_save_and_tool_edit(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Keep the stored TC revision timestamp across a no-op save and a referenced Tool edit."""
+    admin = await issue_session_headers(isolated_db, administrator)
+    tool_input = {
+        'name': '검색',
+        'purpose': '목록 조회',
+        'requiresBrowserSession': True,
+        'bodyMarkdown': '조회한다.',
+    }
+    case_input = {
+        'name': '확인',
+        'outlineMarkdown': '',
+        'exclusiveRun': False,
+        'steps': [{'title': '열기', 'bodyMarkdown': '연다.'}],
+    }
+    async with client_for_console() as client:
+        project_id = (await client.post(f'{API}/projects', headers=admin, json={'key': 'QA', 'name': 'QA'})).json()[
+            'id'
+        ]
+        root = f'{API}/projects/{project_id}'
+        tool_id = (await client.post(f'{root}/tools', headers=admin, json=tool_input)).json()['id']
+        case_id = (
+            await client.post(f'{root}/test-cases', headers=admin, json=case_input | {'toolIds': [tool_id]})
+        ).json()['id']
+    async with isolated_db.begin() as db:
+        await db.execute(
+            update(CaseRevision)
+            .where(CaseRevision.tc_id == UUID(case_id))
+            .values(created_at=datetime(2026, 12, 16, 3, 0, tzinfo=UTC))
+        )
+    async with client_for_console() as client:
+        root = f'{API}/projects/{project_id}'
+        initial = await client.get(f'{root}/test-cases', headers=admin)
+        assert initial.json()[0]['updatedAt'] == '2026-12-16T03:00:00Z'
+        same = await client.put(
+            f'{root}/test-cases/{case_id}',
+            headers=admin,
+            json=case_input
+            | {'toolIds': [tool_id], 'steps': [case_input['steps'][0] | {'stepNo': 1}], 'expectedRevision': 1},
+        )
+        assert (same.status_code, same.json()['revision']) == (200, 1)
+        edited_tool = await client.put(
+            f'{root}/tools/{tool_id}',
+            headers=admin,
+            json=tool_input | {'name': '찾기', 'expectedRevision': 1},
+        )
+        assert (edited_tool.status_code, edited_tool.json()['revision']) == (200, 2)
+        listed = await client.get(f'{root}/test-cases', headers=admin)
+        row = listed.json()[0]
+        assert row['revision'] == 1
+        assert row['updatedAt'] == '2026-12-16T03:00:00Z'
+        assert row['tools'] == [{'id': tool_id, 'name': '검색'}]
+
+
+async def test_catalog_list_query_count_is_constant(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Read both catalog lists in a fixed number of queries as the item count grows."""
+    admin = await issue_session_headers(isolated_db, administrator)
+    tool_input = {
+        'name': '검색',
+        'purpose': '목록 조회',
+        'requiresBrowserSession': False,
+        'bodyMarkdown': '조회한다.',
+    }
+    case_input = {
+        'name': '확인',
+        'outlineMarkdown': '',
+        'exclusiveRun': False,
+        'steps': [{'title': '열기', 'bodyMarkdown': '연다.'}],
+    }
+
+    async with client_for_console() as client:
+        project_id = (await client.post(f'{API}/projects', headers=admin, json={'key': 'QA', 'name': 'QA'})).json()[
+            'id'
+        ]
+        root = f'{API}/projects/{project_id}'
+        first_tool = (await client.post(f'{root}/tools', headers=admin, json=tool_input)).json()['id']
+        created = await client.post(f'{root}/test-cases', headers=admin, json=case_input | {'toolIds': [first_tool]})
+        assert created.status_code == 201
+
+        one_case_count, one_cases = await _count_queries(client, f'{root}/test-cases', admin)
+        one_tool_count, one_tools = await _count_queries(client, f'{root}/tools', admin)
+        assert (len(one_cases), len(one_tools)) == (1, 1)
+
+        second_tool = (await client.post(f'{root}/tools', headers=admin, json=tool_input | {'name': '확인'})).json()[
+            'id'
+        ]
+        third_tool = (await client.post(f'{root}/tools', headers=admin, json=tool_input | {'name': '저장'})).json()[
+            'id'
+        ]
+        for name, tool_ids in [('두 번째', [second_tool, third_tool]), ('세 번째', [first_tool])]:
+            created = await client.post(
+                f'{root}/test-cases', headers=admin, json=case_input | {'name': name, 'toolIds': tool_ids}
+            )
+            assert created.status_code == 201
+
+        many_case_count, many_cases = await _count_queries(client, f'{root}/test-cases', admin)
+        many_tool_count, many_tools = await _count_queries(client, f'{root}/tools', admin)
+        assert (len(many_cases), len(many_tools)) == (3, 3)
+        second_case = next(row for row in many_cases if row['name'] == '두 번째')
+        assert second_case['tools'] == [
+            {'id': third_tool, 'name': '저장'},
+            {'id': second_tool, 'name': '확인'},
+        ]
+        assert many_case_count == one_case_count
+        assert many_tool_count == one_tool_count

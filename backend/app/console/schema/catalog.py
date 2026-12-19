@@ -10,6 +10,7 @@ from backend.app.catalog.schema.definitions import Markdown, Name
 from backend.app.catalog.schema.definitions import ToolInput as ToolInput
 from backend.app.catalog.service import projects
 from backend.app.console.schema import WireModel, WireOutput
+from backend.app.console.schema.timestamps import UtcOutput  # ruff:ignore[typing-only-first-party-import]
 
 
 def sut_url(value: str) -> str:
@@ -131,11 +132,27 @@ class ToolChange(ToolInput):
     expected_revision: StrictInt = Field(ge=1)
 
 
-class CatalogItem(WireOutput):
+class CatalogFields(WireOutput):
     id: UUID
     key: Name
     name: Name
     revision: int = Field(ge=1)
+
+
+class ReferencedTool(WireOutput):
+    id: UUID
+    name: Name
+
+
+class CatalogItem(CatalogFields):
+    tools: list[ReferencedTool] = Field(max_length=100, json_schema_extra={'uniqueItems': True})
+    updated_at: UtcOutput
+
+    @model_validator(mode='after')
+    def unique_tools(self) -> CatalogItem:
+        if len({tool.id for tool in self.tools}) != len(self.tools):
+            raise ValueError('Referenced tools must be unique')
+        return self
 
 
 class StepView(WireOutput):
@@ -144,7 +161,7 @@ class StepView(WireOutput):
     step_no: int = Field(ge=1)
 
 
-class CaseOutput(CatalogItem):
+class CaseOutput(CatalogFields):
     key: Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9]{1,11}-[0-9]{3,}$')]
     outline_markdown: Markdown
     exclusive_run: StrictBool
@@ -152,10 +169,14 @@ class CaseOutput(CatalogItem):
     tool_ids: list[UUID] = Field(max_length=100, json_schema_extra={'uniqueItems': True})
 
 
-class ToolOutput(CatalogItem):
+class ToolOutput(CatalogFields):
     purpose: str
     requires_browser_session: bool
     body_markdown: str
+
+
+class ToolListItem(ToolOutput):
+    used_by_tc_count: int = Field(ge=0)
 
 
 class ChangeRole(WireModel):

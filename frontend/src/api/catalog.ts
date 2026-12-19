@@ -15,6 +15,7 @@ import type {
   TargetListChange,
   ToolChange,
   ToolInput,
+  ToolListItem,
   ToolOutput,
   UserAccess,
 } from './schema.gen'
@@ -77,7 +78,7 @@ export const editCase = (id: string, item: string, input: CaseChange) =>
 export const tools = (userId: string, id: string) =>
   queryOptions({
     queryKey: ['tools', userId, id],
-    queryFn: ({ signal }) => consoleRequest<ToolOutput[]>(`${path(id)}/tools`, 'GET', undefined, signal),
+    queryFn: ({ signal }) => consoleRequest<ToolListItem[]>(`${path(id)}/tools`, 'GET', undefined, signal),
   })
 export const createTool = (id: string, input: ToolInput) =>
   consoleRequest<ToolOutput>(`${path(id)}/tools`, 'POST', input)
