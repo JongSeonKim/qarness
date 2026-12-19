@@ -73,6 +73,10 @@ async def consume_temporary_password(db: AsyncSession, account_id: UUID, now: da
     (await accounts_crud.read_account(db, account_id)).temporary_password_used_at = now
 
 
+async def activate(db: AsyncSession, account_id: UUID) -> None:
+    (await accounts_crud.read_account(db, account_id)).status = 'active'
+
+
 async def create_temporary_user(
     db: AsyncSession, *, email: str, hashed: str, projects: list[UUID], now: datetime
 ) -> UUID:
