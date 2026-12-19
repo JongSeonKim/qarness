@@ -114,6 +114,10 @@ export function reissuePassword(userId: string, input: ReissuePassword) {
   return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
 }
 
+export function reactivateUser(userId: string, input: ReissuePassword) {
+  return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/reactivate`, 'POST', input)
+}
+
 export function authorKeyStatus(signal: AbortSignal) {
   return consoleRequest<KeyStatus | null>('/me/author-key', 'GET', undefined, signal)
 }
