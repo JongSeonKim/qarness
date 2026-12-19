@@ -33,6 +33,9 @@
   --color-warning: var(--warning);
   --color-warning-border: var(--warning-border);
   --color-warning-foreground: var(--warning-foreground);
+  --color-neutral: var(--neutral);
+  --color-neutral-border: var(--neutral-border);
+  --color-neutral-foreground: var(--neutral-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -81,6 +84,9 @@
   --warning: #fffbeb;
   --warning-border: #fde68a;
   --warning-foreground: #92400e;
+  --neutral: #e4e4e7;
+  --neutral-border: #d4d4d8;
+  --neutral-foreground: #3f3f46;
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
   --ring: #2563eb;
