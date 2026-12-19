@@ -41,13 +41,13 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
                 {data.installations.length === 0 ? (
                   <p className="text-muted-foreground text-sm leading-5">외부 호환 정보가 제공되지 않았습니다.</p>
                 ) : (
-                  <ul className="stack">
+                  <ul className="stack min-w-0">
                     {data.installations.map((item) => (
-                      <li key={item.linuxPlatform}>
-                        <strong>
+                      <li key={item.linuxPlatform} className="min-w-0">
+                        <strong className="break-words">
                           {item.linuxPlatform} · {item.environmentVersion}
                         </strong>
-                        <p>{item.releaseNotes}</p>
+                        <p className="break-words">{item.releaseNotes}</p>
                       </li>
                     ))}
                   </ul>
@@ -55,7 +55,7 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
                 <Link
                   to="/settings/help"
                   hash="s-install"
-                  className="text-link text-sm leading-5 underline underline-offset-4"
+                  className="text-link self-start text-sm leading-5 underline underline-offset-4"
                 >
                   설치 안내
                 </Link>
@@ -77,13 +77,13 @@ export function Environment({ userId, heading }: { userId: string; heading: stri
                       <Link
                         to="/settings/help"
                         hash="update-recovery"
-                        className="text-link text-sm leading-5 underline underline-offset-4"
+                        className="text-link self-start text-sm leading-5 underline underline-offset-4"
                       >
                         도움말 보기
                       </Link>
                     )}
                     {data.update.error && (
-                      <p>
+                      <p className="min-w-0 break-words">
                         {data.update.error.reason} {data.update.error.action}
                       </p>
                     )}
