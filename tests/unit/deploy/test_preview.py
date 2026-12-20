@@ -6,10 +6,14 @@ from select import select
 from shutil import rmtree
 from signal import SIGINT, SIGTERM, Signals
 from subprocess import PIPE, Popen, run
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
+
+from botocore.awsrequest import AWSResponse
+from botocore.compat import HTTPHeaders
+from botocore.httpsession import URLLib3Session
 
 from deploy import preview, preview_target
 from tests.fixtures.preview_deploy import git
@@ -233,7 +237,7 @@ def test_failed_exec_cleans_up_untransferred_workspace(
 
 
 def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Bind the actual S3 client to the preview HTTPS endpoint, signing credentials and operation timeout."""
+    """Send a signed bulk delete that the preview S3 endpoint can parse."""
     target = preview_target.read_target(preview.ROOT / preview.CONFIG_FILE)
     factory = Mock(wraps=preview_target.boto3.client)
     monkeypatch.setattr(preview_target.boto3, 'client', factory)
@@ -241,19 +245,23 @@ def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatc
     secret_key = 'synthetic-preview-secret-key'
     client = preview_target.storage_client(target, access_key, secret_key)
 
-    def inspect_request(request: AWSPreparedRequest, **_: object) -> Never:
-        assert request.url == f'{target.storage_url}/{target.bucket}'
+    def respond_to_delete(_session: URLLib3Session, request: AWSPreparedRequest) -> AWSResponse:
+        assert request.url == f'{target.storage_url}/{target.bucket}?delete'
         authorization = str(request.headers['Authorization'])
         assert f'Credential={access_key}/' in authorization
         assert f'/{target.region}/s3/' in authorization
-        raise OSError('fixture: no network')
+        if request.headers.get('Content-Type') != b'application/xml':
+            body = b"<Error><Code>InvalidRequest</Code><Message>must have required property 'Body'</Message></Error>"
+            return AWSResponse(request.url, 400, HTTPHeaders(), Mock(stream=Mock(return_value=[body])))
+        body = b'<DeleteResult><Deleted><Key>owner-evidence</Key></Deleted></DeleteResult>'
+        return AWSResponse(request.url, 200, HTTPHeaders(), Mock(stream=Mock(return_value=[body])))
 
-    client.meta.events.register('before-send.s3.HeadBucket', inspect_request)
+    monkeypatch.setattr(URLLib3Session, 'send', respond_to_delete)
     try:
         assert factory.call_args.kwargs['verify'] is True
         assert factory.call_args.kwargs['aws_secret_access_key'] == secret_key
         assert factory.call_args.kwargs['config'].read_timeout == 30
-        with pytest.raises(OSError, match='fixture: no network'):
-            client.head_bucket(Bucket=target.bucket)
+        result = client.delete_objects(Bucket=target.bucket, Delete={'Objects': [{'Key': 'owner-evidence'}]})
+        assert result['Deleted'] == [{'Key': 'owner-evidence'}]
     finally:
         client.close()
