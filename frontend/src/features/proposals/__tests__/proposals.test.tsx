@@ -97,7 +97,8 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-function show(path: string, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+function show(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   sessionStorage.setItem('qarness-web:tab-user', user.id)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
   render(
@@ -409,8 +410,7 @@ test('상세를 본 뒤 다시 읽기가 403이면 재시도 없이 이메일과
       return HttpResponse.json({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 })
     }),
   )
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
-  show(`/proposals/${proposalId}`, queryClient)
+  const { queryClient } = show(`/proposals/${proposalId}`)
   await waitForProjects(queryClient, user.id)
   expect(await screen.findByText('· owner@example.org ·')).toBeVisible()
   const initial = requests
@@ -441,7 +441,6 @@ test('승인 뒤 상세 다시 읽기가 500으로 실패해도 결정 결과를
   }
   let decided = false
   let refreshRequests = 0
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), () => {
       if (!decided) return HttpResponse.json(proposal)
@@ -453,7 +452,7 @@ test('승인 뒤 상세 다시 읽기가 500으로 실패해도 결정 결과를
       return HttpResponse.json(approved)
     }),
   )
-  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '승인' }))
   expect(await screen.findByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
   expect(within(decisionCard()).getByText('승인')).toBeVisible()
@@ -1223,8 +1222,9 @@ test('대기 건수를 읽지 못해도 결정 완료 목록은 그대로 보인
       })
     }),
   )
-  await showList(`/proposals?project=${otherProject.id}&tab=decided&entity=tc`)
+  const { queryClient } = show(`/proposals?project=${otherProject.id}&tab=decided&entity=tc`)
   const table = await screen.findByRole('table', { name: '결정 완료한 제안' })
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expect(within(table).getByRole('link', { name: 'P-22' })).toBeVisible()
   expect(screen.getByRole('button', { name: '대기' })).toBeVisible()
   expect(screen.getByRole('button', { name: '결정 완료' })).toHaveAttribute('aria-pressed', 'true')
@@ -1885,8 +1885,10 @@ test.each<{ label: string; state: 'approved' | 'rejected' }>([
 
 test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링크를 보여 준다', async () => {
   const pending = holdResponse()
+  let detailRequests = 0
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      detailRequests += 1
       await pending.pending
       return HttpResponse.json({ code: 'NOT_FOUND', reason: 'not found', retryable: false }, { status: 404 })
     }),
@@ -1904,6 +1906,7 @@ test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링�
   pending.release()
   try {
     expect(await screen.findByRole('alert')).toHaveTextContent('제안을 찾을 수 없습니다.')
+    expect(detailRequests).toBe(1)
     expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
     expect(screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })).toBeVisible()
   } finally {
@@ -2183,14 +2186,13 @@ test('거절 창을 연 뒤 다시 읽는 동안 거절 버튼을 비활성화�
 
 test('거절 창을 연 뒤 다시 읽기에 실패해도 거절 버튼을 비활성화하고 쓰던 사유를 남긴다', async () => {
   let failed = false
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), () => {
       if (failed) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 500 })
       return HttpResponse.json(proposal)
     }),
   )
-  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '거절' }))
   const dialog = within(await screen.findByRole('dialog'))
   const reason = dialog.getByRole('textbox', { name: '거절 사유' })
@@ -2233,7 +2235,6 @@ test('다른 사람의 결정이 먼저 보인 뒤 409를 받아도 결정 결�
 test('409 뒤 다시 읽기에 실패해도 이미 결정된 사실을 유지하고 409 안내로 초점을 옮긴다', async () => {
   let conflict = false
   let failed = false
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), () => {
       if (failed) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 500 })
@@ -2246,7 +2247,7 @@ test('409 뒤 다시 읽기에 실패해도 이미 결정된 사실을 유지하
       return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
     }),
   )
-  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '거절' }))
   const dialog = within(await screen.findByRole('dialog'))
   await input.type(dialog.getByRole('textbox', { name: '거절 사유' }), '거절 사유')
@@ -2400,7 +2401,6 @@ test('403 직후 다시 읽은 제안에 아직 결정 권한이 있으면 오�
   const refetch = holdResponse()
   let forbidden = false
   let refetchRequests = 0
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), async () => {
       if (!forbidden) return HttpResponse.json(proposal)
@@ -2413,7 +2413,7 @@ test('403 직후 다시 읽은 제안에 아직 결정 권한이 있으면 오�
       return forbiddenPost()
     }),
   )
-  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '승인' }))
   await waitFor(() => expect(refetchRequests).toBe(1))
   refetch.release()
@@ -2525,7 +2525,6 @@ test('409 응답 전에 사용자가 X로 초점을 옮기면 안내 글과 결�
 test('409 뒤 다시 읽기가 실패하는 동안 X로 옮긴 초점을 그대로 둔다', async () => {
   const refetch = holdResponse()
   let conflict = false
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), async () => {
       if (!conflict) return HttpResponse.json(proposal)
@@ -2537,7 +2536,7 @@ test('409 뒤 다시 읽기가 실패하는 동안 X로 옮긴 초점을 그대�
       return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
     }),
   )
-  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '승인' }))
   const message = await screen.findByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')
   await waitFor(() => expect(message).toHaveFocus())
