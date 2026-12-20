@@ -290,8 +290,9 @@ export function CaseCreatePage({ user, project, projects, projectsError, missing
 }
 
 function CaseEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
+  const queryKey = ['test-case', userId, project.id, itemId] as const
   const selected = useQuery({
-    queryKey: ['test-case', userId, project.id, itemId],
+    queryKey,
     queryFn: ({ signal }) => caseDetail(project.id, itemId, signal),
     staleTime: 0,
     gcTime: 0,
@@ -299,6 +300,7 @@ function CaseEditQuery({ userId, project, itemId }: { userId: string; project: P
   })
   return (
     <CatalogEditLookup
+      queryKey={queryKey}
       query={selected}
       item={selected.data}
       renderForm={(current) => <CaseForm key={current.id} userId={userId} project={project} current={current} />}

@@ -243,8 +243,9 @@ export function ToolCreatePage({ user, project, projects, projectsError, missing
 }
 
 function ToolEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
+  const queryKey = ['tool', userId, project.id, itemId] as const
   const selected = useQuery({
-    queryKey: ['tool', userId, project.id, itemId],
+    queryKey,
     queryFn: ({ signal }) => toolDetail(project.id, itemId, signal),
     staleTime: 0,
     gcTime: 0,
@@ -252,6 +253,7 @@ function ToolEditQuery({ userId, project, itemId }: { userId: string; project: P
   })
   return (
     <CatalogEditLookup
+      queryKey={queryKey}
       query={selected}
       item={selected.data}
       renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}

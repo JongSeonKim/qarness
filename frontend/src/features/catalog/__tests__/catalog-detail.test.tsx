@@ -1098,6 +1098,58 @@ test.each([
   },
 )
 
+test('TC 상세에서 접근 거절 뒤 다른 화면에 갔다 돌아와 다시 읽기가 503이어도 옛 내용을 보이지 않는다', async () => {
+  let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+  let requests = 0
+  const detailPath = `/projects/${project.id}/test-cases/${caseId}`
+  server.use(
+    http.get(endpoint(detailPath), () => {
+      requests += 1
+      if (phase === 'initial' || phase === 'restored') return HttpResponse.json(caseDetail())
+      if (phase === 'denied')
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 })
+      return HttpResponse.json({ code: 'UNAVAILABLE', reason: 'Unavailable', retryable: true }, { status: 503 })
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  expect(screen.getByRole('heading', { name: /취소 전 재고 확인/ })).toBeVisible()
+
+  phase = 'denied'
+  refocus()
+  expect(await screen.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('heading', { name: caseItem.name, level: 1 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: /취소 전 재고 확인/ })).not.toBeInTheDocument()
+  phase = 'unavailable'
+  refocus()
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('불러오지 못했습니다.'))
+  expect(screen.queryByRole('heading', { name: caseItem.name, level: 1 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: /취소 전 재고 확인/ })).not.toBeInTheDocument()
+
+  act(() => {
+    void router.navigate({ to: '/tcs', search: { project: project.key } })
+  })
+  const link = await screen.findByRole('link', { name: caseItem.name })
+  await input.click(link)
+  await waitFor(() => expect(requests).toBeGreaterThanOrEqual(4))
+  await waitFor(() =>
+    expect(queryClient.getQueryState(['catalog-detail', user.id, project.id, 'tc', caseId, null])?.fetchStatus).toBe(
+      'idle',
+    ),
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent('불러오지 못했습니다.')
+  expect(screen.queryByRole('heading', { name: caseItem.name, level: 1 })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: /취소 전 재고 확인/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
+
+  phase = 'restored'
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: /취소 전 재고 확인/ })).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 test('처음 읽는 버전을 고르는 동안 스크롤이 맨 위로 가도 새 정의가 보이면 원래 위치로 돌아온다', async () => {
   const started = holdResponse()
   const held = holdResponse()

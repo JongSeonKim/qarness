@@ -14,6 +14,7 @@ import {
   saveTargets,
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -41,13 +42,6 @@ function refusalNotice(error: unknown): Refusal | null {
       return { icon: TriangleAlert, title: '로그인 세션이 만료되었습니다.' }
   }
   return null
-}
-
-function fatalProjectError(error: unknown) {
-  return (
-    error instanceof AccountError &&
-    (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'SESSION_EXPIRED')
-  )
 }
 
 function RetryError({
@@ -643,7 +637,9 @@ function ProjectNotFound() {
 
 export function ProjectEditor({ userId, projectId }: { userId: string; projectId: string }) {
   const client = useQueryClient()
-  const query = useQuery({ ...projectDetail(userId, projectId), retry: false })
+  const options = projectDetail(userId, projectId)
+  const query = useQuery({ ...options, retry: false })
+  const { denied, blocked } = useAccessBlocked(options.queryKey, query)
   const container = useRef<HTMLDivElement>(null)
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
@@ -653,8 +649,8 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
     },
   })
   const failed = query.isError
-  const fatal = failed && fatalProjectError(query.error)
-  const item = fatal ? undefined : query.data
+  const fatal = failed && denied
+  const item = blocked ? undefined : query.data
   const title = item?.name ?? '프로젝트 상세'
   const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
   const generalError = failed && !fatal

@@ -83,8 +83,9 @@ function CaseDetailQuery({
   to: number | undefined
   revisionTransitionRef: RevisionTransitionRef
 }) {
+  const queryKey = catalogDetailQueryKey(userId, project.id, 'tc', caseId, revision)
   const selected = useQuery({
-    queryKey: catalogDetailQueryKey(userId, project.id, 'tc', caseId, revision),
+    queryKey,
     queryFn: ({ signal }) => caseDetail(project.id, caseId, signal, revision),
     retry: false,
   })
@@ -93,6 +94,7 @@ function CaseDetailQuery({
   }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
+      queryKey={queryKey}
       query={selected}
       item={selected.data}
       renderForm={(current) => (
@@ -164,8 +166,9 @@ function ToolDetailQuery({
   to: number | undefined
   revisionTransitionRef: RevisionTransitionRef
 }) {
+  const queryKey = catalogDetailQueryKey(userId, project.id, 'tool', toolId, revision)
   const selected = useQuery({
-    queryKey: catalogDetailQueryKey(userId, project.id, 'tool', toolId, revision),
+    queryKey,
     queryFn: ({ signal }) => toolDetail(project.id, toolId, signal, revision),
     retry: false,
   })
@@ -174,6 +177,7 @@ function ToolDetailQuery({
   }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
+      queryKey={queryKey}
       query={selected}
       item={selected.data}
       renderForm={(current) => (

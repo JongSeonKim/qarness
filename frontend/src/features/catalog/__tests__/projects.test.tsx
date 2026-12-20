@@ -1637,3 +1637,140 @@ test('테스트 대상 충돌 뒤 배경에서 최신 목록을 읽어도 다시
   await waitFor(() => expect(screen.queryByText('저장 충돌')).not.toBeInTheDocument())
   expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
 })
+
+test.each([
+  {
+    code: 'FORBIDDEN',
+    status: 403,
+    message: '이 화면에 접근할 권한이 없습니다.',
+  },
+  {
+    code: 'NOT_FOUND',
+    status: 404,
+    message: '프로젝트를 찾을 수 없습니다.',
+  },
+])(
+  '상세 다시 읽기가 $code 뒤 503이어도 옛 내용과 폼을 숨기고 다시 성공하면 보여 준다',
+  async ({ code, status, message }) => {
+    let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+    let requests = 0
+    const item = detail({
+      defaultSutUrls: { orders: 'https://orders.example.invalid' },
+      sutTargets: {
+        version: 1,
+        targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+      },
+    })
+    const restored = detail({
+      name: '복구된 품질',
+      defaultSutUrls: { orders: 'https://recovered.example.invalid' },
+      sutTargets: {
+        version: 2,
+        targets: [{ name: 'orders', url: 'https://recovered.example.invalid', kind: 'none', testAccountRef: null }],
+      },
+    })
+    server.use(
+      http.get(endpoint(`/projects/${projectId}`), () => {
+        requests += 1
+        if (phase === 'initial') return HttpResponse.json<ProjectDetail>(item)
+        if (phase === 'denied') return contractError(code, status)
+        if (phase === 'unavailable') return contractError('UNAVAILABLE', 503)
+        return HttpResponse.json<ProjectDetail>(restored)
+      }),
+    )
+    const { input, queryClient } = show(`/admin/projects/${projectId}`)
+    const main = await loadedMain()
+    await main.findByRole('heading', { name: item.name, level: 1 })
+    expect(main.getByLabelText('SUT 주소')).toHaveValue('https://orders.example.invalid')
+
+    phase = 'denied'
+    void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(main.queryByRole('heading', { name: item.name, level: 1 })).not.toBeInTheDocument()
+    expect(main.queryByLabelText('SUT 주소')).not.toBeInTheDocument()
+
+    phase = 'unavailable'
+    void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'),
+    )
+    expect(requests).toBe(3)
+    expect(main.queryByRole('heading', { name: item.name, level: 1 })).not.toBeInTheDocument()
+    expect(main.queryByLabelText('SUT 주소')).not.toBeInTheDocument()
+    expect(main.getByRole('button', { name: '다시 시도' })).toBeVisible()
+
+    phase = 'restored'
+    await input.click(main.getByRole('button', { name: '다시 시도' }))
+    expect(await main.findByRole('heading', { name: restored.name, level: 1 })).toBeVisible()
+    expect(main.getByLabelText('SUT 주소')).toHaveValue('https://recovered.example.invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  },
+)
+
+test('상세에서 접근 거절 뒤 다른 화면에 갔다 돌아와 다시 읽기가 503이어도 옛 내용을 보이지 않는다', async () => {
+  let phase: 'initial' | 'denied' | 'unavailable' = 'initial'
+  let detailRequests = 0
+  const item = detail({
+    defaultSutUrls: { orders: 'https://orders.example.invalid' },
+    sutTargets: {
+      version: 1,
+      targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+    },
+  })
+  server.use(
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json<ManagedProject[]>([managed({ name: item.name })])),
+    http.get(endpoint(`/projects/${projectId}`), () => {
+      detailRequests += 1
+      if (phase === 'initial') return HttpResponse.json<ProjectDetail>(item)
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      return contractError('UNAVAILABLE', 503)
+    }),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  phase = 'denied'
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 화면에 접근할 권한이 없습니다.')
+  expect(main.queryByLabelText('SUT 주소')).not.toBeInTheDocument()
+
+  await input.click(main.getByRole('link', { name: '프로젝트' }))
+  expect(await main.findByRole('rowheader', { name: item.name })).toBeVisible()
+  phase = 'unavailable'
+  await input.click(main.getByRole('link', { name: item.name }))
+  await waitFor(() => expect(detailRequests).toBeGreaterThanOrEqual(3))
+  await waitFor(() =>
+    expect(queryClient.getQueryState(projectDetail(admin.id, projectId).queryKey)?.fetchStatus).toBe('idle'),
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  expect(main.queryByRole('heading', { name: item.name, level: 1 })).not.toBeInTheDocument()
+  expect(main.queryByLabelText('SUT 주소')).not.toBeInTheDocument()
+})
+
+test('거절 없이 상세 다시 읽기만 503이어도 편집 중 입력과 내용을 유지한다', async () => {
+  let phase: 'initial' | 'unavailable' = 'initial'
+  const item = detail({
+    defaultSutUrls: { orders: 'https://orders.example.invalid' },
+    sutTargets: {
+      version: 1,
+      targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+    },
+  })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () =>
+      phase === 'initial' ? HttpResponse.json<ProjectDetail>(item) : contractError('UNAVAILABLE', 503),
+    ),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+  phase = 'unavailable'
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  expect(main.getByRole('heading', { name: item.name, level: 1 })).toBeVisible()
+  expect(main.getByLabelText('SUT 주소')).toHaveValue('https://edited.example.invalid')
+  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toBeVisible()
+})

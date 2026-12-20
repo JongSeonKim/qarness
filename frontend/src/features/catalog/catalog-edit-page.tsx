@@ -1,7 +1,9 @@
+import type { QueryKey } from '@tanstack/react-query'
 import { Clock, TriangleAlert } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useRef } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
@@ -40,19 +42,18 @@ function EditFailureNotice({ onRetry }: { onRetry: (event: MouseEvent<HTMLButton
 
 export function CatalogEditLookup<T>({
   query,
+  queryKey,
   item,
   renderForm,
 }: {
   query: CatalogEditQuery
+  queryKey: QueryKey
   item: T | undefined
   renderForm: (item: T) => ReactNode
 }) {
   const container = useRef<HTMLDivElement>(null)
   const refusal = refusalNotice(query.error)
-  const [accessBlocked, setAccessBlocked] = useState(false)
-  if (refusal && !accessBlocked) setAccessBlocked(true)
-  if (query.isSuccess && accessBlocked) setAccessBlocked(false)
-  const blocked = accessBlocked && !query.isSuccess
+  const { blocked } = useAccessBlocked(queryKey, query)
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
