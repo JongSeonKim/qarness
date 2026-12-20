@@ -13,7 +13,8 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
 
 - Use jsdom for component and route tests.
 - Use the real router with fresh memory history and a new QueryClient per
-  route test. Disable retries for deterministic failures.
+  route test. For failure feedback and request counts, keep the app's retry
+  policy and shorten only `retryDelay`. Count requests after the query settles.
 - Match the app's StrictMode behavior.
 - Use MSW for HTTP and set `onUnhandledRequest: 'error'`. Use fixed,
   scenario-specific responses typed from generated OpenAPI.
