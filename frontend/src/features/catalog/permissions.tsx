@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
+import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
@@ -376,7 +377,7 @@ export function Permissions({
                         {member.email}
                         {member.id === userId && ' 나'}
                       </TableHead>
-                      <TableCell>{member.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                      <TableCell>{roleLabel(member.role)}</TableCell>
                       <TableCell className="break-words whitespace-normal">
                         <ProjectNames member={member} projects={projects.data} />
                       </TableCell>

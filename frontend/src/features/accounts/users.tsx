@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { AccountError, createUser, reactivateUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
+import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
@@ -57,10 +58,6 @@ function EmptyValue() {
       <span className="sr-only">없음</span>
     </>
   )
-}
-
-function roleLabel(role: User['role']) {
-  return role === 'admin' ? '관리자' : '사용자'
 }
 
 function errorCode(error: unknown) {
