@@ -18,18 +18,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { EmptyValue } from '@/ui/empty-value'
 import { lockedButtonClass } from '@/ui/form'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
-
-function EmptyValue() {
-  return (
-    <>
-      <span aria-hidden="true">—</span>
-      <span className="sr-only">없음</span>
-    </>
-  )
-}
 
 function isForbidden(error: unknown) {
   return error instanceof AccountError && error.code === 'FORBIDDEN'

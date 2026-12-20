@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { EmptyValue } from '@/ui/empty-value'
 import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -49,15 +50,6 @@ const confirmMeta = {
     resultTitle: '계정을 재활성화했습니다',
   },
 } as const
-
-function EmptyValue() {
-  return (
-    <>
-      <span aria-hidden="true">—</span>
-      <span className="sr-only">없음</span>
-    </>
-  )
-}
 
 function errorCode(error: unknown) {
   return error instanceof AccountError ? error.code : 'UNAVAILABLE'
