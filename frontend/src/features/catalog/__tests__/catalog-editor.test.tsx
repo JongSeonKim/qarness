@@ -9,9 +9,13 @@ import type { CaseDetail, ContractError, ToolDetail, ToolListItem } from '@/api/
 import { rev2Case, rev2ToolDetail } from '@/test/catalog-conflict'
 import {
   asToolDetail,
+  caseDetailResponse,
+  caseEditor,
+  caseListResponse,
   caseOutput,
   endpoint,
   item,
+  openEditor,
   project,
   projectB,
   refocus,
@@ -19,6 +23,9 @@ import {
   show,
   tool,
   toolDetailOutput,
+  toolDetailResponse,
+  toolEditor,
+  toolListResponse,
   user,
   visibilityRefetch,
 } from '@/test/catalog-page'
@@ -33,20 +40,19 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하�
   let listFailure = false
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+    http.get(endpoint(toolEditor.listPath), () => {
       if (!listFailure) return HttpResponse.json([tool])
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+    http.get(endpoint(toolEditor.detailPath), async () => {
       requests += 1
       if (!failure) return HttpResponse.json(toolDetailOutput)
       await held.pending
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  const { queryClient, input, router, heading } = await openEditor(toolEditor)
+  expect(heading).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
@@ -79,22 +85,21 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
   let detailRequests = 0
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
+    http.get(endpoint(caseEditor.listPath), () => {
       listRequests += 1
       return HttpResponse.json([revision === 1 ? item : { ...item, revision: 2, name: rev2Case.name }])
     }),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => {
+    http.get(endpoint(caseEditor.detailPath), () => {
       detailRequests += 1
       return HttpResponse.json(revision === 1 ? caseOutput : rev2Case)
     }),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json(rev2Case)
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  const { queryClient, input, heading } = await openEditor(caseEditor)
+  expect(heading).toBeVisible()
   expect(screen.getByText('기준 rev.1')).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
@@ -119,20 +124,19 @@ test('TC 편집 중 상세 일반 재조회 실패는 입력을 유지하고 취
   let detailRequests = 0
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
+    http.get(endpoint(caseEditor.listPath), () => {
       if (!listFailure) return HttpResponse.json([item])
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+    http.get(endpoint(caseEditor.detailPath), async () => {
       detailRequests += 1
       if (!failure) return HttpResponse.json(caseOutput)
       await held.pending
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  const { queryClient, input, router, heading } = await openEditor(caseEditor)
+  expect(heading).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
@@ -160,7 +164,7 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록�
   let forbidden = false
   let detailRequests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => {
+    http.get(endpoint(caseEditor.detailPath), () => {
       detailRequests += 1
       if (!forbidden) return HttpResponse.json(caseOutput)
       return HttpResponse.json<ContractError>(
@@ -169,9 +173,8 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록�
       )
     }),
   )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  const { heading } = await openEditor(caseEditor)
+  expect(heading).toBeVisible()
   forbidden = true
   refocus()
   await waitFor(() => expect(detailRequests).toBe(2))
@@ -189,7 +192,7 @@ test('Tool의 네 칸이 비면 문구 네 개와 첫 오류 초점을 보이고
   expect(screen.getByRole('heading', { name: '새 Tool', level: 1 })).toBeVisible()
   const requests: string[] = []
   server.use(
-    http.post(endpoint(`/projects/${project.id}/tools`), () => {
+    http.post(endpoint(toolEditor.listPath), () => {
       requests.push('create')
       return HttpResponse.json({}, { status: 201 })
     }),
@@ -221,7 +224,7 @@ test('Tool의 네 칸이 비면 문구 네 개와 첫 오류 초점을 보이고
 test('Tool에서 사용법만 공백이면 사용법에 초점을 두고 요청하지 않는다', async () => {
   const requests: string[] = []
   server.use(
-    http.post(endpoint(`/projects/${project.id}/tools`), () => {
+    http.post(endpoint(toolEditor.listPath), () => {
       requests.push('create')
       return HttpResponse.json({}, { status: 201 })
     }),
@@ -275,7 +278,7 @@ test('사용법이 빈 기존 Tool을 열어 채운 뒤 저장하면 요청을 �
 
 test('Tool 이름이 겹치면 이름 칸 아래에 오류를 보이고 입력을 남긴 채 이름에 초점을 둔다', async () => {
   server.use(
-    http.post(endpoint(`/projects/${project.id}/tools`), () =>
+    http.post(endpoint(toolEditor.listPath), () =>
       HttpResponse.json<ContractError>({ code: 'TOOL_NAME_TAKEN', reason: 'Taken', retryable: false }, { status: 409 }),
     ),
   )
@@ -306,9 +309,9 @@ test('저장 응답을 붙잡은 동안 다른 화면으로 가면 응답 뒤에
   const put = holdResponse()
   let sawRequest = false
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([item])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+    caseListResponse([item]),
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), async () => {
       sawRequest = true
       put.release()
       await held.pending
@@ -379,17 +382,15 @@ test('저장 중에는 같은 순간 두 번 눌러도 요청이 하나이고 �
   const started = holdResponse()
   let requests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), async () => {
       requests += 1
       held.release()
       await started.pending
       return HttpResponse.json({ ...caseOutput, revision: 2 })
     }),
   )
-  const { queryClient, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { router } = await openEditor(caseEditor)
   const save = screen.getByRole('button', { name: '저장' })
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
   save.focus()
@@ -414,16 +415,15 @@ test('편집 화면에서 다른 프로젝트를 고르면 그 프로젝트의 �
   const requested: string[] = []
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])),
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () => HttpResponse.json(toolDetailOutput)),
+    toolListResponse([tool]),
+    toolDetailResponse(),
     http.get(endpoint(`/projects/${projectB.id}/tools`), () => {
       requested.push('B tools')
       return HttpResponse.json([])
     }),
   )
-  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  const { input, router, heading } = await openEditor(toolEditor)
+  expect(heading).toBeVisible()
   await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
   const menu = await screen.findByRole('menu')
   await input.click(within(menu).getByRole('menuitemradio', { name: project.name }))
@@ -458,7 +458,7 @@ test('편집 첫 읽기는 불러오는 중만 보이고 실패하면 다시 시
   const held = holdResponse()
   let succeed = false
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+    http.get(endpoint(toolEditor.detailPath), async () => {
       requested.release()
       if (succeed) return HttpResponse.json(toolDetailOutput)
       await held.pending
@@ -485,7 +485,7 @@ test('Tool 편집은 불러오는 중을 보이고 없는 항목은 안내를 �
   const started = holdResponse()
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+    http.get(endpoint(toolEditor.detailPath), async () => {
       started.release()
       await held.pending
       return HttpResponse.json(toolDetailOutput)
@@ -522,7 +522,7 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
   const held = holdResponse()
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+    http.get(endpoint(toolEditor.detailPath), async () => {
       detailRequests += 1
       if (phase === 'unavailable') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'rev2') {
@@ -531,14 +531,13 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
       }
       return HttpResponse.json(phase === 'rev1' ? toolDetailOutput : rev2ToolDetail)
     }),
-    http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async ({ request }) => {
+    http.put(endpoint(toolEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json(rev2ToolDetail)
     }),
   )
-  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  const { queryClient, input, router, heading } = await openEditor(toolEditor)
+  expect(heading).toBeVisible()
   const name = screen.getByLabelText('이름')
   await input.clear(name)
   await input.type(name, '변경한 이름')
@@ -574,7 +573,7 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
 test('저장 실패 뒤 입력을 유지해 다시 저장하고 입력 검사에 막히면 이전 서버 오류를 지운다', async () => {
   let requests = 0
   server.use(
-    http.post(endpoint(`/projects/${project.id}/tools`), () => {
+    http.post(endpoint(toolEditor.listPath), () => {
       requests += 1
       if (requests === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       return HttpResponse.json({ ...tool, revision: 2 }, { status: 201 })
@@ -610,16 +609,14 @@ test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을
   const started = holdResponse()
   const finish = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () => HttpResponse.json(toolDetailOutput)),
-    http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async () => {
+    toolDetailResponse(),
+    http.put(endpoint(toolEditor.detailPath), async () => {
       started.release()
       await finish.pending
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })
+  const { input } = await openEditor(toolEditor)
   const name = screen.getByLabelText('이름')
   const trigger = screen.getByRole('combobox', { name: '실행에 필요한 브라우저' })
   const form = name.closest('form')

@@ -7,13 +7,16 @@ import { expect, test } from 'vitest'
 import type { CaseDetail, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import {
   asToolDetail,
+  caseDetailResponse,
+  caseEditor,
   caseOutput,
   endpoint,
-  item,
+  openEditor,
   project,
   setupCatalogServer,
   show,
   tool,
+  toolEditor,
   user,
 } from '@/test/catalog-page'
 import { holdResponse } from '@/test/hold-response'
@@ -24,17 +27,13 @@ const server = setupCatalogServer()
 test('처음 개요가 비었거나 공백뿐이면 접고 내용이 있으면 펼치며 접은 개요의 값도 저장 요청에 들어간다', async () => {
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, outlineMarkdown: '개요 내용' }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse({ ...caseOutput, outlineMarkdown: '개요 내용' }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json(caseOutput)
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   const toggle = screen.getByRole('button', { name: '개요 (선택)' })
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   expect(toggle).toHaveAttribute('aria-controls', 'tc-outline-panel')
@@ -53,17 +52,13 @@ test('처음 개요가 비었거나 공백뿐이면 접고 내용이 있으면 �
 test('공백뿐인 개요는 처음에 접혀 있고 펼쳐서 고친 값도 저장 요청에 들어간다', async () => {
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, outlineMarkdown: '   ' }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse({ ...caseOutput, outlineMarkdown: '   ' }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json(caseOutput)
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   const toggle = screen.getByRole('button', { name: '개요 (선택)' })
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByLabelText('개요')).not.toBeInTheDocument()
@@ -83,11 +78,7 @@ const previewContent = (name: string) =>
 const previewFields = [
   {
     fieldName: '개요',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    heading: `${item.key} ${item.name} 편집`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
-    listRoute: '/tcs',
+    ...caseEditor,
     group: '개요 보기',
     region: '개요 미리 보기',
     label: '개요',
@@ -96,11 +87,7 @@ const previewFields = [
   },
   {
     fieldName: '단계 본문',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    heading: `${item.key} ${item.name} 편집`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
-    listRoute: '/tcs',
+    ...caseEditor,
     group: 'S1 본문 보기',
     region: 'S1 본문 미리 보기',
     label: 'S1 본문',
@@ -112,11 +99,7 @@ const previewFields = [
   },
   {
     fieldName: '사용법',
-    path: `/tools/${tool.id}/edit?project=${project.key}`,
-    heading: `${tool.name} 편집`,
-    detailPath: `/projects/${project.id}/tools/${tool.id}`,
-    putPath: `/projects/${project.id}/tools/${tool.id}`,
-    listRoute: '/tools',
+    ...toolEditor,
     group: '사용법 보기',
     region: '사용법 미리 보기',
     label: '사용법',
@@ -133,14 +116,13 @@ test.each(previewFields)(
     let saved: unknown
     server.use(
       http.get(endpoint(field.detailPath), () => HttpResponse.json(detail)),
-      http.put(endpoint(field.putPath), async ({ request }) => {
+      http.put(endpoint(field.detailPath), async ({ request }) => {
         saved = await request.json()
         return HttpResponse.json({ ...detail, revision: 2 })
       }),
     )
-    const { queryClient, input, router } = show(field.path)
-    await waitForProjects(queryClient, user.id)
-    expect(await screen.findByRole('heading', { name: field.heading, level: 1 })).toBeVisible()
+    const { input, router, heading } = await openEditor(field)
+    expect(heading).toBeVisible()
     const group = screen.getByRole('group', { name: field.group })
     const editButton = within(group).getByRole('button', { name: '편집' })
     const previewButton = within(group).getByRole('button', { name: '미리 보기' })
@@ -205,10 +187,8 @@ test('빈 사용법 미리 보기에서 저장하면 편집으로 바꾸고 입�
 })
 
 test('개요를 접었다 펴도 미리 보기 상태를 유지한다', async () => {
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)))
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(caseDetailResponse())
+  const { input } = await openEditor(caseEditor)
   const group = screen.getByRole('group', { name: '개요 보기' })
   await input.click(within(group).getByRole('button', { name: '미리 보기' }))
   expect(screen.getByRole('region', { name: '개요 미리 보기' })).toBeVisible()
@@ -228,10 +208,8 @@ test('다른 단계를 고르면 본문은 편집으로 시작하고 순서만 �
       { stepNo: 2, title: '둘째 단계', bodyMarkdown: '둘째 본문' },
     ],
   }
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(twoSteps)))
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(caseDetailResponse(twoSteps))
+  const { input } = await openEditor(caseEditor)
   await input.click(
     within(screen.getByRole('group', { name: 'S1 본문 보기' })).getByRole('button', { name: '미리 보기' }),
   )
@@ -252,17 +230,15 @@ test('저장 요청 중에도 미리 보기와 편집을 전환한다', async ()
   let requests = 0
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       requests += 1
       saved = await request.json()
       await held.pending
       return HttpResponse.json({ ...caseOutput, revision: 2 })
     }),
   )
-  const { queryClient, input, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input, router } = await openEditor(caseEditor)
   const group = screen.getByRole('group', { name: '개요 보기' })
   await input.click(within(group).getByRole('button', { name: '미리 보기' }))
   expect(screen.getByRole('region', { name: '개요 미리 보기' })).toBeVisible()
@@ -285,13 +261,10 @@ test('저장 요청 중에도 미리 보기와 편집을 전환한다', async ()
 test('미리 보기의 일반 링크는 새 탭으로 열고 # 링크와 각주는 화면 안에서 이동한다', async () => {
   const body = '[문서](https://example.org/doc) [개요](#overview) [^1]\n\n[^1]: 설명'
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () =>
-      HttpResponse.json(asToolDetail({ ...tool, bodyMarkdown: body })),
-    ),
+    http.get(endpoint(toolEditor.detailPath), () => HttpResponse.json(asToolDetail({ ...tool, bodyMarkdown: body }))),
   )
-  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  const { input, heading } = await openEditor(toolEditor)
+  expect(heading).toBeVisible()
   await input.click(
     within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: '미리 보기' }),
   )
@@ -311,10 +284,9 @@ test('미리 보기의 일반 링크는 새 탭으로 열고 # 링크와 각주�
 })
 
 test('미리 보기로 바꿨다가 돌아와도 같은 입력 칸과 선택 범위가 남는다', async () => {
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)))
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  server.use(caseDetailResponse())
+  const { input, heading } = await openEditor(caseEditor)
+  expect(heading).toBeVisible()
   const textarea = screen.getByLabelText<HTMLTextAreaElement>('개요')
   textarea.focus()
   textarea.setSelectionRange(1, 3)
@@ -334,13 +306,10 @@ test('미리 보기로 바꿨다가 돌아와도 같은 입력 칸과 선택 범
 test('미리 보기의 주소가 빈 링크는 href 없이 그리고 # 링크는 그대로 둔다', async () => {
   const body = '[빈]() [위험](javascript:alert(1)) [해시](#overview)'
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () =>
-      HttpResponse.json(asToolDetail({ ...tool, bodyMarkdown: body })),
-    ),
+    http.get(endpoint(toolEditor.detailPath), () => HttpResponse.json(asToolDetail({ ...tool, bodyMarkdown: body }))),
   )
-  const { queryClient, input } = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  const { input, heading } = await openEditor(toolEditor)
+  expect(heading).toBeVisible()
   await input.click(
     within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: '미리 보기' }),
   )
@@ -356,10 +325,9 @@ test('미리 보기의 주소가 빈 링크는 href 없이 그리고 # 링크는
 })
 
 test('단계 제목을 비운 채 본문 미리 보기에서 저장하면 제목에 초점을 두고 미리 보기를 유지한다', async () => {
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)))
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  server.use(caseDetailResponse())
+  const { input, heading } = await openEditor(caseEditor)
+  expect(heading).toBeVisible()
   await input.clear(screen.getByLabelText('제목'))
   const group = screen.getByRole('group', { name: 'S1 본문 보기' })
   await input.click(within(group).getByRole('button', { name: '미리 보기' }))

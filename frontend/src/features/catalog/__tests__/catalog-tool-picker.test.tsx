@@ -5,15 +5,20 @@ import { http, HttpResponse } from 'msw'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { tools } from '@/api/catalog'
-import type { ContractError, ToolListItem } from '@/api/schema.gen'
+import type { ToolListItem } from '@/api/schema.gen'
+import { staleRevision } from '@/test/catalog-conflict'
 import {
+  caseDetailResponse,
+  caseEditor,
   caseOutput,
   endpoint,
-  item,
+  openEditor,
   project,
   setupCatalogServer,
   show,
   tool,
+  toolEditor,
+  toolListResponse,
   user,
   visibilityRefetch,
 } from '@/test/catalog-page'
@@ -54,7 +59,7 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   const held = holdResponse()
   let savedCase: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    http.get(endpoint(toolEditor.listPath), async () => {
       if (phase === 'initial') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'retry-fail') {
         started.release()
@@ -63,7 +68,7 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
       }
       return HttpResponse.json([tool])
     }),
-    http.post(endpoint(`/projects/${project.id}/test-cases`), async ({ request }) => {
+    http.post(endpoint(caseEditor.listPath), async ({ request }) => {
       savedCase = await request.json()
       return HttpResponse.json(caseOutput, { status: 201 })
     }),
@@ -120,7 +125,7 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
   const started = holdResponse()
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    http.get(endpoint(toolEditor.listPath), async () => {
       if (phase === 'fail') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'other-empty') {
         started.release()
@@ -170,7 +175,7 @@ test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드�
   const started = holdResponse()
   const held = holdResponse()
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    http.get(endpoint(toolEditor.listPath), async () => {
       calls += 1
       if (calls === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       started.release()
@@ -199,11 +204,11 @@ test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실�
   let phase: 'ok' | 'fail' = 'ok'
   let savedCase: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+    http.get(endpoint(toolEditor.listPath), () => {
       if (phase === 'fail') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       return HttpResponse.json([tool])
     }),
-    http.post(endpoint(`/projects/${project.id}/test-cases`), async ({ request }) => {
+    http.post(endpoint(caseEditor.listPath), async ({ request }) => {
       savedCase = await request.json()
       return HttpResponse.json(caseOutput, { status: 201 })
     }),
@@ -249,8 +254,8 @@ test('이름으로 찾아 마우스와 키보드로 각각 참조 Tool을 더하
   }
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([orderTool, paymentTool])),
-    http.post(endpoint(`/projects/${project.id}/test-cases`), async ({ request }) => {
+    toolListResponse([orderTool, paymentTool]),
+    http.post(endpoint(caseEditor.listPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json(caseOutput, { status: 201 })
     }),
@@ -303,18 +308,14 @@ test('저장된 TC에서 참조 Tool 칩을 빼고 저장하면 남은 ID만 요
   }
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool, otherTool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, toolIds: [tool.id, otherTool.id] }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    toolListResponse([tool, otherTool]),
+    caseDetailResponse({ ...caseOutput, toolIds: [tool.id, otherTool.id] }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [tool.id] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   const secondChip = await screen.findByRole('button', { name: `${otherTool.name} 빼기` })
   expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
   await input.click(secondChip)
@@ -328,16 +329,14 @@ test('저장된 TC에서 참조 Tool 칩을 빼고 저장하면 남은 ID만 요
 test('같은 Tool을 여러 번 골라도 칩이 하나이고 저장 요청에 ID가 겹치지 않는다', async () => {
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    toolListResponse([tool]),
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [tool.id] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const option = await screen.findByRole('option', { name: new RegExp(tool.name) })
   await input.keyboard('{Enter}')
@@ -358,16 +357,14 @@ test('같은 Tool을 여러 번 골라도 칩이 하나이고 저장 요청에 I
 test('참조 Tool 검색 칸의 Enter와 저장 단축키로 저장 요청이 나가지 않는다', async () => {
   let requests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => {
+    toolListResponse([tool]),
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), () => {
       requests += 1
       return HttpResponse.json(caseOutput)
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   await input.type(search, '로그인')
@@ -385,18 +382,14 @@ test('참조 Tool 목록에 없는 저장 ID는 칩에 그대로 보이고 저�
   const unknownId = '99999999-9999-4999-8999-999999999999'
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, toolIds: [tool.id, unknownId] }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    toolListResponse([tool]),
+    caseDetailResponse({ ...caseOutput, toolIds: [tool.id, unknownId] }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [tool.id, unknownId] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   expect(await screen.findByRole('button', { name: `${unknownId} 빼기` })).toBeVisible()
   expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -426,13 +419,8 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
     name: '결제 확인',
     purpose: '결제 결과를 확인한다',
   }
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([orderTool, cancelTool, paymentTool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-  )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(toolListResponse([orderTool, cancelTool, paymentTool]), caseDetailResponse())
+  const { input } = await openEditor(caseEditor)
   const trigger = await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })
   await input.click(trigger)
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
@@ -537,13 +525,8 @@ test('검색어가 바뀌면 같은 첫 항목을 가리켜도 목록 안에서 
     key: 'QA-011',
     name: '로그아웃 확인',
   }
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([loginTool, logoutTool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-  )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(toolListResponse([loginTool, logoutTool]), caseDetailResponse())
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
@@ -585,13 +568,8 @@ test('검색어가 바뀌면 같은 첫 항목을 가리켜도 목록 안에서 
 })
 
 test('목록보다 키가 큰 항목은 검색해도 위쪽에 맞추고 유지한다', async () => {
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-  )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(toolListResponse([tool]), caseDetailResponse())
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
@@ -658,18 +636,16 @@ test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을
   }
   let phase: 'initial' | 'reordered' | 'removed' = 'initial'
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+    http.get(endpoint(toolEditor.listPath), () => {
       if (phase === 'initial') return HttpResponse.json([firstTool, secondTool, thirdTool])
       if (phase === 'reordered') {
         return HttpResponse.json([{ ...secondTool, name: '둘째 도구 고침' }, thirdTool, firstTool])
       }
       return HttpResponse.json([thirdTool, firstTool])
     }),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    caseDetailResponse(),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
@@ -693,15 +669,8 @@ test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을
 
 test('다시 읽은 Tool 목록이 비어도 고른 ID가 있으면 카드와 칩을 보이고 뺄 수 있다', async () => {
   const savedId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, toolIds: [savedId] }),
-    ),
-  )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(toolListResponse([]), caseDetailResponse({ ...caseOutput, toolIds: [savedId] }))
+  await openEditor(caseEditor)
   const chip = await screen.findByRole('button', { name: `${savedId} 빼기` })
   expect(chip).toBeVisible()
   expect(screen.getByText('참조 Tool')).toBeVisible()
@@ -723,18 +692,14 @@ test('다시 읽은 Tool 목록이 비어도 저장 요청에 고른 ID가 남�
   const savedId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, toolIds: [savedId] }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    toolListResponse([]),
+    caseDetailResponse({ ...caseOutput, toolIds: [savedId] }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [savedId] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   expect(await screen.findByRole('button', { name: `${savedId} 빼기` })).toBeVisible()
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(saved).toBeDefined())
@@ -744,12 +709,10 @@ test('다시 읽은 Tool 목록이 비어도 저장 요청에 고른 ID가 남�
 test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초점이 문서로 빠지지 않는다', async () => {
   let rows = [tool]
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(rows)),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.get(endpoint(toolEditor.listPath), () => HttpResponse.json(rows)),
+    caseDetailResponse(),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   expect(search).toHaveFocus()
@@ -780,18 +743,16 @@ test('방향키 없이 열었던 첫 항목이 두 번째로 밀려도 Enter는 
   let phase: 'initial' | 'reordered' = 'initial'
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () =>
+    http.get(endpoint(toolEditor.listPath), () =>
       HttpResponse.json(phase === 'initial' ? [firstTool, secondTool] : [secondTool, firstTool]),
     ),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [firstTool.id] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
@@ -832,20 +793,18 @@ test('가리킨 Tool이 사라졌다가 다시 나타나도 Enter는 대신 가�
   let phase: 'initial' | 'removed' | 'restored' = 'initial'
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+    http.get(endpoint(toolEditor.listPath), () => {
       if (phase === 'initial') return HttpResponse.json([firstTool, secondTool])
       if (phase === 'removed') return HttpResponse.json([secondTool])
       return HttpResponse.json([firstTool, secondTool])
     }),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse(),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [secondTool.id] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
   const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
@@ -888,22 +847,18 @@ test('고른 Tool이 있는 채로 목록이 비었다가 다시 채워지면 �
   let phase: 'filled' | 'empty' | 'refilled' = 'filled'
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+    http.get(endpoint(toolEditor.listPath), () => {
       if (phase === 'filled') return HttpResponse.json([savedTool])
       if (phase === 'empty') return HttpResponse.json([])
       return HttpResponse.json([renamedTool])
     }),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, toolIds: [savedTool.id] }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse({ ...caseOutput, toolIds: [savedTool.id] }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json({ ...caseOutput, toolIds: [savedTool.id] })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   expect(await screen.findByRole('button', { name: `${savedTool.name} 빼기` })).toBeVisible()
 
   phase = 'empty'
@@ -923,12 +878,10 @@ test('고른 Tool이 있는 채로 목록이 비었다가 다시 채워지면 �
 test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 초점을 옮기지 않는다', async () => {
   let phase: 'initial' | 'empty' = 'initial'
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(phase === 'initial' ? [tool] : [])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.get(endpoint(toolEditor.listPath), () => HttpResponse.json(phase === 'initial' ? [tool] : [])),
+    caseDetailResponse(),
   )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await openEditor(caseEditor)
   expect(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toBeVisible()
   expect(document.activeElement).toBe(document.body)
 
@@ -942,12 +895,10 @@ test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 �
 test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 사라지면 초점을 옮기지 않는다', async () => {
   let rows = [tool]
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(rows)),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.get(endpoint(toolEditor.listPath), () => HttpResponse.json(rows)),
+    caseDetailResponse(),
   )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await openEditor(caseEditor)
   const trigger = await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })
   trigger.focus()
   fireEvent.focusOut(trigger, { relatedTarget: null })
@@ -971,22 +922,15 @@ test('TC 저장 실패와 저장 충돌 뒤에도 고른 참조 Tool이 남는�
   let phase: 'fail' | 'conflict' = 'fail'
   const savedCases: { toolIds?: string[] }[] = []
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool, otherTool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
-      HttpResponse.json({ ...caseOutput, toolIds: [tool.id] }),
-    ),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    toolListResponse([tool, otherTool]),
+    caseDetailResponse({ ...caseOutput, toolIds: [tool.id] }),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       savedCases.push((await request.json()) as { toolIds?: string[] })
       if (phase === 'fail') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
-      return HttpResponse.json<ContractError>(
-        { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
-        { status: 409 },
-      )
+      return staleRevision()
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
   await input.click(await screen.findByRole('option', { name: new RegExp(otherTool.name) }))
   await input.keyboard('{Escape}')

@@ -4,17 +4,19 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import type { ContractError } from '@/api/schema.gen'
-import { conflictCase, conflictToolDetail, staleNotice, staleTargets } from '@/test/catalog-conflict'
+import { conflictCase, conflictToolDetail, staleNotice, staleRevision, staleTargets } from '@/test/catalog-conflict'
 import {
+  caseDetailResponse,
+  caseEditor,
   caseOutput,
   endpoint,
   item,
-  project,
+  openEditor,
   setupCatalogServer,
   show,
   tool,
   toolDetailOutput,
+  toolEditor,
   user,
 } from '@/test/catalog-page'
 import { holdResponse } from '@/test/hold-response'
@@ -25,11 +27,7 @@ const server = setupCatalogServer()
 const shortcutFields = [
   {
     fieldName: 'TC 이름',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    heading: `${item.key} ${item.name} 편집`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
-    listRoute: '/tcs',
+    ...caseEditor,
     label: '이름',
     initialValue: item.name,
     detail: caseOutput,
@@ -38,11 +36,7 @@ const shortcutFields = [
   },
   {
     fieldName: '단계 제목',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    heading: `${item.key} ${item.name} 편집`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
-    listRoute: '/tcs',
+    ...caseEditor,
     label: '제목',
     initialValue: '첫 단계',
     detail: caseOutput,
@@ -52,11 +46,7 @@ const shortcutFields = [
   },
   {
     fieldName: 'Tool 이름',
-    path: `/tools/${tool.id}/edit?project=${project.key}`,
-    heading: `${tool.name} 편집`,
-    detailPath: `/projects/${project.id}/tools/${tool.id}`,
-    putPath: `/projects/${project.id}/tools/${tool.id}`,
-    listRoute: '/tools',
+    ...toolEditor,
     label: '이름',
     initialValue: tool.name,
     detail: toolDetailOutput,
@@ -79,15 +69,14 @@ test.each(
   let saved: unknown
   server.use(
     http.get(endpoint(field.detailPath), () => HttpResponse.json(field.detail)),
-    http.put(endpoint(field.putPath), async ({ request }) => {
+    http.put(endpoint(field.detailPath), async ({ request }) => {
       requests += 1
       saved = await request.json()
       return HttpResponse.json(field.response)
     }),
   )
-  const { queryClient, input, router } = show(field.path)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: field.heading, level: 1 })).toBeVisible()
+  const { input, router, heading } = await openEditor(field)
+  expect(heading).toBeVisible()
   const target = screen.getByLabelText(field.label)
   const save = screen.getByRole('button', { name: '저장' })
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
@@ -106,14 +95,13 @@ test.each(shortcutFields)('$fieldName 저장 단축키가 검증에 막히면 �
   let requests = 0
   server.use(
     http.get(endpoint(field.detailPath), () => HttpResponse.json(field.detail)),
-    http.put(endpoint(field.putPath), () => {
+    http.put(endpoint(field.detailPath), () => {
       requests += 1
       return HttpResponse.json(field.response)
     }),
   )
-  const { queryClient, input } = show(field.path)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: field.heading, level: 1 })).toBeVisible()
+  const { input, heading } = await openEditor(field)
+  expect(heading).toBeVisible()
   const target = screen.getByLabelText(field.label)
   await input.clear(target)
   await input.click(target)
@@ -131,15 +119,14 @@ test.each(shortcutFields)(
     let saved: unknown
     server.use(
       http.get(endpoint(field.detailPath), () => HttpResponse.json(field.detail)),
-      http.put(endpoint(field.putPath), async ({ request }) => {
+      http.put(endpoint(field.detailPath), async ({ request }) => {
         requests += 1
         saved = await request.json()
         return HttpResponse.json(field.response)
       }),
     )
-    const { queryClient, input, router } = show(field.path)
-    await waitForProjects(queryClient, user.id)
-    expect(await screen.findByRole('heading', { name: field.heading, level: 1 })).toBeVisible()
+    const { input, router, heading } = await openEditor(field)
+    expect(heading).toBeVisible()
     const target = screen.getByLabelText(field.label)
     await input.click(target)
     fireEvent.keyDown(target, { key: 'Enter', ctrlKey: true, isComposing: true })
@@ -162,15 +149,14 @@ test.each(shortcutFields)('$fieldName 저장 요청 중에는 저장 단축키�
   let requests = 0
   server.use(
     http.get(endpoint(field.detailPath), () => HttpResponse.json(field.detail)),
-    http.put(endpoint(field.putPath), async () => {
+    http.put(endpoint(field.detailPath), async () => {
       requests += 1
       await held.pending
       return HttpResponse.json(field.response)
     }),
   )
-  const { queryClient, input, router } = show(field.path)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: field.heading, level: 1 })).toBeVisible()
+  const { input, router, heading } = await openEditor(field)
+  expect(heading).toBeVisible()
   const target = screen.getByLabelText(field.label)
   await input.click(target)
   await input.keyboard('{Control>}{Enter}{/Control}')
@@ -197,17 +183,13 @@ test.each(staleTargets)('$kind 편집에서 저장 충돌 뒤에는 저장 단�
       }
       return HttpResponse.json(phase === 'initial' ? toolDetailOutput : conflictToolDetail)
     }),
-    http.put(endpoint(target.putPath), () => {
+    http.put(endpoint(target.detailPath), () => {
       putRequests += 1
-      return HttpResponse.json<ContractError>(
-        { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
-        { status: 409 },
-      )
+      return staleRevision()
     }),
   )
-  const { queryClient, input } = show(target.path)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+  const { input, heading } = await openEditor(target)
+  expect(heading).toBeVisible()
   phase = 'current'
   const name = screen.getByLabelText('이름')
   await input.click(name)
@@ -228,19 +210,18 @@ test('참조 Tool 목록을 받기 전에는 저장 단축키 글자를 숨기�
   const held = holdResponse()
   let requests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+    caseDetailResponse(),
+    http.get(endpoint(toolEditor.listPath), async () => {
       await held.pending
       return HttpResponse.json([])
     }),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => {
+    http.put(endpoint(caseEditor.detailPath), () => {
       requests += 1
       return HttpResponse.json({ ...caseOutput, revision: 2 })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  const { input, heading } = await openEditor(caseEditor)
+  expect(heading).toBeVisible()
   const save = screen.getByRole('button', { name: '저장' })
   expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(save).toHaveAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter')
@@ -257,49 +238,37 @@ test('참조 Tool 목록을 받기 전에는 저장 단축키 글자를 숨기�
 const excludedShortcutControls = [
   {
     controlName: 'TC 개요 입력',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
+    ...caseEditor,
     detail: caseOutput,
     control: () => screen.getByLabelText('개요'),
   },
   {
     controlName: 'TC 단계 본문 입력',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
+    ...caseEditor,
     detail: caseOutput,
     control: () => screen.getByLabelText('S1 본문'),
   },
   {
     controlName: 'Tool 사용법 입력',
-    path: `/tools/${tool.id}/edit?project=${project.key}`,
-    detailPath: `/projects/${project.id}/tools/${tool.id}`,
-    putPath: `/projects/${project.id}/tools/${tool.id}`,
+    ...toolEditor,
     detail: toolDetailOutput,
     control: () => screen.getByLabelText('사용법'),
   },
   {
     controlName: 'Tool 브라우저 선택',
-    path: `/tools/${tool.id}/edit?project=${project.key}`,
-    detailPath: `/projects/${project.id}/tools/${tool.id}`,
-    putPath: `/projects/${project.id}/tools/${tool.id}`,
+    ...toolEditor,
     detail: toolDetailOutput,
     control: () => screen.getByRole('combobox', { name: '실행에 필요한 브라우저' }),
   },
   {
     controlName: 'TC 단독 실행 체크 상자',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
+    ...caseEditor,
     detail: caseOutput,
     control: () => screen.getByRole('checkbox', { name: '단독 실행' }),
   },
   {
     controlName: 'TC 도움말 버튼',
-    path: `/tcs/${item.id}/edit?project=${project.key}`,
-    detailPath: `/projects/${project.id}/test-cases/${item.id}`,
-    putPath: `/projects/${project.id}/test-cases/${item.id}`,
+    ...caseEditor,
     detail: caseOutput,
     control: () => screen.getByRole('button', { name: '단독 실행 도움말' }),
   },
@@ -309,7 +278,7 @@ test.each(excludedShortcutControls)('$controlName 저장 단축키로 저장하�
   let requests = 0
   server.use(
     http.get(endpoint(field.detailPath), () => HttpResponse.json(field.detail)),
-    http.put(endpoint(field.putPath), () => {
+    http.put(endpoint(field.detailPath), () => {
       requests += 1
       return HttpResponse.json(field.detail)
     }),

@@ -5,7 +5,20 @@ import { http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
 
 import type { CaseDetail } from '@/api/schema.gen'
-import { caseOutput, endpoint, item, project, setupCatalogServer, show, tool, user } from '@/test/catalog-page'
+import {
+  caseDetailResponse,
+  caseEditor,
+  caseOutput,
+  endpoint,
+  item,
+  openEditor,
+  project,
+  setupCatalogServer,
+  show,
+  tool,
+  toolListResponse,
+  user,
+} from '@/test/catalog-page'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -75,7 +88,7 @@ function dragStep(from: string, to: string, position: 'before' | 'after') {
 test('새 TC는 단계 0개로 시작하고 이름·단계·제목 오류를 보이며 초점을 앞의 것부터 옮기고 요청하지 않는다', async () => {
   const requests: string[] = []
   server.use(
-    http.post(endpoint(`/projects/${project.id}/test-cases`), () => {
+    http.post(endpoint(caseEditor.listPath), () => {
       requests.push('create')
       return HttpResponse.json(caseOutput, { status: 201 })
     }),
@@ -133,7 +146,7 @@ test('새 TC는 단계 0개로 시작하고 이름·단계·제목 오류를 보
 test('이름과 제목 오류가 함께 있으면 모두 보이고 Enter도 만들어 두 번째 오류에 초점을 두지 않는다', async () => {
   const requests: string[] = []
   server.use(
-    http.post(endpoint(`/projects/${project.id}/test-cases`), () => {
+    http.post(endpoint(caseEditor.listPath), () => {
       requests.push('create')
       return HttpResponse.json(caseOutput, { status: 201 })
     }),
@@ -155,7 +168,7 @@ test('이름과 제목 오류가 함께 있으면 모두 보이고 Enter도 만�
 test('단계를 열고 접고 다시 펼쳐도 입력이 남고 저장 요청에는 내부 키와 stepNo가 없다', async () => {
   const savedCases: unknown[] = []
   server.use(
-    http.post(endpoint(`/projects/${project.id}/test-cases`), async ({ request }) => {
+    http.post(endpoint(caseEditor.listPath), async ({ request }) => {
       savedCases.push(await request.json())
       return HttpResponse.json(caseOutput, { status: 201 })
     }),
@@ -229,15 +242,13 @@ test('단계를 열고 접고 다시 펼쳐도 입력이 남고 저장 요청에
 test('편집의 단계 순서를 바꾸면 선택·입력·stepNo가 따라가고 새 단계에는 stepNo가 없다', async () => {
   let saved: unknown
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+    caseDetailResponse(threeStepsCase),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
       return HttpResponse.json(threeStepsCase)
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   expect(stepTitles()).toEqual(['첫 단계', '둘째 단계', '셋째 단계'])
 
   await input.click(screen.getByRole('button', { name: 'S2 위로' }))
@@ -281,12 +292,8 @@ test('편집의 단계 순서를 바꾸면 선택·입력·stepNo가 따라가�
 })
 
 test('단계 삭제는 선택하지 않은 행의 선택을 유지하고 선택한 행은 다음·이전 행을 선택하며 초점을 옮긴다', async () => {
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
-  )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(caseDetailResponse(threeStepsCase))
+  const { input } = await openEditor(caseEditor)
 
   await input.click(screen.getByRole('button', { name: 'S2 펼치기' }))
   expect(screen.getByLabelText('제목')).toHaveValue('둘째 단계')
@@ -310,12 +317,8 @@ test('단계 삭제는 선택하지 않은 행의 선택을 유지하고 선택�
 })
 
 test('끌기 취소, 목록 밖 놓기, 파일 끌어놓기는 단계 순서와 값을 바꾸지 않는다', async () => {
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
-  )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(caseDetailResponse(threeStepsCase))
+  await openEditor(caseEditor)
 
   const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
   expect(handle).not.toBeNull()
@@ -359,12 +362,8 @@ test('끌기 취소, 목록 밖 놓기, 파일 끌어놓기는 단계 순서와 
 })
 
 test('목록 간격에 놓아도 포인터 위치로 놓을 자리를 다시 계산해 선 자리로 옮긴다', async () => {
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
-  )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(caseDetailResponse(threeStepsCase))
+  await openEditor(caseEditor)
 
   const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
   expect(handle).not.toBeNull()
@@ -406,17 +405,15 @@ test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 �
   const finish = holdResponse()
   const detailWithTool: CaseDetail = { ...threeStepsCase, toolIds: [tool.id] }
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(detailWithTool)),
-    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async () => {
+    toolListResponse([tool]),
+    caseDetailResponse(detailWithTool),
+    http.put(endpoint(caseEditor.detailPath), async () => {
       started.release()
       await finish.pending
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const { input } = await openEditor(caseEditor)
   await screen.findByRole('button', { name: `${tool.name} 빼기` })
   const titleInput = screen.getByLabelText('제목')
   const form = titleInput.closest('form')
@@ -491,12 +488,8 @@ test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 �
 })
 
 test('끌던 행으로 돌아오거나 끄는 도중 단계를 삭제하면 놓기 선과 끌기 상태를 지운다', async () => {
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
-  )
-  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
-  await waitForProjects(queryClient, user.id)
-  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  server.use(caseDetailResponse(threeStepsCase))
+  await openEditor(caseEditor)
 
   const handle = stepRow('첫 단계').querySelector('[draggable="true"]')
   expect(handle).not.toBeNull()
@@ -523,9 +516,7 @@ test('끌던 행으로 돌아오거나 끄는 도중 단계를 삭제하면 놓�
 })
 
 test('편집에서 단계를 바꾸면 미저장 배지와 이름 버튼 설명이 바뀌고 새 TC에는 미저장이 보이지 않는다', async () => {
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(threeStepsCase)),
-  )
+  server.use(caseDetailResponse(threeStepsCase))
   const first = show(`/tcs/${item.id}/edit?project=${project.key}`)
   await waitForProjects(first.queryClient, user.id)
   await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })

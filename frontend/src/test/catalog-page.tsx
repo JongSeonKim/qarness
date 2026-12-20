@@ -1,6 +1,6 @@
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, vi } from 'vitest'
 
 import type { CaseDetail, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { waitForProjects } from '@/test/wait-for-projects'
 
 export const endpoint = (path: string) => `*/api/v1/console${path}`
 export const user: CurrentUser = {
@@ -128,4 +129,43 @@ export function show(path: string, queryClient = new QueryClient({ defaultOption
     </StrictMode>,
   )
   return { queryClient, input: userEvent.setup(), router, view }
+}
+
+export const caseEditor = {
+  path: `/tcs/${item.id}/edit?project=${project.key}`,
+  heading: `${item.key} ${item.name} 편집`,
+  listPath: `/projects/${project.id}/test-cases`,
+  detailPath: `/projects/${project.id}/test-cases/${item.id}`,
+  listRoute: '/tcs',
+} as const
+
+export const toolEditor = {
+  path: `/tools/${tool.id}/edit?project=${project.key}`,
+  heading: `${tool.name} 편집`,
+  listPath: `/projects/${project.id}/tools`,
+  detailPath: `/projects/${project.id}/tools/${tool.id}`,
+  listRoute: '/tools',
+} as const
+
+export async function openEditor(target: { path: string; heading: string }) {
+  const page = show(target.path)
+  await waitForProjects(page.queryClient, user.id)
+  const heading = await screen.findByRole('heading', { name: target.heading, level: 1 })
+  return { ...page, heading }
+}
+
+export function caseDetailResponse(detail: CaseDetail = caseOutput) {
+  return http.get(endpoint(caseEditor.detailPath), () => HttpResponse.json(detail))
+}
+
+export function toolDetailResponse(detail: ToolDetail = toolDetailOutput) {
+  return http.get(endpoint(toolEditor.detailPath), () => HttpResponse.json(detail))
+}
+
+export function toolListResponse(rows: ToolListItem[]) {
+  return http.get(endpoint(toolEditor.listPath), () => HttpResponse.json(rows))
+}
+
+export function caseListResponse(rows: CatalogItem[]) {
+  return http.get(endpoint(caseEditor.listPath), () => HttpResponse.json(rows))
 }

@@ -8,13 +8,16 @@ import { expect, test } from 'vitest'
 import type { CatalogItem, ContractError, ToolListItem } from '@/api/schema.gen'
 import {
   asToolDetail,
-  caseOutput,
+  caseDetailResponse,
+  caseEditor,
+  caseListResponse,
   endpoint,
   item,
   project,
   setupCatalogServer,
   show,
   tool,
+  toolListResponse,
   user,
 } from '@/test/catalog-page'
 import { holdResponse } from '@/test/hold-response'
@@ -140,7 +143,7 @@ test.each(lists)('$path 실패 뒤 다시 시도는 요청을 한 번만 늘리�
 test('즉시 503이면 다시 시도를 빠르게 두 번 눌러도 요청은 한 번만 늘고 키보드로도 다시 시도한다', async () => {
   let requests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
+    http.get(endpoint(caseEditor.listPath), () => {
       requests += 1
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
@@ -162,7 +165,7 @@ test('즉시 503이면 다시 시도를 빠르게 두 번 눌러도 요청은 �
 test('다시 시도가 성공해 목록이 나와도 초점이 감싸는 요소에 남고 Tab은 만들기 링크로 간다', async () => {
   let requests = 0
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => {
+    http.get(endpoint(caseEditor.listPath), () => {
       requests += 1
       if (requests === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       return HttpResponse.json([item])
@@ -206,7 +209,7 @@ test.each([
 
 test('세션이 만료되면 로그인 만료 안내만 보여 준다', async () => {
   server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () =>
+    http.get(endpoint(caseEditor.listPath), () =>
       HttpResponse.json<ContractError>(
         { code: 'SESSION_EXPIRED', reason: 'Session expired', retryable: false },
         { status: 401 },
@@ -230,10 +233,7 @@ test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트
     tools: [{ id: tool.id, name: '주문 API 응답 확인' }],
     updatedAt: updatedAt.toISOString(),
   }
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([rowItem])),
-    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
-  )
+  server.use(caseListResponse([rowItem]), caseDetailResponse())
   const { queryClient, input, router } = show('/tcs')
   await waitForProjects(queryClient, user.id)
   const link = await screen.findByRole('link', { name: rowItem.name })
@@ -270,7 +270,7 @@ test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝�
     usedByTcCount: 0,
   }
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([rowTool])),
+    toolListResponse([rowTool]),
     http.get(endpoint(`/projects/${project.id}/tools/${rowTool.id}`), () => HttpResponse.json(asToolDetail(rowTool))),
   )
   const { queryClient, input, router } = show('/tools')
@@ -317,10 +317,7 @@ test('참조 Tool이 없는 TC와 여러 도구를 쓴 TC, 다른 해 수정일�
     name: '아직 쓰지 않는 Tool',
     usedByTcCount: 0,
   }
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([bareItem, linkedItem])),
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([unusedTool])),
-  )
+  server.use(caseListResponse([bareItem, linkedItem]), toolListResponse([unusedTool]))
   const { queryClient, input } = show('/tcs')
   await waitForProjects(queryClient, user.id)
 
