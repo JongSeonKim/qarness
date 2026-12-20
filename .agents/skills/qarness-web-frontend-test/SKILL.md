@@ -11,7 +11,10 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
 
 ## Render and network boundaries
 
-- Use jsdom for component and route tests.
+- Use jsdom for component and route tests. Verify layout, scrolling and
+  native event order in Chromium. Replay relevant gaps in jsdom, such as
+  `focusout` with a null `relatedTarget` during removal or a microtask
+  between Space `keyup` and `click`. Confirm the test fails with the old bug.
 - Use the real router with fresh memory history and a new QueryClient per
   route test. For failure feedback and request counts, keep the app's retry
   policy and shorten only `retryDelay`. Count requests after the query settles.
