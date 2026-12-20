@@ -1,12 +1,6 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 
-import { AccountError } from '@/api/accounts'
-
-const deniedCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'])
-
-export function isAccessDenied(error: unknown) {
-  return error instanceof AccountError && deniedCodes.has(error.code)
-}
+import { isAccessDenied } from '@/api/accounts'
 
 interface AccessQuery {
   error: unknown

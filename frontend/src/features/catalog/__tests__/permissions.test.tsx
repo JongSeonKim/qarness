@@ -9,7 +9,7 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { accessList } from '@/api/catalog'
+import { accessList, projectList } from '@/api/catalog'
 import type { ContractError, CurrentUser, ProjectView, UserAccess } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
@@ -971,4 +971,40 @@ test('기본 QueryClient에서 첫 FORBIDDEN 응답 뒤 바로 권한 안내가 
   await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('접근 권한이 없습니다.'), { timeout: 500 })
   expect(permissionCalls).toBe(1)
   expect(main.queryByRole('table')).toBeNull()
+})
+
+test.each([
+  { label: '계정 목록', path: '/permissions', queryKey: accessList(adminId).queryKey },
+  { label: '프로젝트 목록', path: '/projects', queryKey: projectList(adminId).queryKey },
+])('$label 조회가 403 뒤 503이어도 표와 열린 창을 숨기고 성공하면 표를 다시 보여 준다', async ({ path, queryKey }) => {
+  let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+  server.use(
+    http.get(endpoint(path), () => {
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      if (phase === 'unavailable') return contractError('UNAVAILABLE', 503)
+      return HttpResponse.json(path === '/permissions' ? [selfAccess, secondAccess] : projects)
+    }),
+  )
+  const { input, client } = show()
+  const main = await loadedMain()
+  expect(await screen.findByRole('table')).toBeVisible()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  expect(await dialog.findByText(secondAccess.email)).toBeVisible()
+
+  phase = 'denied'
+  void client.invalidateQueries({ queryKey })
+  await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('접근 권한이 없습니다.'))
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  phase = 'unavailable'
+  void client.invalidateQueries({ queryKey })
+  await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'))
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  phase = 'restored'
+  await input.click(main.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('table')).toBeVisible()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
 })

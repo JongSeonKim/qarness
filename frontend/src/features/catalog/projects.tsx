@@ -233,7 +233,9 @@ const emptyTarget = { name: '', url: '', kind: 'none', testAccountRef: null } sa
 export function NewProject({ userId }: { userId: string }) {
   const navigate = useNavigate()
   const client = useQueryClient()
-  const access = useQuery({ ...managedProjects(userId), retry: false })
+  const accessOptions = managedProjects(userId)
+  const access = useQuery({ ...accessOptions, retry: false })
+  const { denied, blocked } = useAccessBlocked(accessOptions.queryKey, access)
   const [created, setCreated] = useState<string | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
@@ -264,8 +266,8 @@ export function NewProject({ userId }: { userId: string }) {
   })
   const pending = action.isPending
   const refusal = refusalNotice(access.error)
-  const accessError = access.isError && !refusal
-  const showForm = !refusal && access.data !== undefined
+  const accessError = access.isError && !denied
+  const showForm = !blocked && access.data !== undefined
   function retryAccess(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void access.refetch({ cancelRefetch: false })
@@ -364,12 +366,14 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
   const savedTargets = saved?.targets ?? []
   const [draft, setDraft] = useState<TargetsDraft | null>(null)
   const [conflict, setConflict] = useState<TargetsConflict | null>(null)
+  const [accountOpen, setAccountOpen] = useState<number | null>(null)
   const submitting = useRef(false)
   const reloading = useRef(false)
   const mounted = useRef(true)
   const focusOrigin = useRef<Element | null>(null)
   const conflictToken = useRef(0)
   const focusHeading = useRef(false)
+  const focusReloaded = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const reloadButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -384,9 +388,6 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
   const action = useMutation({
     mutationFn: (body: TargetsDraft) => saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }),
     onSuccess: (updated) => {
-      if (!mounted.current) return
-      setDraft(null)
-      setConflict(null)
       client.setQueryData<ProjectDetail>(projectDetail(userId, item.id).queryKey, (current) =>
         current
           ? {
@@ -400,14 +401,18 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
       )
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
+      if (!mounted.current) return
+      setDraft(null)
+      setConflict(null)
     },
     onError: (error, body) => {
-      if (!mounted.current) return
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
+      void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
+      if (!mounted.current) return
+      setAccountOpen(null)
       setDraft((old) => old ?? { version: body.version, targets: body.targets })
       conflictToken.current += 1
       setConflict({ status: 'open', focusToken: conflictToken.current })
-      void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
     },
     onSettled: () => {
       submitting.current = false
@@ -432,6 +437,10 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
   useEffect(() => {
     if (!focusHeading.current || conflict !== null) return
     focusHeading.current = false
+    const active = document.activeElement
+    const fromButton = focusReloaded.current
+    focusReloaded.current = false
+    if (!fromButton && active !== document.body && active !== document.documentElement) return
     heading.current?.focus()
   }, [conflict])
   const staleError = action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
@@ -452,6 +461,7 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
         if (!mounted.current) return
         if (ok) {
           focusHeading.current = true
+          focusReloaded.current = document.activeElement === reloadButton.current
           setDraft(null)
           setConflict(null)
         } else {
@@ -541,12 +551,19 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
             <Select
               value={target.kind ?? 'none'}
               disabled={pending}
+              open={accountOpen === index && !conflictLocked && !pending}
+              onOpenChange={(open) => setAccountOpen(open && !conflictLocked && !pending ? index : null)}
               onValueChange={(value) => {
-                if (conflictLocked) return
+                if (conflictLocked || pending) return
+                setAccountOpen(null)
                 edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })
               }}
             >
-              <SelectTrigger aria-label="테스트 계정" className="w-full">
+              <SelectTrigger
+                aria-label="테스트 계정"
+                aria-disabled={conflictLocked || pending || undefined}
+                className="w-full"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent aria-label="테스트 계정">
