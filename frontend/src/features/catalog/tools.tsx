@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
+import { withAccessBlocked } from '@/api/access-blocked'
 import { AccountError } from '@/api/accounts'
 import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/catalog'
 import type { ProjectView, ToolDetail } from '@/api/schema.gen'
@@ -246,7 +247,7 @@ function ToolEditQuery({ userId, project, itemId }: { userId: string; project: P
   const queryKey = ['tool', userId, project.id, itemId] as const
   const selected = useQuery({
     queryKey,
-    queryFn: ({ signal }) => toolDetail(project.id, itemId, signal),
+    queryFn: withAccessBlocked(({ signal }) => toolDetail(project.id, itemId, signal)),
     staleTime: 0,
     gcTime: 0,
     retry: false,

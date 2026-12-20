@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
+import { withAccessBlocked } from '@/api/access-blocked'
 import { caseDetail, catalogDetailQueryKey, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
@@ -86,7 +87,7 @@ function CaseDetailQuery({
   const queryKey = catalogDetailQueryKey(userId, project.id, 'tc', caseId, revision)
   const selected = useQuery({
     queryKey,
-    queryFn: ({ signal }) => caseDetail(project.id, caseId, signal, revision),
+    queryFn: withAccessBlocked(({ signal }) => caseDetail(project.id, caseId, signal, revision)),
     retry: false,
   })
   useEffect(() => {
@@ -169,7 +170,7 @@ function ToolDetailQuery({
   const queryKey = catalogDetailQueryKey(userId, project.id, 'tool', toolId, revision)
   const selected = useQuery({
     queryKey,
-    queryFn: ({ signal }) => toolDetail(project.id, toolId, signal, revision),
+    queryFn: withAccessBlocked(({ signal }) => toolDetail(project.id, toolId, signal, revision)),
     retry: false,
   })
   useEffect(() => {

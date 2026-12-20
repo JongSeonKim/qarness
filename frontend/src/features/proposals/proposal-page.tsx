@@ -594,7 +594,7 @@ export function ProposalPage({
   const forbiddenError =
     decision.isError && decision.error instanceof AccountError && decision.error.code === 'FORBIDDEN'
   const refreshFailed =
-    proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
+    proposal.isError && !denied && !blocked && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
   const closeRejectForPermission =
     rejecting && state === 'pending' && !!row && !row.canDecide && !decision.isPending && !proposal.isFetching
   const showRejectDialog = rejecting && state === 'pending' && !conflictDecided && !closeRejectForPermission
@@ -696,7 +696,7 @@ export function ProposalPage({
           </Link>
         </Button>
       </div>
-      {proposal.isPending && <p role="status">제안을 불러오는 중</p>}
+      {(proposal.isPending || (blocked && proposal.isSuccess)) && <p role="status">제안을 불러오는 중</p>}
       {proposal.isError && !refreshFailed && <p role="alert">{proposalError(proposal.error)}</p>}
       {row && state && (
         <>

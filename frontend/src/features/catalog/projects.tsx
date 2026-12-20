@@ -235,7 +235,7 @@ export function NewProject({ userId }: { userId: string }) {
   const client = useQueryClient()
   const accessOptions = managedProjects(userId)
   const access = useQuery({ ...accessOptions, retry: false })
-  const { denied, blocked } = useAccessBlocked(accessOptions.queryKey, access)
+  const { blocked } = useAccessBlocked(accessOptions.queryKey, access)
   const [created, setCreated] = useState<string | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
@@ -266,7 +266,7 @@ export function NewProject({ userId }: { userId: string }) {
   })
   const pending = action.isPending
   const refusal = refusalNotice(access.error)
-  const accessError = access.isError && !denied
+  const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
   function retryAccess(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -281,7 +281,7 @@ export function NewProject({ userId }: { userId: string }) {
         tabIndex={-1}
         className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
       >
-        {access.isPending && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
+        {(access.isPending || (blocked && access.isSuccess)) && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
         {refusal && <p role="alert">{catalogError(access.error)}</p>}
         {accessError && <RetryError message={catalogError(access.error)} onRetry={retryAccess} />}
         {showForm && (
@@ -356,7 +356,6 @@ interface TargetsDraft {
 
 interface TargetsConflict {
   status: 'open' | 'reloading' | 'error'
-  focusToken: number
 }
 
 function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string; reload: () => Promise<boolean> }) {
@@ -371,7 +370,6 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
   const reloading = useRef(false)
   const mounted = useRef(true)
   const focusOrigin = useRef<Element | null>(null)
-  const conflictToken = useRef(0)
   const focusHeading = useRef(false)
   const focusReloaded = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -389,15 +387,17 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
     mutationFn: (body: TargetsDraft) => saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }),
     onSuccess: (updated) => {
       client.setQueryData<ProjectDetail>(projectDetail(userId, item.id).queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              defaultSutUrls: updated.targets.length
-                ? Object.fromEntries(updated.targets.map((target) => [target.name, target.url]))
-                : null,
-              sutTargets: updated,
-            }
-          : current,
+        !current
+          ? current
+          : current.sutTargets && current.sutTargets.version > updated.version
+            ? current
+            : {
+                ...current,
+                defaultSutUrls: updated.targets.length
+                  ? Object.fromEntries(updated.targets.map((target) => [target.name, target.url]))
+                  : null,
+                sutTargets: updated,
+              },
       )
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
@@ -411,8 +411,7 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
       if (!mounted.current) return
       setAccountOpen(null)
       setDraft((old) => old ?? { version: body.version, targets: body.targets })
-      conflictToken.current += 1
-      setConflict({ status: 'open', focusToken: conflictToken.current })
+      setConflict({ status: 'open' })
     },
     onSettled: () => {
       submitting.current = false
@@ -562,7 +561,7 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
               <SelectTrigger
                 aria-label="테스트 계정"
                 aria-disabled={conflictLocked || pending || undefined}
-                className="w-full"
+                className={`w-full ${lockedButtonClass}`}
               >
                 <SelectValue />
               </SelectTrigger>
@@ -661,13 +660,19 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
     onSuccess: (result) => {
-      client.setQueryData(projectDetail(userId, projectId).queryKey, result)
+      client.setQueryData<ProjectDetail>(projectDetail(userId, projectId).queryKey, (current) => {
+        if (!current) return result
+        if (current.sutTargets && (!result.sutTargets || current.sutTargets.version > result.sutTargets.version))
+          return { ...result, defaultSutUrls: current.defaultSutUrls, sutTargets: current.sutTargets }
+        return result
+      })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
   })
   const failed = query.isError
   const fatal = failed && denied
   const item = blocked ? undefined : query.data
+  const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
   const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
   const generalError = failed && !fatal
@@ -692,7 +697,7 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
         tabIndex={-1}
         className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
       >
-        {query.isPending && <p role="status">프로젝트를 불러오는 중</p>}
+        {loading && <p role="status">프로젝트를 불러오는 중</p>}
         {failed && notFound && <ProjectNotFound />}
         {failed && fatal && !notFound && <p role="alert">{catalogError(query.error)}</p>}
         {generalError && <RetryError message={catalogError(query.error)} onRetry={retry} />}

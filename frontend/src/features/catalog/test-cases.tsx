@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 
+import { withAccessBlocked } from '@/api/access-blocked'
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseDetail, ProjectView } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
@@ -293,7 +294,7 @@ function CaseEditQuery({ userId, project, itemId }: { userId: string; project: P
   const queryKey = ['test-case', userId, project.id, itemId] as const
   const selected = useQuery({
     queryKey,
-    queryFn: ({ signal }) => caseDetail(project.id, itemId, signal),
+    queryFn: withAccessBlocked(({ signal }) => caseDetail(project.id, itemId, signal)),
     staleTime: 0,
     gcTime: 0,
     retry: false,

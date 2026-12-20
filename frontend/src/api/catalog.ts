@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
+import { withAccessBlocked } from './access-blocked'
 import { AccountError, consoleRequest } from './accounts'
 import type {
   CaseChange,
@@ -24,18 +25,20 @@ const path = (id: string) => `/projects/${encodeURIComponent(id)}`
 export const projectList = (userId: string) =>
   queryOptions({
     queryKey: ['projects', userId],
-    queryFn: ({ signal }) => consoleRequest<ProjectView[]>('/projects', 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) => consoleRequest<ProjectView[]>('/projects', 'GET', undefined, signal)),
   })
 export const managedProjects = (userId: string) =>
   queryOptions({
     queryKey: ['projects', userId, 'managed'],
-    queryFn: ({ signal }) => consoleRequest<ManagedProject[]>('/admin/projects', 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) =>
+      consoleRequest<ManagedProject[]>('/admin/projects', 'GET', undefined, signal),
+    ),
   })
 
 export const projectDetail = (userId: string, id: string) =>
   queryOptions({
     queryKey: ['project-detail', userId, id],
-    queryFn: ({ signal }) => consoleRequest<ProjectDetail>(path(id), 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) => consoleRequest<ProjectDetail>(path(id), 'GET', undefined, signal)),
   })
 export const createProject = (body: CreateProject) => consoleRequest<ProjectView>('/projects', 'POST', body)
 export const renameProject = (id: string, name: string) => consoleRequest<ProjectDetail>(path(id), 'POST', { name })
@@ -44,7 +47,7 @@ export const saveTargets = (id: string, body: TargetListChange) =>
 export const accessList = (userId: string) =>
   queryOptions({
     queryKey: ['user-access', userId],
-    queryFn: ({ signal }) => consoleRequest<UserAccess[]>('/permissions', 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) => consoleRequest<UserAccess[]>('/permissions', 'GET', undefined, signal)),
   })
 export const saveRole = (id: string, role: ChangeRole['role']) =>
   consoleRequest<void>(`/users/${encodeURIComponent(id)}/role`, 'PUT', { role })

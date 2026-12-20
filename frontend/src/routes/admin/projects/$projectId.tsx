@@ -11,6 +11,6 @@ export const Route = createFileRoute('/admin/projects/$projectId')({
     const { projectId } = Route.useParams()
     if (data?.state !== 'full') return null
     if (!data.user.isAdmin) return <p role="alert">관리자 권한이 필요합니다.</p>
-    return <ProjectEditor userId={data.user.id} projectId={projectId} />
+    return <ProjectEditor key={`${data.user.id}:${projectId}`} userId={data.user.id} projectId={projectId} />
   },
 })
