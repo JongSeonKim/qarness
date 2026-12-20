@@ -9,12 +9,14 @@ import { AccountError, tabUser } from '@/api/accounts'
 import { tools } from '@/api/catalog'
 import { decideProposal, type Decision, isProposalDenied, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
+import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Textarea } from '@/ui/textarea'
 
+import { comparisonDefinition, proposalComparison } from './proposal-compare'
 import {
   entityLabels,
   objectParticle,
@@ -78,44 +80,6 @@ function ProposalMarkdown({ children }: { children: string }) {
     <div className="[&_code]:bg-muted flex min-w-0 flex-col gap-3 text-sm leading-5 [overflow-wrap:anywhere] break-keep [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
       <AgentMarkdown>{children}</AgentMarkdown>
     </div>
-  )
-}
-
-function Definition({ title, data }: { title: string; data: Record<string, unknown> }) {
-  const outline = data.outlineMarkdown ?? data.bodyMarkdown
-  return (
-    <section className="stack rounded-md border bg-white p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2>{title}</h2>
-        {typeof data.revision === 'number' && <span className="muted">리비전 {data.revision}</span>}
-      </div>
-      {typeof data.name === 'string' && <p className="font-medium">{data.name}</p>}
-      {typeof data.purpose === 'string' && <p>{data.purpose}</p>}
-      {typeof data.requiresBrowserSession === 'boolean' && (
-        <p>브라우저 세션 {data.requiresBrowserSession ? '필요' : '불필요'}</p>
-      )}
-      {typeof data.exclusiveRun === 'boolean' && <p>단독 실행 {data.exclusiveRun ? '필요' : '불필요'}</p>}
-      {typeof outline === 'string' && <AgentMarkdown>{outline}</AgentMarkdown>}
-      {Array.isArray(data.steps) && (
-        <ol className="stack list-decimal pl-5">
-          {data.steps.map((step: { title?: string; bodyMarkdown?: string; stepNo?: number }, index) => (
-            <li key={step.stepNo ?? index}>
-              {step.title && <h3>{step.title}</h3>}
-              {step.bodyMarkdown && <AgentMarkdown>{step.bodyMarkdown}</AgentMarkdown>}
-            </li>
-          ))}
-        </ol>
-      )}
-      {Array.isArray(data.toolIds) && data.toolIds.length > 0 && (
-        <ul aria-label="참조 Tool">
-          {data.toolIds.map((id: string) => (
-            <li className="font-mono text-sm break-all" key={id}>
-              {id}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   )
 }
 
@@ -260,15 +224,85 @@ function ToolCreationCard({ row }: { row: Proposal }) {
   )
 }
 
-function CompareCard({ row }: { row: Proposal }) {
+function CompareBasisButton({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean
+  onClick: () => void
+  children: string
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        'focus-visible:ring-ring/50 h-6 rounded-md px-1.5 text-xs leading-4 whitespace-nowrap outline-none focus-visible:ring-3',
+        pressed ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
+  const [basis, setBasis] = useState<'current' | 'base'>('current')
+  const pending = row.state === 'pending'
+  const stale = row.current?.revision !== row.baseRevision
+  const before = pending ? (stale && basis === 'base' ? 'base' : 'current') : 'base'
+  const comparison = proposalComparison(row, before)
+  const needsTools =
+    row.entity === 'tc' &&
+    [row.base, row.current, row.replacement].some((value) => comparisonDefinition(value, 'tc').toolIds.length > 0)
+  const toolList = useQuery({ ...tools(userId, row.projectId), enabled: needsTools, retry: false })
+  const targetId = proposalTargetId(row)
+  const compareLink =
+    pending && stale && targetId && row.baseRevision !== null && row.current?.revision !== undefined
+      ? { targetId, from: row.baseRevision, to: row.current.revision }
+      : null
+
   return (
     <ProposalCard>
-      <h2 className="text-sm leading-5 font-semibold">변경 전후 비교</h2>
-      <div className="stack">
-        {row.base && <Definition title="제출 당시 기준" data={row.base} />}
-        {row.current && <Definition title="현재" data={row.current} />}
-        <Definition title="제안 내용" data={row.replacement} />
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h2 className="text-sm leading-5 font-semibold">변경 전후 비교</h2>
+        {pending && stale ? (
+          <div role="group" aria-label="비교 기준" className="flex flex-wrap items-center gap-1">
+            <CompareBasisButton pressed={basis === 'current'} onClick={() => setBasis('current')}>
+              지금 내용으로 비교
+            </CompareBasisButton>
+            <CompareBasisButton pressed={basis === 'base'} onClick={() => setBasis('base')}>
+              제안을 낸 때와 비교
+            </CompareBasisButton>
+          </div>
+        ) : (
+          <span className="text-muted-foreground text-xs leading-4">
+            {pending ? '지금 내용과 비교' : '제안을 낸 때와 비교'}
+          </span>
+        )}
       </div>
+      {compareLink && (
+        <Link
+          to={row.entity === 'tc' ? '/tcs/$caseId' : '/tools/$toolId'}
+          params={row.entity === 'tc' ? { caseId: compareLink.targetId } : { toolId: compareLink.targetId }}
+          search={{ projectId: row.projectId, from: compareLink.from, to: compareLink.to }}
+          className="text-link self-start text-sm leading-5 [overflow-wrap:anywhere] underline underline-offset-4"
+        >
+          제안을 낸 뒤 바뀐 내용 보기
+        </Link>
+      )}
+      {comparison.kind === 'tc' ? (
+        <DefinitionDiff
+          kind="tc"
+          before={comparison.before}
+          after={comparison.after}
+          tools={toolList.isError ? undefined : toolList.data}
+        />
+      ) : (
+        <DefinitionDiff kind="tool" before={comparison.before} after={comparison.after} />
+      )}
     </ProposalCard>
   )
 }
@@ -710,7 +744,7 @@ export function ProposalPage({
                   <ToolCreationCard row={row} />
                 )
               ) : (
-                <CompareCard row={row} />
+                <CompareCard row={row} userId={userId} />
               )}
             </div>
             <div className="flex min-w-0 flex-col gap-4">

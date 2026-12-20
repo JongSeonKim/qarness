@@ -126,6 +126,10 @@ function decisionCard() {
   return screen.getByRole('heading', { name: '결정' }).closest('section')!
 }
 
+function compareCard() {
+  return screen.getByRole('heading', { name: '변경 전후 비교' }).closest('section')!
+}
+
 function decisionResult() {
   return decisionCard().querySelector<HTMLElement>('[tabindex="-1"]')!
 }
@@ -1514,12 +1518,369 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
   expect(targetUrl.pathname).toBe(`/tcs/${applied.id}`)
   expect(targetUrl.searchParams.get('projectId')).toBe(project.id)
   expect(targetUrl.searchParams.has('rev')).toBe(false)
-  expect(screen.getByRole('heading', { name: '변경 전후 비교' })).toBeVisible()
-  expect(screen.getByRole('heading', { name: '제출 당시 기준' })).toBeVisible()
-  expect(screen.getByRole('heading', { name: '현재' })).toBeVisible()
-  expect(screen.getByRole('heading', { name: '제안 내용' })).toBeVisible()
+  const comparison = compareCard()
+  expect(comparison).toBeVisible()
+  const basis = within(comparison).getByRole('group', { name: '비교 기준' })
+  expect(within(basis).getByRole('button', { name: '지금 내용으로 비교' })).toHaveAttribute('aria-pressed', 'true')
+  expect(within(basis).getByRole('button', { name: '제안을 낸 때와 비교' })).toHaveAttribute('aria-pressed', 'false')
+  expect(within(comparison).getByText('변경 없음')).toBeVisible()
   expect(within(decisionCard()).getByText('승인하면 TC-107의 새 저장 버전으로 저장합니다.')).toBeVisible()
   expect(screen.getByText(/기준 rev\.2/)).toBeVisible()
+})
+
+test('기존 Tool 제안은 바뀐 용도와 사용법만 변경 전후로 보여 준다', async () => {
+  const currentTool = {
+    id: applied.id,
+    key: '배송 조회',
+    name: '배송 조회',
+    revision: 2,
+    purpose: '기존 용도',
+    requiresBrowserSession: false,
+    bodyMarkdown: '기존 사용법\n바뀌지 않은 둘째 줄',
+  }
+  const row: Proposal = {
+    ...update,
+    targetKey: '배송 조회',
+    name: '배송 조회',
+    baseRevision: 2,
+    replacement: {
+      name: '배송 조회',
+      purpose: '새 용도',
+      requiresBrowserSession: false,
+      bodyMarkdown: '새 사용법\n바뀌지 않은 둘째 줄',
+    },
+    base: currentTool,
+    current: currentTool,
+  }
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)))
+  show(`/proposals/${proposalId}`)
+
+  expect(await screen.findByRole('heading', { name: '변경 전후 비교' })).toBeVisible()
+  const comparison = compareCard()
+  expect(within(comparison).getByText('지금 내용과 비교')).toBeVisible()
+  expect(within(comparison).queryByRole('group', { name: '비교 기준' })).not.toBeInTheDocument()
+  expect(
+    within(comparison)
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent),
+  ).toEqual(['용도', '사용법'])
+  expect(within(comparison).getByText('기존 용도').closest('del')).toBeVisible()
+  expect(within(comparison).getByText('새 용도').closest('ins')).toBeVisible()
+  expect(within(comparison).getByText('기존 사용법').closest('del')).toBeVisible()
+  expect(within(comparison).getByText('새 사용법').closest('ins')).toBeVisible()
+  expect(within(comparison).getAllByText('바뀌지 않은 둘째 줄')).toHaveLength(2)
+  expect(within(comparison).queryByRole('heading', { name: '이름' })).not.toBeInTheDocument()
+  expect(within(comparison).queryByRole('heading', { name: '실행에 필요한 브라우저' })).not.toBeInTheDocument()
+})
+
+test('기존 TC 제안은 새 단계 둘과 지운 단계, 바뀐 순서를 변경 전후로 보여 준다', async () => {
+  const baseSteps = [
+    { stepNo: 1, title: '첫 단계', bodyMarkdown: '첫 본문' },
+    { stepNo: 4, title: '지울 단계', bodyMarkdown: '지울 본문' },
+    { stepNo: 2, title: '둘째 단계', bodyMarkdown: '둘째 본문' },
+  ]
+  const saved = {
+    id: applied.id,
+    key: 'TC-107',
+    name: '환불 이력 조회',
+    revision: 2,
+    outlineMarkdown: '',
+    exclusiveRun: false,
+    steps: baseSteps,
+    toolIds: [],
+  }
+  const row: Proposal = {
+    ...proposal,
+    proposalKey: 'P-31',
+    entity: 'tc',
+    operation: 'update',
+    targetId: applied.id,
+    targetKey: 'TC-107',
+    baseRevision: 2,
+    name: '환불 이력 조회',
+    reason: '단계를 바꿉니다.',
+    replacement: {
+      name: '환불 이력 조회',
+      outlineMarkdown: '',
+      exclusiveRun: false,
+      steps: [
+        { stepNo: 2, title: '둘째 단계', bodyMarkdown: '둘째 본문' },
+        { title: '새 단계 하나', bodyMarkdown: '새 본문 하나' },
+        { title: '새 단계 둘', bodyMarkdown: '새 본문 둘' },
+        { stepNo: 1, title: '첫 단계', bodyMarkdown: '첫 본문' },
+      ],
+      toolIds: [],
+    },
+    base: saved,
+    current: saved,
+  }
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)))
+  show(`/proposals/${proposalId}`)
+
+  expect(await screen.findByRole('heading', { name: '변경 전후 비교' })).toBeVisible()
+  const comparison = compareCard()
+  expect(within(comparison).getByText('지금 내용과 비교')).toBeVisible()
+  expect(
+    within(comparison)
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent),
+  ).toEqual(['추가된 단계', '추가된 단계', '삭제된 단계', '단계 순서'])
+  expect(within(comparison).getByText('S2 새 단계 하나').closest('ins')).toBeVisible()
+  expect(within(comparison).getByText('S3 새 단계 둘').closest('ins')).toBeVisible()
+  expect(within(comparison).getByText('S2 지울 단계').closest('del')).toBeVisible()
+  expect(within(comparison).getByText('S1 둘째 단계 (변경 전 S3)').closest('ins')).toBeVisible()
+})
+
+const malformedToolRow: Proposal = {
+  ...update,
+  targetKey: '배송 조회',
+  name: '배송 조회',
+  baseRevision: 2,
+  replacement: {
+    name: 7,
+    purpose: null,
+    requiresBrowserSession: 'yes',
+    bodyMarkdown: ['사용법'],
+    steps: '형식이 다름',
+    toolIds: [1, null],
+  },
+  base: {
+    id: applied.id,
+    key: '배송 조회',
+    name: '배송 조회',
+    revision: 2,
+    purpose: '도구 목적',
+    requiresBrowserSession: true,
+    bodyMarkdown: '사용법',
+  },
+  current: {
+    id: applied.id,
+    key: '배송 조회',
+    name: '배송 조회',
+    revision: 2,
+    purpose: '도구 목적',
+    requiresBrowserSession: true,
+    bodyMarkdown: '사용법',
+  },
+}
+const malformedCaseRow: Proposal = {
+  ...proposal,
+  proposalKey: 'P-32',
+  entity: 'tc',
+  operation: 'update',
+  targetId: applied.id,
+  targetKey: 'TC-107',
+  baseRevision: 2,
+  name: '환불 이력 조회',
+  replacement: {
+    name: false,
+    outlineMarkdown: 3,
+    exclusiveRun: 'yes',
+    steps: { title: '잘못된 단계' },
+    toolIds: [1, null],
+  },
+  base: {
+    id: applied.id,
+    key: 'TC-107',
+    name: '환불 이력 조회',
+    revision: 2,
+    outlineMarkdown: '개요',
+    exclusiveRun: false,
+    steps: [{ stepNo: 1, title: '단계', bodyMarkdown: '본문' }],
+    toolIds: [],
+  },
+  current: {
+    id: applied.id,
+    key: 'TC-107',
+    name: '환불 이력 조회',
+    revision: 2,
+    outlineMarkdown: '개요',
+    exclusiveRun: false,
+    steps: [{ stepNo: 1, title: '단계', bodyMarkdown: '본문' }],
+    toolIds: [],
+  },
+}
+
+test.each([
+  { label: 'Tool', row: malformedToolRow },
+  { label: 'TC', row: malformedCaseRow },
+])('형식이 잘못된 replacement에서도 $label 비교 화면이 깨지지 않는다', async ({ row }) => {
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json<ToolListItem[]>([])),
+  )
+  show(`/proposals/${proposalId}`)
+
+  expect(await screen.findByRole('heading', { name: '변경 전후 비교' })).toBeVisible()
+  const comparison = compareCard()
+  expect(within(comparison).getByRole('heading', { name: '이름', level: 3 })).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('TC 비교는 참조 Tool 목록을 읽지 못해도 ID로 비교를 보여 준다', async () => {
+  const row: Proposal = {
+    ...malformedCaseRow,
+    replacement: {
+      name: '환불 이력 조회',
+      outlineMarkdown: '개요',
+      exclusiveRun: false,
+      steps: [{ stepNo: 1, title: '단계', bodyMarkdown: '본문' }],
+      toolIds: ['tool-b'],
+    },
+    base: { ...malformedCaseRow.base!, toolIds: ['tool-a'] },
+    current: { ...malformedCaseRow.current!, toolIds: ['tool-a'] },
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () =>
+      HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 }),
+    ),
+  )
+  const { queryClient } = show(`/proposals/${proposalId}`)
+
+  await waitFor(() => expect(queryClient.getQueryState(['tools', user.id, project.id])?.status).toBe('error'))
+  const comparison = compareCard()
+  expect(within(comparison).getByRole('heading', { name: '참조 Tool', level: 3 })).toBeVisible()
+  expect(within(comparison).getByText('tool-a').closest('del')).toBeVisible()
+  expect(within(comparison).getByText('tool-b').closest('ins')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('기준이 바뀐 대기 제안은 두 비교 기준을 오가도 요청과 초점, 스크롤을 바꾸지 않는다', async () => {
+  const saved = (revision: number, outlineMarkdown: string) => ({
+    id: applied.id,
+    key: 'TC-107',
+    name: '환불 이력 조회',
+    revision,
+    outlineMarkdown,
+    exclusiveRun: false,
+    steps: [{ stepNo: 1, title: '단계', bodyMarkdown: '본문' }],
+    toolIds: ['tool-a'],
+  })
+  const row: Proposal = {
+    ...proposal,
+    proposalKey: 'P-33',
+    entity: 'tc',
+    operation: 'update',
+    targetId: applied.id,
+    targetKey: 'TC-107',
+    baseRevision: 2,
+    name: '환불 이력 조회',
+    reason: '개요를 바꿉니다.',
+    replacement: {
+      name: '환불 이력 조회',
+      outlineMarkdown: '제안 개요',
+      exclusiveRun: false,
+      steps: [{ stepNo: 1, title: '단계', bodyMarkdown: '본문' }],
+      toolIds: ['tool-a'],
+    },
+    base: saved(2, '기준 개요'),
+    current: saved(4, '현재 개요'),
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () =>
+      HttpResponse.json<ToolListItem[]>([toolListItem('tool-a', '주문 조회')]),
+    ),
+  )
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
+
+  expect(await screen.findByRole('heading', { name: '제안 P-33' })).toBeVisible()
+  await waitFor(() => expect(queryClient.getQueryState(['tools', user.id, project.id])?.status).toBe('success'))
+  const comparison = compareCard()
+  const basis = within(comparison).getByRole('group', { name: '비교 기준' })
+  const currentButton = within(basis).getByRole('button', { name: '지금 내용으로 비교' })
+  const baseButton = within(basis).getByRole('button', { name: '제안을 낸 때와 비교' })
+  expect(currentButton).toHaveAttribute('aria-pressed', 'true')
+  expect(baseButton).toHaveAttribute('aria-pressed', 'false')
+  expect(within(comparison).getByText('현재 개요').closest('del')).toBeVisible()
+  expect(within(comparison).getByText('제안 개요').closest('ins')).toBeVisible()
+  const link = within(comparison).getByRole('link', { name: '제안을 낸 뒤 바뀐 내용 보기' })
+  const url = new URL(link.getAttribute('href') ?? '', 'http://localhost')
+  expect(url.pathname).toBe(`/tcs/${applied.id}`)
+  expect(url.searchParams.get('projectId')).toBe(project.id)
+  expect(url.searchParams.get('from')).toBe('2')
+  expect(url.searchParams.get('to')).toBe('4')
+  expect(within(decisionCard()).getByText('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')).toBeVisible()
+  expect(within(decisionCard()).getByRole('button', { name: '승인' })).toBeDisabled()
+  expect(within(decisionCard()).getByRole('button', { name: '거절' })).toBeEnabled()
+
+  const scroller = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+  expect(scroller).not.toBeNull()
+  scroller!.scrollTop = 96
+  const requests: string[] = []
+  const listener = (event: { request: Request }) => {
+    requests.push(event.request.url)
+  }
+  server.events.on('request:start', listener)
+  try {
+    await input.click(baseButton)
+    expect(baseButton).toHaveAttribute('aria-pressed', 'true')
+    expect(currentButton).toHaveAttribute('aria-pressed', 'false')
+    expect(baseButton).toHaveFocus()
+    expect(scroller!.scrollTop).toBe(96)
+    expect(within(comparison).getByText('기준 개요').closest('del')).toBeVisible()
+    expect(within(comparison).getByText('제안 개요').closest('ins')).toBeVisible()
+    expect(within(comparison).queryByText('현재 개요')).not.toBeInTheDocument()
+    expect(within(decisionCard()).getByText('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')).toBeVisible()
+    expect(within(decisionCard()).getByRole('button', { name: '승인' })).toBeDisabled()
+    expect(within(decisionCard()).getByRole('button', { name: '거절' })).toBeEnabled()
+
+    await input.click(currentButton)
+    expect(currentButton).toHaveAttribute('aria-pressed', 'true')
+    expect(baseButton).toHaveAttribute('aria-pressed', 'false')
+    expect(currentButton).toHaveFocus()
+    expect(scroller!.scrollTop).toBe(96)
+    expect(within(comparison).getByText('현재 개요').closest('del')).toBeVisible()
+    expect(within(comparison).queryByText('기준 개요')).not.toBeInTheDocument()
+    expect(requests).toEqual([])
+  } finally {
+    server.events.removeListener('request:start', listener)
+  }
+})
+
+test.each<{ label: string; state: 'approved' | 'rejected' }>([
+  { label: '승인', state: 'approved' },
+  { label: '거절', state: 'rejected' },
+])('$label 상태의 제안은 현재 버전이 더 올라가도 제안을 낸 때와 비교한다', async ({ state }) => {
+  const saved = (revision: number, purpose: string) => ({
+    id: applied.id,
+    key: '배송 조회',
+    name: '배송 조회',
+    revision,
+    purpose,
+    requiresBrowserSession: false,
+    bodyMarkdown: '배송 조회 방법',
+  })
+  const row: Proposal = {
+    ...update,
+    state,
+    canDecide: false,
+    decidedBy: user.id,
+    decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
+    decidedByEmail: 'owner@example.org',
+    targetKey: '배송 조회',
+    name: '배송 조회',
+    baseRevision: 2,
+    replacement: {
+      name: '배송 조회',
+      purpose: '제안 용도',
+      requiresBrowserSession: false,
+      bodyMarkdown: '배송 조회 방법',
+    },
+    base: saved(2, '제출 당시 용도'),
+    current: saved(5, '나중에 바뀐 용도'),
+  }
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)))
+  show(`/proposals/${proposalId}`)
+
+  expect(await screen.findByRole('heading', { name: '변경 전후 비교' })).toBeVisible()
+  const comparison = compareCard()
+  expect(within(comparison).getByText('제안을 낸 때와 비교')).toBeVisible()
+  expect(within(comparison).queryByRole('group', { name: '비교 기준' })).not.toBeInTheDocument()
+  expect(within(comparison).getByText('제출 당시 용도').closest('del')).toBeVisible()
+  expect(within(comparison).getByText('제안 용도').closest('ins')).toBeVisible()
+  expect(within(comparison).queryByText('나중에 바뀐 용도')).not.toBeInTheDocument()
 })
 
 test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링크를 보여 준다', async () => {
@@ -1913,6 +2274,7 @@ function pendingUpdate(
   entity: 'tc' | 'tool',
   targetKey: string,
   name: string,
+  baseRevision = 2,
 ): ProposalSummary {
   return {
     ...approvedUpdate,
@@ -1929,7 +2291,7 @@ function pendingUpdate(
     applied: null,
     targetId: applied.id,
     targetKey,
-    baseRevision: 2,
+    baseRevision,
     name,
     reason: '사유',
   }
@@ -1983,6 +2345,22 @@ test.each([
       pendingUpdate('41000000-0000-4000-8000-000000000004', 'P-44', 'tool', '배송 조회', '배송 상태 조회'),
     ],
     title: 'Tool · 배송 조회 · 배송 상태 조회',
+  },
+  {
+    label: '기준 저장 버전이 가장 큰 제안의 키를 쓴다 (정순)',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000005', 'P-45', 'tc', 'TC-107', '환불 이력 조회', 2),
+      pendingUpdate('41000000-0000-4000-8000-000000000006', 'P-46', 'tc', 'TC-110', '환불 이력 상세 조회', 3),
+    ],
+    title: 'TC · TC-110',
+  },
+  {
+    label: '기준 저장 버전이 가장 큰 제안의 키를 쓴다 (역순)',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000006', 'P-46', 'tc', 'TC-110', '환불 이력 상세 조회', 3),
+      pendingUpdate('41000000-0000-4000-8000-000000000005', 'P-45', 'tc', 'TC-107', '환불 이력 조회', 2),
+    ],
+    title: 'TC · TC-110',
   },
 ])('같은 항목의 대기 카드 제목은 제안 이름에 따라 달라진다 ($label)', async ({ items, title }) => {
   server.use(http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json<ProposalList>({ items })))
