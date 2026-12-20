@@ -26,6 +26,9 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
 - Check a protected write's account and project at the request boundary.
   Respond with the route's status, stable code and declared OpenAPI error
   type. Assert the feedback and draft behavior specified by the UX.
+- Hold a write or clipboard promise across an account switch, a reopened
+  dialog or a newer result. Resolve or reject it last and verify the current
+  screen's data and feedback still belong to the current action.
 - For live data, control the order of events and in-flight reads to cover
   stale responses, scope changes and reconnect as applicable. Use E02 for
   stream behavior and `EXPERIENCE.md` for visible state and write blocking.
