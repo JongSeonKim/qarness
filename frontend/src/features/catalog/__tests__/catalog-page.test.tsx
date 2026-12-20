@@ -1121,6 +1121,79 @@ test('TC 덮어쓰기는 최신 버전에 없는 단계의 stepNo를 빼고 나�
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
 })
 
+test('TC 덮어쓰기 요청은 화면의 참조 Tool 칩 ID만 담고 저장 중에는 선택을 잠근다', async () => {
+  const otherTool: ToolListItem = {
+    ...tool,
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    key: 'QA-009',
+    name: '결제 확인',
+  }
+  const thirdTool: ToolListItem = {
+    ...tool,
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    key: 'QA-010',
+    name: '주문 조회',
+  }
+  const initial: CaseDetail = { ...caseOutput, toolIds: [tool.id] }
+  const latest: CaseDetail = { ...conflictCase, toolIds: [tool.id] }
+  let phase: 'initial' | 'current' = 'initial'
+  const putHeld = holdResponse()
+  const savedBodies: { expectedRevision: number; toolIds?: string[] }[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool, otherTool, thirdTool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json(phase === 'initial' ? initial : latest),
+    ),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      savedBodies.push((await request.json()) as { expectedRevision: number; toolIds?: string[] })
+      if (savedBodies.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }
+      await putHeld.pending
+      return HttpResponse.json(latest)
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  expect(await screen.findByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  await input.click(await screen.findByRole('option', { name: new RegExp(otherTool.name) }))
+  await input.keyboard('{Escape}')
+  expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
+  expect(screen.getByRole('button', { name: `${otherTool.name} 빼기` })).toBeVisible()
+  expect(screen.queryByRole('button', { name: `${thirdTool.name} 빼기` })).not.toBeInTheDocument()
+  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+  phase = 'current'
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  await waitFor(() => expect(alert).toHaveTextContent(resolved))
+  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(2))
+  expect(savedBodies[1]).toMatchObject({ expectedRevision: 2 })
+  expect(savedBodies[1]?.toolIds).toEqual([tool.id, otherTool.id])
+
+  const trigger = screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' })
+  const chip = screen.getByRole('button', { name: `${tool.name} 빼기` })
+  const otherChip = screen.getByRole('button', { name: `${otherTool.name} 빼기` })
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-disabled', 'true'))
+  expect(chip).toHaveAttribute('aria-disabled', 'true')
+  expect(otherChip).toHaveAttribute('aria-disabled', 'true')
+  await input.click(trigger)
+  await input.click(chip)
+  expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
+  expect(screen.getByRole('button', { name: `${otherTool.name} 빼기` })).toBeVisible()
+
+  putHeld.release()
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+})
+
 test.each(staleTargets)(
   '$kind 내 수정 버리기는 쓰지 않고 rev 없는 최신 상세로 가며 다시 편집하면 최신 값과 기준으로 채운다',
   async (target) => {
