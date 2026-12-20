@@ -1,4 +1,12 @@
-from typing import TYPE_CHECKING, Any, Never
+import os
+import sys
+
+from pathlib import Path
+from select import select
+from shutil import rmtree
+from signal import SIGINT, SIGTERM, Signals
+from subprocess import PIPE, Popen, run
+from typing import TYPE_CHECKING, Never
 from unittest.mock import Mock
 
 import pytest
@@ -8,8 +16,6 @@ from tests.fixtures.preview_deploy import git
 from tests.support.preview_security import FakeSecurity
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from botocore.awsrequest import AWSPreparedRequest
 
 pytestmark = [pytest.mark.unit, pytest.mark.preview]
@@ -64,9 +70,35 @@ def test_preview_config_mismatch(
     keychain.assert_not_called()
 
 
-def test_preview_invokes_only_the_committed_worker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _bootstrap(repo: Path, executable: Path, *args: str) -> list[str]:
+    return [
+        sys.executable,
+        '-c',
+        """
+import sys
+from pathlib import Path
+
+from deploy import preview
+
+real_command = preview.command
+
+def checked_command(*args, **kwargs):
+    if args[:2] == ('uv', 'sync'):
+        assert 'DATABASE_PASSWORD' not in kwargs['env']
+        assert '--locked' in args
+    return real_command(*args, **kwargs)
+
+preview.command = checked_command
+preview.ROOT = Path(sys.argv[1])
+raise SystemExit(preview.main(sys.argv[3:], executable=sys.argv[2]))
+""",
+        str(repo),
+        str(executable),
+        *args,
+    ]
+
+
+def test_preview_invokes_only_the_committed_worker(tmp_path: Path) -> None:
     """Launch the commit's worker in an external locked environment without inherited secrets."""
     repo = tmp_path / 'repo'
     repo.mkdir()
@@ -87,9 +119,9 @@ def selected_main(tree, sha, *, reset, executable):
     assert executable.endswith('/fixture-flyctl')
     assert 'DATABASE_PASSWORD' not in os.environ
     if reset:
-        print('target: first_install_not_empty', file=sys.stderr)
-        return 1
-    print(f'https://committed.fly.dev {sha} initializing')
+        print('target: retry_in_2_seconds', file=sys.stderr)
+        return 7
+    print(f'https://committed.fly.dev {sha} acceptance_complete')
     return 0
 """
     )
@@ -105,24 +137,99 @@ def selected_main(tree, sha, *, reset, executable):
     sha = git(repo, 'rev-parse', 'HEAD')
     script.write_text('raise RuntimeError("Dirty worktree code ran")\n')
 
-    installer_password = 'synthetic-parent-installer-secret'
-    monkeypatch.setenv('DATABASE_PASSWORD', installer_password)
-    monkeypatch.setattr(preview, 'ROOT', repo)
-    command = preview.command
+    env = dict(os.environ) | {'DATABASE_PASSWORD': 'synthetic-parent-installer-secret', 'TMPDIR': str(tmp_path)}
+    executable = tmp_path / 'fixture-flyctl'
+    for args, code, stdout, stderr in (
+        ((), 0, f'https://committed.fly.dev {sha} acceptance_complete\n', ''),
+        (('--reset',), 7, '', 'target: retry_in_2_seconds\n'),
+    ):
+        result = run(
+            _bootstrap(repo, executable, sha, *args),
+            cwd=preview.ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert (result.returncode, result.stdout, result.stderr) == (code, stdout, stderr)
+        assert not list(tmp_path.glob('qarness-preview-*'))
 
-    def checked_command(*args: str, **kwargs: Any) -> bytes:
-        if args[:2] == ('uv', 'sync'):
-            assert installer_password not in kwargs['env'].values()
-            assert '--locked' in args
-        return command(*args, **kwargs)
 
-    monkeypatch.setattr(preview, 'command', checked_command)
-    executable = str(tmp_path / 'fixture-flyctl')
-    assert preview.main([sha], executable=executable) == 0
-    assert preview.main([sha, '--reset'], executable=executable) == 1
-    captured = capsys.readouterr()
-    assert captured.out == f'https://committed.fly.dev {sha} initializing\n'
-    assert captured.err == 'target: first_install_not_empty\n'
+@pytest.mark.parametrize('interrupt', [SIGTERM, SIGINT])
+def test_preview_signals_stop_selected_worker(
+    deployment_repo: Path,
+    tmp_path: Path,
+    interrupt: Signals,
+) -> None:
+    """Signal the original PID while the selected worker waits before its next step."""
+    script = deployment_repo / 'deploy/preview.py'
+    script.write_bytes((preview.ROOT / 'deploy/preview.py').read_bytes())
+    with script.open('a') as worker:
+        worker.write(
+            """
+async def deploy_preview(tree, sha, *, reset, executable):
+    loop = asyncio.get_running_loop()
+    proceed = asyncio.Event()
+    loop.add_reader(sys.stdin.fileno(), proceed.set)
+    try:
+        print(os.getpid(), flush=True)
+        await proceed.wait()
+        Path(executable).with_name('later-stage').touch()
+        return 'https://fixture.fly.dev', 'initializing'
+    finally:
+        loop.remove_reader(sys.stdin.fileno())
+"""
+        )
+    (deployment_repo / 'deploy/preview_target.py').write_bytes((preview.ROOT / 'deploy/preview_target.py').read_bytes())
+    git(deployment_repo, 'add', 'deploy')
+    git(deployment_repo, 'commit', '--quiet', '-m', 'commit the signal fixture')
+    sha = git(deployment_repo, 'rev-parse', 'HEAD')
+    env = dict(os.environ) | {'TMPDIR': str(tmp_path)}
+    with Popen(
+        _bootstrap(deployment_repo, tmp_path / 'fixture-flyctl', sha),
+        cwd=preview.ROOT,
+        env=env,
+        stdin=PIPE,
+        stdout=PIPE,
+        stderr=PIPE,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdout is not None
+            assert select([process.stdout], [], [], 60)[0], 'Selected worker did not become ready'
+            assert process.stdout.readline().strip() == str(process.pid)
+            (workspace,) = tmp_path.glob('qarness-preview-*')
+            process.send_signal(interrupt)
+            process.wait(timeout=10)
+            stdout, stderr = process.communicate(timeout=10)
+            assert not stdout and not (tmp_path / 'later-stage').exists()
+            if interrupt == SIGINT:
+                assert process.returncode == 1 and stderr == 'preview: interrupted\n'
+                assert not workspace.exists()
+            else:
+                assert process.returncode == -SIGTERM and not stderr
+                if workspace.exists():
+                    rmtree(workspace)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def test_failed_exec_cleans_up_untransferred_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Release the bootstrap workspace and restore cwd when process replacement fails."""
+    cwd = Path.cwd()
+    monkeypatch.setattr(preview, 'export_commit', Mock(return_value='a' * 40))
+    monkeypatch.setattr(preview, 'command', Mock())
+    monkeypatch.setattr(preview.os, 'execve', Mock(side_effect=OSError('fixture exec failure')))
+    monkeypatch.setenv('TMPDIR', str(tmp_path))
+    monkeypatch.setattr('tempfile.tempdir', None)
+    assert preview.main([], executable=str(tmp_path / 'fixture-flyctl')) == 1
+    assert capsys.readouterr().err == 'source: failed\n'
+    assert Path.cwd() == cwd
+    assert not list(tmp_path.glob('qarness-preview-*'))
 
 
 def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatch: pytest.MonkeyPatch) -> None:

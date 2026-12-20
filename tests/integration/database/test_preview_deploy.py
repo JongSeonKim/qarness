@@ -402,16 +402,24 @@ async def test_preview_connection_close_does_not_override_outcome(
     assert not captured.out and captured.err == 'deploy: failed\n'
 
 
-@pytest.mark.parametrize(('problem', 'reason'), [('missing_digest', 'missing'), ('conflicting_digest', 'conflict')])
-async def test_preview_requires_unambiguous_manifest_digest(
-    preview_deployment: PreviewDeployment, problem: str, reason: str, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ('output', 'reason'),
+    [('missing_digest', 'missing'), ('conflicting_digest', 'conflict'), ('summary_digest_only', None)],
+)
+async def test_preview_requires_unambiguous_image_digest(
+    preview_deployment: PreviewDeployment, output: str, reason: str | None, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Reject absent or conflicting manifests for the final image tag before staging secrets or deploying."""
+    """Use a digest from the summary alone and reject absent or conflicting digests before writes."""
     deployment = preview_deployment
-    deployment.fly.update(**{problem: True})
-    assert await deployment.call() == 1
-    assert capsys.readouterr().err == f'build: image_digest_{reason}\n'
-    assert len(deployment.fly.state()['events']) == 1
-    assert '--build-only' in deployment.fly.state()['events'][0]
-    assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
-    assert deployment.writes == [] and deployment.security.writes == 0
+    deployment.fly.update(**{output: True})
+    if reason is None:
+        assert await deployment.call() == 0
+        assert capsys.readouterr().out.endswith(' initializing\n')
+        assert deployment.fly.state()['machines'][0]['image_ref']['digest'] == deployment.fly.state()['digest']
+    else:
+        assert await deployment.call() == 1
+        assert capsys.readouterr().err == f'build: image_digest_{reason}\n'
+        assert len(deployment.fly.state()['events']) == 1
+        assert '--build-only' in deployment.fly.state()['events'][0]
+        assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
+        assert deployment.writes == [] and deployment.security.writes == 0

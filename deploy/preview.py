@@ -187,10 +187,10 @@ class Fly:
         # Depot emits the same pushed manifest when the push starts and when it finishes.
         manifest_pattern = rb'^#\d+ pushing manifest for ' + re.escape(tag) + rb'@(sha256:[0-9a-f]{64})(?=\s|$)'
         digests = set(re.findall(manifest_pattern, output, re.MULTILINE))
-        if not digests:
-            raise PreviewError('build: image_digest_missing')
         if summary_digest:
             digests.add(summary_digest)
+        if not digests:
+            raise PreviewError('build: image_digest_missing')
         if len(digests) != 1:
             raise PreviewError('build: image_digest_conflict')
         return f'{repository}@{digests.pop().decode()}'
@@ -448,7 +448,23 @@ def selected_main(tree: Path, sha: str, *, reset: bool, executable: str) -> int:
     return 0
 
 
-def run_selected(tree: Path, sha: str, *, reset: bool, executable: str) -> int:
+# The replacement process owns the temporary tree once exec succeeds.
+SELECTED_SCRIPT = """
+import sys
+from pathlib import Path
+from shutil import rmtree
+
+tree = Path.cwd()
+try:
+    from deploy.preview import selected_main
+
+    raise SystemExit(selected_main(tree, sys.argv[1], reset=sys.argv[2] == "1", executable=sys.argv[3]))
+finally:
+    rmtree(tree.parent, ignore_errors=True)
+"""
+
+
+def run_selected(tree: Path, sha: str, *, reset: bool, executable: str) -> Never:
     environment = tree.parent / 'venv'
     env = subprocess_environment()
     with stage('dependencies'):
@@ -462,40 +478,14 @@ def run_selected(tree: Path, sha: str, *, reset: bool, executable: str) -> int:
             env=env | {'UV_PROJECT_ENVIRONMENT': str(environment)},
             timeout=300,
         )
-    result = run(
-        [
-            str(environment / 'bin/python'),
-            '-c',
-            'import sys; from pathlib import Path; from deploy.preview import selected_main; '
-            'raise SystemExit(selected_main(Path.cwd(), sys.argv[1], '
-            'reset=sys.argv[2] == "1", executable=sys.argv[3]))',
-            sha,
-            str(int(reset)),
-            executable,
-        ],
-        cwd=tree,
-        env=env,
-        input=b'',
-        capture_output=True,
-        check=False,
-    )
-    if (
-        result.returncode == 0
-        and not result.stderr
-        and re.fullmatch(
-            rb'https://[a-z0-9-]+\.fly\.dev ' + sha.encode() + rb' (?:initializing|image_replaced)\n', result.stdout
-        )
-    ):
-        print(result.stdout.decode(), end='')
-        return 0
-    if (
-        result.returncode == 1
-        and not result.stdout
-        and re.fullmatch(rb'[a-z_]+: [a-z_]+(?: \(qarness-preview-[a-z0-9-]+\))?\n', result.stderr)
-    ):
-        print(result.stderr.decode(), end='', file=sys.stderr)
-        return 1
-    raise PreviewError('source: selected_command_failed')
+    python = str(environment / 'bin/python')
+    cwd = Path.cwd()
+    with stage('source'):
+        os.chdir(tree)
+        try:
+            os.execve(python, [python, '-c', SELECTED_SCRIPT, sha, str(int(reset)), executable], env)
+        finally:
+            os.chdir(cwd)
 
 
 def main(argv: list[str] | None = None, *, executable: str) -> int:

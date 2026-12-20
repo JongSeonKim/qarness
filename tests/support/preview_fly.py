@@ -63,13 +63,14 @@ elif args[0] == 'deploy':
         }
         tag = f"registry.fly.io/{state['app']}:deployment-fake"
         print(f"#29 pushing manifest for {tag}-other@sha256:{'3' * 64}", file=sys.stderr)
-        if not state.get('missing_digest'):
+        if not (state.get('missing_digest') or state.get('summary_digest_only')):
             line = f"#30 pushing manifest for {tag}@{state['digest']}"
             print(line, file=sys.stderr)
             print(line + ' 4.3s done', file=sys.stderr)
         if state.get('conflicting_digest'):
             print(f"#30 pushing manifest for {tag}@sha256:{'4' * 64}", file=sys.stderr)
-        print(f"image: {tag}", file=sys.stderr)
+        summary = f"{tag}@{state['digest']}" if state.get('summary_digest_only') else tag
+        print(f"image: {summary}", file=sys.stderr)
         print("image size: 77 MB", file=sys.stderr)
     else:
         assert '--ha=false' in args
