@@ -1,6 +1,6 @@
 import type { CatalogItem, ToolListItem } from '@/api/schema.gen'
 
-export interface CatalogToolOption {
+interface CatalogToolOption {
   id: string
   name: string
 }

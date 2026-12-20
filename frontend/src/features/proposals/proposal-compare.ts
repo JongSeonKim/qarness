@@ -66,9 +66,9 @@ function metadata(data: Record<string, unknown>) {
   }
 }
 
-export function comparisonDefinition(data: unknown, kind: 'tc', reservedStepNos?: Iterable<number>): CaseDetail
-export function comparisonDefinition(data: unknown, kind: 'tool'): ToolDetail
-export function comparisonDefinition(
+function comparisonDefinition(data: unknown, kind: 'tc', reservedStepNos?: Iterable<number>): CaseDetail
+function comparisonDefinition(data: unknown, kind: 'tool'): ToolDetail
+function comparisonDefinition(
   data: unknown,
   kind: 'tc' | 'tool',
   reservedStepNos: Iterable<number> = [],
@@ -94,7 +94,7 @@ export function comparisonDefinition(
   }
 }
 
-export type ProposalComparison =
+type ProposalComparison =
   { kind: 'tc'; before: CaseDetail; after: CaseDetail } | { kind: 'tool'; before: ToolDetail; after: ToolDetail }
 
 export function proposalComparison(

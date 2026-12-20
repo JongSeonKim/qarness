@@ -3,7 +3,7 @@ import { InboxIcon, TriangleAlert } from 'lucide-react'
 
 import { AccountError } from '@/api/accounts'
 
-export interface Refusal {
+interface Refusal {
   icon: LucideIcon
   title: string
   description?: string

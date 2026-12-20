@@ -26,13 +26,13 @@ import { revealInMain } from '@/ui/main-scroll'
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
 
-export interface CatalogSavedDetail {
+interface CatalogSavedDetail {
   savedByEmail: string
   savedAt: string
   revision: number
 }
 
-export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetail> {
+interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetail> {
   baseRevision: number
   current?: TDetail
   status: 'reading' | 'ready' | 'error'

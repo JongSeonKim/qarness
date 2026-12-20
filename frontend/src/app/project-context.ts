@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 
 import type { ProjectView } from '@/api/schema.gen'
 
-export interface ProjectContextValue {
+interface ProjectContextValue {
   project: ProjectView | null
   projects: ProjectView[] | undefined
   projectsLoading: boolean
