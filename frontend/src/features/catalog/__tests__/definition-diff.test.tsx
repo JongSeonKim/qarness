@@ -1,0 +1,253 @@
+import '@testing-library/jest-dom/vitest'
+
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, expect, test } from 'vitest'
+
+import type { CaseDetail, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
+import { DefinitionDiff } from '@/features/catalog/definition-diff'
+
+afterEach(cleanup)
+
+const baseCase: CaseDetail = {
+  savedByEmail: 'writer@example.org',
+  savedAt: '2026-12-14T06:30:00Z',
+  id: '11111111-1111-4111-8111-111111111111',
+  key: 'TC-104',
+  name: '주문 취소 후 재고 복구',
+  revision: 3,
+  outlineMarkdown: '취소 전 재고 수량을 기록합니다.',
+  exclusiveRun: false,
+  steps: [
+    { stepNo: 5, title: '취소 전 재고 확인', bodyMarkdown: '주문 상품의 현재 수량을 기록한다.' },
+    { stepNo: 2, title: '주문 취소', bodyMarkdown: '주문 취소 응답의 성공 여부를 확인한다.' },
+  ],
+  toolIds: ['tool-a', 'tool-b'],
+}
+
+const baseTool: ToolDetail = {
+  savedByEmail: 'writer@example.org',
+  savedAt: '2026-12-14T06:30:00Z',
+  id: '22222222-2222-4222-8222-222222222222',
+  key: 'TOOL-12',
+  name: '주문 API 응답 확인',
+  revision: 2,
+  purpose: '주문 콘솔의 주문·재고 API 응답을 확인합니다.',
+  requiresBrowserSession: false,
+  bodyMarkdown: '주문 키를 확인한다.\n주문 키로 주문·재고 응답을 읽는다.',
+}
+
+const tools: ToolListItem[] = [
+  {
+    id: 'tool-a',
+    key: 'TOOL-1',
+    name: '주문 조회',
+    revision: 1,
+    purpose: '주문을 조회합니다.',
+    requiresBrowserSession: false,
+    bodyMarkdown: '주문을 조회한다.',
+    usedByTcCount: 1,
+  },
+  {
+    id: 'tool-b',
+    key: 'TOOL-2',
+    name: '결제 확인',
+    revision: 1,
+    purpose: '결제를 확인합니다.',
+    requiresBrowserSession: false,
+    bodyMarkdown: '결제를 확인한다.',
+    usedByTcCount: 1,
+  },
+]
+
+const fieldTitles = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
+
+test('TC는 바뀐 필드만 이름, 단독 실행, 참조 Tool, 개요, 단계 순서로 보여 준다', () => {
+  const after: CaseDetail = {
+    ...baseCase,
+    name: '주문 취소 후 재고 되돌리기',
+    exclusiveRun: true,
+    toolIds: ['tool-a'],
+    outlineMarkdown: '취소 전 수량과 취소 후 수량을 기록합니다.',
+    steps: [{ ...baseCase.steps[0]!, bodyMarkdown: '주문 상품의 취소 전 수량을 기록한다.' }, baseCase.steps[1]!],
+  }
+  render(<DefinitionDiff kind="tc" before={baseCase} after={after} tools={tools} />)
+
+  expect(fieldTitles()).toEqual(['이름', '단독 실행', '참조 Tool', '개요', '단계'])
+  expect(screen.getByText('아니요').closest('del')).toBeVisible()
+  expect(screen.getByText('예').closest('ins')).toBeVisible()
+})
+
+test('TC 참조 Tool은 순서와 관계없이 ID 묶음으로 비교하고 이름을 모르면 ID를 보여 준다', () => {
+  const orderOnly: CaseDetail = { ...baseCase, toolIds: ['tool-b', 'tool-a'] }
+  const first = render(<DefinitionDiff kind="tc" before={baseCase} after={orderOnly} tools={tools} />)
+  expect(screen.getByText('변경 없음')).toBeVisible()
+  first.unmount()
+
+  const changed: CaseDetail = { ...baseCase, toolIds: ['tool-a', 'tool-z'] }
+  render(<DefinitionDiff kind="tc" before={baseCase} after={changed} tools={tools} />)
+  expect(fieldTitles()).toEqual(['참조 Tool'])
+  const removed = screen.getByText('결제 확인').closest('del')
+  const added = screen.getByText('tool-z').closest('ins')
+  expect(removed).toBeVisible()
+  expect(added).toBeVisible()
+  expect(screen.getAllByText('주문 조회')).toHaveLength(2)
+})
+
+test.each<{
+  label: string
+  before: StepView[]
+  after: StepView[]
+  title: string
+  beforeText: string
+  afterText: string
+}>([
+  {
+    label: '추가',
+    before: [
+      { stepNo: 5, title: '먼저 하기', bodyMarkdown: '첫 본문' },
+      { stepNo: 2, title: '나중에 하기', bodyMarkdown: '둘째 본문' },
+    ],
+    after: [
+      { stepNo: 5, title: '먼저 하기', bodyMarkdown: '첫 본문' },
+      { stepNo: 7, title: '새 단계', bodyMarkdown: '새 본문' },
+      { stepNo: 2, title: '나중에 하기', bodyMarkdown: '둘째 본문' },
+    ],
+    title: '추가된 단계',
+    beforeText: '(빈 줄)',
+    afterText: 'S2 새 단계',
+  },
+  {
+    label: '삭제',
+    before: [
+      { stepNo: 5, title: '먼저 하기', bodyMarkdown: '첫 본문' },
+      { stepNo: 7, title: '지울 단계', bodyMarkdown: '지울 본문' },
+      { stepNo: 2, title: '나중에 하기', bodyMarkdown: '둘째 본문' },
+    ],
+    after: [
+      { stepNo: 5, title: '먼저 하기', bodyMarkdown: '첫 본문' },
+      { stepNo: 2, title: '나중에 하기', bodyMarkdown: '둘째 본문' },
+    ],
+    title: '삭제된 단계',
+    beforeText: 'S2 지울 단계',
+    afterText: '(빈 줄)',
+  },
+  {
+    label: '수정',
+    before: baseCase.steps,
+    after: [
+      { stepNo: 5, title: '취소 전 재고 세기', bodyMarkdown: '주문 상품의 현재 수량을 센다.' },
+      baseCase.steps[1]!,
+    ],
+    title: '단계',
+    beforeText: 'S1 취소 전 재고 확인',
+    afterText: 'S1 취소 전 재고 세기',
+  },
+])('TC 단계 $label은(는) $title로 보여 준다', ({ before, after, title, beforeText, afterText }) => {
+  render(
+    <DefinitionDiff
+      kind="tc"
+      before={{ ...baseCase, steps: before }}
+      after={{ ...baseCase, steps: after }}
+      tools={tools}
+    />,
+  )
+
+  expect(fieldTitles()).toEqual([title])
+  expect(screen.getByText(beforeText).closest('del')).toBeVisible()
+  expect(screen.getByText(afterText).closest('ins')).toBeVisible()
+})
+
+test('앞 단계 추가로 번호만 밀린 단계는 바뀐 것으로 보지 않는다', () => {
+  const before: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 5, title: '첫 제목', bodyMarkdown: '첫 본문' },
+      { stepNo: 2, title: '둘째 제목', bodyMarkdown: '둘째 본문' },
+    ],
+  }
+  const after: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 9, title: '새 제목', bodyMarkdown: '새 본문' },
+      { stepNo: 5, title: '첫 제목', bodyMarkdown: '첫 본문' },
+      { stepNo: 2, title: '둘째 제목', bodyMarkdown: '둘째 본문' },
+    ],
+  }
+  render(<DefinitionDiff kind="tc" before={before} after={after} tools={tools} />)
+
+  expect(fieldTitles()).toEqual(['추가된 단계'])
+  expect(screen.getByText('S1 새 제목').closest('ins')).toBeVisible()
+  expect(screen.queryByText('첫 제목')).not.toBeInTheDocument()
+  expect(screen.queryByText('둘째 제목')).not.toBeInTheDocument()
+})
+
+test('공통 단계의 상대 순서가 바뀌면 전후의 보이는 순서 목록을 단계 순서로 비교한다', () => {
+  const before: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 5, title: '첫 제목', bodyMarkdown: '첫 본문' },
+      { stepNo: 2, title: '둘째 제목', bodyMarkdown: '둘째 본문' },
+    ],
+  }
+  const after: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 2, title: '둘째 제목', bodyMarkdown: '둘째 본문' },
+      { stepNo: 5, title: '첫 제목', bodyMarkdown: '첫 본문' },
+    ],
+  }
+  render(<DefinitionDiff kind="tc" before={before} after={after} tools={tools} />)
+
+  expect(fieldTitles()).toEqual(['단계 순서'])
+  expect(screen.getByText('S1 첫 제목').closest('del')).toBeVisible()
+  expect(screen.getByText('S2 첫 제목').closest('ins')).toBeVisible()
+  expect(screen.getByText('S2 둘째 제목').closest('del')).toBeVisible()
+  expect(screen.getByText('S1 둘째 제목').closest('ins')).toBeVisible()
+})
+
+test('stepNo와 보이는 순서가 달라도 바뀐 단계는 각 버전에서 보이는 순서로 적는다', () => {
+  const before: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 5, title: '옛 제목', bodyMarkdown: '옛 본문' },
+      { stepNo: 2, title: '그대로', bodyMarkdown: '그대로 본문' },
+    ],
+  }
+  const after: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 2, title: '그대로', bodyMarkdown: '그대로 본문' },
+      { stepNo: 5, title: '새 제목', bodyMarkdown: '새 본문' },
+    ],
+  }
+  render(<DefinitionDiff kind="tc" before={before} after={after} tools={tools} />)
+
+  expect(fieldTitles()).toEqual(['단계', '단계 순서'])
+  const stepSection = screen.getByRole('heading', { name: '단계', level: 3 }).closest('div')
+  expect(within(stepSection!).getByText('S1 옛 제목').closest('del')).toBeVisible()
+  expect(within(stepSection!).getByText('S2 새 제목').closest('ins')).toBeVisible()
+})
+
+test('Tool은 바뀐 필드만 정해진 순서로 보여 주고 브라우저 여부를 필요와 불필요로 적는다', () => {
+  const after: ToolDetail = {
+    ...baseTool,
+    name: '주문 API 응답 검증',
+    purpose: '주문 콘솔의 주문·재고·결제 API 응답을 확인합니다.',
+    requiresBrowserSession: true,
+    bodyMarkdown: '주문 키를 확인한다.\n주문 키로 주문·재고·결제 응답을 읽는다.',
+  }
+  render(<DefinitionDiff kind="tool" before={baseTool} after={after} />)
+
+  expect(fieldTitles()).toEqual(['이름', '용도', '실행에 필요한 브라우저', '사용법'])
+  expect(screen.getByText('불필요').closest('del')).toBeVisible()
+  expect(screen.getByText('필요').closest('ins')).toBeVisible()
+})
+
+test('두 정의가 같으면 변경 없음을 보여 준다', () => {
+  const tc = render(<DefinitionDiff kind="tc" before={baseCase} after={baseCase} tools={tools} />)
+  expect(screen.getByText('변경 없음')).toBeVisible()
+  tc.unmount()
+
+  render(<DefinitionDiff kind="tool" before={baseTool} after={baseTool} />)
+  expect(screen.getByText('변경 없음')).toBeVisible()
+})

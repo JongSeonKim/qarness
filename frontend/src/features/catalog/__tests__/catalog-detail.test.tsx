@@ -213,7 +213,9 @@ test('Tool 상세도 이전 rev에만 현재 버전 아님 배지를 보이고 �
   expect(await screen.findByRole('heading', { name: '이전 Tool 이름', level: 1 })).toBeVisible()
   expect(await screen.findByText('현재 버전 아님')).toBeVisible()
   expect(screen.getByText(/실행에 필요한 브라우저/).closest('p')).toHaveTextContent('실행에 필요한 브라우저 · 불필요')
-  await waitFor(() => expect(screen.getByText(/첫 줄/).textContent).toBe('첫 줄\n둘째 줄'))
+  const definitionCard = screen.getByRole('heading', { name: '이전 Tool 이름', level: 1 }).closest('section')
+  expect(definitionCard).not.toBeNull()
+  await waitFor(() => expect(within(definitionCard!).getByText(/첫 줄/).textContent).toBe('첫 줄\n둘째 줄'))
   older.view.unmount()
   cleanup()
 
@@ -239,7 +241,7 @@ test('rev가 없거나 잘못됐으면 현재 버전을 연다', async () => {
     const current = show(path)
     await waitForProjects(current.queryClient, user.id)
     expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
-    expect(requested.at(-1)).toBeNull()
+    expect(requested[0]).toBeNull()
     current.view.unmount()
     cleanup()
   }
@@ -558,4 +560,445 @@ test('상세 본문의 일반 링크는 같은 탭에서 연다', async () => {
   const link = await screen.findByRole('link', { name: '문서' })
   expect(link).not.toHaveAttribute('target')
   expect(link).not.toHaveAttribute('rel')
+})
+
+test('저장 버전은 최신순 항목을 보이고 고른 버전의 정의를 주소에 남기며 뒤로 가기로 돌아온다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      return HttpResponse.json(rev === '2' ? caseDetail({ revision: 2, name: '두 번째 버전' }) : caseDetail())
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}&rev=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  const main = document.querySelector<HTMLElement>('main[data-scroll-restoration-id="main"]')
+  expect(main).not.toBeNull()
+  main!.scrollTop = 180
+
+  const select = screen.getByRole('combobox', { name: '저장 버전' })
+  expect(select).toHaveTextContent('rev.3 (현재)')
+  await input.click(select)
+  const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  expect(
+    within(listbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['rev.3 (현재)', 'rev.2', 'rev.1'])
+  await input.click(within(listbox).getByRole('option', { name: 'rev.2' }))
+
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  await waitFor(() => expect(searchParams(router).get('rev')).toBe('2'))
+  expect(searchParams(router).get('project')).toBe(project.key)
+  expect(screen.getByRole('combobox', { name: '저장 버전' })).toHaveFocus()
+  expect(main!.scrollTop).toBe(180)
+
+  act(() => {
+    router.history.back()
+  })
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await waitFor(() => expect(searchParams(router).get('rev')).toBe('3'))
+})
+
+test('주소에 rev가 없어도 현재 버전 항목을 고르면 주소에 rev를 쓴다', async () => {
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  await input.click(within(listbox).getByRole('option', { name: 'rev.3 (현재)' }))
+  await waitFor(() => expect(searchParams(router).get('rev')).toBe('3'))
+  expect(searchParams(router).get('project')).toBe(project.key)
+})
+
+test('목록을 받기 전에는 주소의 rev까지만 보이고 목록을 받으면 현재 버전을 붙인다', async () => {
+  const list = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), async () => {
+      await list.pending
+      return HttpResponse.json([caseItem])
+    }),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      return HttpResponse.json(rev === '2' ? caseDetail({ revision: 2, name: '예전 버전' }) : caseDetail())
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=2`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '예전 버전', level: 1 })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '저장 버전 비교' })).not.toBeInTheDocument()
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  let listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  expect(
+    within(listbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['rev.2', 'rev.1'])
+  await input.keyboard('{Escape}')
+
+  list.release()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  expect(
+    within(listbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['rev.3 (현재)', 'rev.2', 'rev.1'])
+  await input.keyboard('{Escape}')
+  expect(screen.getByRole('heading', { name: '저장 버전 비교' })).toBeVisible()
+})
+
+test('목록 값이 열어 본 버전보다 낮으면 열어 본 버전을 현재로 본다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([{ ...caseItem, revision: 1 }])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), () =>
+      HttpResponse.json(caseDetail({ revision: 2, name: '예전 버전' })),
+    ),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=2`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '예전 버전', level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  expect(screen.getByRole('combobox', { name: '저장 버전' })).toHaveTextContent('rev.2 (현재)')
+  expect(screen.queryByText('현재 버전 아님')).not.toBeInTheDocument()
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  expect(
+    within(listbox)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['rev.2 (현재)', 'rev.1'])
+})
+
+test('저장 버전을 고르는 동안 초점을 다른 곳으로 옮기면 새 정의가 보여도 초점을 빼앗지 않는다', async () => {
+  const started = holdResponse()
+  const held = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), async ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '2') {
+        started.release()
+        await held.pending
+        return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      }
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  await input.click(await screen.findByRole('option', { name: 'rev.2' }))
+  await started.pending
+  expect(screen.getByRole('status')).toHaveTextContent('불러오는 중')
+
+  const home = screen.getByRole('link', { name: '홈' })
+  act(() => {
+    home.focus()
+  })
+  held.release()
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  expect(home).toHaveFocus()
+  expect(screen.getByRole('combobox', { name: '저장 버전' })).not.toHaveFocus()
+})
+
+test('TC 비교는 기본값으로 현재 바로 앞 버전과 현재를 읽고 바뀐 필드만 보여 준다', async () => {
+  const requested: (string | null)[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      requested.push(rev)
+      return HttpResponse.json(rev === '2' ? caseDetail({ revision: 2, name: '이전 이름' }) : caseDetail())
+    }),
+  )
+  const { queryClient } = show(`/tcs/${caseId}?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  const compareHeading = await screen.findByRole('heading', { name: '저장 버전 비교' })
+  const compareCard = compareHeading.closest('section')
+  const bodyCard = screen.getByRole('heading', { name: 'TC 본문' }).closest('section')
+  expect(compareCard).not.toBeNull()
+  expect(bodyCard).not.toBeNull()
+  expect(bodyCard!.compareDocumentPosition(compareCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  const compare = within(compareCard!)
+  expect(compare.getByRole('combobox', { name: '비교 기준 버전' })).toHaveTextContent('rev.2')
+  expect(compare.getByRole('combobox', { name: '비교 대상 버전' })).toHaveTextContent('rev.3 (현재)')
+  expect(await compare.findByRole('heading', { name: '이름', level: 3 })).toBeVisible()
+  expect(compare.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['이름'])
+  expect(compare.getByText('이전 이름').closest('del')).toBeVisible()
+  expect(compare.getByText(caseItem.name).closest('ins')).toBeVisible()
+  expect(requested).toEqual(expect.arrayContaining(['2', '3']))
+})
+
+test('Tool 비교는 사용법과 이 Tool을 쓰는 TC 사이에 있고 바뀐 필드만 보여 준다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools/${toolId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      return HttpResponse.json(rev === '1' ? toolDetail({ revision: 1, purpose: '이전 용도' }) : toolDetail())
+    }),
+  )
+  const { queryClient } = show(`/tools/${toolId}?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: toolItem.name, level: 1 })).toBeVisible()
+  const compareHeading = await screen.findByRole('heading', { name: '저장 버전 비교' })
+  const compareCard = compareHeading.closest('section')
+  const usageCard = screen.getByRole('heading', { name: '실행 Agent가 읽는 사용법' }).closest('section')
+  const relatedCard = screen.getByRole('heading', { name: '이 Tool을 쓰는 TC (1)' }).closest('section')
+  expect(compareCard).not.toBeNull()
+  expect(usageCard).not.toBeNull()
+  expect(relatedCard).not.toBeNull()
+  expect(usageCard!.compareDocumentPosition(compareCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(compareCard!.compareDocumentPosition(relatedCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  const compare = within(compareCard!)
+  expect(compare.getByRole('combobox', { name: '비교 기준 버전' })).toHaveTextContent('rev.1')
+  expect(compare.getByRole('combobox', { name: '비교 대상 버전' })).toHaveTextContent('rev.2 (현재)')
+  expect(await compare.findByRole('heading', { name: '용도', level: 3 })).toBeVisible()
+  expect(compare.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['용도'])
+  expect(compare.getByText('이전 용도').closest('del')).toBeVisible()
+  expect(compare.getByText(toolItem.purpose).closest('ins')).toBeVisible()
+})
+
+test.each([
+  {
+    label: 'TC',
+    path: `/tcs/${caseId}?project=${project.key}&rev=3&from=3&to=3`,
+    detailPath: `/projects/${project.id}/test-cases/${caseId}`,
+    detail: (rev: string | null) => caseDetail({ revision: rev === null ? 3 : Number(rev) }),
+    expected: ['3'],
+  },
+  {
+    label: 'Tool',
+    path: `/tools/${toolId}?project=${project.key}&rev=2&from=2&to=2`,
+    detailPath: `/projects/${project.id}/tools/${toolId}`,
+    detail: (rev: string | null) => toolDetail({ revision: rev === null ? 2 : Number(rev) }),
+    expected: ['2'],
+  },
+])('$label 비교는 같은 버전이면 안내만 보이고 새 요청이 없다', async ({ path, detailPath, detail, expected }) => {
+  const requested: (string | null)[] = []
+  server.use(
+    http.get(endpoint(detailPath), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      requested.push(rev)
+      return HttpResponse.json(detail(rev))
+    }),
+  )
+  const { queryClient } = show(path)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '저장 버전 비교' })).toBeVisible()
+  expect(screen.getByText('서로 다른 저장 버전을 고르세요')).toBeVisible()
+  expect(screen.queryByText('변경 전')).not.toBeInTheDocument()
+  expect(requested).toEqual(expected)
+})
+
+test.each([
+  { code: 'FORBIDDEN', status: 403, message: '이 화면에 접근할 권한이 없습니다.' },
+  { code: 'NOT_FOUND', status: 404, message: '프로젝트 또는 항목을 찾을 수 없습니다.' },
+])('$code 버전은 내용을 보이지 않고 권한·항목 오류 글을 보인다', async ({ code, status, message }) => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '1') {
+        return HttpResponse.json({ code, reason: code, retryable: false }, { status })
+      }
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient } = show(`/tcs/${caseId}?project=${project.key}&rev=3&from=1&to=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '저장 버전 비교' })).toBeVisible()
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(screen.queryByText('변경 전')).not.toBeInTheDocument()
+  expect(screen.queryByText('변경 없음')).not.toBeInTheDocument()
+})
+
+test('권한 없는 버전으로 바꾸면 이전 비교 결과를 남기지 않는다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '1')
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 })
+      if (rev === '2') return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}&rev=3&from=2&to=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByText('두 번째 버전')).toBeVisible()
+  expect(screen.getByText('저장 버전 비교').closest('section')).toHaveTextContent('두 번째 버전')
+
+  await input.click(screen.getByRole('combobox', { name: '비교 기준 버전' }))
+  const listbox = await screen.findByRole('listbox', { name: '비교 기준 버전' })
+  await input.click(within(listbox).getByRole('option', { name: 'rev.1' }))
+  await waitFor(() => expect(searchParams(router).get('from')).toBe('1'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 화면에 접근할 권한이 없습니다.')
+  const compareCard = screen.getByRole('heading', { name: '저장 버전 비교' }).closest('section')
+  expect(compareCard).not.toBeNull()
+  expect(within(compareCard!).queryByText('두 번째 버전')).not.toBeInTheDocument()
+  expect(within(compareCard!).queryByText('변경 전')).not.toBeInTheDocument()
+})
+
+test('비교 버전을 바꾸면 주소만 replace로 바꾸고 상세를 다시 읽지 않으며 초점과 스크롤을 유지한다', async () => {
+  const detailRequests: (string | null)[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      detailRequests.push(rev)
+      if (rev === '1') return HttpResponse.json(caseDetail({ revision: 1, name: '첫 번째 버전' }))
+      if (rev === '2') return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}&rev=3&from=2&to=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByText('두 번째 버전')).toBeVisible()
+  const main = document.querySelector<HTMLElement>('main[data-scroll-restoration-id="main"]')
+  expect(main).not.toBeNull()
+  main!.scrollTop = 240
+  const rev3Requests = detailRequests.filter((rev) => rev === '3').length
+  const historyLength = router.history.length
+
+  const fromSelect = screen.getByRole('combobox', { name: '비교 기준 버전' })
+  await input.click(fromSelect)
+  const listbox = await screen.findByRole('listbox', { name: '비교 기준 버전' })
+  await input.click(within(listbox).getByRole('option', { name: 'rev.1' }))
+  expect(await screen.findByText('첫 번째 버전')).toBeVisible()
+  await waitFor(() => expect(searchParams(router).get('from')).toBe('1'))
+  expect(searchParams(router).get('to')).toBe('3')
+  expect(searchParams(router).get('rev')).toBe('3')
+  expect(fromSelect).toHaveFocus()
+  expect(main!.scrollTop).toBe(240)
+  expect(detailRequests.filter((rev) => rev === '3')).toHaveLength(rev3Requests)
+  expect(router.history.length).toBe(historyLength)
+})
+
+test('비교 주소의 from,to가 현재보다 크면 기본값을 쓰고 저장 버전을 바꿔도 남긴다', async () => {
+  const requested: (string | null)[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      requested.push(rev)
+      if (rev === '1') return HttpResponse.json(caseDetail({ revision: 1, name: '첫 번째 버전' }))
+      if (rev === '2') return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}&rev=3&from=9&to=9`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '저장 버전 비교' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: '비교 기준 버전' })).toHaveTextContent('rev.2')
+  expect(screen.getByRole('combobox', { name: '비교 대상 버전' })).toHaveTextContent('rev.3 (현재)')
+  expect(requested).toEqual(expect.arrayContaining(['2', '3']))
+  expect(requested).not.toContain('9')
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  await input.click(within(listbox).getByRole('option', { name: 'rev.2' }))
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  await waitFor(() => expect(searchParams(router).get('rev')).toBe('2'))
+  expect(searchParams(router).get('from')).toBe('9')
+  expect(searchParams(router).get('to')).toBe('9')
+  expect(screen.getByRole('combobox', { name: '비교 기준 버전' })).toHaveTextContent('rev.2')
+})
+
+test('저장 버전을 바꿔도 주소의 비교 from,to는 남는다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '1') return HttpResponse.json(caseDetail({ revision: 1, name: '첫 번째 버전' }))
+      if (rev === '2') return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}&rev=3&from=1&to=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByText('첫 번째 버전')).toBeVisible()
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  await input.click(within(listbox).getByRole('option', { name: 'rev.2' }))
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  await waitFor(() => expect(searchParams(router).get('rev')).toBe('2'))
+  expect(searchParams(router).get('from')).toBe('1')
+  expect(searchParams(router).get('to')).toBe('3')
+})
+
+test('비교 선택을 빨리 바꾸면 늦게 도착한 이전 버전 결과를 보이지 않는다', async () => {
+  const started = holdResponse()
+  const held = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), async ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '1') {
+        started.release()
+        await held.pending
+        return HttpResponse.json(caseDetail({ revision: 1, name: '첫 번째 버전' }))
+      }
+      if (rev === '2') return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=3&from=2&to=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByText('두 번째 버전')).toBeVisible()
+
+  await input.click(screen.getByRole('combobox', { name: '비교 기준 버전' }))
+  await input.click(await screen.findByRole('option', { name: 'rev.1' }))
+  await started.pending
+  expect(screen.getByText('불러오는 중')).toBeVisible()
+
+  await input.click(screen.getByRole('combobox', { name: '비교 기준 버전' }))
+  await input.click(await screen.findByRole('option', { name: 'rev.2' }))
+  expect(await screen.findByText('두 번째 버전')).toBeVisible()
+
+  held.release()
+  await waitFor(() => expect(screen.queryByText('불러오는 중')).not.toBeInTheDocument())
+  expect(screen.queryByText('첫 번째 버전')).not.toBeInTheDocument()
+  expect(screen.getByText('두 번째 버전')).toBeVisible()
+})
+
+test.each([
+  {
+    label: 'TC',
+    path: `/tcs/${caseId}?project=${project.key}`,
+    listPath: `/projects/${project.id}/test-cases`,
+    detailPath: `/projects/${project.id}/test-cases/${caseId}`,
+    list: [{ ...caseItem, revision: 1 }],
+    detail: caseDetail({ revision: 1 }),
+    listKey: testCases(user.id, project.id).queryKey,
+  },
+  {
+    label: 'Tool',
+    path: `/tools/${toolId}?project=${project.key}`,
+    listPath: `/projects/${project.id}/tools`,
+    detailPath: `/projects/${project.id}/tools/${toolId}`,
+    list: [{ ...toolItem, revision: 1 }],
+    detail: toolDetail({ revision: 1 }),
+    listKey: tools(user.id, project.id).queryKey,
+  },
+])('$label 버전이 1개면 비교 카드를 두지 않는다', async ({ path, listPath, detailPath, list, detail, listKey }) => {
+  server.use(
+    http.get(endpoint(listPath), () => HttpResponse.json(list)),
+    http.get(endpoint(detailPath), () => HttpResponse.json(detail)),
+  )
+  const { queryClient } = show(path)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('combobox', { name: '저장 버전' })).toBeVisible()
+  await waitFor(() => expect(queryClient.getQueryState(listKey)?.status).toBe('success'))
+  expect(screen.queryByRole('heading', { name: '저장 버전 비교' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: '비교 기준 버전' })).not.toBeInTheDocument()
 })

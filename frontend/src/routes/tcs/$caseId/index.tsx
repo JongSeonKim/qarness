@@ -24,6 +24,8 @@ export const Route = createFileRoute('/tcs/$caseId/')({
         missingProject={missingProject}
         caseId={caseId}
         revision={search.rev}
+        from={search.from}
+        to={search.to}
       />
     )
   },
