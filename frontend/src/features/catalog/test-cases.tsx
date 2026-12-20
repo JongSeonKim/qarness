@@ -33,6 +33,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const showTools =
     toolsFailed || retryingTools || !!available.data?.length || (available.data !== undefined && toolIds.length > 0)
   const toolsWereShown = useRef(showTools)
+  const focusInTools = useRef(false)
   const [nameError, setNameError] = useState(false)
   const [conflict, setConflict] = useState<CatalogConflict<CaseDetail> | null>(null)
   const conflictRequest = useRef<AbortController | null>(null)
@@ -40,9 +41,31 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   useEffect(() => {
     const wasShown = toolsWereShown.current
     toolsWereShown.current = showTools
-    if (!wasShown || showTools || !nameInput.current) return
+    if (!wasShown || showTools) return
+    const shouldRestore = focusInTools.current
+    focusInTools.current = false
+    if (!shouldRestore || !nameInput.current) return
     const active = document.activeElement
     if (active === document.body || active === document.documentElement) nameInput.current.focus()
+  }, [showTools])
+  useEffect(() => {
+    if (!showTools) return
+    const inside = (target: EventTarget | null) =>
+      target instanceof Element &&
+      (Boolean(toolsArea.current?.contains(target)) || target.closest('[data-tool-picker]') !== null)
+    focusInTools.current = inside(document.activeElement)
+    const handleFocus = (event: FocusEvent) => {
+      focusInTools.current = inside(event.target)
+    }
+    const handleBlur = (event: FocusEvent) => {
+      focusInTools.current = inside(event.relatedTarget)
+    }
+    document.addEventListener('focusin', handleFocus)
+    document.addEventListener('focusout', handleBlur)
+    return () => {
+      document.removeEventListener('focusin', handleFocus)
+      document.removeEventListener('focusout', handleBlur)
+    }
   }, [showTools])
 
   function handleStale() {
@@ -63,11 +86,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     if (event.detail > 1) return
     setRetriedTools(true)
     toolsArea.current?.focus()
-    void available.refetch({ cancelRefetch: false }).then((result) => {
-      if (result.data?.length !== 0 || !nameInput.current) return
-      const active = document.activeElement
-      if (active === document.body || toolsArea.current?.contains(active)) nameInput.current.focus()
-    })
+    void available.refetch({ cancelRefetch: false })
   }
 
   function validate() {

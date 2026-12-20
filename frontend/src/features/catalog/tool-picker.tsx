@@ -19,6 +19,11 @@ function composing(event: KeyboardEvent<HTMLInputElement>) {
   return event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.keyCode === 229
 }
 
+function firstMatchId(tools: ToolListItem[], query: string) {
+  const normalized = query.trim().toLowerCase()
+  return tools.find((tool) => tool.name.toLowerCase().includes(normalized))?.id ?? null
+}
+
 export function ToolPicker({
   tools,
   selectedIds,
@@ -32,7 +37,7 @@ export function ToolPicker({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [activeToolId, setActiveToolId] = useState<string | null>(null)
+  const [activeToolId, setActiveToolId] = useState<string | null>(() => firstMatchId(tools, ''))
   const [layout, setLayout] = useState<{
     width?: number
     maxHeight?: number
@@ -42,6 +47,7 @@ export function ToolPicker({
   const trigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const returnFocus = useRef(false)
   const baseId = useId()
   const listboxId = `${baseId}-listbox`
@@ -50,6 +56,8 @@ export function ToolPicker({
   const filtered = tools.filter((tool) => tool.name.toLowerCase().includes(normalized))
   const active = filtered.find((tool) => tool.id === activeToolId) ?? filtered[0]
   const activeId = active ? `${baseId}-option-${active.id}` : undefined
+  const activeChoice = active?.id ?? null
+  if (activeChoice !== activeToolId) setActiveToolId(activeChoice)
   const names = new Map(tools.map((tool) => [tool.id, tool.name]))
 
   const measure = useCallback(() => {
@@ -116,10 +124,36 @@ export function ToolPicker({
     }
   }, [open, measure])
 
+  const reveal = useCallback(() => {
+    const listElement = list.current
+    if (!listElement || !activeId) return
+    const option = document.getElementById(activeId)
+    if (!option) return
+    const listRect = listElement.getBoundingClientRect()
+    const optionRect = option.getBoundingClientRect()
+    if (optionRect.top < listRect.top) listElement.scrollTop += optionRect.top - listRect.top
+    else if (optionRect.bottom > listRect.bottom) listElement.scrollTop += optionRect.bottom - listRect.bottom
+  }, [activeId])
+
   useEffect(() => {
-    if (!open || !activeId) return
-    document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' })
-  }, [open, activeId, query, tools])
+    if (!open) return
+    reveal()
+  }, [open, activeId, query, tools, reveal])
+
+  useEffect(() => {
+    if (!open) return
+    const listElement = list.current
+    if (!listElement) return
+    let height = listElement.getBoundingClientRect().height
+    const observer = new ResizeObserver(() => {
+      const nextHeight = listElement.getBoundingClientRect().height
+      if (nextHeight === height) return
+      height = nextHeight
+      reveal()
+    })
+    observer.observe(listElement)
+    return () => observer.disconnect()
+  }, [open, reveal])
 
   function toggle(id: string) {
     if (saving) return
@@ -137,7 +171,7 @@ export function ToolPicker({
       if (saving) return
       measure()
       setQuery('')
-      setActiveToolId(null)
+      setActiveToolId(firstMatchId(tools, ''))
       returnFocus.current = false
     }
     setOpen(next)
@@ -209,6 +243,7 @@ export function ToolPicker({
           </Button>
         </PopoverTrigger>
         <PopoverContent
+          data-tool-picker=""
           side={layout.side}
           align="start"
           sideOffset={layout.sideOffset}
@@ -251,11 +286,12 @@ export function ToolPicker({
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
-              setActiveToolId(null)
+              setActiveToolId(firstMatchId(tools, event.target.value))
             }}
             onKeyDown={handleSearchKeyDown}
           />
           <div
+            ref={list}
             id={listboxId}
             role="listbox"
             aria-label="참조 Tool"

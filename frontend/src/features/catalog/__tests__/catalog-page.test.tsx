@@ -1638,11 +1638,34 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
 
   await input.type(search, '주')
   expect(within(listbox).getAllByRole('option')).toHaveLength(2)
-  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  listbox.scrollTop = 0
+  const listRect = vi.spyOn(listbox, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 100,
+    top: 100,
+    left: 0,
+    right: 200,
+    bottom: 300,
+    width: 200,
+    height: 200,
+    toJSON: () => ({}),
+  })
+  const optionRect = vi.spyOn(cancelOption, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 350,
+    top: 350,
+    left: 0,
+    right: 200,
+    bottom: 390,
+    width: 200,
+    height: 40,
+    toJSON: () => ({}),
+  })
   await input.keyboard('{ArrowDown}')
   expect(search).toHaveAttribute('aria-activedescendant', cancelOption.id)
-  expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
-  scroll.mockRestore()
+  expect(listbox.scrollTop).toBe(90)
+  listRect.mockRestore()
+  optionRect.mockRestore()
   await input.type(search, '문')
   expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
 
@@ -1714,15 +1737,39 @@ test('검색어가 바뀌면 같은 첫 항목을 가리켜도 목록 안에서 
   const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
   const loginOption = within(listbox).getByRole('option', { name: new RegExp(loginTool.name) })
   expect(search).toHaveAttribute('aria-activedescendant', loginOption.id)
-  listbox.scrollTop = 240
+  listbox.scrollTop = 100
+  const listRect = vi.spyOn(listbox, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 100,
+    top: 100,
+    left: 0,
+    right: 200,
+    bottom: 300,
+    width: 200,
+    height: 200,
+    toJSON: () => ({}),
+  })
+  const optionRect = vi.spyOn(loginOption, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 350,
+    top: 350,
+    left: 0,
+    right: 200,
+    bottom: 390,
+    width: 200,
+    height: 40,
+    toJSON: () => ({}),
+  })
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
-  scroll.mockClear()
 
   await input.type(search, '로')
   expect(within(listbox).getAllByRole('option')).toHaveLength(2)
   expect(search).toHaveAttribute('aria-activedescendant', loginOption.id)
-  expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(listbox.scrollTop).toBe(190)
+  expect(scroll).not.toHaveBeenCalled()
   scroll.mockRestore()
+  listRect.mockRestore()
+  optionRect.mockRestore()
 })
 
 test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을 유지하고 없어지면 첫 항목을 가리킨다', async () => {
@@ -1843,6 +1890,181 @@ test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초�
   expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('이름')).toHaveFocus()
   expect(document.activeElement).not.toBe(document.body)
+})
+
+test('방향키 없이 열었던 첫 항목이 두 번째로 밀려도 Enter는 그 항목을 고르고 저장한다', async () => {
+  const firstTool: ToolListItem = {
+    ...tool,
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+    key: 'QA-020',
+    name: '첫 도구',
+  }
+  const secondTool: ToolListItem = {
+    ...tool,
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+    key: 'QA-021',
+    name: '둘째 도구',
+  }
+  let phase: 'initial' | 'reordered' = 'initial'
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () =>
+      HttpResponse.json(phase === 'initial' ? [firstTool, secondTool] : [secondTool, firstTool]),
+    ),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json({ ...caseOutput, toolIds: [firstTool.id] })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  expect(search).toHaveAttribute(
+    'aria-activedescendant',
+    within(listbox).getByRole('option', { name: new RegExp(firstTool.name) }).id,
+  )
+
+  phase = 'reordered'
+  visibilityRefetch()
+  await waitFor(() =>
+    expect(within(listbox).getAllByRole('option')[1]).toHaveAccessibleName(new RegExp(firstTool.name)),
+  )
+  const movedOption = within(listbox).getByRole('option', { name: new RegExp(firstTool.name) })
+  expect(search).toHaveAttribute('aria-activedescendant', movedOption.id)
+  await input.keyboard('{Enter}')
+  expect(movedOption).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: `${firstTool.name} 빼기` })).toBeVisible()
+  await input.keyboard('{Escape}')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect((saved as { toolIds: string[] }).toolIds).toEqual([firstTool.id])
+})
+
+test('가리킨 Tool이 사라졌다가 다시 나타나도 Enter는 대신 가리킨 첫 항목을 고르고 저장한다', async () => {
+  const firstTool: ToolListItem = {
+    ...tool,
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+    key: 'QA-022',
+    name: '첫 도구',
+  }
+  const secondTool: ToolListItem = {
+    ...tool,
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+    key: 'QA-023',
+    name: '둘째 도구',
+  }
+  let phase: 'initial' | 'removed' | 'restored' = 'initial'
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+      if (phase === 'initial') return HttpResponse.json([firstTool, secondTool])
+      if (phase === 'removed') return HttpResponse.json([secondTool])
+      return HttpResponse.json([firstTool, secondTool])
+    }),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json({ ...caseOutput, toolIds: [secondTool.id] })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  expect(search).toHaveAttribute(
+    'aria-activedescendant',
+    within(listbox).getByRole('option', { name: new RegExp(firstTool.name) }).id,
+  )
+
+  phase = 'removed'
+  visibilityRefetch()
+  await waitFor(() =>
+    expect(within(listbox).queryByRole('option', { name: new RegExp(firstTool.name) })).not.toBeInTheDocument(),
+  )
+  const fallbackOption = within(listbox).getByRole('option', { name: new RegExp(secondTool.name) })
+  expect(search).toHaveAttribute('aria-activedescendant', fallbackOption.id)
+
+  phase = 'restored'
+  visibilityRefetch()
+  const restoredOption = await within(listbox).findByRole('option', { name: new RegExp(firstTool.name) })
+  expect(within(listbox).getAllByRole('option')[0]).toBe(restoredOption)
+  const stillActive = within(listbox).getByRole('option', { name: new RegExp(secondTool.name) })
+  expect(search).toHaveAttribute('aria-activedescendant', stillActive.id)
+  await input.keyboard('{Enter}')
+  expect(stillActive).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: `${secondTool.name} 빼기` })).toBeVisible()
+  await input.keyboard('{Escape}')
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect((saved as { toolIds: string[] }).toolIds).toEqual([secondTool.id])
+})
+
+test('고른 Tool이 있는 채로 목록이 비었다가 다시 채워지면 칩과 저장 ID가 유지된다', async () => {
+  const savedTool: ToolListItem = {
+    ...tool,
+    id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc4',
+    key: 'QA-024',
+    name: '처음 이름',
+  }
+  const renamedTool: ToolListItem = { ...savedTool, name: '다시 채운 이름' }
+  let phase: 'filled' | 'empty' | 'refilled' = 'filled'
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+      if (phase === 'filled') return HttpResponse.json([savedTool])
+      if (phase === 'empty') return HttpResponse.json([])
+      return HttpResponse.json([renamedTool])
+    }),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json({ ...caseOutput, toolIds: [savedTool.id] }),
+    ),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json({ ...caseOutput, toolIds: [savedTool.id] })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  expect(await screen.findByRole('button', { name: `${savedTool.name} 빼기` })).toBeVisible()
+
+  phase = 'empty'
+  visibilityRefetch()
+  expect(await screen.findByRole('button', { name: `${savedTool.id} 빼기` })).toBeVisible()
+  expect(screen.getByText('참조 Tool')).toBeVisible()
+
+  phase = 'refilled'
+  visibilityRefetch()
+  expect(await screen.findByRole('button', { name: `${renamedTool.name} 빼기` })).toBeVisible()
+  expect(screen.queryByRole('button', { name: `${savedTool.id} 빼기` })).not.toBeInTheDocument()
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect((saved as { toolIds: string[] }).toolIds).toEqual([savedTool.id])
+})
+
+test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 초점을 옮기지 않는다', async () => {
+  let phase: 'initial' | 'empty' = 'initial'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(phase === 'initial' ? [tool] : [])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  expect(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toBeVisible()
+  expect(document.activeElement).toBe(document.body)
+
+  phase = 'empty'
+  visibilityRefetch()
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(document.body)
+  expect(screen.getByLabelText('이름')).not.toHaveFocus()
 })
 
 test('TC 저장 실패와 저장 충돌 뒤에도 고른 참조 Tool이 남는다', async () => {
