@@ -10,5 +10,9 @@ confirmation dialogs, and for Korean wording.
   text as well as color and apply the design's reduced-motion rules.
 - Use shared Radix-based controls for interactive primitives. Follow the UX
   rules for confirmation layers and disable submission as closing starts.
+- To keep focus during a temporary lock, use `aria-disabled` and guard the
+  handler. If a control disappears, move focus to a stable target only if
+  the removed region still held focus. Hold the response and check the
+  exact focus target both with and without tabbing away.
 - Render Agent Markdown through the shared component with raw HTML
   disabled. Render other Agent text as plain text.
