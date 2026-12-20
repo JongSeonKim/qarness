@@ -3,10 +3,10 @@ import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
 import { type DragEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import type { StepInput, StepView } from '@/api/schema.gen'
-import { CatalogCard } from '@/features/catalog/catalog-form'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
+import { SectionCard } from '@/ui/section-card'
 
 interface DraftStep {
   key: string
@@ -347,7 +347,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
 
     return (
       <>
-        <CatalogCard>
+        <SectionCard>
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm leading-5 font-semibold">단계 {steps.length}</h2>
             <Button
@@ -510,9 +510,9 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               </div>
             </>
           )}
-        </CatalogCard>
+        </SectionCard>
         {selectedStep && (
-          <CatalogCard>
+          <SectionCard>
             <h2 className="text-sm leading-5 font-semibold">S{selectedIndex + 1} 편집</h2>
             <div className="flex min-w-0 flex-col gap-2">
               <label htmlFor="tc-step-title" className="text-sm leading-5 font-medium">
@@ -547,7 +547,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               onPreviewChange={setBodyPreview}
               minHeightClassName="min-h-[130px]"
             />
-          </CatalogCard>
+          </SectionCard>
         )}
       </>
     )

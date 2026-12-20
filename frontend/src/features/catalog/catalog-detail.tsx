@@ -19,10 +19,10 @@ import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { CatalogEditLookup, CatalogProjectPage } from './catalog-edit-page'
-import { CatalogCard } from './catalog-form'
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
 import {
@@ -466,7 +466,7 @@ function VersionCompareCard(props: VersionCompareProps) {
   }
 
   return (
-    <CatalogCard>
+    <SectionCard>
       <h2 className="text-sm leading-5 font-semibold">저장 버전 비교</h2>
       <div className="flex min-w-0 flex-wrap items-start gap-2">
         <RevisionSelect
@@ -493,7 +493,7 @@ function VersionCompareCard(props: VersionCompareProps) {
       <div ref={area} tabIndex={-1} className="min-w-0 outline-none focus-visible:outline-none">
         {content}
       </div>
-    </CatalogCard>
+    </SectionCard>
   )
 }
 
@@ -553,7 +553,7 @@ function CaseDetail({
 
   return (
     <DetailFrame kind="tc" project={project} itemId={definition.id}>
-      <CatalogCard>
+      <SectionCard>
         <div className="flex min-w-0 flex-col gap-3">
           <h1 className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{definition.name}</h1>
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-4">
@@ -578,7 +578,7 @@ function CaseDetail({
           <span className="font-bold">단독 실행</span> · {definition.exclusiveRun ? '예' : '아니요'}
         </p>
         <ToolReferences definition={definition} project={project} query={toolList} />
-      </CatalogCard>
+      </SectionCard>
       <CaseBodyCard definition={definition} />
       {compareCard}
     </DetailFrame>
@@ -607,7 +607,7 @@ function CaseBodyCard({ definition }: { definition: CaseDetail }) {
   }
 
   return (
-    <CatalogCard>
+    <SectionCard>
       <h2 className="text-sm leading-5 font-semibold">TC 본문</h2>
       {hasOutline && (
         <div className="flex min-w-0 flex-col">
@@ -660,7 +660,7 @@ function CaseBodyCard({ definition }: { definition: CaseDetail }) {
           }}
         />
       ))}
-    </CatalogCard>
+    </SectionCard>
   )
 }
 
@@ -803,7 +803,7 @@ function ToolDetail({
 
   return (
     <DetailFrame kind="tool" project={project} itemId={definition.id}>
-      <CatalogCard>
+      <SectionCard>
         <div className="flex min-w-0 flex-col gap-3">
           <h1 className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{definition.name}</h1>
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-4">
@@ -832,7 +832,7 @@ function ToolDetail({
           <span className="font-bold">실행에 필요한 브라우저</span> ·{' '}
           {definition.requiresBrowserSession ? '필요' : '불필요'}
         </p>
-      </CatalogCard>
+      </SectionCard>
       <ToolMarkdownCard title="실행 Agent가 읽는 사용법" body={definition.bodyMarkdown} />
       {compareCard}
       <RelatedCasesCard definition={definition} project={project} query={cases} />
@@ -842,10 +842,10 @@ function ToolDetail({
 
 function ToolMarkdownCard({ title, body }: { title: string; body: string }) {
   return (
-    <CatalogCard>
+    <SectionCard>
       <h2 className="text-sm leading-5 font-semibold">{title}</h2>
       <MarkdownBody>{body}</MarkdownBody>
-    </CatalogCard>
+    </SectionCard>
   )
 }
 
@@ -908,13 +908,13 @@ function RelatedCasesCard({
   }
 
   return (
-    <CatalogCard>
+    <SectionCard>
       <h2 className="text-sm leading-5 font-semibold">
         {ready ? `이 Tool을 쓰는 TC (${cases.length})` : '이 Tool을 쓰는 TC'}
       </h2>
       <div ref={area} tabIndex={-1} className="min-w-0 outline-none focus-visible:outline-none">
         {content}
       </div>
-    </CatalogCard>
+    </SectionCard>
   )
 }
