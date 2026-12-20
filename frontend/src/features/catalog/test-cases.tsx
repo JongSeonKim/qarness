@@ -8,6 +8,7 @@ import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
+import { ToolPicker } from '@/features/catalog/tool-picker'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
@@ -28,6 +29,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const [outlineOpen, setOutlineOpen] = useState(() => (initial?.outlineMarkdown ?? '').trim() !== '')
   const [outlinePreview, setOutlinePreview] = useState(false)
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
+  const [toolIds, setToolIds] = useState(() => [...new Set(initial?.toolIds ?? [])])
   const [nameError, setNameError] = useState(false)
   const [conflict, setConflict] = useState<CatalogConflict<CaseDetail> | null>(null)
   const conflictRequest = useRef<AbortController | null>(null)
@@ -69,13 +71,13 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     return stepsValid
   }
 
-  function save(form: FormData) {
+  function save() {
     const input = {
       name,
       outlineMarkdown: outline,
       exclusiveRun: exclusive,
       steps: stepEditor.current?.getSteps() ?? [],
-      toolIds: form.getAll('tool').map(String),
+      toolIds,
     }
     return initial
       ? editCase(project.id, initial.id, { ...input, expectedRevision: initial.revision })
@@ -156,27 +158,12 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   ) : retryingTools ? (
                     <p role="status">불러오는 중</p>
                   ) : (
-                    <div className="flex min-w-0 flex-col gap-2">
-                      {available.data?.map((tool) => (
-                        <label className="flex min-w-0 items-start gap-2" key={tool.id}>
-                          <input
-                            type="checkbox"
-                            name="tool"
-                            value={tool.id}
-                            defaultChecked={initial?.toolIds.includes(tool.id)}
-                            aria-disabled={saving || undefined}
-                            className="mt-0.5 shrink-0"
-                            onClick={(event) => {
-                              if (saving) event.preventDefault()
-                            }}
-                            onKeyDown={(event) => {
-                              if (saving && event.key === ' ') event.preventDefault()
-                            }}
-                          />
-                          <span className="min-w-0 [overflow-wrap:anywhere]">{tool.name}</span>
-                        </label>
-                      ))}
-                    </div>
+                    <ToolPicker
+                      tools={available.data ?? []}
+                      selectedIds={toolIds}
+                      onChange={setToolIds}
+                      saving={saving}
+                    />
                   )}
                 </fieldset>
               </CatalogCard>
