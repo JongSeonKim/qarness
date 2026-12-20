@@ -6,6 +6,7 @@ import { projectList } from '@/api/catalog'
 import { proposalDetail } from '@/api/proposals'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { ProjectContext } from '@/app/project-context'
+import { proposalSearch } from '@/features/proposals/proposal-search'
 
 const storagePrefix = 'qarness-web:project:'
 
@@ -48,10 +49,9 @@ function addressReference(
   search: Record<string, unknown>,
   proposalProjectId: string | undefined,
 ): AddressRef | null {
-  if (includesRoute(catalogListRoutes, routeId)) {
+  if (includesRoute(catalogListRoutes, routeId) || includesRoute(catalogEditRoutes, routeId)) {
     const key = searchString(search, 'project')
-    if (key) return { kind: 'key', value: key }
-    return null
+    return key ? { kind: 'key', value: key } : null
   }
   if (includesRoute(catalogDetailRoutes, routeId)) {
     const key = searchString(search, 'project')
@@ -59,10 +59,6 @@ function addressReference(
     const id = searchString(search, 'projectId')
     if (id) return { kind: 'id', value: id }
     return null
-  }
-  if (includesRoute(catalogEditRoutes, routeId)) {
-    const key = searchString(search, 'project')
-    return key ? { kind: 'key', value: key } : null
   }
   if (routeId === '/proposals/') {
     const id = searchString(search, 'project')
@@ -80,13 +76,7 @@ function isListScreen(routeId: string | null) {
 }
 
 function proposalListSearch(search: Record<string, unknown>, projectId: string) {
-  const tab: 'pending' | 'decided' = searchString(search, 'tab') === 'decided' ? 'decided' : 'pending'
-  const entityValue = searchString(search, 'entity')
-  let entity: 'tc' | 'tool' | undefined
-  if (entityValue === 'tc' || entityValue === 'tool') entity = entityValue
-  const submitterValue = searchString(search, 'submitterKind')
-  let submitterKind: 'author_agent' | 'review_agent' | undefined
-  if (submitterValue === 'author_agent' || submitterValue === 'review_agent') submitterKind = submitterValue
+  const { tab, entity, submitterKind } = proposalSearch(search)
   return { project: projectId, tab, entity, submitterKind }
 }
 
