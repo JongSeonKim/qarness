@@ -13,6 +13,7 @@ import pytest
 from deploy import preview
 from tests.fixtures.preview_postgres import DATABASE, INSTALLER_PASSWORD, ROOT_PASSWORD
 from tests.support.console_accounts import ADMIN_EMAIL, PASSWORD
+from tests.support.preview_security import FakeSecurity
 
 if TYPE_CHECKING:
     from tests.fixtures.preview_postgres import PreviewPostgres
@@ -59,47 +60,27 @@ raise SystemExit(asyncio.run(run()))
 """
 
 
-class FakeKeychain:
-    def __init__(self) -> None:
-        self.items = {
-            preview.INSTALLER_PASSWORD: INSTALLER_PASSWORD,
-            preview.S3_KEY_ID: 'fixture-key-id',
-            preview.S3_SECRET: 'fixture-secret-key',
-        }
-        self.writes = 0
-
-    def read(self, name: str) -> str | None:
-        return self.items.get(name)
-
-    def require(self, name: str) -> str:
-        return self.items[name]
-
-    def store(self, name: str, value: str) -> None:
-        self.writes += 1
-        self.items[name] = value
-
-
-@pytest.fixture
-async def prepared_preview(
-    preview_postgres: PreviewPostgres, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> FakeKeychain:
-    """Prepare access twice through the command and its database connection."""
-    server = preview_postgres
-    keychain = FakeKeychain()
+async def _prepare(
+    server: PreviewPostgres,
+    monkeypatch: pytest.MonkeyPatch,
+    security: FakeSecurity,
+    *,
+    host: str = 'localhost',
+    ca: Path | None = None,
+    app_host: str | None = None,
+    app_connection_error: OSError | None = None,
+) -> int:
     target = replace(preview.read_target(preview.CONFIG_FILE), database=DATABASE)
-    monkeypatch.setattr(preview, 'read_target', lambda _: target)
-    monkeypatch.setattr(preview, 'Keychain', lambda: keychain)
-    monkeypatch.setattr(preview, 'check_storage', lambda *_: None)
-
-    db_host = 'localhost'
     connect = asyncpg.connect
 
     async def connect_to_test_server(**kwargs: object) -> asyncpg.Connection:
         assert kwargs['host'] == target.host and kwargs['port'] == 5432
         role, _, ref = str(kwargs['user']).partition('.')
         assert ref == target.ref
+        if role == preview.PREVIEW_APP_ROLE and app_connection_error:
+            raise app_connection_error
         return await connect(
-            host=db_host,
+            host=(app_host or host) if role == preview.PREVIEW_APP_ROLE else host,
             port=server.port,
             user=role,
             database=DATABASE,
@@ -108,24 +89,34 @@ async def prepared_preview(
             timeout=3,
         )
 
-    # Only the socket address and Supavisor's role routing are substituted.
-    # TLS and password authentication run against the real temporary server.
+    # Substitute only the OS, S3 and Supavisor routing boundaries.
     with monkeypatch.context() as routing:
         routing.setattr(preview.asyncpg, 'connect', connect_to_test_server)
-        for host, ca in [('localhost', server.wrong_ca), ('127.0.0.1', server.ca)]:
-            db_host = host
-            assert await asyncio.to_thread(preview.main, ['prepare', '--ca-file', str(ca)]) == 1
-            assert capsys.readouterr().err == 'database: failed\n'
-            assert keychain.writes == 0
-        db_host = 'localhost'
-        for _ in range(2):
-            assert await asyncio.to_thread(preview.main, ['prepare', '--ca-file', str(server.ca)]) == 0
-        captured = capsys.readouterr()
-        assert captured.out.count('private bucket and app role verified') == 2
-        assert keychain.writes == 1
-        assert all(value not in captured.out + captured.err for value in keychain.items.values())
+        routing.setattr(preview, 'read_target', lambda _: target)
+        routing.setattr(preview, 'run', security)
+        routing.setattr(preview, 'check_storage', lambda *_: None)
+        routing.setattr(preview, 'CA_FILE', ca or server.ca)
+        return await asyncio.to_thread(preview.main, ['prepare'])
 
-    return keychain
+
+@pytest.fixture
+async def prepared_preview(
+    preview_postgres: PreviewPostgres, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> FakeSecurity:
+    """Prepare access twice through the command and its database connection."""
+    server = preview_postgres
+    security = FakeSecurity(INSTALLER_PASSWORD)
+    for host, ca in [('localhost', server.wrong_ca), ('127.0.0.1', server.ca)]:
+        assert await _prepare(server, monkeypatch, security, host=host, ca=ca) == 1
+        assert capsys.readouterr().err == 'database: failed\n'
+        assert security.writes == 0
+    for _ in range(2):
+        assert await _prepare(server, monkeypatch, security) == 0
+    captured = capsys.readouterr()
+    assert captured.out.count('private bucket and app role verified') == 2
+    assert security.writes == 1
+    assert all(value not in captured.out + captured.err for value in security.items.values())
+    return security
 
 
 def _command(
@@ -166,7 +157,7 @@ def _command(
     assert result.returncode == code, result.stdout + result.stderr
 
 
-async def test_preview_access(preview_postgres: PreviewPostgres, prepared_preview: FakeKeychain) -> None:
+async def test_preview_access(preview_postgres: PreviewPostgres, prepared_preview: FakeSecurity) -> None:
     """Require TLS at the product entry points and exercise privileges after each baseline install."""
     server = preview_postgres
     keychain = prepared_preview
@@ -216,19 +207,42 @@ async def test_preview_access(preview_postgres: PreviewPostgres, prepared_previe
         command(web, app_settings, 'localhost', server.ca, code=0, stdin=PASSWORD + '\n')
 
 
-async def test_preview_role_isolation(preview_postgres: PreviewPostgres, prepared_preview: FakeKeychain) -> None:
+async def test_preview_role_isolation(
+    preview_postgres: PreviewPostgres, prepared_preview: FakeSecurity, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Deny schema changes and extra table operations to the app and all access to other roles."""
     server = preview_postgres
     app_password = prepared_preview.items[preview.APP_PASSWORD]
     _command(server, [sys.executable, '-m', 'alembic', 'upgrade', 'head'], {}, code=0)
+    installer = await server.connect('postgres', INSTALLER_PASSWORD)
+    try:
+        await installer.execute(
+            f'CREATE TABLE {preview.PREVIEW_SCHEMA}.created_after_install (id int PRIMARY KEY);'
+            'CREATE TABLE public.outside_preview (id int PRIMARY KEY);'
+            f'REVOKE DELETE ON {preview.PREVIEW_SCHEMA}.project FROM {preview.PREVIEW_APP_ROLE};'
+            f'GRANT TRUNCATE ON {preview.PREVIEW_SCHEMA}.project TO {preview.PREVIEW_APP_ROLE};'
+        )
+    finally:
+        await installer.close()
     application = await server.connect(preview.PREVIEW_APP_ROLE, app_password)
     try:
         assert await application.fetchval('SELECT current_schema()') == preview.PREVIEW_SCHEMA
+        # New tables inherit the grants; another prepare reconciles existing tables.
+        await application.execute('INSERT INTO created_after_install VALUES (1)')
+        assert await application.fetchval('SELECT id FROM created_after_install') == 1
+        await application.execute('UPDATE created_after_install SET id = 2')
+        assert await application.fetchval('DELETE FROM created_after_install RETURNING id') == 2
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await application.execute('DELETE FROM project WHERE false')
+        assert await _prepare(server, monkeypatch, prepared_preview) == 0
+        assert await application.execute('DELETE FROM project WHERE false') == 'DELETE 0'
+        assert await application.fetchval("SELECT has_table_privilege('project', 'REFERENCES')") is False
+        assert await application.fetchval("SELECT has_table_privilege('project', 'TRIGGER')") is False
         for statement in (
             'CREATE TABLE forbidden (id int)',
             'ALTER TABLE project ADD COLUMN forbidden int',
-            'DELETE FROM audit',
-            'UPDATE instance SET instance_id = instance_id',
+            'TRUNCATE project',
+            'SELECT * FROM public.outside_preview',
             "SELECT nextval('evidence_rule_revision_seq')",
         ):
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
@@ -242,7 +256,45 @@ async def test_preview_role_isolation(preview_postgres: PreviewPostgres, prepare
             async with root.transaction():
                 await root.execute(f'SET LOCAL ROLE {role}')
                 with pytest.raises(asyncpg.InsufficientPrivilegeError):
-                    await root.execute('SELECT * FROM qarness_preview.project')
+                    await root.execute(f'SELECT * FROM {preview.PREVIEW_SCHEMA}.project')
         assert await root.fetchval("SELECT to_regclass('public.alembic_version')") is None
     finally:
         await root.close()
+
+
+async def test_preview_recovers_app_password(
+    preview_postgres: PreviewPostgres,
+    prepared_preview: FakeSecurity,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Recover a lost or stale password and leave valid credentials intact on connection errors."""
+    server = preview_postgres
+    security = prepared_preview
+    original = security.items.pop(preview.APP_PASSWORD)
+    assert await _prepare(server, monkeypatch, security) == 0
+    recovered = security.items[preview.APP_PASSWORD]
+    assert recovered != original and security.writes == 2
+    security.items[preview.APP_PASSWORD] = original
+    assert await _prepare(server, monkeypatch, security) == 0
+    current = security.items[preview.APP_PASSWORD]
+    assert current not in (original, recovered) and security.writes == 3
+
+    assert await _prepare(server, monkeypatch, security, app_host='127.0.0.1') == 1
+    assert await _prepare(server, monkeypatch, security, app_connection_error=ConnectionError('fixture outage')) == 1
+    assert security.items[preview.APP_PASSWORD] == current and security.writes == 3
+    assert await _prepare(server, monkeypatch, security) == 0
+
+    captured = capsys.readouterr()
+    assert captured.err == 'database: failed\ndatabase: failed\n'
+    assert all(secret not in captured.out + captured.err for secret in (original, recovered, current))
+
+    root = await server.connect('fixture_root', ROOT_PASSWORD)
+    try:
+        await root.execute(f'ALTER ROLE {preview.PREVIEW_APP_ROLE} CREATEDB')
+    finally:
+        await root.close()
+    security.items.pop(preview.APP_PASSWORD)
+    assert await _prepare(server, monkeypatch, security) == 1
+    assert capsys.readouterr().err == 'database: existing_role_mismatch\n'
+    assert security.writes == 3

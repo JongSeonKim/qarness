@@ -11,9 +11,6 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import AdaptedConnection
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-PREVIEW_SCHEMA = 'qarness_preview'
-PREVIEW_APP_ROLE = 'qarness_preview_app'
-
 
 def verified_database_tls(ca_file: Path) -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)

@@ -410,36 +410,6 @@ def upgrade() -> None:
         ),
     )
     seed_instance()
-    grant_preview_app_access()
-
-
-def grant_preview_app_access() -> None:
-    from backend.core.conf import settings
-    from backend.database.connection import PREVIEW_APP_ROLE, PREVIEW_SCHEMA
-
-    if settings.DATABASE_SCHEMA != PREVIEW_SCHEMA:
-        return
-
-    # Runtime access follows the operations in the controller and admin CLI.
-    # No runtime insert uses a sequence, and the baseline seeds are installer-owned.
-    for privileges, tables in (
-        (
-            'SELECT',
-            'alembic_version, instance, permission, role, role_permission, guide, evidence_rule, '
-            'account_permission, project_deletion',
-        ),
-        (
-            'SELECT, INSERT',
-            'audit, agent_profile, tool_revision, tc_revision, tc_revision_step, '
-            'tc_revision_tool, proposal_decision, request_replay',
-        ),
-        ('SELECT, INSERT, UPDATE', 'account, author_key, session, project, tool, tc, proposal'),
-        ('SELECT, INSERT, DELETE', 'account_role, account_project, login_failure, sut_target'),
-        # SELECT FOR UPDATE needs UPDATE on at least one column. The singleton
-        # constraint prevents changes to the granted column's value.
-        ('UPDATE (singleton)', 'instance'),
-    ):
-        op.execute(f'GRANT {privileges} ON TABLE {tables} TO {PREVIEW_APP_ROLE}')
 
 
 def downgrade() -> None:

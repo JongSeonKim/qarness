@@ -66,3 +66,27 @@ def test_http_public_origin_requires_full_build_commit(monkeypatch: pytest.Monke
     monkeypatch.setenv('BUILD_COMMIT', 'a' * 7)
     with pytest.raises(ValidationError, match='BUILD_COMMIT'):
         Settings.from_environment()
+
+
+def test_non_default_database_schema_requires_ca(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Require verified TLS for a custom schema, including without a public HTTP origin."""
+    from backend.core.conf import Settings
+
+    monkeypatch.setenv('DATABASE_SCHEMA', 'sample_qa')
+    monkeypatch.delenv('DATABASE_SSL_CA_FILE', raising=False)
+    with pytest.raises(ValidationError, match='DATABASE_SSL_CA_FILE'):
+        Settings.from_environment()
+
+    monkeypatch.setenv('DATABASE_SSL_CA_FILE', '/test/ca.crt')
+    assert Settings.from_environment().DATABASE_SCHEMA == 'sample_qa'
+
+
+@pytest.mark.parametrize('name', ['two schemas', 'schema,public', '"quoted"', '0schema', 's' * 64, 'schema\n'])
+def test_database_schema_requires_safe_identifier(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject SQL fragments and names PostgreSQL would truncate."""
+    from backend.core.conf import Settings
+
+    monkeypatch.setenv('DATABASE_SCHEMA', name)
+    monkeypatch.setenv('DATABASE_SSL_CA_FILE', '/test/ca.crt')
+    with pytest.raises(ValidationError, match='DATABASE_SCHEMA'):
+        Settings.from_environment()

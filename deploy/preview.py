@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import ctypes
 import logging
 import re
 import secrets
@@ -14,6 +13,7 @@ from dataclasses import dataclass
 from hashlib import pbkdf2_hmac, sha256
 from hmac import digest
 from pathlib import Path
+from subprocess import CompletedProcess, TimeoutExpired, run
 from typing import TYPE_CHECKING, Never
 
 import asyncpg
@@ -21,18 +21,16 @@ import boto3
 
 from botocore.config import Config
 
-from backend.database.connection import (
-    PREVIEW_APP_ROLE,
-    PREVIEW_SCHEMA,
-    configure_database_session,
-    verified_database_tls,
-)
+from backend.database.connection import configure_database_session, verified_database_tls
 
 if TYPE_CHECKING:
     from ssl import SSLContext
 
 CONFIG_FILE = Path(__file__).with_suffix('.toml')
-CA_FILE = Path('~/.config/qarness/supabase-preview-ca.crt')
+CA_FILE = Path(__file__).with_name('supabase-root-2021-ca.crt')
+PREVIEW_SCHEMA = 'qarness_preview'
+PREVIEW_APP_ROLE = 'qarness_preview_app'
+SECURITY = '/usr/bin/security'
 INSTALLER_ROLE = 'postgres'
 INSTALLER_PASSWORD = 'qarness-preview-db-installer-password'
 APP_PASSWORD = 'qarness-preview-db-app-password'
@@ -50,56 +48,24 @@ class CommandParser(argparse.ArgumentParser):
 
 
 class Keychain:
-    """Use Security.framework in-process so credentials never become arguments."""
+    """Use macOS Security CLI access and keep the password out of argv."""
 
-    def __init__(self) -> None:
-        if sys.platform != 'darwin':
-            raise PreviewError('keychain: macos_required')
-        security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
-        pointer = ctypes.c_void_p
-        length = ctypes.c_uint32
-        size_pointer = ctypes.POINTER(length)
-        data_pointer = ctypes.POINTER(pointer)
-        self.find = security.SecKeychainFindGenericPassword
-        self.find.argtypes = (
-            pointer,
-            length,
-            ctypes.c_char_p,
-            length,
-            ctypes.c_char_p,
-            size_pointer,
-            data_pointer,
-            pointer,
-        )
-        self.free = security.SecKeychainItemFreeContent
-        self.free.argtypes = (pointer, pointer)
-        self.add = security.SecKeychainAddGenericPassword
-        self.add.argtypes = (
-            pointer,
-            length,
-            ctypes.c_char_p,
-            length,
-            ctypes.c_char_p,
-            length,
-            ctypes.c_char_p,
-            pointer,
-        )
+    def _run(self, *args: str, input_bytes: bytes = b'') -> CompletedProcess[bytes]:
+        try:
+            return run([SECURITY, *args], input=input_bytes, capture_output=True, timeout=10, check=False)
+        except OSError, TimeoutExpired:
+            raise PreviewError('keychain: command_failed') from None
 
     def read(self, name: str) -> str | None:
-        service = name.encode()
-        size = ctypes.c_uint32()
-        data = ctypes.c_void_p()
-        status = self.find(None, len(service), service, 0, None, ctypes.byref(size), ctypes.byref(data), None)
-        if status == -25300:  # errSecItemNotFound
+        result = self._run('find-generic-password', '-s', name, '-w')
+        if result.returncode == 44:
             return None
-        if status:
+        if result.returncode:
             raise PreviewError('keychain: read_failed')
         try:
-            value = ctypes.string_at(data, size.value).decode('utf-8')
+            value = result.stdout.removesuffix(b'\n').decode('utf-8')
         except UnicodeError:
             raise PreviewError('keychain: invalid_value') from None
-        finally:
-            self.free(None, data)
         if not value:
             raise PreviewError('keychain: invalid_value')
         return value
@@ -110,10 +76,11 @@ class Keychain:
             raise PreviewError(f'keychain: item_missing ({name})')
         return value
 
-    def store(self, name: str, value: str) -> None:
-        service = name.encode()
-        data = value.encode()
-        if self.add(None, len(service), service, len(service), service, len(data), data, None):
+    def store_app_password(self, value: str) -> None:
+        command = f'add-generic-password -U -a qarness-preview -s {APP_PASSWORD} -w {value}\n'
+        result = self._run('-i', input_bytes=command.encode())
+        # The interactive process can exit normally even if its command failed.
+        if result.returncode or self.read(APP_PASSWORD) != value:
             raise PreviewError('keychain: write_failed')
 
 
@@ -229,6 +196,33 @@ def scram_verifier(password: str) -> str:
     )
 
 
+async def ensure_app_password(
+    connection: asyncpg.Connection, target: Target, tls: SSLContext, keychain: Keychain, *, role_exists: bool
+) -> str | None:
+    password = keychain.read(APP_PASSWORD)
+    if role_exists and password is not None:
+        try:
+            await check_app_login(target, password, tls)
+        except asyncpg.InvalidPasswordError:
+            password = None
+        else:
+            return None
+
+    if password is None:
+        password = secrets.token_hex(32)
+        # Keep the replacement in Keychain if the SQL transaction has to be retried.
+        keychain.store_app_password(password)
+
+    # PostgreSQL role DDL does not accept a bind parameter for the password.
+    # Only the SCRAM verifier enters the SQL text.
+    verifier = scram_verifier(password)
+    if role_exists:
+        await connection.execute(f"ALTER ROLE {PREVIEW_APP_ROLE} PASSWORD '{verifier}'")
+    else:
+        await connection.execute(f"CREATE ROLE {PREVIEW_APP_ROLE} LOGIN NOINHERIT PASSWORD '{verifier}'")
+    return password
+
+
 async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, installer_password: str) -> None:
     connection = await connect_database(target, INSTALLER_ROLE, installer_password, tls)
     try:
@@ -265,35 +259,37 @@ async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, 
                 PREVIEW_APP_ROLE,
                 INSTALLER_ROLE,
             )
-            password = keychain.read(APP_PASSWORD)
-            if role_is_safe is not None:
-                if not role_is_safe or schema is None or password is None:
-                    raise PreviewError('database: existing_role_mismatch')
-                await check_app_login(target, password, tls)
-            else:
-                if password is None:
-                    password = secrets.token_hex(32)
-                    # Retain the password if the database transaction has to be retried.
-                    keychain.store(APP_PASSWORD, password)
-                # PostgreSQL cannot bind a parameter in CREATE ROLE. Only a
-                # SCRAM verifier, never the password, enters the SQL text.
-                verifier = scram_verifier(password)
-                await connection.execute(f"CREATE ROLE {PREVIEW_APP_ROLE} LOGIN NOINHERIT PASSWORD '{verifier}'")
+            if role_is_safe is not None and (not role_is_safe or schema is None):
+                raise PreviewError('database: existing_role_mismatch')
+            changed_password = await ensure_app_password(
+                connection, target, tls, keychain, role_exists=role_is_safe is not None
+            )
             if schema is None:
                 await connection.execute(f'CREATE SCHEMA {PREVIEW_SCHEMA}')
                 comment = await connection.fetchval('SELECT quote_literal($1::text)', target.schema_comment)
                 await connection.execute(f'COMMENT ON SCHEMA {PREVIEW_SCHEMA} IS {comment}')
             await connection.execute(
-                f'REVOKE ALL ON SCHEMA {PREVIEW_SCHEMA} FROM PUBLIC, anon, authenticated, {PREVIEW_APP_ROLE}'
+                f"""
+                REVOKE ALL ON SCHEMA {PREVIEW_SCHEMA} FROM PUBLIC, anon, authenticated, {PREVIEW_APP_ROLE};
+                GRANT USAGE ON SCHEMA {PREVIEW_SCHEMA} TO {PREVIEW_APP_ROLE};
+                REVOKE ALL ON ALL TABLES IN SCHEMA {PREVIEW_SCHEMA} FROM {PREVIEW_APP_ROLE};
+                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {PREVIEW_SCHEMA} TO {PREVIEW_APP_ROLE};
+                ALTER DEFAULT PRIVILEGES FOR ROLE {INSTALLER_ROLE} IN SCHEMA {PREVIEW_SCHEMA}
+                    REVOKE ALL ON TABLES FROM {PREVIEW_APP_ROLE};
+                ALTER DEFAULT PRIVILEGES FOR ROLE {INSTALLER_ROLE} IN SCHEMA {PREVIEW_SCHEMA}
+                    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {PREVIEW_APP_ROLE};
+                """
             )
-            await connection.execute(f'GRANT USAGE ON SCHEMA {PREVIEW_SCHEMA} TO {PREVIEW_APP_ROLE}')
             database = await connection.fetchval('SELECT quote_ident(current_database())')
             await connection.execute(
                 f'ALTER ROLE {PREVIEW_APP_ROLE} IN DATABASE {database} SET search_path TO {PREVIEW_SCHEMA}'
             )
             await check_database_session(connection, PREVIEW_SCHEMA)
-        if role_is_safe is None:
-            await check_app_login(target, password, tls)
+        if changed_password is not None:
+            try:
+                await check_app_login(target, changed_password, tls)
+            except asyncpg.InvalidPasswordError:
+                raise PreviewError('database: app_authentication_failed_after_password_change') from None
     finally:
         await connection.close()
 
@@ -301,15 +297,14 @@ async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, 
 def main(argv: list[str] | None = None) -> int:
     parser = CommandParser(description=__doc__)
     parser.add_argument('command', choices=['prepare'])
-    parser.add_argument('--ca-file', type=Path, default=CA_FILE, help='Supabase root CA PEM file')
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
     previous_logging = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     step = 'config'
     try:
         target = read_target(CONFIG_FILE)
         step = 'tls'
-        tls = verified_database_tls(args.ca_file.expanduser())
+        tls = verified_database_tls(CA_FILE)
         step = 'keychain'
         keychain = Keychain()
         installer_password = keychain.require(INSTALLER_PASSWORD)

@@ -16,7 +16,7 @@ from backend.app.system import model as system_models  # ruff:ignore[unused-impo
 from backend.app.user import model as user_models  # ruff:ignore[unused-import]
 from backend.core.conf import settings
 from backend.database.base import Base
-from backend.database.connection import PREVIEW_SCHEMA, configure_database_schema, database_connect_args
+from backend.database.connection import configure_database_schema, database_connect_args
 from backend.database.db import create_database_url
 
 if TYPE_CHECKING:
@@ -34,10 +34,10 @@ def run_migrations(connection: Connection) -> None:
     )
     with context.begin_transaction():
         if (
-            settings.DATABASE_SCHEMA == PREVIEW_SCHEMA
-            and connection.scalar(text('SELECT pg_catalog.current_schema()')) != PREVIEW_SCHEMA
+            settings.DATABASE_SCHEMA != 'public'
+            and connection.scalar(text('SELECT pg_catalog.current_schema()')) != settings.DATABASE_SCHEMA
         ):
-            raise RuntimeError('Preview migration requires the preview database schema')
+            raise RuntimeError('Migration connection does not use DATABASE_SCHEMA')
         context.run_migrations()
 
 
@@ -61,8 +61,9 @@ if context.is_offline_mode():
         url=database_url, target_metadata=target_metadata, literal_binds=True, dialect_opts={'paramstyle': 'named'}
     )
     with context.begin_transaction():
-        if settings.DATABASE_SCHEMA == PREVIEW_SCHEMA:
-            context.execute('SET search_path TO qarness_preview')
+        if settings.DATABASE_SCHEMA != 'public':
+            schema = context.get_context().dialect.identifier_preparer.quote_identifier(settings.DATABASE_SCHEMA)
+            context.execute(f'SET search_path TO {schema}')
         context.run_migrations()
 elif (connection := context.config.attributes.get('connection')) is not None:
     run_migrations(connection)
