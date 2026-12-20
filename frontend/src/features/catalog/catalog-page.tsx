@@ -7,6 +7,7 @@ import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
@@ -17,7 +18,6 @@ import {
   CatalogFailureNotice,
   type CatalogKind,
   CatalogLoadingNotice,
-  CatalogNotice,
   CatalogProjectNotices,
   CatalogRefusalNotice,
 } from './catalog-notice'
@@ -220,7 +220,7 @@ function CatalogItems({
     content = <CatalogLoadingNotice />
   } else if (active.data.length === 0) {
     content = (
-      <CatalogNotice
+      <EmptyNotice
         icon={InboxIcon}
         title={kind === 'tc' ? '이 프로젝트에 TC가 없습니다.' : '등록된 Tool이 없습니다'}
         description={

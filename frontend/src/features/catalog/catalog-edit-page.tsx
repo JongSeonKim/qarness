@@ -3,9 +3,10 @@ import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
+import { EmptyNotice } from '@/ui/empty-notice'
 
 import { CatalogEditHeading } from './catalog-form'
-import { CatalogMissingItemNotice, CatalogNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
+import { CatalogMissingItemNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
 import { refusalNotice } from './catalog-refusal'
 
 interface CatalogEditQuery {
@@ -18,16 +19,16 @@ interface CatalogEditQuery {
 }
 
 function EditLoadingNotice() {
-  return <CatalogNotice icon={Clock} title="불러오는 중" role="status" bordered={false} />
+  return <EmptyNotice icon={Clock} title="불러오는 중" role="status" bordered={false} />
 }
 
 function EditFailureNotice({ onRetry }: { onRetry: (event: MouseEvent<HTMLButtonElement>) => void }) {
   return (
-    <CatalogNotice
+    <EmptyNotice
       icon={TriangleAlert}
       title="불러오지 못했습니다."
       role="alert"
-      failure
+      titleClassName="text-red-700"
       action={
         <Button variant="outline" type="button" onClick={onRetry}>
           다시 시도

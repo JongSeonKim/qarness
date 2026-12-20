@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CalendarDays, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { CalendarDays, Clock, InboxIcon, Search, TriangleAlert } from 'lucide-react'
+import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
@@ -8,7 +8,7 @@ import { auditEvents, type AuditFilters } from '@/api/operations'
 import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -94,46 +94,6 @@ function failureDescription(error: Error) {
     if (error.code === 'INVALID_PAYLOAD') return '필터 값과 기간을 확인하세요.'
   }
   return '연결 상태를 확인한 뒤 목록을 다시 불러오세요.'
-}
-
-function AuditNotice({
-  icon: Icon,
-  title,
-  description,
-  role,
-  failure = false,
-  action,
-}: {
-  icon: LucideIcon
-  title: string
-  description?: string
-  role?: 'alert' | 'status'
-  failure?: boolean
-  action?: ReactNode
-}) {
-  const heading = (
-    <>
-      <EmptyTitle className={failure ? 'text-red-700' : undefined}>{title}</EmptyTitle>
-      {description && <EmptyDescription>{description}</EmptyDescription>}
-    </>
-  )
-  return (
-    <Empty className="border border-solid">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon aria-hidden="true" />
-        </EmptyMedia>
-        {role ? (
-          <div role={role} className="flex flex-col items-center gap-4">
-            {heading}
-          </div>
-        ) : (
-          heading
-        )}
-      </EmptyHeader>
-      {action && <EmptyContent>{action}</EmptyContent>}
-    </Empty>
-  )
 }
 
 function projectLabels(projects: { id: string; key: string; name: string }[]) {
@@ -522,7 +482,7 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
           </p>
         )}
         {query.isPending && !retrying && (
-          <AuditNotice
+          <EmptyNotice
             icon={Clock}
             title="불러오는 중"
             description="목록이 표시될 때까지 잠시 기다려 주세요."
@@ -530,12 +490,12 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
           />
         )}
         {failure && (
-          <AuditNotice
+          <EmptyNotice
             icon={TriangleAlert}
             title="불러오지 못했습니다."
             description={failureDescription(failure)}
             role="alert"
-            failure
+            titleClassName="text-red-700"
             action={
               <Button
                 variant="outline"
@@ -553,15 +513,15 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
           (items.length > 0 ? (
             <AuditTable items={items} reference={reference} users={userEmails} copy={(id) => void copy(id)} />
           ) : (
-            <AuditNotice icon={InboxIcon} title="조건에 맞는 감사 기록이 없습니다." />
+            <EmptyNotice icon={InboxIcon} title="조건에 맞는 감사 기록이 없습니다." />
           ))}
         {hasResults && nextPageError && (
-          <AuditNotice
+          <EmptyNotice
             icon={TriangleAlert}
             title="불러오지 못했습니다."
             description={failureDescription(query.error)}
             role="alert"
-            failure
+            titleClassName="text-red-700"
             action={
               <Button
                 variant="outline"
