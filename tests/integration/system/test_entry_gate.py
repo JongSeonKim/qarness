@@ -1,7 +1,7 @@
 import asyncio
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -144,25 +144,43 @@ async def test_evidence_marker_accepts_a_slow_storage_response() -> None:
         response.result()
 
 
-@pytest.mark.usefixtures('isolated_db')
 async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail the entry check when the storage probe outlasts the shared deadline."""
+    """Cancel a stalled storage probe three seconds after the database check started."""
+    loop = asyncio.get_running_loop()
+    started = clock = loop.time()
+    monkeypatch.setattr(loop, 'time', lambda: clock)
+    monkeypatch.setattr(entry_gate, 'async_db_session', nullcontext)
+    monkeypatch.setattr(entry_gate, 'begin_read_snapshot', AsyncMock())
 
-    async def wait_for_storage(*_args: object) -> None:
-        await asyncio.Event().wait()
+    def read_database(_db: object) -> entry_gate.EntryState:
+        nonlocal clock
+        clock = started + 1
+        return entry_gate.EntryState.READY
 
-    read_storage = AsyncMock(side_effect=wait_for_storage)
-    monkeypatch.setattr(evidence_storage, 'check_evidence_storage', read_storage)
-    monkeypatch.setattr(entry_gate, '_warned_resources', set())
-    app = registrar.register_app(evidence_client=Mock())
+    async def process_ready_callbacks() -> None:
+        for _ in range(15):
+            await asyncio.sleep(0)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
-        async with asyncio.timeout(3.5):
-            response = await client.get('/ready')
+    monkeypatch.setattr(entry_gate, 'database_state', AsyncMock(side_effect=read_database))
+    read_storage = AsyncMock(side_effect=asyncio.Event().wait)
+    with _capture_isolation_warnings(monkeypatch) as isolation_warnings:
+        task = asyncio.create_task(entry_gate.read_entry_state(check_storage=read_storage))
+        try:
+            await process_ready_callbacks()
+            read_storage.assert_awaited_once()
+            clock = started + 2.99
+            await process_ready_callbacks()
+            assert not task.done()
 
-    read_storage.assert_awaited_once()
-    assert response.status_code == 503
-    assert response.json() == {'state': 'unavailable'}
+            clock = started + 3
+            await process_ready_callbacks()
+            assert task.done()
+            assert task.result() == entry_gate.EntryState.UNAVAILABLE
+            assert isolation_warnings == [('evidence_bucket', 'timeout')]
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 @pytest.mark.fresh_db

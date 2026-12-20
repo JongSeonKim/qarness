@@ -318,6 +318,7 @@ class Console:
                 if not transient:
                     failure = 'tls_verification_failed'
             except OSError, HTTPException:
+                failure = 'connection_failed'
                 transient = True
             except ValueError:
                 failure = reason
