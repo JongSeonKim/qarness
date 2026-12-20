@@ -85,6 +85,14 @@ export function CatalogEditLookup<T>({
   )
 }
 
+export interface CatalogProjectProps {
+  user: CurrentUser
+  project: ProjectView | null
+  projects: ProjectView[] | undefined
+  projectsError: unknown
+  missingProject: boolean
+}
+
 export function CatalogProjectPage({
   title,
   user,
@@ -93,13 +101,8 @@ export function CatalogProjectPage({
   projectsError,
   missingProject,
   children,
-}: {
+}: CatalogProjectProps & {
   title?: string
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
   children: (project: ProjectView) => ReactNode
 }) {
   return (

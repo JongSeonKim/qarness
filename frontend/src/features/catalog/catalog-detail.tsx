@@ -5,15 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { caseDetail, catalogDetailQueryKey, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
-import type {
-  CaseDetail,
-  CatalogItem,
-  CurrentUser,
-  ProjectView,
-  StepView,
-  ToolDetail,
-  ToolListItem,
-} from '@/api/schema.gen'
+import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -22,7 +14,7 @@ import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
-import { CatalogEditLookup, CatalogProjectPage } from './catalog-edit-page'
+import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from './catalog-edit-page'
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
 import {
@@ -31,6 +23,12 @@ import {
   useDetailNavigation,
   useRevisionTransition,
 } from './revision-navigation'
+
+interface DetailPageProps extends CatalogProjectProps {
+  revision: number | undefined
+  from: number | undefined
+  to: number | undefined
+}
 
 export function CaseDetailPage({
   user,
@@ -42,17 +40,7 @@ export function CaseDetailPage({
   revision,
   from,
   to,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
-  caseId: string
-  revision: number | undefined
-  from: number | undefined
-  to: number | undefined
-}) {
+}: DetailPageProps & { caseId: string }) {
   const revisionTransitionRef = useRevisionTransition()
   return (
     <CatalogProjectPage
@@ -133,17 +121,7 @@ export function ToolDetailPage({
   revision,
   from,
   to,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
-  toolId: string
-  revision: number | undefined
-  from: number | undefined
-  to: number | undefined
-}) {
+}: DetailPageProps & { toolId: string }) {
   const revisionTransitionRef = useRevisionTransition()
   return (
     <CatalogProjectPage

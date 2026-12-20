@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/catalog'
-import type { CurrentUser, ProjectView, ToolDetail } from '@/api/schema.gen'
+import type { ProjectView, ToolDetail } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
+import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -226,19 +226,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   )
 }
 
-export function ToolCreatePage({
-  user,
-  project,
-  projects,
-  projectsError,
-  missingProject,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
-}) {
+export function ToolCreatePage({ user, project, projects, projectsError, missingProject }: CatalogProjectProps) {
   return (
     <CatalogProjectPage
       title="새 Tool"
@@ -277,12 +265,7 @@ export function ToolEditPage({
   projectsError,
   missingProject,
   toolId,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
+}: CatalogProjectProps & {
   toolId: string
 }) {
   return (

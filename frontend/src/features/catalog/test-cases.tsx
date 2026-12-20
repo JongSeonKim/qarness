@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
-import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
+import type { CaseDetail, ProjectView } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
+import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
@@ -273,19 +273,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   )
 }
 
-export function CaseCreatePage({
-  user,
-  project,
-  projects,
-  projectsError,
-  missingProject,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
-}) {
+export function CaseCreatePage({ user, project, projects, projectsError, missingProject }: CatalogProjectProps) {
   return (
     <CatalogProjectPage
       title="새 TC"
@@ -324,12 +312,7 @@ export function CaseEditPage({
   projectsError,
   missingProject,
   caseId,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
+}: CatalogProjectProps & {
   caseId: string
 }) {
   return (
