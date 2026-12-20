@@ -24,6 +24,7 @@ from backend.database.connection import configure_database_session
 if TYPE_CHECKING:
     from ssl import SSLContext
 
+    from botocore.awsrequest import AWSRequest
     from mypy_boto3_s3 import S3Client
     from mypy_boto3_s3.type_defs import ObjectIdentifierTypeDef
 
@@ -153,7 +154,7 @@ def read_target(path: Path) -> Target:
 
 
 def storage_client(target: Target, key_id: str, secret: str) -> S3Client:
-    return boto3.client(
+    client = boto3.client(
         's3',
         endpoint_url=target.storage_url,
         region_name=target.region,
@@ -164,6 +165,13 @@ def storage_client(target: Target, key_id: str, secret: str) -> S3Client:
             s3={'addressing_style': 'path'}, connect_timeout=5, read_timeout=30, retries={'total_max_attempts': 1}
         ),
     )
+
+    def set_delete_objects_content_type(request: AWSRequest, **_: object) -> None:
+        # Supabase S3 requires an XML content type to parse the DeleteObjects body.
+        request.headers['Content-Type'] = 'application/xml'
+
+    client.meta.events.register('before-sign.s3.DeleteObjects', set_delete_objects_content_type)
+    return client
 
 
 def read_marker(client: S3Client, target: Target) -> bytes | None:
