@@ -2,7 +2,7 @@
 
 ## 제품 설명
 
-개발 저장소 `qarness`(`~/VscodeProjects/qarness`, GitHub `JongSeonKim/qarness`)는 `qarness-web` 컨트롤러 서버·웹 콘솔, 작성 Agent용 `author` MCP를 담는다. 컨트롤러와 콘솔은 QA 회차와 TC 실행·검토·확정을 관리하고, 작성 MCP는 카탈로그를 읽고 변경을 제안한다. 새 스택은 빈 데이터로 시작한다.
+개발 저장소 `qarness`(`~/VscodeProjects/qarness`, GitHub `JongSeonKim/qarness`)는 `qarness-web` 컨트롤러 서버·웹 콘솔, 작성 Agent용 `author` MCP를 담는다. 컨트롤러와 콘솔은 QA 회차와 TC 실행·검토·확정을 관리하고, 작성 MCP는 카탈로그를 읽고 변경을 제안한다.
 
 ## 요구사항
 
@@ -53,11 +53,17 @@
 
 에픽별 작업 범위는 스파인 「기능과 에픽 매핑」, 계층과 import 규칙은 [API 아키텍처](.agents/skills/qarness-web-api/references/architecture.md)를 따른다.
 
-## 구성 요소와 다른 저장소의 경계
+## 빌드와 게시
 
 컨트롤러 빌드·게시와 작성 MCP 패키징은 담당 스토리 계약을 따른다.
 
-`qarness-legacy`를 import하거나 상대 경로·서브모듈·Git 소스 의존성으로 연결하지 않는다. 옛 코드 저장소 `qarness-legacy`(`~/VscodeProjects/qarness-legacy`, `main@10eed96d`)는 읽기 전용이다. 새 요구에 맞고 구 데이터나 설치 상태 없이 독립적으로 시험할 수 있는 단위만 선별 이식한다.
+## 데이터와 호환성
+
+소유자가 정식 출시를 승인하기 전까지 로컬과 배포 환경의 데이터를 보존하지 않는다. 소유자가 보면서 쓰는 배포 환경은 첫 운영 배포로 보지 않는다.
+
+- DB 구조를 바꿀 때는 `0001_baseline.py`를 직접 고치고 DB와 증거 저장소를 비운 뒤 다시 만든다. 새 리비전이나 데이터 이관 코드를 추가하지 않는다.
+- 이전 API·저장 형식·설정을 위한 호환 코드와 대체 경로를 두지 않는다. 계약을 바꾸면 호출하는 쪽도 같은 변경에서 고친다.
+- 제품 기능인 TC·Tool 리비전, 회차 스냅샷, 증거, 감사 기록의 보존 규칙은 그대로 구현하고 시험한다.
 
 ## 로컬 스택
 
