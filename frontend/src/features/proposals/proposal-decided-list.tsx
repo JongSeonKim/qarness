@@ -5,19 +5,14 @@ import { Badge } from '@/ui/badge'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { entityLabels, stateBadgeVariants, stateLabels, submitterLabels } from './proposal-labels'
+import {
+  proposalTargetId,
+  proposalTargetText,
+  stateBadgeVariants,
+  stateLabels,
+  submitterLabels,
+} from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
-
-function targetText(item: ProposalSummary) {
-  const entity = entityLabels[item.entity]
-  if (item.operation === 'create') {
-    if (item.state !== 'approved') return `새 ${entity} · ${item.name}`
-    const key = item.applied?.key ?? item.name
-    return item.entity === 'tool' || key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
-  }
-  const key = item.targetKey ?? item.applied?.key ?? item.name
-  return item.entity === 'tool' || key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
-}
 
 export function DecidedProposalList({
   items,
@@ -58,7 +53,9 @@ export function DecidedProposalList({
                   {item.proposalKey}
                 </Link>
               </TableCell>
-              <TableCell className="break-words whitespace-normal">{targetText(item)}</TableCell>
+              <TableCell className="[overflow-wrap:anywhere] break-words whitespace-normal">
+                <DecidedTarget item={item} projectId={project.id} />
+              </TableCell>
               <TableCell className="whitespace-normal">
                 <div className="flex items-start gap-1">
                   <Badge variant={stateBadgeVariants[item.state] ?? 'neutral'}>{stateLabels[item.state]}</Badge>
@@ -87,5 +84,24 @@ export function DecidedProposalList({
         </TableBody>
       </Table>
     </div>
+  )
+}
+
+function DecidedTarget({ item, projectId }: { item: ProposalSummary; projectId: string }) {
+  const targetId = proposalTargetId(item)
+  const text = proposalTargetText(item)
+  if (!targetId) return text
+  const className = 'text-sm leading-5 underline'
+  if (item.entity === 'tc') {
+    return (
+      <Link to="/tcs/$caseId" params={{ caseId: targetId }} search={{ projectId }} className={className}>
+        {text}
+      </Link>
+    )
+  }
+  return (
+    <Link to="/tools/$toolId" params={{ toolId: targetId }} search={{ projectId }} className={className}>
+      {text}
+    </Link>
   )
 }

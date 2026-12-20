@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
@@ -9,6 +9,7 @@ import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catal
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
+import { ToolPicker } from '@/features/catalog/tool-picker'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
@@ -29,17 +30,54 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const [outlineOpen, setOutlineOpen] = useState(() => (initial?.outlineMarkdown ?? '').trim() !== '')
   const [outlinePreview, setOutlinePreview] = useState(false)
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
+  const [toolIds, setToolIds] = useState(() => [...new Set(initial?.toolIds ?? [])])
+  const showTools =
+    toolsFailed || retryingTools || !!available.data?.length || (available.data !== undefined && toolIds.length > 0)
+  const toolsWereShown = useRef(showTools)
+  const focusInTools = useRef(false)
   const [nameError, setNameError] = useState(false)
+  useEffect(() => {
+    const wasShown = toolsWereShown.current
+    toolsWereShown.current = showTools
+    if (!wasShown || showTools) return
+    const shouldRestore = focusInTools.current
+    focusInTools.current = false
+    if (!shouldRestore || !nameInput.current) return
+    const active = document.activeElement
+    if (active === document.body || active === document.documentElement) nameInput.current.focus()
+  }, [showTools])
+  useEffect(() => {
+    if (!showTools) return
+    const inside = (target: EventTarget | null) =>
+      target instanceof Element &&
+      (Boolean(toolsArea.current?.contains(target)) || target.closest('[data-tool-picker]') !== null)
+    focusInTools.current = inside(document.activeElement)
+    const handleFocus = (event: FocusEvent) => {
+      focusInTools.current = inside(event.target)
+    }
+    const handleBlur = (event: FocusEvent) => {
+      if (event.relatedTarget) {
+        focusInTools.current = inside(event.relatedTarget)
+        return
+      }
+      const target = event.target
+      queueMicrotask(() => {
+        if (target instanceof Element && target.isConnected) focusInTools.current = false
+      })
+    }
+    document.addEventListener('focusin', handleFocus)
+    document.addEventListener('focusout', handleBlur)
+    return () => {
+      document.removeEventListener('focusin', handleFocus)
+      document.removeEventListener('focusout', handleBlur)
+    }
+  }, [showTools])
 
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     setRetriedTools(true)
     toolsArea.current?.focus()
-    void available.refetch({ cancelRefetch: false }).then((result) => {
-      if (result.data?.length !== 0 || !nameInput.current) return
-      const active = document.activeElement
-      if (active === document.body || toolsArea.current?.contains(active)) nameInput.current.focus()
-    })
+    void available.refetch({ cancelRefetch: false })
   }
 
   function validate() {
@@ -53,7 +91,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     return stepsValid
   }
 
-  function save(form: FormData, latest?: CaseDetail) {
+  function save(_form: FormData, latest?: CaseDetail) {
     const steps = stepEditor.current?.getSteps() ?? []
     const keptStepNos = latest ? new Set(latest.steps.map((step) => step.stepNo)) : null
     const input = {
@@ -67,7 +105,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
               : step,
           )
         : steps,
-      toolIds: form.getAll('tool').map(String),
+      toolIds,
     }
     return initial
       ? editCase(project.id, initial.id, { ...input, expectedRevision: latest?.revision ?? initial.revision })
@@ -128,7 +166,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
             <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
-            {(toolsFailed || retryingTools || !!available.data?.length) && (
+            {showTools && (
               <CatalogCard>
                 <fieldset
                   ref={toolsArea}
@@ -154,27 +192,12 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   ) : retryingTools ? (
                     <p role="status">불러오는 중</p>
                   ) : (
-                    <div className="flex min-w-0 flex-col gap-2">
-                      {available.data?.map((tool) => (
-                        <label className="flex min-w-0 items-start gap-2" key={tool.id}>
-                          <input
-                            type="checkbox"
-                            name="tool"
-                            value={tool.id}
-                            defaultChecked={initial?.toolIds.includes(tool.id)}
-                            aria-disabled={saving || undefined}
-                            className="mt-0.5 shrink-0"
-                            onClick={(event) => {
-                              if (saving) event.preventDefault()
-                            }}
-                            onKeyDown={(event) => {
-                              if (saving && event.key === ' ') event.preventDefault()
-                            }}
-                          />
-                          <span className="min-w-0 [overflow-wrap:anywhere]">{tool.name}</span>
-                        </label>
-                      ))}
-                    </div>
+                    <ToolPicker
+                      tools={available.data ?? []}
+                      selectedIds={toolIds}
+                      onChange={setToolIds}
+                      saving={saving}
+                    />
                   )}
                 </fieldset>
               </CatalogCard>
