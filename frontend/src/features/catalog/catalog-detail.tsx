@@ -4,7 +4,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } 
 import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
-import { caseDetail, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
+import { caseDetail, catalogDetailQueryKey, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type {
   CaseDetail,
@@ -175,7 +175,7 @@ function CaseDetailQuery({
   revisionTransitionRef: RevisionTransitionRef
 }) {
   const selected = useQuery({
-    queryKey: ['catalog-detail', userId, project.id, 'tc', caseId, revision ?? null],
+    queryKey: catalogDetailQueryKey(userId, project.id, 'tc', caseId, revision),
     queryFn: ({ signal }) => caseDetail(project.id, caseId, signal, revision),
     retry: false,
   })
@@ -272,7 +272,7 @@ function ToolDetailQuery({
   revisionTransitionRef: RevisionTransitionRef
 }) {
   const selected = useQuery({
-    queryKey: ['catalog-detail', userId, project.id, 'tool', toolId, revision ?? null],
+    queryKey: catalogDetailQueryKey(userId, project.id, 'tool', toolId, revision),
     queryFn: ({ signal }) => toolDetail(project.id, toolId, signal, revision),
     retry: false,
   })
@@ -536,7 +536,7 @@ type VersionCompareProps = {
 function VersionCompareCard(props: VersionCompareProps) {
   const area = useRef<HTMLDivElement>(null)
   const before = useQuery<CaseDetail | ToolDetail>({
-    queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.from],
+    queryKey: catalogDetailQueryKey(props.userId, props.project.id, props.kind, props.itemId, props.from),
     queryFn: ({ signal }) =>
       props.kind === 'tc'
         ? caseDetail(props.project.id, props.itemId, signal, props.from)
@@ -546,7 +546,7 @@ function VersionCompareCard(props: VersionCompareProps) {
     staleTime: Infinity,
   })
   const after = useQuery<CaseDetail | ToolDetail>({
-    queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.to],
+    queryKey: catalogDetailQueryKey(props.userId, props.project.id, props.kind, props.itemId, props.to),
     queryFn: ({ signal }) =>
       props.kind === 'tc'
         ? caseDetail(props.project.id, props.itemId, signal, props.to)

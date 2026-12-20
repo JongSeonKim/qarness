@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/catalog'
-import type { CurrentUser, ProjectView, ToolDetail, ToolOutput } from '@/api/schema.gen'
+import type { CurrentUser, ProjectView, ToolDetail } from '@/api/schema.gen'
+import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/features/catalog/catalog-form'
+import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
@@ -17,7 +18,7 @@ interface FieldErrors {
   body?: string
 }
 
-function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolOutput }) {
+function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolDetail }) {
   const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [name, setName] = useState(initial?.name ?? '')
@@ -32,33 +33,16 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const purposeInput = useRef<HTMLTextAreaElement>(null)
   const browserTrigger = useRef<HTMLButtonElement>(null)
   const bodyInput = useRef<HTMLTextAreaElement>(null)
-  const [conflict, setConflict] = useState<CatalogConflict<ToolDetail> | null>(null)
-  const conflictRequest = useRef<AbortController | null>(null)
-  useEffect(() => () => conflictRequest.current?.abort(), [])
   useEffect(() => {
     if (focusBodyRequest === 0) return
     bodyInput.current?.focus()
   }, [focusBodyRequest])
 
-  function handleStale() {
-    if (!initial) return false
-    conflictRequest.current?.abort()
-    const controller = new AbortController()
-    conflictRequest.current = controller
-    setConflict({ baseRevision: initial.revision })
-    void toolDetail(project.id, initial.id, controller.signal)
-      .then((current) => {
-        if (!controller.signal.aborted) setConflict((old) => (old ? { ...old, current } : old))
-      })
-      .catch(() => undefined)
-    return true
-  }
-
   function clearError(field: keyof FieldErrors) {
     setErrors((old) => (old[field] ? { ...old, [field]: undefined } : old))
   }
 
-  function save() {
+  function save(_form: FormData, latest?: ToolDetail) {
     const input = {
       name,
       purpose,
@@ -66,7 +50,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
       bodyMarkdown: body,
     }
     return initial
-      ? editTool(project.id, initial.id, { ...input, expectedRevision: initial.revision })
+      ? editTool(project.id, initial.id, { ...input, expectedRevision: latest?.revision ?? initial.revision })
       : createTool(project.id, input)
   }
 
@@ -111,17 +95,20 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   }
 
   return (
-    <CatalogForm
+    <CatalogForm<ToolDetail>
       title={initial ? `${initial.name} 편집` : '새 Tool'}
       kind="tool"
+      userId={userId}
       project={project}
+      itemId={initial?.id}
       creating={!initial}
+      baseRevision={initial?.revision}
+      loadLatest={initial ? (signal) => toolDetail(project.id, initial.id, signal) : undefined}
+      compare={initial ? (latest) => <DefinitionDiff kind="tool" before={initial} after={latest} /> : undefined}
       save={save}
       refresh={[tools(userId, project.id).queryKey]}
       validate={validate}
       noValidate
-      conflict={conflict}
-      onStaleRevision={handleStale}
       onError={handleError}
     >
       {(saving) => (
