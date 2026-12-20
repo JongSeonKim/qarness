@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from select import select
 from signal import SIGINT, SIGTERM, Signals
-from subprocess import PIPE, CompletedProcess, Popen, run
+from subprocess import PIPE, Popen, run
 from typing import TYPE_CHECKING
 from unittest.mock import Mock, call
 
@@ -303,6 +303,11 @@ def test_preview_registry_login_uses_disposable_config(
 
     def command(*args: str, cwd: Path, env: dict[str, str] | None = None, timeout: int = 60) -> bytes:
         assert cwd == tmp_path and timeout > 0
+        if args[:3] == ('docker', 'image', 'inspect'):
+            assert env is None and args[3:] == (image,)
+            if image not in local_images:
+                raise RuntimeError
+            return b''
         if args[:3] == ('docker', 'image', 'rm'):
             assert env is None and args[3:] == ('--no-prune', image)
             if outcome == 'remove_failed':
@@ -322,14 +327,7 @@ def test_preview_registry_login_uses_disposable_config(
             local_images.add(image)
         return b''
 
-    def inspect(args: list[str], **_kwargs: object) -> CompletedProcess[bytes]:
-        assert args == ['docker', 'image', 'inspect', image]
-        if image in local_images:
-            return CompletedProcess(args, 0)
-        return CompletedProcess(args, 1, stderr=f'Error response from daemon: No such image: {image}\n'.encode())
-
     monkeypatch.setattr(preview_bootstrap, 'command', command)
-    monkeypatch.setattr(preview_bootstrap, 'run', inspect)
     resource = preview_bootstrap.pull_image(tmp_path, 'fixture-flyctl', image, {}, host='unix:///fixture/docker.sock')
     if outcome == 'interrupted':
         with pytest.raises(KeyboardInterrupt), resource:

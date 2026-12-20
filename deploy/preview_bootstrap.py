@@ -9,7 +9,7 @@ from http.client import HTTPException
 from http.cookiejar import CookieJar
 from pathlib import Path
 from ssl import SSLCertVerificationError, create_default_context
-from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired, run
+from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from typing import IO, TYPE_CHECKING
@@ -108,19 +108,12 @@ def check_local_docker(tree: Path) -> str:
 
 @contextmanager
 def pull_image(tree: Path, fly: str, image: str, environment: dict[str, str], *, host: str) -> Generator[None]:
-    inspected = run(
-        ['docker', 'image', 'inspect', image],
-        cwd=tree,
-        stdout=DEVNULL,
-        stderr=PIPE,
-        timeout=5,
-        check=False,
-    )
-    missing = inspected.returncode == 1 and inspected.stderr.strip() == (
-        f'Error response from daemon: No such image: {image}'.encode()
-    )
-    if inspected.returncode and not missing:
-        raise PreviewError('local_image: image_inspect_failed')
+    try:
+        command('docker', 'image', 'inspect', image, cwd=tree, timeout=5)
+    except RuntimeError:
+        missing = True
+    else:
+        missing = False
     remove_image = False
     try:
         with TemporaryDirectory(prefix='qarness-docker-') as directory:
