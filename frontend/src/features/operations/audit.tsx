@@ -9,6 +9,7 @@ import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
+import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
@@ -363,7 +364,6 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
     (query.isError && !nextPageError) || sessionError !== null || (nextPageError && errorCode === 'INVALID_PAYLOAD')
   const failure = failed ? query.error : retryingError
   const hasResults = !query.isPending && !failed && !retrying
-  const lockedButtonClass = 'aria-disabled:opacity-50'
 
   function retryFailed(button: HTMLButtonElement) {
     if (query.isFetching || retryingError || focusAfterAction.current || !query.error) return

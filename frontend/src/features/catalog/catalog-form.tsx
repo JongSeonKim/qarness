@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
@@ -39,7 +40,6 @@ export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSav
 }
 
 const CONFLICT_ID = 'catalog-conflict'
-const conflictButtonClass = 'aria-disabled:opacity-50'
 
 function useOverwritePress({
   active,
@@ -210,7 +210,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
                 variant="outline"
                 type="button"
                 aria-disabled={retryDisabled || undefined}
-                className={conflictButtonClass}
+                className={lockedButtonClass}
                 onFocus={() => {
                   retryFocused.current = true
                 }}
@@ -234,7 +234,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
               variant="outline"
               type="button"
               aria-disabled={compareDisabled || undefined}
-              className={conflictButtonClass}
+              className={lockedButtonClass}
               onClick={(event) => {
                 if (compareDisabled) {
                   event.preventDefault()
@@ -251,7 +251,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             type="button"
             aria-disabled={overwriteDisabled || undefined}
             className={cn(
-              conflictButtonClass,
+              lockedButtonClass,
               'bg-[#e7000b]/10 text-[#e7000b] hover:bg-[#e7000b]/15 hover:text-[#e7000b]',
             )}
             onClick={(event) => {
@@ -264,7 +264,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             variant="ghost"
             type="button"
             aria-disabled={discardDisabled || undefined}
-            className={conflictButtonClass}
+            className={lockedButtonClass}
             onClick={(event) => {
               if (discardDisabled) {
                 event.preventDefault()

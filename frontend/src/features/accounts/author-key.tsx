@@ -26,13 +26,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
 
 type ConfirmAction = 'rotate' | 'revoke'
 type Intent =
   | { type: 'confirm'; action: ConfirmAction; keyId: string }
   | { type: 'result'; action: 'issue' | 'rotate'; issued: Issued }
-
-const lockedButtonClass = 'aria-disabled:opacity-50'
 
 function writeFailureMessage(code: string) {
   return code === 'STALE_REVISION'

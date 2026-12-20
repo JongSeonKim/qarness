@@ -18,10 +18,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
-
-const lockedButtonClass = 'aria-disabled:opacity-50'
 
 function EmptyValue() {
   return (

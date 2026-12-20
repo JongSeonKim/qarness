@@ -21,7 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
-import { formText } from '@/ui/form'
+import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
@@ -31,7 +31,6 @@ type Intent =
   | { type: 'confirm'; action: ConfirmAction; user: User; stale: boolean }
   | { type: 'result'; action: 'create' | ConfirmAction; value: TemporaryPassword; email: string }
 
-const lockedButtonClass = 'aria-disabled:opacity-50'
 const staleNotice = '사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.'
 
 const confirmMeta = {
