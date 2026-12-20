@@ -42,13 +42,16 @@ function firstNonEmpty(...values: (string | null | undefined)[]) {
   return ''
 }
 
+export function proposalTargetKey(item: TargetItem) {
+  return item.operation === 'create'
+    ? firstNonEmpty(item.applied?.key, item.name)
+    : firstNonEmpty(item.targetKey, item.applied?.key, item.name)
+}
+
 export function proposalTargetText(item: TargetItem) {
   const entity = entityLabels[item.entity]
   if (item.operation === 'create' && item.state !== 'approved') return `새 ${entity} · ${item.name}`
-  const key =
-    item.operation === 'create'
-      ? firstNonEmpty(item.applied?.key, item.name)
-      : firstNonEmpty(item.targetKey, item.applied?.key, item.name)
+  const key = proposalTargetKey(item)
   return key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
 }
 

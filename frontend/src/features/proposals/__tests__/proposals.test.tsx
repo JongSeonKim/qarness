@@ -1596,7 +1596,7 @@ const renamedApproved: ProposalSummary = {
   decidedBy: user.id,
   decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
   decidedByEmail: 'reviewer@example.org',
-  applied: { id: renamedTargetId, key: '배송 조회', revision: 2 },
+  applied: { id: renamedTargetId, key: '배송 상태 조회', revision: 3 },
 }
 
 test.each([
@@ -1905,4 +1905,272 @@ test('409 뒤 다시 읽기에 실패해도 이미 결정된 사실을 유지하
   expect(await screen.findByRole('heading', { name: '거절 사유' })).toBeVisible()
   expect(decisionResult()).toHaveTextContent('거절')
   expect(screen.queryByText('대기')).not.toBeInTheDocument()
+})
+
+function pendingUpdate(
+  proposalId: string,
+  proposalKey: string,
+  entity: 'tc' | 'tool',
+  targetKey: string,
+  name: string,
+): ProposalSummary {
+  return {
+    ...approvedUpdate,
+    proposalId,
+    proposalKey,
+    entity,
+    operation: 'update',
+    state: 'pending',
+    canDecide: true,
+    decidedBy: null,
+    decidedAt: null,
+    decidedByEmail: undefined,
+    rejectionReason: null,
+    applied: null,
+    targetId: applied.id,
+    targetKey,
+    baseRevision: 2,
+    name,
+    reason: '사유',
+  }
+}
+
+test.each([
+  {
+    label: 'TC 이름이 다르면 키만 (정순)',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000001', 'P-41', 'tc', 'TC-107', '환불 이력 조회'),
+      pendingUpdate('41000000-0000-4000-8000-000000000002', 'P-42', 'tc', 'TC-107', '환불 이력 상세 조회'),
+    ],
+    title: 'TC · TC-107',
+  },
+  {
+    label: 'TC 이름이 다르면 키만 (역순)',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000002', 'P-42', 'tc', 'TC-107', '환불 이력 상세 조회'),
+      pendingUpdate('41000000-0000-4000-8000-000000000001', 'P-41', 'tc', 'TC-107', '환불 이력 조회'),
+    ],
+    title: 'TC · TC-107',
+  },
+  {
+    label: 'TC 이름이 같으면 이름까지',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000001', 'P-41', 'tc', 'TC-107', '환불 이력 조회'),
+      pendingUpdate('41000000-0000-4000-8000-000000000002', 'P-42', 'tc', 'TC-107', '환불 이력 조회'),
+    ],
+    title: 'TC · TC-107 · 환불 이력 조회',
+  },
+  {
+    label: 'Tool 이름이 다르면 키만 (정순)',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000003', 'P-43', 'tool', '배송 조회', '배송 상태 조회'),
+      pendingUpdate('41000000-0000-4000-8000-000000000004', 'P-44', 'tool', '배송 조회', '배송 취소 조회'),
+    ],
+    title: 'Tool · 배송 조회',
+  },
+  {
+    label: 'Tool 이름이 다르면 키만 (역순)',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000004', 'P-44', 'tool', '배송 조회', '배송 취소 조회'),
+      pendingUpdate('41000000-0000-4000-8000-000000000003', 'P-43', 'tool', '배송 조회', '배송 상태 조회'),
+    ],
+    title: 'Tool · 배송 조회',
+  },
+  {
+    label: 'Tool 이름이 같으면 이름까지',
+    items: [
+      pendingUpdate('41000000-0000-4000-8000-000000000003', 'P-43', 'tool', '배송 조회', '배송 상태 조회'),
+      pendingUpdate('41000000-0000-4000-8000-000000000004', 'P-44', 'tool', '배송 조회', '배송 상태 조회'),
+    ],
+    title: 'Tool · 배송 조회 · 배송 상태 조회',
+  },
+])('같은 항목의 대기 카드 제목은 제안 이름에 따라 달라진다 ($label)', async ({ items, title }) => {
+  server.use(http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json<ProposalList>({ items })))
+  await showList(`/proposals?project=${project.id}&tab=pending`)
+  const heading = await screen.findByRole('heading', { name: title })
+  expect(heading).toBeVisible()
+  expect(within(heading).getByRole('link', { name: title })).toBeVisible()
+  expect(await screen.findByRole('table', { name: title })).toBeVisible()
+  expect(screen.getByRole('link', { name: items[0]!.proposalKey })).toBeVisible()
+  expect(screen.getByRole('link', { name: items[1]!.proposalKey })).toBeVisible()
+})
+
+const forbiddenPost = () => HttpResponse.json({ code: 'FORBIDDEN', retryable: false }, { status: 403 })
+
+test('403 뒤 다시 읽은 제안이 권한을 되찾으면 처리 권한 오류 글을 지운다', async () => {
+  let stage = 0
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json(stage === 1 ? { ...proposal, canDecide: false } : { ...proposal, canDecide: true }),
+    ),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      stage = 1
+      return forbiddenPost()
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  expect(await screen.findByText('이 제안을 처리할 권한이 없습니다.')).toBeVisible()
+  expect(within(decisionCard()).getByText('이 제안을 결정할 권한이 없습니다.')).toBeVisible()
+  stage = 2
+  refetchOnFocus()
+  await waitFor(() => expect(screen.queryByText('이 제안을 처리할 권한이 없습니다.')).not.toBeInTheDocument())
+  expect(within(decisionCard()).getByRole('button', { name: '승인' })).toBeEnabled()
+})
+
+test('403 직후 다시 읽은 제안에 아직 결정 권한이 있으면 오류 글을 남긴다', async () => {
+  const refetch = holdResponse()
+  let forbidden = false
+  let refetchRequests = 0
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!forbidden) return HttpResponse.json(proposal)
+      refetchRequests += 1
+      await refetch.pending
+      return HttpResponse.json({ ...proposal, canDecide: true })
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      forbidden = true
+      return forbiddenPost()
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  await waitFor(() => expect(refetchRequests).toBe(1))
+  refetch.release()
+  try {
+    await waitFor(() => expect(queryClient.getQueryState(['proposal', user.id, proposalId])?.fetchStatus).toBe('idle'))
+    expect(await screen.findByText('이 제안을 처리할 권한이 없습니다.')).toBeVisible()
+  } finally {
+    refetch.release()
+  }
+})
+
+test('409를 받은 직후 최신 결과를 읽는 동안에도 안내 글이 보이고 그 글로 초점을 옮긴다', async () => {
+  const refetch = holdResponse()
+  let conflict = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!conflict) return HttpResponse.json(proposal)
+      await refetch.pending
+      return HttpResponse.json(decidedProposal)
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      conflict = true
+      return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  const message = await screen.findByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')
+  await waitFor(() => expect(message).toHaveFocus())
+  expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
+  try {
+    refetch.release()
+    expect(await screen.findByRole('heading', { name: '거절 사유' })).toBeVisible()
+    await waitFor(() => expect(decisionResult()).toHaveFocus())
+  } finally {
+    refetch.release()
+  }
+})
+
+test('409 뒤 사용자가 X로 초점을 옮기면 결과로 초점을 옮기지 않는다', async () => {
+  const refetch = holdResponse()
+  let conflict = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!conflict) return HttpResponse.json(proposal)
+      await refetch.pending
+      return HttpResponse.json(decidedProposal)
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      conflict = true
+      return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  const message = await screen.findByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')
+  await waitFor(() => expect(message).toHaveFocus())
+  const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
+  close.focus()
+  expect(close).toHaveFocus()
+  try {
+    refetch.release()
+    expect(await screen.findByRole('heading', { name: '거절 사유' })).toBeVisible()
+    await waitFor(() => expect(close).toHaveFocus())
+    expect(decisionResult()).not.toHaveFocus()
+  } finally {
+    refetch.release()
+  }
+})
+
+test('409 응답 전에 사용자가 X로 초점을 옮기면 안내 글과 결과 어느 쪽으로도 초점을 옮기지 않는다', async () => {
+  const response = holdResponse()
+  const refetch = holdResponse()
+  let conflict = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!conflict) return HttpResponse.json(proposal)
+      await refetch.pending
+      return HttpResponse.json(decidedProposal)
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async () => {
+      await response.pending
+      conflict = true
+      return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '승인' })).toBeDisabled())
+  const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
+  close.focus()
+  expect(close).toHaveFocus()
+  try {
+    response.release()
+    expect(await screen.findByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')).toBeVisible()
+    await waitFor(() => expect(close).toHaveFocus())
+    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+    refetch.release()
+    expect(await screen.findByRole('heading', { name: '거절 사유' })).toBeVisible()
+    await waitFor(() => expect(close).toHaveFocus())
+    expect(decisionResult()).not.toHaveFocus()
+  } finally {
+    response.release()
+    refetch.release()
+  }
+})
+
+test('409 뒤 다시 읽기가 실패하는 동안 X로 옮긴 초점을 그대로 둔다', async () => {
+  const refetch = holdResponse()
+  let conflict = false
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!conflict) return HttpResponse.json(proposal)
+      await refetch.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 500 })
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      conflict = true
+      return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`, queryClient)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  const message = await screen.findByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')
+  await waitFor(() => expect(message).toHaveFocus())
+  const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
+  close.focus()
+  try {
+    refetch.release()
+    await waitFor(() => expect(queryClient.getQueryState(['proposal', user.id, proposalId])?.status).toBe('error'))
+    await waitFor(() => expect(close).toHaveFocus())
+    expect(message).not.toHaveFocus()
+  } finally {
+    refetch.release()
+  }
 })

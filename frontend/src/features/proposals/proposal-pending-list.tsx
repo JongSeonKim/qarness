@@ -6,13 +6,28 @@ import { Badge } from '@/ui/badge'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { proposalTargetId, proposalTargetText, submitterLabels } from './proposal-labels'
+import {
+  entityLabels,
+  proposalTargetId,
+  proposalTargetKey,
+  proposalTargetText,
+  submitterLabels,
+} from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
 
 interface PendingCard {
   key: string
-  title: string
   items: ProposalSummary[]
+}
+
+function pendingCardTitle(items: ProposalSummary[]) {
+  const first = items[0]!
+  const names = new Set(items.map((item) => item.name))
+  if (names.size > 1) {
+    const key = items.map((item) => item.targetKey ?? item.applied?.key ?? null).find((value) => value)
+    return `${entityLabels[first.entity]} · ${key ?? proposalTargetKey(first)}`
+  }
+  return proposalTargetText(first)
 }
 
 function groupPending(items: ProposalSummary[]) {
@@ -22,7 +37,6 @@ function groupPending(items: ProposalSummary[]) {
     if (item.operation === 'create') {
       cards.push({
         key: item.proposalId,
-        title: proposalTargetText(item),
         items: [item],
       })
       continue
@@ -33,7 +47,7 @@ function groupPending(items: ProposalSummary[]) {
       existing.items.push(item)
       continue
     }
-    const card = { key, title: proposalTargetText(item), items: [item] }
+    const card = { key, items: [item] }
     updates.set(key, card)
     cards.push(card)
   }
@@ -69,6 +83,7 @@ function PendingCardView({
 }) {
   const titleId = useId()
   const first = card.items[0]!
+  const title = pendingCardTitle(card.items)
   const targetId = proposalTargetId(first)
   return (
     <article className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
@@ -85,7 +100,7 @@ function PendingCardView({
                 search={{ projectId: project.id }}
                 className="underline"
               >
-                {card.title}
+                {title}
               </Link>
             ) : (
               <Link
@@ -94,11 +109,11 @@ function PendingCardView({
                 search={{ projectId: project.id }}
                 className="underline"
               >
-                {card.title}
+                {title}
               </Link>
             )
           ) : (
-            card.title
+            title
           )}
         </h2>
         <span className="muted shrink-0 text-xs leading-4 whitespace-nowrap">대기 {card.items.length}</span>

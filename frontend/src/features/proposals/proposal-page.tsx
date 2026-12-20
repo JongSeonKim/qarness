@@ -62,6 +62,17 @@ function hasBlankToolUsage(row: Proposal) {
   return typeof body !== 'string' || body.trim() === ''
 }
 
+function focusMoved(origin: Element | null) {
+  const active = document.activeElement
+  return (
+    active !== null &&
+    active !== document.body &&
+    active !== origin &&
+    active instanceof HTMLElement &&
+    active.isConnected
+  )
+}
+
 function ProposalMarkdown({ children }: { children: string }) {
   return (
     <div className="[&_code]:bg-muted flex min-w-0 flex-col gap-3 text-sm leading-5 [overflow-wrap:anywhere] break-keep [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
@@ -490,6 +501,8 @@ export function ProposalPage({
   const proposal = useQuery(options)
   const [rejecting, setRejecting] = useState(false)
   const [conflictPending, setConflictPending] = useState(false)
+  const [conflictError, setConflictError] = useState<string | null>(null)
+  const [permissionLostAfterForbidden, setPermissionLostAfterForbidden] = useState(false)
   const [focusRequest, setFocusRequest] = useState<'result' | 'conflict' | null>(null)
   const attempt = useRef<{ body: string; key: string } | null>(null)
   const resultRef = useRef<HTMLDivElement>(null)
@@ -510,6 +523,8 @@ export function ProposalPage({
     onSuccess: (data) => {
       setFocusRequest('result')
       setConflictPending(false)
+      setConflictError(null)
+      setPermissionLostAfterForbidden(false)
       setRejecting(false)
       client.setQueryData<Proposal>(options.queryKey, (current) => {
         if (!current) return current
@@ -545,16 +560,22 @@ export function ProposalPage({
       }
       if (error.code === 'ALREADY_DECIDED') {
         conflictDataAt.current = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
+        setConflictError(proposalError(error))
+        setPermissionLostAfterForbidden(false)
         setRejecting(false)
         setConflictPending(true)
+        setFocusRequest('conflict')
       }
       await client.invalidateQueries({ queryKey: options.queryKey })
       const queryState = client.getQueryState(options.queryKey)
       const refreshed = client.getQueryData<Proposal>(options.queryKey)
       if (error.code === 'ALREADY_DECIDED') {
         if (queryState?.status === 'success') setConflictPending(false)
-        setFocusRequest(refreshed?.state !== 'pending' ? 'result' : 'conflict')
+        if (refreshed?.state !== 'pending') setFocusRequest('result')
         return
+      }
+      if (error.code === 'FORBIDDEN' && refreshed?.state === 'pending' && !refreshed.canDecide) {
+        setPermissionLostAfterForbidden(true)
       }
       if (refreshed && refreshed.state !== 'pending') setRejecting(false)
     },
@@ -567,17 +588,27 @@ export function ProposalPage({
   const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const blankUsage = row ? hasBlankToolUsage(row) : false
-  const error = decision.isError ? proposalError(decision.error) : null
+  const decisionError = decision.isError ? proposalError(decision.error) : null
+  const error = conflictError ?? decisionError
+  const forbiddenError =
+    decision.isError && decision.error instanceof AccountError && decision.error.code === 'FORBIDDEN'
   const refreshFailed =
     proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
   const closeRejectForPermission =
     rejecting && state === 'pending' && !!row && !row.canDecide && !decision.isPending && !proposal.isFetching
   const showRejectDialog = rejecting && state === 'pending' && !conflictDecided && !closeRejectForPermission
+  const resetDecision = decision.reset
 
   useEffect(() => {
     if (!conflictPending || !proposal.isSuccess || proposal.isFetching) return
     if (proposal.dataUpdatedAt > conflictDataAt.current) setConflictPending(false)
   }, [conflictPending, proposal.isSuccess, proposal.isFetching, proposal.dataUpdatedAt])
+
+  useEffect(() => {
+    if (!permissionLostAfterForbidden || !forbiddenError) return
+    if (row?.state !== 'pending' || !row.canDecide) return
+    resetDecision()
+  }, [permissionLostAfterForbidden, forbiddenError, row?.state, row?.canDecide, resetDecision])
 
   useEffect(() => {
     if (!closeRejectForPermission) return
@@ -599,20 +630,14 @@ export function ProposalPage({
       if (!row || row.state === 'pending') return
       const target = resultRef.current
       if (!target) return
-      const active = document.activeElement
-      if (
-        active !== null &&
-        active !== document.body &&
-        active !== focusOrigin.current &&
-        active instanceof HTMLElement &&
-        active.isConnected
-      ) {
+      if (focusMoved(focusOrigin.current)) {
         setFocusRequest(null)
         return
       }
       setFocusRequest(null)
       target.focus({ preventScroll: true })
       revealInMain(target)
+      focusOrigin.current = target
       emailScroll.current = {
         element: target,
         scrollTop: scrollTopOf(target),
@@ -622,9 +647,19 @@ export function ProposalPage({
     }
     const target = errorRef.current
     if (!target) return
+    if (document.activeElement === target) {
+      focusOrigin.current = target
+      setFocusRequest(null)
+      return
+    }
+    if (focusMoved(focusOrigin.current)) {
+      setFocusRequest(null)
+      return
+    }
     setFocusRequest(null)
     target.focus({ preventScroll: true })
     revealInMain(target)
+    focusOrigin.current = target
   }, [focusRequest, row, error])
 
   useEffect(() => {
@@ -691,8 +726,14 @@ export function ProposalPage({
                 resultRef={resultRef}
                 permissionRef={permissionRef}
                 errorRef={errorRef}
-                onApprove={() => decision.mutate({ decision: 'approve' })}
+                onApprove={() => {
+                  setPermissionLostAfterForbidden(false)
+                  setConflictError(null)
+                  decision.mutate({ decision: 'approve' })
+                }}
                 onReject={() => {
+                  setPermissionLostAfterForbidden(false)
+                  setConflictError(null)
                   decision.reset()
                   setRejecting(true)
                 }}
@@ -708,7 +749,11 @@ export function ProposalPage({
               error={error}
               close={() => setRejecting(false)}
               reject={(reason) => {
-                if (canDecide) decision.mutate({ decision: 'reject', reason })
+                if (canDecide) {
+                  setPermissionLostAfterForbidden(false)
+                  setConflictError(null)
+                  decision.mutate({ decision: 'reject', reason })
+                }
               }}
             />
           )}
