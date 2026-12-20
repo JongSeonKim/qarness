@@ -443,7 +443,7 @@ quote-style = "single"
 python-version = "3.14"
 
 [tool.ty.src]
-include = ["backend", "tests", "tools/check_repository_boundaries.py"]
+include = ["backend", "deploy", "tests", "tools/check_repository_boundaries.py"]
 
 [tool.ty.terminal]
 error-on-warning = true

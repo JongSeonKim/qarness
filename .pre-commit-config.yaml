@@ -93,7 +93,7 @@ repos:
         entry: uv run ty check
         language: system
         pass_filenames: false
-        files: ^(backend|tests|tools)/.*\.py$|^(pyproject\.toml|uv\.lock)$
+        files: ^(backend|deploy|tests|tools)/.*\.py$|^(pyproject\.toml|uv\.lock)$
 
       # Web screen. The hooks use the tools in frontend/node_modules
       # (pnpm --dir frontend install --frozen-lockfile). ESLint runs before

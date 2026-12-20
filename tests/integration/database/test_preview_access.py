@@ -298,3 +298,97 @@ async def test_preview_recovers_app_password(
     assert await _prepare(server, monkeypatch, security) == 1
     assert capsys.readouterr().err == 'database: existing_role_mismatch\n'
     assert security.writes == 3
+
+
+async def test_preview_rejects_mismatched_schema_without_changes(
+    preview_postgres: PreviewPostgres,
+    prepared_preview: FakeSecurity,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject another target's schema before altering its role, grants or saved password."""
+    server = preview_postgres
+    schema = preview.PREVIEW_SCHEMA
+    app_role = preview.PREVIEW_APP_ROLE
+    original_password = prepared_preview.items.pop(preview.APP_PASSWORD)
+    original_items = prepared_preview.items.copy()
+    installer = await server.connect('postgres', INSTALLER_PASSWORD)
+    try:
+        await installer.execute(
+            f"COMMENT ON SCHEMA {schema} IS 'fixture-other-preview-target';"
+            f'REVOKE USAGE ON SCHEMA {schema} FROM {app_role};'
+        )
+        schema_state = """
+            SELECT obj_description(oid, 'pg_namespace') AS comment, nspacl::text AS acl
+            FROM pg_namespace WHERE nspname = $1
+        """
+        before = await installer.fetchrow(schema_state, schema)
+        role_oid = await installer.fetchval('SELECT oid FROM pg_roles WHERE rolname = $1', app_role)
+
+        assert await _prepare(server, monkeypatch, prepared_preview) == 1
+        assert capsys.readouterr().err == 'database: existing_schema_mismatch\n'
+        assert await installer.fetchrow(schema_state, schema) == before
+        assert await installer.fetchval('SELECT oid FROM pg_roles WHERE rolname = $1', app_role) == role_oid
+        assert prepared_preview.items == original_items and prepared_preview.writes == 1
+    finally:
+        await installer.close()
+
+    application = await server.connect(app_role, original_password)
+    try:
+        assert await application.fetchval('SELECT session_user') == app_role
+    finally:
+        await application.close()
+
+
+async def test_preview_restores_app_schema_usage(
+    preview_postgres: PreviewPostgres, prepared_preview: FakeSecurity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repair schema usage with the existing password and verify the result after commit."""
+    server = preview_postgres
+    schema = preview.PREVIEW_SCHEMA
+    app_role = preview.PREVIEW_APP_ROLE
+    original_password = prepared_preview.items[preview.APP_PASSWORD]
+    installer = await server.connect('postgres', INSTALLER_PASSWORD)
+    try:
+        await installer.execute(f'REVOKE USAGE ON SCHEMA {schema} FROM {app_role}')
+    finally:
+        await installer.close()
+
+    application = await server.connect(app_role, original_password)
+    try:
+        query = "SELECT has_schema_privilege($1, 'USAGE')"
+        assert await application.fetchval(query, schema) is False
+        assert await _prepare(server, monkeypatch, prepared_preview) == 0
+        assert await application.fetchval(query, schema) is True
+        assert prepared_preview.items[preview.APP_PASSWORD] == original_password and prepared_preview.writes == 1
+    finally:
+        await application.close()
+
+
+async def test_preview_rejects_role_without_installer_admin_option(
+    preview_postgres: PreviewPostgres,
+    prepared_preview: FakeSecurity,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject an existing role before writing Keychain credentials if the installer cannot administer it."""
+    server = preview_postgres
+    app_role = preview.PREVIEW_APP_ROLE
+    root = await server.connect('fixture_root', ROOT_PASSWORD)
+    try:
+        await root.execute(f'REVOKE ADMIN OPTION FOR {app_role} FROM postgres')
+        assert (
+            await root.fetchval(
+                "SELECT admin_option FROM pg_auth_members WHERE roleid = $1::regrole AND member = 'postgres'::regrole",
+                app_role,
+            )
+            is False
+        )
+    finally:
+        await root.close()
+
+    prepared_preview.items.pop(preview.APP_PASSWORD)
+    original_items = prepared_preview.items.copy()
+    assert await _prepare(server, monkeypatch, prepared_preview) == 1
+    assert capsys.readouterr().err == 'database: existing_role_mismatch\n'
+    assert prepared_preview.items == original_items and prepared_preview.writes == 1

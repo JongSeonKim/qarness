@@ -30,9 +30,9 @@ run_check() {
     pids+=("$!")
 }
 
-run_check ruff-lint ruff check --no-fix backend tests .github/scripts tools/check_repository_boundaries.py
-run_check ruff-format ruff format --check backend tests .github/scripts tools/check_repository_boundaries.py
-run_check ty ty check backend tests .github/scripts tools/check_repository_boundaries.py
+run_check ruff-lint ruff check --no-fix backend deploy tests .github/scripts tools/check_repository_boundaries.py
+run_check ruff-format ruff format --check backend deploy tests .github/scripts tools/check_repository_boundaries.py
+run_check ty ty check backend deploy tests .github/scripts tools/check_repository_boundaries.py
 run_check web-eslint-and-prettier format_hooks
 run_check web-typecheck prek run web-typecheck --all-files
 run_check web-lockfile prek run web-lockfile --all-files

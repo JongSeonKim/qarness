@@ -31,6 +31,7 @@ CA_FILE = Path(__file__).with_name('supabase-root-2021-ca.crt')
 PREVIEW_SCHEMA = 'qarness_preview'
 PREVIEW_APP_ROLE = 'qarness_preview_app'
 SECURITY = '/usr/bin/security'
+KEYCHAIN_ACCOUNT = 'qarness-preview'
 INSTALLER_ROLE = 'postgres'
 INSTALLER_PASSWORD = 'qarness-preview-db-installer-password'
 APP_PASSWORD = 'qarness-preview-db-app-password'
@@ -57,7 +58,7 @@ class Keychain:
             raise PreviewError('keychain: command_failed') from None
 
     def read(self, name: str) -> str | None:
-        result = self._run('find-generic-password', '-s', name, '-w')
+        result = self._run('find-generic-password', '-a', KEYCHAIN_ACCOUNT, '-s', name, '-w')
         if result.returncode == 44:
             return None
         if result.returncode:
@@ -77,7 +78,7 @@ class Keychain:
         return value
 
     def store_app_password(self, value: str) -> None:
-        command = f'add-generic-password -U -a qarness-preview -s {APP_PASSWORD} -w {value}\n'
+        command = f'add-generic-password -U -a {KEYCHAIN_ACCOUNT} -s {APP_PASSWORD} -w {value}\n'
         result = self._run('-i', input_bytes=command.encode())
         # The interactive process can exit normally even if its command failed.
         if result.returncode or self.read(APP_PASSWORD) != value:
@@ -159,7 +160,6 @@ async def check_database_target(connection: asyncpg.Connection, target: Target, 
     identity = await connection.fetchrow('SELECT current_database() AS db, session_user AS username')
     if identity is None or identity['db'] != target.database or identity['username'] != role:
         raise PreviewError('database: target_mismatch')
-    await configure_database_session(connection, PREVIEW_SCHEMA)
 
 
 async def check_database_session(connection: asyncpg.Connection, expected_schema: str | None) -> None:
@@ -172,11 +172,13 @@ async def check_database_session(connection: asyncpg.Connection, expected_schema
         raise PreviewError('database: session_settings_mismatch')
 
 
-async def check_app_login(target: Target, password: str, tls: SSLContext) -> None:
+async def check_app_login(target: Target, password: str, tls: SSLContext, *, check_session: bool = True) -> None:
     connection = await connect_database(target, PREVIEW_APP_ROLE, password, tls)
     try:
         await check_database_target(connection, target, PREVIEW_APP_ROLE)
-        await check_database_session(connection, PREVIEW_SCHEMA)
+        if check_session:
+            await configure_database_session(connection, PREVIEW_SCHEMA)
+            await check_database_session(connection, PREVIEW_SCHEMA)
     finally:
         await connection.close()
 
@@ -198,15 +200,15 @@ def scram_verifier(password: str) -> str:
 
 async def ensure_app_password(
     connection: asyncpg.Connection, target: Target, tls: SSLContext, keychain: Keychain, *, role_exists: bool
-) -> str | None:
+) -> tuple[str, bool]:
     password = keychain.read(APP_PASSWORD)
     if role_exists and password is not None:
         try:
-            await check_app_login(target, password, tls)
+            await check_app_login(target, password, tls, check_session=False)
         except asyncpg.InvalidPasswordError:
             password = None
         else:
-            return None
+            return password, False
 
     if password is None:
         password = secrets.token_hex(32)
@@ -220,13 +222,14 @@ async def ensure_app_password(
         await connection.execute(f"ALTER ROLE {PREVIEW_APP_ROLE} PASSWORD '{verifier}'")
     else:
         await connection.execute(f"CREATE ROLE {PREVIEW_APP_ROLE} LOGIN NOINHERIT PASSWORD '{verifier}'")
-    return password
+    return password, True
 
 
 async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, installer_password: str) -> None:
     connection = await connect_database(target, INSTALLER_ROLE, installer_password, tls)
     try:
         await check_database_target(connection, target, INSTALLER_ROLE)
+        await configure_database_session(connection, PREVIEW_SCHEMA)
         async with connection.transaction():
             if not await connection.fetchval(
                 "SELECT pg_try_advisory_xact_lock(hashtextextended('qarness-preview', 0))"
@@ -254,6 +257,10 @@ async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, 
                         SELECT 1 FROM pg_auth_members
                         WHERE member = r.oid OR (roleid = r.oid AND member <> $2::regrole)
                     )
+                    AND EXISTS (
+                        SELECT 1 FROM pg_auth_members
+                        WHERE roleid = r.oid AND member = $2::regrole AND admin_option
+                    )
                 FROM pg_roles AS r WHERE rolname = $1
                 """,
                 PREVIEW_APP_ROLE,
@@ -261,7 +268,7 @@ async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, 
             )
             if role_is_safe is not None and (not role_is_safe or schema is None):
                 raise PreviewError('database: existing_role_mismatch')
-            changed_password = await ensure_app_password(
+            password, password_changed = await ensure_app_password(
                 connection, target, tls, keychain, role_exists=role_is_safe is not None
             )
             if schema is None:
@@ -285,11 +292,12 @@ async def prepare_database(target: Target, tls: SSLContext, keychain: Keychain, 
                 f'ALTER ROLE {PREVIEW_APP_ROLE} IN DATABASE {database} SET search_path TO {PREVIEW_SCHEMA}'
             )
             await check_database_session(connection, PREVIEW_SCHEMA)
-        if changed_password is not None:
-            try:
-                await check_app_login(target, changed_password, tls)
-            except asyncpg.InvalidPasswordError:
-                raise PreviewError('database: app_authentication_failed_after_password_change') from None
+        try:
+            await check_app_login(target, password, tls)
+        except asyncpg.InvalidPasswordError:
+            if not password_changed:
+                raise
+            raise PreviewError('database: app_authentication_failed_after_password_change') from None
     finally:
         await connection.close()
 

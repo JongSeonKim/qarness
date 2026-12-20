@@ -131,7 +131,7 @@ async def preview_postgres(tmp_path: Path, postgres_enabled: None) -> AsyncGener
             try:
                 root = await server.connect('fixture_root', ROOT_PASSWORD)
                 break
-            except OSError, asyncpg.PostgresConnectionError:
+            except OSError, asyncpg.PostgresConnectionError, asyncpg.CannotConnectNowError:
                 if time.monotonic() >= deadline:
                     pytest.fail('Temporary TLS PostgreSQL did not become ready')
                 await asyncio.sleep(0.2)

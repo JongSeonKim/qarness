@@ -32,11 +32,11 @@ class FakeSecurity:
                 self.items[preview.APP_PASSWORD] = value
                 self.writes += 1
             return CompletedProcess(args, 0, input, b'')
-        assert args == ['/usr/bin/security', 'find-generic-password', '-s', args[3], '-w']
+        assert args == ['/usr/bin/security', 'find-generic-password', '-a', 'qarness-preview', '-s', args[5], '-w']
         assert not input
         if self.read_error:
             return CompletedProcess(args, 1, b'', self.items[preview.INSTALLER_PASSWORD].encode())
-        value = self.items.get(args[3])
+        value = self.items.get(args[5])
         if value is None:
             return CompletedProcess(args, 44, b'', b'item missing')
         return CompletedProcess(args, 0, f'{value}\n'.encode(), b'')
