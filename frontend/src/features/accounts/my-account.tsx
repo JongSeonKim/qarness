@@ -1,4 +1,5 @@
 import type { CurrentUser } from '@/api/schema.gen'
+import { roleLabel } from '@/domain/role-label'
 import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
 import { Badge } from '@/ui/badge'
 
@@ -15,7 +16,7 @@ export function MyAccount({ user }: { user: CurrentUser }) {
       </h2>
       <p className="text-sm leading-5 break-words">{user.email}</p>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Badge variant="outline">{user.role === 'admin' ? '관리자' : '사용자'}</Badge>
+        <Badge variant="outline">{roleLabel(user.role)}</Badge>
         <span className="min-w-0 text-sm leading-5 break-words">{projects}</span>
       </div>
     </AccountCard>

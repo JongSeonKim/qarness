@@ -1,7 +1,7 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
-import type { ComponentProps, FormEvent, ReactNode, Ref } from 'react'
+import type { FormEvent, ReactNode, Ref } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
@@ -20,16 +20,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
+import { revealInMain } from '@/ui/main-scroll'
 
 import type { CatalogKind } from './catalog-notice'
+import { isCatalogAccessDenied } from './catalog-refusal'
 
-export interface CatalogSavedDetail {
+interface CatalogSavedDetail {
   savedByEmail: string
   savedAt: string
   revision: number
 }
 
-export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetail> {
+interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetail> {
   baseRevision: number
   current?: TDetail
   status: 'reading' | 'ready' | 'error'
@@ -38,11 +41,6 @@ export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSav
 }
 
 const CONFLICT_ID = 'catalog-conflict'
-const conflictButtonClass = 'aria-disabled:opacity-50'
-
-function conflictRefusal(error: unknown) {
-  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
-}
 
 function useOverwritePress({
   active,
@@ -126,19 +124,6 @@ function useOverwritePress({
   }
 }
 
-function revealInMain(element: HTMLElement | null) {
-  if (!element) return
-  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
-  if (!scroller) {
-    element.scrollIntoView({ block: 'nearest' })
-    return
-  }
-  const bounds = scroller.getBoundingClientRect()
-  const rect = element.getBoundingClientRect()
-  if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
-  else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
-}
-
 function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   kind,
   conflict,
@@ -170,7 +155,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
     ? `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
     : '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
   const failed = conflict.error !== undefined && conflict.error !== null
-  const refusal = failed && conflictRefusal(conflict.error)
+  const refusal = failed && isCatalogAccessDenied(conflict.error)
   const failureText = failed ? (refusal ? catalogError(conflict.error) : '최신 저장 버전을 불러오지 못했습니다.') : null
   const ready = conflict.status === 'ready' && current !== undefined
   const reading = conflict.status === 'reading'
@@ -213,7 +198,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
                 variant="outline"
                 type="button"
                 aria-disabled={retryDisabled || undefined}
-                className={conflictButtonClass}
+                className={lockedButtonClass}
                 onFocus={() => {
                   retryFocused.current = true
                 }}
@@ -237,7 +222,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
               variant="outline"
               type="button"
               aria-disabled={compareDisabled || undefined}
-              className={conflictButtonClass}
+              className={lockedButtonClass}
               onClick={(event) => {
                 if (compareDisabled) {
                   event.preventDefault()
@@ -254,7 +239,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             type="button"
             aria-disabled={overwriteDisabled || undefined}
             className={cn(
-              conflictButtonClass,
+              lockedButtonClass,
               'bg-[#e7000b]/10 text-[#e7000b] hover:bg-[#e7000b]/15 hover:text-[#e7000b]',
             )}
             onClick={(event) => {
@@ -267,7 +252,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             variant="ghost"
             type="button"
             aria-disabled={discardDisabled || undefined}
-            className={conflictButtonClass}
+            className={lockedButtonClass}
             onClick={(event) => {
               if (discardDisabled) {
                 event.preventDefault()
@@ -291,14 +276,6 @@ export function CatalogEditHeading({ title, actions }: { title: string; actions?
       <h1 className="min-w-0 flex-1 basis-[12rem] [overflow-wrap:anywhere]">{title}</h1>
       {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
-  )
-}
-
-export function CatalogCard({ children, className, ...props }: ComponentProps<'section'>) {
-  return (
-    <section className={cn('bg-card flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]', className)} {...props}>
-      {children}
-    </section>
   )
 }
 

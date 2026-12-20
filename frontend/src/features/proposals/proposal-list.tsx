@@ -109,7 +109,6 @@ export function ProposalsPage({
   const unfiltered = useQuery({
     ...proposalList(userId, project?.id ?? '', { tab }),
     enabled: !!project && filteredEmpty && !checkingFilters,
-    // 필터 조회가 끝난 뒤에만 전체 목록을 읽는다.
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,

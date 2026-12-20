@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/catalog'
-import type { CurrentUser, ProjectView, ToolDetail } from '@/api/schema.gen'
+import type { ProjectView, ToolDetail } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
+import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
+import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
+import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
 
@@ -19,8 +20,8 @@ interface FieldErrors {
 }
 
 function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolDetail }) {
-  const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
+  const [initial] = useState(current)
   const [name, setName] = useState(initial?.name ?? '')
   const [purpose, setPurpose] = useState(initial?.purpose ?? '')
   const [browser, setBrowser] = useState(initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '')
@@ -113,7 +114,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
     >
       {(saving) => (
         <>
-          <CatalogCard>
+          <SectionCard>
             {initial && <BaseRevision revision={initial.revision} />}
             <div className="flex min-w-0 flex-col gap-2">
               <label htmlFor="tool-name" className="text-sm leading-5 font-medium">
@@ -139,8 +140,8 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
                 </p>
               )}
             </div>
-          </CatalogCard>
-          <CatalogCard>
+          </SectionCard>
+          <SectionCard>
             <div className="flex min-w-0 flex-col gap-1.5">
               <label htmlFor="tool-purpose" className="text-sm leading-5 font-normal">
                 용도
@@ -219,26 +220,14 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
               error={errors.body}
               errorId="tool-body-error"
             />
-          </CatalogCard>
+          </SectionCard>
         </>
       )}
     </CatalogForm>
   )
 }
 
-export function ToolCreatePage({
-  user,
-  project,
-  projects,
-  projectsError,
-  missingProject,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
-}) {
+export function ToolCreatePage({ user, project, projects, projectsError, missingProject }: CatalogProjectProps) {
   return (
     <CatalogProjectPage
       title="새 Tool"
@@ -277,12 +266,7 @@ export function ToolEditPage({
   projectsError,
   missingProject,
   toolId,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
+}: CatalogProjectProps & {
   toolId: string
 }) {
   return (

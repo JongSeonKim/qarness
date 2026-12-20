@@ -2,10 +2,10 @@ import { useQuery } from '@tanstack/react-query'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
-import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
+import type { CaseDetail, ProjectView } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
+import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
+import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
@@ -13,10 +13,11 @@ import { ToolPicker } from '@/features/catalog/tool-picker'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
+import { SectionCard } from '@/ui/section-card'
 
 function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseDetail }) {
-  const [initial] = useState(current)
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
+  const [initial] = useState(current)
   const available = useQuery({ ...tools(userId, project.id), retry: false })
   const toolsRefusal = refusalNotice(available.error)
   const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
@@ -137,7 +138,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       {(saving) => (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-w-0 flex-col gap-4">
-            <CatalogCard>
+            <SectionCard>
               {initial && <BaseRevision revision={initial.revision} />}
               <div className="flex min-w-0 flex-col gap-2">
                 <label htmlFor="tc-name" className="text-sm leading-5 font-medium">
@@ -163,12 +164,12 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   </p>
                 )}
               </div>
-            </CatalogCard>
+            </SectionCard>
             <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             {showTools && (
-              <CatalogCard>
+              <SectionCard>
                 <fieldset
                   ref={toolsArea}
                   tabIndex={-1}
@@ -201,9 +202,9 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                     />
                   )}
                 </fieldset>
-              </CatalogCard>
+              </SectionCard>
             )}
-            <CatalogCard>
+            <SectionCard>
               <Button
                 variant="ghost"
                 type="button"
@@ -232,8 +233,8 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   />
                 </div>
               )}
-            </CatalogCard>
-            <CatalogCard aria-label="실행 설정">
+            </SectionCard>
+            <SectionCard aria-label="실행 설정">
               <div className="flex min-w-0 items-center gap-2">
                 <Checkbox
                   id="tc-exclusive"
@@ -265,7 +266,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   </PopoverContent>
                 </Popover>
               </div>
-            </CatalogCard>
+            </SectionCard>
           </div>
         </div>
       )}
@@ -273,19 +274,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   )
 }
 
-export function CaseCreatePage({
-  user,
-  project,
-  projects,
-  projectsError,
-  missingProject,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
-}) {
+export function CaseCreatePage({ user, project, projects, projectsError, missingProject }: CatalogProjectProps) {
   return (
     <CatalogProjectPage
       title="새 TC"
@@ -324,12 +313,7 @@ export function CaseEditPage({
   projectsError,
   missingProject,
   caseId,
-}: {
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
+}: CatalogProjectProps & {
   caseId: string
 }) {
   return (

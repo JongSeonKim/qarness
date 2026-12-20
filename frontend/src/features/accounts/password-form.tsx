@@ -5,12 +5,11 @@ import { accountCardClass, cardTitleClass } from '@/features/accounts/account-ca
 import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
-import { formText } from '@/ui/form'
+import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 
 const rules = '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.'
 const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower, upper; required: digit;' }
-const lockedButtonClass = 'aria-disabled:opacity-50'
 
 function validPassword(value: string) {
   const length = Array.from(value).length

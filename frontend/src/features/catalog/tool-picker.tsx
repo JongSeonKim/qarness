@@ -69,7 +69,6 @@ export function ToolPicker({
     if (triggerBox) {
       const below = window.innerHeight - triggerBox.bottom - SIDE_OFFSET - VIEWPORT_MARGIN
       const above = triggerBox.top - SIDE_OFFSET - VIEWPORT_MARGIN
-      // 버튼 아래에 검색 칸과 목록 몇 줄이 들어갈 자리가 없으면 위로 뒤집는다.
       side =
         below >= MIN_BELOW_HEIGHT ? 'bottom' : above >= MIN_BELOW_HEIGHT ? 'top' : below >= above ? 'bottom' : 'top'
       if (side === 'bottom') {

@@ -1,9 +1,8 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { cn } from 'cn'
 import { User, X } from 'lucide-react'
-import { type ComponentProps, Fragment, type RefObject, useEffect, useRef, useState } from 'react'
+import { Fragment, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
 import { tools } from '@/api/catalog'
@@ -14,9 +13,11 @@ import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { mainScrollSelector, revealInMain } from '@/ui/main-scroll'
+import { SectionCard } from '@/ui/section-card'
 import { Textarea } from '@/ui/textarea'
 
-import { comparisonDefinition, proposalComparison } from './proposal-compare'
+import { hasToolReferences, proposalComparison } from './proposal-compare'
 import {
   entityLabels,
   objectParticle,
@@ -32,29 +33,8 @@ import type { ProposalSearch } from './proposal-search'
 const staleNoticeId = 'proposal-stale-notice'
 const blankUsageNoticeId = 'proposal-blank-usage-notice'
 
-function ProposalCard({ className, ...props }: ComponentProps<'section'>) {
-  return (
-    <section
-      className={cn('bg-card flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]', className)}
-      {...props}
-    />
-  )
-}
-
-function revealInMain(element: HTMLElement) {
-  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
-  if (!scroller) {
-    element.scrollIntoView({ block: 'nearest' })
-    return
-  }
-  const bounds = scroller.getBoundingClientRect()
-  const rect = element.getBoundingClientRect()
-  if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
-  else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
-}
-
 function scrollTopOf(element: HTMLElement) {
-  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
+  const scroller = element.closest<HTMLElement>(mainScrollSelector)
   return scroller ? scroller.scrollTop : window.scrollY
 }
 
@@ -130,7 +110,7 @@ function TargetCard({ row }: { row: Proposal }) {
   const linkClass =
     'h-auto min-h-8 max-w-full self-start justify-start px-2.5 text-left break-keep whitespace-normal [overflow-wrap:anywhere]'
   return (
-    <ProposalCard className="gap-2">
+    <SectionCard className="gap-2">
       {targetId ? (
         row.entity === 'tc' ? (
           <Button variant="link" asChild className={linkClass}>
@@ -159,16 +139,16 @@ function TargetCard({ row }: { row: Proposal }) {
           · {row.operation === 'create' ? '새로 만듦' : `기준 rev.${row.baseRevision}`}
         </span>
       </div>
-    </ProposalCard>
+    </SectionCard>
   )
 }
 
 function ReasonCard({ reason }: { reason: string }) {
   return (
-    <ProposalCard>
+    <SectionCard>
       <h2 className="text-sm leading-5 font-semibold">사유</h2>
       <p className="text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">{reason}</p>
-    </ProposalCard>
+    </SectionCard>
   )
 }
 
@@ -183,7 +163,7 @@ function CaseCreationCard({ row, userId }: { row: Proposal; userId: string }) {
   const toolNames = toolIds.map((id) => toolList.data?.find((item) => item.id === id)?.name ?? id)
 
   return (
-    <ProposalCard className="gap-3">
+    <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
       <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
       {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">단독 실행 · 예</p>}
@@ -203,7 +183,7 @@ function CaseCreationCard({ row, userId }: { row: Proposal; userId: string }) {
           </Fragment>
         )
       })}
-    </ProposalCard>
+    </SectionCard>
   )
 }
 
@@ -214,13 +194,13 @@ function ToolCreationCard({ row }: { row: Proposal }) {
   const requiresBrowserSession = data.requiresBrowserSession === true
   const body = typeof data.bodyMarkdown === 'string' ? data.bodyMarkdown : ''
   return (
-    <ProposalCard className="gap-3">
+    <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
       <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
       <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">{purpose}</p>
       <p className="text-sm leading-5">실행에 필요한 브라우저 · {requiresBrowserSession ? '필요' : '불필요'}</p>
       {body.trim() !== '' && <ProposalMarkdown>{body}</ProposalMarkdown>}
-    </ProposalCard>
+    </SectionCard>
   )
 }
 
@@ -230,9 +210,7 @@ function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
   const stale = row.current?.revision !== row.baseRevision
   const before = pending ? (stale && basis === 'base' ? 'base' : 'current') : 'base'
   const comparison = proposalComparison(row, before)
-  const needsTools =
-    row.entity === 'tc' &&
-    [row.base, row.current, row.replacement].some((value) => comparisonDefinition(value, 'tc').toolIds.length > 0)
+  const needsTools = row.entity === 'tc' && [row.base, row.current, row.replacement].some(hasToolReferences)
   const toolList = useQuery({ ...tools(userId, row.projectId), enabled: needsTools, retry: false })
   const targetId = proposalTargetId(row)
   const compareLink =
@@ -241,7 +219,7 @@ function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
       : null
 
   return (
-    <ProposalCard>
+    <SectionCard>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <h2 className="text-sm leading-5 font-semibold">변경 전후 비교</h2>
         {pending && stale ? (
@@ -291,7 +269,7 @@ function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
       ) : (
         <DefinitionDiff kind="tool" before={comparison.before} after={comparison.after} />
       )}
-    </ProposalCard>
+    </SectionCard>
   )
 }
 
@@ -330,7 +308,7 @@ function DecisionCard({
     !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
   const describedBy = [stale ? staleNoticeId : null, blankUsage ? blankUsageNoticeId : null].filter(Boolean).join(' ')
   return (
-    <ProposalCard className="gap-3">
+    <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">결정</h2>
       {state === 'pending' && !conflictPending && permission && (
         <>
@@ -420,7 +398,7 @@ function DecisionCard({
           {error}
         </p>
       )}
-    </ProposalCard>
+    </SectionCard>
   )
 }
 

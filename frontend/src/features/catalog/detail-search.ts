@@ -1,4 +1,4 @@
-export interface CatalogDetailSearch {
+interface CatalogDetailSearch {
   project?: string
   projectId?: string
   rev?: number

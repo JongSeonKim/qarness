@@ -1,6 +1,6 @@
 import type { CatalogItem, ToolListItem } from '@/api/schema.gen'
 
-export interface CatalogToolOption {
+interface CatalogToolOption {
   id: string
   name: string
 }
@@ -9,19 +9,20 @@ function normalize(value: string) {
   return value.normalize('NFC').toLowerCase()
 }
 
-function matches(query: string, values: readonly string[]) {
-  const needle = normalize(query.trim())
-  return !needle || values.some((value) => normalize(value).includes(needle))
+function matches(needle: string, name: string, other: string) {
+  return !needle || normalize(name).includes(needle) || normalize(other).includes(needle)
 }
 
 export function filterCases(items: readonly CatalogItem[], query: string, toolId: string | undefined) {
+  const needle = normalize(query.trim())
   return items.filter(
-    (item) => matches(query, [item.name, item.key]) && (!toolId || item.tools.some((tool) => tool.id === toolId)),
+    (item) => matches(needle, item.name, item.key) && (!toolId || item.tools.some((tool) => tool.id === toolId)),
   )
 }
 
 export function filterTools(items: readonly ToolListItem[], query: string) {
-  return items.filter((item) => matches(query, [item.name, item.purpose]))
+  const needle = normalize(query.trim())
+  return items.filter((item) => matches(needle, item.name, item.purpose))
 }
 
 export function catalogToolOptions(items: readonly CatalogItem[]): CatalogToolOption[] {

@@ -15,7 +15,7 @@ import {
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -63,46 +63,6 @@ function RetryError({
         다시 시도
       </Button>
     </div>
-  )
-}
-
-function ProjectNotice({
-  icon: Icon,
-  title,
-  description,
-  role,
-  failure = false,
-  action,
-}: {
-  icon: LucideIcon
-  title: string
-  description?: string
-  role?: 'alert' | 'status'
-  failure?: boolean
-  action?: ReactNode
-}) {
-  const heading = (
-    <>
-      <EmptyTitle className={failure ? 'text-danger-foreground' : undefined}>{title}</EmptyTitle>
-      {description && <EmptyDescription>{description}</EmptyDescription>}
-    </>
-  )
-  return (
-    <Empty className="border-0">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon aria-hidden="true" />
-        </EmptyMedia>
-        {role ? (
-          <div role={role} className="flex flex-col items-center gap-4">
-            {heading}
-          </div>
-        ) : (
-          heading
-        )}
-      </EmptyHeader>
-      {action && <EmptyContent>{action}</EmptyContent>}
-    </Empty>
   )
 }
 
@@ -154,7 +114,8 @@ export function Projects({ userId }: { userId: string }) {
   }
 
   const loadingNotice = (
-    <ProjectNotice
+    <EmptyNotice
+      bordered={false}
       icon={Clock}
       title="불러오는 중"
       description="목록이 표시될 때까지 잠시 기다려 주세요."
@@ -164,17 +125,26 @@ export function Projects({ userId }: { userId: string }) {
 
   let content: ReactNode
   if (refusal) {
-    content = <ProjectNotice icon={refusal.icon} title={refusal.title} description={refusal.description} role="alert" />
+    content = (
+      <EmptyNotice
+        bordered={false}
+        icon={refusal.icon}
+        title={refusal.title}
+        description={refusal.description}
+        role="alert"
+      />
+    )
   } else if (loading) {
     content = loadingNotice
   } else if (query.isError) {
     content = (
-      <ProjectNotice
+      <EmptyNotice
+        bordered={false}
         icon={TriangleAlert}
         title="목록을 불러오지 못했습니다."
         description="연결 상태를 확인한 뒤 프로젝트 목록을 다시 불러오세요."
         role="alert"
-        failure
+        titleClassName="text-danger-foreground"
         action={
           <Button variant="outline" type="button" onClick={retry}>
             다시 시도
@@ -186,7 +156,8 @@ export function Projects({ userId }: { userId: string }) {
     content = loadingNotice
   } else if (query.data.length === 0) {
     content = (
-      <ProjectNotice
+      <EmptyNotice
+        bordered={false}
         icon={InboxIcon}
         title="아직 프로젝트가 없습니다."
         description="프로젝트를 만든 뒤 테스트할 대상을 등록하세요."

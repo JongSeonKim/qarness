@@ -11,8 +11,7 @@ function toolReferenceIds(ids: string[]) {
   return [...new Set(ids)].sort()
 }
 
-function toolReferenceText(ids: string[], tools: ToolListItem[] | undefined) {
-  const names = new Map((tools ?? []).map((tool) => [tool.id, tool.name]))
+function toolReferenceText(ids: string[], names: ReadonlyMap<string, string>) {
   return ids.map((id) => names.get(id) ?? id).join('\n')
 }
 
@@ -102,12 +101,13 @@ function CaseDiff({
   const beforeTools = toolReferenceIds(before.toolIds)
   const afterTools = toolReferenceIds(after.toolIds)
   if (beforeTools.length !== afterTools.length || beforeTools.some((id, index) => id !== afterTools[index])) {
+    const names = new Map((tools ?? []).map((tool) => [tool.id, tool.name]))
     fields.push(
       <LineDiff
         key="tools"
         title="참조 Tool"
-        before={toolReferenceText(beforeTools, tools)}
-        after={toolReferenceText(afterTools, tools)}
+        before={toolReferenceText(beforeTools, names)}
+        after={toolReferenceText(afterTools, names)}
       />,
     )
   }

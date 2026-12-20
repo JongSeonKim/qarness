@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
+import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
@@ -17,19 +18,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { EmptyValue } from '@/ui/empty-value'
+import { lockedButtonClass } from '@/ui/form'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
-
-const lockedButtonClass = 'aria-disabled:opacity-50'
-
-function EmptyValue() {
-  return (
-    <>
-      <span aria-hidden="true">—</span>
-      <span className="sr-only">없음</span>
-    </>
-  )
-}
 
 function isForbidden(error: unknown) {
   return error instanceof AccountError && error.code === 'FORBIDDEN'
@@ -376,7 +368,7 @@ export function Permissions({
                         {member.email}
                         {member.id === userId && ' 나'}
                       </TableHead>
-                      <TableCell>{member.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                      <TableCell>{roleLabel(member.role)}</TableCell>
                       <TableCell className="break-words whitespace-normal">
                         <ProjectNames member={member} projects={projects.data} />
                       </TableCell>
