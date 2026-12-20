@@ -21,13 +21,14 @@ interface PendingCard {
 }
 
 function pendingCardTitle(items: ProposalSummary[]) {
-  const first = items[0]!
+  const latest = items.reduce((current, item) =>
+    (item.baseRevision ?? -1) > (current.baseRevision ?? -1) ? item : current,
+  )
   const names = new Set(items.map((item) => item.name))
   if (names.size > 1) {
-    const key = items.map((item) => item.targetKey ?? item.applied?.key ?? null).find((value) => value)
-    return `${entityLabels[first.entity]} · ${key ?? proposalTargetKey(first)}`
+    return `${entityLabels[latest.entity]} · ${proposalTargetKey(latest)}`
   }
-  return proposalTargetText(first)
+  return proposalTargetText(latest)
 }
 
 function groupPending(items: ProposalSummary[]) {

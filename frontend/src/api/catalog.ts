@@ -57,6 +57,15 @@ export const testCases = (userId: string, id: string) =>
     queryFn: ({ signal }) => consoleRequest<CatalogItem[]>(`${path(id)}/test-cases`, 'GET', undefined, signal),
   })
 const revisionSearch = (revision?: number) => (revision === undefined ? '' : `?rev=${revision}`)
+export function catalogDetailQueryKey(
+  userId: string,
+  projectId: string,
+  kind: 'tc' | 'tool',
+  itemId: string,
+  revision?: number,
+) {
+  return ['catalog-detail', userId, projectId, kind, itemId, revision ?? null] as const
+}
 export const caseDetail = (id: string, item: string, signal: AbortSignal, revision?: number) =>
   consoleRequest<CaseDetail>(
     `${path(id)}/test-cases/${encodeURIComponent(item)}${revisionSearch(revision)}`,
