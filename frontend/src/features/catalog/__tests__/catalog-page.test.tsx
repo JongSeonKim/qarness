@@ -121,6 +121,32 @@ function visibilityRefetch() {
   })
 }
 
+function captureFocusoutOnRemoval() {
+  const dispatch = (node: Node) => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && node.contains(active)) {
+      active.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    }
+  }
+  const removeChild = Object.getOwnPropertyDescriptor(Node.prototype, 'removeChild')?.value as
+    ((this: Node, child: Node) => Node) | undefined
+  const remove = Object.getOwnPropertyDescriptor(Element.prototype, 'remove')?.value as
+    ((this: Element) => void) | undefined
+  if (!removeChild || !remove) throw new Error('DOM 제거 메서드를 찾지 못했습니다.')
+  const removeChildSpy = vi.spyOn(Node.prototype, 'removeChild').mockImplementation(function (this: Node, child: Node) {
+    dispatch(child)
+    return removeChild.call(this, child)
+  })
+  const removeSpy = vi.spyOn(Element.prototype, 'remove').mockImplementation(function (this: Element) {
+    dispatch(this)
+    return remove.call(this)
+  })
+  return () => {
+    removeChildSpy.mockRestore()
+    removeSpy.mockRestore()
+  }
+}
+
 function show(path: string, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
@@ -1383,6 +1409,41 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
   expect(outline).toHaveValue('작성 중')
 })
 
+test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드의 초점을 이름 입력으로 옮긴다', async () => {
+  let calls = 0
+  const started = holdResponse()
+  const held = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), async () => {
+      calls += 1
+      if (calls === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      started.release()
+      await held.pending
+      return HttpResponse.json([])
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/new?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: '새 TC', level: 1 })
+  expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+  const retry = screen.getByRole('button', { name: '다시 시도' })
+  retry.focus()
+  await input.keyboard('{Enter}')
+  await started.pending
+  const area = screen.getByText('참조 Tool').closest('fieldset')
+  if (!area) throw new Error('참조 Tool 영역을 찾지 못했습니다.')
+  expect(area).toHaveFocus()
+  const restore = captureFocusoutOnRemoval()
+  act(() => {
+    queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
+  })
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  restore()
+  held.release()
+  await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('success'))
+  expect(screen.getByLabelText('이름')).toHaveFocus()
+})
+
 test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실패에도 저장을 막지 않는다', async () => {
   let phase: 'ok' | 'fail' = 'ok'
   let savedCase: unknown
@@ -1772,6 +1833,59 @@ test('검색어가 바뀌면 같은 첫 항목을 가리켜도 목록 안에서 
   optionRect.mockRestore()
 })
 
+test('목록보다 키가 큰 항목은 검색해도 위쪽에 맞추고 유지한다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  const option = within(listbox).getByRole('option', { name: new RegExp(tool.name) })
+  let scrollTop = 0
+  Object.defineProperty(listbox, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTop,
+    set: (value: number) => {
+      scrollTop = value
+    },
+  })
+  const listRect = vi.spyOn(listbox, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 100,
+    top: 100,
+    left: 0,
+    right: 200,
+    bottom: 200,
+    width: 200,
+    height: 100,
+    toJSON: () => ({}),
+  })
+  const optionRect = vi.spyOn(option, 'getBoundingClientRect').mockImplementation(() => ({
+    x: 0,
+    y: 130 - scrollTop,
+    top: 130 - scrollTop,
+    left: 0,
+    right: 200,
+    bottom: 290 - scrollTop,
+    width: 200,
+    height: 160,
+    toJSON: () => ({}),
+  }))
+
+  await input.type(search, ' ')
+  expect(scrollTop).toBe(30)
+  await input.type(search, '  ')
+  expect(scrollTop).toBe(30)
+  await input.type(search, '   ')
+  expect(scrollTop).toBe(30)
+  listRect.mockRestore()
+  optionRect.mockRestore()
+})
+
 test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을 유지하고 없어지면 첫 항목을 가리킨다', async () => {
   const firstTool: ToolListItem = {
     ...tool,
@@ -1834,15 +1948,21 @@ test('다시 읽은 Tool 목록이 비어도 고른 ID가 있으면 카드와 �
       HttpResponse.json({ ...caseOutput, toolIds: [savedId] }),
     ),
   )
-  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
-  expect(await screen.findByRole('button', { name: `${savedId} 빼기` })).toBeVisible()
+  const chip = await screen.findByRole('button', { name: `${savedId} 빼기` })
+  expect(chip).toBeVisible()
   expect(screen.getByText('참조 Tool')).toBeVisible()
   expect(screen.getByText(savedId)).toBeVisible()
 
-  await input.click(screen.getByRole('button', { name: `${savedId} 빼기` }))
+  chip.focus()
+  const restore = captureFocusoutOnRemoval()
+  act(() => {
+    fireEvent.click(chip)
+  })
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  restore()
   expect(screen.queryByRole('button', { name: `${savedId} 빼기` })).not.toBeInTheDocument()
   const form = screen.getByRole('button', { name: '저장' }).closest('form')
   expect(form?.contains(document.activeElement)).toBe(true)
@@ -1872,21 +1992,24 @@ test('다시 읽은 Tool 목록이 비어도 저장 요청에 고른 ID가 남�
 })
 
 test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초점이 문서로 빠지지 않는다', async () => {
-  let phase: 'initial' | 'empty' = 'initial'
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(phase === 'initial' ? [tool] : [])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
   )
   const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
   await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  expect(screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })).toHaveFocus()
+  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  expect(search).toHaveFocus()
   expect(screen.getByRole('listbox', { name: '참조 Tool' })).toBeVisible()
 
-  phase = 'empty'
-  visibilityRefetch()
+  const restore = captureFocusoutOnRemoval()
+  act(() => {
+    queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
+  })
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  restore()
   expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('이름')).toHaveFocus()
   expect(document.activeElement).not.toBe(document.body)
@@ -2062,6 +2185,28 @@ test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 �
 
   phase = 'empty'
   visibilityRefetch()
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(document.body)
+  expect(screen.getByLabelText('이름')).not.toHaveFocus()
+})
+
+test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 사라지면 초점을 옮기지 않는다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  const trigger = await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })
+  trigger.focus()
+  fireEvent.focusOut(trigger, { relatedTarget: null })
+  await act(async () => {
+    await Promise.resolve()
+  })
+  act(() => {
+    queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
+  })
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
   expect(document.activeElement).toBe(document.body)
   expect(screen.getByLabelText('이름')).not.toHaveFocus()

@@ -58,7 +58,14 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       focusInTools.current = inside(event.target)
     }
     const handleBlur = (event: FocusEvent) => {
-      focusInTools.current = inside(event.relatedTarget)
+      if (event.relatedTarget) {
+        focusInTools.current = inside(event.relatedTarget)
+        return
+      }
+      const target = event.target
+      queueMicrotask(() => {
+        if (target instanceof Element && target.isConnected) focusInTools.current = false
+      })
     }
     document.addEventListener('focusin', handleFocus)
     document.addEventListener('focusout', handleBlur)

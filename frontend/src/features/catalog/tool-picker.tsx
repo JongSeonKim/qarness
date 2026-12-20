@@ -131,6 +131,10 @@ export function ToolPicker({
     if (!option) return
     const listRect = listElement.getBoundingClientRect()
     const optionRect = option.getBoundingClientRect()
+    if (optionRect.height >= listRect.height) {
+      if (optionRect.top !== listRect.top) listElement.scrollTop += optionRect.top - listRect.top
+      return
+    }
     if (optionRect.top < listRect.top) listElement.scrollTop += optionRect.top - listRect.top
     else if (optionRect.bottom > listRect.bottom) listElement.scrollTop += optionRect.bottom - listRect.bottom
   }, [activeId])
