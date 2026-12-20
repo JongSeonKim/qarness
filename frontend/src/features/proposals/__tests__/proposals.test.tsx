@@ -2809,9 +2809,12 @@ test('다른 제안으로 바로 바뀌면 결정 오류와 충돌 상태를 남
   }
 })
 
+// 이 화면은 effect 의존성에서 proposal.isFetching을 읽어 조회 종료만으로 다시 그려진다.
 test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공으로 거절이 풀리면 내용을 보여 준다', async () => {
   const decisionStarted = holdResponse()
   const decisionHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
   let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
   const decidedAt = localDateTime(currentYear, 12, 15, 14, 20)
   const decidedRow: Proposal = {
@@ -2832,10 +2835,12 @@ test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공�
     applied,
   }
   server.use(
-    http.get(endpoint(`/proposals/${proposalId}`), () => {
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
       if (phase === 'initial') return HttpResponse.json(proposal)
       if (phase === 'denied')
         return HttpResponse.json({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 })
+      nextStarted.release()
+      await nextHeld.pending
       return HttpResponse.json(decidedRow)
     }),
     http.post(endpoint(`/proposals/${proposalId}/decision`), async () => {
@@ -2856,6 +2861,11 @@ test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공�
 
   phase = 'sameSuccess'
   decisionHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('제안을 불러오는 중')
+  expect(queryClient.getQueryData<Proposal>(['proposal', user.id, proposalId])?.state).toBe('approved')
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  nextHeld.release()
   expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()

@@ -1065,12 +1065,16 @@ test('권한 역할 저장 중 403으로 숨겨진 뒤 저장이 성공하고 �
 test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공으로 거절이 풀리면 표를 보여 준다', async () => {
   const putStarted = holdResponse()
   const putHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
   let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
   const savedList = [selfAccess, { ...secondAccess, role: 'admin' as const }]
   server.use(
-    http.get(endpoint('/permissions'), (): HttpResponse<ContractError | UserAccess[]> => {
+    http.get(endpoint('/permissions'), async (): Promise<HttpResponse<ContractError | UserAccess[]>> => {
       if (phase === 'initial') return HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])
       if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      nextStarted.release()
+      await nextHeld.pending
       return HttpResponse.json<UserAccess[]>(savedList)
     }),
     http.put(endpoint(`/users/${secondId}/role`), async () => {
@@ -1093,6 +1097,13 @@ test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 
 
   phase = 'sameSuccess'
   putHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('권한을 불러오는 중')
+  expect(
+    client.getQueryData<UserAccess[]>(accessList(adminId).queryKey)?.find((item) => item.id === secondId)?.role,
+  ).toBe('admin')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  nextHeld.release()
   expect(await screen.findByRole('table')).toBeVisible()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()

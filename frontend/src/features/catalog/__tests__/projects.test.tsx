@@ -2418,6 +2418,8 @@ test('프로젝트 이름 저장 중 화면을 떠나도 성공하면 상세 조
 test('테스트 대상 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공으로 거절이 풀리면 상세를 보여 준다', async () => {
   const saveStarted = holdResponse()
   const saveHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
   let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
   const oldTarget = {
     name: 'orders',
@@ -2440,9 +2442,11 @@ test('테스트 대상 저장 중 403 뒤 저장 성공과 같은 데이터 조�
     sutTargets: { version: 2, targets: [savedTarget] },
   })
   server.use(
-    http.get(endpoint(`/projects/${projectId}`), () => {
+    http.get(endpoint(`/projects/${projectId}`), async () => {
       if (phase === 'initial') return HttpResponse.json<ProjectDetail>(item)
       if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      nextStarted.release()
+      await nextHeld.pending
       return HttpResponse.json<ProjectDetail>(saved)
     }),
     http.post(endpoint(`/projects/${projectId}/sut-targets`), async () => {
@@ -2463,6 +2467,14 @@ test('테스트 대상 저장 중 403 뒤 저장 성공과 같은 데이터 조�
 
   phase = 'sameSuccess'
   saveHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('프로젝트를 불러오는 중')
+  expect(queryClient.getQueryData<ProjectDetail>(projectDetail(admin.id, projectId).queryKey)?.sutTargets).toEqual({
+    version: 2,
+    targets: [savedTarget],
+  })
+  expect(main.queryByLabelText('SUT 주소')).not.toBeInTheDocument()
+  nextHeld.release()
   await waitFor(() => expect(main.getByLabelText('SUT 주소')).toHaveValue(savedTarget.url))
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
