@@ -2,16 +2,17 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { accessList } from '@/api/catalog'
+import { accessList, projectList } from '@/api/catalog'
 import type { ContractError, CurrentUser, ProjectView, UserAccess } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -270,8 +271,7 @@ test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창
   const dialog = await openMemberDialog(input, secondAccess.email)
   await chooseRole(input, '관리자')
   const save = dialog.getByRole('button', { name: '역할 저장' })
-  fireEvent.click(save)
-  fireEvent.click(save)
+  clickTwiceBeforeRender(save)
   expect(await dialog.findByText('역할을 저장했습니다.')).toBeVisible()
   expect(roleWrites).toBe(1)
   await waitFor(() => expect(listCalls).toBe(2))
@@ -370,8 +370,7 @@ test('접근 범위 저장을 붙잡아 둔 동안 역할, 두 저장 버튼, �
   expect(saveRole).toHaveAttribute('aria-disabled', 'false')
   expect(saveAccess).toHaveAttribute('aria-disabled', 'false')
 
-  fireEvent.click(saveAccess)
-  fireEvent.click(saveAccess)
+  clickTwiceBeforeRender(saveAccess)
   await requestStarted
   expect(writes).toBe(1)
   expect(dialog.getByRole('combobox', { name: '역할' })).toBeDisabled()
@@ -972,4 +971,140 @@ test('기본 QueryClient에서 첫 FORBIDDEN 응답 뒤 바로 권한 안내가 
   await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('접근 권한이 없습니다.'), { timeout: 500 })
   expect(permissionCalls).toBe(1)
   expect(main.queryByRole('table')).toBeNull()
+})
+
+test.each([
+  { label: '계정 목록', path: '/permissions', queryKey: accessList(adminId).queryKey },
+  { label: '프로젝트 목록', path: '/projects', queryKey: projectList(adminId).queryKey },
+])('$label 조회가 403 뒤 503이어도 표와 열린 창을 숨기고 성공하면 표를 다시 보여 준다', async ({ path, queryKey }) => {
+  let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+  server.use(
+    http.get(endpoint(path), () => {
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      if (phase === 'unavailable') return contractError('UNAVAILABLE', 503)
+      return HttpResponse.json(path === '/permissions' ? [selfAccess, secondAccess] : projects)
+    }),
+  )
+  const { input, client } = show()
+  const main = await loadedMain()
+  expect(await screen.findByRole('table')).toBeVisible()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  expect(await dialog.findByText(secondAccess.email)).toBeVisible()
+
+  phase = 'denied'
+  void client.invalidateQueries({ queryKey })
+  await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('접근 권한이 없습니다.'))
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  phase = 'unavailable'
+  void client.invalidateQueries({ queryKey })
+  await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'))
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  phase = 'restored'
+  await input.click(main.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('table')).toBeVisible()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+})
+
+test('권한 역할 저장 중 403으로 숨겨진 뒤 저장이 성공하고 다음 조회가 503이어도 표와 창을 보이지 않는다', async () => {
+  const putStarted = holdResponse()
+  const putHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+  server.use(
+    http.get(endpoint('/permissions'), async (): Promise<HttpResponse<ContractError | UserAccess[]>> => {
+      if (phase === 'initial') return HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      if (phase === 'unavailable') {
+        nextStarted.release()
+        await nextHeld.pending
+        return contractError('UNAVAILABLE', 503)
+      }
+      return HttpResponse.json<UserAccess[]>([selfAccess, { ...secondAccess, role: 'admin' }])
+    }),
+    http.put(endpoint(`/users/${secondId}/role`), async () => {
+      putStarted.release()
+      await putHeld.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input, client } = show()
+  const main = await loadedMain()
+  expect(await screen.findByRole('table')).toBeVisible()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await putStarted.pending
+  phase = 'denied'
+  void client.invalidateQueries({ queryKey: accessList(adminId).queryKey })
+  expect(await main.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  phase = 'unavailable'
+  putHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('권한을 불러오는 중')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  nextHeld.release()
+  await waitFor(() => expect(main.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'))
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument()
+
+  phase = 'restored'
+  await input.click(main.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('table')).toBeVisible()
+})
+
+test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공으로 거절이 풀리면 표를 보여 준다', async () => {
+  const putStarted = holdResponse()
+  const putHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
+  const savedList = [selfAccess, { ...secondAccess, role: 'admin' as const }]
+  server.use(
+    http.get(endpoint('/permissions'), async (): Promise<HttpResponse<ContractError | UserAccess[]>> => {
+      if (phase === 'initial') return HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      nextStarted.release()
+      await nextHeld.pending
+      return HttpResponse.json<UserAccess[]>(savedList)
+    }),
+    http.put(endpoint(`/users/${secondId}/role`), async () => {
+      putStarted.release()
+      await putHeld.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input, client } = show()
+  const main = await loadedMain()
+  expect(await screen.findByRole('table')).toBeVisible()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await putStarted.pending
+  phase = 'denied'
+  void client.invalidateQueries({ queryKey: accessList(adminId).queryKey })
+  expect(await main.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+  phase = 'sameSuccess'
+  putHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('권한을 불러오는 중')
+  expect(
+    client.getQueryData<UserAccess[]>(accessList(adminId).queryKey)?.find((item) => item.id === secondId)?.role,
+  ).toBe('admin')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  nextHeld.release()
+  expect(await screen.findByRole('table')).toBeVisible()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })

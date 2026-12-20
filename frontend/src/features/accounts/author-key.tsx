@@ -1,6 +1,6 @@
-import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { type FocusEvent, type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import {
   AccountError,
@@ -11,105 +11,227 @@ import {
   tabUser,
 } from '@/api/accounts'
 import type { Issued } from '@/api/schema.gen'
+import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
 import { Button } from '@/ui/button'
+import { formatShortDateTime } from '@/ui/date-time'
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
 
-type KeyAction = { type: 'issue' } | { type: 'rotate' | 'revoke'; keyId: string }
+import { ConfirmFooter } from './confirm-footer'
+import { SecretResult } from './secret-result'
+import { useSecretResult } from './use-secret-result'
 
-export function AuthorKey({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
+type ConfirmAction = 'rotate' | 'revoke'
+type Intent =
+  | { type: 'confirm'; action: ConfirmAction; keyId: string }
+  | { type: 'result'; action: 'issue' | 'rotate'; issued: Issued }
+
+function writeFailureMessage(code: string) {
+  return code === 'STALE_REVISION'
+    ? '작성 키 상태를 다시 확인하세요.'
+    : code === 'FORBIDDEN'
+      ? '이 탭에서 다시 로그인한 뒤 시도하세요.'
+      : '작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.'
+}
+
+export function AuthorKey({
+  userId,
+  refreshSession,
+  reloadSession,
+  currentSessionUserId,
+}: {
+  userId: string
+  refreshSession: () => Promise<void>
+  reloadSession: () => Promise<void>
+  currentSessionUserId: () => string | null
+}) {
   const client = useQueryClient()
   const queryKey = ['author-key-status', userId] as const
   const status = useQuery({ queryKey, queryFn: ({ signal }) => authorKeyStatus(signal), retry: false })
-  const [action, setAction] = useState<KeyAction | null>(null)
-  const [issued, setIssued] = useState<Issued | null>(null)
+  const [intent, setIntent] = useState<Intent | null>(null)
   const [pending, setPending] = useState(false)
-  const [acknowledged, setAcknowledged] = useState(false)
-  const [closeHint, setCloseHint] = useState(false)
-  const [copyStatus, setCopyStatus] = useState('')
   const [feedback, setFeedback] = useState('')
   const [notice, setNotice] = useState('')
-  const acknowledgement = useRef<HTMLInputElement>(null)
+  const pendingRef = useRef(false)
+  const mountedRef = useRef(false)
+  const sessionErrorRef = useRef<unknown>(null)
+  const focusedWriteButton = useRef<HTMLButtonElement | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const { resetResult, allowClose, result } = useSecretResult(intent?.type === 'result', pendingRef)
   const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending
-  const canClose = !pending && (!issued || acknowledged)
 
-  function close() {
-    setIssued(null)
-    setAction(null)
-    setAcknowledged(false)
-    setCloseHint(false)
-    setCopyStatus('')
-  }
+  const open = useCallback(
+    (next: Intent | null) => {
+      resetResult()
+      setIntent(next)
+      setFeedback('')
+      setNotice('')
+    },
+    [resetResult],
+  )
 
-  function explainAcknowledgement() {
-    if (issued && !acknowledged) {
-      setCloseHint(true)
-      acknowledgement.current?.focus()
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
     }
+  }, [])
+
+  useEffect(() => {
+    const error = status.error
+    if (!(error instanceof AccountError)) return
+    if (error.code !== 'SESSION_EXPIRED' && error.code !== 'PASSWORD_CHANGE_REQUIRED') return
+    if (sessionErrorRef.current === error) return
+    sessionErrorRef.current = error
+    open(null)
+    void reloadSession().catch(() => undefined)
+  }, [open, reloadSession, status.error])
+
+  useEffect(() => {
+    if (intent) return
+    const button = focusedWriteButton.current
+    if (!button || button.isConnected) return
+    focusedWriteButton.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    heading.current?.focus()
+  })
+
+  function restoreFocus(event: Event) {
+    const button = trigger.current
+    const target = button?.isConnected ? button : heading.current
+    if (!target) return
+    event.preventDefault()
+    target.focus()
   }
 
-  function open(event: React.MouseEvent<HTMLButtonElement>, next: KeyAction) {
-    trigger.current = event.currentTarget
-    setFeedback('')
-    setNotice('')
-    setAction(next)
+  function handleOpenChange(active: boolean) {
+    if (active || !allowClose()) return
+    open(null)
   }
 
-  async function save(next: KeyAction) {
-    if (!canWrite || tabUser() !== userId) return
+  function revalidateStatus() {
+    void client.invalidateQueries({ queryKey, exact: true }).catch(() => undefined)
+  }
+
+  function trackWriteFocus(event: FocusEvent<HTMLButtonElement>) {
+    focusedWriteButton.current = event.currentTarget
+  }
+
+  function releaseWriteFocus(event: FocusEvent<HTMLButtonElement>) {
+    if (focusedWriteButton.current === event.currentTarget) focusedWriteButton.current = null
+  }
+
+  async function run(action: 'issue' | ConfirmAction, keyId?: string) {
+    if (pendingRef.current) return
+    if (action === 'issue') {
+      if (!canWrite || tabUser() !== userId) return
+    } else {
+      if (tabUser() !== userId) {
+        open(null)
+        setFeedback('이 탭에서 다시 로그인한 뒤 시도하세요.')
+        return
+      }
+      if (!keyId) return
+    }
+    pendingRef.current = true
     setPending(true)
     setFeedback('')
+    setNotice('')
     try {
-      if (next.type === 'revoke') {
-        await revokeAuthorKey(next.keyId)
-        close()
-        setNotice('작성 Agent 키를 폐기했습니다.')
-      } else {
-        setIssued(await (next.type === 'issue' ? issueAuthorKey() : rotateAuthorKey(next.keyId)))
+      if (action === 'revoke' && keyId) {
+        await revokeAuthorKey(keyId)
+        pendingRef.current = false
+        setPending(false)
+        const mounted = mountedRef.current
+        if (mounted) {
+          const sameUser = tabUser() === userId
+          if (sameUser) {
+            await client.cancelQueries({ queryKey, exact: true })
+            client.setQueryData(queryKey, null)
+          }
+          trigger.current = null
+          open(null)
+          if (sameUser) setNotice('작성 Agent 키를 폐기했습니다.')
+          revalidateStatus()
+        } else if (currentSessionUserId() === userId) {
+          client.removeQueries({ queryKey, exact: true, type: 'inactive' })
+          toast('작성 Agent 키를 폐기했습니다.')
+          revalidateStatus()
+        }
+        return
       }
-      await client.invalidateQueries({ queryKey, exact: true })
+      const issued = action === 'rotate' && keyId ? await rotateAuthorKey(keyId) : await issueAuthorKey()
+      pendingRef.current = false
+      setPending(false)
+      const mounted = mountedRef.current
+      if (mounted) {
+        const sameUser = tabUser() === userId
+        if (sameUser) {
+          await client.cancelQueries({ queryKey, exact: true })
+          client.setQueryData(queryKey, { keyId: issued.keyId, issuedAt: issued.issuedAt })
+          open({ type: 'result', action: action === 'rotate' ? 'rotate' : 'issue', issued })
+          if (action === 'issue') trigger.current = null
+        } else {
+          open(null)
+        }
+        revalidateStatus()
+      } else if (currentSessionUserId() === userId) {
+        client.removeQueries({ queryKey, exact: true, type: 'inactive' })
+        toast('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')
+        revalidateStatus()
+      }
     } catch (error) {
+      pendingRef.current = false
+      setPending(false)
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
-      close()
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
-        await refreshSession()
+        if (mountedRef.current || currentSessionUserId() === userId) {
+          open(null)
+          await refreshSession()
+        }
       } else {
-        setFeedback(
-          code === 'STALE_REVISION'
-            ? '작성 키 상태를 다시 확인하세요.'
-            : code === 'FORBIDDEN'
-              ? '이 탭에서 다시 로그인한 뒤 시도하세요.'
-              : '작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.',
-        )
-        await client.invalidateQueries({ queryKey, exact: true })
+        const message = writeFailureMessage(code)
+        if (mountedRef.current) {
+          open(null)
+          setFeedback(message)
+          revalidateStatus()
+        } else if (currentSessionUserId() === userId) {
+          toast(message)
+          revalidateStatus()
+        }
       }
     } finally {
+      pendingRef.current = false
       setPending(false)
     }
   }
 
-  async function copy(secret: string) {
-    try {
-      await navigator.clipboard.writeText(secret)
-      setCopyStatus('작성 키를 복사했습니다.')
-    } catch {
-      setCopyStatus('작성 키를 선택해 직접 복사하세요.')
-    }
+  async function submitConfirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (intent?.type !== 'confirm') return
+    await run(intent.action, intent.keyId)
   }
 
   const current = status.data
-  const confirmAction = action?.type === 'rotate' ? '교체' : '폐기'
+  const confirmLabel = intent?.type === 'confirm' ? (intent.action === 'rotate' ? '교체' : '폐기') : ''
 
   return (
-    <section id="author-key" aria-labelledby="author-key-heading" className="account-card stack">
-      <h2 ref={heading} id="author-key-heading" tabIndex={-1}>
+    <AccountCard id="author-key" aria-labelledby="author-key-heading">
+      <h2 ref={heading} id="author-key-heading" tabIndex={-1} className={cardTitleClass}>
         작성 Agent 키
       </h2>
       {status.isPending && <p role="status">작성 키를 불러오는 중</p>}
       {status.isError && (
         <>
           <p role="alert">작성 키 상태를 불러오지 못했습니다.</p>
-          <Button variant="outline" type="button" onClick={() => void status.refetch()}>
+          <Button
+            variant="outline"
+            type="button"
+            onFocus={trackWriteFocus}
+            onBlur={releaseWriteFocus}
+            onClick={() => void status.refetch()}
+          >
             다시 시도
           </Button>
         </>
@@ -119,33 +241,38 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
       {status.isSuccess &&
         (current ? (
           <>
-            <dl className="stack">
-              <div>
-                <dt>키 ID</dt>
-                <dd className="font-mono break-all">{current.keyId}</dd>
-              </div>
-              <div>
-                <dt>발급 시각</dt>
-                <dd>
-                  <time dateTime={current.issuedAt}>{new Date(current.issuedAt).toLocaleString('ko-KR')}</time>
-                </dd>
-              </div>
-            </dl>
-            <p>작성 키를 잃어버렸다면 교체해서 새 키를 발급받을 수 있습니다.</p>
-            <div className="flex gap-3">
+            <p className="text-sm leading-5 break-words">
+              키 ID {current.keyId} · 발급{' '}
+              <time dateTime={current.issuedAt}>{formatShortDateTime(current.issuedAt)}</time>
+            </p>
+            <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
                 type="button"
-                disabled={!canWrite}
-                onClick={(event) => open(event, { type: 'rotate', keyId: current.keyId })}
+                aria-disabled={!canWrite}
+                className={lockedButtonClass}
+                onFocus={trackWriteFocus}
+                onBlur={releaseWriteFocus}
+                onClick={(event) => {
+                  if (!canWrite) return
+                  trigger.current = event.currentTarget
+                  open({ type: 'confirm', action: 'rotate', keyId: current.keyId })
+                }}
               >
                 교체
               </Button>
               <Button
                 variant="outline"
                 type="button"
-                disabled={!canWrite}
-                onClick={(event) => open(event, { type: 'revoke', keyId: current.keyId })}
+                aria-disabled={!canWrite}
+                className={lockedButtonClass}
+                onFocus={trackWriteFocus}
+                onBlur={releaseWriteFocus}
+                onClick={(event) => {
+                  if (!canWrite) return
+                  trigger.current = event.currentTarget
+                  open({ type: 'confirm', action: 'revoke', keyId: current.keyId })
+                }}
               >
                 폐기
               </Button>
@@ -156,11 +283,14 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
             <p>발급한 작성 키가 없습니다.</p>
             <Button
               type="button"
-              disabled={!canWrite}
+              aria-disabled={!canWrite}
+              className={`self-start ${lockedButtonClass}`}
+              onFocus={trackWriteFocus}
+              onBlur={releaseWriteFocus}
               onClick={(event) => {
-                const next = { type: 'issue' } as const
-                open(event, next)
-                void save(next)
+                if (!canWrite) return
+                trigger.current = event.currentTarget
+                void run('issue')
               }}
             >
               작성 키 발급
@@ -168,100 +298,46 @@ export function AuthorKey({ userId, refreshSession }: { userId: string; refreshS
           </div>
         ))}
       {status.isSuccess && tabUser() !== userId && <p>이 탭에서 다시 로그인한 뒤 키를 관리하세요.</p>}
-      <Dialog.Root
-        open={issued !== null || action?.type === 'rotate' || action?.type === 'revoke'}
-        onOpenChange={(active) => {
-          if (!active) {
-            if (canClose) close()
-            else explainAcknowledgement()
-          }
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="dialog-overlay" />
-          <Dialog.Content
-            className="dialog-content stack"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault()
-              const button = trigger.current
-              if (button?.isConnected && !button.disabled) button.focus()
-              else heading.current?.focus()
-            }}
-            onEscapeKeyDown={(event) => {
-              if (!canClose) {
-                event.preventDefault()
-                explainAcknowledgement()
-              }
-            }}
-            onInteractOutside={(event) => {
-              if (!canClose) {
-                event.preventDefault()
-                explainAcknowledgement()
-              }
-            }}
-          >
-            {issued ? (
+      <Dialog open={intent !== null} onOpenChange={handleOpenChange}>
+        {intent && (
+          <DialogContent onCloseAutoFocus={restoreFocus} onEscapeKeyDown={allowClose} onInteractOutside={allowClose}>
+            {intent.type === 'result' ? (
+              <SecretResult
+                state={result}
+                title={intent.action === 'rotate' ? '작성 키를 교체했습니다' : '작성 키를 발급했습니다'}
+                description="한 번만 볼 수 있는 작성 키이므로 MCP 설정의 비밀값 칸에 등록하세요."
+                value={intent.issued.secret}
+                copyLabel="작성 키 복사"
+                copiedMessage="작성 키를 복사했습니다."
+                copyErrorMessage="작성 키를 선택해 직접 복사하세요."
+                afterCopy={<p className="text-muted-foreground text-xs leading-4">잃어버리면 작성 키를 교체하세요.</p>}
+              >
+                {intent.action === 'rotate' && <p className="text-sm leading-5">작성 Agent MCP를 다시 연결하세요.</p>}
+                <code className="bg-muted rounded-[10px] p-[10px] font-mono text-sm leading-5 break-all">
+                  {intent.issued.secret}
+                </code>
+              </SecretResult>
+            ) : (
               <>
-                <div className="flex items-start justify-between gap-3">
-                  <Dialog.Title className="text-lg font-semibold">
-                    {action?.type === 'rotate' ? '작성 키를 교체했습니다' : '작성 키를 발급했습니다'}
-                  </Dialog.Title>
-                  <Dialog.Close asChild>
-                    <Button variant="outline" aria-label="결과 창 닫기" type="button">
-                      <span aria-hidden="true">×</span>
-                    </Button>
-                  </Dialog.Close>
-                </div>
-                <Dialog.Description>
-                  이 작성 키는 지금 한 번만 볼 수 있습니다. 작성 Agent 연결에 사용하세요.
-                </Dialog.Description>
-                {action?.type === 'rotate' && <p>작성 Agent MCP를 다시 연결하세요.</p>}
-                <code className="rounded-md bg-zinc-100 p-3 font-mono break-all">{issued.secret}</code>
-                <Button variant="outline" type="button" onClick={() => void copy(issued.secret)}>
-                  작성 키 복사
-                </Button>
-                {copyStatus && <p role="status">{copyStatus}</p>}
-                <label className="flex items-center gap-2">
-                  <input
-                    ref={acknowledgement}
-                    type="checkbox"
-                    checked={acknowledged}
-                    onChange={(event) => {
-                      setAcknowledged(event.target.checked)
-                      setCloseHint(false)
-                    }}
-                  />
-                  복사했거나 전달했습니다
-                </label>
-                {closeHint && <p role="status">닫으려면 복사했거나 전달했는지 확인하세요.</p>}
-                <Dialog.Close asChild>
-                  <Button disabled={!canClose}>닫기</Button>
-                </Dialog.Close>
+                <DialogHeader>
+                  <DialogTitle>작성 키를 {confirmLabel}할까요?</DialogTitle>
+                  <DialogDescription>
+                    이 키로 연결한 작성 Agent는 키를 {confirmLabel}하면 사용할 수 없습니다.
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={submitConfirm}>
+                  <DialogBody>
+                    <p className="text-sm leading-5 break-words">
+                      키 ID <code className="break-all">{intent.keyId}</code>
+                    </p>
+                  </DialogBody>
+                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label={confirmLabel} />
+                </form>
               </>
-            ) : action && action.type !== 'issue' ? (
-              <>
-                <Dialog.Title className="text-lg font-semibold">작성 키를 {confirmAction}할까요?</Dialog.Title>
-                <Dialog.Description>
-                  이 키로 연결한 작성 Agent는 키를 {confirmAction}하면 사용할 수 없습니다.
-                </Dialog.Description>
-                <p>
-                  키 ID <code className="break-all">{action.keyId}</code>
-                </p>
-                <div className="flex gap-3">
-                  <Dialog.Close asChild>
-                    <Button variant="outline" disabled={pending}>
-                      취소
-                    </Button>
-                  </Dialog.Close>
-                  <Button type="button" disabled={!canWrite} onClick={() => void save(action)}>
-                    {confirmAction}
-                  </Button>
-                </div>
-              </>
-            ) : null}
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-    </section>
+            )}
+          </DialogContent>
+        )}
+      </Dialog>
+    </AccountCard>
   )
 }

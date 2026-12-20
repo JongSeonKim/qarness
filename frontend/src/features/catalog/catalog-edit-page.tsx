@@ -1,11 +1,14 @@
+import type { QueryKey } from '@tanstack/react-query'
 import { Clock, TriangleAlert } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useRef } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { Button } from '@/ui/button'
+import { EmptyNotice } from '@/ui/empty-notice'
 
 import { CatalogEditHeading } from './catalog-form'
-import { CatalogMissingItemNotice, CatalogNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
+import { CatalogMissingItemNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
 import { refusalNotice } from './catalog-refusal'
 
 interface CatalogEditQuery {
@@ -18,16 +21,16 @@ interface CatalogEditQuery {
 }
 
 function EditLoadingNotice() {
-  return <CatalogNotice icon={Clock} title="불러오는 중" role="status" bordered={false} />
+  return <EmptyNotice icon={Clock} title="불러오는 중" role="status" bordered={false} />
 }
 
 function EditFailureNotice({ onRetry }: { onRetry: (event: MouseEvent<HTMLButtonElement>) => void }) {
   return (
-    <CatalogNotice
+    <EmptyNotice
       icon={TriangleAlert}
       title="불러오지 못했습니다."
       role="alert"
-      failure
+      titleClassName="text-red-700"
       action={
         <Button variant="outline" type="button" onClick={onRetry}>
           다시 시도
@@ -39,19 +42,18 @@ function EditFailureNotice({ onRetry }: { onRetry: (event: MouseEvent<HTMLButton
 
 export function CatalogEditLookup<T>({
   query,
+  queryKey,
   item,
   renderForm,
 }: {
   query: CatalogEditQuery
+  queryKey: QueryKey
   item: T | undefined
   renderForm: (item: T) => ReactNode
 }) {
   const container = useRef<HTMLDivElement>(null)
   const refusal = refusalNotice(query.error)
-  const [accessBlocked, setAccessBlocked] = useState(false)
-  if (refusal && !accessBlocked) setAccessBlocked(true)
-  if (query.isSuccess && accessBlocked) setAccessBlocked(false)
-  const blocked = accessBlocked && !query.isSuccess
+  const { blocked } = useAccessBlocked(queryKey, query)
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -85,6 +87,14 @@ export function CatalogEditLookup<T>({
   )
 }
 
+export interface CatalogProjectProps {
+  user: CurrentUser
+  project: ProjectView | null
+  projects: ProjectView[] | undefined
+  projectsError: unknown
+  missingProject: boolean
+}
+
 export function CatalogProjectPage({
   title,
   user,
@@ -93,13 +103,8 @@ export function CatalogProjectPage({
   projectsError,
   missingProject,
   children,
-}: {
+}: CatalogProjectProps & {
   title?: string
-  user: CurrentUser
-  project: ProjectView | null
-  projects: ProjectView[] | undefined
-  projectsError: unknown
-  missingProject: boolean
   children: (project: ProjectView) => ReactNode
 }) {
   return (

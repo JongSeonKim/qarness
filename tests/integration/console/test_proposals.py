@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, event, select, text
 from sqlalchemy.exc import DBAPIError
 
 from backend.app.catalog import model as catalog_model
@@ -26,6 +26,8 @@ from backend.app.user.service import add_human, sessions
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 
 if TYPE_CHECKING:
+    import httpx
+
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
@@ -157,6 +159,28 @@ def _decision_path(proposal_id: UUID) -> str:
     return f'{API}/proposals/{proposal_id}/decision'
 
 
+async def _read_with_statements(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> tuple[list[str], dict]:
+    """Read a console URL and record every executed SQL statement."""
+    from backend.database.db import async_engine
+
+    statements: list[str] = []
+
+    def record(_connection: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    event.listen(async_engine.sync_engine, 'before_cursor_execute', record)
+    try:
+        response = await client.get(url, headers=headers)
+    finally:
+        event.remove(async_engine.sync_engine, 'before_cursor_execute', record)
+    assert response.status_code == 200
+    return statements, response.json()
+
+
+def _email_queries(statements: list[str]) -> int:
+    return sum(statement.startswith('SELECT account.id, account.email_norm') for statement in statements)
+
+
 @pytest.mark.parametrize(
     (
         'entity',
@@ -212,6 +236,7 @@ async def test_decision_contract(
         result = response.json()
         assert result['proposalId'] == str(proposal.id) and result['state'] == final_state
         assert result['decidedBy'] == str(project_actors.writer)
+        assert 'decidedByEmail' not in result
         assert result['rejectionReason'] == body.get('reason')
         assert (result['applied']['revision'] if result['applied'] else None) == revision
     async with isolated_db() as db:
@@ -235,7 +260,7 @@ async def test_decision_contract(
                 project_actors.project,
                 project_actors.writer,
                 None,
-                {},
+                {'actorRole': 'user', 'projectName': 'Proposal project'},
             )
             assert await db.scalar(select(RequestReplay.proposal_id)) == proposal.id
         model = catalog_model.TestCase if entity == 'tc' else catalog_model.Tool
@@ -311,6 +336,7 @@ async def test_proposal_access(
             assert entry['canDecide'] is False
             assert (entry['submitterKind'], entry['originRoundId']) == ('author_agent', None)
             assert 'decidedAt' not in entry
+            assert 'decidedByEmail' not in entry
 
 
 @pytest.mark.parametrize(('first', 'saved', 'access', 'again', 'status', 'outcome'), _CONTRACT['replays'])
@@ -337,6 +363,7 @@ async def test_decision_replay(
         initial = await client.post(path, headers=headers, json=first)
         assert initial.status_code == 200
         detail = initial.json()
+        assert 'decidedByEmail' not in detail
         assert detail['state'] == saved['state']
         if detail['applied']:
             assert detail['applied']['revision'] == expected_revision
@@ -347,11 +374,96 @@ async def test_decision_replay(
         assert_contract_error(repeated, status, outcome)
     else:
         assert repeated.status_code == status and repeated.json() == detail
+        assert 'decidedByEmail' not in repeated.json()
     async with isolated_db() as db:
         assert (await db.scalars(select(ProposalDecision.proposal_id))).one() == proposal.id
         assert (await db.scalars(select(Audit.event).where(Audit.subject_type == 'proposal'))).one() == (
             'proposal_approved' if saved['state'] == 'approved' else 'proposal_rejected'
         )
+
+
+async def test_decided_proposals_show_current_decider_email_and_query_once(
+    project_actors: ProjectActors,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Return current decider emails on decided reads, batch the lookup and omit it elsewhere."""
+    async with isolated_db.begin() as db:
+        first = await _seed_proposal(db, project_actors, 'tc')
+        second = await _seed_proposal(db, project_actors, 'tool', proposal_key='P-2')
+        third = await _seed_proposal(db, project_actors, 'tc', proposal_key='P-3')
+        pending = await _seed_proposal(db, project_actors, 'tc', proposal_key='P-4')
+    writer_headers = await issue_session_headers(isolated_db, project_actors.writer) | {
+        'Idempotency-Key': 'writer-first'
+    }
+    admin_headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'admin-third'}
+    list_path = f'{API}/projects/{project_actors.project}/proposals'
+    async with client_for_console() as client:
+        approved = await client.post(_decision_path(first.id), headers=writer_headers, json={'decision': 'approve'})
+        assert approved.status_code == 200 and 'decidedByEmail' not in approved.json()
+        one_statements, one_page = await _read_with_statements(client, f'{list_path}?tab=decided', admin_headers)
+        (one_item,) = one_page['items']
+        assert one_item['proposalId'] == str(first.id)
+        assert one_item['decidedByEmail'] == 'decider@example.org'
+        assert _email_queries(one_statements) == 1
+
+        rejected = await client.post(
+            _decision_path(second.id),
+            headers=writer_headers | {'Idempotency-Key': 'writer-second'},
+            json={'decision': 'reject', 'reason': '중복'},
+        )
+        assert rejected.status_code == 200 and 'decidedByEmail' not in rejected.json()
+        repeated = await client.post(
+            _decision_path(second.id),
+            headers=writer_headers | {'Idempotency-Key': 'writer-second'},
+            json={'decision': 'reject', 'reason': '중복'},
+        )
+        assert repeated.status_code == 200 and repeated.json() == rejected.json()
+        assert 'decidedByEmail' not in repeated.json()
+        owner_decision = await client.post(
+            _decision_path(third.id), headers=admin_headers, json={'decision': 'approve'}
+        )
+        assert owner_decision.status_code == 200 and 'decidedByEmail' not in owner_decision.json()
+
+        three_statements, three_page = await _read_with_statements(client, f'{list_path}?tab=decided', admin_headers)
+        assert _email_queries(three_statements) == 1
+        assert len(three_statements) == len(one_statements)
+        assert {item['proposalId']: item['decidedByEmail'] for item in three_page['items']} == {
+            str(first.id): 'decider@example.org',
+            str(second.id): 'decider@example.org',
+            str(third.id): 'owner@example.org',
+        }
+        pending_statements, pending_page = await _read_with_statements(
+            client, f'{list_path}?tab=pending', admin_headers
+        )
+        assert _email_queries(pending_statements) == 0
+        assert pending_page['items'] and all('decidedByEmail' not in item for item in pending_page['items'])
+
+        detail = await client.get(f'{API}/proposals/{first.id}', headers=admin_headers)
+        assert detail.status_code == 200 and detail.json()['decidedByEmail'] == 'decider@example.org'
+        pending_detail = await client.get(f'{API}/proposals/{pending.id}', headers=admin_headers)
+        assert pending_detail.status_code == 200 and 'decidedByEmail' not in pending_detail.json()
+
+        async with isolated_db.begin() as db:
+            writer = await db.get_one(Account, project_actors.writer)
+            writer.email_norm = 'updated-decider@example.org'
+            writer.status = 'disabled'
+            owner = await db.get_one(Account, administrator)
+            owner.email_norm = 'updated-owner@example.org'
+        admin_headers = await issue_session_headers(isolated_db, administrator)
+        updated_statements, updated_page = await _read_with_statements(
+            client, f'{list_path}?tab=decided', admin_headers
+        )
+        assert _email_queries(updated_statements) == 1
+        assert len(updated_statements) == len(one_statements)
+        assert {item['proposalId']: item['decidedByEmail'] for item in updated_page['items']} == {
+            str(first.id): 'updated-decider@example.org',
+            str(second.id): 'updated-decider@example.org',
+            str(third.id): 'updated-owner@example.org',
+        }
+        updated_detail = await client.get(f'{API}/proposals/{first.id}', headers=admin_headers)
+        assert updated_detail.status_code == 200
+        assert updated_detail.json()['decidedByEmail'] == 'updated-decider@example.org'
 
 
 @pytest.mark.parametrize('entity', ['tc', 'tool'])

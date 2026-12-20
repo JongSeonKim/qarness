@@ -225,7 +225,7 @@ test.each([
   {
     kind: '제안',
     path: `/proposals?project=${missingId}`,
-    title: '제안',
+    title: 'Agent 제안',
     empty: '대기 중인 Agent 제안이 없습니다.',
     material: (id: string) => `/projects/${id}/proposals`,
   },
@@ -312,7 +312,7 @@ test('다시 그려도 마지막 프로젝트를 유지하고 다른 사용자�
   expect(requested).toEqual([projectA.id])
 })
 
-test('제안 목록과 제안 상세, TC 리비전 화면에서 프로젝트를 바꾸면 조건에 맞는 목록으로 간다', async () => {
+test('제안 목록과 제안 상세, TC 상세 화면에서 프로젝트를 바꾸면 조건에 맞는 목록으로 간다', async () => {
   const listRequests: string[] = []
   server.use(
     http.get(endpoint(`/projects/${projectA.id}/proposals`), ({ request }) => {
@@ -352,7 +352,7 @@ test('제안 목록과 제안 상세, TC 리비전 화면에서 프로젝트를 
     `/proposals/${proposalId}?project=${projectB.id}&tab=decided&entity=tool&submitterKind=author_agent&targetId=${targetId}`,
   )
   await waitForProjects(detail.queryClient, member.id)
-  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
   await chooseProject(detail.input, `${projectB.name} · 프로젝트 선택`, projectA)
   await waitFor(() => expect(detail.router.state.location.pathname).toBe('/proposals'))
   const detailParams = new URLSearchParams(detail.router.state.location.searchStr)
@@ -364,7 +364,7 @@ test('제안 목록과 제안 상세, TC 리비전 화면에서 프로젝트를 
   detail.view.unmount()
   cleanup()
 
-  const revision = show(`/tcs?projectId=${projectB.id}&item=${itemId}&rev=2`)
+  const revision = show(`/tcs/${itemId}?projectId=${projectB.id}&rev=2`)
   await waitForProjects(revision.queryClient, member.id)
   expect(await screen.findByRole('heading', { name: caseOutput.name })).toBeVisible()
   await chooseProject(revision.input, `${projectB.name} · 프로젝트 선택`, projectA)
@@ -636,7 +636,7 @@ test('제안 화면에서 targetId를 유지한 채 프로젝트를 바꾸고 �
 
 test.each([
   `/TCS?project=${missingKey}`,
-  `/Tools?projectId=${missingId}`,
+  `/Tools/${itemId}?projectId=${missingId}`,
   `/tools?project=${missingKey}`,
   `/Proposals?project=${missingId}`,
 ])('대소문자가 다른 주소 %s도 없는 프로젝트 안내를 보이고 자료를 요청하지 않는다', async (path) => {
@@ -684,20 +684,24 @@ test('다른 탭에서 저장 값이 바뀌어도 이 탭의 프로젝트와 요
   expect(requests).toEqual(['A'])
 })
 
-test('project와 projectId가 다른 리비전 주소는 projectId 프로젝트를 보이고 저장한다', async () => {
+test('상세 주소는 project가 있으면 그 프로젝트를, 없으면 projectId 프로젝트를 연다', async () => {
   server.use(
+    http.get(endpoint(`/projects/${projectA.id}/test-cases/${itemId}`), () => HttpResponse.json(caseOutput)),
     http.get(endpoint(`/projects/${projectB.id}/test-cases/${itemId}`), () => HttpResponse.json(caseOutput)),
+    http.get(endpoint(`/projects/${projectA.id}/tools/${itemId}`), () => HttpResponse.json(toolOutput)),
     http.get(endpoint(`/projects/${projectB.id}/tools/${itemId}`), () => HttpResponse.json(toolOutput)),
   )
-  for (const [path, heading] of [
-    [`/tcs?project=${projectA.key}&projectId=${projectB.id}&item=${itemId}&rev=2`, caseOutput.name],
-    [`/tools?project=${projectA.key}&projectId=${projectB.id}&item=${itemId}&rev=2`, toolOutput.name],
+  for (const [path, heading, picked] of [
+    [`/tcs/${itemId}?project=${projectA.key}&projectId=${projectB.id}&rev=2`, caseOutput.name, projectA],
+    [`/tools/${itemId}?project=${projectA.key}&projectId=${projectB.id}&rev=2`, toolOutput.name, projectA],
+    [`/tcs/${itemId}?projectId=${projectB.id}&rev=2`, caseOutput.name, projectB],
+    [`/tools/${itemId}?projectId=${projectB.id}&rev=2`, toolOutput.name, projectB],
   ] as const) {
     const { queryClient, view } = show(path)
     await waitForProjects(queryClient, member.id)
     expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
-    expect(screen.getByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
-    await waitFor(() => expect(localStorage.getItem(storageKey(member.id))).toBe(projectB.id))
+    expect(screen.getByRole('button', { name: `${picked.name} · 프로젝트 선택` })).toBeVisible()
+    await waitFor(() => expect(localStorage.getItem(storageKey(member.id))).toBe(picked.id))
     view.unmount()
     cleanup()
     localStorage.clear()

@@ -22,7 +22,13 @@ Key queries by account and project or the applicable device scope. Use the
 displayed scope for loaders, reads and writes. Retry a write only for the
 same authorized account and original scope. On account change drop the old
 subscriptions and cache. Reconcile project access and discard inaccessible
-data and drafts.
+data and drafts. Verify that a 503 after access denial or a missing item
+cannot restore cached details or the edit form.
+
+Preserve drafts through transient refetch failures. Even if a newer revision
+arrives, verify that saving sends the draft's original revision and handles
+the server's conflict response. Send the latest revision only after the user
+reviews it and explicitly chooses to overwrite.
 
 Revalidate retained selections against current results before a protected
 write. After a successful write, refresh using reads started after success.

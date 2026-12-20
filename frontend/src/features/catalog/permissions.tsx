@@ -4,6 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
+import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
@@ -17,19 +19,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/ui/dialog'
+import { EmptyValue } from '@/ui/empty-value'
+import { lockedButtonClass } from '@/ui/form'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
-
-const lockedButtonClass = 'aria-disabled:opacity-50'
-
-function EmptyValue() {
-  return (
-    <>
-      <span aria-hidden="true">—</span>
-      <span className="sr-only">없음</span>
-    </>
-  )
-}
 
 function isForbidden(error: unknown) {
   return error instanceof AccountError && error.code === 'FORBIDDEN'
@@ -284,8 +277,12 @@ export function Permissions({
   refreshSession: () => Promise<void>
   reloadSession: () => Promise<void>
 }) {
-  const members = useQuery({ ...accessList(userId), retry: false, enabled: isAdmin })
-  const projects = useQuery({ ...projectList(userId), retry: false, enabled: isAdmin })
+  const memberOptions = accessList(userId)
+  const projectOptions = projectList(userId)
+  const members = useQuery({ ...memberOptions, retry: false, enabled: isAdmin })
+  const projects = useQuery({ ...projectOptions, retry: false, enabled: isAdmin })
+  const membersAccess = useAccessBlocked(memberOptions.queryKey, members)
+  const projectsAccess = useAccessBlocked(projectOptions.queryKey, projects)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [retrying, setRetrying] = useState(false)
   const retryingRef = useRef(false)
@@ -293,8 +290,9 @@ export function Permissions({
   const heading = useRef<HTMLHeadingElement>(null)
 
   const forbidden = isAdmin && (isForbidden(members.error) || isForbidden(projects.error))
+  const blocked = isAdmin && (membersAccess.blocked || projectsAccess.blocked)
   const dialogMember =
-    !isAdmin || forbidden || editingId === null
+    !isAdmin || forbidden || blocked || editingId === null
       ? null
       : (members.data?.find((member) => member.id === editingId) ?? null)
 
@@ -305,11 +303,11 @@ export function Permissions({
   // 사라진 계정의 편집 상태를 지워 목록에 다시 나타나도 창이 저절로 열리지 않게 한다.
   useEffect(() => {
     if (editingId === null) return
-    if (!isAdmin || forbidden || (members.data && !members.data.some((member) => member.id === editingId))) {
+    if (!isAdmin || forbidden || blocked || (members.data && !members.data.some((member) => member.id === editingId))) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setEditingId(null)
     }
-  }, [editingId, isAdmin, forbidden, members.data])
+  }, [editingId, isAdmin, forbidden, blocked, members.data])
 
   function restoreFocus(event: Event) {
     const target = trigger.current?.isConnected ? trigger.current : heading.current
@@ -333,7 +331,7 @@ export function Permissions({
     }
   }
 
-  const hasData = members.data !== undefined && projects.data !== undefined
+  const hasData = !blocked && members.data !== undefined && projects.data !== undefined
   const failed = members.isError || projects.isError
   const loading =
     isAdmin && !forbidden && !hasData && (failed ? retrying || members.isFetching || projects.isFetching : true)
@@ -376,7 +374,7 @@ export function Permissions({
                         {member.email}
                         {member.id === userId && ' 나'}
                       </TableHead>
-                      <TableCell>{member.role === 'admin' ? '관리자' : '사용자'}</TableCell>
+                      <TableCell>{roleLabel(member.role)}</TableCell>
                       <TableCell className="break-words whitespace-normal">
                         <ProjectNames member={member} projects={projects.data} />
                       </TableCell>

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
-import { type FormEvent, type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import {
@@ -14,9 +14,11 @@ import {
   saveTargets,
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
+import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
-import { formText } from '@/ui/form'
+import { EmptyNotice } from '@/ui/empty-notice'
+import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -42,13 +44,6 @@ function refusalNotice(error: unknown): Refusal | null {
   return null
 }
 
-function fatalProjectError(error: unknown) {
-  return (
-    error instanceof AccountError &&
-    (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'SESSION_EXPIRED')
-  )
-}
-
 function RetryError({
   message,
   onRetry,
@@ -63,46 +58,6 @@ function RetryError({
         다시 시도
       </Button>
     </div>
-  )
-}
-
-function ProjectNotice({
-  icon: Icon,
-  title,
-  description,
-  role,
-  failure = false,
-  action,
-}: {
-  icon: LucideIcon
-  title: string
-  description?: string
-  role?: 'alert' | 'status'
-  failure?: boolean
-  action?: ReactNode
-}) {
-  const heading = (
-    <>
-      <EmptyTitle className={failure ? 'text-danger-foreground' : undefined}>{title}</EmptyTitle>
-      {description && <EmptyDescription>{description}</EmptyDescription>}
-    </>
-  )
-  return (
-    <Empty className="border-0">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon aria-hidden="true" />
-        </EmptyMedia>
-        {role ? (
-          <div role={role} className="flex flex-col items-center gap-4">
-            {heading}
-          </div>
-        ) : (
-          heading
-        )}
-      </EmptyHeader>
-      {action && <EmptyContent>{action}</EmptyContent>}
-    </Empty>
   )
 }
 
@@ -154,7 +109,8 @@ export function Projects({ userId }: { userId: string }) {
   }
 
   const loadingNotice = (
-    <ProjectNotice
+    <EmptyNotice
+      bordered={false}
       icon={Clock}
       title="불러오는 중"
       description="목록이 표시될 때까지 잠시 기다려 주세요."
@@ -164,17 +120,26 @@ export function Projects({ userId }: { userId: string }) {
 
   let content: ReactNode
   if (refusal) {
-    content = <ProjectNotice icon={refusal.icon} title={refusal.title} description={refusal.description} role="alert" />
+    content = (
+      <EmptyNotice
+        bordered={false}
+        icon={refusal.icon}
+        title={refusal.title}
+        description={refusal.description}
+        role="alert"
+      />
+    )
   } else if (loading) {
     content = loadingNotice
   } else if (query.isError) {
     content = (
-      <ProjectNotice
+      <EmptyNotice
+        bordered={false}
         icon={TriangleAlert}
         title="목록을 불러오지 못했습니다."
         description="연결 상태를 확인한 뒤 프로젝트 목록을 다시 불러오세요."
         role="alert"
-        failure
+        titleClassName="text-danger-foreground"
         action={
           <Button variant="outline" type="button" onClick={retry}>
             다시 시도
@@ -186,7 +151,8 @@ export function Projects({ userId }: { userId: string }) {
     content = loadingNotice
   } else if (query.data.length === 0) {
     content = (
-      <ProjectNotice
+      <EmptyNotice
+        bordered={false}
         icon={InboxIcon}
         title="아직 프로젝트가 없습니다."
         description="프로젝트를 만든 뒤 테스트할 대상을 등록하세요."
@@ -267,7 +233,9 @@ const emptyTarget = { name: '', url: '', kind: 'none', testAccountRef: null } sa
 export function NewProject({ userId }: { userId: string }) {
   const navigate = useNavigate()
   const client = useQueryClient()
-  const access = useQuery({ ...managedProjects(userId), retry: false })
+  const accessOptions = managedProjects(userId)
+  const access = useQuery({ ...accessOptions, retry: false })
+  const { blocked } = useAccessBlocked(accessOptions.queryKey, access)
   const [created, setCreated] = useState<string | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
@@ -299,7 +267,7 @@ export function NewProject({ userId }: { userId: string }) {
   const pending = action.isPending
   const refusal = refusalNotice(access.error)
   const accessError = access.isError && !refusal
-  const showForm = !refusal && access.data !== undefined
+  const showForm = !blocked && access.data !== undefined
   function retryAccess(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void access.refetch({ cancelRefetch: false })
@@ -313,7 +281,7 @@ export function NewProject({ userId }: { userId: string }) {
         tabIndex={-1}
         className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
       >
-        {access.isPending && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
+        {(access.isPending || (blocked && access.isSuccess)) && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
         {refusal && <p role="alert">{catalogError(access.error)}</p>}
         {accessError && <RetryError message={catalogError(access.error)} onRetry={retryAccess} />}
         {showForm && (
@@ -381,47 +349,177 @@ export function NewProject({ userId }: { userId: string }) {
   )
 }
 
-function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
+interface TargetsDraft {
+  version: number
+  targets: TargetInput[]
+}
+
+interface TargetsConflict {
+  status: 'open' | 'reloading' | 'error'
+}
+
+function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string; reload: () => Promise<boolean> }) {
   const client = useQueryClient()
   const saved = item.sutTargets
-  const [targets, setTargets] = useState<TargetInput[]>(saved?.targets ?? [])
+  const savedVersion = saved?.version ?? 0
+  const savedTargets = saved?.targets ?? []
+  const [draft, setDraft] = useState<TargetsDraft | null>(null)
+  const [conflict, setConflict] = useState<TargetsConflict | null>(null)
+  const [accountOpen, setAccountOpen] = useState<number | null>(null)
   const submitting = useRef(false)
+  const reloading = useRef(false)
+  const mounted = useRef(true)
+  const focusOrigin = useRef<Element | null>(null)
+  const focusHeading = useRef(false)
+  const focusReloaded = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const reloadButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const targets = draft ? draft.targets : savedTargets
+  const baseVersion = draft ? draft.version : savedVersion
+  const conflictLocked = conflict !== null
   const action = useMutation({
-    mutationFn: () => saveTargets(item.id, { expectedVersion: saved?.version ?? 0, targets }),
+    mutationFn: (body: TargetsDraft) => saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }),
     onSuccess: (updated) => {
-      setTargets(updated.targets)
       client.setQueryData<ProjectDetail>(projectDetail(userId, item.id).queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              defaultSutUrls: updated.targets.length
-                ? Object.fromEntries(updated.targets.map((target) => [target.name, target.url]))
-                : null,
-              sutTargets: updated,
-            }
-          : current,
+        !current
+          ? current
+          : current.sutTargets && current.sutTargets.version > updated.version
+            ? current
+            : {
+                ...current,
+                defaultSutUrls: updated.targets.length
+                  ? Object.fromEntries(updated.targets.map((target) => [target.name, target.url]))
+                  : null,
+                sutTargets: updated,
+              },
       )
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
+      if (!mounted.current) return
+      setDraft(null)
+      setConflict(null)
+    },
+    onError: (error, body) => {
+      if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
+      void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
+      if (!mounted.current) return
+      setAccountOpen(null)
+      setDraft((old) => old ?? { version: body.version, targets: body.targets })
+      setConflict({ status: 'open' })
     },
     onSettled: () => {
       submitting.current = false
     },
   })
   const pending = action.isPending
+  useEffect(() => {
+    if (conflict?.status !== 'open') return
+    const target = reloadButton.current
+    if (!target) return
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      active !== focusOrigin.current &&
+      active instanceof HTMLElement &&
+      active.isConnected
+    )
+      return
+    target.focus()
+  }, [conflict])
+  useEffect(() => {
+    if (!focusHeading.current || conflict !== null) return
+    focusHeading.current = false
+    const active = document.activeElement
+    const fromButton = focusReloaded.current
+    focusReloaded.current = false
+    if (!fromButton && active !== document.body && active !== document.documentElement) return
+    heading.current?.focus()
+  }, [conflict])
+  const staleError = action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
+  function updateTargets(update: (current: TargetInput[]) => TargetInput[]) {
+    setDraft((old) => {
+      const current = old ?? { version: savedVersion, targets: savedTargets }
+      return { version: current.version, targets: update(current.targets) }
+    })
+  }
   const edit = (index: number, patch: Partial<TargetInput>) =>
-    setTargets((old) => old.map((target, i) => (i === index ? { ...target, ...patch } : target)))
+    updateTargets((old) => old.map((target, i) => (i === index ? { ...target, ...patch } : target)))
+  function reloadLatest() {
+    if (reloading.current || !conflict) return
+    reloading.current = true
+    setConflict((old) => (old ? { ...old, status: 'reloading' } : old))
+    void reload()
+      .then((ok) => {
+        if (!mounted.current) return
+        if (ok) {
+          focusHeading.current = true
+          focusReloaded.current = document.activeElement === reloadButton.current
+          setDraft(null)
+          setConflict(null)
+        } else {
+          setConflict((old) => (old ? { ...old, status: 'error' } : old))
+        }
+      })
+      .finally(() => {
+        reloading.current = false
+      })
+  }
   return (
     <form
       className="stack"
       onSubmit={(event) => {
         event.preventDefault()
-        if (submitting.current) return
+        if (submitting.current || pending || conflictLocked) return
         submitting.current = true
-        action.mutate()
+        focusOrigin.current = document.activeElement
+        action.mutate({ version: baseVersion, targets })
       }}
     >
-      <h2>테스트 대상</h2>
+      <h2 ref={heading} tabIndex={-1} className="outline-none focus-visible:outline-none">
+        테스트 대상
+      </h2>
+      {conflict && (
+        <Alert
+          id="targets-conflict"
+          tabIndex={-1}
+          aria-labelledby="targets-conflict-title"
+          aria-describedby="targets-conflict-body"
+        >
+          <AlertTitle id="targets-conflict-title" className="text-base leading-6 font-semibold">
+            저장 충돌
+          </AlertTitle>
+          <AlertDescription id="targets-conflict-body" className="[overflow-wrap:anywhere]">
+            다른 곳에서 테스트 대상 목록을 바꿨습니다. 최신 목록을 불러오면 이 화면에서 입력한 변경 사항이 모두
+            사라집니다.
+          </AlertDescription>
+          {conflict.status === 'error' && <p className="[overflow-wrap:anywhere]">최신 목록을 불러오지 못했습니다.</p>}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Button
+              ref={reloadButton}
+              variant="outline"
+              type="button"
+              aria-disabled={conflict.status === 'reloading' || undefined}
+              className={lockedButtonClass}
+              onClick={(event) => {
+                if (conflict.status === 'reloading') {
+                  event.preventDefault()
+                  return
+                }
+                reloadLatest()
+              }}
+            >
+              최신 목록 다시 불러오기
+            </Button>
+          </div>
+        </Alert>
+      )}
       {targets.map((target, index) => (
         <fieldset className="stack rounded-md border p-3" key={index}>
           <legend>테스트 대상 {index + 1}</legend>
@@ -432,6 +530,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               required
               value={target.name}
               disabled={pending}
+              readOnly={conflictLocked}
               onChange={(event) => edit(index, { name: event.target.value })}
             />
           </label>
@@ -442,6 +541,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               required
               value={target.url}
               disabled={pending}
+              readOnly={conflictLocked}
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
@@ -450,9 +550,19 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
             <Select
               value={target.kind ?? 'none'}
               disabled={pending}
-              onValueChange={(value) => edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })}
+              open={accountOpen === index && !conflictLocked && !pending}
+              onOpenChange={(open) => setAccountOpen(open && !conflictLocked && !pending ? index : null)}
+              onValueChange={(value) => {
+                if (conflictLocked || pending) return
+                setAccountOpen(null)
+                edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })
+              }}
             >
-              <SelectTrigger aria-label="테스트 계정" className="w-full">
+              <SelectTrigger
+                aria-label="테스트 계정"
+                aria-disabled={conflictLocked || pending || undefined}
+                className={`w-full ${lockedButtonClass}`}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent aria-label="테스트 계정">
@@ -471,6 +581,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
                 placeholder="secret://QA_SUT_ACCOUNT"
                 value={target.testAccountRef ?? ''}
                 disabled={pending}
+                readOnly={conflictLocked}
                 onChange={(event) => edit(index, { testAccountRef: event.target.value })}
               />
             </label>
@@ -480,7 +591,15 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               variant="outline"
               type="button"
               disabled={pending}
-              onClick={() => setTargets((old) => old.filter((_, i) => i !== index))}
+              aria-disabled={conflictLocked || undefined}
+              className={lockedButtonClass}
+              onClick={(event) => {
+                if (conflictLocked) {
+                  event.preventDefault()
+                  return
+                }
+                updateTargets((old) => old.filter((_, i) => i !== index))
+              }}
             >
               대상 제거
             </Button>
@@ -492,14 +611,31 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
           variant="outline"
           type="button"
           disabled={pending}
-          onClick={() => setTargets((old) => [...old, emptyTarget])}
+          aria-disabled={conflictLocked || undefined}
+          className={lockedButtonClass}
+          onClick={(event) => {
+            if (conflictLocked) {
+              event.preventDefault()
+              return
+            }
+            updateTargets((old) => [...old, emptyTarget])
+          }}
         >
           대상 추가
         </Button>
-        <Button disabled={pending}>테스트 대상 저장</Button>
+        <Button
+          disabled={pending}
+          aria-disabled={conflictLocked || undefined}
+          className={lockedButtonClass}
+          onClick={(event) => {
+            if (conflictLocked) event.preventDefault()
+          }}
+        >
+          테스트 대상 저장
+        </Button>
       </div>
-      {action.isError && <p role="alert">{catalogError(action.error)}</p>}
-      {action.isSuccess && <p role="status">테스트 대상을 저장했습니다.</p>}
+      {action.isError && !staleError && <p role="alert">{catalogError(action.error)}</p>}
+      {action.isSuccess && !conflictLocked && <p role="status">테스트 대상을 저장했습니다.</p>}
     </form>
   )
 }
@@ -517,18 +653,28 @@ function ProjectNotFound() {
 
 export function ProjectEditor({ userId, projectId }: { userId: string; projectId: string }) {
   const client = useQueryClient()
-  const query = useQuery({ ...projectDetail(userId, projectId), retry: false })
+  const options = projectDetail(userId, projectId)
+  const query = useQuery({ ...options, retry: false })
+  const { denied, blocked } = useAccessBlocked(options.queryKey, query)
   const container = useRef<HTMLDivElement>(null)
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
     onSuccess: (result) => {
-      client.setQueryData(projectDetail(userId, projectId).queryKey, result)
+      const detailKey = projectDetail(userId, projectId).queryKey
+      client.setQueryData<ProjectDetail>(detailKey, (current) => {
+        if (!current) return result
+        if (current.sutTargets && (!result.sutTargets || current.sutTargets.version > result.sutTargets.version))
+          return { ...result, defaultSutUrls: current.defaultSutUrls, sutTargets: current.sutTargets }
+        return result
+      })
+      void client.invalidateQueries({ queryKey: detailKey })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
   })
   const failed = query.isError
-  const fatal = failed && fatalProjectError(query.error)
-  const item = fatal ? undefined : query.data
+  const fatal = failed && denied
+  const item = blocked ? undefined : query.data
+  const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
   const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
   const generalError = failed && !fatal
@@ -541,6 +687,10 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
     event.preventDefault()
     mutation.mutate(formText(new FormData(event.currentTarget), 'name'))
   }
+  async function reloadDetail() {
+    const result = await query.refetch({ cancelRefetch: false })
+    return result.isSuccess && result.data?.sutTargets != null
+  }
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
       <ProjectPageTitle title={title} />
@@ -549,7 +699,7 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
         tabIndex={-1}
         className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
       >
-        {query.isPending && <p role="status">프로젝트를 불러오는 중</p>}
+        {loading && <p role="status">프로젝트를 불러오는 중</p>}
         {failed && notFound && <ProjectNotFound />}
         {failed && fatal && !notFound && <p role="alert">{catalogError(query.error)}</p>}
         {generalError && <RetryError message={catalogError(query.error)} onRetry={retry} />}
@@ -574,7 +724,7 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
                 <dt>TC 번호 앞글자</dt>
                 <dd className="font-semibold">{item.key}</dd>
               </dl>
-              <Targets item={item} userId={userId} />
+              <Targets item={item} userId={userId} reload={reloadDetail} />
               <div>
                 <Link to="/tcs" search={{ project: item.key }}>
                   TC 열기

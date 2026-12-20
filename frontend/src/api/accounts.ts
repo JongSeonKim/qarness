@@ -20,7 +20,7 @@ export function mayRestoreSession() {
   return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
 }
 
-export function noteSession(full: boolean) {
+function noteSession(full: boolean) {
   if (full) localStorage.setItem(knownSessionKey, 'true')
   else localStorage.removeItem(knownSessionKey)
 }
@@ -29,7 +29,7 @@ export function tabUser() {
   return sessionStorage.getItem(tabUserKey)
 }
 
-export function clearTabUser() {
+function clearTabUser() {
   sessionStorage.removeItem(tabUserKey)
   noteSession(false)
 }
@@ -43,6 +43,12 @@ export class AccountError extends Error {
     this.code = code
     this.retryAfter = retryAfter
   }
+}
+
+const accessDeniedCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'])
+
+export function isAccessDenied(error: unknown) {
+  return error instanceof AccountError && accessDeniedCodes.has(error.code)
 }
 
 export async function consoleRequest<T>(

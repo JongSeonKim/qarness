@@ -3,11 +3,10 @@ import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
 import { type DragEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import type { StepInput, StepView } from '@/api/schema.gen'
-import { CatalogCard } from '@/features/catalog/catalog-form'
+import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
-import { Input } from '@/ui/input'
-import { Textarea } from '@/ui/textarea'
+import { SectionCard } from '@/ui/section-card'
 
 interface DraftStep {
   key: string
@@ -49,6 +48,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
     const [selectedKey, setSelectedKey] = useState<string | null>(() => steps[0]?.key ?? null)
     const [errorKeys, setErrorKeys] = useState<Set<string>>(() => new Set())
     const [stepsError, setStepsError] = useState(false)
+    const [bodyPreview, setBodyPreview] = useState(false)
     const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
     const [focusRequest, setFocusRequest] = useState<{ id: number; target: FocusTarget } | null>(null)
     const addButton = useRef<HTMLButtonElement>(null)
@@ -109,19 +109,24 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       if (locked) return
       const key = newStepKey()
       setSteps((old) => [...old, { key, title: '', bodyMarkdown: '' }])
-      setSelectedKey(key)
+      selectStep(key)
       setStepsError(false)
       requestFocus({ type: 'title' })
     }
 
-    function openStep(key: string) {
+    function selectStep(key: string | null) {
+      if (key !== selectedKey) setBodyPreview(false)
       setSelectedKey(key)
+    }
+
+    function openStep(key: string) {
+      selectStep(key)
       requestFocus({ type: 'title' })
     }
 
     function toggleStep(key: string) {
       if (selectedKey === key) {
-        setSelectedKey(null)
+        selectStep(null)
         return
       }
       openStep(key)
@@ -152,7 +157,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       const remaining = steps.filter((step) => step.key !== key)
       const nextFocus = remaining[index] ?? remaining[index - 1]
       setSteps(remaining)
-      if (selectedKey === key) setSelectedKey(nextFocus ? nextFocus.key : null)
+      if (selectedKey === key) selectStep(nextFocus ? nextFocus.key : null)
       setErrorKeys((old) => {
         if (!old.has(key)) return old
         const next = new Set(old)
@@ -320,7 +325,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       setErrorKeys(new Set(badKeys))
       const firstKey = badKeys[0]
       if (!firstKey) return true
-      setSelectedKey(firstKey)
+      selectStep(firstKey)
       if (focus) requestFocus({ type: 'title' })
       return false
     }
@@ -342,7 +347,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
 
     return (
       <>
-        <CatalogCard>
+        <SectionCard>
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm leading-5 font-semibold">단계 {steps.length}</h2>
             <Button
@@ -505,15 +510,15 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               </div>
             </>
           )}
-        </CatalogCard>
+        </SectionCard>
         {selectedStep && (
-          <CatalogCard>
+          <SectionCard>
             <h2 className="text-sm leading-5 font-semibold">S{selectedIndex + 1} 편집</h2>
             <div className="flex min-w-0 flex-col gap-2">
               <label htmlFor="tc-step-title" className="text-sm leading-5 font-medium">
                 제목
               </label>
-              <Input
+              <SaveShortcutInput
                 id="tc-step-title"
                 ref={titleInput}
                 maxLength={100}
@@ -529,20 +534,20 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
                 </p>
               )}
             </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="tc-step-body" className="text-sm leading-5 font-normal">
-                S{selectedIndex + 1} 본문
-              </label>
-              <Textarea
-                id="tc-step-body"
-                maxLength={60000}
-                readOnly={locked}
-                value={selectedStep.bodyMarkdown}
-                onChange={(event) => updateStep(selectedStep.key, { bodyMarkdown: event.target.value })}
-                className="min-h-[130px] font-mono text-sm leading-5"
-              />
-            </div>
-          </CatalogCard>
+            <MarkdownField
+              key={selectedStep.key}
+              id="tc-step-body"
+              label={`S${selectedIndex + 1} 본문`}
+              groupLabel={`S${selectedIndex + 1} 본문 보기`}
+              maxLength={60000}
+              readOnly={locked}
+              value={selectedStep.bodyMarkdown}
+              onChange={(bodyMarkdown) => updateStep(selectedStep.key, { bodyMarkdown })}
+              preview={bodyPreview}
+              onPreviewChange={setBodyPreview}
+              minHeightClassName="min-h-[130px]"
+            />
+          </SectionCard>
         )}
       </>
     )

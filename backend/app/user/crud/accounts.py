@@ -46,6 +46,18 @@ async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> Acc
     return await db.scalar(query)
 
 
+async def find_human_role(db: AsyncSession, account_id: UUID) -> str | None:
+    return await db.scalar(
+        select(AccountRole.role)
+        .where(
+            AccountRole.account_id == account_id,
+            AccountRole.role.in_(('admin', 'user')),
+        )
+        .order_by(AccountRole.role)
+        .limit(1)
+    )
+
+
 async def list_humans(db: AsyncSession) -> list[tuple[Account, str]]:
     rows = await db.execute(
         select(Account, AccountRole.role)
@@ -161,3 +173,10 @@ async def read_account(db: AsyncSession, account_id: UUID) -> Account:
 
 async def read_account_email(db: AsyncSession, account_id: UUID) -> str | None:
     return await db.scalar(select(Account.email_norm).where(Account.id == account_id))
+
+
+async def read_account_emails(db: AsyncSession, account_ids: list[UUID]) -> dict[UUID, str]:
+    rows = await db.execute(
+        select(Account.id, Account.email_norm).where(Account.id.in_(account_ids), Account.email_norm.is_not(None))
+    )
+    return {account_id: email for account_id, email in rows if email is not None}

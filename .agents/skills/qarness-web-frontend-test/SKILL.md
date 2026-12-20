@@ -11,9 +11,13 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
 
 ## Render and network boundaries
 
-- Use jsdom for component and route tests.
+- Use jsdom for component and route tests. Check layout, scrolling and native
+  event order separately in a real Chromium browser. Reproduce gaps such as
+  `focusout` with a null `relatedTarget` during removal or a microtask
+  between Space `keyup` and `click`. Confirm the test fails with the old bug.
 - Use the real router with fresh memory history and a new QueryClient per
-  route test. Disable retries for deterministic failures.
+  route test. Keep the app's retry policy. Shortening `retryDelay` can hide
+  extra retries unless you assert the request count after the query settles.
 - Match the app's StrictMode behavior.
 - Use MSW for HTTP and set `onUnhandledRequest: 'error'`. Use fixed,
   scenario-specific responses typed from generated OpenAPI.
@@ -25,6 +29,9 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
 - Check a protected write's account and project at the request boundary.
   Respond with the route's status, stable code and declared OpenAPI error
   type. Assert the feedback and draft behavior specified by the UX.
+- Hold a write or clipboard promise across an account switch, a reopened
+  dialog or a newer result. Resolve or reject it last and verify the current
+  screen's data and feedback still belong to the current action.
 - For live data, control the order of events and in-flight reads to cover
   stale responses, scope changes and reconnect as applicable. Use E02 for
   stream behavior and `EXPERIENCE.md` for visible state and write blocking.

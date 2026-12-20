@@ -3,10 +3,14 @@ import { InboxIcon, TriangleAlert } from 'lucide-react'
 
 import { AccountError } from '@/api/accounts'
 
-export interface Refusal {
+interface Refusal {
   icon: LucideIcon
   title: string
   description?: string
+}
+
+export function isCatalogAccessDenied(error: unknown) {
+  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
 }
 
 export function refusalNotice(error: unknown): Refusal | null {

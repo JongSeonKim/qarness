@@ -558,6 +558,8 @@ export interface components {
             source: "server_cli" | "s13" | "web" | "daemon" | "author" | "system" | "operator";
             /** Actorid */
             actorId: string | null;
+            /** Actorrole */
+            actorRole: ("admin" | "user" | "unknown") | null;
             /**
              * Subjecttype
              * @enum {string}
@@ -567,6 +569,8 @@ export interface components {
             subjectId: string | null;
             /** Projectid */
             projectId: string | null;
+            /** Projectname */
+            projectName: string | null;
             /**
              * Requestid
              * Format: uuid
@@ -1191,6 +1195,8 @@ export interface components {
             /** Rejectionreason */
             rejectionReason?: string | null;
             applied?: components["schemas"]["AppliedRevision"] | null;
+            /** Decidedbyemail */
+            decidedByEmail?: string | null;
             /** Base */
             base: components["schemas"]["CaseOutput"] | components["schemas"]["ToolOutput"] | null;
             /** Current */
@@ -1265,6 +1271,8 @@ export interface components {
             /** Rejectionreason */
             rejectionReason?: string | null;
             applied?: components["schemas"]["AppliedRevision"] | null;
+            /** Decidedbyemail */
+            decidedByEmail?: string | null;
         };
         /** Providers */
         Providers: {

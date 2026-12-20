@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from backend.app.console.schema.proposals import DecisionResult, Proposal, ProposalList, ProposalSummary
 from backend.app.console.service import project_access, write_access
 from backend.app.proposal.service import decisions, queries
-from backend.app.user.service import sessions
+from backend.app.user.service import accounts, sessions
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
@@ -17,8 +17,20 @@ if TYPE_CHECKING:
     from backend.database.db import SessionFactory
 
 
-def _summary(values: queries.ProposalSummary, receipt: decisions.DecisionReceipt | None) -> dict[str, object]:
-    return asdict(values) | (asdict(receipt) if receipt else {})
+def _summary(
+    values: queries.ProposalSummary, receipt: decisions.DecisionReceipt | None, email: str | None = None
+) -> dict[str, object]:
+    if receipt is None:
+        return asdict(values)
+    assert email is not None
+    return asdict(values) | asdict(receipt) | {'decided_by_email': email}
+
+
+async def _decider_emails(db: AsyncSession, receipts: list[decisions.DecisionReceipt]) -> dict[UUID, str]:
+    ids = list(dict.fromkeys(receipt.decided_by for receipt in receipts))
+    if not ids:
+        return {}
+    return await accounts.account_emails(db, ids)
 
 
 async def list_proposals(db: AsyncSession, actor: Principal, project_id: UUID, query: ProposalQuery) -> ProposalList:
@@ -32,7 +44,15 @@ async def list_proposals(db: AsyncSession, actor: Principal, project_id: UUID, q
         submitter_kind=query.submitter_kind,
         target_id=query.target_id,
     )
-    return ProposalList(items=[ProposalSummary.model_validate(_summary(values, decision)) for values, decision in rows])
+    emails = await _decider_emails(db, [decision for _, decision in rows if decision is not None])
+    return ProposalList(
+        items=[
+            ProposalSummary.model_validate(
+                _summary(values, decision, emails[decision.decided_by] if decision is not None else None)
+            )
+            for values, decision in rows
+        ]
+    )
 
 
 async def read_proposal(db: AsyncSession, actor: Principal, proposal_id: UUID) -> Proposal:
@@ -40,8 +60,14 @@ async def read_proposal(db: AsyncSession, actor: Principal, proposal_id: UUID) -
     row = await queries.read_proposal(
         db, proposal_id, scope, can_write='console.qa.write' in await sessions.effective_permissions(db, actor)
     )
+    emails = await _decider_emails(db, [row.decision] if row.decision is not None else [])
     return Proposal.model_validate(
-        _summary(row.summary, row.decision) | {'base': row.base, 'current': row.current, 'replacement': row.replacement}
+        _summary(
+            row.summary,
+            row.decision,
+            emails[row.decision.decided_by] if row.decision is not None else None,
+        )
+        | {'base': row.base, 'current': row.current, 'replacement': row.replacement}
     )
 
 
@@ -62,6 +88,7 @@ async def decide_proposal(
             proposal_id,
             await sessions.project_scope(db, actor),
             actor.account.id,
+            actor.role,
             key,
             body.reason if body.decision == 'reject' else None,
             request_id=request_id,

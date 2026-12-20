@@ -3,8 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { CatalogPage } from '@/features/catalog/catalog-page'
-import { RevisionDetail } from '@/features/catalog/revision-detail'
-import { revisionDetailTarget, revisionSearch } from '@/features/catalog/revision-search'
+import { revisionSearch } from '@/features/catalog/revision-search'
 
 export const Route = createFileRoute('/tools/')({
   validateSearch: revisionSearch,
@@ -13,17 +12,8 @@ export const Route = createFileRoute('/tools/')({
       query: { data },
     } = useSession()
     const { project: currentProject, projects, projectsError, missingProject } = useProject()
-    const detail = revisionDetailTarget(Route.useSearch())
-    if (data?.state === 'full' && detail)
-      return (
-        <RevisionDetail
-          userId={data.user.id}
-          projectId={detail.projectId}
-          item={detail.item}
-          revision={detail.revision}
-          kind="tool"
-        />
-      )
+    const search = Route.useSearch()
+    const navigate = Route.useNavigate()
     return data?.state === 'full' ? (
       <CatalogPage
         user={data.user}
@@ -32,6 +22,8 @@ export const Route = createFileRoute('/tools/')({
         projects={projects}
         projectsError={projectsError}
         missingProject={missingProject}
+        search={search}
+        change={(next) => void navigate({ search: next, replace: true, resetScroll: false })}
       />
     ) : null
   },

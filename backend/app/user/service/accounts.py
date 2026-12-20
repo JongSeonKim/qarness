@@ -3,12 +3,14 @@ from typing import TYPE_CHECKING
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.domain.accounts import AccountIdentity as AccountIdentity
 from backend.app.user.domain.accounts import AccountState, AccountSummary
+from backend.app.user.domain.accounts import WebRole as WebRole
 from backend.app.user.domain.errors import AccountEmailInUseError as AccountEmailInUseError
 from backend.app.user.domain.errors import AccountLockBusyError as AccountLockBusyError
 from backend.app.user.domain.errors import LastAdminRequiredError as LastAdminRequiredError
 from backend.app.user.service import add_human, passwords
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from uuid import UUID
 
@@ -48,6 +50,11 @@ async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> Acc
     return account_state(row) if row is not None else None
 
 
+async def find_human_role(db: AsyncSession, account_id: UUID) -> WebRole | None:
+    role = await accounts_crud.find_human_role(db, account_id)
+    return role if role in ('admin', 'user') else None
+
+
 async def lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = False) -> LockedAccounts:
     rows = await accounts_crud.lock_accounts(db, ids, nowait=nowait)
     return {account_id: _summary(account) for account_id, account in rows.items()}
@@ -73,6 +80,13 @@ async def account_email(db: AsyncSession, account_id: UUID) -> str:
     email = await accounts_crud.read_account_email(db, account_id)
     assert email is not None
     return email
+
+
+async def account_emails(db: AsyncSession, account_ids: Collection[UUID]) -> dict[UUID, str]:
+    ids = list(dict.fromkeys(account_ids))
+    if not ids:
+        return {}
+    return await accounts_crud.read_account_emails(db, ids)
 
 
 async def consume_temporary_password(db: AsyncSession, account_id: UUID, now: datetime) -> None:

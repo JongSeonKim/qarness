@@ -6,7 +6,7 @@ import { projectList } from '@/api/catalog'
 import { proposalDetail } from '@/api/proposals'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { ProjectContext } from '@/app/project-context'
-import { revisionDetailTarget } from '@/features/catalog/revision-search'
+import { proposalSearch } from '@/features/proposals/proposal-search'
 
 const storagePrefix = 'qarness-web:project:'
 
@@ -37,6 +37,7 @@ function searchString(search: Record<string, unknown>, key: string) {
 }
 
 const catalogListRoutes = ['/tcs/', '/tools/'] as const
+const catalogDetailRoutes = ['/tcs/$caseId/', '/tools/$toolId/'] as const
 const catalogEditRoutes = ['/tcs/new', '/tcs/$caseId/edit', '/tools/new', '/tools/$toolId/edit'] as const
 
 function includesRoute(routes: readonly string[], routeId: string | null) {
@@ -48,18 +49,16 @@ function addressReference(
   search: Record<string, unknown>,
   proposalProjectId: string | undefined,
 ): AddressRef | null {
-  if (includesRoute(catalogListRoutes, routeId)) {
-    const revision = revisionDetailTarget(search)
-    if (revision) return { kind: 'id', value: revision.projectId }
+  if (includesRoute(catalogListRoutes, routeId) || includesRoute(catalogEditRoutes, routeId)) {
+    const key = searchString(search, 'project')
+    return key ? { kind: 'key', value: key } : null
+  }
+  if (includesRoute(catalogDetailRoutes, routeId)) {
     const key = searchString(search, 'project')
     if (key) return { kind: 'key', value: key }
     const id = searchString(search, 'projectId')
     if (id) return { kind: 'id', value: id }
     return null
-  }
-  if (includesRoute(catalogEditRoutes, routeId)) {
-    const key = searchString(search, 'project')
-    return key ? { kind: 'key', value: key } : null
   }
   if (routeId === '/proposals/') {
     const id = searchString(search, 'project')
@@ -72,21 +71,12 @@ function addressReference(
   return null
 }
 
-function isListScreen(routeId: string | null, search: Record<string, unknown>) {
-  if (includesRoute(catalogListRoutes, routeId)) {
-    return revisionDetailTarget(search) === null
-  }
-  return routeId === '/proposals/'
+function isListScreen(routeId: string | null) {
+  return includesRoute(catalogListRoutes, routeId) || routeId === '/proposals/'
 }
 
 function proposalListSearch(search: Record<string, unknown>, projectId: string) {
-  const tab: 'pending' | 'decided' = searchString(search, 'tab') === 'decided' ? 'decided' : 'pending'
-  const entityValue = searchString(search, 'entity')
-  let entity: 'tc' | 'tool' | undefined
-  if (entityValue === 'tc' || entityValue === 'tool') entity = entityValue
-  const submitterValue = searchString(search, 'submitterKind')
-  let submitterKind: 'author_agent' | 'review_agent' | undefined
-  if (submitterValue === 'author_agent' || submitterValue === 'review_agent') submitterKind = submitterValue
+  const { tab, entity, submitterKind } = proposalSearch(search)
   return { project: projectId, tab, entity, submitterKind }
 }
 
@@ -150,7 +140,7 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     }
   }, [addressProjectId, saved.appliedAddressId, user.id])
 
-  const listRoute = isListScreen(routeId, search) ? routeId : null
+  const listRoute = isListScreen(routeId) ? routeId : null
   const previousListRoute = useRef(listRoute)
   useEffect(() => {
     if (listRoute && previousListRoute.current !== listRoute) {
@@ -167,12 +157,14 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     setSaved((previous) => ({ ...previous, storedId: next.id }))
     writeStored(user.id, next.id)
 
-    const revisionScreen = revisionDetailTarget(search) !== null
     const sameProject = !missingProject && project?.id === next.id
 
-    if (includesRoute(catalogListRoutes, routeId) || includesRoute(catalogEditRoutes, routeId)) {
-      const onList = includesRoute(catalogListRoutes, routeId)
-      if (sameProject && (!onList || !revisionScreen)) return
+    if (
+      includesRoute(catalogListRoutes, routeId) ||
+      includesRoute(catalogDetailRoutes, routeId) ||
+      includesRoute(catalogEditRoutes, routeId)
+    ) {
+      if (sameProject) return
       const to = routeId?.startsWith('/tcs') ? '/tcs' : '/tools'
       void router.navigate({ to, search: { project: next.key } })
       return
