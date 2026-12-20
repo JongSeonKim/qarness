@@ -1,9 +1,10 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
-import { useRef, useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-import { caseDetail, testCases, toolDetail, tools } from '@/api/catalog'
+import { AccountError } from '@/api/accounts'
+import { caseDetail, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type {
   CaseDetail,
@@ -14,14 +15,95 @@ import type {
   ToolDetail,
   ToolListItem,
 } from '@/api/schema.gen'
+import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { CatalogEditLookup, CatalogProjectPage } from './catalog-edit-page'
 import { CatalogCard } from './catalog-form'
 import type { CatalogKind } from './catalog-notice'
+
+interface RevisionTransition {
+  focus: boolean
+  scrollTop: number
+  userScrolled: boolean
+  cleanup: () => void
+}
+
+interface RevisionTransitionRef {
+  current: RevisionTransition | null
+}
+
+function beginRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
+  revisionTransitionRef.current?.cleanup()
+  const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+  const transition: RevisionTransition = {
+    focus: true,
+    scrollTop: main?.scrollTop ?? 0,
+    userScrolled: false,
+    cleanup: () => undefined,
+  }
+  if (main) {
+    const markScrolled = () => {
+      transition.userScrolled = true
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) return
+      const target = event.target
+      if (
+        target instanceof Element &&
+        target.closest('button, a, input, textarea, select, [role="combobox"], [role="listbox"], [role="option"]')
+      ) {
+        return
+      }
+      markScrolled()
+    }
+    main.addEventListener('wheel', markScrolled, { passive: true })
+    main.addEventListener('touchmove', markScrolled, { passive: true })
+    window.addEventListener('keydown', onKeyDown)
+    transition.cleanup = () => {
+      main.removeEventListener('wheel', markScrolled)
+      main.removeEventListener('touchmove', markScrolled)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }
+  revisionTransitionRef.current = transition
+}
+
+function clearRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
+  const transition = revisionTransitionRef.current
+  if (!transition) return
+  transition.cleanup()
+  revisionTransitionRef.current = null
+}
+
+function finishRevisionTransition(
+  revisionTransitionRef: RevisionTransitionRef,
+  revisionSelectRef: { current: HTMLButtonElement | null },
+) {
+  const transition = revisionTransitionRef.current
+  if (!transition) return
+  revisionTransitionRef.current = null
+  transition.cleanup()
+  const active = document.activeElement
+  if (transition.focus && (!active || active === document.body || active === document.documentElement)) {
+    const target = revisionSelectRef.current
+    window.setTimeout(() => {
+      if (!target?.isConnected) return
+      const current = document.activeElement
+      if (!current || current === document.body || current === document.documentElement) {
+        target.focus({ preventScroll: true })
+      }
+    }, 0)
+  }
+  if (!transition.userScrolled) {
+    const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+    if (main) main.scrollTop = transition.scrollTop
+  }
+}
 
 export function CaseDetailPage({
   user,
@@ -31,6 +113,8 @@ export function CaseDetailPage({
   missingProject,
   caseId,
   revision,
+  from,
+  to,
 }: {
   user: CurrentUser
   project: ProjectView | null
@@ -39,7 +123,16 @@ export function CaseDetailPage({
   missingProject: boolean
   caseId: string
   revision: number | undefined
+  from: number | undefined
+  to: number | undefined
 }) {
+  const revisionTransitionRef = useRef<RevisionTransition | null>(null)
+  useEffect(
+    () => () => {
+      clearRevisionTransition(revisionTransitionRef)
+    },
+    [],
+  )
   return (
     <CatalogProjectPage
       user={user}
@@ -55,6 +148,9 @@ export function CaseDetailPage({
           project={project}
           caseId={caseId}
           revision={revision}
+          from={from}
+          to={to}
+          revisionTransitionRef={revisionTransitionRef}
         />
       )}
     </CatalogProjectPage>
@@ -66,23 +162,41 @@ function CaseDetailQuery({
   project,
   caseId,
   revision,
+  from,
+  to,
+  revisionTransitionRef,
 }: {
   userId: string
   project: ProjectView
   caseId: string
   revision: number | undefined
+  from: number | undefined
+  to: number | undefined
+  revisionTransitionRef: RevisionTransitionRef
 }) {
   const selected = useQuery({
     queryKey: ['catalog-detail', userId, project.id, 'tc', caseId, revision ?? null],
     queryFn: ({ signal }) => caseDetail(project.id, caseId, signal, revision),
     retry: false,
   })
+  useEffect(() => {
+    if (selected.isError) clearRevisionTransition(revisionTransitionRef)
+  }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
       query={selected}
       item={selected.data}
       renderForm={(current) => (
-        <CaseDetail key={`${current.id}:${current.revision}`} userId={userId} project={project} definition={current} />
+        <CaseDetail
+          key={`${current.id}:${current.revision}`}
+          userId={userId}
+          project={project}
+          definition={current}
+          revisionExplicit={revision !== undefined}
+          from={from}
+          to={to}
+          revisionTransitionRef={revisionTransitionRef}
+        />
       )}
     />
   )
@@ -96,6 +210,8 @@ export function ToolDetailPage({
   missingProject,
   toolId,
   revision,
+  from,
+  to,
 }: {
   user: CurrentUser
   project: ProjectView | null
@@ -104,7 +220,16 @@ export function ToolDetailPage({
   missingProject: boolean
   toolId: string
   revision: number | undefined
+  from: number | undefined
+  to: number | undefined
 }) {
+  const revisionTransitionRef = useRef<RevisionTransition | null>(null)
+  useEffect(
+    () => () => {
+      clearRevisionTransition(revisionTransitionRef)
+    },
+    [],
+  )
   return (
     <CatalogProjectPage
       user={user}
@@ -120,6 +245,9 @@ export function ToolDetailPage({
           project={project}
           toolId={toolId}
           revision={revision}
+          from={from}
+          to={to}
+          revisionTransitionRef={revisionTransitionRef}
         />
       )}
     </CatalogProjectPage>
@@ -131,23 +259,41 @@ function ToolDetailQuery({
   project,
   toolId,
   revision,
+  from,
+  to,
+  revisionTransitionRef,
 }: {
   userId: string
   project: ProjectView
   toolId: string
   revision: number | undefined
+  from: number | undefined
+  to: number | undefined
+  revisionTransitionRef: RevisionTransitionRef
 }) {
   const selected = useQuery({
     queryKey: ['catalog-detail', userId, project.id, 'tool', toolId, revision ?? null],
     queryFn: ({ signal }) => toolDetail(project.id, toolId, signal, revision),
     retry: false,
   })
+  useEffect(() => {
+    if (selected.isError) clearRevisionTransition(revisionTransitionRef)
+  }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
       query={selected}
       item={selected.data}
       renderForm={(current) => (
-        <ToolDetail key={`${current.id}:${current.revision}`} userId={userId} project={project} definition={current} />
+        <ToolDetail
+          key={`${current.id}:${current.revision}`}
+          userId={userId}
+          project={project}
+          definition={current}
+          revisionExplicit={revision !== undefined}
+          from={from}
+          to={to}
+          revisionTransitionRef={revisionTransitionRef}
+        />
       )}
     />
   )
@@ -280,27 +426,295 @@ function InlineLoading() {
   )
 }
 
-function CaseDetail({ userId, project, definition }: { userId: string; project: ProjectView; definition: CaseDetail }) {
+function revisionItems(currentRevision: number | undefined, openedRevision: number) {
+  const top = currentRevision ?? openedRevision
+  return Array.from({ length: top }, (_, index) => {
+    const revision = top - index
+    return {
+      value: String(revision),
+      label: revision === currentRevision ? `rev.${revision} (현재)` : `rev.${revision}`,
+    }
+  })
+}
+
+function resolveCurrentRevision(listRevision: number | undefined, openedRevision: number, revisionExplicit: boolean) {
+  if (listRevision !== undefined) return Math.max(listRevision, openedRevision)
+  return revisionExplicit ? undefined : openedRevision
+}
+
+function resolveCompareVersion(requested: number | undefined, currentRevision: number, fallback: number) {
+  return requested !== undefined && requested >= 1 && requested <= currentRevision ? requested : fallback
+}
+
+function useDetailNavigation(kind: CatalogKind, itemId: string) {
+  const navigate = useNavigate()
+  function selectRevision(revision: number) {
+    if (kind === 'tc') {
+      void navigate({
+        to: '/tcs/$caseId',
+        params: { caseId: itemId },
+        search: (previous) => ({ ...previous, rev: revision }),
+        resetScroll: false,
+      })
+    } else {
+      void navigate({
+        to: '/tools/$toolId',
+        params: { toolId: itemId },
+        search: (previous) => ({ ...previous, rev: revision }),
+        resetScroll: false,
+      })
+    }
+  }
+  function selectCompare(from: number, to: number) {
+    if (kind === 'tc') {
+      void navigate({
+        to: '/tcs/$caseId',
+        params: { caseId: itemId },
+        search: (previous) => ({ ...previous, from, to }),
+        replace: true,
+        resetScroll: false,
+      })
+    } else {
+      void navigate({
+        to: '/tools/$toolId',
+        params: { toolId: itemId },
+        search: (previous) => ({ ...previous, from, to }),
+        replace: true,
+        resetScroll: false,
+      })
+    }
+  }
+  return { selectRevision, selectCompare }
+}
+
+function RevisionSelect({
+  label,
+  value,
+  items,
+  onChange,
+  triggerRef,
+}: {
+  label: string
+  value: number
+  items: { value: string; label: string }[]
+  onChange: (revision: number) => void
+  triggerRef?: Ref<HTMLButtonElement>
+}) {
+  return (
+    <SelectField className="flex w-[156px] max-w-full shrink-0 flex-col gap-2">
+      <span className="text-sm leading-5 font-medium">{label}</span>
+      <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
+        <SelectTrigger ref={triggerRef} aria-label={label} className="h-8 w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent aria-label={label}>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SelectField>
+  )
+}
+
+function compareRefusal(error: unknown) {
+  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
+}
+
+type VersionCompareProps = {
+  userId: string
+  project: ProjectView
+  itemId: string
+  currentRevision: number
+  from: number
+  to: number
+  onChange: (from: number, to: number) => void
+} & ({ kind: 'tc'; tools: ToolListItem[] | undefined } | { kind: 'tool' })
+
+function VersionCompareCard(props: VersionCompareProps) {
+  const area = useRef<HTMLDivElement>(null)
+  const before = useQuery<CaseDetail | ToolDetail>({
+    queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.from],
+    queryFn: ({ signal }) =>
+      props.kind === 'tc'
+        ? caseDetail(props.project.id, props.itemId, signal, props.from)
+        : toolDetail(props.project.id, props.itemId, signal, props.from),
+    enabled: props.from !== props.to,
+    retry: false,
+    staleTime: Infinity,
+  })
+  const after = useQuery<CaseDetail | ToolDetail>({
+    queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.to],
+    queryFn: ({ signal }) =>
+      props.kind === 'tc'
+        ? caseDetail(props.project.id, props.itemId, signal, props.to)
+        : toolDetail(props.project.id, props.itemId, signal, props.to),
+    enabled: props.from !== props.to,
+    retry: false,
+    staleTime: Infinity,
+  })
+  const items = revisionItems(props.currentRevision, props.currentRevision)
+
+  function retry(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    if (before.isError) void before.refetch({ cancelRefetch: false })
+    if (after.isError) void after.refetch({ cancelRefetch: false })
+    area.current?.focus()
+  }
+
+  const error = before.isError ? before.error : after.isError ? after.error : null
+  const loading = props.from !== props.to && error === null && (before.data === undefined || after.data === undefined)
+  useEffect(() => {
+    if (!loading && area.current) area.current.style.minHeight = ''
+  }, [after.data, before.data, loading, props.from, props.to])
+  function preserveHeight() {
+    const node = area.current
+    if (!node) return
+    node.style.minHeight = `${node.getBoundingClientRect().height}px`
+  }
+  let content: ReactNode
+  if (props.from === props.to) {
+    content = <p className="text-sm leading-5">서로 다른 저장 버전을 고르세요</p>
+  } else if (error !== null) {
+    content = compareRefusal(error) ? (
+      <p role="alert" className="text-sm leading-5">
+        {catalogError(error)}
+      </p>
+    ) : (
+      <InlineFailure onRetry={retry} />
+    )
+  } else if (loading) {
+    content = <InlineLoading />
+  } else if (props.kind === 'tc') {
+    content = (
+      <DefinitionDiff
+        kind="tc"
+        before={before.data as CaseDetail}
+        after={after.data as CaseDetail}
+        tools={props.tools}
+      />
+    )
+  } else {
+    content = <DefinitionDiff kind="tool" before={before.data as ToolDetail} after={after.data as ToolDetail} />
+  }
+
+  return (
+    <CatalogCard>
+      <h2 className="text-sm leading-5 font-semibold">저장 버전 비교</h2>
+      <div className="flex min-w-0 flex-wrap items-start gap-2">
+        <RevisionSelect
+          label="비교 기준 버전"
+          value={props.from}
+          items={items}
+          onChange={(next) => {
+            if (next === props.from) return
+            preserveHeight()
+            props.onChange(next, props.to)
+          }}
+        />
+        <RevisionSelect
+          label="비교 대상 버전"
+          value={props.to}
+          items={items}
+          onChange={(next) => {
+            if (next === props.to) return
+            preserveHeight()
+            props.onChange(props.from, next)
+          }}
+        />
+      </div>
+      <div ref={area} tabIndex={-1} className="min-w-0 outline-none focus-visible:outline-none">
+        {content}
+      </div>
+    </CatalogCard>
+  )
+}
+
+function CaseDetail({
+  userId,
+  project,
+  definition,
+  revisionExplicit,
+  from,
+  to,
+  revisionTransitionRef,
+}: {
+  userId: string
+  project: ProjectView
+  definition: CaseDetail
+  revisionExplicit: boolean
+  from: number | undefined
+  to: number | undefined
+  revisionTransitionRef: RevisionTransitionRef
+}) {
   const cases = useQuery({ ...testCases(userId, project.id), retry: false })
   const toolList = useQuery({ ...tools(userId, project.id), retry: false })
   const proposals = useQuery({
     ...proposalList(userId, project.id, { tab: 'pending', targetId: definition.id }),
     retry: false,
   })
-  const current = cases.isError ? undefined : cases.data?.find((item) => item.id === definition.id)
+  const currentRevision = resolveCurrentRevision(
+    cases.isError ? undefined : cases.data?.find((item) => item.id === definition.id)?.revision,
+    definition.revision,
+    revisionExplicit,
+  )
   const pendingCount = proposals.isError ? 0 : (proposals.data?.items.length ?? 0)
+  const { selectRevision, selectCompare } = useDetailNavigation('tc', definition.id)
+  const revisionSelect = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    finishRevisionTransition(revisionTransitionRef, revisionSelect)
+  }, [revisionSelect, revisionTransitionRef])
+
+  function chooseRevision(next: number) {
+    if (next === definition.revision && revisionExplicit) return
+    beginRevisionTransition(revisionTransitionRef)
+    selectRevision(next)
+  }
+
+  let compareCard: ReactNode = null
+  if (currentRevision !== undefined && currentRevision >= 2) {
+    const compareFrom = resolveCompareVersion(from, currentRevision, currentRevision - 1)
+    const compareTo = resolveCompareVersion(to, currentRevision, currentRevision)
+    compareCard = (
+      <VersionCompareCard
+        kind="tc"
+        userId={userId}
+        project={project}
+        itemId={definition.id}
+        currentRevision={currentRevision}
+        from={compareFrom}
+        to={compareTo}
+        tools={toolList.isError ? undefined : toolList.data}
+        onChange={selectCompare}
+      />
+    )
+  }
 
   return (
     <DetailFrame kind="tc" project={project} itemId={definition.id}>
       <CatalogCard>
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-col gap-3">
           <h1 className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{definition.name}</h1>
-          <DefinitionMeta
-            definition={definition}
-            currentRevision={current?.revision}
-            pendingCount={pendingCount}
-            project={project}
-          />
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-4">
+            <div className="min-w-0 flex-1 basis-[220px]">
+              <DefinitionMeta
+                definition={definition}
+                currentRevision={currentRevision}
+                pendingCount={pendingCount}
+                project={project}
+              />
+            </div>
+            <RevisionSelect
+              label="저장 버전"
+              value={definition.revision}
+              items={revisionItems(currentRevision, definition.revision)}
+              onChange={chooseRevision}
+              triggerRef={revisionSelect}
+            />
+          </div>
         </div>
         <p className="text-sm leading-5">
           <span className="font-bold">단독 실행</span> · {definition.exclusiveRun ? '예' : '아니요'}
@@ -308,6 +722,7 @@ function CaseDetail({ userId, project, definition }: { userId: string; project: 
         <ToolReferences definition={definition} project={project} query={toolList} />
       </CatalogCard>
       <CaseBodyCard definition={definition} />
+      {compareCard}
     </DetailFrame>
   )
 }
@@ -326,7 +741,7 @@ function CaseBodyCard({ definition }: { definition: CaseDetail }) {
     target.focus({ preventScroll: true })
   }
 
-  function closeToc(event: KeyboardEvent<HTMLDivElement>) {
+  function closeToc(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Escape' || !tocOpen) return
     event.preventDefault()
     setTocOpen(false)
@@ -480,22 +895,83 @@ function ToolReferences({
   )
 }
 
-function ToolDetail({ userId, project, definition }: { userId: string; project: ProjectView; definition: ToolDetail }) {
+function ToolDetail({
+  userId,
+  project,
+  definition,
+  revisionExplicit,
+  from,
+  to,
+  revisionTransitionRef,
+}: {
+  userId: string
+  project: ProjectView
+  definition: ToolDetail
+  revisionExplicit: boolean
+  from: number | undefined
+  to: number | undefined
+  revisionTransitionRef: RevisionTransitionRef
+}) {
   const toolList = useQuery({ ...tools(userId, project.id), retry: false })
   const cases = useQuery({ ...testCases(userId, project.id), retry: false })
-  const current = toolList.isError ? undefined : toolList.data?.find((item) => item.id === definition.id)
+  const currentRevision = resolveCurrentRevision(
+    toolList.isError ? undefined : toolList.data?.find((item) => item.id === definition.id)?.revision,
+    definition.revision,
+    revisionExplicit,
+  )
+  const { selectRevision, selectCompare } = useDetailNavigation('tool', definition.id)
+  const revisionSelect = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    finishRevisionTransition(revisionTransitionRef, revisionSelect)
+  }, [revisionSelect, revisionTransitionRef])
+
+  function chooseRevision(next: number) {
+    if (next === definition.revision && revisionExplicit) return
+    beginRevisionTransition(revisionTransitionRef)
+    selectRevision(next)
+  }
+
+  let compareCard: ReactNode = null
+  if (currentRevision !== undefined && currentRevision >= 2) {
+    const compareFrom = resolveCompareVersion(from, currentRevision, currentRevision - 1)
+    const compareTo = resolveCompareVersion(to, currentRevision, currentRevision)
+    compareCard = (
+      <VersionCompareCard
+        kind="tool"
+        userId={userId}
+        project={project}
+        itemId={definition.id}
+        currentRevision={currentRevision}
+        from={compareFrom}
+        to={compareTo}
+        onChange={selectCompare}
+      />
+    )
+  }
 
   return (
     <DetailFrame kind="tool" project={project} itemId={definition.id}>
       <CatalogCard>
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-col gap-3">
           <h1 className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{definition.name}</h1>
-          <DefinitionMeta
-            definition={definition}
-            currentRevision={current?.revision}
-            pendingCount={0}
-            project={project}
-          />
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-4">
+            <div className="min-w-0 flex-1 basis-[220px]">
+              <DefinitionMeta
+                definition={definition}
+                currentRevision={currentRevision}
+                pendingCount={0}
+                project={project}
+              />
+            </div>
+            <RevisionSelect
+              label="저장 버전"
+              value={definition.revision}
+              items={revisionItems(currentRevision, definition.revision)}
+              onChange={chooseRevision}
+              triggerRef={revisionSelect}
+            />
+          </div>
         </div>
         <div className="flex min-w-0 flex-col">
           <h2 className="text-sm leading-5 font-semibold">Tool 정의</h2>
@@ -507,6 +983,7 @@ function ToolDetail({ userId, project, definition }: { userId: string; project: 
         </p>
       </CatalogCard>
       <ToolMarkdownCard title="실행 Agent가 읽는 사용법" body={definition.bodyMarkdown} />
+      {compareCard}
       <RelatedCasesCard definition={definition} project={project} query={cases} />
     </DetailFrame>
   )

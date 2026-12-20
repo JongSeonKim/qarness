@@ -24,6 +24,8 @@ export const Route = createFileRoute('/tools/$toolId/')({
         missingProject={missingProject}
         toolId={toolId}
         revision={search.rev}
+        from={search.from}
+        to={search.to}
       />
     )
   },
