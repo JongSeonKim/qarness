@@ -91,9 +91,9 @@ function useOverwritePress({
       }
       if (event.key !== ' ') return
       const sequence = spaceSequence.current
-      queueMicrotask(() => {
+      window.setTimeout(() => {
         if (spaceSequence.current === sequence) space.current = undefined
-      })
+      }, 0)
     }
     function handleClick(event: MouseEvent) {
       if (event.detail >= 1) pointer.current = undefined

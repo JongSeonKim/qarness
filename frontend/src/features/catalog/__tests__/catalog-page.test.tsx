@@ -1513,6 +1513,7 @@ test.each(staleTargets)('$kind 편집은 최신 버전을 읽는 동안 누르�
   await waitFor(() => expect(alert).toHaveTextContent(resolved))
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
   fireEvent.keyUp(overwrite, { key: ' ' })
+  await Promise.resolve()
   fireEvent.click(overwrite)
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1])
