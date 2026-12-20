@@ -20,7 +20,6 @@ interface FieldErrors {
 
 function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolDetail }) {
   const [initial] = useState(current)
-  // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [name, setName] = useState(initial?.name ?? '')
   const [purpose, setPurpose] = useState(initial?.purpose ?? '')
   const [browser, setBrowser] = useState(initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '')

@@ -13,8 +13,7 @@ export function currentSessionUserId(client: QueryClient) {
   return session?.state === 'full' ? session.user.id : null
 }
 
-function clearSessionData(client: QueryClient) {
-  // Keep the active identity observer; its data is replaced by the caller.
+function clearAccountCaches(client: QueryClient) {
   client.removeQueries({
     predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',
   })
@@ -31,7 +30,7 @@ const sessionQuery = queryOptions<SessionData>({
       if (error instanceof AccountError) {
         if (error.code === 'SESSION_EXPIRED') {
           if (signal.aborted) throw error
-          clearSessionData(client)
+          clearAccountCaches(client)
           return {
             state: previous?.state === 'restricted' || previous?.state === 'expired' ? 'expired' : 'anonymous',
           }
@@ -51,7 +50,7 @@ export function useSession(enabled = true) {
   const session = useQuery({ ...sessionQuery, enabled })
   async function refresh() {
     await client.cancelQueries()
-    clearSessionData(client)
+    clearAccountCaches(client)
     await client.resetQueries({ queryKey: sessionQuery.queryKey })
   }
   async function reload() {
@@ -59,7 +58,7 @@ export function useSession(enabled = true) {
   }
   async function expire() {
     const cancelled = client.cancelQueries()
-    clearSessionData(client)
+    clearAccountCaches(client)
     await cancelled
     client.setQueryData<SessionData>(sessionKey, { state: 'expired' })
   }

@@ -16,7 +16,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 
 function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseDetail }) {
   const [initial] = useState(current)
-  // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const available = useQuery({ ...tools(userId, project.id), retry: false })
   const toolsRefusal = refusalNotice(available.error)
   const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
