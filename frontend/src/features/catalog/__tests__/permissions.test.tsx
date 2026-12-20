@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { accessList } from '@/api/catalog'
 import type { ContractError, CurrentUser, ProjectView, UserAccess } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -270,8 +271,7 @@ test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창
   const dialog = await openMemberDialog(input, secondAccess.email)
   await chooseRole(input, '관리자')
   const save = dialog.getByRole('button', { name: '역할 저장' })
-  fireEvent.click(save)
-  fireEvent.click(save)
+  clickTwiceBeforeRender(save)
   expect(await dialog.findByText('역할을 저장했습니다.')).toBeVisible()
   expect(roleWrites).toBe(1)
   await waitFor(() => expect(listCalls).toBe(2))
@@ -370,8 +370,7 @@ test('접근 범위 저장을 붙잡아 둔 동안 역할, 두 저장 버튼, �
   expect(saveRole).toHaveAttribute('aria-disabled', 'false')
   expect(saveAccess).toHaveAttribute('aria-disabled', 'false')
 
-  fireEvent.click(saveAccess)
-  fireEvent.click(saveAccess)
+  clickTwiceBeforeRender(saveAccess)
   await requestStarted
   expect(writes).toBe(1)
   expect(dialog.getByRole('combobox', { name: '역할' })).toBeDisabled()

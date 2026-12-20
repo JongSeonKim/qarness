@@ -21,6 +21,7 @@ import type {
   User,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -1258,11 +1259,7 @@ test('요청 중에는 두 번 눌러도 한 번만 보내고 Esc로 창을 닫�
   await input.type(email, 'new@example.org')
   const submit = dialog.getByRole('button', { name: '만들기' })
   submit.focus()
-  await act(async () => {
-    fireEvent.click(submit)
-    fireEvent.click(submit)
-    await Promise.resolve()
-  })
+  clickTwiceBeforeRender(submit)
   await waitFor(() => expect(posts).toBe(1))
   expect(submit).toHaveFocus()
   expect(submit).toHaveAttribute('aria-disabled', 'true')
@@ -2587,11 +2584,7 @@ test('작성 키 교체 요청 중에는 두 번 눌러도 한 번만 보내고 
   expect(dialog.getByText('이 키로 연결한 작성 Agent는 키를 교체하면 사용할 수 없습니다.')).toBeVisible()
   const submit = dialog.getByRole('button', { name: '교체' })
   submit.focus()
-  await act(async () => {
-    fireEvent.click(submit)
-    fireEvent.click(submit)
-    await Promise.resolve()
-  })
+  clickTwiceBeforeRender(submit)
   await waitFor(() => expect(puts).toBe(1))
   expect(submit).toHaveFocus()
   expect(submit).toHaveAttribute('aria-disabled', 'true')
