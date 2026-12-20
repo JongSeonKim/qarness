@@ -9,6 +9,8 @@ class FakeSecurity:
     def __init__(self, installer_password: str) -> None:
         self.items = {
             preview.INSTALLER_PASSWORD: installer_password,
+            preview.ADMIN_EMAIL: 'fixture-preview@example.com',
+            preview.ADMIN_PASSWORD: 'Fixture preview 123!',
             preview.S3_KEY_ID: 'fixture-key-id',
             preview.S3_SECRET: 'fixture-secret-key',
         }

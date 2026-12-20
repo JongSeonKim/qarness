@@ -3,11 +3,10 @@ import sys
 
 from pathlib import Path
 from select import select
-from shutil import rmtree
 from signal import SIGINT, SIGTERM, Signals
 from subprocess import PIPE, Popen, run
 from typing import TYPE_CHECKING
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -15,7 +14,7 @@ from botocore.awsrequest import AWSResponse
 from botocore.compat import HTTPHeaders
 from botocore.httpsession import URLLib3Session
 
-from deploy import preview, preview_target
+from deploy import preview, preview_bootstrap, preview_target
 from tests.fixtures.preview_deploy import git
 from tests.support.preview_security import FakeSecurity
 
@@ -173,19 +172,17 @@ def test_preview_signals_stop_selected_worker(
         worker.write(
             """
 async def deploy_preview(tree, sha, *, reset, executable):
-    loop = asyncio.get_running_loop()
-    proceed = asyncio.Event()
-    loop.add_reader(sys.stdin.fileno(), proceed.set)
-    try:
-        print(os.getpid(), flush=True)
-        await proceed.wait()
-        Path(executable).with_name('later-stage').touch()
-        return 'https://fixture.fly.dev', 'initializing'
-    finally:
-        loop.remove_reader(sys.stdin.fileno())
+    from time import sleep
+
+    print(os.getpid(), flush=True)
+    sleep(30)
+    Path(executable).with_name('later-stage').touch()
+    return 'https://fixture.fly.dev', 'initialized'
 """
         )
-    (deployment_repo / 'deploy/preview_target.py').write_bytes((preview.ROOT / 'deploy/preview_target.py').read_bytes())
+    for module in ('preview_bootstrap.py', 'preview_target.py'):
+        path = f'deploy/{module}'
+        (deployment_repo / path).write_bytes((preview.ROOT / path).read_bytes())
     git(deployment_repo, 'add', 'deploy')
     git(deployment_repo, 'commit', '--quiet', '-m', 'commit the signal fixture')
     sha = git(deployment_repo, 'rev-parse', 'HEAD')
@@ -208,13 +205,8 @@ async def deploy_preview(tree, sha, *, reset, executable):
             process.wait(timeout=10)
             stdout, stderr = process.communicate(timeout=10)
             assert not stdout and not (tmp_path / 'later-stage').exists()
-            if interrupt == SIGINT:
-                assert process.returncode == 1 and stderr == 'preview: interrupted\n'
-                assert not workspace.exists()
-            else:
-                assert process.returncode == -SIGTERM and not stderr
-                if workspace.exists():
-                    rmtree(workspace)
+            assert process.returncode == 1 and stderr == 'preview: interrupted\n'
+            assert not workspace.exists()
         finally:
             if process.poll() is None:
                 process.kill()
@@ -265,3 +257,111 @@ def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatc
         assert result['Deleted'] == [{'Key': 'owner-evidence'}]
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    ('item', 'value', 'reason'),
+    [
+        (preview_target.ADMIN_EMAIL, None, 'keychain: item_missing (qarness-preview-admin-email)'),
+        (preview_target.ADMIN_PASSWORD, None, 'keychain: item_missing (qarness-preview-admin-password)'),
+        (preview_target.ADMIN_EMAIL, 'invalid-email', 'admin_input: invalid_email'),
+        (preview_target.ADMIN_PASSWORD, 'no-digits-here', 'admin_input: invalid_password'),
+        (preview_target.ADMIN_PASSWORD, 'abc12345\nsecond-line', 'admin_input: invalid_password'),
+    ],
+    ids=['missing_email', 'missing_password', 'invalid_email', 'invalid_password', 'multiline_password'],
+)
+def test_preview_rejects_admin_input_before_build(
+    item: str, value: str | None, reason: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fail before connecting or writing when a required value is missing or invalid."""
+    security = FakeSecurity('synthetic-installer-secret')
+    if value is None:
+        del security.items[item]
+    else:
+        security.items[item] = value
+    monkeypatch.setattr(preview_target, 'run', security)
+    connect = Mock()
+    monkeypatch.setattr(preview, 'connect_database', connect)
+    assert preview.selected_main(preview.ROOT, 'a' * 40, reset=False, executable='fixture-only') == 1
+    captured = capsys.readouterr()
+    assert captured.err == reason + '\n' and not captured.out
+    connect.assert_not_called()
+    assert security.writes == 0
+
+
+@pytest.mark.parametrize('outcome', ['success', 'interrupted', 'preexisting', 'remove_failed'])
+def test_preview_registry_login_uses_disposable_config(
+    outcome: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep registry auth temporary and remove only the digest this invocation pulled."""
+    calls = []
+    image = 'registry.fly.io/qarness-preview@sha256:' + '1' * 64
+    other = image[:-1] + '2'
+    local_images = {other, image} if outcome == 'preexisting' else {other}
+
+    def command(*args: str, cwd: Path, env: dict[str, str] | None = None, timeout: int = 60) -> bytes:
+        assert cwd == tmp_path and timeout > 0
+        if args[:3] == ('docker', 'image', 'inspect'):
+            assert env is None and args[3:] == (image,)
+            if image not in local_images:
+                raise RuntimeError
+            return b''
+        if args[:3] == ('docker', 'image', 'rm'):
+            assert env is None and args[3:] == ('--no-prune', image)
+            if outcome == 'remove_failed':
+                raise RuntimeError
+            local_images.remove(image)
+            return b''
+        assert env is not None and env['DOCKER_HOST'] == 'unix:///fixture/docker.sock'
+        config_dir = Path(env['DOCKER_CONFIG'])
+        config = config_dir / 'config.json'
+        calls.append((args, config_dir))
+        if args == ('fixture-flyctl', 'auth', 'docker'):
+            assert not list(config_dir.iterdir())
+            config.write_text('synthetic-registry-credential')
+        else:
+            assert args == ('docker', 'pull', '--platform', 'linux/amd64', image)
+            assert config.is_file()
+            local_images.add(image)
+        return b''
+
+    monkeypatch.setattr(preview_bootstrap, 'command', command)
+    resource = preview_bootstrap.pull_image(tmp_path, 'fixture-flyctl', image, {}, host='unix:///fixture/docker.sock')
+    if outcome == 'interrupted':
+        with pytest.raises(KeyboardInterrupt), resource:
+            assert image in local_images
+            raise KeyboardInterrupt
+    else:
+        with resource:
+            assert image in local_images
+    assert len(calls) == 2 and calls[0][1] == calls[1][1]
+    assert not calls[0][1].exists()
+    assert local_images == ({other, image} if outcome in ('preexisting', 'remove_failed') else {other})
+
+
+def test_preview_server_reaps_attach_when_pipe_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry an empty Docker port and preserve the original error despite a broken stdin pipe."""
+    process = Mock()
+    process.poll.return_value = None
+    process.stdin.close.side_effect = BrokenPipeError
+    ports = iter((b'', b'127.0.0.1:49152\n'))
+    local = preview_bootstrap.LocalImage(tmp_path, 'fixture-image', {})
+    monkeypatch.setattr(preview_bootstrap, 'Popen', Mock(return_value=process))
+    monkeypatch.setattr(preview_bootstrap, 'create_default_context', Mock())
+    monkeypatch.setattr(preview_bootstrap, 'sleep', Mock())
+    monkeypatch.setattr(local, 'certificate', Mock(return_value=('fixture-certificate', 'fixture-key')))
+    monkeypatch.setattr(
+        preview_bootstrap,
+        'command',
+        lambda *args, **_: next(ports) if args[:2] == ('docker', 'port') else b'',
+    )
+
+    with pytest.raises(preview.PreviewError, match=r'^examples: sut_failed$'), local.server() as (origin, _):
+        assert origin == 'https://127.0.0.1:49152'
+        raise preview.PreviewError('examples: sut_failed')
+    assert process.mock_calls[-4:] == [call.stdin.close(), call.poll(), call.kill(), call.wait(timeout=10)]

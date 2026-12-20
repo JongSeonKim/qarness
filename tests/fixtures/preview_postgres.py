@@ -24,6 +24,7 @@ DATABASE = 'preview_test'
 
 @dataclass(frozen=True)
 class PreviewPostgres:
+    name: str
     port: int
     ca: Path
     wrong_ca: Path
@@ -60,7 +61,9 @@ def _certificates(directory: Path) -> None:
     openssl(
         'req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', 'server.key', '-out', 'server.csr'
     )
-    (directory / 'server.ext').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n')
+    (directory / 'server.ext').write_text(
+        'subjectAltName=DNS:localhost,DNS:preview-database\nextendedKeyUsage=serverAuth\n'
+    )
     openssl(
         'x509',
         '-req',
@@ -125,7 +128,7 @@ async def preview_postgres(tmp_path: Path, postgres_enabled: None) -> AsyncGener
             '-c ssl_cert_file=/tmp/server.pem -c timezone=Asia/Tokyo',
         )
         port = int(docker('port', name, '5432/tcp').rsplit(':', 1)[1])
-        server = PreviewPostgres(port, tmp_path / 'ca.pem', tmp_path / 'wrong-ca.pem')
+        server = PreviewPostgres(name, port, tmp_path / 'ca.pem', tmp_path / 'wrong-ca.pem')
         deadline = time.monotonic() + 25
         while True:
             try:

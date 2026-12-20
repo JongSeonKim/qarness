@@ -5,12 +5,13 @@ import secrets
 import tomllib
 
 from base64 import b64encode
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import pbkdf2_hmac, sha256
 from hmac import digest
 from pathlib import Path
-from subprocess import CompletedProcess, TimeoutExpired, run
+from subprocess import PIPE, STDOUT, CompletedProcess, TimeoutExpired, run
+from subprocess import run as run_command
 from typing import TYPE_CHECKING, Literal
 
 import asyncpg
@@ -22,6 +23,7 @@ from botocore.exceptions import ClientError
 from backend.database.connection import configure_database_session
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from ssl import SSLContext
 
     from botocore.awsrequest import AWSRequest
@@ -42,11 +44,49 @@ INSTALLER_PASSWORD = 'qarness-preview-db-installer-password'
 APP_PASSWORD = 'qarness-preview-db-app-password'
 S3_KEY_ID = 'qarness-preview-s3-key-id'
 S3_SECRET = 'qarness-preview-s3-secret'
+ADMIN_EMAIL = 'qarness-preview-admin-email'
+ADMIN_PASSWORD = 'qarness-preview-admin-password'
 TargetState = Literal['fresh', 'prepared', 'initializing', 'complete']
 
 
 class PreviewError(Exception):
     """An operation and reason code suitable for terminal output."""
+
+
+@contextmanager
+def stage(name: str) -> Generator[None]:
+    try:
+        yield
+    except PreviewError:
+        raise
+    except KeyboardInterrupt:
+        raise PreviewError(f'{name}: interrupted') from None
+    except Exception:
+        # CLI, SDK and driver diagnostics can contain credentials.
+        raise PreviewError(f'{name}: failed') from None
+
+
+def command(
+    *args: str,
+    cwd: Path,
+    data: bytes = b'',
+    env: dict[str, str] | None = None,
+    timeout: int = 60,
+    merge_output: bool = False,
+) -> bytes:
+    result = run_command(
+        args,
+        cwd=cwd,
+        input=data,
+        env=env,
+        timeout=timeout,
+        stdout=PIPE,
+        stderr=STDOUT if merge_output else PIPE,
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError
+    return result.stdout
 
 
 class Keychain:
@@ -442,3 +482,8 @@ async def record_install(connection: asyncpg.Connection, baseline_digest: str) -
     await connection.execute(f"COMMENT ON TABLE {PREVIEW_SCHEMA}.alembic_version IS '{baseline_digest}'")
     if await installed_digest(connection) != baseline_digest:
         raise PreviewError('database: baseline_digest_mismatch')
+
+
+async def finish_initialization(connection: asyncpg.Connection, target: Target) -> None:
+    comment = await connection.fetchval('SELECT quote_literal($1::text)', target.schema_comment('complete'))
+    await connection.execute(f'COMMENT ON SCHEMA {PREVIEW_SCHEMA} IS {comment}')
