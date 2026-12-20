@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
-import { type FormEvent, type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import {
@@ -14,9 +14,10 @@ import {
   saveTargets,
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
+import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
-import { formText } from '@/ui/form'
+import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -352,15 +353,46 @@ export function NewProject({ userId }: { userId: string }) {
   )
 }
 
-function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
+interface TargetsDraft {
+  version: number
+  targets: TargetInput[]
+}
+
+interface TargetsConflict {
+  status: 'open' | 'reloading' | 'error'
+  focusToken: number
+}
+
+function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string; reload: () => Promise<boolean> }) {
   const client = useQueryClient()
   const saved = item.sutTargets
-  const [targets, setTargets] = useState<TargetInput[]>(saved?.targets ?? [])
+  const savedVersion = saved?.version ?? 0
+  const savedTargets = saved?.targets ?? []
+  const [draft, setDraft] = useState<TargetsDraft | null>(null)
+  const [conflict, setConflict] = useState<TargetsConflict | null>(null)
   const submitting = useRef(false)
+  const reloading = useRef(false)
+  const mounted = useRef(true)
+  const focusOrigin = useRef<Element | null>(null)
+  const conflictToken = useRef(0)
+  const focusHeading = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const reloadButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const targets = draft ? draft.targets : savedTargets
+  const baseVersion = draft ? draft.version : savedVersion
+  const conflictLocked = conflict !== null
   const action = useMutation({
-    mutationFn: () => saveTargets(item.id, { expectedVersion: saved?.version ?? 0, targets }),
+    mutationFn: (body: TargetsDraft) => saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }),
     onSuccess: (updated) => {
-      setTargets(updated.targets)
+      if (!mounted.current) return
+      setDraft(null)
+      setConflict(null)
       client.setQueryData<ProjectDetail>(projectDetail(userId, item.id).queryKey, (current) =>
         current
           ? {
@@ -375,24 +407,116 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
     },
+    onError: (error, body) => {
+      if (!mounted.current) return
+      if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
+      setDraft((old) => old ?? { version: body.version, targets: body.targets })
+      conflictToken.current += 1
+      setConflict({ status: 'open', focusToken: conflictToken.current })
+      void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
+    },
     onSettled: () => {
       submitting.current = false
     },
   })
   const pending = action.isPending
+  useEffect(() => {
+    if (conflict?.status !== 'open') return
+    const target = reloadButton.current
+    if (!target) return
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      active !== focusOrigin.current &&
+      active instanceof HTMLElement &&
+      active.isConnected
+    )
+      return
+    target.focus()
+  }, [conflict])
+  useEffect(() => {
+    if (!focusHeading.current || conflict !== null) return
+    focusHeading.current = false
+    heading.current?.focus()
+  }, [conflict])
+  const staleError = action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
+  function updateTargets(update: (current: TargetInput[]) => TargetInput[]) {
+    setDraft((old) => {
+      const current = old ?? { version: savedVersion, targets: savedTargets }
+      return { version: current.version, targets: update(current.targets) }
+    })
+  }
   const edit = (index: number, patch: Partial<TargetInput>) =>
-    setTargets((old) => old.map((target, i) => (i === index ? { ...target, ...patch } : target)))
+    updateTargets((old) => old.map((target, i) => (i === index ? { ...target, ...patch } : target)))
+  function reloadLatest() {
+    if (reloading.current || !conflict) return
+    reloading.current = true
+    setConflict((old) => (old ? { ...old, status: 'reloading' } : old))
+    void reload()
+      .then((ok) => {
+        if (!mounted.current) return
+        if (ok) {
+          focusHeading.current = true
+          setDraft(null)
+          setConflict(null)
+        } else {
+          setConflict((old) => (old ? { ...old, status: 'error' } : old))
+        }
+      })
+      .finally(() => {
+        reloading.current = false
+      })
+  }
   return (
     <form
       className="stack"
       onSubmit={(event) => {
         event.preventDefault()
-        if (submitting.current) return
+        if (submitting.current || pending || conflictLocked) return
         submitting.current = true
-        action.mutate()
+        focusOrigin.current = document.activeElement
+        action.mutate({ version: baseVersion, targets })
       }}
     >
-      <h2>테스트 대상</h2>
+      <h2 ref={heading} tabIndex={-1} className="outline-none focus-visible:outline-none">
+        테스트 대상
+      </h2>
+      {conflict && (
+        <Alert
+          id="targets-conflict"
+          tabIndex={-1}
+          aria-labelledby="targets-conflict-title"
+          aria-describedby="targets-conflict-body"
+        >
+          <AlertTitle id="targets-conflict-title" className="text-base leading-6 font-semibold">
+            저장 충돌
+          </AlertTitle>
+          <AlertDescription id="targets-conflict-body" className="[overflow-wrap:anywhere]">
+            다른 곳에서 테스트 대상 목록을 바꿨습니다. 최신 목록을 불러오면 이 화면에서 입력한 변경 사항이 모두
+            사라집니다.
+          </AlertDescription>
+          {conflict.status === 'error' && <p className="[overflow-wrap:anywhere]">최신 목록을 불러오지 못했습니다.</p>}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Button
+              ref={reloadButton}
+              variant="outline"
+              type="button"
+              aria-disabled={conflict.status === 'reloading' || undefined}
+              className={lockedButtonClass}
+              onClick={(event) => {
+                if (conflict.status === 'reloading') {
+                  event.preventDefault()
+                  return
+                }
+                reloadLatest()
+              }}
+            >
+              최신 목록 다시 불러오기
+            </Button>
+          </div>
+        </Alert>
+      )}
       {targets.map((target, index) => (
         <fieldset className="stack rounded-md border p-3" key={index}>
           <legend>테스트 대상 {index + 1}</legend>
@@ -403,6 +527,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               required
               value={target.name}
               disabled={pending}
+              readOnly={conflictLocked}
               onChange={(event) => edit(index, { name: event.target.value })}
             />
           </label>
@@ -413,6 +538,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               required
               value={target.url}
               disabled={pending}
+              readOnly={conflictLocked}
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
@@ -421,7 +547,10 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
             <Select
               value={target.kind ?? 'none'}
               disabled={pending}
-              onValueChange={(value) => edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })}
+              onValueChange={(value) => {
+                if (conflictLocked) return
+                edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })
+              }}
             >
               <SelectTrigger aria-label="테스트 계정" className="w-full">
                 <SelectValue />
@@ -442,6 +571,7 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
                 placeholder="secret://QA_SUT_ACCOUNT"
                 value={target.testAccountRef ?? ''}
                 disabled={pending}
+                readOnly={conflictLocked}
                 onChange={(event) => edit(index, { testAccountRef: event.target.value })}
               />
             </label>
@@ -451,7 +581,15 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
               variant="outline"
               type="button"
               disabled={pending}
-              onClick={() => setTargets((old) => old.filter((_, i) => i !== index))}
+              aria-disabled={conflictLocked || undefined}
+              className={lockedButtonClass}
+              onClick={(event) => {
+                if (conflictLocked) {
+                  event.preventDefault()
+                  return
+                }
+                updateTargets((old) => old.filter((_, i) => i !== index))
+              }}
             >
               대상 제거
             </Button>
@@ -463,14 +601,31 @@ function Targets({ item, userId }: { item: ProjectDetail; userId: string }) {
           variant="outline"
           type="button"
           disabled={pending}
-          onClick={() => setTargets((old) => [...old, emptyTarget])}
+          aria-disabled={conflictLocked || undefined}
+          className={lockedButtonClass}
+          onClick={(event) => {
+            if (conflictLocked) {
+              event.preventDefault()
+              return
+            }
+            updateTargets((old) => [...old, emptyTarget])
+          }}
         >
           대상 추가
         </Button>
-        <Button disabled={pending}>테스트 대상 저장</Button>
+        <Button
+          disabled={pending}
+          aria-disabled={conflictLocked || undefined}
+          className={lockedButtonClass}
+          onClick={(event) => {
+            if (conflictLocked) event.preventDefault()
+          }}
+        >
+          테스트 대상 저장
+        </Button>
       </div>
-      {action.isError && <p role="alert">{catalogError(action.error)}</p>}
-      {action.isSuccess && <p role="status">테스트 대상을 저장했습니다.</p>}
+      {action.isError && !staleError && <p role="alert">{catalogError(action.error)}</p>}
+      {action.isSuccess && !conflictLocked && <p role="status">테스트 대상을 저장했습니다.</p>}
     </form>
   )
 }
@@ -512,6 +667,10 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
     event.preventDefault()
     mutation.mutate(formText(new FormData(event.currentTarget), 'name'))
   }
+  async function reloadDetail() {
+    const result = await query.refetch({ cancelRefetch: false })
+    return result.isSuccess && result.data?.sutTargets != null
+  }
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
       <ProjectPageTitle title={title} />
@@ -545,7 +704,7 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
                 <dt>TC 번호 앞글자</dt>
                 <dd className="font-semibold">{item.key}</dd>
               </dl>
-              <Targets item={item} userId={userId} />
+              <Targets item={item} userId={userId} reload={reloadDetail} />
               <div>
                 <Link to="/tcs" search={{ project: item.key }}>
                   TC 열기

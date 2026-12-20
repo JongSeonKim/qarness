@@ -1290,3 +1290,350 @@ test('프로젝트 이름을 바꾸면 사이드바 프로젝트 목록에도 �
   expect(within(menu).getByRole('menuitemradio', { name: '바뀐 품질' })).toBeVisible()
   expect(listCalls).toBeGreaterThanOrEqual(2)
 })
+
+test('테스트 대상을 편집하는 중 새 버전이 반영된 뒤 저장하면 편집을 시작한 버전과 입력을 보낸다', async () => {
+  let version = 1
+  let savedTargets = [
+    { name: 'orders', url: 'https://old.example.invalid', kind: 'none' as const, testAccountRef: null },
+  ]
+  let savedBody: unknown
+  const current = () =>
+    detail({
+      defaultSutUrls: { orders: savedTargets[0]!.url },
+      sutTargets: { version, targets: savedTargets },
+    })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(current())),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), async ({ request }) => {
+      savedBody = await request.json()
+      return HttpResponse.json<TargetList>({ version: version + 1, targets: savedTargets })
+    }),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: '주문 처리 QA', level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+
+  version = 2
+  savedTargets = [{ name: 'orders', url: 'https://latest.example.invalid', kind: 'none', testAccountRef: null }]
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryData<ProjectDetail>(projectDetail(admin.id, projectId).queryKey)?.sutTargets?.version,
+    ).toBe(2),
+  )
+  expect(url).toHaveValue('https://edited.example.invalid')
+
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await waitFor(() => expect(savedBody).toBeDefined())
+  expect(savedBody).toEqual({
+    expectedVersion: 1,
+    targets: [{ name: 'orders', url: 'https://edited.example.invalid', kind: 'none', testAccountRef: null }],
+  })
+})
+
+test('테스트 대상을 편집하지 않았으면 다시 읽은 목록과 버전을 보여 주고 그 버전으로 저장한다', async () => {
+  let version = 1
+  let savedTargets = [
+    { name: 'orders', url: 'https://old.example.invalid', kind: 'none' as const, testAccountRef: null },
+  ]
+  let savedBody: unknown
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () =>
+      HttpResponse.json<ProjectDetail>(
+        detail({
+          defaultSutUrls: { orders: savedTargets[0]!.url },
+          sutTargets: { version, targets: savedTargets },
+        }),
+      ),
+    ),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), async ({ request }) => {
+      savedBody = await request.json()
+      return HttpResponse.json<TargetList>({ version: version + 1, targets: savedTargets })
+    }),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: '주문 처리 QA', level: 1 })
+  expect(main.getByLabelText('SUT 주소')).toHaveValue('https://old.example.invalid')
+
+  version = 2
+  savedTargets = [{ name: 'orders', url: 'https://latest.example.invalid', kind: 'none', testAccountRef: null }]
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryData<ProjectDetail>(projectDetail(admin.id, projectId).queryKey)?.sutTargets?.version,
+    ).toBe(2),
+  )
+  expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
+
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await waitFor(() => expect(savedBody).toBeDefined())
+  expect(savedBody).toEqual({
+    expectedVersion: 2,
+    targets: [{ name: 'orders', url: 'https://latest.example.invalid', kind: 'none', testAccountRef: null }],
+  })
+})
+
+test('테스트 대상 저장이 충돌하면 입력을 유지하고 편집과 저장을 막으며 다시 불러오기 버튼으로 초점을 옮긴다', async () => {
+  let postCount = 0
+  const item = detail({
+    defaultSutUrls: { orders: 'https://orders.example.invalid' },
+    sutTargets: {
+      version: 1,
+      targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+    },
+  })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(item)),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), () => {
+      postCount += 1
+      return contractError('STALE_REVISION', 409)
+    }),
+  )
+  const { input } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+  const save = main.getByRole('button', { name: '테스트 대상 저장' })
+  await input.click(save)
+
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('저장 충돌')
+  expect(alert).toHaveTextContent(
+    '다른 곳에서 테스트 대상 목록을 바꿨습니다. 최신 목록을 불러오면 이 화면에서 입력한 변경 사항이 모두 사라집니다.',
+  )
+  const reload = within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })
+  expect(reload).toHaveFocus()
+  expect(main.getAllByLabelText('대상 이름')).toHaveLength(1)
+  expect(url).toHaveValue('https://edited.example.invalid')
+  expect(url).toHaveAttribute('readonly')
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(main.getByRole('button', { name: '대상 추가' })).toHaveAttribute('aria-disabled', 'true')
+  expect(main.getByRole('button', { name: '대상 제거' })).toHaveAttribute('aria-disabled', 'true')
+
+  await input.type(url, 'x')
+  expect(url).toHaveValue('https://edited.example.invalid')
+  await input.click(main.getByRole('button', { name: '대상 추가' }))
+  expect(main.getAllByLabelText('대상 이름')).toHaveLength(1)
+  await input.click(main.getByRole('button', { name: '대상 제거' }))
+  expect(main.getAllByLabelText('대상 이름')).toHaveLength(1)
+  await input.click(save)
+  expect(postCount).toBe(1)
+})
+
+test('테스트 대상 저장이 충돌했을 때 사용자가 옮긴 초점은 다시 불러오기 버튼으로 빼앗지 않는다', async () => {
+  const requested = holdResponse()
+  const held = holdResponse()
+  const item = detail({
+    defaultSutUrls: { orders: 'https://orders.example.invalid' },
+    sutTargets: {
+      version: 1,
+      targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+    },
+  })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(item)),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), async () => {
+      requested.release()
+      await held.pending
+      return contractError('STALE_REVISION', 409)
+    }),
+  )
+  const { input } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await requested.pending
+  const projectName = main.getByLabelText('프로젝트 이름')
+  await input.click(projectName)
+  held.release()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('저장 충돌')
+  expect(projectName).toHaveFocus()
+  expect(within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })).not.toHaveFocus()
+})
+
+test('테스트 대상 충돌에서 최신 목록을 다시 불러오면 목록을 바꾸고 잠금을 풀며 제목으로 초점을 옮긴다', async () => {
+  let phase: 'initial' | 'latest' = 'initial'
+  let postCount = 0
+  const initialTarget = {
+    name: 'orders',
+    url: 'https://orders.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const latestTarget = {
+    name: 'orders',
+    url: 'https://latest.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const current = () =>
+    detail({
+      defaultSutUrls: { orders: phase === 'initial' ? initialTarget.url : latestTarget.url },
+      sutTargets:
+        phase === 'initial' ? { version: 1, targets: [initialTarget] } : { version: 2, targets: [latestTarget] },
+    })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(current())),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), () => {
+      postCount += 1
+      if (postCount === 1) return contractError('STALE_REVISION', 409)
+      return HttpResponse.json<TargetList>({ version: 3, targets: [latestTarget] })
+    }),
+  )
+  const { input } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: '주문 처리 QA', level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  const alert = await screen.findByRole('alert')
+  const reload = within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })
+  expect(reload).toHaveFocus()
+
+  phase = 'latest'
+  await input.click(reload)
+  await waitFor(() => expect(screen.queryByText('저장 충돌')).not.toBeInTheDocument())
+  expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
+  const heading = main.getByRole('heading', { name: '테스트 대상', level: 2 })
+  expect(heading).toHaveFocus()
+  expect(main.getByLabelText('SUT 주소')).not.toHaveAttribute('readonly')
+  const save = main.getByRole('button', { name: '테스트 대상 저장' })
+  expect(save).not.toHaveAttribute('aria-disabled')
+})
+
+test('테스트 대상 충돌에서 최신 목록 불러오기가 실패하면 오류를 보이고 다시 시도해 성공하면 새 버전으로 저장한다', async () => {
+  let phase: 'initial' | 'fail' | 'latest' = 'initial'
+  let postCount = 0
+  let savedBody: unknown
+  const initialTarget = {
+    name: 'orders',
+    url: 'https://orders.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const latestTarget = {
+    name: 'orders',
+    url: 'https://latest.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const current = () =>
+    detail({
+      defaultSutUrls: { orders: phase === 'latest' ? latestTarget.url : initialTarget.url },
+      sutTargets:
+        phase === 'latest' ? { version: 2, targets: [latestTarget] } : { version: 1, targets: [initialTarget] },
+    })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => {
+      if (phase === 'fail') return contractError('UNAVAILABLE', 503)
+      return HttpResponse.json<ProjectDetail>(current())
+    }),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), async ({ request }) => {
+      postCount += 1
+      savedBody = await request.json()
+      if (postCount === 1) return contractError('STALE_REVISION', 409)
+      return HttpResponse.json<TargetList>({ version: 3, targets: [latestTarget] })
+    }),
+  )
+  const { input } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: '주문 처리 QA', level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  const alert = await screen.findByRole('alert')
+  const reload = within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })
+
+  phase = 'fail'
+  await input.click(reload)
+  expect(await within(alert).findByText('최신 목록을 불러오지 못했습니다.')).toBeVisible()
+  expect(url).toHaveValue('https://edited.example.invalid')
+  expect(url).toHaveAttribute('readonly')
+  expect(reload).not.toHaveAttribute('aria-disabled')
+  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toHaveAttribute('aria-disabled', 'true')
+
+  phase = 'latest'
+  await input.click(reload)
+  await waitFor(() => expect(screen.queryByText('저장 충돌')).not.toBeInTheDocument())
+  expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
+  expect(main.getByRole('heading', { name: '테스트 대상', level: 2 })).toHaveFocus()
+  expect(main.getByLabelText('SUT 주소')).not.toHaveAttribute('readonly')
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await waitFor(() => expect(postCount).toBe(2))
+  expect(savedBody).toEqual({
+    expectedVersion: 2,
+    targets: [{ name: 'orders', url: 'https://latest.example.invalid', kind: 'none', testAccountRef: null }],
+  })
+})
+
+test('테스트 대상 충돌 뒤 배경에서 최신 목록을 읽어도 다시 불러오기 전에는 입력과 잠금을 유지한다', async () => {
+  let phase: 'initial' | 'latest' = 'initial'
+  let postCount = 0
+  const initialTarget = {
+    name: 'orders',
+    url: 'https://orders.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const latestTarget = {
+    name: 'orders',
+    url: 'https://latest.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const current = () =>
+    detail({
+      defaultSutUrls: { orders: phase === 'initial' ? initialTarget.url : latestTarget.url },
+      sutTargets:
+        phase === 'initial' ? { version: 1, targets: [initialTarget] } : { version: 2, targets: [latestTarget] },
+    })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(current())),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), () => {
+      postCount += 1
+      if (postCount === 1) {
+        phase = 'latest'
+        return contractError('STALE_REVISION', 409)
+      }
+      return HttpResponse.json<TargetList>({ version: 3, targets: [latestTarget] })
+    }),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: '주문 처리 QA', level: 1 })
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(url)
+  await input.type(url, 'https://edited.example.invalid')
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('저장 충돌')
+
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  await waitFor(() =>
+    expect(
+      queryClient.getQueryData<ProjectDetail>(projectDetail(admin.id, projectId).queryKey)?.sutTargets?.version,
+    ).toBe(2),
+  )
+  expect(url).toHaveValue('https://edited.example.invalid')
+  expect(url).toHaveAttribute('readonly')
+  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toHaveAttribute('aria-disabled', 'true')
+  expect(within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })).toBeVisible()
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  expect(postCount).toBe(1)
+
+  await input.click(within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' }))
+  await waitFor(() => expect(screen.queryByText('저장 충돌')).not.toBeInTheDocument())
+  expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
+})
