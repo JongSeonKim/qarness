@@ -9,6 +9,7 @@ import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
+import { mainElementSelector } from '@/ui/main-scroll'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { catalogToolOptions, filterCases, filterTools } from './catalog-filter'
@@ -121,7 +122,7 @@ function CatalogItems({
     const link = linkRefs.current.get(id)
     if (!link) return
     link.focus()
-    const box = link.closest<HTMLElement>('main[data-scroll-restoration-id="main"]')
+    const box = link.closest<HTMLElement>(mainElementSelector)
     restoreScrollRef.current = {
       link,
       scrollTop: box ? box.scrollTop : window.scrollY,
@@ -135,7 +136,7 @@ function CatalogItems({
     restoreScrollRef.current = null
     const { link } = restored
     if (document.activeElement !== link || !link.isConnected) return
-    const box = link.closest<HTMLElement>('main[data-scroll-restoration-id="main"]')
+    const box = link.closest<HTMLElement>(mainElementSelector)
     const scrollTop = box ? box.scrollTop : window.scrollY
     const scrollLeft = box ? box.scrollLeft : window.scrollX
     if (scrollTop !== restored.scrollTop || scrollLeft !== restored.scrollLeft) return

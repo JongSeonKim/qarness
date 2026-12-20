@@ -19,6 +19,7 @@ import {
 
 import { Button } from '@/ui/button'
 import { Input } from '@/ui/input'
+import { mainElementSelector } from '@/ui/main-scroll'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { type HelpDocument, type HelpSymptom, type HelpTopic, parseHelpHtml, readStandaloneHelp } from './help-document'
@@ -195,10 +196,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     })
   }, [documentModel, location.search, navigate, reasonTarget])
 
-  const scrollElement = useCallback(
-    () => rootRef.current?.closest<HTMLElement>('main[data-scroll-restoration-id="main"]') ?? null,
-    [],
-  )
+  const scrollElement = useCallback(() => rootRef.current?.closest<HTMLElement>(mainElementSelector) ?? null, [])
   const readScroll = () => {
     const element = scrollElement()
     return element ? element.scrollTop : window.scrollY

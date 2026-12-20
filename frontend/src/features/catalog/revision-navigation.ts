@@ -1,6 +1,8 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 
+import { mainScrollSelector } from '@/ui/main-scroll'
+
 import type { CatalogKind } from './catalog-notice'
 
 interface RevisionTransition {
@@ -16,7 +18,7 @@ export interface RevisionTransitionRef {
 
 function beginRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
   revisionTransitionRef.current?.cleanup()
-  const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+  const main = document.querySelector<HTMLElement>(mainScrollSelector)
   const transition: RevisionTransition = {
     focus: true,
     scrollTop: main?.scrollTop ?? 0,
@@ -77,7 +79,7 @@ function finishRevisionTransition(
     }, 0)
   }
   if (!transition.userScrolled) {
-    const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+    const main = document.querySelector<HTMLElement>(mainScrollSelector)
     if (main) main.scrollTop = transition.scrollTop
   }
 }

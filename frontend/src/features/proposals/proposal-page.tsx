@@ -13,6 +13,7 @@ import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { mainScrollSelector, revealInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 import { Textarea } from '@/ui/textarea'
 
@@ -32,20 +33,8 @@ import type { ProposalSearch } from './proposal-search'
 const staleNoticeId = 'proposal-stale-notice'
 const blankUsageNoticeId = 'proposal-blank-usage-notice'
 
-function revealInMain(element: HTMLElement) {
-  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
-  if (!scroller) {
-    element.scrollIntoView({ block: 'nearest' })
-    return
-  }
-  const bounds = scroller.getBoundingClientRect()
-  const rect = element.getBoundingClientRect()
-  if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
-  else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
-}
-
 function scrollTopOf(element: HTMLElement) {
-  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
+  const scroller = element.closest<HTMLElement>(mainScrollSelector)
   return scroller ? scroller.scrollTop : window.scrollY
 }
 

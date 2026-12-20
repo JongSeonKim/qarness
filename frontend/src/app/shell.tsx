@@ -40,6 +40,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/ui/dropdown-menu'
+import { mainScrollId } from '@/ui/main-scroll'
 import {
   Sidebar,
   SidebarContent,
@@ -462,7 +463,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
                   </p>
                 )}
                 <main
-                  data-scroll-restoration-id="main"
+                  data-scroll-restoration-id={mainScrollId}
                   className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6"
                 >
                   <Outlet />

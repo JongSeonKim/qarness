@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
+import { revealInMain } from '@/ui/main-scroll'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
@@ -121,19 +122,6 @@ function useOverwritePress({
     if (enter.current !== undefined && enter.current !== revision) return false
     return true
   }
-}
-
-function revealInMain(element: HTMLElement | null) {
-  if (!element) return
-  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
-  if (!scroller) {
-    element.scrollIntoView({ block: 'nearest' })
-    return
-  }
-  const bounds = scroller.getBoundingClientRect()
-  const rect = element.getBoundingClientRect()
-  if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
-  else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
 }
 
 function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
