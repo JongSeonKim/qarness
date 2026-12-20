@@ -13,8 +13,6 @@ import type { AuditItem, AuditPage, ContractError, CurrentUser, ProjectView, Use
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 
-import { auditEventLabels, auditSourceLabels } from '../audit-labels'
-
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const requestId = '22222222-2222-4222-8222-222222222222'
 const userId = '11111111-1111-4111-8111-111111111111'
@@ -156,16 +154,18 @@ function chooseOption(input: ReturnType<typeof userEvent.setup>, label: string, 
   })()
 }
 
-function auditRow(table: HTMLElement, event: AuditItem['event']) {
-  const eventCell = within(table).getByRole('rowheader', {
-    name: new RegExp(auditEventLabels[event]),
-  })
-  return { eventCell, row: eventCell.closest('tr')! }
+function auditRow(table: HTMLElement, name: RegExp) {
+  return within(table).getByRole('rowheader', { name }).closest('tr')!
 }
+
+const resetHeader = /^서버에서 암호 재설정\s*서버 CLI$/
+const accessHeader = /^프로젝트 접근 변경\s*웹 관리$/
+const loginHeader = /^로그인\s*서버 CLI$/
 
 const displayCases: {
   title: string
   row: AuditItem
+  header: RegExp
   users: User[] | 'failed'
   actor: string
   subject: string
@@ -175,6 +175,7 @@ const displayCases: {
   {
     title: '사용자 목록의 현재 이메일과 사건 당시 역할을 표시한다',
     row: access,
+    header: accessHeader,
     users: people,
     actor: currentEmail,
     subject: subjectEmail,
@@ -184,6 +185,7 @@ const displayCases: {
   {
     title: '행위자가 사용자 목록에 없으면 축약 ID만 보인다',
     row: access,
+    header: accessHeader,
     users: [people[1]!],
     actor: short(requestId),
     subject: subjectEmail,
@@ -193,6 +195,7 @@ const displayCases: {
   {
     title: '사용자 목록 조회에 실패하면 행위자와 대상을 축약 ID만 보인다',
     row: access,
+    header: accessHeader,
     users: 'failed' as const,
     actor: short(requestId),
     subject: short(userId),
@@ -202,6 +205,7 @@ const displayCases: {
   {
     title: '역할 미상은 배지를 보이지 않는다',
     row: { ...access, actorRole: 'unknown' },
+    header: accessHeader,
     users: people,
     actor: currentEmail,
     subject: subjectEmail,
@@ -211,6 +215,7 @@ const displayCases: {
   {
     title: '계정 없는 행위자는 —로 표시한다',
     row: audit,
+    header: resetHeader,
     users: people,
     actor: '—',
     subject: subjectEmail,
@@ -220,6 +225,7 @@ const displayCases: {
   {
     title: '프로젝트 대상은 사건 당시 프로젝트 이름을 쓴다',
     row: projectAudit,
+    header: /^프로젝트 변경\s*웹 관리$/,
     users: people,
     actor: currentEmail,
     subject: 'QA@서울',
@@ -229,6 +235,7 @@ const displayCases: {
   {
     title: '작성 Agent 키 대상은 종류 이름을 쓴다',
     row: keyAudit,
+    header: /^작성 키 폐기\s*웹$/,
     users: people,
     actor: currentEmail,
     subject: '작성 Agent 키',
@@ -247,8 +254,7 @@ test.each(displayCases)('감사 표시: $title', async (display) => {
   )
   showRoute()
   const table = await screen.findByRole('table', { name: '감사 기록' })
-  const { eventCell, row } = auditRow(table, display.row.event)
-  expect(eventCell).toHaveTextContent(auditSourceLabels[display.row.source])
+  const row = auditRow(table, display.header)
   const cells = within(row).getAllByRole('cell')
   const actor = cells[1]!
   const subject = cells[2]!
@@ -298,7 +304,7 @@ test('기본 기간과 다음 페이지를 유지하고 요청 ID를 복사한�
   expect(second!.get('cursor')).toBe('next_page')
 
   const table = screen.getByRole('table', { name: '감사 기록' })
-  const originalRow = auditRow(table, audit.event).row
+  const originalRow = auditRow(table, resetHeader)
   const copyButton = within(originalRow).getByRole('button', { name: `요청 ID 복사 ${requestId}` })
   expect(copyButton.parentElement).toHaveTextContent(/^22222222…/)
   await input.click(copyButton)
@@ -406,7 +412,7 @@ test('해가 다른 시각은 날짜와 시각을 두 줄로 표시한다', asyn
   const lastYear = { ...audit, at: new Date(2025, 11, 28, 23, 58).toISOString() }
   showAuditPage(lastYear)
   const table = await screen.findByRole('table', { name: '감사 기록' })
-  const { row } = auditRow(table, lastYear.event)
+  const row = auditRow(table, resetHeader)
   const time = row.querySelector('time')!
   expect(time).toHaveTextContent('2025-12-28 23:58')
   expect([...time.querySelectorAll('span')].map((span) => span.textContent)).toEqual(['2025-12-28', '23:58'])
@@ -455,7 +461,7 @@ test('사용자와 프로젝트 목록이 503이어도 감사 결과를 보이�
   showRoute()
   expect(await screen.findByText('최근 30일 · 감사 기록 1건')).toBeVisible()
   const table = await screen.findByRole('table', { name: '감사 기록' })
-  expect(auditRow(table, audit.event).row).toHaveTextContent(auditSourceLabels.server_cli)
+  expect(auditRow(table, resetHeader)).toBeVisible()
   const usersSelect = screen.getByRole('combobox', { name: '사용자' })
   const projectsSelect = screen.getByRole('combobox', { name: '프로젝트' })
   for (const select of [usersSelect, projectsSelect]) {
@@ -537,8 +543,8 @@ test('더 보기 실패 뒤 행을 유지하고 다시 시도하면 다음 페�
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('불러오지 못했습니다.')
   const table = screen.getByRole('table', { name: '감사 기록' })
-  expect(auditRow(table, audit.event).row).toBeVisible()
-  expect(within(table).queryByText(auditEventLabels.login)).not.toBeInTheDocument()
+  expect(auditRow(table, resetHeader)).toBeVisible()
+  expect(within(table).queryByText('로그인')).not.toBeInTheDocument()
   const retry = screen.getByRole('button', { name: '다시 시도' })
   retry.focus()
   await input.keyboard('{Enter}')
@@ -554,8 +560,8 @@ test('더 보기 실패 뒤 행을 유지하고 다시 시도하면 다음 페�
   const summary = await screen.findByText('최근 30일 · 감사 기록 2건')
   expect(summary).toBeVisible()
   await waitFor(() => expect(summary).toHaveFocus())
-  expect(auditRow(table, 'login').row).toBeVisible()
-  expect(auditRow(table, audit.event).row).toBeVisible()
+  expect(auditRow(table, loginHeader)).toBeVisible()
+  expect(auditRow(table, resetHeader)).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(queries.at(-1)!.get('cursor')).toBe('next_page')
 })
@@ -740,8 +746,8 @@ test('더 보기가 422면 이전 행을 내리고 첫 조회 실패 안내를 �
   await waitFor(() => expect(summary).toHaveFocus())
   expect(queries.at(-1)!.has('cursor')).toBe(false)
   const table = await screen.findByRole('table', { name: '감사 기록' })
-  expect(auditRow(table, 'login').row).toBeVisible()
-  expect(within(table).queryByText(auditEventLabels[audit.event])).not.toBeInTheDocument()
+  expect(auditRow(table, loginHeader)).toBeVisible()
+  expect(within(table).queryByText('서버에서 암호 재설정')).not.toBeInTheDocument()
 })
 
 test('감사 조회가 계속 401이고 /me가 정상이면 세션 확인을 한 번만 하고 실패 안내를 보여 준다', async () => {
@@ -816,7 +822,7 @@ test('권한이 사라지면 이전 결과와 조회 조건을 함께 내리고 
   )
   const { input } = showRoute()
   expect(await screen.findByText('최근 30일 · 감사 기록 1건')).toBeVisible()
-  expect(auditRow(screen.getByRole('table', { name: '감사 기록' }), audit.event).row).toBeVisible()
+  expect(auditRow(screen.getByRole('table', { name: '감사 기록' }), resetHeader)).toBeVisible()
   forbidden = true
   await input.click(screen.getByRole('button', { name: '조회' }))
   const denied = await screen.findByRole('alert')

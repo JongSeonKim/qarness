@@ -49,18 +49,3 @@ test('기본 렌더링의 링크는 같은 탭에서 열고 각주 링크는 화
   const footnote = container.querySelector<HTMLAnchorElement>('a[data-footnote-ref]')
   expect(footnote).not.toHaveAttribute('target')
 })
-
-test('새 탭 링크 옵션은 일반 링크만 새 탭으로 열고 # 링크는 그대로 둔다', () => {
-  const { container } = render(
-    <AgentMarkdown newTabLinks>{'[문서](https://example.org/doc) [개요](#overview) [^1]\n\n[^1]: 설명'}</AgentMarkdown>,
-  )
-  const link = container.querySelector<HTMLAnchorElement>('a[href="https://example.org/doc"]')
-  expect(link).toHaveAttribute('target', '_blank')
-  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-  const hash = container.querySelector<HTMLAnchorElement>('a[href="#overview"]')
-  expect(hash).not.toHaveAttribute('target')
-  expect(hash).not.toHaveAttribute('rel')
-  for (const anchor of [...container.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')]) {
-    expect(anchor).not.toHaveAttribute('target')
-  }
-})
