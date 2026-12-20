@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BUCKET = 'qarness-preview-evidence'
 OUTSIDE_BUCKET = 'qarness-preview-outside'
 PUBLIC_MARKER = 'owner-evidence'
+CONTROLLER_DOCKERFILE = Path('deploy/controller/Dockerfile')
 
 
 @pytest.fixture
@@ -52,6 +53,8 @@ def deployment_repo(tmp_path: Path) -> Path:
     config = repo / preview.CONFIG_FILE
     config.parent.mkdir()
     config.write_bytes((ROOT / preview.CONFIG_FILE).read_bytes())
+    (repo / CONTROLLER_DOCKERFILE).parent.mkdir()
+    (repo / CONTROLLER_DOCKERFILE).write_bytes((ROOT / CONTROLLER_DOCKERFILE).read_bytes())
     (repo / preview.CA_FILE).write_bytes((ROOT / preview.CA_FILE).read_bytes())
     (repo / 'build-proof.txt').write_text('committed')
     git(repo, 'init', '--quiet', '-b', 'dev')
@@ -136,6 +139,8 @@ class PreviewDeployment:
     fly: FakeFly
     security: FakeSecurity
     writes: list[str]
+    ca: Path
+    database_host: str = 'localhost'
 
     async def call(self, *args: str) -> int:
         return await asyncio.to_thread(preview.main, list(args), executable=str(self.fly.executable))
@@ -208,6 +213,7 @@ def preview_deployment(
         },
     )
     writes: list[str] = []
+    deployment = PreviewDeployment(server, repo, target, preview_s3, fly, security, writes, server.ca)
     for operation in ('PutObject', 'DeleteObject', 'DeleteObjects'):
         preview_s3.meta.events.register(f'before-call.s3.{operation}', lambda model, **_: writes.append(model.name))
 
@@ -218,7 +224,7 @@ def preview_deployment(
 
     def export(revision: str | None, tree: Path) -> str:
         sha = real_export(revision, tree)
-        (tree / preview.CA_FILE).write_bytes(server.ca.read_bytes())
+        (tree / preview.CA_FILE).write_bytes(deployment.ca.read_bytes())
         return sha
 
     def read_target(path: Path) -> preview_target.Target:
@@ -228,7 +234,7 @@ def preview_deployment(
         role, _, ref = str(kwargs['user']).partition('.')
         assert ref == target.ref and kwargs['host'] == target.host and kwargs['port'] == 5432
         return await real_connect(
-            host='localhost',
+            host=deployment.database_host,
             port=server.port,
             user=role,
             database=DATABASE,
@@ -246,13 +252,12 @@ def preview_deployment(
         merge_output: bool = False,
     ) -> bytes:
         assert all(value not in arg for value in security.items.values() for arg in args)
-        if args[0] == 'uv':
+        if args[:2] == (sys.executable, '-c'):
             assert env is not None
             assert env['DATABASE_HOST'] == target.host and env['DATABASE_USER'] == f'postgres.{target.ref}'
             assert env['DATABASE_PASSWORD'] == INSTALLER_PASSWORD
             env = env | {'DATABASE_HOST': 'localhost', 'DATABASE_PORT': str(server.port), 'DATABASE_USER': 'postgres'}
-            assert args[4] == 'python'
-            args = (sys.executable, *args[5:])
+            assert env['DATABASE_SSL_CA_FILE'] == str(cwd / preview.CA_FILE)
         if args[0] == str(fly.executable) and args[1:3] == ('secrets', 'import'):
             assert security.items[preview_target.APP_PASSWORD].encode() in data
             assert INSTALLER_PASSWORD.encode() not in data
@@ -262,6 +267,7 @@ def preview_deployment(
 
     monkeypatch.setattr(preview, 'ROOT', repo)
     monkeypatch.setattr(preview, 'export_commit', export)
+    monkeypatch.setattr(preview, 'run_selected', preview.selected_main)
     monkeypatch.setattr(preview, 'read_target', read_target)
     monkeypatch.setattr(preview, 'command', command)
     monkeypatch.setattr(preview_target, 'run', security)
@@ -270,4 +276,4 @@ def preview_deployment(
     )
     # The fixture owns the loopback client for inspection across command invocations.
     monkeypatch.setattr(preview, 'storage_client', lambda *_: Mock(wraps=preview_s3, close=Mock()))
-    return PreviewDeployment(server, repo, target, preview_s3, fly, security, writes)
+    return deployment

@@ -49,9 +49,11 @@ elif args[:2] == ['secrets', 'import']:
 elif args[0] == 'deploy':
     config = Path(args[args.index('--config') + 1])
     assert config == Path('deploy/preview.toml')
-    assert tomllib.loads(config.read_text())['app'] == state['expected_app']
+    settings = tomllib.loads(config.read_text())
+    assert settings['app'] == state['expected_app']
     if '--build-only' in args:
         assert '--remote-only' in args and '--push' in args
+        assert (config.parent / settings['build']['dockerfile']).is_file()
         build_sha = args[args.index('--build-arg') + 1].removeprefix('BUILD_COMMIT=')
         assert len(build_sha) == 40
         state['built'] = {
@@ -59,7 +61,16 @@ elif args[0] == 'deploy':
             'tracked': Path('build-proof.txt').read_text(),
             'untracked': Path('worktree-only.txt').exists(),
         }
-        print(f"image: registry.fly.io/{state['app']}:deployment-fake@{state['digest']}", file=sys.stderr)
+        tag = f"registry.fly.io/{state['app']}:deployment-fake"
+        print(f"#29 pushing manifest for {tag}-other@sha256:{'3' * 64}", file=sys.stderr)
+        if not state.get('missing_digest'):
+            line = f"#30 pushing manifest for {tag}@{state['digest']}"
+            print(line, file=sys.stderr)
+            print(line + ' 4.3s done', file=sys.stderr)
+        if state.get('conflicting_digest'):
+            print(f"#30 pushing manifest for {tag}@sha256:{'4' * 64}", file=sys.stderr)
+        print(f"image: {tag}", file=sys.stderr)
+        print("image size: 77 MB", file=sys.stderr)
     else:
         assert '--ha=false' in args
         assert args[args.index('--image') + 1] == f"registry.fly.io/{state['app']}@{state['digest']}"

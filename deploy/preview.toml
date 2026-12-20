@@ -6,7 +6,7 @@ kill_timeout = 5
 swap_size_mb = 256
 
 [build]
-dockerfile = "deploy/controller/Dockerfile"
+dockerfile = "controller/Dockerfile"
 
 [http_service]
 internal_port = 8000

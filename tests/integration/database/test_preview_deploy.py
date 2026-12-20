@@ -2,8 +2,8 @@ import logging
 
 from dataclasses import replace
 from hashlib import sha256
-from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -13,6 +13,8 @@ from tests.fixtures.preview_deploy import BUCKET, OUTSIDE_BUCKET, git
 from tests.fixtures.preview_postgres import INSTALLER_PASSWORD, ROOT_PASSWORD
 
 if TYPE_CHECKING:
+    from asyncpg import Connection
+
     from tests.fixtures.preview_deploy import PreviewDeployment
 
 pytestmark = [pytest.mark.integration, pytest.mark.preview]
@@ -30,12 +32,17 @@ async def test_preview_adopts_prepared_schema(preview_deployment: PreviewDeploym
         f"CREATE SCHEMA {SCHEMA}; COMMENT ON SCHEMA {SCHEMA} IS '{deployment.target.prepared_comment}';"
         f"CREATE ROLE {target.PREVIEW_APP_ROLE} LOGIN NOINHERIT PASSWORD '{target.scram_verifier(password)}';"
         f'GRANT USAGE ON SCHEMA {SCHEMA} TO {target.PREVIEW_APP_ROLE};'
+        f'ALTER DEFAULT PRIVILEGES IN SCHEMA {SCHEMA} GRANT TRUNCATE ON TABLES TO {target.PREVIEW_APP_ROLE};'
     )
     oid = await deployment.scalar(f"SELECT '{SCHEMA}'::regnamespace::oid")
     assert await deployment.call() == 0
     assert await deployment.scalar(f"SELECT '{SCHEMA}'::regnamespace::oid") == oid
     assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('initializing')
     assert deployment.security.writes == 0
+    assert (
+        await deployment.scalar(f"SELECT has_table_privilege('{target.PREVIEW_APP_ROLE}', '{SCHEMA}.role', 'TRUNCATE')")
+        is False
+    )
 
 
 async def test_preview_committed_build_and_replacement(
@@ -79,19 +86,26 @@ async def test_preview_committed_build_and_replacement(
 
 
 @pytest.mark.parametrize(
-    'failure',
-    ['fly', 'machine_channel', 'bucket', 'schema', 'db_id', 'marker', 'database', 'app_login'],
+    ('failure', 'completed'),
+    [
+        (name, True)
+        for name in ('fly', 'machine_channel', 'bucket', 'schema', 'db_id', 'marker', 'database', 'app_login')
+    ]
+    + [('db_id', False), ('marker', False)],
 )
 async def test_preview_refuses_unverified_targets(
     preview_deployment: PreviewDeployment,
     failure: str,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    completed: bool,
 ) -> None:
     """Stop before any writes when an identity, the DB lock or the specified Fly CLI cannot be verified."""
     deployment = preview_deployment
     assert await deployment.call() == 0
-    await deployment.accept()
+    if completed:
+        await deployment.accept()
     await deployment.add_owner_data()
     deployment.writes.clear()
     deployment.fly.update(events=[])
@@ -263,3 +277,141 @@ async def test_preview_refuses_cross_schema_cascade(preview_deployment: PreviewD
     assert deployment.writes == []
     await deployment.sql('DROP VIEW public.outside_preview')
     assert await deployment.call() == 0
+
+
+async def test_preview_requires_verified_database_tls(
+    preview_deployment: PreviewDeployment, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject untrusted CAs and wrong TLS hostnames before writing to any target."""
+    deployment = preview_deployment
+    for ca, hostname in ((deployment.server.wrong_ca, 'localhost'), (deployment.server.ca, '127.0.0.1')):
+        deployment.ca = ca
+        deployment.database_host = hostname
+        assert await deployment.call() == 1
+        assert capsys.readouterr().err == 'database: failed\n'
+    assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
+    assert deployment.fly.state()['events'] == []
+    assert deployment.writes == [] and deployment.security.writes == 0
+
+
+@pytest.mark.parametrize('drift', ['createdb', 'missing_admin_option'])
+async def test_preview_refuses_unsafe_app_role(
+    preview_deployment: PreviewDeployment, drift: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Treat excess app grants or lost installer authority as target mismatches."""
+    deployment = preview_deployment
+    assert await deployment.call() == 0
+    role = target.PREVIEW_APP_ROLE
+    root = await deployment.server.connect('fixture_root', ROOT_PASSWORD)
+    try:
+        await root.execute(
+            f'ALTER ROLE {role} CREATEDB' if drift == 'createdb' else f'REVOKE ADMIN OPTION FOR {role} FROM postgres'
+        )
+    finally:
+        await root.close()
+    deployment.fly.update(events=[])
+    deployment.writes.clear()
+    assert await deployment.call('--reset') == 1
+    assert capsys.readouterr().err == 'database: existing_role_mismatch\n'
+    assert deployment.fly.state()['events'] == []
+    assert deployment.writes == [] and deployment.security.writes == 1
+
+
+@pytest.mark.parametrize('resource', ['bucket', 'machine'])
+async def test_preview_refuses_nonempty_first_install(
+    preview_deployment: PreviewDeployment, resource: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An uncreated schema requires a vacant bucket and Fly app even on reset."""
+    deployment = preview_deployment
+    if resource == 'bucket':
+        deployment.s3.put_object(Bucket=BUCKET, Key='existing-object', Body=b'already in use')
+    else:
+        deployment.fly.update(
+            machines=[
+                {
+                    'id': 'abcdef',
+                    'region': 'nrt',
+                    'state': 'stopped',
+                    'config': {'env': deployment.target.machine_env, 'services': [{'autostart': False}]},
+                }
+            ]
+        )
+    deployment.writes.clear()
+    assert await deployment.call('--reset') == 1
+    assert capsys.readouterr().err == 'target: first_install_not_empty\n'
+    assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
+    assert deployment.fly.state()['events'] == []
+    assert deployment.writes == [] and deployment.security.writes == 0
+
+
+async def test_preview_resumes_with_only_storage_marker(preview_deployment: PreviewDeployment) -> None:
+    """Reinstall an initializing target with a verified marker and no surviving database identity."""
+    deployment = preview_deployment
+    assert await deployment.call() == 0
+    await deployment.sql(f'DROP TABLE {SCHEMA}.instance')
+    await deployment.add_owner_data()
+    assert await deployment.call(deployment.next_commit(baseline_changes=True)) == 0
+    assert await deployment.scalar(f'SELECT instance_id FROM {SCHEMA}.instance') == target.INSTANCE_ID
+    assert await deployment.owner_data() == (None, False)
+    assert target.read_marker(deployment.s3, deployment.target) == target.INSTANCE_ID.encode()
+
+
+async def test_preview_install_child_checks_parent_lock(preview_deployment: PreviewDeployment) -> None:
+    """An install subprocess refuses to migrate once its parent's advisory lock is gone."""
+    deployment = preview_deployment
+    await deployment.sql(f'CREATE SCHEMA {SCHEMA}')
+    (deployment.repo / preview.CA_FILE).write_bytes(deployment.server.ca.read_bytes())
+    sha = git(deployment.repo, 'rev-parse', 'HEAD')
+    parent = await deployment.server.connect('postgres', INSTALLER_PASSWORD)
+    try:
+        assert await parent.fetchval(preview.LOCK_SQL)
+        assert await parent.fetchval("SELECT pg_advisory_unlock(hashtextextended('qarness-preview', 0))")
+        with pytest.raises(RuntimeError):
+            await preview.migrate(parent, deployment.repo, deployment.target, INSTALLER_PASSWORD, sha)
+        assert await deployment.scalar(f"SELECT to_regclass('{SCHEMA}.instance')") is None
+        # The same subprocess and target can install when the declared parent owns the lock.
+        assert await parent.fetchval(preview.LOCK_SQL)
+        await preview.migrate(parent, deployment.repo, deployment.target, INSTALLER_PASSWORD, sha)
+        assert await deployment.scalar(f'SELECT instance_id FROM {SCHEMA}.instance') == target.INSTANCE_ID
+    finally:
+        await parent.close()
+
+
+async def test_preview_connection_close_does_not_override_outcome(
+    preview_deployment: PreviewDeployment, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Keep the successful result and preserve the original code on failure when database close raises."""
+    deployment = preview_deployment
+    connect = preview.connect_database
+
+    async def connect_with_failing_close(*args: Any) -> Connection:
+        connection = await connect(*args)
+
+        async def close() -> None:
+            await connection.close()
+            raise OSError('synthetic failure during database close')
+
+        return Mock(wraps=connection, close=close)
+
+    monkeypatch.setattr(preview, 'connect_database', connect_with_failing_close)
+    assert await deployment.call() == 0
+    assert capsys.readouterr().out.endswith(' initializing\n')
+    deployment.fly.update(fail_deploy=True)
+    assert await deployment.call() == 1
+    captured = capsys.readouterr()
+    assert not captured.out and captured.err == 'deploy: failed\n'
+
+
+@pytest.mark.parametrize(('problem', 'reason'), [('missing_digest', 'missing'), ('conflicting_digest', 'conflict')])
+async def test_preview_requires_unambiguous_manifest_digest(
+    preview_deployment: PreviewDeployment, problem: str, reason: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject absent or conflicting manifests for the final image tag before staging secrets or deploying."""
+    deployment = preview_deployment
+    deployment.fly.update(**{problem: True})
+    assert await deployment.call() == 1
+    assert capsys.readouterr().err == f'build: image_digest_{reason}\n'
+    assert len(deployment.fly.state()['events']) == 1
+    assert '--build-only' in deployment.fly.state()['events'][0]
+    assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
+    assert deployment.writes == [] and deployment.security.writes == 0

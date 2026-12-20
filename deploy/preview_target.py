@@ -5,6 +5,7 @@ import secrets
 import tomllib
 
 from base64 import b64encode
+from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import pbkdf2_hmac, sha256
 from hmac import digest
@@ -160,7 +161,7 @@ def storage_client(target: Target, key_id: str, secret: str) -> S3Client:
         aws_secret_access_key=secret,
         verify=True,
         config=Config(
-            s3={'addressing_style': 'path'}, connect_timeout=5, read_timeout=5, retries={'total_max_attempts': 1}
+            s3={'addressing_style': 'path'}, connect_timeout=5, read_timeout=30, retries={'total_max_attempts': 1}
         ),
     )
 
@@ -296,7 +297,8 @@ async def check_app_login(connection: asyncpg.Connection, target: Target, passwo
         if await schema_identity(app) != await schema_identity(connection):
             raise PreviewError('database: app_target_mismatch')
     finally:
-        await app.close()
+        with suppress(Exception):
+            await app.close()
 
 
 async def check_schema(connection: asyncpg.Connection, target: Target) -> TargetState:
@@ -385,6 +387,8 @@ async def begin_initialization(
             f"""
             REVOKE ALL ON SCHEMA {PREVIEW_SCHEMA} FROM PUBLIC, anon, authenticated, {PREVIEW_APP_ROLE};
             GRANT USAGE ON SCHEMA {PREVIEW_SCHEMA} TO {PREVIEW_APP_ROLE};
+            ALTER DEFAULT PRIVILEGES FOR ROLE {INSTALLER_ROLE} IN SCHEMA {PREVIEW_SCHEMA}
+                REVOKE ALL ON TABLES FROM {PREVIEW_APP_ROLE};
             ALTER DEFAULT PRIVILEGES FOR ROLE {INSTALLER_ROLE} IN SCHEMA {PREVIEW_SCHEMA}
                 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {PREVIEW_APP_ROLE};
             """

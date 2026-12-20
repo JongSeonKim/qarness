@@ -11,7 +11,7 @@ import secrets
 import sys
 import tarfile
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager, suppress
 from hashlib import sha256
 from pathlib import Path
 from subprocess import PIPE, STDOUT, run
@@ -178,14 +178,22 @@ class Fly:
             timeout=1200,
             merge_output=True,
         )
-        # flyctl reports the pushed manifest as image: registry.fly.io/app:tag@sha256:...
-        pattern = (
-            rb'^image: registry\.fly\.io/' + self.target.app.encode() + rb'(?::[\w.-]+)?@(sha256:[0-9a-f]{64})\r?$'
-        )
-        matches = re.findall(pattern, output, re.MULTILINE)
-        if len(matches) != 1:
+        repository = f'registry.fly.io/{self.target.app}'
+        image_pattern = rb'^image: (' + re.escape(repository.encode()) + rb':[\w.-]+)(?:@(sha256:[0-9a-f]{64}))?\r?$'
+        summaries = set(re.findall(image_pattern, output, re.MULTILINE))
+        if len(summaries) != 1:
             raise PreviewError('build: image_digest_missing')
-        return f'registry.fly.io/{self.target.app}@{matches[0].decode()}'
+        tag, summary_digest = summaries.pop()
+        # Depot emits the same pushed manifest when the push starts and when it finishes.
+        manifest_pattern = rb'^#\d+ pushing manifest for ' + re.escape(tag) + rb'@(sha256:[0-9a-f]{64})(?=\s|$)'
+        digests = set(re.findall(manifest_pattern, output, re.MULTILINE))
+        if not digests:
+            raise PreviewError('build: image_digest_missing')
+        if summary_digest:
+            digests.add(summary_digest)
+        if len(digests) != 1:
+            raise PreviewError('build: image_digest_conflict')
+        return f'{repository}@{digests.pop().decode()}'
 
     def stop(self, machines: list[Machine]) -> None:
         for machine in machines:
@@ -247,6 +255,8 @@ INSTALL_SCRIPT = """
 import asyncio
 import os
 
+from contextlib import suppress
+
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
@@ -279,15 +289,22 @@ async def run():
             if await database_state(session) != EntryState.ADMIN_REQUIRED:
                 raise SystemExit(1)
     finally:
-        await async_engine.dispose()
+        with suppress(Exception):
+            await async_engine.dispose()
 
 asyncio.run(run())
 """
 
 
+def subprocess_environment() -> dict[str, str]:
+    return {name: os.environ[name] for name in ('PATH', 'HOME', 'TMPDIR') if name in os.environ} | {
+        'PYTHONDONTWRITEBYTECODE': '1'
+    }
+
+
 async def migrate(connection: Connection, tree: Path, target: Target, installer_password: str, sha: str) -> None:
-    # The installer password is scoped to this subprocess, outside the Fly build.
-    env = {name: os.environ[name] for name in ('PATH', 'HOME', 'TMPDIR') if name in os.environ}
+    # Dependencies are already installed. Only this Python process receives the password.
+    env = subprocess_environment()
     env.update(
         DATABASE_HOST=target.host,
         DATABASE_PORT='5432',
@@ -303,9 +320,7 @@ async def migrate(connection: Connection, tree: Path, target: Target, installer_
         QARNESS_PREVIEW_INSTALLER_PID=str(await connection.fetchval('SELECT pg_backend_pid()')),
         QARNESS_PREVIEW_INSTALL_LOCK_SQL=INSTALL_LOCK_SQL,
     )
-    command(
-        'uv', 'run', '--locked', '--no-default-groups', 'python', '-c', INSTALL_SCRIPT, cwd=tree, env=env, timeout=300
-    )
+    command(sys.executable, '-c', INSTALL_SCRIPT, cwd=tree, env=env, timeout=300)
 
 
 async def verify_target(
@@ -347,7 +362,7 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
                 raise PreviewError('database: target_busy')
         with stage('storage'):
             client = storage_client(target, key_id, secret)
-        with closing(client):
+        try:
             state, role_exists, machines = await verify_target(connection, client, fly, target, app_password, tls)
             with stage('database'):
                 reinstall = reset or state != 'complete' or await installed_digest(connection) != baseline_digest
@@ -405,24 +420,19 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
             # Initialization stays in progress until public acceptance can verify the installed app.
             result = 'initializing' if reinstall else 'image_replaced'
             return target.origin, result
+        finally:
+            with suppress(Exception):
+                client.close()
     finally:
-        with stage('database'):
+        with suppress(Exception):
             await connection.close()
 
 
-def main(argv: list[str] | None = None, *, executable: str) -> int:
-    parser = CommandParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('commit', nargs='?', help='Commit to deploy (default: latest origin/dev)')
-    parser.add_argument('--reset', action='store_true', help='Reinstall the verified preview schema and bucket')
-    args = parser.parse_args(argv)
+def selected_main(tree: Path, sha: str, *, reset: bool, executable: str) -> int:
     previous_logging = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
-        with TemporaryDirectory(prefix='qarness-preview-') as directory:
-            tree = Path(directory)
-            with stage('source'):
-                sha = export_commit(args.commit, tree)
-            origin, result = asyncio.run(deploy_preview(tree, sha, reset=args.reset, executable=executable))
+        origin, result = asyncio.run(deploy_preview(tree, sha, reset=reset, executable=executable))
     except PreviewError as error:
         print(error, file=sys.stderr)
         return 1
@@ -436,6 +446,79 @@ def main(argv: list[str] | None = None, *, executable: str) -> int:
         logging.disable(previous_logging)
     print(f'{origin} {sha} {result}')
     return 0
+
+
+def run_selected(tree: Path, sha: str, *, reset: bool, executable: str) -> int:
+    environment = tree.parent / 'venv'
+    env = subprocess_environment()
+    with stage('dependencies'):
+        command(
+            'uv',
+            'sync',
+            '--locked',
+            '--no-default-groups',
+            '--no-editable',
+            cwd=tree,
+            env=env | {'UV_PROJECT_ENVIRONMENT': str(environment)},
+            timeout=300,
+        )
+    result = run(
+        [
+            str(environment / 'bin/python'),
+            '-c',
+            'import sys; from pathlib import Path; from deploy.preview import selected_main; '
+            'raise SystemExit(selected_main(Path.cwd(), sys.argv[1], '
+            'reset=sys.argv[2] == "1", executable=sys.argv[3]))',
+            sha,
+            str(int(reset)),
+            executable,
+        ],
+        cwd=tree,
+        env=env,
+        input=b'',
+        capture_output=True,
+        check=False,
+    )
+    if (
+        result.returncode == 0
+        and not result.stderr
+        and re.fullmatch(
+            rb'https://[a-z0-9-]+\.fly\.dev ' + sha.encode() + rb' (?:initializing|image_replaced)\n', result.stdout
+        )
+    ):
+        print(result.stdout.decode(), end='')
+        return 0
+    if (
+        result.returncode == 1
+        and not result.stdout
+        and re.fullmatch(rb'[a-z_]+: [a-z_]+(?: \(qarness-preview-[a-z0-9-]+\))?\n', result.stderr)
+    ):
+        print(result.stderr.decode(), end='', file=sys.stderr)
+        return 1
+    raise PreviewError('source: selected_command_failed')
+
+
+def main(argv: list[str] | None = None, *, executable: str) -> int:
+    parser = CommandParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('commit', nargs='?', help='Commit to deploy (default: latest origin/dev)')
+    parser.add_argument('--reset', action='store_true', help='Reinstall the verified preview schema and bucket')
+    args = parser.parse_args(argv)
+    try:
+        with TemporaryDirectory(prefix='qarness-preview-') as directory:
+            tree = Path(directory) / 'source'
+            tree.mkdir()
+            with stage('source'):
+                sha = export_commit(args.commit, tree)
+            return run_selected(tree, sha, reset=args.reset, executable=executable)
+    except PreviewError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print('preview: interrupted', file=sys.stderr)
+        return 1
+    except Exception:
+        print('preview: failed', file=sys.stderr)
+        return 1
 
 
 if __name__ == '__main__':
