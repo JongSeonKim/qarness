@@ -291,8 +291,6 @@ export function CatalogEditHeading({ title, actions }: { title: string; actions?
   )
 }
 
-export { SectionCard as CatalogCard } from '@/ui/section-card'
-
 export function BaseRevision({ revision }: { revision: number }) {
   return <p className="text-muted-foreground text-xs leading-4">기준 rev.{revision}</p>
 }

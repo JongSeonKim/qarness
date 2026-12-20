@@ -6,8 +6,9 @@ import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/cat
 import type { ProjectView, ToolDetail } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
+import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
+import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
 
@@ -113,7 +114,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
     >
       {(saving) => (
         <>
-          <CatalogCard>
+          <SectionCard>
             {initial && <BaseRevision revision={initial.revision} />}
             <div className="flex min-w-0 flex-col gap-2">
               <label htmlFor="tool-name" className="text-sm leading-5 font-medium">
@@ -139,8 +140,8 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
                 </p>
               )}
             </div>
-          </CatalogCard>
-          <CatalogCard>
+          </SectionCard>
+          <SectionCard>
             <div className="flex min-w-0 flex-col gap-1.5">
               <label htmlFor="tool-purpose" className="text-sm leading-5 font-normal">
                 용도
@@ -219,7 +220,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
               error={errors.body}
               errorId="tool-body-error"
             />
-          </CatalogCard>
+          </SectionCard>
         </>
       )}
     </CatalogForm>
