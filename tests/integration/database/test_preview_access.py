@@ -18,7 +18,7 @@ from tests.support.preview_security import FakeSecurity
 if TYPE_CHECKING:
     from tests.fixtures.preview_postgres import PreviewPostgres
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.preview]
 
 _APP_FLOW = """
 import asyncio

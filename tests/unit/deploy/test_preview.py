@@ -11,7 +11,7 @@ from tests.support.preview_security import FakeSecurity
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.preview]
 
 
 @pytest.mark.parametrize(('failure', 'status'), [(None, 0), ('keychain', 1), ('storage', 1), ('database', 1)])

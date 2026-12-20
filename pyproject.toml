@@ -220,12 +220,13 @@ source_modules = ["backend"]
 forbidden_modules = ["qarness_author_mcp"]
 
 [tool.pytest.ini_options]
-addopts = "-v --tb=short --strict-markers -n 4 --dist=worksteal"
+addopts = '-v --tb=short --strict-markers -n 4 --dist=worksteal -m "not preview"'
 filterwarnings = []
 markers = [
   "unit: Fast unit tests with no external services",
   "integration: Integration tests using app/service boundaries",
   "api: API tests using FastAPI/HTTP clients",
+  "preview: Opt-in owner preview deployment tests",
 ]
 python_classes = ["Test*"]
 python_files = ["test_*.py"]
