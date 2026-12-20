@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { caseDetail, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
@@ -61,12 +61,12 @@ function beginRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
       }
       markScrolled()
     }
-    window.addEventListener('wheel', markScrolled, { passive: true })
-    window.addEventListener('touchmove', markScrolled, { passive: true })
+    main.addEventListener('wheel', markScrolled, { passive: true })
+    main.addEventListener('touchmove', markScrolled, { passive: true })
     window.addEventListener('keydown', onKeyDown)
     transition.cleanup = () => {
-      window.removeEventListener('wheel', markScrolled)
-      window.removeEventListener('touchmove', markScrolled)
+      main.removeEventListener('wheel', markScrolled)
+      main.removeEventListener('touchmove', markScrolled)
       window.removeEventListener('keydown', onKeyDown)
     }
   }
@@ -535,7 +535,6 @@ type VersionCompareProps = {
 
 function VersionCompareCard(props: VersionCompareProps) {
   const area = useRef<HTMLDivElement>(null)
-  const [reservedHeight, setReservedHeight] = useState<number | undefined>(undefined)
   const before = useQuery<CaseDetail | ToolDetail>({
     queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.from],
     queryFn: ({ signal }) =>
@@ -567,12 +566,14 @@ function VersionCompareCard(props: VersionCompareProps) {
 
   const error = before.isError ? before.error : after.isError ? after.error : null
   const loading = props.from !== props.to && error === null && (before.data === undefined || after.data === undefined)
-  const settled = error === null && (props.from === props.to || (before.data !== undefined && after.data !== undefined))
-  useLayoutEffect(() => {
-    if (!settled || !area.current) return
-    const height = area.current.getBoundingClientRect().height
-    setReservedHeight((current) => (current === height ? current : height))
-  }, [after.data, before.data, props.from, props.to, settled])
+  useEffect(() => {
+    if (!loading && area.current) area.current.style.minHeight = ''
+  }, [after.data, before.data, loading, props.from, props.to])
+  function preserveHeight() {
+    const node = area.current
+    if (!node) return
+    node.style.minHeight = `${node.getBoundingClientRect().height}px`
+  }
   let content: ReactNode
   if (props.from === props.to) {
     content = <p className="text-sm leading-5">서로 다른 저장 버전을 고르세요</p>
@@ -608,7 +609,9 @@ function VersionCompareCard(props: VersionCompareProps) {
           value={props.from}
           items={items}
           onChange={(next) => {
-            if (next !== props.from) props.onChange(next, props.to)
+            if (next === props.from) return
+            preserveHeight()
+            props.onChange(next, props.to)
           }}
         />
         <RevisionSelect
@@ -616,16 +619,13 @@ function VersionCompareCard(props: VersionCompareProps) {
           value={props.to}
           items={items}
           onChange={(next) => {
-            if (next !== props.to) props.onChange(props.from, next)
+            if (next === props.to) return
+            preserveHeight()
+            props.onChange(props.from, next)
           }}
         />
       </div>
-      <div
-        ref={area}
-        tabIndex={-1}
-        className="min-w-0 outline-none focus-visible:outline-none"
-        style={loading && reservedHeight !== undefined ? { minHeight: reservedHeight } : undefined}
-      >
+      <div ref={area} tabIndex={-1} className="min-w-0 outline-none focus-visible:outline-none">
         {content}
       </div>
     </CatalogCard>

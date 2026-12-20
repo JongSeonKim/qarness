@@ -98,6 +98,21 @@ test('빈 글에 내용을 채우면 변경 전에 빈 줄이 보인다', () => 
   expect(screen.getByText('내용').closest('ins')).toBeVisible()
 })
 
+test('한쪽이 빈 글이면 줄을 짝짓지 않고 빈 쪽은 변경된 빈 줄 하나, 다른 쪽은 모든 줄을 바뀐 줄로 보여 준다', () => {
+  const { container } = render(<LineDiff title="내용" before="" after={'내용\n'} />)
+
+  const beforeBox = screen.getByRole('heading', { name: '변경 전', level: 4 }).closest('section')
+  const afterBox = screen.getByRole('heading', { name: '변경 후', level: 4 }).closest('section')
+  expect(beforeBox).not.toBeNull()
+  expect(afterBox).not.toBeNull()
+  expect(within(beforeBox!).getAllByText('(빈 줄)')).toHaveLength(1)
+  expect(within(beforeBox!).getByText('(빈 줄)').closest('del')).toBeVisible()
+  expect(within(afterBox!).getByText('내용').closest('ins')).toBeVisible()
+  expect(within(afterBox!).getByText('(빈 줄)').closest('ins')).toBeVisible()
+  expect(container.querySelectorAll('del')).toHaveLength(1)
+  expect(container.querySelectorAll('ins')).toHaveLength(2)
+})
+
 test('줄 내용은 모두 같고 줄바꿈 방식만 다르면 상자 대신 안내를 보여 준다', () => {
   render(<LineDiff title="용도" before={'첫 줄\r\n둘째 줄\r\n'} after={'첫 줄\n둘째 줄\n'} />)
 

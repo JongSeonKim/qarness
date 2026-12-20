@@ -29,6 +29,7 @@ function diffRows(before: string, after: string): DiffRow[] {
   const beforeLines = splitLines(before)
   const afterLines = splitLines(after)
   if (before === after) return beforeLines.map((text): DiffRow => ({ kind: 'same', text }))
+  if (before === '' || after === '') return replacedRows(beforeLines, afterLines)
   if (sameLines(beforeLines, afterLines)) return []
   const changes = diffArrays(beforeLines, afterLines, { maxEditLength: MAX_EDIT_LENGTH })
   if (!changes) return replacedRows(beforeLines, afterLines)

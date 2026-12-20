@@ -181,6 +181,52 @@ test('앞 단계 추가로 번호만 밀린 단계는 바뀐 것으로 보지 �
   expect(screen.queryByText('둘째 제목')).not.toBeInTheDocument()
 })
 
+test.each([
+  {
+    label: '추가',
+    before: [] as StepView[],
+    after: [{ stepNo: 1, title: '단계', bodyMarkdown: '첫 줄\n\n둘째 줄' }] as StepView[],
+    title: '추가된 단계',
+    emptyBox: '변경 전',
+    otherBox: '변경 후',
+    emptyMark: 'del' as const,
+    otherMark: 'ins' as const,
+  },
+  {
+    label: '삭제',
+    before: [{ stepNo: 1, title: '단계', bodyMarkdown: '첫 줄\n\n둘째 줄' }] as StepView[],
+    after: [] as StepView[],
+    title: '삭제된 단계',
+    emptyBox: '변경 후',
+    otherBox: '변경 전',
+    emptyMark: 'ins' as const,
+    otherMark: 'del' as const,
+  },
+])(
+  '빈 줄이 든 단계 $label 시 빈 쪽은 바뀐 빈 줄 하나이고 다른 쪽은 모든 줄이 바뀐 줄이다',
+  ({ before, after, title, emptyBox, otherBox, emptyMark, otherMark }) => {
+    render(
+      <DefinitionDiff
+        kind="tc"
+        before={{ ...baseCase, steps: before }}
+        after={{ ...baseCase, steps: after }}
+        tools={tools}
+      />,
+    )
+
+    expect(fieldTitles()).toEqual([title])
+    const empty = screen.getByRole('heading', { name: emptyBox, level: 4 }).closest('section')
+    const other = screen.getByRole('heading', { name: otherBox, level: 4 }).closest('section')
+    expect(empty).not.toBeNull()
+    expect(other).not.toBeNull()
+    expect(within(empty!).getAllByText('(빈 줄)')).toHaveLength(1)
+    expect(within(empty!).getByText('(빈 줄)').closest(emptyMark)).toBeVisible()
+    for (const line of ['S1 단계', '첫 줄', '(빈 줄)', '둘째 줄']) {
+      expect(within(other!).getByText(line).closest(otherMark)).toBeVisible()
+    }
+  },
+)
+
 test('공통 단계의 상대 순서가 바뀌면 전후의 보이는 순서 목록을 단계 순서로 비교한다', () => {
   const before: CaseDetail = {
     ...baseCase,

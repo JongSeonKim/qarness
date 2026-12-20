@@ -1131,7 +1131,7 @@ test('처음 읽는 버전을 고르는 동안 스크롤이 맨 위로 가도 �
   await waitFor(() => expect(main!.scrollTop).toBe(200))
 })
 
-test('새 정의를 기다리는 동안 사용자가 스크롤했으면 위치를 되돌리지 않는다', async () => {
+test('새 정의를 기다리는 동안 본문에 휠이나 터치 이벤트가 나면 위치를 되돌리지 않는다', async () => {
   const started = holdResponse()
   const held = holdResponse()
   server.use(
@@ -1160,11 +1160,51 @@ test('새 정의를 기다리는 동안 사용자가 스크롤했으면 위치�
   await started.pending
   main!.scrollTop = 0
   act(() => {
-    window.dispatchEvent(new Event('wheel'))
+    main!.dispatchEvent(new Event('wheel', { bubbles: true }))
+    main!.dispatchEvent(new Event('touchmove', { bubbles: true }))
   })
   held.release()
   expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
   expect(main!.scrollTop).toBe(0)
+})
+
+test('새 정의를 기다리는 동안 사이드바에 휠이나 터치 이벤트가 나도 본문 위치를 되돌린다', async () => {
+  const started = holdResponse()
+  const held = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), async ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '2') {
+        started.release()
+        await held.pending
+        return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      }
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  const main = document.querySelector<HTMLElement>('main[data-scroll-restoration-id="main"]')
+  const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-content"]')
+  expect(main).not.toBeNull()
+  expect(sidebar).not.toBeNull()
+  main!.scrollTop = 200
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  await input.click(await screen.findByRole('option', { name: 'rev.2' }))
+  await started.pending
+  main!.scrollTop = 0
+  act(() => {
+    sidebar!.dispatchEvent(new Event('wheel', { bubbles: true }))
+    sidebar!.dispatchEvent(new Event('touchmove', { bubbles: true }))
+  })
+  held.release()
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  await waitFor(() => expect(main!.scrollTop).toBe(200))
 })
 
 test.each([
