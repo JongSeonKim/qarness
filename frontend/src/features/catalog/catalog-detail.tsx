@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
@@ -25,85 +25,12 @@ import { CatalogEditLookup, CatalogProjectPage } from './catalog-edit-page'
 import { CatalogCard } from './catalog-form'
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
-
-interface RevisionTransition {
-  focus: boolean
-  scrollTop: number
-  userScrolled: boolean
-  cleanup: () => void
-}
-
-interface RevisionTransitionRef {
-  current: RevisionTransition | null
-}
-
-function beginRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
-  revisionTransitionRef.current?.cleanup()
-  const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
-  const transition: RevisionTransition = {
-    focus: true,
-    scrollTop: main?.scrollTop ?? 0,
-    userScrolled: false,
-    cleanup: () => undefined,
-  }
-  if (main) {
-    const markScrolled = () => {
-      transition.userScrolled = true
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) return
-      const target = event.target
-      if (
-        target instanceof Element &&
-        target.closest('button, a, input, textarea, select, [role="combobox"], [role="listbox"], [role="option"]')
-      ) {
-        return
-      }
-      markScrolled()
-    }
-    main.addEventListener('wheel', markScrolled, { passive: true })
-    main.addEventListener('touchmove', markScrolled, { passive: true })
-    window.addEventListener('keydown', onKeyDown)
-    transition.cleanup = () => {
-      main.removeEventListener('wheel', markScrolled)
-      main.removeEventListener('touchmove', markScrolled)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }
-  revisionTransitionRef.current = transition
-}
-
-function clearRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
-  const transition = revisionTransitionRef.current
-  if (!transition) return
-  transition.cleanup()
-  revisionTransitionRef.current = null
-}
-
-function finishRevisionTransition(
-  revisionTransitionRef: RevisionTransitionRef,
-  revisionSelectRef: { current: HTMLButtonElement | null },
-) {
-  const transition = revisionTransitionRef.current
-  if (!transition) return
-  revisionTransitionRef.current = null
-  transition.cleanup()
-  const active = document.activeElement
-  if (transition.focus && (!active || active === document.body || active === document.documentElement)) {
-    const target = revisionSelectRef.current
-    window.setTimeout(() => {
-      if (!target?.isConnected) return
-      const current = document.activeElement
-      if (!current || current === document.body || current === document.documentElement) {
-        target.focus({ preventScroll: true })
-      }
-    }, 0)
-  }
-  if (!transition.userScrolled) {
-    const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
-    if (main) main.scrollTop = transition.scrollTop
-  }
-}
+import {
+  clearRevisionTransition,
+  type RevisionTransitionRef,
+  useDetailNavigation,
+  useRevisionTransition,
+} from './revision-navigation'
 
 export function CaseDetailPage({
   user,
@@ -126,13 +53,7 @@ export function CaseDetailPage({
   from: number | undefined
   to: number | undefined
 }) {
-  const revisionTransitionRef = useRef<RevisionTransition | null>(null)
-  useEffect(
-    () => () => {
-      clearRevisionTransition(revisionTransitionRef)
-    },
-    [],
-  )
+  const revisionTransitionRef = useRevisionTransition()
   return (
     <CatalogProjectPage
       user={user}
@@ -223,13 +144,7 @@ export function ToolDetailPage({
   from: number | undefined
   to: number | undefined
 }) {
-  const revisionTransitionRef = useRef<RevisionTransition | null>(null)
-  useEffect(
-    () => () => {
-      clearRevisionTransition(revisionTransitionRef)
-    },
-    [],
-  )
+  const revisionTransitionRef = useRevisionTransition()
   return (
     <CatalogProjectPage
       user={user}
@@ -446,47 +361,6 @@ function resolveCompareVersion(requested: number | undefined, currentRevision: n
   return requested !== undefined && requested >= 1 && requested <= currentRevision ? requested : fallback
 }
 
-function useDetailNavigation(kind: CatalogKind, itemId: string) {
-  const navigate = useNavigate()
-  function selectRevision(revision: number) {
-    if (kind === 'tc') {
-      void navigate({
-        to: '/tcs/$caseId',
-        params: { caseId: itemId },
-        search: (previous) => ({ ...previous, rev: revision }),
-        resetScroll: false,
-      })
-    } else {
-      void navigate({
-        to: '/tools/$toolId',
-        params: { toolId: itemId },
-        search: (previous) => ({ ...previous, rev: revision }),
-        resetScroll: false,
-      })
-    }
-  }
-  function selectCompare(from: number, to: number) {
-    if (kind === 'tc') {
-      void navigate({
-        to: '/tcs/$caseId',
-        params: { caseId: itemId },
-        search: (previous) => ({ ...previous, from, to }),
-        replace: true,
-        resetScroll: false,
-      })
-    } else {
-      void navigate({
-        to: '/tools/$toolId',
-        params: { toolId: itemId },
-        search: (previous) => ({ ...previous, from, to }),
-        replace: true,
-        resetScroll: false,
-      })
-    }
-  }
-  return { selectRevision, selectCompare }
-}
-
 function RevisionSelect({
   label,
   value,
@@ -529,28 +403,23 @@ type VersionCompareProps = {
   onChange: (from: number, to: number) => void
 } & ({ kind: 'tc'; tools: ToolListItem[] | undefined } | { kind: 'tool' })
 
+function useCompareRevision(props: VersionCompareProps, revision: number) {
+  return useQuery<CaseDetail | ToolDetail>({
+    queryKey: catalogDetailQueryKey(props.userId, props.project.id, props.kind, props.itemId, revision),
+    queryFn: ({ signal }) =>
+      props.kind === 'tc'
+        ? caseDetail(props.project.id, props.itemId, signal, revision)
+        : toolDetail(props.project.id, props.itemId, signal, revision),
+    enabled: props.from !== props.to,
+    retry: false,
+    staleTime: Infinity,
+  })
+}
+
 function VersionCompareCard(props: VersionCompareProps) {
   const area = useRef<HTMLDivElement>(null)
-  const before = useQuery<CaseDetail | ToolDetail>({
-    queryKey: catalogDetailQueryKey(props.userId, props.project.id, props.kind, props.itemId, props.from),
-    queryFn: ({ signal }) =>
-      props.kind === 'tc'
-        ? caseDetail(props.project.id, props.itemId, signal, props.from)
-        : toolDetail(props.project.id, props.itemId, signal, props.from),
-    enabled: props.from !== props.to,
-    retry: false,
-    staleTime: Infinity,
-  })
-  const after = useQuery<CaseDetail | ToolDetail>({
-    queryKey: catalogDetailQueryKey(props.userId, props.project.id, props.kind, props.itemId, props.to),
-    queryFn: ({ signal }) =>
-      props.kind === 'tc'
-        ? caseDetail(props.project.id, props.itemId, signal, props.to)
-        : toolDetail(props.project.id, props.itemId, signal, props.to),
-    enabled: props.from !== props.to,
-    retry: false,
-    staleTime: Infinity,
-  })
+  const before = useCompareRevision(props, props.from)
+  const after = useCompareRevision(props, props.to)
   const items = revisionItems(props.currentRevision, props.currentRevision)
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
@@ -657,19 +526,12 @@ function CaseDetail({
     revisionExplicit,
   )
   const pendingCount = proposals.isError ? 0 : (proposals.data?.items.length ?? 0)
-  const { selectRevision, selectCompare } = useDetailNavigation('tc', definition.id)
-  const revisionSelect = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    finishRevisionTransition(revisionTransitionRef, revisionSelect)
-  }, [revisionSelect, revisionTransitionRef])
-
-  function chooseRevision(next: number) {
-    if (next === definition.revision && revisionExplicit) return
-    beginRevisionTransition(revisionTransitionRef)
-    selectRevision(next)
-  }
-
+  const { revisionSelect, chooseRevision, selectCompare } = useDetailNavigation(
+    'tc',
+    definition,
+    revisionExplicit,
+    revisionTransitionRef,
+  )
   let compareCard: ReactNode = null
   if (currentRevision !== undefined && currentRevision >= 2) {
     const compareFrom = resolveCompareVersion(from, currentRevision, currentRevision - 1)
@@ -915,19 +777,12 @@ function ToolDetail({
     definition.revision,
     revisionExplicit,
   )
-  const { selectRevision, selectCompare } = useDetailNavigation('tool', definition.id)
-  const revisionSelect = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    finishRevisionTransition(revisionTransitionRef, revisionSelect)
-  }, [revisionSelect, revisionTransitionRef])
-
-  function chooseRevision(next: number) {
-    if (next === definition.revision && revisionExplicit) return
-    beginRevisionTransition(revisionTransitionRef)
-    selectRevision(next)
-  }
-
+  const { revisionSelect, chooseRevision, selectCompare } = useDetailNavigation(
+    'tool',
+    definition,
+    revisionExplicit,
+    revisionTransitionRef,
+  )
   let compareCard: ReactNode = null
   if (currentRevision !== undefined && currentRevision >= 2) {
     const compareFrom = resolveCompareVersion(from, currentRevision, currentRevision - 1)
