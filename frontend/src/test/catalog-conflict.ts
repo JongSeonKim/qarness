@@ -17,7 +17,7 @@ import {
   toolEditor,
   user,
 } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest } from '@/test/hold-response'
 
 export const rev2Tool: ToolListItem = {
   ...tool,
@@ -114,13 +114,11 @@ export async function editName(target: ConflictTarget) {
 export async function holdLatestAfterConflict(server: ReturnType<typeof setupCatalogServer>, target: ConflictTarget) {
   let phase: 'initial' | 'current' = 'initial'
   const savedBodies: { expectedRevision: number }[] = []
-  const readStarted = holdResponse()
-  const readHeld = holdResponse()
+  const readHeld = holdRequest()
   server.use(
     http.get(endpoint(target.detailPath), async () => {
       if (phase === 'initial') return HttpResponse.json(initialDetail(target))
-      readStarted.release()
-      await readHeld.pending
+      await readHeld.waitForRelease()
       return HttpResponse.json(latestDetail(target))
     }),
     http.put(endpoint(target.detailPath), async ({ request }) => {
@@ -136,7 +134,7 @@ export async function holdLatestAfterConflict(server: ReturnType<typeof setupCat
   phase = 'current'
   await input.click(save)
   const alert = await screen.findByRole('alert')
-  await readStarted.pending
+  await readHeld.started
   const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
   return { input, router, name, alert, overwrite, savedBodies, readHeld }
 }

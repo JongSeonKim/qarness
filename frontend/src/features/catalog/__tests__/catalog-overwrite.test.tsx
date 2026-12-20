@@ -16,7 +16,7 @@ import {
   thirdDetail,
 } from '@/test/catalog-conflict'
 import { endpoint, setupCatalogServer } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest } from '@/test/hold-response'
 
 const server = setupCatalogServer()
 
@@ -259,15 +259,13 @@ test.each(staleTargets)(
     type Phase = 'initial' | 'rev2' | 'rev3'
     let phase: Phase = 'initial'
     const savedBodies: { expectedRevision: number }[] = []
-    const readStarted = holdResponse()
-    const readHeld = holdResponse()
+    const readHeld = holdRequest()
     const third = thirdDetail(target)
     server.use(
       http.get(endpoint(target.detailPath), async () => {
         if (phase === 'initial') return HttpResponse.json(initialDetail(target))
         if (phase === 'rev2') return HttpResponse.json(latestDetail(target))
-        readStarted.release()
-        await readHeld.pending
+        await readHeld.waitForRelease()
         return HttpResponse.json(third)
       }),
       http.put(endpoint(target.detailPath), async ({ request }) => {
@@ -291,7 +289,7 @@ test.each(staleTargets)(
     const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
     await input.click(overwrite)
-    await readStarted.pending
+    await readHeld.started
     const locked = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
     await waitFor(() => expect(locked).toHaveAttribute('aria-disabled', 'true'))
     fireEvent.pointerDown(locked, { pointerId: 1, pointerType: 'mouse', button: 1 })
@@ -397,8 +395,7 @@ test.each(pendingPressCases)(
     type Phase = 'initial' | 'rev2' | 'rev3'
     let phase: Phase = 'initial'
     const savedBodies: { expectedRevision: number }[] = []
-    const put2Started = holdResponse()
-    const put2Held = holdResponse()
+    const put2Held = holdRequest()
     const third = thirdDetail(target)
     server.use(
       http.get(endpoint(target.detailPath), () =>
@@ -414,8 +411,7 @@ test.each(pendingPressCases)(
         }
         if (savedBodies.length === 2) {
           phase = 'rev3'
-          put2Started.release()
-          await put2Held.pending
+          await put2Held.waitForRelease()
           return staleRevision()
         }
         return HttpResponse.json(third)
@@ -429,7 +425,7 @@ test.each(pendingPressCases)(
     const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
     await input.click(overwrite)
-    await put2Started.pending
+    await put2Held.started
     const locked = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
     expect(locked).toHaveAttribute('aria-disabled', 'true')
     locked.focus()

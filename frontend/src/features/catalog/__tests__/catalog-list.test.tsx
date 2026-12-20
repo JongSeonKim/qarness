@@ -20,7 +20,7 @@ import {
   toolListResponse,
   user,
 } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const server = setupCatalogServer()
@@ -55,18 +55,16 @@ const lists = [
 ] as const
 
 test.each(lists)('$path 목록을 읽는 동안 로딩 안내만 보이고 만들기 링크는 없다', async (list) => {
-  const requested = holdResponse()
-  const held = holdResponse()
+  const held = holdRequest()
   server.use(
     http.get(endpoint(list.listPath), async () => {
-      requested.release()
-      await held.pending
+      await held.waitForRelease()
       return HttpResponse.json([])
     }),
   )
   show(list.path)
   try {
-    await requested.pending
+    await held.started
     const status = await screen.findByRole('status')
     expect(status).toHaveTextContent('불러오는 중')
     expect(status).toHaveTextContent('목록이 표시될 때까지 잠시 기다려 주세요.')

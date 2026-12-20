@@ -38,7 +38,7 @@ import {
   toolListResponse,
   user,
 } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const server = setupCatalogServer()
@@ -226,14 +226,12 @@ test.each(staleTargets)(
     let phase: 'initial' | 'held' = 'initial'
     let detailReads = 0
     let putRequests = 0
-    const readStarted = holdResponse()
-    const readHeld = holdResponse()
+    const readHeld = holdRequest()
     server.use(
       http.get(endpoint(target.detailPath), async () => {
         if (phase === 'initial') return HttpResponse.json(initialDetail(target))
         detailReads += 1
-        readStarted.release()
-        await readHeld.pending
+        await readHeld.waitForRelease()
         return HttpResponse.json(latestDetail(target))
       }),
       http.put(endpoint(target.detailPath), () => {
@@ -252,7 +250,7 @@ test.each(staleTargets)(
     phase = 'held'
     await input.click(save)
     const alert = await screen.findByRole('alert')
-    await readStarted.pending
+    await readHeld.started
     expect(alert).toHaveFocus()
     const compare = within(alert).getByRole('button', { name: '바뀐 내용 보기' })
     const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
@@ -390,8 +388,7 @@ test.each(staleTargets)('$kind 편집 덮어쓰기 중 다시 경합하면 새�
   let phase: Phase = 'initial'
   let holdNextRead = false
   let detailReads = 0
-  const read3Started = holdResponse()
-  const read3Held = holdResponse()
+  const read3Held = holdRequest()
   const savedBodies: Record<string, unknown>[] = []
   const rev3 = target.kind === 'TC' ? rev3Case : rev3ToolDetail
   const rev2 = latestDetail(target)
@@ -400,8 +397,7 @@ test.each(staleTargets)('$kind 편집 덮어쓰기 중 다시 경합하면 새�
       if (phase === 'initial') return HttpResponse.json(initialDetail(target))
       detailReads += 1
       if (phase === 'rev3' && holdNextRead) {
-        read3Started.release()
-        await read3Held.pending
+        await read3Held.waitForRelease()
         return HttpResponse.json(rev3)
       }
       return HttpResponse.json(phase === 'rev2' ? rev2 : rev3)
@@ -434,7 +430,7 @@ test.each(staleTargets)('$kind 편집 덮어쓰기 중 다시 경합하면 새�
   await input.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }))
   await waitFor(() => expect(savedBodies).toHaveLength(2))
   expect(savedBodies[1]).toMatchObject({ expectedRevision: 2 })
-  await read3Started.pending
+  await read3Held.started
   await waitFor(() => expect(alert).toHaveFocus())
   const compareAfterStale = within(alert).getByRole('button', { name: '바뀐 내용 보기' })
   const overwriteAfterStale = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
@@ -587,8 +583,7 @@ test.each(discardReadCases)(
   async (target) => {
     type Phase = 'initial' | 'conflict' | 'after-discard' | 'recovered'
     let phase: Phase = 'initial'
-    const afterDiscardStarted = holdResponse()
-    const afterDiscardHeld = holdResponse()
+    const afterDiscardHeld = holdRequest()
     const savedBodies: { expectedRevision: number }[] = []
     server.use(
       http.get(endpoint(target.detailPath), async ({ request }) => {
@@ -598,8 +593,7 @@ test.each(discardReadCases)(
         if (phase === 'initial') return HttpResponse.json(initialDetail(target))
         if (phase === 'conflict') return HttpResponse.json(latestDetail(target))
         if (phase === 'recovered') return HttpResponse.json(latestDetail(target))
-        afterDiscardStarted.release()
-        await afterDiscardHeld.pending
+        await afterDiscardHeld.waitForRelease()
         if (target.readFailed) {
           return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
         }
@@ -629,7 +623,7 @@ test.each(discardReadCases)(
     await input.click(discard)
     const detailPathname = target.kind === 'TC' ? `/tcs/${item.id}` : `/tools/${tool.id}`
     await waitFor(() => expect(router.state.location.pathname).toBe(detailPathname))
-    await afterDiscardStarted.pending
+    await afterDiscardHeld.started
     const latestName = target.kind === 'TC' ? conflictCase.name : conflictToolDetail.name
     const detailKey = catalogDetailQueryKey(
       user.id,
@@ -668,8 +662,7 @@ test.each(discardReadCases)(
 test.each(staleTargets)('$kind 내 수정 버리기는 최신 버전을 읽지 못했으면 예전 상세 캐시를 지운다', async (target) => {
   type Phase = 'initial' | 'conflict' | 'after-discard'
   let phase: Phase = 'initial'
-  const afterDiscardStarted = holdResponse()
-  const afterDiscardHeld = holdResponse()
+  const afterDiscardHeld = holdRequest()
   const savedBodies: { expectedRevision: number }[] = []
   server.use(
     http.get(endpoint(target.detailPath), async ({ request }) => {
@@ -679,8 +672,7 @@ test.each(staleTargets)('$kind 내 수정 버리기는 최신 버전을 읽지 �
       if (phase === 'conflict') {
         return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       }
-      afterDiscardStarted.release()
-      await afterDiscardHeld.pending
+      await afterDiscardHeld.waitForRelease()
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
     http.put(endpoint(target.detailPath), async ({ request }) => {
@@ -703,7 +695,7 @@ test.each(staleTargets)('$kind 내 수정 버리기는 최신 버전을 읽지 �
   expect(await screen.findByText('최신 저장 버전을 불러오지 못했습니다.')).toBeVisible()
   phase = 'after-discard'
   await input.click(within(alert).getByRole('button', { name: '내 수정 버리기' }))
-  await afterDiscardStarted.pending
+  await afterDiscardHeld.started
   const detailKey = catalogDetailQueryKey(
     user.id,
     project.id,
@@ -729,8 +721,7 @@ test.each(staleTargets)(
     let phase: 'initial' | 'fail' | 'retry' = 'initial'
     let reads = 0
     let putRequests = 0
-    const retryStarted = holdResponse()
-    const retryHeld = holdResponse()
+    const retryHeld = holdRequest()
     server.use(
       http.get(endpoint(target.detailPath), async () => {
         if (phase === 'initial') return HttpResponse.json(initialDetail(target))
@@ -738,8 +729,7 @@ test.each(staleTargets)(
         if (phase === 'fail') {
           return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
         }
-        retryStarted.release()
-        await retryHeld.pending
+        await retryHeld.waitForRelease()
         return HttpResponse.json(latestDetail(target))
       }),
       http.put(endpoint(target.detailPath), () => {
@@ -769,7 +759,7 @@ test.each(staleTargets)(
 
     phase = 'retry'
     await input.click(retry)
-    await retryStarted.pending
+    await retryHeld.started
     expect(reads).toBe(2)
     await waitFor(() => expect(retry).toHaveAttribute('aria-disabled', 'true'))
     await input.click(retry)

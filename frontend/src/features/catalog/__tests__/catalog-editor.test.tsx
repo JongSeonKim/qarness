@@ -29,7 +29,7 @@ import {
   user,
   visibilityRefetch,
 } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const server = setupCatalogServer()
@@ -305,16 +305,12 @@ test('Tool 이름이 겹치면 이름 칸 아래에 오류를 보이고 입력�
 })
 
 test('저장 응답을 붙잡은 동안 다른 화면으로 가면 응답 뒤에도 그 화면에 머물고 목록은 무효화한다', async () => {
-  const held = holdResponse()
-  const put = holdResponse()
-  let sawRequest = false
+  const held = holdRequest()
   server.use(
     caseListResponse([item]),
     caseDetailResponse(),
     http.put(endpoint(caseEditor.detailPath), async () => {
-      sawRequest = true
-      put.release()
-      await held.pending
+      await held.waitForRelease()
       return HttpResponse.json({ ...caseOutput, revision: 2 })
     }),
   )
@@ -325,8 +321,7 @@ test('저장 응답을 붙잡은 동안 다른 화면으로 가면 응답 뒤에
   await input.click(screen.getByRole('link', { name: '편집' }))
   await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
   await input.click(screen.getByRole('button', { name: '저장' }))
-  await put.pending
-  expect(sawRequest).toBe(true)
+  await held.started
   const nav = screen.getByRole('navigation', { name: '사이드바' })
   await input.click(within(nav).getByRole('link', { name: '받은 일' }))
   expect(await screen.findByRole('heading', { name: '받은 일', level: 1 })).toBeVisible()
@@ -378,15 +373,13 @@ test.each([
 })
 
 test('저장 중에는 같은 순간 두 번 눌러도 요청이 하나이고 버튼 초점을 유지한다', async () => {
-  const held = holdResponse()
-  const started = holdResponse()
+  const held = holdRequest()
   let requests = 0
   server.use(
     caseDetailResponse(),
     http.put(endpoint(caseEditor.detailPath), async () => {
       requests += 1
-      held.release()
-      await started.pending
+      await held.waitForRelease()
       return HttpResponse.json({ ...caseOutput, revision: 2 })
     }),
   )
@@ -400,14 +393,14 @@ test('저장 중에는 같은 순간 두 번 눌러도 요청이 하나이고 �
     form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   })
-  await held.pending
+  await held.started
   expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(save).toHaveFocus()
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
   expect(requests).toBe(1)
-  started.release()
+  held.release()
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
 })
 
@@ -482,18 +475,16 @@ test('편집 첫 읽기는 불러오는 중만 보이고 실패하면 다시 시
 })
 
 test('Tool 편집은 불러오는 중을 보이고 없는 항목은 안내를 보인다', async () => {
-  const started = holdResponse()
-  const held = holdResponse()
+  const held = holdRequest()
   server.use(
     http.get(endpoint(toolEditor.detailPath), async () => {
-      started.release()
-      await held.pending
+      await held.waitForRelease()
       return HttpResponse.json(toolDetailOutput)
     }),
   )
   const first = show(`/tools/${tool.id}/edit?project=${project.key}`)
   await waitForProjects(first.queryClient, user.id)
-  await started.pending
+  await held.started
   expect(await screen.findByRole('status')).toHaveTextContent('불러오는 중')
   expect(screen.queryByText('프로젝트 또는 항목을 찾을 수 없습니다.')).not.toBeInTheDocument()
   held.release()
@@ -518,16 +509,14 @@ test('Tool 편집은 불러오는 중을 보이고 없는 항목은 안내를 �
 test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리비전을 유지하고 그 기준으로 저장한다', async () => {
   let detailRequests = 0
   let phase: 'rev1' | 'unavailable' | 'rev2' = 'rev1'
-  const started = holdResponse()
-  const held = holdResponse()
+  const held = holdRequest()
   let saved: unknown
   server.use(
     http.get(endpoint(toolEditor.detailPath), async () => {
       detailRequests += 1
       if (phase === 'unavailable') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'rev2') {
-        started.release()
-        await held.pending
+        await held.waitForRelease()
       }
       return HttpResponse.json(phase === 'rev1' ? toolDetailOutput : rev2ToolDetail)
     }),
@@ -552,7 +541,7 @@ test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리
 
   phase = 'rev2'
   visibilityRefetch()
-  await started.pending
+  await held.started
   await waitFor(() => expect(detailRequests).toBe(3))
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -606,13 +595,11 @@ test('저장 실패 뒤 입력을 유지해 다시 저장하고 입력 검사에
 })
 
 test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을 막고 실패하면 다시 편집할 수 있다', async () => {
-  const started = holdResponse()
-  const finish = holdResponse()
+  const held = holdRequest()
   server.use(
     toolDetailResponse(),
     http.put(endpoint(toolEditor.detailPath), async () => {
-      started.release()
-      await finish.pending
+      await held.waitForRelease()
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
@@ -623,7 +610,7 @@ test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을
   expect(form).not.toBeNull()
   name.focus()
   fireEvent.submit(form!)
-  await started.pending
+  await held.started
   const save = screen.getByRole('button', { name: '저장' })
   await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'true'))
   expect(name).toHaveProperty('readOnly', true)
@@ -636,7 +623,7 @@ test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을
   await input.click(trigger)
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-  finish.release()
+  held.release()
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
   expect(name).toHaveProperty('readOnly', false)

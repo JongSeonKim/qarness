@@ -19,7 +19,7 @@ import {
   toolListResponse,
   user,
 } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const server = setupCatalogServer()
@@ -401,15 +401,13 @@ test('목록 간격에 놓아도 포인터 위치로 놓을 자리를 다시 계
 })
 
 test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 막고 실패하면 다시 편집할 수 있다', async () => {
-  const started = holdResponse()
-  const finish = holdResponse()
+  const held = holdRequest()
   const detailWithTool: CaseDetail = { ...threeStepsCase, toolIds: [tool.id] }
   server.use(
     toolListResponse([tool]),
     caseDetailResponse(detailWithTool),
     http.put(endpoint(caseEditor.detailPath), async () => {
-      started.release()
-      await finish.pending
+      await held.waitForRelease()
       return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
     }),
   )
@@ -420,7 +418,7 @@ test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 �
   expect(form).not.toBeNull()
   titleInput.focus()
   fireEvent.submit(form!)
-  await started.pending
+  await held.started
   const up = screen.getByRole('button', { name: 'S2 위로' })
   const firstUp = screen.getByRole('button', { name: 'S1 위로' })
   const lastDown = screen.getByRole('button', { name: 'S3 아래로' })
@@ -455,7 +453,7 @@ test('저장 응답을 기다리는 동안 단계 이동과 입력·선택을 �
   firstUp.focus()
   expect(firstUp).toHaveFocus()
 
-  finish.release()
+  held.release()
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   await waitFor(() => expect(up).not.toHaveAttribute('aria-disabled'))
   expect(titleInput).toHaveProperty('readOnly', false)

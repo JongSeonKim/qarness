@@ -22,7 +22,7 @@ import {
   user,
   visibilityRefetch,
 } from '@/test/catalog-page'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const server = setupCatalogServer()
@@ -55,15 +55,13 @@ function captureFocusoutOnRemoval() {
 
 test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리에 오류와 다시 시도를 보이고 저장을 막는다', async () => {
   let phase: 'initial' | 'retry-fail' | 'success' = 'initial'
-  const started = holdResponse()
-  const held = holdResponse()
+  const held = holdRequest()
   let savedCase: unknown
   server.use(
     http.get(endpoint(toolEditor.listPath), async () => {
       if (phase === 'initial') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'retry-fail') {
-        started.release()
-        await held.pending
+        await held.waitForRelease()
         return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       }
       return HttpResponse.json([tool])
@@ -89,7 +87,7 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   const retry = screen.getByRole('button', { name: '다시 시도' })
   retry.focus()
   await input.keyboard('{Enter}')
-  await started.pending
+  await held.started
   expect(area).toHaveFocus()
   expect(screen.getByRole('status')).toHaveTextContent('불러오는 중')
   expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
@@ -122,14 +120,12 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
 
 test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역이 사라지고 초점이 폼 안에 남는다', async () => {
   let phase: 'fail' | 'empty' | 'other-empty' = 'fail'
-  const started = holdResponse()
-  const held = holdResponse()
+  const held = holdRequest()
   server.use(
     http.get(endpoint(toolEditor.listPath), async () => {
       if (phase === 'fail') return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
       if (phase === 'other-empty') {
-        started.release()
-        await held.pending
+        await held.waitForRelease()
       }
       return HttpResponse.json([])
     }),
@@ -159,7 +155,7 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
   const retryAgain = screen.getByRole('button', { name: '다시 시도' })
   retryAgain.focus()
   await second.input.keyboard('{Enter}')
-  await started.pending
+  await held.started
   await second.input.click(screen.getByRole('button', { name: '개요 (선택)' }))
   const outline = screen.getByLabelText('개요')
   await second.input.click(outline)
@@ -172,14 +168,12 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
 
 test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드의 초점을 이름 입력으로 옮긴다', async () => {
   let calls = 0
-  const started = holdResponse()
-  const held = holdResponse()
+  const held = holdRequest()
   server.use(
     http.get(endpoint(toolEditor.listPath), async () => {
       calls += 1
       if (calls === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
-      started.release()
-      await held.pending
+      await held.waitForRelease()
       return HttpResponse.json([])
     }),
   )
@@ -190,7 +184,7 @@ test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드�
   const retry = screen.getByRole('button', { name: '다시 시도' })
   retry.focus()
   await input.keyboard('{Enter}')
-  await started.pending
+  await held.started
   const area = screen.getByText('참조 Tool').closest('fieldset')
   if (!area) throw new Error('참조 Tool 영역을 찾지 못했습니다.')
   expect(area).toHaveFocus()
