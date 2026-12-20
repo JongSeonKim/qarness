@@ -1,4 +1,5 @@
 import { AccountError } from '@/api/accounts'
+import type { ProposalSummary } from '@/api/schema.gen'
 
 export const stateLabels = { pending: '대기', approved: '승인', rejected: '거절' } as const
 export const stateBadgeVariants = { pending: null, approved: 'success', rejected: 'neutral' } as const
@@ -27,4 +28,39 @@ export function proposalError(error: unknown) {
     default:
       return '요청을 완료하지 못했습니다. 다시 시도하세요.'
   }
+}
+
+type TargetItem = Pick<
+  ProposalSummary,
+  'entity' | 'operation' | 'state' | 'name' | 'targetId' | 'targetKey' | 'applied'
+>
+
+function firstNonEmpty(...values: (string | null | undefined)[]) {
+  for (const value of values) {
+    if (value) return value
+  }
+  return ''
+}
+
+export function proposalTargetText(item: TargetItem) {
+  const entity = entityLabels[item.entity]
+  if (item.operation === 'create' && item.state !== 'approved') return `새 ${entity} · ${item.name}`
+  const key =
+    item.operation === 'create'
+      ? firstNonEmpty(item.applied?.key, item.name)
+      : firstNonEmpty(item.targetKey, item.applied?.key, item.name)
+  return item.entity === 'tool' || key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
+}
+
+export function proposalTargetId(item: TargetItem) {
+  if (item.operation === 'create') return item.state === 'approved' ? (item.applied?.id ?? null) : null
+  return item.targetId ?? item.applied?.id ?? null
+}
+
+export function objectParticle(name: string) {
+  const last = Array.from(name.trim()).at(-1)
+  if (!last) return '을'
+  const code = last.codePointAt(0) ?? 0
+  if (code < 0xac00 || code > 0xd7a3) return '을'
+  return (code - 0xac00) % 28 === 0 ? '를' : '을'
 }

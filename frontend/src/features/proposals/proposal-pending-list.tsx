@@ -6,19 +6,13 @@ import { Badge } from '@/ui/badge'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { entityLabels, submitterLabels } from './proposal-labels'
+import { proposalTargetId, proposalTargetText, submitterLabels } from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
 
 interface PendingCard {
   key: string
   title: string
   items: ProposalSummary[]
-}
-
-function updateTitle(item: ProposalSummary) {
-  const entity = entityLabels[item.entity]
-  const key = item.targetKey ?? item.name
-  return item.entity === 'tool' || key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
 }
 
 function groupPending(items: ProposalSummary[]) {
@@ -28,7 +22,7 @@ function groupPending(items: ProposalSummary[]) {
     if (item.operation === 'create') {
       cards.push({
         key: item.proposalId,
-        title: `새 ${entityLabels[item.entity]} · ${item.name}`,
+        title: proposalTargetText(item),
         items: [item],
       })
       continue
@@ -39,7 +33,7 @@ function groupPending(items: ProposalSummary[]) {
       existing.items.push(item)
       continue
     }
-    const card = { key, title: updateTitle(item), items: [item] }
+    const card = { key, title: proposalTargetText(item), items: [item] }
     updates.set(key, card)
     cards.push(card)
   }
@@ -74,11 +68,38 @@ function PendingCardView({
   search: ProposalSearch
 }) {
   const titleId = useId()
+  const first = card.items[0]!
+  const targetId = proposalTargetId(first)
   return (
     <article className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
       <div className="flex items-center justify-between gap-2 px-3 py-3">
-        <h2 id={titleId} className="min-w-0 text-sm leading-5 font-medium break-words">
-          {card.title}
+        <h2
+          id={titleId}
+          className={`min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words break-keep ${targetId ? 'font-normal' : 'font-medium'}`}
+        >
+          {targetId ? (
+            first.entity === 'tc' ? (
+              <Link
+                to="/tcs/$caseId"
+                params={{ caseId: targetId }}
+                search={{ projectId: project.id }}
+                className="underline"
+              >
+                {card.title}
+              </Link>
+            ) : (
+              <Link
+                to="/tools/$toolId"
+                params={{ toolId: targetId }}
+                search={{ projectId: project.id }}
+                className="underline"
+              >
+                {card.title}
+              </Link>
+            )
+          ) : (
+            card.title
+          )}
         </h2>
         <span className="muted shrink-0 text-xs leading-4 whitespace-nowrap">대기 {card.items.length}</span>
       </div>

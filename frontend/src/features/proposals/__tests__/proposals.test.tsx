@@ -9,7 +9,15 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { CurrentUser, DecisionResult, Proposal, ProposalList, ProposalSummary, ToolDetail } from '@/api/schema.gen'
+import type {
+  CurrentUser,
+  DecisionResult,
+  Proposal,
+  ProposalList,
+  ProposalSummary,
+  ToolDetail,
+  ToolListItem,
+} from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -114,6 +122,14 @@ async function showList(path: string) {
   return input
 }
 
+function decisionCard() {
+  return screen.getByRole('heading', { name: '결정' }).closest('section')!
+}
+
+function decisionResult() {
+  return decisionCard().querySelector<HTMLElement>('[tabindex="-1"]')!
+}
+
 test('프로젝트를 읽는 동안 제안 목록을 조회하지 않고 불러오는 상태를 표시한다', async () => {
   const requested = holdResponse()
   const projects = holdResponse()
@@ -194,23 +210,26 @@ test('작성 Agent 제안을 승인하고 결과 링크에서 승인 당시 리�
   )
   const input = await showList('/proposals')
   await input.click(await screen.findByRole('link', { name: 'P-18' }))
-  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
   expect(screen.getByText('작성 Agent')).toBeVisible()
   expect(screen.getByRole('heading', { name: '사용 방법' })).toBeVisible()
   expect(screen.queryByRole('button', { name: '위조 승인' })).not.toBeInTheDocument()
   await input.click(screen.getByRole('button', { name: '승인' }))
   try {
     await waitFor(() => expect(detailRequests).toBe(1))
-    expect(screen.getByText('승인')).toBeVisible()
-    expect(screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
+    expect(within(decisionCard()).getByText('승인')).toBeVisible()
+    expect(within(decisionCard()).getByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
+    expect(decisionResult()).toHaveFocus()
     expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
     expect(screen.queryByText('· decider@example.org ·')).not.toBeInTheDocument()
     detailResponse.release()
-    const link = await screen.findByRole('link', { name: '브라우저 · 리비전 3 보기' })
+    const link = await screen.findByRole('link', { name: '브라우저 rev.3 보기' })
     const decisionLine = (await screen.findByText('· decider@example.org ·')).parentElement!
     expect(within(decisionLine).getByText('승인')).toBeVisible()
     expect(within(decisionLine).getByText('12. 15. 14:20')).toBeVisible()
+    expect(decisionResult()).toBe(decisionLine)
+    expect(decisionResult()).toHaveFocus()
     expect(screen.queryByText(user.id)).not.toBeInTheDocument()
     await input.click(link)
     expect(await screen.findByRole('heading', { name: '브라우저', level: 1 })).toBeVisible()
@@ -257,20 +276,20 @@ test('승인 뒤 결과 링크로 나갔다가 다시 읽기 전에 돌아와도
   )
   const { queryClient, input, router } = show(`/proposals/${proposalId}?project=${project.id}`)
   await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
   await input.click(screen.getByRole('button', { name: '승인' }))
   try {
     await waitFor(() => expect(detailRequests).toBe(1))
-    const link = screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })
+    const link = screen.getByRole('link', { name: '브라우저 rev.3 보기' })
     await input.click(link)
     expect(await screen.findByRole('heading', { name: '브라우저', level: 1 })).toBeVisible()
     expect(await screen.findByText('승인 당시 내용')).toBeVisible()
     act(() => router.history.back())
-    expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
     expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
-    expect(screen.getByText('승인')).toBeVisible()
-    expect(screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
+    expect(within(decisionCard()).getByText('승인')).toBeVisible()
+    expect(screen.getByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
     expect(screen.queryByText('· decider@example.org ·')).not.toBeInTheDocument()
   } finally {
     detailResponse.release()
@@ -347,19 +366,22 @@ test.each([1, 160, 161, 1000])('거절 사유가 %i자면 한 번 전송하고 �
   expect(dialog.getByText(`${length.toLocaleString('ko-KR')}/1,000`)).toBeVisible()
   expect(submit).toBeEnabled()
   await input.click(submit)
+  await waitFor(() => expect(decisionResult()).toHaveFocus())
   try {
     if (length > 160) {
       const collapsed = await screen.findByText('거절 사유 보기')
       expect(collapsed.closest('details')).not.toHaveAttribute('open')
       await input.click(collapsed)
     }
-    expect(await screen.findByText(rejectionReason)).toBeVisible()
-    expect(screen.getByText('거절')).toBeVisible()
+    expect(await within(decisionCard()).findByText(rejectionReason)).toBeVisible()
+    expect(within(decisionCard()).getByText('거절')).toBeVisible()
+    expect(within(decisionCard()).getByRole('heading', { name: '거절 사유' })).toBeVisible()
     expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
     expect(screen.queryByText('· owner@example.org ·')).not.toBeInTheDocument()
     refresh.release()
     expect(await screen.findByText('· owner@example.org ·')).toBeVisible()
+    if (length <= 160) expect(decisionResult()).toHaveFocus()
   } finally {
     refresh.release()
   }
@@ -390,7 +412,9 @@ test('상세를 본 뒤 다시 읽기가 403이면 재시도 없이 이메일과
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(requests).toBe(initial + 1)
   expect(screen.queryByText('· owner@example.org ·')).not.toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: 'P-18 브라우저' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })).toBeVisible()
   expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
   expect(await screen.findByRole('alert')).toHaveTextContent('이 제안을 처리할 권한이 없습니다.')
 })
@@ -420,15 +444,15 @@ test('승인 뒤 상세 다시 읽기가 500으로 실패해도 결정 결과를
   )
   const { input } = show(`/proposals/${proposalId}`, queryClient)
   await input.click(await screen.findByRole('button', { name: '승인' }))
-  expect(await screen.findByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
-  expect(screen.getByText('승인')).toBeVisible()
+  expect(await screen.findByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
+  expect(within(decisionCard()).getByText('승인')).toBeVisible()
   expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
   await waitFor(() => expect(refreshRequests).toBe(4))
   const query = queryClient.getQueryCache().find({ queryKey: ['proposal', user.id, proposalId] })
   await waitFor(() => expect(query?.state.status).toBe('error'))
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  expect(screen.getByText('승인')).toBeVisible()
-  expect(screen.getByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
+  expect(within(decisionCard()).getByText('승인')).toBeVisible()
+  expect(screen.getByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
   expect(screen.queryByText('· decider@example.org ·')).not.toBeInTheDocument()
 })
 
@@ -509,17 +533,21 @@ const toolUpdate: ProposalSummary = {
 test('결정 권한이 없는 대기 제안에는 승인과 거절 버튼이 없다', async () => {
   server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json({ ...proposal, canDecide: false })))
   show(`/proposals/${proposalId}`)
-  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
   expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '거절' })).not.toBeInTheDocument()
+  expect(within(decisionCard()).getByText('이 제안을 결정할 권한이 없습니다.')).toBeVisible()
+  expect(within(decisionCard()).queryByText(/승인하면/)).not.toBeInTheDocument()
 })
 
 test('기준 리비전이 바뀌면 승인만 비활성화한다', async () => {
   server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(update)))
   show(`/proposals/${proposalId}`)
-  expect(await screen.findByRole('button', { name: '승인' })).toBeDisabled()
+  const approve = await screen.findByRole('button', { name: '승인' })
+  expect(approve).toBeDisabled()
+  expect(approve).toHaveAccessibleDescription('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')
   expect(screen.getByRole('button', { name: '거절' })).toBeEnabled()
-  expect(screen.getByText('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')).toBeVisible()
+  expect(within(decisionCard()).getByText('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')).toBeVisible()
 })
 
 test.each([
@@ -548,6 +576,7 @@ test.each([
   await input.click(await screen.findByRole('button', { name: '승인' }))
   expect(await screen.findByText(refreshed)).toBeVisible()
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  if (code === 'ALREADY_DECIDED') expect(decisionResult()).toHaveFocus()
 })
 
 test('거절 전에 다른 사람이 결정했으면 창을 닫고 최신 결과와 경합 안내를 표시한다', async () => {
@@ -572,6 +601,7 @@ test('거절 전에 다른 사람이 결정했으면 창을 닫고 최신 결과
   const decisionLine = screen.getByText('· owner@example.org ·').parentElement!
   expect(within(decisionLine).getByText('거절')).toBeVisible()
   expect(within(decisionLine).getByText('12. 15. 14:20')).toBeVisible()
+  expect(decisionResult()).toHaveFocus()
   expect(screen.queryByText(user.id)).not.toBeInTheDocument()
 })
 
@@ -994,7 +1024,7 @@ test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', a
   await input.click(await screen.findByRole('button', { name: '승인' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   await input.click(screen.getByRole('button', { name: '승인' }))
-  expect(await screen.findByRole('link', { name: '브라우저 · 리비전 3 보기' })).toBeVisible()
+  expect(await screen.findByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
   expect(keys[0]).toMatch(/^[0-9a-f-]+$/)
   expect(keys).toEqual([keys[0], keys[0]])
 })
@@ -1060,6 +1090,11 @@ test('대기 목록은 같은 대상의 수정 제안을 한 카드로 묶고 �
   const updatedTable = await screen.findByRole('table', { name: 'TC · TC-107 · 환불 이력 조회' })
   const updatedCard = updatedTable.closest('article')!
   expect(within(updatedCard).getByText('대기 2')).toBeVisible()
+  const updatedTitle = within(updatedCard).getByRole('link', { name: 'TC · TC-107 · 환불 이력 조회' })
+  const updatedUrl = new URL(updatedTitle.getAttribute('href') ?? '', 'http://localhost')
+  expect(updatedUrl.pathname).toBe(`/tcs/${applied.id}`)
+  expect(updatedUrl.searchParams.get('projectId')).toBe(project.id)
+  expect(updatedUrl.searchParams.has('rev')).toBe(false)
   expect(
     within(updatedTable)
       .getAllByRole('link')
@@ -1073,6 +1108,7 @@ test('대기 목록은 같은 대상의 수정 제안을 한 카드로 묶고 �
   const createdTable = screen.getByRole('table', { name: '새 TC · 장바구니 할인 한도 확인' })
   const createdCard = createdTable.closest('article')!
   expect(within(createdCard).getByText('대기 1')).toBeVisible()
+  expect(within(createdCard).queryByRole('link', { name: '새 TC · 장바구니 할인 한도 확인' })).not.toBeInTheDocument()
   const createdRow = within(createdTable).getAllByRole('row')[1]!
   expect(createdRow).toHaveTextContent('P-22')
   expect(createdRow).toHaveTextContent('새로 만듦')
@@ -1083,7 +1119,10 @@ test('대기 목록은 같은 대상의 수정 제안을 한 카드로 묶고 �
   expect(time).toHaveAttribute('title', `${currentYear - 1}. 12. 15. 14:21:00`)
 
   const toolTable = screen.getByRole('table', { name: 'Tool · 브라우저' })
-  expect(within(toolTable.closest('article')!).getByText('대기 1')).toBeVisible()
+  const toolCard = toolTable.closest('article')!
+  expect(within(toolCard).getByText('대기 1')).toBeVisible()
+  const toolTitle = within(toolCard).getByRole('link', { name: 'Tool · 브라우저' })
+  expect(toolTitle.getAttribute('href')?.startsWith(`/tools/${applied.id}?`)).toBe(true)
   expect(screen.getAllByRole('table')).toEqual([updatedTable, createdTable, toolTable])
 })
 
@@ -1121,6 +1160,11 @@ test('결정 완료 목록은 승인된 새 제안·수정·거절된 새 제안
   const rowFor = (key: string) => within(table).getByRole('link', { name: key }).closest('tr')!
   const created = rowFor('P-22')
   expect(created).toHaveTextContent('TC · TC-124 · 장바구니 할인 한도 확인')
+  const createdTarget = within(created).getByRole('link', { name: 'TC · TC-124 · 장바구니 할인 한도 확인' })
+  const createdTargetUrl = new URL(createdTarget.getAttribute('href') ?? '', 'http://localhost')
+  expect(createdTargetUrl.pathname).toBe(`/tcs/${applied.id}`)
+  expect(createdTargetUrl.searchParams.get('projectId')).toBe(otherProject.id)
+  expect(createdTargetUrl.searchParams.has('rev')).toBe(false)
   expect(within(created).getByText('승인')).toBeVisible()
   expect(within(created).getByText(/decider@example\.org/)).toBeVisible()
   expect(within(created).getByText('작성 Agent')).toBeVisible()
@@ -1131,6 +1175,8 @@ test('결정 완료 목록은 승인된 새 제안·수정·거절된 새 제안
 
   const updated = rowFor('P-17')
   expect(updated).toHaveTextContent('TC · TC-107 · 환불 이력 조회')
+  const updatedTarget = within(updated).getByRole('link', { name: 'TC · TC-107 · 환불 이력 조회' })
+  expect(updatedTarget.getAttribute('href')?.startsWith(`/tcs/${applied.id}?`)).toBe(true)
   expect(within(updated).getByText('승인')).toBeVisible()
   expect(within(updated).getByText(/reviewer@example\.org/)).toBeVisible()
   expect(within(updated).getByText('12. 15. 11:45')).toBeVisible()
@@ -1138,6 +1184,7 @@ test('결정 완료 목록은 승인된 새 제안·수정·거절된 새 제안
 
   const rejected = rowFor('P-20')
   expect(rejected).toHaveTextContent('새 TC · 새 검사 항목')
+  expect(within(rejected).queryByRole('link', { name: '새 TC · 새 검사 항목' })).not.toBeInTheDocument()
   expect(within(rejected).getByText('거절')).toBeVisible()
   expect(within(rejected).getByText(/owner@example\.org/)).toBeVisible()
   const rejectedTime = within(rejected).getByText(`${currentYear - 1}. 12. 15. 14:21`)
@@ -1216,3 +1263,299 @@ test.each([
     await waitFor(() => expect(selected).toHaveFocus())
   },
 )
+
+const toolListItem = (id: string, name: string): ToolListItem => ({
+  id,
+  key: name,
+  name,
+  revision: 1,
+  purpose: '도구 목적',
+  requiresBrowserSession: false,
+  bodyMarkdown: '',
+  usedByTcCount: 0,
+})
+const tcReplacement = {
+  name: '장바구니 할인 한도 확인',
+  outlineMarkdown: '할인 한도를 넘긴 장바구니의 최종 금액을 확인합니다.',
+  exclusiveRun: true,
+  steps: [
+    { title: '장바구니 합계 조회', bodyMarkdown: '적용된 할인 금액이 상한을 넘지 않는지 확인한다.' },
+    { title: '쿠폰 적용 확인', bodyMarkdown: '쿠폰이 합계에 반영되는지 확인한다.' },
+  ],
+  toolIds: ['tool-1', 'tool-2'],
+}
+const tcCreate: Proposal = {
+  ...proposal,
+  entity: 'tc',
+  name: tcReplacement.name,
+  reason: '주문 전에 장바구니 할인 한도가 적용되는지 확인합니다.',
+  replacement: tcReplacement,
+}
+const toolCreate: Proposal = {
+  ...proposal,
+  replacement: {
+    name: '브라우저',
+    purpose: '도구 목적',
+    requiresBrowserSession: false,
+    bodyMarkdown: '주문 키로 변경 이력을 조회한다.\n\n취소 시각과 상태를 기록한다.',
+  },
+}
+
+test('새 TC는 만들 내용과 참조 Tool, 승인 안내를 보여 주고 거절 다음 승인 버튼을 둔다', async () => {
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () =>
+      HttpResponse.json<ToolListItem[]>([toolListItem('tool-1', '로그인 도구'), toolListItem('tool-2', '결제 도구')]),
+    ),
+  )
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.getByText('대기')).toBeVisible()
+  expect(screen.getByText('새 TC · 장바구니 할인 한도 확인')).toBeVisible()
+  expect(screen.getByText('제출')).toBeVisible()
+  expect(screen.getByText('작성 Agent')).toBeVisible()
+  expect(screen.getByText('사유')).toBeVisible()
+  expect(screen.getByText(tcCreate.reason)).toBeVisible()
+  expect(screen.getByRole('heading', { name: '만들 내용' })).toBeVisible()
+  expect(screen.getByText(tcReplacement.name)).toBeVisible()
+  expect(screen.getByText('단독 실행 · 예')).toBeVisible()
+  expect(await screen.findByText('참조 Tool · 로그인 도구, 결제 도구')).toBeVisible()
+  expect(screen.getByText(tcReplacement.outlineMarkdown)).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'S1 장바구니 합계 조회' })).toBeVisible()
+  expect(screen.getByText('적용된 할인 금액이 상한을 넘지 않는지 확인한다.')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'S2 쿠폰 적용 확인' })).toBeVisible()
+  expect(screen.getByText('쿠폰이 합계에 반영되는지 확인한다.')).toBeVisible()
+  expect(
+    within(decisionCard()).getByText('승인하면 새 TC ‘장바구니 할인 한도 확인’을 저장 버전 1로 등록합니다.'),
+  ).toBeVisible()
+  expect(
+    within(decisionCard())
+      .getAllByRole('button')
+      .map((button) => button.textContent),
+  ).toEqual(['거절', '승인'])
+})
+
+test('참조 Tool 목록을 읽지 못해도 새 TC 제안과 참조 ID를 보여 준다', async () => {
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () =>
+      HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 }),
+    ),
+  )
+  const { queryClient } = show(`/proposals/${proposalId}`)
+  await waitFor(() => expect(queryClient.getQueryState(['tools', user.id, project.id])?.status).toBe('error'))
+  expect(await screen.findByText('참조 Tool · tool-1, tool-2')).toBeVisible()
+  expect(screen.getByRole('heading', { name: '만들 내용' })).toBeVisible()
+  expect(screen.getByText(tcReplacement.name)).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test.each([
+  { name: '장바구니 합계', particle: '를' },
+  { name: '장바구니 확인', particle: '을' },
+  { name: 'Cart 1', particle: '을' },
+])('새 TC 승인 안내는 이름의 마지막 한글 받침에 맞춰 조사를 고른다 ($name)', async ({ name, particle }) => {
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json<Proposal>({ ...tcCreate, name, replacement: { ...tcReplacement, name, toolIds: [] } }),
+    ),
+  )
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByText(`승인하면 새 TC ‘${name}’${particle} 저장 버전 1로 등록합니다.`)).toBeVisible()
+})
+
+test('새 Tool은 용도와 브라우저 필요 여부, 사용법을 만들 내용에 보여 준다', async () => {
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(toolCreate)))
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.getByText('새 Tool · 브라우저')).toBeVisible()
+  expect(screen.getByRole('heading', { name: '만들 내용' })).toBeVisible()
+  expect(screen.getByText('도구 목적')).toBeVisible()
+  expect(screen.getByText('실행에 필요한 브라우저 · 불필요')).toBeVisible()
+  expect(screen.getByText('주문 키로 변경 이력을 조회한다.')).toBeVisible()
+  expect(screen.getByText('취소 시각과 상태를 기록한다.')).toBeVisible()
+  expect(within(decisionCard()).getByText('승인하면 새 Tool ‘브라우저’를 저장 버전 1로 등록합니다.')).toBeVisible()
+  expect(
+    within(decisionCard())
+      .getAllByRole('button')
+      .map((button) => button.textContent),
+  ).toEqual(['거절', '승인'])
+})
+
+test('결정 완료된 제안을 처음 열면 결과로 초점을 옮기지 않는다', async () => {
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(decidedProposal)))
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(within(decisionCard()).getByRole('heading', { name: '거절 사유' })).toBeVisible()
+  expect(within(decisionCard()).getByText(decidedProposal.rejectionReason ?? '')).toBeVisible()
+  expect(decisionResult()).not.toHaveFocus()
+})
+
+test('결정을 기다리는 동안 사용자가 초점을 옮기면 결정 결과로 빼앗지 않는다', async () => {
+  const response = holdResponse()
+  const approved: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
+    rejectionReason: null,
+    applied,
+  }
+  let completed = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json(
+        completed ? { ...proposal, ...approved, canDecide: false, decidedByEmail: 'decider@example.org' } : proposal,
+      ),
+    ),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async () => {
+      await response.pending
+      completed = true
+      return HttpResponse.json(approved)
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '승인' }))
+  const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
+  close.focus()
+  expect(close).toHaveFocus()
+  try {
+    response.release()
+    expect(await screen.findByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
+    expect(close).toHaveFocus()
+    expect(decisionResult()).not.toHaveFocus()
+  } finally {
+    response.release()
+  }
+})
+
+test('승인된 새 TC 상세는 현재 버전 대상 링크와 승인 버전 결과 링크를 연다', async () => {
+  const approvedTc: Proposal = {
+    ...tcCreate,
+    state: 'approved',
+    canDecide: false,
+    decidedBy: user.id,
+    decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
+    decidedByEmail: 'decider@example.org',
+    applied: { id: applied.id, key: 'TC-124', revision: 1 },
+    targetKey: '',
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(approvedTc)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json<ToolListItem[]>([])),
+  )
+  show(`/proposals/${proposalId}`)
+  const target = await screen.findByRole('link', { name: 'TC · TC-124 · 장바구니 할인 한도 확인' })
+  const targetUrl = new URL(target.getAttribute('href') ?? '', 'http://localhost')
+  expect(targetUrl.pathname).toBe(`/tcs/${applied.id}`)
+  expect(targetUrl.searchParams.get('projectId')).toBe(project.id)
+  expect(targetUrl.searchParams.has('rev')).toBe(false)
+  const result = within(decisionCard()).getByRole('link', { name: 'TC-124 rev.1 보기' })
+  const resultUrl = new URL(result.getAttribute('href') ?? '', 'http://localhost')
+  expect(resultUrl.pathname).toBe(`/tcs/${applied.id}`)
+  expect(resultUrl.searchParams.get('projectId')).toBe(project.id)
+  expect(resultUrl.searchParams.get('rev')).toBe('1')
+  expect(within(decisionCard()).getByText('승인')).toBeVisible()
+  expect(within(decisionCard()).getByText('· decider@example.org ·')).toBeVisible()
+  expect(within(decisionCard()).getByText('12. 15. 14:20')).toBeVisible()
+  expect(decisionResult()).not.toHaveFocus()
+})
+
+test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비교를 보여 준다', async () => {
+  const updateCase: Proposal = {
+    ...proposal,
+    proposalKey: 'P-23',
+    entity: 'tc',
+    operation: 'update',
+    targetId: applied.id,
+    targetKey: 'TC-107',
+    baseRevision: 2,
+    name: '환불 이력 조회',
+    reason: '환불 이력 조회 기준을 제안합니다.',
+    replacement: {
+      name: '환불 이력 조회',
+      outlineMarkdown: '환불 이력을 조회한다.',
+      exclusiveRun: false,
+      steps: [],
+      toolIds: [],
+    },
+    base: {
+      id: applied.id,
+      key: 'TC-107',
+      name: '환불 이력 조회',
+      revision: 2,
+      outlineMarkdown: '환불 이력을 조회한다.',
+      exclusiveRun: false,
+      steps: [],
+      toolIds: [],
+    },
+    current: {
+      id: applied.id,
+      key: 'TC-107',
+      name: '환불 이력 조회',
+      revision: 3,
+      outlineMarkdown: '환불 이력을 조회한다.',
+      exclusiveRun: false,
+      steps: [],
+      toolIds: [],
+    },
+  }
+  server.use(http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(updateCase)))
+  show(`/proposals/${proposalId}`)
+  const target = await screen.findByRole('link', { name: 'TC · TC-107 · 환불 이력 조회' })
+  const targetUrl = new URL(target.getAttribute('href') ?? '', 'http://localhost')
+  expect(targetUrl.pathname).toBe(`/tcs/${applied.id}`)
+  expect(targetUrl.searchParams.get('projectId')).toBe(project.id)
+  expect(targetUrl.searchParams.has('rev')).toBe(false)
+  expect(screen.getByRole('heading', { name: '변경 전후 비교' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '제출 당시 기준' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '현재' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '제안 내용' })).toBeVisible()
+  expect(within(decisionCard()).getByText('승인하면 TC-107의 새 저장 버전으로 저장합니다.')).toBeVisible()
+  expect(screen.getByText(/기준 rev\.2/)).toBeVisible()
+})
+
+test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링크를 보여 준다', async () => {
+  const pending = holdResponse()
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      await pending.pending
+      return HttpResponse.json({ code: 'NOT_FOUND', reason: 'not found', retryable: false }, { status: 404 })
+    }),
+  )
+  show(`/proposals/${proposalId}?project=${project.id}&tab=decided&entity=tc`)
+  expect(await screen.findByRole('heading', { name: '제안' })).toBeVisible()
+  const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
+  expect(close).toBeVisible()
+  const loadingUrl = new URL(close.getAttribute('href') ?? '', 'http://localhost')
+  expect(loadingUrl.pathname).toBe('/proposals')
+  expect(loadingUrl.searchParams.get('project')).toBe(project.id)
+  expect(loadingUrl.searchParams.get('tab')).toBe('decided')
+  expect(loadingUrl.searchParams.get('entity')).toBe('tc')
+  expect(screen.getByText('제안을 불러오는 중')).toBeVisible()
+  pending.release()
+  try {
+    expect(await screen.findByRole('alert')).toHaveTextContent('제안을 찾을 수 없습니다.')
+    expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
+    expect(screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })).toBeVisible()
+  } finally {
+    pending.release()
+  }
+})
+
+test('다른 사용자로 바뀐 탭에서는 결정 요청을 보내지 않고 권한 오류를 보여 준다', async () => {
+  const post = vi.fn()
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      post()
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await screen.findByRole('button', { name: '승인' })
+  sessionStorage.setItem('qarness-web:tab-user', 'other-user')
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 제안을 처리할 권한이 없습니다.')
+  expect(post).not.toHaveBeenCalled()
+})
