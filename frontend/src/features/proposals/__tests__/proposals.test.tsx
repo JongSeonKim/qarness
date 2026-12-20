@@ -1885,8 +1885,10 @@ test.each<{ label: string; state: 'approved' | 'rejected' }>([
 
 test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링크를 보여 준다', async () => {
   const pending = holdResponse()
+  let detailRequests = 0
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      detailRequests += 1
       await pending.pending
       return HttpResponse.json({ code: 'NOT_FOUND', reason: 'not found', retryable: false }, { status: 404 })
     }),
@@ -1904,6 +1906,7 @@ test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링�
   pending.release()
   try {
     expect(await screen.findByRole('alert')).toHaveTextContent('제안을 찾을 수 없습니다.')
+    expect(detailRequests).toBe(1)
     expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
     expect(screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })).toBeVisible()
   } finally {
