@@ -6,8 +6,9 @@ import { Fragment, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
 import { tools } from '@/api/catalog'
-import { decideProposal, type Decision, isProposalDenied, proposalDetail } from '@/api/proposals'
+import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -499,6 +500,7 @@ export function ProposalPage({
   const client = useQueryClient()
   const options = proposalDetail(userId, proposalId)
   const proposal = useQuery(options)
+  const { denied, blocked } = useAccessBlocked(options.queryKey, proposal)
   const [rejecting, setRejecting] = useState(false)
   const [conflictPending, setConflictPending] = useState(false)
   const [conflictError, setConflictError] = useState<string | null>(null)
@@ -580,8 +582,7 @@ export function ProposalPage({
       if (refreshed && refreshed.state !== 'pending') setRejecting(false)
     },
   })
-  const denied = isProposalDenied(proposal.error)
-  const row = denied ? undefined : proposal.data
+  const row = blocked ? undefined : proposal.data
   const state = row?.state
   const conflictDecided = conflictPending && state === 'pending'
   const permission = !!row?.canDecide && state === 'pending'
@@ -593,7 +594,7 @@ export function ProposalPage({
   const forbiddenError =
     decision.isError && decision.error instanceof AccountError && decision.error.code === 'FORBIDDEN'
   const refreshFailed =
-    proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
+    proposal.isError && !denied && !blocked && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
   const closeRejectForPermission =
     rejecting && state === 'pending' && !!row && !row.canDecide && !decision.isPending && !proposal.isFetching
   const showRejectDialog = rejecting && state === 'pending' && !conflictDecided && !closeRejectForPermission
@@ -695,7 +696,7 @@ export function ProposalPage({
           </Link>
         </Button>
       </div>
-      {proposal.isPending && <p role="status">제안을 불러오는 중</p>}
+      {(proposal.isPending || (blocked && proposal.isSuccess)) && <p role="status">제안을 불러오는 중</p>}
       {proposal.isError && !refreshFailed && <p role="alert">{proposalError(proposal.error)}</p>}
       {row && state && (
         <>

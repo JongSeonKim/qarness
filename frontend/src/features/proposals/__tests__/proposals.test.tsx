@@ -2551,3 +2551,322 @@ test('409 뒤 다시 읽기가 실패하는 동안 X로 옮긴 초점을 그대�
     refetch.release()
   }
 })
+
+test.each([
+  { code: 'FORBIDDEN', status: 403, message: '이 제안을 처리할 권한이 없습니다.' },
+  { code: 'NOT_FOUND', status: 404, message: '제안을 찾을 수 없습니다.' },
+])(
+  '제안 상세 다시 읽기가 $code 뒤 503이어도 옛 내용을 숨기고 다시 성공하면 보여 준다',
+  async ({ code, status, message }) => {
+    let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+    let requests = 0
+    server.use(
+      http.get(endpoint(`/proposals/${proposalId}`), () => {
+        requests += 1
+        if (phase === 'initial' || phase === 'restored') return HttpResponse.json(proposal)
+        if (phase === 'denied') return HttpResponse.json({ code, reason: code, retryable: false }, { status })
+        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      }),
+    )
+    const { queryClient } = show(`/proposals/${proposalId}?project=${project.id}`)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+    expect(screen.getByText('화면을 확인합니다.')).toBeVisible()
+
+    phase = 'denied'
+    refetchOnFocus()
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(requests).toBe(2)
+    expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+    expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+
+    phase = 'unavailable'
+    refetchOnFocus()
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'),
+    )
+    expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+    expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '승인' })).not.toBeInTheDocument()
+    await waitFor(() => expect(queryClient.getQueryState(['proposal', user.id, proposalId])?.fetchStatus).toBe('idle'))
+
+    phase = 'restored'
+    refetchOnFocus()
+    expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+    expect(await screen.findByText('화면을 확인합니다.')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '승인' })).toBeVisible()
+  },
+)
+
+test('제안 상세에서 접근 거절 뒤 다른 화면에 갔다 돌아와 다시 읽기가 503이어도 옛 내용을 보이지 않는다', async () => {
+  let phase: 'initial' | 'denied' | 'unavailable' = 'initial'
+  let detailRequests = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/proposals`), () =>
+      HttpResponse.json<ProposalList>({ items: [proposal] }),
+    ),
+    http.get(endpoint(`/proposals/${proposalId}`), () => {
+      detailRequests += 1
+      if (phase === 'initial') return HttpResponse.json(proposal)
+      if (phase === 'denied')
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 })
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { queryClient, input } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.getByText('화면을 확인합니다.')).toBeVisible()
+  phase = 'denied'
+  refetchOnFocus()
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 제안을 처리할 권한이 없습니다.')
+  expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+
+  await input.click(screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' }))
+  const link = await screen.findByRole('link', { name: 'P-18' })
+  phase = 'unavailable'
+  await input.click(link)
+  await waitFor(() => expect(detailRequests).toBeGreaterThanOrEqual(3))
+  await waitFor(() => expect(queryClient.getQueryState(['proposal', user.id, proposalId])?.fetchStatus).toBe('idle'))
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'),
+  )
+  expect(screen.getByRole('heading', { name: '제안' })).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+})
+
+test('제안 상세 다시 읽기가 거절 없이 503이면 내용을 유지한다', async () => {
+  let phase: 'initial' | 'unavailable' = 'initial'
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      phase === 'initial'
+        ? HttpResponse.json(proposal)
+        : HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 }),
+    ),
+  )
+  const { queryClient } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  phase = 'unavailable'
+  refetchOnFocus()
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  expect(screen.getByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.getByText('화면을 확인합니다.')).toBeVisible()
+  expect(screen.getByRole('heading', { name: '결정' })).toBeVisible()
+})
+
+test('제안 결정 중 403으로 숨겨진 뒤 결정이 성공하고 다음 조회가 503이어도 옛 내용을 보이지 않는다', async () => {
+  const decisionStarted = holdResponse()
+  const decisionHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'unavailable' | 'restored' = 'initial'
+  let heldNext = false
+  const approved: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
+    rejectionReason: null,
+    applied,
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (phase === 'initial') return HttpResponse.json(proposal)
+      if (phase === 'denied')
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 })
+      if (phase === 'unavailable') {
+        if (!heldNext) {
+          heldNext = true
+          nextStarted.release()
+          await nextHeld.pending
+        }
+        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      }
+      return HttpResponse.json(decidedProposal)
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async () => {
+      decisionStarted.release()
+      await decisionHeld.pending
+      return HttpResponse.json(approved)
+    }),
+  )
+  const { queryClient, input } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  await decisionStarted.pending
+  phase = 'denied'
+  refetchOnFocus()
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 제안을 처리할 권한이 없습니다.')
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+
+  phase = 'unavailable'
+  decisionHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('제안을 불러오는 중')
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+
+  nextHeld.release()
+  await waitFor(() => expect(queryClient.getQueryState(['proposal', user.id, proposalId])?.fetchStatus).toBe('idle'))
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.'),
+  )
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  expect(screen.queryByText('화면을 확인합니다.')).not.toBeInTheDocument()
+
+  phase = 'restored'
+  refetchOnFocus()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('다른 제안으로 바로 바뀌면 거절 창과 쓰던 사유를 남기지 않는다', async () => {
+  const otherProposalId = '55555555-5555-4555-8555-555555555555'
+  const otherProposal: Proposal = {
+    ...proposal,
+    proposalId: otherProposalId,
+    proposalKey: 'P-19',
+    name: '다른 제안',
+    reason: '다른 사유입니다.',
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.get(endpoint(`/proposals/${otherProposalId}`), () => HttpResponse.json(otherProposal)),
+  )
+  const { queryClient, input, router } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '거절' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '제안 P-18을 거절할까요?' }))
+  await input.type(dialog.getByRole('textbox', { name: '거절 사유' }), '쓰던 사유')
+  act(() => {
+    void router.navigate({
+      to: '/proposals/$proposalId',
+      params: { proposalId: otherProposalId },
+      search: { project: project.id },
+    })
+  })
+  expect(await screen.findByRole('heading', { name: '제안 P-19' })).toBeVisible()
+  expect(screen.queryByRole('dialog', { name: '제안 P-19을 거절할까요?' })).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue('쓰던 사유')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '승인' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '거절' })).toBeVisible()
+})
+
+test('다른 제안으로 바로 바뀌면 결정 오류와 충돌 상태를 남기지 않는다', async () => {
+  const otherProposalId = '66666666-6666-4666-8666-666666666666'
+  const otherProposal: Proposal = {
+    ...proposal,
+    proposalId: otherProposalId,
+    proposalKey: 'P-20',
+    name: '또 다른 제안',
+    reason: '또 다른 사유입니다.',
+  }
+  const conflictStarted = holdResponse()
+  const conflictHeld = holdResponse()
+  let conflict = false
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (!conflict) return HttpResponse.json(proposal)
+      conflictStarted.release()
+      await conflictHeld.pending
+      return HttpResponse.json(decidedProposal)
+    }),
+    http.get(endpoint(`/proposals/${otherProposalId}`), () => HttpResponse.json(otherProposal)),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      conflict = true
+      return HttpResponse.json({ code: 'ALREADY_DECIDED', retryable: false }, { status: 409 })
+    }),
+  )
+  const { queryClient, input, router } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  await conflictStarted.pending
+  expect(await screen.findByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')).toBeVisible()
+  try {
+    act(() => {
+      void router.navigate({
+        to: '/proposals/$proposalId',
+        params: { proposalId: otherProposalId },
+        search: { project: project.id },
+      })
+    })
+    expect(await screen.findByRole('heading', { name: '제안 P-20' })).toBeVisible()
+    expect(screen.queryByText('이미 결정된 제안입니다. 최신 결과를 확인하세요.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '승인' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '거절' })).toBeVisible()
+  } finally {
+    conflictHeld.release()
+  }
+})
+
+// 이 화면은 effect 의존성에서 proposal.isFetching을 읽어 조회 종료만으로 다시 그려진다.
+test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공으로 거절이 풀리면 내용을 보여 준다', async () => {
+  const decisionStarted = holdResponse()
+  const decisionHeld = holdResponse()
+  const nextStarted = holdResponse()
+  const nextHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
+  const decidedAt = localDateTime(currentYear, 12, 15, 14, 20)
+  const decidedRow: Proposal = {
+    ...proposal,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt,
+    rejectionReason: null,
+    applied,
+    canDecide: false,
+  }
+  const approved: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt,
+    rejectionReason: null,
+    applied,
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+      if (phase === 'initial') return HttpResponse.json(proposal)
+      if (phase === 'denied')
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 })
+      nextStarted.release()
+      await nextHeld.pending
+      return HttpResponse.json(decidedRow)
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async () => {
+      decisionStarted.release()
+      await decisionHeld.pending
+      return HttpResponse.json(approved)
+    }),
+  )
+  const { queryClient, input } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  await decisionStarted.pending
+  phase = 'denied'
+  refetchOnFocus()
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 제안을 처리할 권한이 없습니다.')
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+
+  phase = 'sameSuccess'
+  decisionHeld.release()
+  await nextStarted.pending
+  expect(await screen.findByRole('status')).toHaveTextContent('제안을 불러오는 중')
+  expect(queryClient.getQueryData<Proposal>(['proposal', user.id, proposalId])?.state).toBe('approved')
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+  nextHeld.release()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})

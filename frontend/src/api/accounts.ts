@@ -45,6 +45,12 @@ export class AccountError extends Error {
   }
 }
 
+const accessDeniedCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'])
+
+export function isAccessDenied(error: unknown) {
+  return error instanceof AccountError && accessDeniedCodes.has(error.code)
+}
+
 export async function consoleRequest<T>(
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',

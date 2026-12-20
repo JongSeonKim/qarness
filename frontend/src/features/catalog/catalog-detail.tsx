@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
-import { caseDetail, catalogDetailQueryKey, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
+import { catalogDetailQuery, catalogError, testCases, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
@@ -83,16 +83,14 @@ function CaseDetailQuery({
   to: number | undefined
   revisionTransitionRef: RevisionTransitionRef
 }) {
-  const selected = useQuery({
-    queryKey: catalogDetailQueryKey(userId, project.id, 'tc', caseId, revision),
-    queryFn: ({ signal }) => caseDetail(project.id, caseId, signal, revision),
-    retry: false,
-  })
+  const options = catalogDetailQuery(userId, project.id, 'tc', caseId, revision)
+  const selected = useQuery({ ...options, retry: false })
   useEffect(() => {
     if (selected.isError) clearRevisionTransition(revisionTransitionRef)
   }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
+      queryKey={options.queryKey}
       query={selected}
       item={selected.data}
       renderForm={(current) => (
@@ -164,16 +162,14 @@ function ToolDetailQuery({
   to: number | undefined
   revisionTransitionRef: RevisionTransitionRef
 }) {
-  const selected = useQuery({
-    queryKey: catalogDetailQueryKey(userId, project.id, 'tool', toolId, revision),
-    queryFn: ({ signal }) => toolDetail(project.id, toolId, signal, revision),
-    retry: false,
-  })
+  const options = catalogDetailQuery(userId, project.id, 'tool', toolId, revision)
+  const selected = useQuery({ ...options, retry: false })
   useEffect(() => {
     if (selected.isError) clearRevisionTransition(revisionTransitionRef)
   }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
+      queryKey={options.queryKey}
       query={selected}
       item={selected.data}
       renderForm={(current) => (
@@ -382,12 +378,9 @@ type VersionCompareProps = {
 } & ({ kind: 'tc'; tools: ToolListItem[] | undefined } | { kind: 'tool' })
 
 function useCompareRevision(props: VersionCompareProps, revision: number) {
-  return useQuery<CaseDetail | ToolDetail>({
-    queryKey: catalogDetailQueryKey(props.userId, props.project.id, props.kind, props.itemId, revision),
-    queryFn: ({ signal }) =>
-      props.kind === 'tc'
-        ? caseDetail(props.project.id, props.itemId, signal, revision)
-        : toolDetail(props.project.id, props.itemId, signal, revision),
+  const options = catalogDetailQuery(props.userId, props.project.id, props.kind, props.itemId, revision)
+  return useQuery({
+    ...options,
     enabled: props.from !== props.to,
     retry: false,
     staleTime: Infinity,

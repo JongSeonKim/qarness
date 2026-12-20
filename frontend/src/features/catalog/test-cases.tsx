@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 
-import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
+import { caseDetail, caseEditQuery, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseDetail, ProjectView } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
@@ -290,15 +290,11 @@ export function CaseCreatePage({ user, project, projects, projectsError, missing
 }
 
 function CaseEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
-  const selected = useQuery({
-    queryKey: ['test-case', userId, project.id, itemId],
-    queryFn: ({ signal }) => caseDetail(project.id, itemId, signal),
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  })
+  const options = caseEditQuery(userId, project.id, itemId)
+  const selected = useQuery({ ...options, staleTime: 0, gcTime: 0, retry: false })
   return (
     <CatalogEditLookup
+      queryKey={options.queryKey}
       query={selected}
       item={selected.data}
       renderForm={(current) => <CaseForm key={current.id} userId={userId} project={project} current={current} />}

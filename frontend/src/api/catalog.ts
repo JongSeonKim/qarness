@@ -1,5 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
+import { withAccessBlocked } from './access-blocked'
 import { AccountError, consoleRequest } from './accounts'
 import type {
   CaseChange,
@@ -24,18 +25,20 @@ const path = (id: string) => `/projects/${encodeURIComponent(id)}`
 export const projectList = (userId: string) =>
   queryOptions({
     queryKey: ['projects', userId],
-    queryFn: ({ signal }) => consoleRequest<ProjectView[]>('/projects', 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) => consoleRequest<ProjectView[]>('/projects', 'GET', undefined, signal)),
   })
 export const managedProjects = (userId: string) =>
   queryOptions({
     queryKey: ['projects', userId, 'managed'],
-    queryFn: ({ signal }) => consoleRequest<ManagedProject[]>('/admin/projects', 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) =>
+      consoleRequest<ManagedProject[]>('/admin/projects', 'GET', undefined, signal),
+    ),
   })
 
 export const projectDetail = (userId: string, id: string) =>
   queryOptions({
     queryKey: ['project-detail', userId, id],
-    queryFn: ({ signal }) => consoleRequest<ProjectDetail>(path(id), 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) => consoleRequest<ProjectDetail>(path(id), 'GET', undefined, signal)),
   })
 export const createProject = (body: CreateProject) => consoleRequest<ProjectView>('/projects', 'POST', body)
 export const renameProject = (id: string, name: string) => consoleRequest<ProjectDetail>(path(id), 'POST', { name })
@@ -44,7 +47,7 @@ export const saveTargets = (id: string, body: TargetListChange) =>
 export const accessList = (userId: string) =>
   queryOptions({
     queryKey: ['user-access', userId],
-    queryFn: ({ signal }) => consoleRequest<UserAccess[]>('/permissions', 'GET', undefined, signal),
+    queryFn: withAccessBlocked(({ signal }) => consoleRequest<UserAccess[]>('/permissions', 'GET', undefined, signal)),
   })
 export const saveRole = (id: string, role: ChangeRole['role']) =>
   consoleRequest<void>(`/users/${encodeURIComponent(id)}/role`, 'PUT', { role })
@@ -80,6 +83,33 @@ export const toolDetail = (id: string, item: string, signal: AbortSignal, revisi
     undefined,
     signal,
   )
+type CatalogDetailData<T extends 'tc' | 'tool'> = T extends 'tc' ? CaseDetail : ToolDetail
+export const catalogDetailQuery = <T extends 'tc' | 'tool'>(
+  userId: string,
+  projectId: string,
+  kind: T,
+  itemId: string,
+  revision?: number,
+) =>
+  queryOptions({
+    queryKey: catalogDetailQueryKey(userId, projectId, kind, itemId, revision),
+    queryFn: withAccessBlocked<CatalogDetailData<T>, ReturnType<typeof catalogDetailQueryKey>>(
+      ({ signal }) =>
+        (kind === 'tc'
+          ? caseDetail(projectId, itemId, signal, revision)
+          : toolDetail(projectId, itemId, signal, revision)) as Promise<CatalogDetailData<T>>,
+    ),
+  })
+export const caseEditQuery = (userId: string, projectId: string, itemId: string) =>
+  queryOptions({
+    queryKey: ['test-case', userId, projectId, itemId],
+    queryFn: withAccessBlocked(({ signal }) => caseDetail(projectId, itemId, signal)),
+  })
+export const toolEditQuery = (userId: string, projectId: string, itemId: string) =>
+  queryOptions({
+    queryKey: ['tool', userId, projectId, itemId],
+    queryFn: withAccessBlocked(({ signal }) => toolDetail(projectId, itemId, signal)),
+  })
 export const createCase = (id: string, input: CaseInput) =>
   consoleRequest<CaseDetail>(`${path(id)}/test-cases`, 'POST', input)
 export const editCase = (id: string, item: string, input: CaseChange) =>
