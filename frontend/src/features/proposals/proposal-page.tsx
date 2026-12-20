@@ -224,30 +224,6 @@ function ToolCreationCard({ row }: { row: Proposal }) {
   )
 }
 
-function CompareBasisButton({
-  pressed,
-  onClick,
-  children,
-}: {
-  pressed: boolean
-  onClick: () => void
-  children: string
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        'focus-visible:ring-ring/50 h-6 rounded-md px-1.5 text-xs leading-4 whitespace-nowrap outline-none focus-visible:ring-3',
-        pressed ? 'bg-muted text-foreground font-medium' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-      )}
-    >
-      {children}
-    </button>
-  )
-}
-
 function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
   const [basis, setBasis] = useState<'current' | 'base'>('current')
   const pending = row.state === 'pending'
@@ -270,12 +246,24 @@ function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
         <h2 className="text-sm leading-5 font-semibold">변경 전후 비교</h2>
         {pending && stale ? (
           <div role="group" aria-label="비교 기준" className="flex flex-wrap items-center gap-1">
-            <CompareBasisButton pressed={basis === 'current'} onClick={() => setBasis('current')}>
-              지금 내용으로 비교
-            </CompareBasisButton>
-            <CompareBasisButton pressed={basis === 'base'} onClick={() => setBasis('base')}>
+            <Button
+              type="button"
+              size="xs"
+              variant={basis === 'current' ? 'secondary' : 'ghost'}
+              aria-pressed={basis === 'current'}
+              onClick={() => setBasis('current')}
+            >
+              지금 내용과 비교
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={basis === 'base' ? 'secondary' : 'ghost'}
+              aria-pressed={basis === 'base'}
+              onClick={() => setBasis('base')}
+            >
               제안을 낸 때와 비교
-            </CompareBasisButton>
+            </Button>
           </div>
         ) : (
           <span className="text-muted-foreground text-xs leading-4">
