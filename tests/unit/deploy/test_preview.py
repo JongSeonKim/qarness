@@ -1,12 +1,16 @@
 import os
 import sys
 
+from email.message import Message
+from io import BytesIO
 from pathlib import Path
 from select import select
 from signal import SIGINT, SIGTERM, Signals
+from ssl import SSLCertVerificationError
 from subprocess import PIPE, Popen, run
 from typing import TYPE_CHECKING
 from unittest.mock import Mock, call
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -22,6 +26,31 @@ if TYPE_CHECKING:
     from botocore.awsrequest import AWSPreparedRequest
 
 pytestmark = [pytest.mark.unit, pytest.mark.preview]
+
+
+@pytest.mark.parametrize(
+    ('failure', 'reason'),
+    [('http', 'sut_failed (503)'), ('connect', 'connection_failed'), ('tls', 'tls_verification_failed')],
+)
+def test_console_reports_only_safe_failure_details(monkeypatch: pytest.MonkeyPatch, failure: str, reason: str) -> None:
+    """Report HTTP status or a fixed connection error without leaking response details."""
+    console = preview_bootstrap.Console('https://fixture.invalid', 'examples')
+    headers = Message()
+    headers['Retry-After'] = 'private-header'
+    if failure == 'http':
+        error = HTTPError(console.origin, 503, 'private-message', headers, BytesIO(b'private-body'))
+    elif failure == 'tls':
+        error = URLError(SSLCertVerificationError('private-certificate-detail'))
+    else:
+        error = URLError(ConnectionRefusedError('private-connection-detail'))
+    open_request = Mock(side_effect=error)
+    monkeypatch.setattr(console.opener, 'open', open_request)
+
+    with pytest.raises(preview.PreviewError) as captured:
+        console.request('POST', '/api/v1/console/projects/demo/sut-targets', 200, 'sut_failed', body={})
+
+    assert str(captured.value) == f'examples: {reason}'
+    open_request.assert_called_once()
 
 
 def test_keychain_detects_unsaved_password(monkeypatch: pytest.MonkeyPatch) -> None:

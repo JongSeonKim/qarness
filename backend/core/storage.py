@@ -48,7 +48,7 @@ def create_evidence_client(config: Settings) -> S3Client | None:
         region_name=config.S3_REGION,
         aws_access_key_id=key.get_secret_value(),
         aws_secret_access_key=secret.get_secret_value(),
-        config=Config(connect_timeout=1, read_timeout=1, retries={'total_max_attempts': 1}),
+        config=Config(connect_timeout=1, read_timeout=2, retries={'total_max_attempts': 1}),
     )
 
 

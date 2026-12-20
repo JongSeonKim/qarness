@@ -159,7 +159,7 @@ def public_scenario(
         try:
             data = request(self, method, path, *args, **kwargs)
         except preview.PreviewError as error:
-            if str(error) == 'public: admin_credentials_rejected':
+            if str(error) == 'public: admin_credentials_rejected (401)':
                 scenario.rejected_logins += 1
             raise
         if scenario.interrupt == 'examples' and path.endswith('/tools'):
@@ -278,7 +278,7 @@ async def test_preview_bootstrap_recovers_and_preserves_data(
     deployment.security.items[target.ADMIN_PASSWORD] = 'Stale password 123!'
     assert await deployment.call() == 1
     output = capsys.readouterr()
-    assert not output.out and output.err == 'public: admin_credentials_rejected\n'
+    assert not output.out and output.err == 'public: admin_credentials_rejected (401)\n'
     assert scenario.rejected_logins == 1
     assert await deployment.scalar(COMMENT) == deployment.target.schema_comment('complete')
     assert await deployment.scalar(f'SELECT name FROM {SCHEMA}.project') == 'owner-fixture'
