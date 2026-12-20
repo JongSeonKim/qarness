@@ -44,6 +44,88 @@ function conflictRefusal(error: unknown) {
   return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
 }
 
+function useOverwritePress({
+  active,
+  allowed,
+  revision,
+}: {
+  active: boolean
+  allowed: boolean
+  revision: number | undefined
+}) {
+  const pointer = useRef<number | null | undefined>(undefined)
+  const space = useRef<number | null | undefined>(undefined)
+  const enter = useRef<number | null | undefined>(undefined)
+  const spaceSequence = useRef(0)
+  useEffect(() => {
+    if (!active) return
+    const pressedValue = () => (allowed && revision !== undefined ? revision : null)
+    function handlePointerDown() {
+      pointer.current = pressedValue()
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== ' ' && event.key !== 'Enter') return
+      const isSpace = event.key === ' '
+      if (event.repeat) {
+        if (isSpace) {
+          if (space.current === undefined) {
+            spaceSequence.current += 1
+            space.current = null
+          }
+        } else {
+          enter.current = null
+        }
+        return
+      }
+      if (isSpace) {
+        spaceSequence.current += 1
+        space.current = pressedValue()
+      } else {
+        enter.current = pressedValue()
+      }
+    }
+    function handleKeyUp(event: KeyboardEvent) {
+      if (event.key === 'Enter') {
+        enter.current = undefined
+        return
+      }
+      if (event.key !== ' ') return
+      const sequence = spaceSequence.current
+      queueMicrotask(() => {
+        if (spaceSequence.current === sequence) space.current = undefined
+      })
+    }
+    function handleClick(event: MouseEvent) {
+      if (event.detail >= 1) pointer.current = undefined
+    }
+    function handleWindowFocus() {
+      spaceSequence.current += 1
+      space.current = undefined
+      enter.current = undefined
+    }
+    window.addEventListener('pointerdown', handlePointerDown, true)
+    window.addEventListener('keydown', handleKeyDown, true)
+    window.addEventListener('keyup', handleKeyUp, true)
+    window.addEventListener('click', handleClick)
+    window.addEventListener('focus', handleWindowFocus)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true)
+      window.removeEventListener('keydown', handleKeyDown, true)
+      window.removeEventListener('keyup', handleKeyUp, true)
+      window.removeEventListener('click', handleClick)
+      window.removeEventListener('focus', handleWindowFocus)
+    }
+  }, [active, allowed, revision])
+  return function allowOverwriteClick(detail: number) {
+    if (!active || !allowed || revision === undefined) return false
+    if (detail > 1) return false
+    if (detail === 1) return pointer.current === undefined || pointer.current === revision
+    if (space.current !== undefined && space.current !== revision) return false
+    if (enter.current !== undefined && enter.current !== revision) return false
+    return true
+  }
+}
+
 function revealInMain(element: HTMLElement | null) {
   if (!element) return
   const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
@@ -79,30 +161,10 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   onDiscard: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const overwriteButton = useRef<HTMLButtonElement>(null)
-  const overwritePress = useRef<{ allowed: boolean; revision: number | undefined } | null>(null)
   const retryFocused = useRef(false)
   useEffect(() => {
     box.current?.focus()
   }, [conflict.focusToken])
-  useEffect(() => {
-    function handlePointerEnd(event: PointerEvent) {
-      const target = event.target
-      const inside = target instanceof Node && Boolean(overwriteButton.current?.contains(target))
-      if (event.type === 'pointercancel' || !inside) overwritePress.current = null
-    }
-    function handleWindowBlur() {
-      overwritePress.current = null
-    }
-    window.addEventListener('pointerup', handlePointerEnd, true)
-    window.addEventListener('pointercancel', handlePointerEnd, true)
-    window.addEventListener('blur', handleWindowBlur)
-    return () => {
-      window.removeEventListener('pointerup', handlePointerEnd, true)
-      window.removeEventListener('pointercancel', handlePointerEnd, true)
-      window.removeEventListener('blur', handleWindowBlur)
-    }
-  }, [])
   const current = conflict.current
   const body = current
     ? `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
@@ -122,6 +184,11 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
     retryFocused.current = false
     if (refusal) box.current?.focus()
   }, [failed, refusal])
+  const allowOverwriteClick = useOverwritePress({
+    active: true,
+    allowed: !overwriteDisabled,
+    revision: current?.revision,
+  })
 
   return (
     <>
@@ -183,7 +250,6 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             </Button>
           )}
           <Button
-            ref={overwriteButton}
             variant="ghost"
             type="button"
             aria-disabled={overwriteDisabled || undefined}
@@ -191,35 +257,8 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
               conflictButtonClass,
               'bg-[#e7000b]/10 text-[#e7000b] hover:bg-[#e7000b]/15 hover:text-[#e7000b]',
             )}
-            onPointerDown={() => {
-              overwritePress.current = { allowed: !overwriteDisabled, revision: current?.revision }
-            }}
-            onPointerCancel={() => {
-              overwritePress.current = null
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return
-              if (event.repeat) {
-                if (event.key === 'Enter' || !overwritePress.current) {
-                  overwritePress.current = { allowed: false, revision: current?.revision }
-                }
-                return
-              }
-              overwritePress.current = { allowed: !overwriteDisabled, revision: current?.revision }
-            }}
-            onKeyUp={(event) => {
-              if (event.key === 'Enter' && overwritePress.current) overwritePress.current = null
-            }}
-            onBlur={() => {
-              overwritePress.current = null
-            }}
             onClick={(event) => {
-              const pressed = overwritePress.current
-              overwritePress.current = null
-              if (event.detail > 1) return
-              if (overwriteDisabled) return
-              if (pressed && (!pressed.allowed || pressed.revision !== current?.revision)) return
-              onOverwrite()
+              if (allowOverwriteClick(event.detail)) onOverwrite()
             }}
           >
             내 수정으로 덮어쓰기
