@@ -9,7 +9,12 @@ from uuid import uuid4
 if TYPE_CHECKING:
     import pytest
 
-pytest_plugins = ('tests.fixtures.db', 'tests.fixtures.preview_postgres', 'tests.fixtures.web')
+pytest_plugins = (
+    'tests.fixtures.db',
+    'tests.fixtures.preview_postgres',
+    'tests.fixtures.preview_deploy',
+    'tests.fixtures.web',
+)
 
 os.environ.update(
     TEST_ENV='true',

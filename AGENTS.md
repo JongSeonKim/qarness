@@ -91,6 +91,7 @@
 - `deploy/preview*`, `deploy/supabase-root-2021-ca.crt`, DB 접속 코드·설정(`backend/database/connection.py`, `backend/database/db.py`, `backend/core/conf.py`의 DB 설정), `backend/alembic/env.py`를 바꾼 PR은 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest -m preview` 결과를 본문에 기록한다.
 - `main`의 CI가 실패하면 다른 작업보다 먼저 복구한다.
 - 게시할 때마다 소유자가 대상 SHA·검사 결과·산출물 digest를 확인해 승인한다. 게시 실행은 소유자가 `main`에서 수동 `workflow_dispatch`로 시작한다. 재실행에도 새 승인이 필요하다. PR, 일반 push, 태그 push는 게시를 시작하지 않는다.
+- 소유자용 시험 앱 배포는 정식 게시에서 제외한다. 소유자가 직접 실행하거나 작업 병합 후 오케스트레이터가 소유자 Mac에서 전용 명령으로 실행하고 결과를 보고한다. 최신 `dev` 커밋도 배포할 수 있다. 이 예외로 운영 배포·태그·릴리스·패키지 게시를 허용하지 않는다.
 - 소유자 승인 없이 태그·릴리스·패키지를 만들거나 변경하지 않는다. 저장소 설정도 승인 없이 변경하지 않는다.
 
 ## 개발 규칙

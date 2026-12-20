@@ -2,6 +2,7 @@
 !deploy/
 !deploy/controller/
 !deploy/controller/Dockerfile
+!deploy/supabase-root-2021-ca.crt
 !pyproject.toml
 !README.md
 !uv.lock

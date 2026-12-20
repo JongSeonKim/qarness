@@ -25,6 +25,7 @@ WORKDIR /app
 COPY --from=dependencies /app/.venv ./.venv
 COPY pyproject.toml ./
 COPY backend/ ./backend/
+COPY deploy/supabase-root-2021-ca.crt ./deploy/
 COPY --from=web /web/dist ./frontend/dist
 
 ARG BUILD_COMMIT=dev
