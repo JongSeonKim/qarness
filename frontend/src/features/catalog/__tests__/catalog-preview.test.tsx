@@ -297,10 +297,11 @@ test('미리 보기의 일반 링크는 새 탭으로 열고 # 링크와 각주�
   )
   const region = screen.getByRole('region', { name: '사용법 미리 보기' })
   const link = within(region).getByRole('link', { name: '문서' })
+  expect(link).toHaveAttribute('href', 'https://example.org/doc')
   expect(link).toHaveAttribute('target', '_blank')
   expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   const hash = within(region).getByRole('link', { name: '개요' })
-  expect(hash).not.toHaveAttribute('target')
+  expect(hash).toHaveAttribute('href', '#overview')
   expect(hash).not.toHaveAttribute('rel')
   for (const anchor of [...region.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')]) {
     expect(anchor).not.toHaveAttribute('target')
