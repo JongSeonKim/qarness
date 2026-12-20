@@ -2,6 +2,8 @@ export interface CatalogDetailSearch {
   project?: string
   projectId?: string
   rev?: number
+  from?: number
+  to?: number
 }
 
 function revision(value: unknown) {
@@ -15,5 +17,7 @@ export function catalogDetailSearch(search: Record<string, unknown>): CatalogDet
     project: typeof search.project === 'string' && search.project ? search.project : undefined,
     projectId: typeof search.projectId === 'string' && search.projectId ? search.projectId : undefined,
     rev: revision(search.rev),
+    from: revision(search.from),
+    to: revision(search.to),
   }
 }
