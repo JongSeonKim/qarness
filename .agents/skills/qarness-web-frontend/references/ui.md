@@ -6,6 +6,10 @@ confirmation dialogs, and for Korean wording.
 
 - Define shared color, type, spacing and radius tokens in Tailwind. Keep
   one-off dimensions local and reserve runtime styles for data-driven values.
+- At 320px and on both sides of each changed breakpoint, try long unbroken
+  names and URLs. Check for clipping and compare `scrollWidth` with
+  `clientWidth` on the card, main region and page. Keep horizontal scrolling
+  inside designated areas such as table wrappers.
 - Map localized state labels and tones once in `domain/`. Show state in
   text as well as color and apply the design's reduced-motion rules.
 - Use shared Radix-based controls for interactive primitives. Follow the UX
