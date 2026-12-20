@@ -22,7 +22,12 @@ Key queries by account and project or the applicable device scope. Use the
 displayed scope for loaders, reads and writes. Retry a write only for the
 same authorized account and original scope. On account change drop the old
 subscriptions and cache. Reconcile project access and discard inaccessible
-data and drafts.
+data and drafts. Verify that a 503 after access denial or a missing item
+cannot bring back the old form.
+
+Keep an open editor's draft and base revision through transient refetch
+failures. After a 503 followed by a newer revision, check the visible
+inputs and the revision sent on save.
 
 Revalidate retained selections against current results before a protected
 write. After a successful write, refresh using reads started after success.
