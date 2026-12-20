@@ -53,15 +53,17 @@ function useOverwritePress({
   allowed: boolean
   revision: number | undefined
 }) {
-  const pointer = useRef<number | null | undefined>(undefined)
+  const pointers = useRef(new Map<number, number | null>())
+  const lastPointer = useRef<number | null | undefined>(undefined)
   const space = useRef<number | null | undefined>(undefined)
   const enter = useRef<number | null | undefined>(undefined)
   const spaceSequence = useRef(0)
   useEffect(() => {
     if (!active) return
     const pressedValue = () => (allowed && revision !== undefined ? revision : null)
-    function handlePointerDown() {
-      pointer.current = pressedValue()
+    function handlePointerDown(event: PointerEvent) {
+      lastPointer.current = pressedValue()
+      pointers.current.set(event.pointerId, lastPointer.current)
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== ' ' && event.key !== 'Enter') return
@@ -95,9 +97,6 @@ function useOverwritePress({
         if (spaceSequence.current === sequence) space.current = undefined
       }, 0)
     }
-    function handleClick(event: MouseEvent) {
-      if (event.detail >= 1) pointer.current = undefined
-    }
     function handleWindowFocus() {
       spaceSequence.current += 1
       space.current = undefined
@@ -106,20 +105,21 @@ function useOverwritePress({
     window.addEventListener('pointerdown', handlePointerDown, true)
     window.addEventListener('keydown', handleKeyDown, true)
     window.addEventListener('keyup', handleKeyUp, true)
-    window.addEventListener('click', handleClick)
     window.addEventListener('focus', handleWindowFocus)
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true)
       window.removeEventListener('keydown', handleKeyDown, true)
       window.removeEventListener('keyup', handleKeyUp, true)
-      window.removeEventListener('click', handleClick)
       window.removeEventListener('focus', handleWindowFocus)
     }
   }, [active, allowed, revision])
-  return function allowOverwriteClick(detail: number) {
+  return function allowOverwriteClick({ detail, pointerId }: { detail: number; pointerId?: number }) {
     if (!active || !allowed || revision === undefined) return false
     if (detail > 1) return false
-    if (detail === 1) return pointer.current === undefined || pointer.current === revision
+    if (detail === 1) {
+      const pressed = pointerId === undefined ? lastPointer.current : pointers.current.get(pointerId)
+      return pressed === undefined || pressed === revision
+    }
     if (space.current !== undefined && space.current !== revision) return false
     if (enter.current !== undefined && enter.current !== revision) return false
     return true
@@ -258,7 +258,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
               'bg-[#e7000b]/10 text-[#e7000b] hover:bg-[#e7000b]/15 hover:text-[#e7000b]',
             )}
             onClick={(event) => {
-              if (allowOverwriteClick(event.detail)) onOverwrite()
+              if (allowOverwriteClick(event.nativeEvent)) onOverwrite()
             }}
           >
             내 수정으로 덮어쓰기

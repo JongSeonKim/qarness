@@ -605,6 +605,10 @@ function detailPagePath(target: (typeof staleTargets)[number]) {
   return target.kind === 'TC' ? `/tcs/${item.id}?project=${project.key}` : `/tools/${tool.id}?project=${project.key}`
 }
 
+function firePointerClick(element: Element, detail: number, pointerId: number) {
+  fireEvent(element, new PointerEvent('click', { bubbles: true, cancelable: true, detail, pointerId }))
+}
+
 test.each(staleTargets)(
   '$kind 편집 저장이 STALE_REVISION으로 거절되면 최신 상세의 저장자와 시각을 안내하고 저장을 잠근다',
   async (target) => {
@@ -1435,7 +1439,7 @@ test.each(mouseHeldCases)(
     const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
     expect(overwrite).toHaveAttribute('aria-disabled', 'true')
     overwrite.focus()
-    fireEvent.pointerDown(overwrite, { pointerType: 'mouse', button: 0 })
+    fireEvent.pointerDown(overwrite, { pointerId: 1, pointerType: 'mouse', button: 0 })
     if (target.interrupt === 'tab') {
       fireEvent.keyDown(overwrite, { key: 'Tab' })
       screen.getByLabelText('이름').focus()
@@ -1566,7 +1570,7 @@ test.each(staleTargets)('$kind 편집은 pointerdown과 keydown 없이 click만 
   const alert = await screen.findByRole('alert')
   await readStarted.pending
   const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
-  fireEvent.pointerDown(overwrite)
+  fireEvent.pointerDown(overwrite, { pointerId: 1 })
   readHeld.release()
   await waitFor(() => expect(alert).toHaveTextContent(resolved))
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
@@ -1580,56 +1584,200 @@ test.each(staleTargets)('$kind 편집은 pointerdown과 keydown 없이 click만 
   await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
 })
 
-test.each(staleTargets)('$kind 편집은 포인터로 만든 click 뒤 누르기 기록을 지운다', async (target) => {
-  type Phase = 'initial' | 'current'
-  let phase: Phase = 'initial'
-  const savedBodies: { expectedRevision: number }[] = []
-  const readStarted = holdResponse()
-  const readHeld = holdResponse()
-  server.use(
-    http.get(endpoint(target.detailPath), async () => {
-      if (phase === 'initial') return HttpResponse.json(initialDetail(target))
-      readStarted.release()
-      await readHeld.pending
-      return HttpResponse.json(latestDetail(target))
-    }),
-    http.put(endpoint(target.putPath), async ({ request }) => {
-      savedBodies.push((await request.json()) as { expectedRevision: number })
-      if (savedBodies.length === 1) {
-        return HttpResponse.json<ContractError>(
-          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
-          { status: 409 },
-        )
-      }
-      return HttpResponse.json(latestDetail(target))
-    }),
-  )
-  const { queryClient, input, router } = show(target.path)
-  await waitForProjects(queryClient, user.id)
-  expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
-  const name = screen.getByLabelText('이름')
-  await input.clear(name)
-  await input.type(name, '변경한 이름')
-  const save = screen.getByRole('button', { name: '저장' })
-  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
-  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+test.each(staleTargets)(
+  '$kind 편집은 새 pointerdown 없이 온 두 번째 포인터 click으로 새로 읽은 버전을 덮어쓰지 않는다',
+  async (target) => {
+    type Phase = 'initial' | 'rev2' | 'rev3'
+    let phase: Phase = 'initial'
+    const savedBodies: { expectedRevision: number }[] = []
+    const readStarted = holdResponse()
+    const readHeld = holdResponse()
+    const third = thirdDetail(target)
+    server.use(
+      http.get(endpoint(target.detailPath), async () => {
+        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        if (phase === 'rev2') return HttpResponse.json(latestDetail(target))
+        readStarted.release()
+        await readHeld.pending
+        return HttpResponse.json(third)
+      }),
+      http.put(endpoint(target.putPath), async ({ request }) => {
+        savedBodies.push((await request.json()) as { expectedRevision: number })
+        if (savedBodies.length === 1) {
+          phase = 'rev2'
+          return HttpResponse.json<ContractError>(
+            { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+            { status: 409 },
+          )
+        }
+        if (savedBodies.length === 2) {
+          phase = 'rev3'
+          return HttpResponse.json<ContractError>(
+            { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+            { status: 409 },
+          )
+        }
+        return HttpResponse.json(third)
+      }),
+    )
+    const { queryClient, input, router } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '변경한 이름')
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+    const firstResolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+    const secondResolved = `second@example.org 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
 
-  phase = 'current'
-  await input.click(save)
-  const alert = await screen.findByRole('alert')
-  await readStarted.pending
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
-  expect(overwrite).toHaveAttribute('aria-disabled', 'true')
-  fireEvent.pointerDown(overwrite, { pointerType: 'mouse', button: 0 })
-  fireEvent.click(name, { detail: 1 })
-  readHeld.release()
-  await waitFor(() => expect(alert).toHaveTextContent(resolved))
-  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
-  fireEvent.click(overwrite, { detail: 1 })
-  await waitFor(() => expect(savedBodies).toHaveLength(2))
-  expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2])
-  await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
-})
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await waitFor(() => expect(alert).toHaveTextContent(firstResolved))
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+    await input.click(overwrite)
+    await readStarted.pending
+    const locked = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    await waitFor(() => expect(locked).toHaveAttribute('aria-disabled', 'true'))
+    fireEvent.pointerDown(locked, { pointerId: 1, pointerType: 'mouse', button: 1 })
+    firePointerClick(locked, 1, 1)
+    readHeld.release()
+    await waitFor(() => expect(alert).toHaveTextContent(secondResolved))
+    await waitFor(() => expect(locked).not.toHaveAttribute('aria-disabled'))
+    firePointerClick(locked, 1, 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2])
+    expect(alert).toHaveTextContent(secondResolved)
+    expect(name).toHaveValue('변경한 이름')
+    await input.click(locked)
+    await waitFor(() => expect(savedBodies).toHaveLength(3))
+    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2, 3])
+    await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
+  },
+)
+
+test.each(staleTargets)(
+  '$kind 편집은 터치를 누른 채 안내 다른 곳을 마우스로 클릭해도 터치를 놓을 때 덮어쓰지 않는다',
+  async (target) => {
+    type Phase = 'initial' | 'current'
+    let phase: Phase = 'initial'
+    const savedBodies: { expectedRevision: number }[] = []
+    const readStarted = holdResponse()
+    const readHeld = holdResponse()
+    server.use(
+      http.get(endpoint(target.detailPath), async () => {
+        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        readStarted.release()
+        await readHeld.pending
+        return HttpResponse.json(latestDetail(target))
+      }),
+      http.put(endpoint(target.putPath), async ({ request }) => {
+        savedBodies.push((await request.json()) as { expectedRevision: number })
+        if (savedBodies.length === 1) {
+          return HttpResponse.json<ContractError>(
+            { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+            { status: 409 },
+          )
+        }
+        return HttpResponse.json(latestDetail(target))
+      }),
+    )
+    const { queryClient, input, router } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '변경한 이름')
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+    const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+
+    phase = 'current'
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await readStarted.pending
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    expect(overwrite).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.pointerDown(overwrite, { pointerId: 2, pointerType: 'touch', button: 0 })
+    fireEvent.pointerDown(alert, { pointerId: 1, pointerType: 'mouse', button: 0 })
+    fireEvent.pointerUp(alert, { pointerId: 1, pointerType: 'mouse', button: 0 })
+    fireEvent.click(alert, { detail: 1 })
+    readHeld.release()
+    await waitFor(() => expect(alert).toHaveTextContent(resolved))
+    await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+    fireEvent.pointerUp(overwrite, { pointerId: 2, pointerType: 'touch', button: 0 })
+    firePointerClick(overwrite, 1, 2)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1])
+    expect(alert).toHaveTextContent(resolved)
+    expect(name).toHaveValue('변경한 이름')
+    await input.click(overwrite)
+    await waitFor(() => expect(savedBodies).toHaveLength(2))
+    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2])
+    await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
+  },
+)
+
+test.each(staleTargets)(
+  '$kind 편집은 마우스를 누른 채 조회가 끝난 뒤 안내 다른 곳에 터치를 시작해도 마우스를 놓을 때 덮어쓰지 않는다',
+  async (target) => {
+    type Phase = 'initial' | 'current'
+    let phase: Phase = 'initial'
+    const savedBodies: { expectedRevision: number }[] = []
+    const readStarted = holdResponse()
+    const readHeld = holdResponse()
+    server.use(
+      http.get(endpoint(target.detailPath), async () => {
+        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        readStarted.release()
+        await readHeld.pending
+        return HttpResponse.json(latestDetail(target))
+      }),
+      http.put(endpoint(target.putPath), async ({ request }) => {
+        savedBodies.push((await request.json()) as { expectedRevision: number })
+        if (savedBodies.length === 1) {
+          return HttpResponse.json<ContractError>(
+            { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+            { status: 409 },
+          )
+        }
+        return HttpResponse.json(latestDetail(target))
+      }),
+    )
+    const { queryClient, input, router } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '변경한 이름')
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+    const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+
+    phase = 'current'
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await readStarted.pending
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    expect(overwrite).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.pointerDown(overwrite, { pointerId: 1, pointerType: 'mouse', button: 0 })
+    readHeld.release()
+    await waitFor(() => expect(alert).toHaveTextContent(resolved))
+    await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+    fireEvent.pointerDown(alert, { pointerId: 2, pointerType: 'touch', button: 0 })
+    fireEvent.pointerUp(overwrite, { pointerId: 1, pointerType: 'mouse', button: 0 })
+    firePointerClick(overwrite, 1, 1)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1])
+    expect(alert).toHaveTextContent(resolved)
+    expect(name).toHaveValue('변경한 이름')
+    await input.click(overwrite)
+    await waitFor(() => expect(savedBodies).toHaveLength(2))
+    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2])
+    await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
+  },
+)
 
 test.each(staleTargets)('$kind 편집은 pointercancel과 blur가 누르기 기록을 지우지 않는다', async (target) => {
   type Phase = 'initial' | 'current'
@@ -1671,7 +1819,7 @@ test.each(staleTargets)('$kind 편집은 pointercancel과 blur가 누르기 기�
   await readStarted.pending
   const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
   expect(overwrite).toHaveAttribute('aria-disabled', 'true')
-  fireEvent.pointerDown(overwrite, { pointerType: 'mouse', button: 0 })
+  fireEvent.pointerDown(overwrite, { pointerId: 1, pointerType: 'mouse', button: 0 })
   fireEvent.pointerCancel(overwrite, { pointerType: 'mouse' })
   fireEvent.blur(overwrite)
   readHeld.release()
@@ -1835,7 +1983,7 @@ test.each(lockedClickOnlyCases)('$kind 편집은 잠긴 동안 $modeLabel click�
     fireEvent.keyDown(overwrite, { key: 'Enter' })
     fireEvent.keyUp(overwrite, { key: 'Enter' })
   } else if (target.mode === 'right') {
-    fireEvent.pointerDown(overwrite, { button: 2 })
+    fireEvent.pointerDown(overwrite, { pointerId: 1, button: 2 })
     fireEvent.pointerUp(overwrite, { button: 2 })
   } else if (target.mode === 'focus') {
     fireEvent.keyDown(overwrite, { key: ' ' })
@@ -1844,7 +1992,7 @@ test.each(lockedClickOnlyCases)('$kind 편집은 잠긴 동안 $modeLabel click�
     fireEvent.keyDown(overwrite, { key: 'Enter' })
     fireEvent(window, new Event('focus'))
   } else {
-    fireEvent.pointerDown(overwrite, { button: 1 })
+    fireEvent.pointerDown(overwrite, { pointerId: 1, button: 1 })
     fireEvent.pointerUp(overwrite, { button: 1 })
   }
   readHeld.release()
