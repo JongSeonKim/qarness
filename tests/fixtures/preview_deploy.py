@@ -8,6 +8,7 @@ import sys
 import tarfile
 import time
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from subprocess import run
@@ -267,7 +268,8 @@ def preview_deployment(
 
     # The destructive target tests exercise PostgreSQL, S3 and the Fly process.
     # Container and HTTP boundaries get separate coverage against the real image.
-    monkeypatch.setattr(preview, 'pull_image', Mock())
+    monkeypatch.setattr(preview, 'check_local_docker', Mock(return_value='unix:///fixture/docker.sock'))
+    monkeypatch.setattr(preview, 'pull_image', Mock(side_effect=lambda *_, **__: nullcontext()))
     monkeypatch.setattr(preview, 'LocalImage', Mock())
     monkeypatch.setattr(preview, 'accept_public', Mock())
     monkeypatch.setattr(preview, 'ROOT', repo)

@@ -9,7 +9,7 @@ from http.client import HTTPException
 from http.cookiejar import CookieJar
 from pathlib import Path
 from ssl import SSLCertVerificationError, create_default_context
-from subprocess import DEVNULL, PIPE, Popen
+from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired, run
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from typing import IO, TYPE_CHECKING
@@ -40,7 +40,7 @@ import sys
 
 environment, email, password = json.load(sys.stdin)
 os.environ.update(environment)
-sys.argv = ['qarness', 'users', 'create', '--role', 'admin', '--email', email]
+sys.argv = ['qarness', 'users', 'create', '--role', 'admin', f'--email={email}']
 sys.stdin = io.TextIOWrapper(io.BytesIO(password.encode()))
 from backend.cli.users import main
 
@@ -92,15 +92,47 @@ def app_environment(tree: Path) -> dict[str, str]:
     }
 
 
-def pull_image(tree: Path, fly: str, image: str, environment: dict[str, str]) -> None:
-    endpoint = command('docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', cwd=tree)
-    host = endpoint.decode().strip()
-    if not host.startswith('unix://'):
-        raise PreviewError('local_image: local_docker_required')
-    with TemporaryDirectory(prefix='qarness-docker-') as directory:
-        env = environment | {'DOCKER_CONFIG': directory, 'DOCKER_HOST': host}
-        command(fly, 'auth', 'docker', cwd=tree, env=env)
-        command('docker', 'pull', '--platform', 'linux/amd64', image, cwd=tree, env=env, timeout=300)
+def check_local_docker(tree: Path) -> str:
+    try:
+        endpoint = command(
+            'docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}', cwd=tree, timeout=5
+        )
+        host = endpoint.decode().strip()
+        if not host.startswith('unix://'):
+            raise PreviewError('local_image: local_docker_required')
+        command('docker', 'info', '--format', '{{.ServerVersion}}', cwd=tree, timeout=5)
+    except OSError, RuntimeError, TimeoutExpired:
+        raise PreviewError('local_image: docker_unavailable') from None
+    return host
+
+
+@contextmanager
+def pull_image(tree: Path, fly: str, image: str, environment: dict[str, str], *, host: str) -> Generator[None]:
+    inspected = run(
+        ['docker', 'image', 'inspect', image],
+        cwd=tree,
+        stdout=DEVNULL,
+        stderr=PIPE,
+        timeout=5,
+        check=False,
+    )
+    missing = inspected.returncode == 1 and inspected.stderr.strip() == (
+        f'Error response from daemon: No such image: {image}'.encode()
+    )
+    if inspected.returncode and not missing:
+        raise PreviewError('local_image: image_inspect_failed')
+    remove_image = False
+    try:
+        with TemporaryDirectory(prefix='qarness-docker-') as directory:
+            env = environment | {'DOCKER_CONFIG': directory, 'DOCKER_HOST': host}
+            command(fly, 'auth', 'docker', cwd=tree, env=env)
+            remove_image = missing
+            command('docker', 'pull', '--platform', 'linux/amd64', image, cwd=tree, env=env, timeout=300)
+        yield
+    finally:
+        if remove_image:
+            with suppress(Exception):
+                command('docker', 'image', 'rm', '--no-prune', image, cwd=tree, timeout=10)
 
 
 class LocalImage:
@@ -188,8 +220,9 @@ class LocalImage:
                     yield origin, tls
                 finally:
                     # Close the attach client before removing the container in the enclosing context.
-                    if process.stdin is not None:
-                        process.stdin.close()
+                    with suppress(Exception):
+                        if process.stdin is not None:
+                            process.stdin.close()
                     if process.poll() is None:
                         process.kill()
                     process.wait(timeout=10)
@@ -200,11 +233,12 @@ class LocalImage:
             try:
                 address = command('docker', 'port', name, '8000/tcp', cwd=self.tree, timeout=3).decode().strip()
             except RuntimeError:
-                sleep(0.1)
-                continue
-            if re.fullmatch(r'127\.0\.0\.1:[0-9]+', address):
-                return f'https://{address}'
-            break
+                address = ''
+            if address:
+                if re.fullmatch(r'127\.0\.0\.1:[0-9]+', address):
+                    return f'https://{address}'
+                break
+            sleep(0.1)
         raise PreviewError('examples: local_https_unavailable')
 
     def certificate(self, directory: str) -> tuple[str, str]:

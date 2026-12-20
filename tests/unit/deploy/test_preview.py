@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 from select import select
 from signal import SIGINT, SIGTERM, Signals
-from subprocess import PIPE, Popen, run
+from subprocess import PIPE, CompletedProcess, Popen, run
 from typing import TYPE_CHECKING
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -289,16 +289,26 @@ def test_preview_rejects_admin_input_before_build(
     assert security.writes == 0
 
 
-def test_preview_registry_login_uses_disposable_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the registry auth and local daemon address scoped to the digest pull."""
+@pytest.mark.parametrize('outcome', ['success', 'interrupted', 'preexisting', 'remove_failed'])
+def test_preview_registry_login_uses_disposable_config(
+    outcome: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep registry auth temporary and remove only the digest this invocation pulled."""
     calls = []
     image = 'registry.fly.io/qarness-preview@sha256:' + '1' * 64
+    other = image[:-1] + '2'
+    local_images = {other, image} if outcome == 'preexisting' else {other}
 
     def command(*args: str, cwd: Path, env: dict[str, str] | None = None, timeout: int = 60) -> bytes:
         assert cwd == tmp_path and timeout > 0
-        if args[:3] == ('docker', 'context', 'inspect'):
-            assert env is None
-            return b'unix:///fixture/docker.sock\n'
+        if args[:3] == ('docker', 'image', 'rm'):
+            assert env is None and args[3:] == ('--no-prune', image)
+            if outcome == 'remove_failed':
+                raise RuntimeError
+            local_images.remove(image)
+            return b''
         assert env is not None and env['DOCKER_HOST'] == 'unix:///fixture/docker.sock'
         config_dir = Path(env['DOCKER_CONFIG'])
         config = config_dir / 'config.json'
@@ -309,9 +319,51 @@ def test_preview_registry_login_uses_disposable_config(tmp_path: Path, monkeypat
         else:
             assert args == ('docker', 'pull', '--platform', 'linux/amd64', image)
             assert config.is_file()
+            local_images.add(image)
         return b''
 
+    def inspect(args: list[str], **_kwargs: object) -> CompletedProcess[bytes]:
+        assert args == ['docker', 'image', 'inspect', image]
+        if image in local_images:
+            return CompletedProcess(args, 0)
+        return CompletedProcess(args, 1, stderr=f'Error response from daemon: No such image: {image}\n'.encode())
+
     monkeypatch.setattr(preview_bootstrap, 'command', command)
-    preview_bootstrap.pull_image(tmp_path, 'fixture-flyctl', image, {})
+    monkeypatch.setattr(preview_bootstrap, 'run', inspect)
+    resource = preview_bootstrap.pull_image(tmp_path, 'fixture-flyctl', image, {}, host='unix:///fixture/docker.sock')
+    if outcome == 'interrupted':
+        with pytest.raises(KeyboardInterrupt), resource:
+            assert image in local_images
+            raise KeyboardInterrupt
+    else:
+        with resource:
+            assert image in local_images
     assert len(calls) == 2 and calls[0][1] == calls[1][1]
     assert not calls[0][1].exists()
+    assert local_images == ({other, image} if outcome in ('preexisting', 'remove_failed') else {other})
+
+
+def test_preview_server_reaps_attach_when_pipe_close_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry an empty Docker port and preserve the original error despite a broken stdin pipe."""
+    process = Mock()
+    process.poll.return_value = None
+    process.stdin.close.side_effect = BrokenPipeError
+    ports = iter((b'', b'127.0.0.1:49152\n'))
+    local = preview_bootstrap.LocalImage(tmp_path, 'fixture-image', {})
+    monkeypatch.setattr(preview_bootstrap, 'Popen', Mock(return_value=process))
+    monkeypatch.setattr(preview_bootstrap, 'create_default_context', Mock())
+    monkeypatch.setattr(preview_bootstrap, 'sleep', Mock())
+    monkeypatch.setattr(local, 'certificate', Mock(return_value=('fixture-certificate', 'fixture-key')))
+    monkeypatch.setattr(
+        preview_bootstrap,
+        'command',
+        lambda *args, **_: next(ports) if args[:2] == ('docker', 'port') else b'',
+    )
+
+    with pytest.raises(preview.PreviewError, match=r'^examples: sut_failed$'), local.server() as (origin, _):
+        assert origin == 'https://127.0.0.1:49152'
+        raise preview.PreviewError('examples: sut_failed')
+    assert process.mock_calls[-4:] == [call.stdin.close(), call.poll(), call.kill(), call.wait(timeout=10)]

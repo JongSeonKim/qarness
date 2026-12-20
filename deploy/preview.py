@@ -11,7 +11,7 @@ import secrets
 import sys
 import tarfile
 
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,6 +23,7 @@ from deploy.preview_bootstrap import (
     LocalImage,
     accept_public,
     app_environment,
+    check_local_docker,
     pull_image,
     validate_admin,
 )
@@ -341,16 +342,21 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
                 raise PreviewError('database: target_busy')
         with stage('storage'):
             client = storage_client(target, key_id, secret)
+        image_cleanup = ExitStack()
         try:
             state, role_exists, machines = await verify_target(connection, client, fly, target, app_password, tls)
             with stage('database'):
                 reinstall = reset or state != 'complete' or await installed_digest(connection) != baseline_digest
+            with stage('local_image'):
+                docker_host = check_local_docker(tree) if reinstall else None
             with stage('build'):
                 image = fly.build(sha)
 
-            if reinstall:
+            if docker_host is not None:
                 with stage('local_image'):
-                    pull_image(tree, fly.executable, image, subprocess_environment())
+                    image_cleanup.enter_context(
+                        pull_image(tree, fly.executable, image, subprocess_environment(), host=docker_host)
+                    )
 
             # Revalidate after preparing the image, including the connection holding the session lock.
             current_state, current_role, current_machines = await verify_target(
@@ -406,6 +412,7 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
                     local.create_admin(email, admin_password)
                 with stage('examples'):
                     local.register_examples(sha, email, admin_password, json.loads((tree / DATA_FILE).read_bytes()))
+                image_cleanup.close()
                 with stage('secrets'):
                     fly.stage_secrets(staged)
 
@@ -418,6 +425,7 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
                     await finish_initialization(connection, target)
             return target.origin, 'initialized' if reinstall else 'image_replaced'
         finally:
+            image_cleanup.close()
             with suppress(Exception):
                 client.close()
     finally:

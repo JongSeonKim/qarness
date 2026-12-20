@@ -406,23 +406,41 @@ async def test_preview_connection_close_does_not_override_outcome(
 
 @pytest.mark.parametrize(
     ('output', 'reason'),
-    [('missing_digest', 'missing'), ('conflicting_digest', 'conflict'), ('summary_digest_only', None)],
+    [
+        ('docker_unavailable', 'local_image: docker_unavailable'),
+        ('missing_digest', 'build: image_digest_missing'),
+        ('conflicting_digest', 'build: image_digest_conflict'),
+        ('summary_digest_only', None),
+    ],
 )
-async def test_preview_requires_unambiguous_image_digest(
-    preview_deployment: PreviewDeployment, output: str, reason: str | None, capsys: pytest.CaptureFixture[str]
+async def test_preview_prepares_image_before_writing(
+    preview_deployment: PreviewDeployment,
+    output: str,
+    reason: str | None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Use a digest from the summary alone and reject absent or conflicting digests before writes."""
+    """Require local Docker before the remote build and an unambiguous digest before writing."""
     deployment = preview_deployment
-    deployment.fly.update(**{output: True})
+    if output == 'docker_unavailable':
+        docker = Mock(side_effect=[b'unix:///fixture/docker.sock\n', RuntimeError()])
+        monkeypatch.setattr(preview_bootstrap, 'command', docker)
+        monkeypatch.setattr(preview, 'check_local_docker', preview_bootstrap.check_local_docker)
+    else:
+        deployment.fly.update(**{output: True})
     if reason is None:
         assert await deployment.call() == 0
         assert capsys.readouterr().out.endswith(' initialized\n')
         assert deployment.fly.state()['machines'][0]['image_ref']['digest'] == deployment.fly.state()['digest']
     else:
         assert await deployment.call() == 1
-        assert capsys.readouterr().err == f'build: image_digest_{reason}\n'
-        assert len(deployment.fly.state()['events']) == 1
-        assert '--build-only' in deployment.fly.state()['events'][0]
+        captured = capsys.readouterr()
+        assert not captured.out and captured.err == reason + '\n'
+        events = deployment.fly.state()['events']
+        if output == 'docker_unavailable':
+            assert events == []
+        else:
+            assert len(events) == 1 and '--build-only' in events[0]
         assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
         assert deployment.writes == [] and deployment.security.writes == 0
 

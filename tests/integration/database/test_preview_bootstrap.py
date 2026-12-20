@@ -147,6 +147,7 @@ def public_scenario(
     """Route the temporary server and the simulated Fly app to the built image."""
     deployment = preview_deployment
     tag, built_sha = controller_image
+    deployment.security.items[target.ADMIN_EMAIL] = '-' + deployment.security.items[target.ADMIN_EMAIL]
     image = f'registry.fly.io/{deployment.target.app}@{deployment.fly.state()["digest"]}'
     scenario = PublicScenario()
     accept = bootstrap.accept_public
