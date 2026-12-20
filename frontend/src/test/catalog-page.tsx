@@ -1,0 +1,131 @@
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { act, cleanup, render } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { StrictMode } from 'react'
+import { afterAll, afterEach, beforeAll, vi } from 'vitest'
+
+import type { CaseDetail, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
+import { makeRouter } from '@/app/router'
+
+export const endpoint = (path: string) => `*/api/v1/console${path}`
+export const user: CurrentUser = {
+  id: '2bfb72c0-e61f-434a-b00a-afc512a1c1c9',
+  email: 'writer@example.org',
+  role: 'user',
+  isAdmin: false,
+  allProjectsAccess: false,
+  accessibleProjects: [],
+  adminCounts: null,
+}
+export const project: ProjectView = {
+  id: 'ed2dedf8-825e-494c-a377-dbd662dd3739',
+  key: 'QA',
+  name: '프로젝트',
+  tcCount: 0,
+}
+export const projectB: ProjectView = {
+  id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  key: 'QB',
+  name: '프로젝트 B',
+  tcCount: 0,
+}
+export const item: CatalogItem = {
+  id: '11111111-1111-4111-8111-111111111111',
+  key: 'QA-001',
+  name: '로그인 검사',
+  revision: 1,
+  tools: [],
+  updatedAt: '2026-12-16T04:00:00Z',
+}
+export const tool: ToolListItem = {
+  id: item.id,
+  key: item.key,
+  name: item.name,
+  revision: item.revision,
+  purpose: '화면 확인',
+  requiresBrowserSession: false,
+  bodyMarkdown: '사용 방법',
+  usedByTcCount: 0,
+}
+export const caseOutput: CaseDetail = {
+  savedByEmail: user.email,
+  savedAt: '2026-12-16T04:00:00Z',
+  id: item.id,
+  key: item.key,
+  name: item.name,
+  revision: item.revision,
+  outlineMarkdown: '개요 내용',
+  exclusiveRun: false,
+  steps: [{ stepNo: 1, title: '첫 단계', bodyMarkdown: '단계 내용' }],
+  toolIds: [],
+}
+export function asToolDetail(entry: ToolListItem): ToolDetail {
+  return {
+    savedByEmail: user.email,
+    savedAt: '2026-12-16T04:00:00Z',
+    id: entry.id,
+    key: entry.key,
+    name: entry.name,
+    revision: entry.revision,
+    purpose: entry.purpose,
+    requiresBrowserSession: entry.requiresBrowserSession,
+    bodyMarkdown: entry.bodyMarkdown,
+  }
+}
+export const toolDetailOutput = asToolDetail(tool)
+
+export function setupCatalogServer() {
+  const server = setupServer(
+    http.get(endpoint('/me'), () => HttpResponse.json(user)),
+    http.get(endpoint('/projects'), () => HttpResponse.json([project])),
+    http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json({ items: [] })),
+  )
+
+  beforeAll(() => {
+    vi.stubGlobal('scrollTo', vi.fn())
+    server.listen({ onUnhandledFrame: 'error' })
+  })
+  afterEach(() => {
+    cleanup()
+    focusManager.setFocused(undefined)
+    server.resetHandlers()
+    sessionStorage.clear()
+    localStorage.clear()
+  })
+  afterAll(() => {
+    server.close()
+    vi.unstubAllGlobals()
+  })
+  return server
+}
+
+export function refocus() {
+  act(() => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+}
+
+export function visibilityRefetch() {
+  act(() => {
+    window.dispatchEvent(new Event('visibilitychange'))
+  })
+}
+
+export function show(path: string, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+  sessionStorage.setItem('qarness-web:tab-user', user.id)
+  const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
+  const view = render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+  return { queryClient, input: userEvent.setup(), router, view }
+}
