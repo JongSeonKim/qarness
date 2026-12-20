@@ -1266,7 +1266,9 @@ test('프로젝트 이름을 바꾸면 사이드바 프로젝트 목록에도 �
       listCalls += 1
       return HttpResponse.json<ProjectView[]>(renamed ? [renamedProject] : [original])
     }),
-    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(detail())),
+    http.get(endpoint(`/projects/${projectId}`), () =>
+      HttpResponse.json<ProjectDetail>(detail({ name: renamed ? '바뀐 품질' : original.name })),
+    ),
     http.post(endpoint(`/projects/${projectId}`), () => {
       renamed = true
       return HttpResponse.json<ProjectDetail>(detail({ name: '바뀐 품질' }))
@@ -2268,17 +2270,21 @@ test('이름 저장 응답의 테스트 대상이 캐시보다 오래됐으면 �
     sutTargets: { version: 2, targets: [newerTarget] },
   })
   const renamed = detail({ ...item, name: '바뀐 품질' })
+  let renameDone = false
   server.use(
     http.get(endpoint('/projects'), () => {
       projectListCalls += 1
       return HttpResponse.json<ProjectView[]>([{ id: projectId, key: 'QA', name: '주문 처리 QA', tcCount: 2 }])
     }),
     http.get(endpoint(`/projects/${projectId}`), () =>
-      HttpResponse.json<ProjectDetail>(phase === 'initial' ? item : newer),
+      HttpResponse.json<ProjectDetail>(
+        phase === 'initial' ? item : renameDone ? { ...newer, name: '바뀐 품질' } : newer,
+      ),
     ),
     http.post(endpoint(`/projects/${projectId}`), async () => {
       renameStarted.release()
       await renameHeld.pending
+      renameDone = true
       return HttpResponse.json<ProjectDetail>(renamed)
     }),
   )
@@ -2333,3 +2339,130 @@ test.each([
     expect(main.queryByLabelText('이름')).not.toBeInTheDocument()
   },
 )
+
+test('이름 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공으로 거절이 풀리면 상세를 보여 준다', async () => {
+  const renameStarted = holdResponse()
+  const renameHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
+  const item = detail({
+    defaultSutUrls: { orders: 'https://orders.example.invalid' },
+    sutTargets: {
+      version: 1,
+      targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+    },
+  })
+  const renamed = detail({ ...item, name: '바뀐 품질' })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => {
+      if (phase === 'initial') return HttpResponse.json<ProjectDetail>(item)
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      return HttpResponse.json<ProjectDetail>(renamed)
+    }),
+    http.post(endpoint(`/projects/${projectId}`), async () => {
+      renameStarted.release()
+      await renameHeld.pending
+      return HttpResponse.json<ProjectDetail>(renamed)
+    }),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  const name = main.getByLabelText('프로젝트 이름')
+  await input.clear(name)
+  await input.type(name, renamed.name)
+  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await renameStarted.pending
+  phase = 'denied'
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 화면에 접근할 권한이 없습니다.')
+  expect(main.queryByRole('heading', { name: item.name, level: 1 })).not.toBeInTheDocument()
+
+  phase = 'sameSuccess'
+  renameHeld.release()
+  expect(await main.findByRole('heading', { name: renamed.name, level: 1 })).toBeVisible()
+  expect(main.getByLabelText('프로젝트 이름')).toHaveValue(renamed.name)
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})
+
+test('프로젝트 이름 저장 중 화면을 떠나도 성공하면 상세 조회를 무효화한다', async () => {
+  const renameStarted = holdResponse()
+  const renameHeld = holdResponse()
+  const item = detail()
+  const renamed = detail({ ...item, name: '바뀐 품질' })
+  server.use(
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json<ManagedProject[]>([])),
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json<ProjectDetail>(item)),
+    http.post(endpoint(`/projects/${projectId}`), async () => {
+      renameStarted.release()
+      await renameHeld.pending
+      return HttpResponse.json<ProjectDetail>(renamed)
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  const { input } = show(`/admin/projects/${projectId}`, client)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  const name = main.getByLabelText('프로젝트 이름')
+  await input.clear(name)
+  await input.type(name, renamed.name)
+  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await renameStarted.pending
+  await input.click(main.getByRole('link', { name: '프로젝트' }))
+  expect(await screen.findByRole('heading', { name: '아직 프로젝트가 없습니다.', level: 2 })).toBeVisible()
+  const detailKey = projectDetail(admin.id, projectId).queryKey
+  renameHeld.release()
+  await waitFor(() => expect(client.getQueryData<ProjectDetail>(detailKey)?.name).toBe(renamed.name))
+  await waitFor(() => expect(client.getQueryState(detailKey)?.isInvalidated).toBe(true))
+})
+
+test('테스트 대상 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공으로 거절이 풀리면 상세를 보여 준다', async () => {
+  const saveStarted = holdResponse()
+  const saveHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
+  const oldTarget = {
+    name: 'orders',
+    url: 'https://orders.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const savedTarget = {
+    name: 'orders',
+    url: 'https://saved.example.invalid',
+    kind: 'none' as const,
+    testAccountRef: null,
+  }
+  const item = detail({
+    defaultSutUrls: { orders: oldTarget.url },
+    sutTargets: { version: 1, targets: [oldTarget] },
+  })
+  const saved = detail({
+    defaultSutUrls: { orders: savedTarget.url },
+    sutTargets: { version: 2, targets: [savedTarget] },
+  })
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => {
+      if (phase === 'initial') return HttpResponse.json<ProjectDetail>(item)
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      return HttpResponse.json<ProjectDetail>(saved)
+    }),
+    http.post(endpoint(`/projects/${projectId}/sut-targets`), async () => {
+      saveStarted.release()
+      await saveHeld.pending
+      return HttpResponse.json<TargetList>({ version: 2, targets: [savedTarget] })
+    }),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const main = await loadedMain()
+  await main.findByRole('heading', { name: item.name, level: 1 })
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await saveStarted.pending
+  phase = 'denied'
+  void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 화면에 접근할 권한이 없습니다.')
+  expect(main.queryByLabelText('SUT 주소')).not.toBeInTheDocument()
+
+  phase = 'sameSuccess'
+  saveHeld.release()
+  await waitFor(() => expect(main.getByLabelText('SUT 주소')).toHaveValue(savedTarget.url))
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})

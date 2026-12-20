@@ -660,12 +660,14 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
     onSuccess: (result) => {
-      client.setQueryData<ProjectDetail>(projectDetail(userId, projectId).queryKey, (current) => {
+      const detailKey = projectDetail(userId, projectId).queryKey
+      client.setQueryData<ProjectDetail>(detailKey, (current) => {
         if (!current) return result
         if (current.sutTargets && (!result.sutTargets || current.sutTargets.version > result.sutTargets.version))
           return { ...result, defaultSutUrls: current.defaultSutUrls, sutTargets: current.sutTargets }
         return result
       })
+      void client.invalidateQueries({ queryKey: detailKey })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
   })

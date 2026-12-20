@@ -1061,3 +1061,39 @@ test('권한 역할 저장 중 403으로 숨겨진 뒤 저장이 성공하고 �
   await input.click(main.getByRole('button', { name: '다시 시도' }))
   expect(await screen.findByRole('table')).toBeVisible()
 })
+
+test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공으로 거절이 풀리면 표를 보여 준다', async () => {
+  const putStarted = holdResponse()
+  const putHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
+  const savedList = [selfAccess, { ...secondAccess, role: 'admin' as const }]
+  server.use(
+    http.get(endpoint('/permissions'), (): HttpResponse<ContractError | UserAccess[]> => {
+      if (phase === 'initial') return HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])
+      if (phase === 'denied') return contractError('FORBIDDEN', 403)
+      return HttpResponse.json<UserAccess[]>(savedList)
+    }),
+    http.put(endpoint(`/users/${secondId}/role`), async () => {
+      putStarted.release()
+      await putHeld.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input, client } = show()
+  const main = await loadedMain()
+  expect(await screen.findByRole('table')).toBeVisible()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await putStarted.pending
+  phase = 'denied'
+  void client.invalidateQueries({ queryKey: accessList(adminId).queryKey })
+  expect(await main.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+  phase = 'sameSuccess'
+  putHeld.release()
+  expect(await screen.findByRole('table')).toBeVisible()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})

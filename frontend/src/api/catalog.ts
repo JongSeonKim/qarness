@@ -83,6 +83,33 @@ export const toolDetail = (id: string, item: string, signal: AbortSignal, revisi
     undefined,
     signal,
   )
+type CatalogDetailData<T extends 'tc' | 'tool'> = T extends 'tc' ? CaseDetail : ToolDetail
+export const catalogDetailQuery = <T extends 'tc' | 'tool'>(
+  userId: string,
+  projectId: string,
+  kind: T,
+  itemId: string,
+  revision?: number,
+) =>
+  queryOptions({
+    queryKey: catalogDetailQueryKey(userId, projectId, kind, itemId, revision),
+    queryFn: withAccessBlocked<CatalogDetailData<T>, ReturnType<typeof catalogDetailQueryKey>>(
+      ({ signal }) =>
+        (kind === 'tc'
+          ? caseDetail(projectId, itemId, signal, revision)
+          : toolDetail(projectId, itemId, signal, revision)) as Promise<CatalogDetailData<T>>,
+    ),
+  })
+export const caseEditQuery = (userId: string, projectId: string, itemId: string) =>
+  queryOptions({
+    queryKey: ['test-case', userId, projectId, itemId],
+    queryFn: withAccessBlocked(({ signal }) => caseDetail(projectId, itemId, signal)),
+  })
+export const toolEditQuery = (userId: string, projectId: string, itemId: string) =>
+  queryOptions({
+    queryKey: ['tool', userId, projectId, itemId],
+    queryFn: withAccessBlocked(({ signal }) => toolDetail(projectId, itemId, signal)),
+  })
 export const createCase = (id: string, input: CaseInput) =>
   consoleRequest<CaseDetail>(`${path(id)}/test-cases`, 'POST', input)
 export const editCase = (id: string, item: string, input: CaseChange) =>

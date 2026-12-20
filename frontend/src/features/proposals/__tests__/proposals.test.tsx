@@ -2808,3 +2808,55 @@ test('다른 제안으로 바로 바뀌면 결정 오류와 충돌 상태를 남
     conflictHeld.release()
   }
 })
+
+test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공으로 거절이 풀리면 내용을 보여 준다', async () => {
+  const decisionStarted = holdResponse()
+  const decisionHeld = holdResponse()
+  let phase: 'initial' | 'denied' | 'sameSuccess' = 'initial'
+  const decidedAt = localDateTime(currentYear, 12, 15, 14, 20)
+  const decidedRow: Proposal = {
+    ...proposal,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt,
+    rejectionReason: null,
+    applied,
+    canDecide: false,
+  }
+  const approved: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt,
+    rejectionReason: null,
+    applied,
+  }
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => {
+      if (phase === 'initial') return HttpResponse.json(proposal)
+      if (phase === 'denied')
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 })
+      return HttpResponse.json(decidedRow)
+    }),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async () => {
+      decisionStarted.release()
+      await decisionHeld.pending
+      return HttpResponse.json(approved)
+    }),
+  )
+  const { queryClient, input } = show(`/proposals/${proposalId}?project=${project.id}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '승인' }))
+  await decisionStarted.pending
+  phase = 'denied'
+  refetchOnFocus()
+  expect(await screen.findByRole('alert')).toHaveTextContent('이 제안을 처리할 권한이 없습니다.')
+  expect(screen.queryByRole('heading', { name: '제안 P-18' })).not.toBeInTheDocument()
+
+  phase = 'sameSuccess'
+  decisionHeld.release()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})

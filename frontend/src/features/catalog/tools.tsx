@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
-import { withAccessBlocked } from '@/api/access-blocked'
 import { AccountError } from '@/api/accounts'
-import { catalogError, createTool, editTool, toolDetail, tools } from '@/api/catalog'
+import { catalogError, createTool, editTool, toolDetail, toolEditQuery, tools } from '@/api/catalog'
 import type { ProjectView, ToolDetail } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
@@ -244,17 +243,11 @@ export function ToolCreatePage({ user, project, projects, projectsError, missing
 }
 
 function ToolEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
-  const queryKey = ['tool', userId, project.id, itemId] as const
-  const selected = useQuery({
-    queryKey,
-    queryFn: withAccessBlocked(({ signal }) => toolDetail(project.id, itemId, signal)),
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  })
+  const options = toolEditQuery(userId, project.id, itemId)
+  const selected = useQuery({ ...options, staleTime: 0, gcTime: 0, retry: false })
   return (
     <CatalogEditLookup
-      queryKey={queryKey}
+      queryKey={options.queryKey}
       query={selected}
       item={selected.data}
       renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
