@@ -352,7 +352,7 @@ test('제안 목록과 제안 상세, TC 상세 화면에서 프로젝트를 바
     `/proposals/${proposalId}?project=${projectB.id}&tab=decided&entity=tool&submitterKind=author_agent&targetId=${targetId}`,
   )
   await waitForProjects(detail.queryClient, member.id)
-  expect(await screen.findByRole('heading', { name: 'P-18 브라우저' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '제안 P-18' })).toBeVisible()
   await chooseProject(detail.input, `${projectB.name} · 프로젝트 선택`, projectA)
   await waitFor(() => expect(detail.router.state.location.pathname).toBe('/proposals'))
   const detailParams = new URLSearchParams(detail.router.state.location.searchStr)
