@@ -32,10 +32,13 @@ export function ToolPicker({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState(0)
-  const [layout, setLayout] = useState<{ width?: number; maxHeight?: number; fitBelow: boolean }>({
-    fitBelow: true,
-  })
+  const [activeToolId, setActiveToolId] = useState<string | null>(null)
+  const [layout, setLayout] = useState<{
+    width?: number
+    maxHeight?: number
+    side: 'bottom' | 'top'
+    sideOffset: number
+  }>({ side: 'bottom', sideOffset: SIDE_OFFSET })
   const trigger = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const anchor = useRef<HTMLDivElement>(null)
@@ -45,41 +48,78 @@ export function ToolPicker({
 
   const normalized = query.trim().toLowerCase()
   const filtered = tools.filter((tool) => tool.name.toLowerCase().includes(normalized))
-  const active = activeIndex >= 0 && activeIndex < filtered.length ? filtered[activeIndex] : undefined
+  const active = filtered.find((tool) => tool.id === activeToolId) ?? filtered[0]
   const activeId = active ? `${baseId}-option-${active.id}` : undefined
   const names = new Map(tools.map((tool) => [tool.id, tool.name]))
 
   const measure = useCallback(() => {
     const width = anchor.current?.getBoundingClientRect().width ?? 0
     const triggerBox = trigger.current?.getBoundingClientRect()
-    const below = triggerBox ? window.innerHeight - triggerBox.bottom - SIDE_OFFSET - VIEWPORT_MARGIN : 0
-    // 버튼 아래에 검색 칸과 목록 몇 줄이 들어갈 자리가 없으면 Radix가 위로 뒤집게 둔다.
-    const fitBelow = below >= MIN_BELOW_HEIGHT
-    setLayout({
+    let side: 'bottom' | 'top' = 'bottom'
+    let sideOffset = SIDE_OFFSET
+    let maxHeight: number | undefined
+    if (triggerBox) {
+      const below = window.innerHeight - triggerBox.bottom - SIDE_OFFSET - VIEWPORT_MARGIN
+      const above = triggerBox.top - SIDE_OFFSET - VIEWPORT_MARGIN
+      // 버튼 아래에 검색 칸과 목록 몇 줄이 들어갈 자리가 없으면 위로 뒤집는다.
+      side =
+        below >= MIN_BELOW_HEIGHT ? 'bottom' : above >= MIN_BELOW_HEIGHT ? 'top' : below >= above ? 'bottom' : 'top'
+      if (side === 'bottom') {
+        sideOffset = Math.max(SIDE_OFFSET, VIEWPORT_MARGIN - triggerBox.bottom)
+        const top = triggerBox.bottom + sideOffset
+        maxHeight = Math.max(0, window.innerHeight - VIEWPORT_MARGIN - top)
+      } else {
+        const bottom = Math.min(triggerBox.top - SIDE_OFFSET, window.innerHeight - VIEWPORT_MARGIN)
+        sideOffset = triggerBox.top - bottom
+        maxHeight = Math.max(0, bottom - VIEWPORT_MARGIN)
+      }
+    }
+    const next = {
       width: width > 0 ? Math.min(width, window.innerWidth - VIEWPORT_MARGIN * 2) : undefined,
-      maxHeight: fitBelow ? Math.min(below, window.innerHeight - VIEWPORT_MARGIN * 2) : undefined,
-      fitBelow,
-    })
+      maxHeight,
+      side,
+      sideOffset,
+    }
+    setLayout((previous) =>
+      previous.width === next.width &&
+      previous.maxHeight === next.maxHeight &&
+      previous.side === next.side &&
+      previous.sideOffset === next.sideOffset
+        ? previous
+        : next,
+    )
   }, [])
 
   useEffect(() => {
     if (!open) return
     search.current?.focus()
-    const update = () => measure()
+    let previous = ''
+    let frame = 0
+    const update = () => {
+      const triggerBox = trigger.current?.getBoundingClientRect()
+      const width = anchor.current?.getBoundingClientRect().width ?? 0
+      const key = triggerBox
+        ? `${width}:${triggerBox.top}:${triggerBox.left}:${triggerBox.height}:${window.innerWidth}:${window.innerHeight}`
+        : ''
+      if (key === previous) return
+      previous = key
+      measure()
+    }
     update()
-    const observer = new ResizeObserver(update)
-    if (anchor.current) observer.observe(anchor.current)
-    window.addEventListener('resize', update)
+    const loop = () => {
+      update()
+      frame = window.requestAnimationFrame(loop)
+    }
+    frame = window.requestAnimationFrame(loop)
     return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', update)
+      window.cancelAnimationFrame(frame)
     }
   }, [open, measure])
 
   useEffect(() => {
     if (!open || !activeId) return
     document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' })
-  }, [open, activeId])
+  }, [open, activeId, query, tools])
 
   function toggle(id: string) {
     if (saving) return
@@ -97,7 +137,7 @@ export function ToolPicker({
       if (saving) return
       measure()
       setQuery('')
-      setActiveIndex(0)
+      setActiveToolId(null)
       returnFocus.current = false
     }
     setOpen(next)
@@ -115,10 +155,10 @@ export function ToolPicker({
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (filtered.length === 0) return
       event.preventDefault()
-      setActiveIndex((index) => {
-        const current = Math.min(Math.max(index, 0), filtered.length - 1)
-        return event.key === 'ArrowDown' ? Math.min(current + 1, filtered.length - 1) : Math.max(current - 1, 0)
-      })
+      const index = active ? filtered.findIndex((tool) => tool.id === active.id) : 0
+      const current = Math.min(Math.max(index, 0), filtered.length - 1)
+      const next = event.key === 'ArrowDown' ? Math.min(current + 1, filtered.length - 1) : Math.max(current - 1, 0)
+      setActiveToolId(filtered[next]?.id ?? null)
       return
     }
     if (event.key === 'Enter') {
@@ -169,12 +209,13 @@ export function ToolPicker({
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          side="bottom"
+          side={layout.side}
           align="start"
-          sideOffset={SIDE_OFFSET}
+          sideOffset={layout.sideOffset}
           collisionPadding={VIEWPORT_MARGIN}
-          avoidCollisions={!layout.fitBelow}
-          className="flex max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-16px)] flex-col gap-2 overflow-hidden"
+          avoidCollisions={false}
+          updatePositionStrategy="always"
+          className="flex max-w-[calc(100vw-16px)] flex-col gap-2 overflow-hidden p-2"
           style={{ width: layout.width, maxHeight: layout.maxHeight }}
           onOpenAutoFocus={(event) => {
             event.preventDefault()
@@ -210,7 +251,7 @@ export function ToolPicker({
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)
-              setActiveIndex(0)
+              setActiveToolId(null)
             }}
             onKeyDown={handleSearchKeyDown}
           />
@@ -224,9 +265,10 @@ export function ToolPicker({
             {filtered.length === 0 ? (
               <p className="text-muted-foreground px-2 py-1.5 text-sm leading-5">이름이 맞는 Tool이 없습니다.</p>
             ) : (
-              filtered.map((tool, index) => {
+              filtered.map((tool) => {
                 const selected = selectedIds.includes(tool.id)
                 const purpose = firstLine(tool.purpose)
+                const isActive = tool.id === active?.id
                 return (
                   <div
                     key={tool.id}
@@ -236,7 +278,7 @@ export function ToolPicker({
                     aria-disabled={saving || undefined}
                     className={cn(
                       'flex min-w-0 cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 outline-none select-none',
-                      index === activeIndex && 'bg-accent text-accent-foreground',
+                      isActive && 'bg-accent text-accent-foreground',
                       !saving && 'hover:bg-accent',
                     )}
                     onMouseDown={(event) => {

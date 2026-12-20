@@ -30,10 +30,20 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const [outlinePreview, setOutlinePreview] = useState(false)
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
   const [toolIds, setToolIds] = useState(() => [...new Set(initial?.toolIds ?? [])])
+  const showTools =
+    toolsFailed || retryingTools || !!available.data?.length || (available.data !== undefined && toolIds.length > 0)
+  const toolsWereShown = useRef(showTools)
   const [nameError, setNameError] = useState(false)
   const [conflict, setConflict] = useState<CatalogConflict<CaseDetail> | null>(null)
   const conflictRequest = useRef<AbortController | null>(null)
   useEffect(() => () => conflictRequest.current?.abort(), [])
+  useEffect(() => {
+    const wasShown = toolsWereShown.current
+    toolsWereShown.current = showTools
+    if (!wasShown || showTools || !nameInput.current) return
+    const active = document.activeElement
+    if (active === document.body || active === document.documentElement) nameInput.current.focus()
+  }, [showTools])
 
   function handleStale() {
     if (!initial) return false
@@ -132,7 +142,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
             <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
-            {(toolsFailed || retryingTools || !!available.data?.length) && (
+            {showTools && (
               <CatalogCard>
                 <fieldset
                   ref={toolsArea}

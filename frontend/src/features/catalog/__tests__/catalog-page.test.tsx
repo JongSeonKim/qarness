@@ -1321,9 +1321,15 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   expect(screen.getByLabelText('이름')).toHaveValue('새 검사')
   expect(screen.getByLabelText('제목')).toHaveValue('단계 제목')
   expect(screen.getByRole('button', { name: '만들기' })).not.toHaveAttribute('aria-disabled')
+  await input.click(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const option = await screen.findByRole('option', { name: new RegExp(tool.name) })
+  await input.click(option)
+  expect(option).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
+  await input.keyboard('{Escape}')
   await input.click(screen.getByRole('button', { name: '만들기' }))
   await waitFor(() => expect(savedCase).toBeDefined())
-  expect(savedCase).toMatchObject({ name: '새 검사', steps: [{ title: '단계 제목' }] })
+  expect(savedCase).toMatchObject({ name: '새 검사', steps: [{ title: '단계 제목' }], toolIds: [tool.id] })
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
 })
 
@@ -1401,11 +1407,18 @@ test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실�
   expect(screen.queryByText('불러오지 못했습니다.')).not.toBeInTheDocument()
   const save = screen.getByRole('button', { name: '만들기' })
   expect(save).not.toHaveAttribute('aria-disabled')
+  await input.click(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const option = await screen.findByRole('option', { name: new RegExp(tool.name) })
+  await input.click(option)
+  expect(option).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
+  await input.keyboard('{Escape}')
   await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
   await input.type(screen.getByLabelText('이름'), '새 검사')
   await input.type(screen.getByLabelText('제목'), '단계 제목')
   await input.click(save)
   await waitFor(() => expect(savedCase).toBeDefined())
+  expect(savedCase).toMatchObject({ name: '새 검사', steps: [{ title: '단계 제목' }], toolIds: [tool.id] })
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
 })
 
@@ -1447,6 +1460,9 @@ test('이름으로 찾아 마우스와 키보드로 각각 참조 Tool을 더하
   await input.click(orderOption)
   expect(orderOption).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('button', { name: `${orderTool.name} 빼기` })).toBeVisible()
+  expect(search).toHaveFocus()
+  expect(search).toHaveValue(' api ')
+  expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
 
   await input.clear(search)
   await input.type(search, '결제')
@@ -1671,6 +1687,162 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
   await input.click(outside)
   expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
   expect(outside).toHaveFocus()
+})
+
+test('검색어가 바뀌면 같은 첫 항목을 가리켜도 목록 안에서 보이게 스크롤한다', async () => {
+  const loginTool: ToolListItem = {
+    ...tool,
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+    key: 'QA-010',
+    name: '로그인 확인',
+  }
+  const logoutTool: ToolListItem = {
+    ...tool,
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+    key: 'QA-011',
+    name: '로그아웃 확인',
+  }
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([loginTool, logoutTool])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  const loginOption = within(listbox).getByRole('option', { name: new RegExp(loginTool.name) })
+  expect(search).toHaveAttribute('aria-activedescendant', loginOption.id)
+  listbox.scrollTop = 240
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  scroll.mockClear()
+
+  await input.type(search, '로')
+  expect(within(listbox).getAllByRole('option')).toHaveLength(2)
+  expect(search).toHaveAttribute('aria-activedescendant', loginOption.id)
+  expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  scroll.mockRestore()
+})
+
+test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을 유지하고 없어지면 첫 항목을 가리킨다', async () => {
+  const firstTool: ToolListItem = {
+    ...tool,
+    id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+    key: 'QA-012',
+    name: '첫 도구',
+  }
+  const secondTool: ToolListItem = {
+    ...tool,
+    id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+    key: 'QA-013',
+    name: '둘째 도구',
+  }
+  const thirdTool: ToolListItem = {
+    ...tool,
+    id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc3',
+    key: 'QA-014',
+    name: '셋째 도구',
+  }
+  let phase: 'initial' | 'reordered' | 'removed' = 'initial'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => {
+      if (phase === 'initial') return HttpResponse.json([firstTool, secondTool, thirdTool])
+      if (phase === 'reordered') {
+        return HttpResponse.json([{ ...secondTool, name: '둘째 도구 고침' }, thirdTool, firstTool])
+      }
+      return HttpResponse.json([thirdTool, firstTool])
+    }),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  const secondOption = within(listbox).getByRole('option', { name: new RegExp(secondTool.name) })
+  expect(search).toHaveAttribute('aria-activedescendant', within(listbox).getByRole('option', { name: /첫 도구/ }).id)
+  await input.keyboard('{ArrowDown}')
+  expect(search).toHaveAttribute('aria-activedescendant', secondOption.id)
+
+  phase = 'reordered'
+  visibilityRefetch()
+  const renamed = await within(listbox).findByRole('option', { name: /둘째 도구 고침/ })
+  expect(search).toHaveAttribute('aria-activedescendant', renamed.id)
+  expect(within(listbox).getAllByRole('option')[0]).toHaveAccessibleName(/둘째 도구 고침/)
+
+  phase = 'removed'
+  visibilityRefetch()
+  await waitFor(() => expect(within(listbox).queryByRole('option', { name: /둘째 도구 고침/ })).not.toBeInTheDocument())
+  const firstRemaining = within(listbox).getByRole('option', { name: new RegExp(thirdTool.name) })
+  expect(search).toHaveAttribute('aria-activedescendant', firstRemaining.id)
+})
+
+test('다시 읽은 Tool 목록이 비어도 고른 ID가 있으면 카드와 칩을 보이고 뺄 수 있다', async () => {
+  const savedId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json({ ...caseOutput, toolIds: [savedId] }),
+    ),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  expect(await screen.findByRole('button', { name: `${savedId} 빼기` })).toBeVisible()
+  expect(screen.getByText('참조 Tool')).toBeVisible()
+  expect(screen.getByText(savedId)).toBeVisible()
+
+  await input.click(screen.getByRole('button', { name: `${savedId} 빼기` }))
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: `${savedId} 빼기` })).not.toBeInTheDocument()
+  const form = screen.getByRole('button', { name: '저장' }).closest('form')
+  expect(form?.contains(document.activeElement)).toBe(true)
+  expect(screen.getByLabelText('이름')).toHaveFocus()
+})
+
+test('다시 읽은 Tool 목록이 비어도 저장 요청에 고른 ID가 남는다', async () => {
+  const savedId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1'
+  let saved: unknown
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json({ ...caseOutput, toolIds: [savedId] }),
+    ),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json({ ...caseOutput, toolIds: [savedId] })
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  expect(await screen.findByRole('button', { name: `${savedId} 빼기` })).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect((saved as { toolIds: string[] }).toolIds).toEqual([savedId])
+})
+
+test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초점이 문서로 빠지지 않는다', async () => {
+  let phase: 'initial' | 'empty' = 'initial'
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(phase === 'initial' ? [tool] : [])),
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
+  )
+  const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })
+  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  expect(screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })).toHaveFocus()
+  expect(screen.getByRole('listbox', { name: '참조 Tool' })).toBeVisible()
+
+  phase = 'empty'
+  visibilityRefetch()
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('이름')).toHaveFocus()
+  expect(document.activeElement).not.toBe(document.body)
 })
 
 test('TC 저장 실패와 저장 충돌 뒤에도 고른 참조 Tool이 남는다', async () => {
