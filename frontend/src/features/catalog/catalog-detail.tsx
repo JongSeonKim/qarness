@@ -3,7 +3,6 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
 import { caseDetail, catalogDetailQueryKey, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type {
@@ -25,6 +24,7 @@ import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectVa
 import { CatalogEditLookup, CatalogProjectPage } from './catalog-edit-page'
 import { CatalogCard } from './catalog-form'
 import type { CatalogKind } from './catalog-notice'
+import { isCatalogAccessDenied } from './catalog-refusal'
 
 interface RevisionTransition {
   focus: boolean
@@ -519,10 +519,6 @@ function RevisionSelect({
   )
 }
 
-function compareRefusal(error: unknown) {
-  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
-}
-
 type VersionCompareProps = {
   userId: string
   project: ProjectView
@@ -578,7 +574,7 @@ function VersionCompareCard(props: VersionCompareProps) {
   if (props.from === props.to) {
     content = <p className="text-sm leading-5">서로 다른 저장 버전을 고르세요</p>
   } else if (error !== null) {
-    content = compareRefusal(error) ? (
+    content = isCatalogAccessDenied(error) ? (
       <p role="alert" className="text-sm leading-5">
         {catalogError(error)}
       </p>

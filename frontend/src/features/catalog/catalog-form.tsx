@@ -22,6 +22,7 @@ import {
 } from '@/ui/dialog'
 
 import type { CatalogKind } from './catalog-notice'
+import { isCatalogAccessDenied } from './catalog-refusal'
 
 export interface CatalogSavedDetail {
   savedByEmail: string
@@ -39,10 +40,6 @@ export interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSav
 
 const CONFLICT_ID = 'catalog-conflict'
 const conflictButtonClass = 'aria-disabled:opacity-50'
-
-function conflictRefusal(error: unknown) {
-  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
-}
 
 function useOverwritePress({
   active,
@@ -170,7 +167,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
     ? `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
     : '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
   const failed = conflict.error !== undefined && conflict.error !== null
-  const refusal = failed && conflictRefusal(conflict.error)
+  const refusal = failed && isCatalogAccessDenied(conflict.error)
   const failureText = failed ? (refusal ? catalogError(conflict.error) : '최신 저장 버전을 불러오지 못했습니다.') : null
   const ready = conflict.status === 'ready' && current !== undefined
   const reading = conflict.status === 'reading'

@@ -9,6 +9,10 @@ export interface Refusal {
   description?: string
 }
 
+export function isCatalogAccessDenied(error: unknown) {
+  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
+}
+
 export function refusalNotice(error: unknown): Refusal | null {
   if (!(error instanceof AccountError)) return null
   switch (error.code) {
