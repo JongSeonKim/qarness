@@ -22,7 +22,7 @@ import pytest
 from botocore.config import Config
 from botocore.exceptions import ClientError, ConnectionClosedError, EndpointConnectionError
 
-from deploy import preview, preview_target
+from deploy import preview, preview_bootstrap, preview_target
 from tests.fixtures.preview_postgres import DATABASE, INSTALLER_PASSWORD
 from tests.support.preview_fly import FakeFly
 from tests.support.preview_security import FakeSecurity
@@ -39,6 +39,8 @@ BUCKET = 'qarness-preview-evidence'
 OUTSIDE_BUCKET = 'qarness-preview-outside'
 PUBLIC_MARKER = 'owner-evidence'
 CONTROLLER_DOCKERFILE = Path('deploy/controller/Dockerfile')
+S3_KEY = 'qarness-web-loopback'
+S3_PASSWORD = 'qarness-web-loopback-s3'
 
 
 @pytest.fixture
@@ -56,6 +58,7 @@ def deployment_repo(tmp_path: Path) -> Path:
     (repo / CONTROLLER_DOCKERFILE).parent.mkdir()
     (repo / CONTROLLER_DOCKERFILE).write_bytes((ROOT / CONTROLLER_DOCKERFILE).read_bytes())
     (repo / preview.CA_FILE).write_bytes((ROOT / preview.CA_FILE).read_bytes())
+    (repo / preview_bootstrap.DATA_FILE).write_bytes((ROOT / preview_bootstrap.DATA_FILE).read_bytes())
     (repo / 'build-proof.txt').write_text('committed')
     git(repo, 'init', '--quiet', '-b', 'dev')
     git(repo, 'config', 'user.name', 'Preview Fixture')
@@ -74,7 +77,7 @@ def git(repo: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def preview_s3(tmp_path: Path) -> Generator[S3Client]:
+def preview_s3(tmp_path: Path) -> Generator[tuple[S3Client, str]]:
     """Start test-only SeaweedFS with a randomly allocated loopback port."""
     name = f'qarness-preview-s3-{uuid4().hex[:12]}'
     config = tmp_path / 's3.json'
@@ -107,8 +110,8 @@ def preview_s3(tmp_path: Path) -> Generator[S3Client]:
             's3',
             endpoint_url=f'http://127.0.0.1:{port}',
             region_name='us-east-1',
-            aws_access_key_id='qarness-web-loopback',
-            aws_secret_access_key='qarness-web-loopback-s3',
+            aws_access_key_id=S3_KEY,
+            aws_secret_access_key=S3_PASSWORD,
             config=Config(connect_timeout=2, read_timeout=2, retries={'total_max_attempts': 1}),
         )
         try:
@@ -123,7 +126,7 @@ def preview_s3(tmp_path: Path) -> Generator[S3Client]:
                         raise
                     time.sleep(0.15)
             client.put_object(Bucket=OUTSIDE_BUCKET, Key='sentinel', Body=b'outside')
-            yield client
+            yield client, name
         finally:
             client.close()
     finally:
@@ -136,6 +139,7 @@ class PreviewDeployment:
     repo: Path
     target: preview_target.Target
     s3: S3Client
+    s3_name: str
     fly: FakeFly
     security: FakeSecurity
     writes: list[str]
@@ -159,11 +163,6 @@ class PreviewDeployment:
         finally:
             await installer.close()
 
-    async def accept(self) -> None:
-        # Model the later public acceptance step outside this command.
-        comment = self.target.schema_comment('complete')
-        await self.sql(f"COMMENT ON SCHEMA {preview.PREVIEW_SCHEMA} IS '{comment}'")
-
     async def add_owner_data(self) -> None:
         await self.sql(f"INSERT INTO {preview.PREVIEW_SCHEMA}.role VALUES ('owner-fixture')")
         self.s3.put_object(Bucket=BUCKET, Key=PUBLIC_MARKER, Body=b'owner data')
@@ -186,7 +185,7 @@ class PreviewDeployment:
 @pytest.fixture
 def preview_deployment(
     preview_postgres: PreviewPostgres,
-    preview_s3: S3Client,
+    preview_s3: tuple[S3Client, str],
     deployment_repo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -213,9 +212,10 @@ def preview_deployment(
         },
     )
     writes: list[str] = []
-    deployment = PreviewDeployment(server, repo, target, preview_s3, fly, security, writes, server.ca)
+    s3, s3_name = preview_s3
+    deployment = PreviewDeployment(server, repo, target, s3, s3_name, fly, security, writes, server.ca)
     for operation in ('PutObject', 'DeleteObject', 'DeleteObjects'):
-        preview_s3.meta.events.register(f'before-call.s3.{operation}', lambda model, **_: writes.append(model.name))
+        s3.meta.events.register(f'before-call.s3.{operation}', lambda model, **_: writes.append(model.name))
 
     real_read_target = preview.read_target
     real_connect = asyncpg.connect
@@ -265,6 +265,11 @@ def preview_deployment(
             env = dict(os.environ) | {'GIT_CONFIG_NOSYSTEM': '1'}
         return real_command(*args, cwd=cwd, data=data, env=env, timeout=timeout, merge_output=merge_output)
 
+    # The destructive target tests exercise PostgreSQL, S3 and the Fly process.
+    # Container and HTTP boundaries get separate coverage against the real image.
+    monkeypatch.setattr(preview, 'pull_image', Mock())
+    monkeypatch.setattr(preview, 'LocalImage', Mock())
+    monkeypatch.setattr(preview, 'accept_public', Mock())
     monkeypatch.setattr(preview, 'ROOT', repo)
     monkeypatch.setattr(preview, 'export_commit', export)
     monkeypatch.setattr(preview, 'run_selected', preview.selected_main)
@@ -275,5 +280,5 @@ def preview_deployment(
         preview_target, 'asyncpg', Mock(wraps=asyncpg, connect=connect, PostgresError=asyncpg.PostgresError)
     )
     # The fixture owns the loopback client for inspection across command invocations.
-    monkeypatch.setattr(preview, 'storage_client', lambda *_: Mock(wraps=preview_s3, close=Mock()))
+    monkeypatch.setattr(preview, 'storage_client', lambda *_: Mock(wraps=s3, close=Mock()))
     return deployment

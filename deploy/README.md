@@ -65,6 +65,17 @@ docker compose -f deploy/compose.ci.yml down -v
 
 ## 소유자용 시험 앱
 
-저장소 루트에서 `uv run deploy/preview.py`를 실행한다. 최신 `origin/dev` 대신 지정한 커밋을 배포하려면 끝에 커밋 SHA를 붙인다. 선택한 커밋에 포함된 배포 코드가 실행된다. `--reset`은 대상 확인 후 전용 스키마의 데이터와 버킷의 증거를 비운다.
+Mac에서 Docker를 실행하고 Fly 전용 앱과 Supabase 자격을 준비한다. 아래 명령을 하나씩 실행해 프롬프트에 첫 관리자 이메일과 암호를 입력한다. 입력값은 터미널에 표시되지 않으며 명령 줄과 셸 기록에 남지 않는다. 암호는 영문과 숫자를 포함한 8~64자 한 줄이다.
 
-실패하면 출력된 단계와 사유 코드를 확인한다. 대상 불일치나 잠금 경합은 대상 설정을 확인하거나 진행 중인 배포가 끝난 뒤 다시 실행한다. `baseline_digest_unreadable`은 대상을 확인한 뒤 `--reset`으로 복구한다. 앱 DB 자격 확인이 실패하면 키체인에서 기존 역할의 자격을 확인한다. 초기화 중 끊겼다면 수정한 커밋으로 같은 명령을 실행한다. `initializing`은 이미지가 가동됐으며 관리자·예시 등록과 공개 주소 확인이 남았음을 뜻한다.
+```sh
+security add-generic-password -U -a qarness-preview -s qarness-preview-admin-email -w
+security add-generic-password -U -a qarness-preview -s qarness-preview-admin-password -w
+```
+
+저장소 루트에서 `uv run deploy/preview.py`를 실행한다. 기본 대상은 최신 `origin/dev`이고, 커밋 SHA를 붙이면 해당 커밋의 코드와 예시를 쓴다. 처음 설치하거나 스키마 구조가 바뀌면 Mac에서 배포 이미지로 첫 관리자와 예시 프로젝트를 등록한다. 루프백 임시 HTTPS 서버를 닫은 뒤 Fly 앱을 가동한다. `--reset`은 대상 확인 후 전용 스키마 데이터와 버킷의 증거를 비우고 다시 등록한다.
+
+신규 설치와 이미지 교체 모두 공개 주소에서 이미지에 해당하는 SHA, 준비 상태, 관리자 로그인과 계정 조회, 로그아웃을 확인한다. 성공하면 주소와 전체 SHA에 이어 `initialized` 또는 `image_replaced`가 한 줄에 나온다. 브라우저에서 로그인해 예시 프로젝트의 TC 3개와 Tool 2개를 열어 본다.
+
+실패하면 출력된 단계와 사유 코드를 확인한다. 대상 불일치나 잠금 경합은 대상 설정을 확인하거나 진행 중인 배포가 끝난 뒤 다시 실행한다. `baseline_digest_unreadable`은 대상을 확인한 뒤 `--reset`으로 복구한다. 앱 DB 자격 확인이 실패하면 키체인에서 기존 역할의 자격을 확인한다. 초기화 중 끊겼다면 수정한 커밋으로 같은 명령을 실행한다. 전용 스키마와 버킷을 비운 뒤 다시 설치한다.
+
+이미지만 교체할 때 `public: admin_credentials_rejected`가 나오면 웹에서 쓰는 현재 관리자 이메일과 암호를 키체인에 저장하고 같은 명령을 다시 실행한다. 이미지 교체 실패 시 완료 기록과 기존 데이터가 유지된다.

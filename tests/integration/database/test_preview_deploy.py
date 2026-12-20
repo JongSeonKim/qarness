@@ -1,18 +1,24 @@
+import json
 import logging
 
 from dataclasses import replace
+from email.message import Message
 from hashlib import sha256
+from io import BytesIO
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
+from urllib.error import HTTPError
 
 import pytest
 
-from deploy import preview
+from deploy import preview, preview_bootstrap
 from deploy import preview_target as target
 from tests.fixtures.preview_deploy import BUCKET, OUTSIDE_BUCKET, git
 from tests.fixtures.preview_postgres import INSTALLER_PASSWORD, ROOT_PASSWORD
 
 if TYPE_CHECKING:
+    from urllib.request import Request
+
     from asyncpg import Connection
 
     from tests.fixtures.preview_deploy import PreviewDeployment
@@ -37,7 +43,7 @@ async def test_preview_adopts_prepared_schema(preview_deployment: PreviewDeploym
     oid = await deployment.scalar(f"SELECT '{SCHEMA}'::regnamespace::oid")
     assert await deployment.call() == 0
     assert await deployment.scalar(f"SELECT '{SCHEMA}'::regnamespace::oid") == oid
-    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('initializing')
+    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('complete')
     assert deployment.security.writes == 0
     assert (
         await deployment.scalar(f"SELECT has_table_privilege('{target.PREVIEW_APP_ROLE}', '{SCHEMA}.role', 'TRUNCATE')")
@@ -56,13 +62,12 @@ async def test_preview_committed_build_and_replacement(
     (deployment.repo / 'worktree-only.txt').write_text('untracked')
     assert await deployment.call() == 0
     assert deployment.fly.state()['built'] == {'sha': new, 'tracked': 'next commit', 'untracked': False}
-    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('initializing')
+    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('complete')
     assert (
         await deployment.scalar(DIGEST_QUERY) == sha256((deployment.repo / preview.BASELINE).read_bytes()).hexdigest()
     )
     assert deployment.security.writes == 1
 
-    await deployment.accept()
     await deployment.add_owner_data()
     deployment.writes.clear()
     deployment.fly.update(fail_deploy=True, events=[])
@@ -77,7 +82,7 @@ async def test_preview_committed_build_and_replacement(
     assert [entry[0] for entry in deployment.fly.state()['events']] == ['deploy'] * 4
     output = capsys.readouterr()
     assert output.out.splitlines() == [
-        f'{deployment.target.origin} {new} initializing',
+        f'{deployment.target.origin} {new} initialized',
         f'{deployment.target.origin} {old} image_replaced',
     ]
     assert output.err == 'deploy: failed\n'
@@ -104,8 +109,8 @@ async def test_preview_refuses_unverified_targets(
     """Stop before any writes when an identity, the DB lock or the specified Fly CLI cannot be verified."""
     deployment = preview_deployment
     assert await deployment.call() == 0
-    if completed:
-        await deployment.accept()
+    if not completed:
+        await deployment.sql(f"COMMENT ON SCHEMA {SCHEMA} IS '{deployment.target.schema_comment('initializing')}'")
     await deployment.add_owner_data()
     deployment.writes.clear()
     deployment.fly.update(events=[])
@@ -168,7 +173,6 @@ async def test_preview_rechecks_after_stop(
     """Keep the data and completion record when the machine stays live or its identity changes on stop."""
     deployment = preview_deployment
     assert await deployment.call() == 0
-    await deployment.accept()
     await deployment.add_owner_data()
     deployment.writes.clear()
     deployment.fly.update(leave_running=failure == 'stop', change_on_stop=failure == 'recheck')
@@ -188,7 +192,6 @@ async def test_preview_requires_reset_for_unreadable_hash(
     """Require an explicit reset for an unreadable baseline and preserve unrelated resources."""
     deployment = preview_deployment
     assert await deployment.call() == 0
-    await deployment.accept()
     await deployment.add_owner_data()
     await deployment.sql('CREATE TABLE public.outside_preview (id int); INSERT INTO public.outside_preview VALUES (7)')
     await deployment.sql(
@@ -206,7 +209,7 @@ async def test_preview_requires_reset_for_unreadable_hash(
     assert await deployment.owner_data() == (None, False)
     assert await deployment.scalar('SELECT id FROM public.outside_preview') == 7
     assert deployment.s3.get_object(Bucket=OUTSIDE_BUCKET, Key='sentinel')['Body'].read() == b'outside'
-    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('initializing')
+    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('complete')
 
 
 @pytest.mark.parametrize('failure', ['clear', 'migrate', 'verify_seed', 'write_marker', 'stage_secrets', 'deploy'])
@@ -220,7 +223,6 @@ async def test_preview_resumes_initialization_from_new_commit(
     """Resume each interrupted reset with the new commit and no duplicate data."""
     deployment = preview_deployment
     assert await deployment.call() == 0
-    await deployment.accept()
     await deployment.add_owner_data()
     new = deployment.next_commit(baseline_changes=True)
     secret = deployment.security.items[target.S3_SECRET]
@@ -257,7 +259,7 @@ async def test_preview_resumes_initialization_from_new_commit(
         await deployment.scalar(DIGEST_QUERY) == sha256((deployment.repo / preview.BASELINE).read_bytes()).hexdigest()
     )
     assert target.read_marker(deployment.s3, deployment.target) == target.INSTANCE_ID.encode()
-    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('initializing')
+    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('complete')
     captured = capsys.readouterr()
     assert len(captured.err.splitlines()) == 1
     assert secret not in captured.out + captured.err + caplog.text
@@ -267,7 +269,6 @@ async def test_preview_refuses_cross_schema_cascade(preview_deployment: PreviewD
     """Reject external dependencies before deleting evidence or dropping dependent objects."""
     deployment = preview_deployment
     assert await deployment.call() == 0
-    await deployment.accept()
     await deployment.add_owner_data()
     await deployment.sql(f'CREATE VIEW public.outside_preview AS SELECT code FROM {SCHEMA}.role')
     deployment.writes.clear()
@@ -348,6 +349,7 @@ async def test_preview_resumes_with_only_storage_marker(preview_deployment: Prev
     """Reinstall an initializing target with a verified marker and no surviving database identity."""
     deployment = preview_deployment
     assert await deployment.call() == 0
+    await deployment.sql(f"COMMENT ON SCHEMA {SCHEMA} IS '{deployment.target.schema_comment('initializing')}'")
     await deployment.sql(f'DROP TABLE {SCHEMA}.instance')
     await deployment.add_owner_data()
     assert await deployment.call(deployment.next_commit(baseline_changes=True)) == 0
@@ -395,7 +397,7 @@ async def test_preview_connection_close_does_not_override_outcome(
 
     monkeypatch.setattr(preview, 'connect_database', connect_with_failing_close)
     assert await deployment.call() == 0
-    assert capsys.readouterr().out.endswith(' initializing\n')
+    assert capsys.readouterr().out.endswith(' initialized\n')
     deployment.fly.update(fail_deploy=True)
     assert await deployment.call() == 1
     captured = capsys.readouterr()
@@ -414,7 +416,7 @@ async def test_preview_requires_unambiguous_image_digest(
     deployment.fly.update(**{output: True})
     if reason is None:
         assert await deployment.call() == 0
-        assert capsys.readouterr().out.endswith(' initializing\n')
+        assert capsys.readouterr().out.endswith(' initialized\n')
         assert deployment.fly.state()['machines'][0]['image_ref']['digest'] == deployment.fly.state()['digest']
     else:
         assert await deployment.call() == 1
@@ -423,3 +425,62 @@ async def test_preview_requires_unambiguous_image_digest(
         assert '--build-only' in deployment.fly.state()['events'][0]
         assert await deployment.scalar(f"SELECT to_regnamespace('{SCHEMA}')") is None
         assert deployment.writes == [] and deployment.security.writes == 0
+
+
+@pytest.mark.parametrize(
+    ('failure', 'reason', 'paths'),
+    [
+        ('digest', 'deploy: machine_image_mismatch', []),
+        ('sha', 'public: health_mismatch', ['/health']),
+        ('ready', 'public: not_ready', ['/health', '/ready']),
+        ('login', 'public: admin_credentials_rejected', ['/health', '/ready', '/api/v1/console/login']),
+    ],
+)
+async def test_preview_does_not_complete_unaccepted_image(
+    preview_deployment: PreviewDeployment,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+    reason: str,
+    paths: list[str],
+) -> None:
+    """Reject a mismatched machine or public response before writing completion."""
+    deployment = preview_deployment
+    deployment.fly.update(wrong_machine_digest=failure == 'digest')
+    sha = git(deployment.repo, 'rev-parse', 'HEAD')
+    requests: list[str] = []
+
+    class Response(BytesIO):
+        status = 200
+
+    def open_public(request: Request, *, timeout: float) -> Response:
+        assert timeout > 0
+        assert request.host == f'{deployment.target.app}.fly.dev'
+        assert request.get_header('Origin') == deployment.target.origin
+        requests.append(request.selector)
+        if request.selector == '/health':
+            payload = {'status': 'ok', 'buildCommit': '0' * 40 if failure == 'sha' else sha}
+        elif request.selector == '/ready':
+            payload = {'state': 'admin_required' if failure == 'ready' else 'ready'}
+        else:
+            assert request.selector == '/api/v1/console/login' and request.get_method() == 'POST'
+            assert isinstance(request.data, bytes)
+            if json.loads(request.data) != {
+                'email': deployment.security.items[target.ADMIN_EMAIL],
+                'password': deployment.security.items[target.ADMIN_PASSWORD],
+            }:
+                pytest.fail('Login request did not use the synthetic credential pair')
+            raise HTTPError(
+                request.full_url, 401, 'Unauthorized', Message(), BytesIO(b'{"code":"INVALID_CREDENTIALS"}')
+            )
+        return Response(json.dumps(payload).encode())
+
+    monkeypatch.setattr(preview, 'accept_public', preview_bootstrap.accept_public)
+    monkeypatch.setattr(preview_bootstrap, 'build_opener', lambda *_: Mock(open=open_public))
+    # Allow a retry on credential failure if the implementation erroneously treats it as transient.
+    monkeypatch.setattr(preview_bootstrap, 'STARTUP_SECONDS', 1 if failure == 'login' else 0)
+    assert await deployment.call(sha) == 1
+    output = capsys.readouterr()
+    assert not output.out and output.err == reason + '\n'
+    assert requests == paths
+    assert await deployment.scalar(COMMENT_QUERY) == deployment.target.schema_comment('initializing')

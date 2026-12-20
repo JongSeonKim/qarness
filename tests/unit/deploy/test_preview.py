@@ -3,7 +3,6 @@ import sys
 
 from pathlib import Path
 from select import select
-from shutil import rmtree
 from signal import SIGINT, SIGTERM, Signals
 from subprocess import PIPE, Popen, run
 from typing import TYPE_CHECKING
@@ -15,7 +14,7 @@ from botocore.awsrequest import AWSResponse
 from botocore.compat import HTTPHeaders
 from botocore.httpsession import URLLib3Session
 
-from deploy import preview, preview_target
+from deploy import preview, preview_bootstrap, preview_target
 from tests.fixtures.preview_deploy import git
 from tests.support.preview_security import FakeSecurity
 
@@ -173,19 +172,17 @@ def test_preview_signals_stop_selected_worker(
         worker.write(
             """
 async def deploy_preview(tree, sha, *, reset, executable):
-    loop = asyncio.get_running_loop()
-    proceed = asyncio.Event()
-    loop.add_reader(sys.stdin.fileno(), proceed.set)
-    try:
-        print(os.getpid(), flush=True)
-        await proceed.wait()
-        Path(executable).with_name('later-stage').touch()
-        return 'https://fixture.fly.dev', 'initializing'
-    finally:
-        loop.remove_reader(sys.stdin.fileno())
+    from time import sleep
+
+    print(os.getpid(), flush=True)
+    sleep(30)
+    Path(executable).with_name('later-stage').touch()
+    return 'https://fixture.fly.dev', 'initialized'
 """
         )
-    (deployment_repo / 'deploy/preview_target.py').write_bytes((preview.ROOT / 'deploy/preview_target.py').read_bytes())
+    for module in ('preview_bootstrap.py', 'preview_target.py'):
+        path = f'deploy/{module}'
+        (deployment_repo / path).write_bytes((preview.ROOT / path).read_bytes())
     git(deployment_repo, 'add', 'deploy')
     git(deployment_repo, 'commit', '--quiet', '-m', 'commit the signal fixture')
     sha = git(deployment_repo, 'rev-parse', 'HEAD')
@@ -208,13 +205,8 @@ async def deploy_preview(tree, sha, *, reset, executable):
             process.wait(timeout=10)
             stdout, stderr = process.communicate(timeout=10)
             assert not stdout and not (tmp_path / 'later-stage').exists()
-            if interrupt == SIGINT:
-                assert process.returncode == 1 and stderr == 'preview: interrupted\n'
-                assert not workspace.exists()
-            else:
-                assert process.returncode == -SIGTERM and not stderr
-                if workspace.exists():
-                    rmtree(workspace)
+            assert process.returncode == 1 and stderr == 'preview: interrupted\n'
+            assert not workspace.exists()
         finally:
             if process.poll() is None:
                 process.kill()
@@ -265,3 +257,61 @@ def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatc
         assert result['Deleted'] == [{'Key': 'owner-evidence'}]
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    ('item', 'value', 'reason'),
+    [
+        (preview_target.ADMIN_EMAIL, None, 'keychain: item_missing (qarness-preview-admin-email)'),
+        (preview_target.ADMIN_PASSWORD, None, 'keychain: item_missing (qarness-preview-admin-password)'),
+        (preview_target.ADMIN_EMAIL, 'invalid-email', 'admin_input: invalid_email'),
+        (preview_target.ADMIN_PASSWORD, 'no-digits-here', 'admin_input: invalid_password'),
+        (preview_target.ADMIN_PASSWORD, 'abc12345\nsecond-line', 'admin_input: invalid_password'),
+    ],
+    ids=['missing_email', 'missing_password', 'invalid_email', 'invalid_password', 'multiline_password'],
+)
+def test_preview_rejects_admin_input_before_build(
+    item: str, value: str | None, reason: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fail before connecting or writing when a required value is missing or invalid."""
+    security = FakeSecurity('synthetic-installer-secret')
+    if value is None:
+        del security.items[item]
+    else:
+        security.items[item] = value
+    monkeypatch.setattr(preview_target, 'run', security)
+    connect = Mock()
+    monkeypatch.setattr(preview, 'connect_database', connect)
+    assert preview.selected_main(preview.ROOT, 'a' * 40, reset=False, executable='fixture-only') == 1
+    captured = capsys.readouterr()
+    assert captured.err == reason + '\n' and not captured.out
+    connect.assert_not_called()
+    assert security.writes == 0
+
+
+def test_preview_registry_login_uses_disposable_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the registry auth and local daemon address scoped to the digest pull."""
+    calls = []
+    image = 'registry.fly.io/qarness-preview@sha256:' + '1' * 64
+
+    def command(*args: str, cwd: Path, env: dict[str, str] | None = None, timeout: int = 60) -> bytes:
+        assert cwd == tmp_path and timeout > 0
+        if args[:3] == ('docker', 'context', 'inspect'):
+            assert env is None
+            return b'unix:///fixture/docker.sock\n'
+        assert env is not None and env['DOCKER_HOST'] == 'unix:///fixture/docker.sock'
+        config_dir = Path(env['DOCKER_CONFIG'])
+        config = config_dir / 'config.json'
+        calls.append((args, config_dir))
+        if args == ('fixture-flyctl', 'auth', 'docker'):
+            assert not list(config_dir.iterdir())
+            config.write_text('synthetic-registry-credential')
+        else:
+            assert args == ('docker', 'pull', '--platform', 'linux/amd64', image)
+            assert config.is_file()
+        return b''
+
+    monkeypatch.setattr(preview_bootstrap, 'command', command)
+    preview_bootstrap.pull_image(tmp_path, 'fixture-flyctl', image, {})
+    assert len(calls) == 2 and calls[0][1] == calls[1][1]
+    assert not calls[0][1].exists()

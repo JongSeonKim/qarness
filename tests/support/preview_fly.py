@@ -76,8 +76,9 @@ elif args[0] == 'deploy':
         assert '--ha=false' in args
         assert args[args.index('--image') + 1] == f"registry.fly.io/{state['app']}@{state['digest']}"
         previous = state['machines'][0]['state'] if state['machines'] else 'started'
+        digest = 'sha256:' + '4' * 64 if state.get('wrong_machine_digest') else state['digest']
         state['machines'] = [{
-            'id': 'abcdef', 'state': previous, 'region': 'nrt', 'image_ref': {'digest': state['digest']},
+            'id': 'abcdef', 'state': previous, 'region': 'nrt', 'image_ref': {'digest': digest},
             'config': {'env': state['env'], 'services': [{'autostart': False}]},
         }] if not state.get('fail_deploy') else state['machines']
 else:

@@ -11,15 +11,24 @@ import secrets
 import sys
 import tarfile
 
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
-from subprocess import PIPE, STDOUT, run
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Never, TypedDict
 
 from backend.database.connection import configure_database_session, verified_database_tls
+from deploy.preview_bootstrap import (
+    DATA_FILE,
+    LocalImage,
+    accept_public,
+    app_environment,
+    pull_image,
+    validate_admin,
+)
 from deploy.preview_target import (
+    ADMIN_EMAIL,
+    ADMIN_PASSWORD,
     APP_PASSWORD,
     BASELINE,
     CA_FILE,
@@ -38,17 +47,19 @@ from deploy.preview_target import (
     check_database,
     clear_bucket,
     clear_schema,
+    command,
     connect_database,
+    finish_initialization,
     installed_digest,
     read_marker,
     read_target,
     record_install,
+    stage,
     storage_client,
     write_marker,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
     from ssl import SSLContext
 
     from asyncpg import Connection
@@ -77,42 +88,6 @@ class Machine(TypedDict):
 class CommandParser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         self.exit(2, 'preview: invalid_arguments\n')
-
-
-@contextmanager
-def stage(name: str) -> Generator[None]:
-    try:
-        yield
-    except PreviewError:
-        raise
-    except KeyboardInterrupt:
-        raise PreviewError(f'{name}: interrupted') from None
-    except Exception:
-        # CLI, SDK and driver diagnostics can contain credentials.
-        raise PreviewError(f'{name}: failed') from None
-
-
-def command(
-    *args: str,
-    cwd: Path,
-    data: bytes = b'',
-    env: dict[str, str] | None = None,
-    timeout: int = 60,
-    merge_output: bool = False,
-) -> bytes:
-    result = run(
-        args,
-        cwd=cwd,
-        input=data,
-        env=env,
-        timeout=timeout,
-        stdout=PIPE,
-        stderr=STDOUT if merge_output else PIPE,
-        check=False,
-    )
-    if result.returncode:
-        raise RuntimeError
-    return result.stdout
 
 
 def export_commit(revision: str | None, tree: Path) -> str:
@@ -353,6 +328,10 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
         app_password = keychain.read(APP_PASSWORD)
         key_id = keychain.require(S3_KEY_ID)
         secret = keychain.require(S3_SECRET)
+        email = keychain.require(ADMIN_EMAIL)
+        admin_password = keychain.require(ADMIN_PASSWORD)
+    with stage('admin_input'):
+        email = validate_admin(email, admin_password)
     with stage('database'):
         connection = await connect_database(target, INSTALLER_ROLE, installer_password, tls)
     try:
@@ -369,7 +348,11 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
             with stage('build'):
                 image = fly.build(sha)
 
-            # Revalidate after the remote build, including the connection holding the session lock.
+            if reinstall:
+                with stage('local_image'):
+                    pull_image(tree, fly.executable, image, subprocess_environment())
+
+            # Revalidate after preparing the image, including the connection holding the session lock.
             current_state, current_role, current_machines = await verify_target(
                 connection, client, fly, target, app_password, tls
             )
@@ -393,7 +376,14 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
                     raise PreviewError('stop: target_changed_or_running')
                 password = app_password or secrets.token_hex(32)
                 with stage('secrets'):
-                    staged = encode_secrets(password, secrets.token_hex(32), key_id, secret)
+                    signing_key = secrets.token_hex(32)
+                    staged = encode_secrets(password, signing_key, key_id, secret)
+                    environment = app_environment(tree) | {
+                        'DATABASE_PASSWORD': password,
+                        'JWT_SIGNING_KEY': signing_key,
+                        'S3_ACCESS_KEY_ID': key_id,
+                        'S3_SECRET_ACCESS_KEY': secret,
+                    }
                 with stage('initialize'):
                     if app_password is None:
                         keychain.store_app_password(password)
@@ -411,15 +401,22 @@ async def deploy_preview(tree: Path, sha: str, *, reset: bool, executable: str) 
                     await migrate(connection, tree, target, installer_password, sha)
                     await record_install(connection, baseline_digest)
                     write_marker(client, target)
+                local = LocalImage(tree, image, environment)
+                with stage('admin'):
+                    local.create_admin(email, admin_password)
+                with stage('examples'):
+                    local.register_examples(sha, email, admin_password, json.loads((tree / DATA_FILE).read_bytes()))
                 with stage('secrets'):
                     fly.stage_secrets(staged)
-                # First admin and example registration belong here, using this image on the Mac.
 
             with stage('deploy'):
                 fly.deploy(image)
-            # Initialization stays in progress until public acceptance can verify the installed app.
-            result = 'initializing' if reinstall else 'image_replaced'
-            return target.origin, result
+            with stage('public'):
+                accept_public(target.origin, sha, email, admin_password)
+            if reinstall:
+                with stage('complete'):
+                    await finish_initialization(connection, target)
+            return target.origin, 'initialized' if reinstall else 'image_replaced'
         finally:
             with suppress(Exception):
                 client.close()
@@ -453,7 +450,13 @@ SELECTED_SCRIPT = """
 import sys
 from pathlib import Path
 from shutil import rmtree
+from signal import SIGINT, SIGTERM, signal
 
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+signal(SIGINT, interrupt)
+signal(SIGTERM, interrupt)
 tree = Path.cwd()
 try:
     from deploy.preview import selected_main

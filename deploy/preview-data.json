@@ -1,0 +1,72 @@
+{
+  "project": {
+    "key": "WEB",
+    "name": "웹 서비스 점검"
+  },
+  "sut": {
+    "expectedVersion": 0,
+    "targets": [
+      {
+        "name": "website",
+        "url": "https://example.com",
+        "kind": "none"
+      }
+    ]
+  },
+  "tools": {
+    "browser": {
+      "name": "브라우저",
+      "purpose": "공개 페이지의 내용과 이동 경로를 확인한다.",
+      "requiresBrowserSession": true,
+      "bodyMarkdown": "SUT 주소를 새 탭에서 연다. 표시된 제목이나 링크를 확인하고 결과를 기록한다."
+    },
+    "http": {
+      "name": "HTTP 응답 확인",
+      "purpose": "요청 결과와 응답 상태를 확인한다.",
+      "requiresBrowserSession": false,
+      "bodyMarkdown": "SUT 주소에 GET 요청을 보내고 최종 응답의 상태 코드와 콘텐츠 유형을 기록한다."
+    }
+  },
+  "testCases": [
+    {
+      "name": "첫 화면 열기",
+      "outlineMarkdown": "공개 주소로 처음 방문한 사람이 첫 화면을 읽을 수 있는지 확인한다.",
+      "exclusiveRun": false,
+      "steps": [
+        {
+          "title": "공개 주소 방문",
+          "bodyMarkdown": "브라우저에서 SUT 주소를 연다. 페이지 제목과 본문이 표시되는지 확인한다."
+        }
+      ],
+      "toolIds": ["browser"]
+    },
+    {
+      "name": "공개 주소 응답 확인",
+      "outlineMarkdown": "공개 주소가 HTML 문서를 반환하는지 확인한다.",
+      "exclusiveRun": false,
+      "steps": [
+        {
+          "title": "응답 상태와 유형 확인",
+          "bodyMarkdown": "SUT 주소에 GET 요청을 보내 상태가 200이고 콘텐츠 유형이 HTML인지 확인한다."
+        }
+      ],
+      "toolIds": ["http"]
+    },
+    {
+      "name": "안내 링크 열기",
+      "outlineMarkdown": "첫 화면의 안내 링크가 열리는지 확인한다.",
+      "exclusiveRun": false,
+      "steps": [
+        {
+          "title": "링크 따라가기",
+          "bodyMarkdown": "첫 화면에서 안내 링크를 열고 주소를 기록한다."
+        },
+        {
+          "title": "안내 페이지 확인",
+          "bodyMarkdown": "도착한 페이지에 안내 내용이 표시되고 주소가 정상 응답하는지 확인한다."
+        }
+      ],
+      "toolIds": ["browser", "http"]
+    }
+  ]
+}
