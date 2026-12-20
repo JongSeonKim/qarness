@@ -16,7 +16,7 @@ import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Textarea } from '@/ui/textarea'
 
-import { comparisonDefinition, proposalComparison } from './proposal-compare'
+import { hasToolReferences, proposalComparison } from './proposal-compare'
 import {
   entityLabels,
   objectParticle,
@@ -230,9 +230,7 @@ function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
   const stale = row.current?.revision !== row.baseRevision
   const before = pending ? (stale && basis === 'base' ? 'base' : 'current') : 'base'
   const comparison = proposalComparison(row, before)
-  const needsTools =
-    row.entity === 'tc' &&
-    [row.base, row.current, row.replacement].some((value) => comparisonDefinition(value, 'tc').toolIds.length > 0)
+  const needsTools = row.entity === 'tc' && [row.base, row.current, row.replacement].some(hasToolReferences)
   const toolList = useQuery({ ...tools(userId, row.projectId), enabled: needsTools, retry: false })
   const targetId = proposalTargetId(row)
   const compareLink =

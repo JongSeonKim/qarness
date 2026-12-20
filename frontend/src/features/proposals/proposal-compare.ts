@@ -52,6 +52,10 @@ function comparisonToolIds(value: unknown) {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
+export function hasToolReferences(data: unknown) {
+  return comparisonToolIds(record(data).toolIds).length > 0
+}
+
 function metadata(data: Record<string, unknown>) {
   return {
     savedByEmail: text(data, 'savedByEmail'),
@@ -97,21 +101,19 @@ export function proposalComparison(
   row: Pick<Proposal, 'entity' | 'base' | 'current' | 'replacement'>,
   before: 'base' | 'current',
 ): ProposalComparison {
-  const beforeData = before === 'base' ? row.base : row.current
   if (row.entity === 'tc') {
-    const reserved = [
-      ...comparisonDefinition(row.base, 'tc').steps,
-      ...comparisonDefinition(row.current, 'tc').steps,
-    ].map((step) => step.stepNo)
+    const base = comparisonDefinition(row.base, 'tc')
+    const current = comparisonDefinition(row.current, 'tc')
+    const reserved = [...base.steps, ...current.steps].map((step) => step.stepNo)
     return {
       kind: 'tc',
-      before: comparisonDefinition(beforeData, 'tc'),
+      before: before === 'base' ? base : current,
       after: comparisonDefinition(row.replacement, 'tc', reserved),
     }
   }
   return {
     kind: 'tool',
-    before: comparisonDefinition(beforeData, 'tool'),
+    before: comparisonDefinition(before === 'base' ? row.base : row.current, 'tool'),
     after: comparisonDefinition(row.replacement, 'tool'),
   }
 }
