@@ -22,9 +22,11 @@ import {
   DialogTitle,
 } from '@/ui/dialog'
 import { EmptyValue } from '@/ui/empty-value'
-import { formText, lockedButtonClass } from '@/ui/form'
+import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+
+import { ConfirmFooter } from './confirm-footer'
 
 type ConfirmAction = 'reset' | 'reactivate'
 type Intent =
@@ -457,24 +459,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     <p className="text-muted-foreground text-xs leading-4">사용자 역할로 생성합니다.</p>
                     {error && <p role="alert">{error}</p>}
                   </DialogBody>
-                  <DialogFooter>
-                    <DialogClose asChild>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        aria-disabled={pending}
-                        className={lockedButtonClass}
-                        onClick={(event) => {
-                          if (pendingRef.current) event.preventDefault()
-                        }}
-                      >
-                        취소
-                      </Button>
-                    </DialogClose>
-                    <Button type="submit" aria-disabled={pending} className={lockedButtonClass}>
-                      만들기
-                    </Button>
-                  </DialogFooter>
+                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label="만들기" />
                 </form>
               </>
             ) : (
@@ -498,24 +483,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     )}
                     {error && <p role="alert">{error}</p>}
                   </DialogBody>
-                  <DialogFooter>
-                    <DialogClose asChild>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        aria-disabled={pending}
-                        className={lockedButtonClass}
-                        onClick={(event) => {
-                          if (pendingRef.current) event.preventDefault()
-                        }}
-                      >
-                        취소
-                      </Button>
-                    </DialogClose>
-                    <Button type="submit" aria-disabled={pending} className={lockedButtonClass}>
-                      {confirmMeta[intent.action].submit}
-                    </Button>
-                  </DialogFooter>
+                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label={confirmMeta[intent.action].submit} />
                 </form>
               </>
             )}

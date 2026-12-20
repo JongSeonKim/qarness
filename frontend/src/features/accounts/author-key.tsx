@@ -28,6 +28,8 @@ import {
 } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
 
+import { ConfirmFooter } from './confirm-footer'
+
 type ConfirmAction = 'rotate' | 'revoke'
 type Intent =
   | { type: 'confirm'; action: ConfirmAction; keyId: string }
@@ -441,24 +443,7 @@ export function AuthorKey({
                       키 ID <code className="break-all">{intent.keyId}</code>
                     </p>
                   </DialogBody>
-                  <DialogFooter>
-                    <DialogClose asChild>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        aria-disabled={pending}
-                        className={lockedButtonClass}
-                        onClick={(event) => {
-                          if (pendingRef.current) event.preventDefault()
-                        }}
-                      >
-                        취소
-                      </Button>
-                    </DialogClose>
-                    <Button type="submit" aria-disabled={pending} className={lockedButtonClass}>
-                      {confirmLabel}
-                    </Button>
-                  </DialogFooter>
+                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label={confirmLabel} />
                 </form>
               </>
             )}
