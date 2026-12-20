@@ -25,16 +25,21 @@ def test_web_host_rejects_external_or_malformed_destinations(host: str, monkeypa
         ('BUILD_COMMIT', 'A' * 40),
         ('BUILD_COMMIT', 'g' * 40),
         ('COOKIE_SECURE', 'false'),
+        ('DATABASE_SSL_CA_FILE', None),
     ],
 )
-def test_invalid_public_deployment(name: str, value: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_invalid_public_deployment(name: str, value: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject invalid public origins, build revisions and cookie settings."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('PUBLIC_ORIGIN', 'HTTPS://Qa.Example:443/')
     monkeypatch.setenv('BUILD_COMMIT', 'a' * 40)
     monkeypatch.setenv('COOKIE_SECURE', 'true')
-    monkeypatch.setenv(name, value)
+    monkeypatch.setenv('DATABASE_SSL_CA_FILE', '/test/ca.crt')
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
     with pytest.raises(ValidationError, match=name):
         Settings.from_environment()
 
@@ -46,6 +51,7 @@ def test_public_origin_replaces_web_host(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv('PUBLIC_ORIGIN', 'HTTPS://Qa.Example:443/')
     monkeypatch.setenv('BUILD_COMMIT', 'a' * 40)
     monkeypatch.setenv('COOKIE_SECURE', 'true')
+    monkeypatch.setenv('DATABASE_SSL_CA_FILE', '/test/ca.crt')
     monkeypatch.setenv('WEB_HOST', 'unused.example')
     settings = Settings.from_environment()
     assert settings.PUBLIC_ORIGIN == 'https://qa.example'

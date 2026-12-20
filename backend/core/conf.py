@@ -137,6 +137,10 @@ class Settings(BaseSettings):
             raise ValueError('PUBLIC_ORIGIN requires a full lowercase BUILD_COMMIT')
         if self.PUBLIC_ORIGIN.startswith('https://') and not self.COOKIE_SECURE:
             raise ValueError('HTTPS PUBLIC_ORIGIN requires COOKIE_SECURE=true')
+        if self.PUBLIC_ORIGIN.startswith('https://') and self.DATABASE_SSL_CA_FILE is None:
+            raise ValueError('HTTPS PUBLIC_ORIGIN requires DATABASE_SSL_CA_FILE')
+        if self.DATABASE_SCHEMA == 'qarness_preview' and self.DATABASE_SSL_CA_FILE is None:
+            raise ValueError('qarness_preview requires DATABASE_SSL_CA_FILE')
         return self
 
     @field_validator('WEB_HOST')
@@ -180,8 +184,10 @@ class Settings(BaseSettings):
     DATABASE_HOST: str
     DATABASE_PORT: int
     DATABASE_USER: str
-    DATABASE_PASSWORD: str
+    DATABASE_PASSWORD: str = Field(repr=False)
     DATABASE_NAME: str
+    DATABASE_SSL_CA_FILE: Path | None = None
+    DATABASE_SCHEMA: Literal['public', 'qarness_preview'] = 'public'
 
     DATABASE_ECHO: bool = False
     DATABASE_POOL_SIZE: int = 5
