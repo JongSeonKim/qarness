@@ -49,7 +49,7 @@ export function proposalTargetText(item: TargetItem) {
     item.operation === 'create'
       ? firstNonEmpty(item.applied?.key, item.name)
       : firstNonEmpty(item.targetKey, item.applied?.key, item.name)
-  return item.entity === 'tool' || key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
+  return key === item.name ? `${entity} · ${key}` : `${entity} · ${key} · ${item.name}`
 }
 
 export function proposalTargetId(item: TargetItem) {

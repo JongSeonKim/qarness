@@ -28,6 +28,7 @@ import {
 import type { ProposalSearch } from './proposal-search'
 
 const staleNoticeId = 'proposal-stale-notice'
+const blankUsageNoticeId = 'proposal-blank-usage-notice'
 
 function ProposalCard({ className, ...props }: ComponentProps<'section'>) {
   return (
@@ -48,6 +49,17 @@ function revealInMain(element: HTMLElement) {
   const rect = element.getBoundingClientRect()
   if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
   else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
+}
+
+function scrollTopOf(element: HTMLElement) {
+  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
+  return scroller ? scroller.scrollTop : window.scrollY
+}
+
+function hasBlankToolUsage(row: Proposal) {
+  if (row.entity !== 'tool') return false
+  const body = row.replacement.bodyMarkdown
+  return typeof body !== 'string' || body.trim() === ''
 }
 
 function ProposalMarkdown({ children }: { children: string }) {
@@ -256,8 +268,12 @@ function DecisionCard({
   permission,
   deciding,
   stale,
+  blankUsage,
+  conflictPending,
   error,
   resultRef,
+  permissionRef,
+  errorRef,
   onApprove,
   onReject,
 }: {
@@ -266,8 +282,12 @@ function DecisionCard({
   permission: boolean
   deciding: boolean
   stale: boolean
+  blankUsage: boolean
+  conflictPending: boolean
   error: string | null
   resultRef: RefObject<HTMLDivElement | null>
+  permissionRef: RefObject<HTMLParagraphElement | null>
+  errorRef: RefObject<HTMLParagraphElement | null>
   onApprove: () => void
   onReject: () => void
 }) {
@@ -275,10 +295,11 @@ function DecisionCard({
   const rejectionReason = row.rejectionReason
   const longReason =
     !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
+  const describedBy = [stale ? staleNoticeId : null, blankUsage ? blankUsageNoticeId : null].filter(Boolean).join(' ')
   return (
     <ProposalCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">결정</h2>
-      {state === 'pending' && permission && (
+      {state === 'pending' && !conflictPending && permission && (
         <>
           <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">
             {row.operation === 'create'
@@ -288,6 +309,11 @@ function DecisionCard({
           {stale && (
             <p id={staleNoticeId} role="status" className="text-sm leading-5">
               기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.
+            </p>
+          )}
+          {blankUsage && (
+            <p id={blankUsageNoticeId} className="text-sm leading-5">
+              사용법이 비어 있어 승인할 수 없습니다.
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
@@ -302,8 +328,8 @@ function DecisionCard({
             </Button>
             <Button
               type="button"
-              disabled={!canDecide || deciding || stale}
-              aria-describedby={stale ? staleNoticeId : undefined}
+              disabled={!canDecide || deciding || stale || blankUsage}
+              aria-describedby={describedBy === '' ? undefined : describedBy}
               onClick={onApprove}
             >
               승인
@@ -311,7 +337,11 @@ function DecisionCard({
           </div>
         </>
       )}
-      {state === 'pending' && !permission && <p className="text-sm leading-5">이 제안을 결정할 권한이 없습니다.</p>}
+      {state === 'pending' && !conflictPending && !permission && (
+        <p ref={permissionRef} tabIndex={-1} className="text-sm leading-5 outline-none">
+          이 제안을 결정할 권한이 없습니다.
+        </p>
+      )}
       {state !== 'pending' && (
         <>
           <div
@@ -348,7 +378,12 @@ function DecisionCard({
         </>
       )}
       {error && (
-        <p role="alert" className="text-sm leading-5 [overflow-wrap:anywhere]">
+        <p
+          ref={errorRef}
+          role="alert"
+          tabIndex={-1}
+          className="text-sm leading-5 [overflow-wrap:anywhere] outline-none"
+        >
           {error}
         </p>
       )}
@@ -360,6 +395,7 @@ function RejectDialog({
   active,
   proposalKey,
   pending,
+  decidable,
   error,
   close,
   reject,
@@ -367,6 +403,7 @@ function RejectDialog({
   active: boolean
   proposalKey: string
   pending: boolean
+  decidable: boolean
   error: string | null
   close: () => void
   reject: (reason: string) => void
@@ -401,7 +438,7 @@ function RejectDialog({
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              if (valid && !pending) reject(reason)
+              if (valid && !pending && decidable) reject(reason)
             }}
           >
             <div className="grid gap-1.5 p-4">
@@ -428,7 +465,7 @@ function RejectDialog({
                   취소
                 </Button>
               </Dialog.Close>
-              <Button type="submit" variant="destructive" disabled={!valid || pending}>
+              <Button type="submit" variant="destructive" disabled={!valid || pending || !decidable}>
                 거절
               </Button>
             </div>
@@ -452,10 +489,15 @@ export function ProposalPage({
   const options = proposalDetail(userId, proposalId)
   const proposal = useQuery(options)
   const [rejecting, setRejecting] = useState(false)
+  const [conflictPending, setConflictPending] = useState(false)
+  const [focusRequest, setFocusRequest] = useState<'result' | 'conflict' | null>(null)
   const attempt = useRef<{ body: string; key: string } | null>(null)
   const resultRef = useRef<HTMLDivElement>(null)
+  const permissionRef = useRef<HTMLParagraphElement>(null)
+  const errorRef = useRef<HTMLParagraphElement>(null)
   const focusOrigin = useRef<Element | null>(null)
-  const focusPending = useRef(false)
+  const conflictDataAt = useRef(0)
+  const emailScroll = useRef<{ element: HTMLElement; scrollTop: number; waitEmail: boolean } | null>(null)
   const decision = useMutation({
     mutationFn: (body: Decision) => {
       focusOrigin.current = document.activeElement
@@ -466,7 +508,8 @@ export function ProposalPage({
     },
     retry: false,
     onSuccess: (data) => {
-      focusPending.current = true
+      setFocusRequest('result')
+      setConflictPending(false)
       setRejecting(false)
       client.setQueryData<Proposal>(options.queryKey, (current) => {
         if (!current) return current
@@ -495,52 +538,117 @@ export function ProposalPage({
     },
     onError: async (error) => {
       if (
-        error instanceof AccountError &&
-        ['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
+        !(error instanceof AccountError) ||
+        !['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
       ) {
-        if (error.code === 'ALREADY_DECIDED') focusPending.current = true
-        await client.invalidateQueries({ queryKey: options.queryKey })
-        const refreshed = client.getQueryData(options.queryKey)
-        if (refreshed && refreshed.state !== 'pending') setRejecting(false)
+        return
       }
+      if (error.code === 'ALREADY_DECIDED') {
+        conflictDataAt.current = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
+        setRejecting(false)
+        setConflictPending(true)
+      }
+      await client.invalidateQueries({ queryKey: options.queryKey })
+      const queryState = client.getQueryState(options.queryKey)
+      const refreshed = client.getQueryData<Proposal>(options.queryKey)
+      if (error.code === 'ALREADY_DECIDED') {
+        if (queryState?.status === 'success') setConflictPending(false)
+        setFocusRequest(refreshed?.state !== 'pending' ? 'result' : 'conflict')
+        return
+      }
+      if (refreshed && refreshed.state !== 'pending') setRejecting(false)
     },
   })
   const denied = isProposalDenied(proposal.error)
   const row = denied ? undefined : proposal.data
   const state = row?.state
-  const showRejectDialog = rejecting && state === 'pending'
+  const conflictDecided = conflictPending && state === 'pending'
   const permission = !!row?.canDecide && state === 'pending'
-  const canDecide = permission && !proposal.isError && !proposal.isFetching && tabUser() === userId
+  const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
+  const blankUsage = row ? hasBlankToolUsage(row) : false
   const error = decision.isError ? proposalError(decision.error) : null
   const refreshFailed =
     proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
+  const closeRejectForPermission =
+    rejecting && state === 'pending' && !!row && !row.canDecide && !decision.isPending && !proposal.isFetching
+  const showRejectDialog = rejecting && state === 'pending' && !conflictDecided && !closeRejectForPermission
 
   useEffect(() => {
-    if (!focusPending.current || !row || row.state === 'pending') return
-    const target = resultRef.current
+    if (!conflictPending || !proposal.isSuccess || proposal.isFetching) return
+    if (proposal.dataUpdatedAt > conflictDataAt.current) setConflictPending(false)
+  }, [conflictPending, proposal.isSuccess, proposal.isFetching, proposal.dataUpdatedAt])
+
+  useEffect(() => {
+    if (!closeRejectForPermission) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setRejecting(false)
+  }, [closeRejectForPermission])
+
+  useEffect(() => {
+    if (!closeRejectForPermission) return
+    const target = permissionRef.current
     if (!target) return
-    focusPending.current = false
-    const active = document.activeElement
-    if (
-      active !== null &&
-      active !== document.body &&
-      active !== focusOrigin.current &&
-      active instanceof HTMLElement &&
-      active.isConnected
-    ) {
-      return
-    }
     target.focus({ preventScroll: true })
     revealInMain(target)
-  }, [row])
+  }, [closeRejectForPermission])
+
+  useEffect(() => {
+    if (!focusRequest) return
+    if (focusRequest === 'result') {
+      if (!row || row.state === 'pending') return
+      const target = resultRef.current
+      if (!target) return
+      const active = document.activeElement
+      if (
+        active !== null &&
+        active !== document.body &&
+        active !== focusOrigin.current &&
+        active instanceof HTMLElement &&
+        active.isConnected
+      ) {
+        setFocusRequest(null)
+        return
+      }
+      setFocusRequest(null)
+      target.focus({ preventScroll: true })
+      revealInMain(target)
+      emailScroll.current = {
+        element: target,
+        scrollTop: scrollTopOf(target),
+        waitEmail: !row.decidedByEmail,
+      }
+      return
+    }
+    const target = errorRef.current
+    if (!target) return
+    setFocusRequest(null)
+    target.focus({ preventScroll: true })
+    revealInMain(target)
+  }, [focusRequest, row, error])
+
+  useEffect(() => {
+    const armed = emailScroll.current
+    if (!armed || !armed.waitEmail || !row?.decidedByEmail) return
+    const target = resultRef.current
+    if (!target || target !== armed.element || document.activeElement !== target) {
+      emailScroll.current = null
+      return
+    }
+    if (scrollTopOf(target) !== armed.scrollTop) {
+      emailScroll.current = null
+      return
+    }
+    emailScroll.current = null
+    revealInMain(target)
+  }, [row?.decidedByEmail])
 
   return (
     <section className="stack">
       <div className="flex h-8 min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="min-w-0 truncate">{row ? `제안 ${row.proposalKey}` : '제안'}</h1>
-          {row && state && <StateBadge state={state} />}
+          {row && state && !conflictDecided && <StateBadge state={state} />}
         </div>
         <Button variant="ghost" size="icon" asChild className="shrink-0">
           <Link
@@ -577,8 +685,12 @@ export function ProposalPage({
                 permission={permission}
                 deciding={decision.isPending}
                 stale={stale}
+                blankUsage={blankUsage}
+                conflictPending={conflictDecided}
                 error={showRejectDialog ? null : error}
                 resultRef={resultRef}
+                permissionRef={permissionRef}
+                errorRef={errorRef}
                 onApprove={() => decision.mutate({ decision: 'approve' })}
                 onReject={() => {
                   decision.reset()
@@ -592,6 +704,7 @@ export function ProposalPage({
               active={showRejectDialog}
               proposalKey={row.proposalKey}
               pending={decision.isPending}
+              decidable={canDecide}
               error={error}
               close={() => setRejecting(false)}
               reject={(reason) => {
