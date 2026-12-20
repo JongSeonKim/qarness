@@ -524,6 +524,8 @@ const conflictSavedBy = 'reviewer@example.org'
 const conflictSavedAt = new Date(new Date().getFullYear(), 11, 15, 14, 20).toISOString()
 const conflictCase: CaseDetail = { ...rev2Case, savedByEmail: conflictSavedBy, savedAt: conflictSavedAt }
 const conflictToolDetail: ToolDetail = { ...rev2ToolDetail, savedByEmail: conflictSavedBy, savedAt: conflictSavedAt }
+const rev3Case: CaseDetail = { ...conflictCase, revision: 3, name: '리비전 3 검사' }
+const rev3ToolDetail: ToolDetail = { ...conflictToolDetail, revision: 3, name: '브라우저 3' }
 const staleTargets = [
   {
     kind: 'TC',
@@ -553,6 +555,14 @@ const staleTargets = [
 
 function staleNotice(kind: (typeof staleTargets)[number]['kind']) {
   return kind === 'TC' ? '편집하는 동안 이 TC가 바뀌었습니다' : '편집하는 동안 이 Tool이 바뀌었습니다'
+}
+
+function initialDetail(target: (typeof staleTargets)[number]) {
+  return target.kind === 'TC' ? caseOutput : toolDetailOutput
+}
+
+function latestDetail(target: (typeof staleTargets)[number]) {
+  return target.kind === 'TC' ? conflictCase : conflictToolDetail
 }
 
 test.each(staleTargets)(
@@ -767,6 +777,669 @@ test.each(staleTargets)(
     expect(name).toHaveValue('변경한 이름')
   },
 )
+
+test.each(staleTargets)(
+  '$kind 편집 경합 안내에서 바뀐 내용을 비교하고 닫으면 입력과 초점을 유지한다',
+  async (target) => {
+    let phase: 'initial' | 'held' = 'initial'
+    let detailReads = 0
+    let putRequests = 0
+    const readStarted = holdResponse()
+    const readHeld = holdResponse()
+    server.use(
+      http.get(endpoint(target.detailPath), async () => {
+        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        detailReads += 1
+        readStarted.release()
+        await readHeld.pending
+        return HttpResponse.json(latestDetail(target))
+      }),
+      http.put(endpoint(target.putPath), () => {
+        putRequests += 1
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }),
+    )
+    const { queryClient, input } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '초안 이름')
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+    const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+
+    phase = 'held'
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await readStarted.pending
+    expect(alert).toHaveFocus()
+    const compare = within(alert).getByRole('button', { name: '바뀐 내용 보기' })
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const discard = within(alert).getByRole('button', { name: '내 수정 버리기' })
+    expect(compare).toHaveAttribute('aria-disabled', 'true')
+    expect(overwrite).toHaveAttribute('aria-disabled', 'true')
+    expect(discard).not.toHaveAttribute('aria-disabled')
+    await input.click(compare)
+    await input.click(overwrite)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(putRequests).toBe(1)
+    expect(detailReads).toBe(1)
+
+    readHeld.release()
+    await waitFor(() => expect(alert).toHaveTextContent(resolved))
+    expect(compare).not.toHaveAttribute('aria-disabled')
+    expect(overwrite).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      await input.click(compare)
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByRole('heading', { name: '바뀐 내용 보기' })).toBeVisible()
+      expect(within(dialog).getByText('기준 저장 버전 rev.1 ↔ 현재 저장 버전 rev.2')).toBeVisible()
+      expect(within(dialog).getByRole('heading', { name: '이름', level: 3 })).toBeVisible()
+      expect(
+        within(dialog).getByRole('heading', { name: target.kind === 'TC' ? '단계' : '용도', level: 3 }),
+      ).toBeVisible()
+      expect(within(dialog).queryByText('초안 이름')).not.toBeInTheDocument()
+      expect(putRequests).toBe(1)
+      expect(detailReads).toBe(1)
+      await input.click(within(dialog).getByRole('button', { name: '닫기' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(compare).toHaveFocus()
+      expect(name).toHaveValue('초안 이름')
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  },
+)
+
+test.each(staleTargets)(
+  '$kind 편집 덮어쓰기는 화면의 값과 안내의 최신 버전을 보내고 요청 중 세 버튼과 입력을 잠근다',
+  async (target) => {
+    let phase: 'initial' | 'current' = 'initial'
+    const putHeld = holdResponse()
+    const savedBodies: Record<string, unknown>[] = []
+    server.use(
+      http.get(endpoint(target.detailPath), () =>
+        HttpResponse.json(phase === 'initial' ? initialDetail(target) : latestDetail(target)),
+      ),
+      http.put(endpoint(target.putPath), async ({ request }) => {
+        savedBodies.push((await request.json()) as Record<string, unknown>)
+        if (savedBodies.length === 1) {
+          return HttpResponse.json<ContractError>(
+            { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+            { status: 409 },
+          )
+        }
+        await putHeld.pending
+        return HttpResponse.json(latestDetail(target))
+      }),
+    )
+    const { queryClient, input, router } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '변경한 이름')
+    if (target.kind === 'TC') {
+      const outline = screen.getByLabelText('개요')
+      await input.clear(outline)
+      await input.type(outline, '고친 개요')
+      await input.click(screen.getByRole('checkbox', { name: '단독 실행' }))
+      const stepTitle = screen.getByLabelText('제목')
+      await input.clear(stepTitle)
+      await input.type(stepTitle, '고친 단계')
+    } else {
+      const purpose = screen.getByLabelText('용도')
+      await input.clear(purpose)
+      await input.type(purpose, '고친 용도')
+      const body = screen.getByLabelText('사용법')
+      await input.clear(body)
+      await input.type(body, '고친 사용법')
+      await input.click(screen.getByRole('combobox', { name: '실행에 필요한 브라우저' }))
+      await input.click(await screen.findByRole('option', { name: '필요' }))
+    }
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+    const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+    phase = 'current'
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await waitFor(() => expect(alert).toHaveTextContent(resolved))
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+
+    await input.dblClick(overwrite)
+    await waitFor(() => expect(savedBodies).toHaveLength(2))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(name).toHaveAttribute('readonly'))
+    for (const label of ['바뀐 내용 보기', '내 수정으로 덮어쓰기', '내 수정 버리기']) {
+      expect(within(alert).getByRole('button', { name: label })).toHaveAttribute('aria-disabled', 'true')
+    }
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    if (target.kind === 'TC') {
+      expect(screen.getByLabelText('개요')).toHaveAttribute('readonly')
+      expect(screen.getByLabelText('제목')).toHaveAttribute('readonly')
+    } else {
+      expect(screen.getByLabelText('용도')).toHaveAttribute('readonly')
+      expect(screen.getByLabelText('사용법')).toHaveAttribute('readonly')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(savedBodies).toHaveLength(2)
+
+    putHeld.release()
+    await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
+    expect(savedBodies[1]).toMatchObject({ expectedRevision: 2, name: '변경한 이름' })
+    if (target.kind === 'TC') {
+      expect(savedBodies[1]).toMatchObject({
+        outlineMarkdown: '고친 개요',
+        exclusiveRun: true,
+        steps: [{ title: '고친 단계', bodyMarkdown: '단계 내용', stepNo: 1 }],
+      })
+    } else {
+      expect(savedBodies[1]).toMatchObject({
+        purpose: '고친 용도',
+        requiresBrowserSession: true,
+        bodyMarkdown: '고친 사용법',
+      })
+    }
+  },
+)
+
+test.each(staleTargets)('$kind 편집 덮어쓰기 중 다시 경합하면 새로 읽은 버전으로만 저장한다', async (target) => {
+  type Phase = 'initial' | 'rev2' | 'rev3'
+  let phase: Phase = 'initial'
+  let holdNextRead = false
+  let detailReads = 0
+  const read3Started = holdResponse()
+  const read3Held = holdResponse()
+  const savedBodies: Record<string, unknown>[] = []
+  const rev3 = target.kind === 'TC' ? rev3Case : rev3ToolDetail
+  const rev2 = target.kind === 'TC' ? conflictCase : conflictToolDetail
+  server.use(
+    http.get(endpoint(target.detailPath), async () => {
+      if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+      detailReads += 1
+      if (phase === 'rev3' && holdNextRead) {
+        read3Started.release()
+        await read3Held.pending
+        return HttpResponse.json(rev3)
+      }
+      return HttpResponse.json(phase === 'rev2' ? rev2 : rev3)
+    }),
+    http.put(endpoint(target.putPath), async ({ request }) => {
+      savedBodies.push((await request.json()) as Record<string, unknown>)
+      if (savedBodies.length <= 2) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }
+      return HttpResponse.json(rev3)
+    }),
+  )
+  const { queryClient, input, router } = show(target.path)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '변경한 이름')
+  const save = screen.getByRole('button', { name: '저장' })
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+
+  phase = 'rev2'
+  await input.click(save)
+  const alert = await screen.findByRole('alert')
+  await waitFor(() => expect(alert).toHaveTextContent(resolved))
+  phase = 'rev3'
+  refocus()
+  await waitFor(() => expect(queryClient.getQueryData<{ revision: number }>(target.detailQueryKey)?.revision).toBe(3))
+  await input.click(within(alert).getByRole('button', { name: '바뀐 내용 보기' }))
+  const firstDialog = await screen.findByRole('dialog')
+  expect(within(firstDialog).getByText('기준 저장 버전 rev.1 ↔ 현재 저장 버전 rev.2')).toBeVisible()
+  await input.click(within(firstDialog).getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(within(alert).getByRole('button', { name: '바뀐 내용 보기' })).toHaveFocus()
+
+  holdNextRead = true
+  await input.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }))
+  await waitFor(() => expect(savedBodies).toHaveLength(2))
+  expect(savedBodies[1]).toMatchObject({ expectedRevision: 2 })
+  await read3Started.pending
+  await waitFor(() => expect(alert).toHaveFocus())
+  const compareAfterStale = within(alert).getByRole('button', { name: '바뀐 내용 보기' })
+  const overwriteAfterStale = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  expect(compareAfterStale).toHaveAttribute('aria-disabled', 'true')
+  expect(overwriteAfterStale).toHaveAttribute('aria-disabled', 'true')
+  await input.click(compareAfterStale)
+  await input.click(overwriteAfterStale)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(savedBodies).toHaveLength(2)
+
+  read3Held.release()
+  await waitFor(() => expect(compareAfterStale).not.toHaveAttribute('aria-disabled'))
+  await input.click(compareAfterStale)
+  const secondDialog = await screen.findByRole('dialog')
+  expect(within(secondDialog).getByText('기준 저장 버전 rev.1 ↔ 현재 저장 버전 rev.3')).toBeVisible()
+  await input.click(within(secondDialog).getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(detailReads).toBeGreaterThanOrEqual(3)
+
+  await input.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }))
+  await waitFor(() => expect(savedBodies).toHaveLength(3))
+  expect(savedBodies[2]).toMatchObject({ expectedRevision: 3, name: '변경한 이름' })
+  await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
+  expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2, 3])
+})
+
+test('TC 덮어쓰기는 최신 버전에 없는 단계의 stepNo를 빼고 나머지는 유지한다', async () => {
+  const initial: CaseDetail = {
+    ...caseOutput,
+    steps: [
+      { stepNo: 1, title: '첫 단계', bodyMarkdown: '본문1' },
+      { stepNo: 2, title: '둘째 단계', bodyMarkdown: '본문2' },
+    ],
+  }
+  const latest: CaseDetail = {
+    ...conflictCase,
+    steps: [
+      { stepNo: 1, title: '새 단계', bodyMarkdown: '새 단계 내용' },
+      { stepNo: 3, title: '셋째 단계', bodyMarkdown: '본문3' },
+    ],
+  }
+  let phase: 'initial' | 'current' = 'initial'
+  const savedBodies: { expectedRevision: number; steps: Record<string, unknown>[] }[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () =>
+      HttpResponse.json(phase === 'initial' ? initial : latest),
+    ),
+    http.put(endpoint(`/projects/${project.id}/test-cases/${item.id}`), async ({ request }) => {
+      savedBodies.push((await request.json()) as { expectedRevision: number; steps: Record<string, unknown>[] })
+      if (savedBodies.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }
+      return HttpResponse.json(latest)
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${item.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).toBeVisible()
+  expect(await screen.findByRole('button', { name: '둘째 단계' })).toBeVisible()
+  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+  phase = 'current'
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  await waitFor(() => expect(alert).toHaveTextContent(resolved))
+  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(2))
+  expect(savedBodies[1]?.expectedRevision).toBe(2)
+  expect(savedBodies[1]?.steps).toEqual([
+    { title: '첫 단계', bodyMarkdown: '본문1', stepNo: 1 },
+    { title: '둘째 단계', bodyMarkdown: '본문2' },
+  ])
+  expect(savedBodies[1]?.steps[1]).not.toHaveProperty('stepNo')
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+})
+
+test.each(staleTargets)(
+  '$kind 내 수정 버리기는 쓰지 않고 rev 없는 최신 상세로 가며 다시 편집하면 최신 값과 기준으로 채운다',
+  async (target) => {
+    let phase: 'initial' | 'current' = 'initial'
+    let putRequests = 0
+    server.use(
+      http.get(endpoint(target.detailPath), () =>
+        HttpResponse.json(phase === 'initial' ? initialDetail(target) : latestDetail(target)),
+      ),
+      http.put(endpoint(target.putPath), () => {
+        putRequests += 1
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }),
+    )
+    const { queryClient, input, router } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '버릴 이름')
+    phase = 'current'
+    await input.click(screen.getByRole('button', { name: '저장' }))
+    const alert = await screen.findByRole('alert')
+    const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+    await waitFor(() => expect(alert).toHaveTextContent(resolved))
+    const discard = within(alert).getByRole('button', { name: '내 수정 버리기' })
+    expect(discard).not.toHaveAttribute('aria-disabled')
+    await input.click(discard)
+    const detailPathname = target.kind === 'TC' ? `/tcs/${item.id}` : `/tools/${tool.id}`
+    await waitFor(() => expect(router.state.location.pathname).toBe(detailPathname))
+    expect(putRequests).toBe(1)
+    expect(new URLSearchParams(router.state.location.searchStr).get('rev')).toBeNull()
+    expect(new URLSearchParams(router.state.location.searchStr).get('project')).toBe(project.key)
+    const latestName = target.kind === 'TC' ? conflictCase.name : conflictToolDetail.name
+    expect(await screen.findByRole('heading', { name: latestName, level: 1 })).toBeVisible()
+    expect(putRequests).toBe(1)
+    await input.click(screen.getByRole('link', { name: '편집' }))
+    const editHeading = target.kind === 'TC' ? `${item.key} ${latestName} 편집` : `${latestName} 편집`
+    expect(await screen.findByRole('heading', { name: editHeading, level: 1 })).toBeVisible()
+    expect(screen.getByText('기준 rev.2')).toBeVisible()
+    expect(screen.getByLabelText('이름')).toHaveValue(latestName)
+    if (target.kind === 'TC') {
+      expect(screen.getByLabelText('개요')).toHaveValue(conflictCase.outlineMarkdown)
+    } else {
+      expect(screen.getByLabelText('용도')).toHaveValue(conflictToolDetail.purpose)
+      expect(screen.getByLabelText('사용법')).toHaveValue(conflictToolDetail.bodyMarkdown)
+    }
+    expect(putRequests).toBe(1)
+  },
+)
+
+test.each(staleTargets)(
+  '$kind 편집은 최신 버전 읽기 실패 뒤 다시 시도로 읽고 읽는 동안 덮어쓰기를 막는다',
+  async (target) => {
+    let phase: 'initial' | 'fail' | 'retry' = 'initial'
+    let reads = 0
+    let putRequests = 0
+    const retryStarted = holdResponse()
+    const retryHeld = holdResponse()
+    server.use(
+      http.get(endpoint(target.detailPath), async () => {
+        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        reads += 1
+        if (phase === 'fail') {
+          return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+        }
+        retryStarted.release()
+        await retryHeld.pending
+        return HttpResponse.json(latestDetail(target))
+      }),
+      http.put(endpoint(target.putPath), () => {
+        putRequests += 1
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }),
+    )
+    const { queryClient, input } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '변경한 이름')
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+    const fallback = '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
+    const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+
+    phase = 'fail'
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await waitFor(() => expect(reads).toBe(1))
+    expect(alert).toHaveTextContent(fallback)
+    expect(alert).toHaveAccessibleDescription(fallback)
+    expect(alert).toHaveFocus()
+    expect(await screen.findByText('최신 저장 버전을 불러오지 못했습니다.')).toBeVisible()
+    expect(within(alert).queryByRole('button', { name: '바뀐 내용 보기' })).not.toBeInTheDocument()
+    const retry = within(alert).getByRole('button', { name: '다시 시도' })
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    expect(overwrite).toHaveAttribute('aria-disabled', 'true')
+    expect(within(alert).getByRole('button', { name: '내 수정 버리기' })).not.toHaveAttribute('aria-disabled')
+    await input.click(overwrite)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(putRequests).toBe(1)
+
+    phase = 'retry'
+    await input.click(retry)
+    await retryStarted.pending
+    expect(reads).toBe(2)
+    await waitFor(() => expect(retry).toHaveAttribute('aria-disabled', 'true'))
+    await input.click(retry)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(reads).toBe(2)
+    retryHeld.release()
+    await waitFor(() => expect(alert).toHaveTextContent(resolved))
+    expect(screen.queryByText('최신 저장 버전을 불러오지 못했습니다.')).not.toBeInTheDocument()
+    expect(within(alert).getByRole('button', { name: '바뀐 내용 보기' })).not.toHaveAttribute('aria-disabled')
+    expect(overwrite).not.toHaveAttribute('aria-disabled')
+  },
+)
+
+const refusalCases = staleTargets.flatMap((target) =>
+  [
+    { status: 403, code: 'FORBIDDEN', message: '이 화면에 접근할 권한이 없습니다.' },
+    { status: 404, code: 'NOT_FOUND', message: '프로젝트 또는 항목을 찾을 수 없습니다.' },
+  ].map((refusal) => ({ ...target, ...refusal })),
+)
+
+test.each(refusalCases)(
+  '$kind 편집의 최신 버전 읽기 $code는 권한 안내만 보이고 다시 시도와 덮어쓰기를 막는다',
+  async (target) => {
+    let phase: 'initial' | 'refused' = 'initial'
+    let reads = 0
+    let putRequests = 0
+    server.use(
+      http.get(endpoint(target.detailPath), () => {
+        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        reads += 1
+        return HttpResponse.json<ContractError>(
+          { code: target.code, reason: target.code, retryable: false },
+          { status: target.status },
+        )
+      }),
+      http.put(endpoint(target.putPath), () => {
+        putRequests += 1
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }),
+    )
+    const { queryClient, input } = show(target.path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '변경한 이름')
+    const save = screen.getByRole('button', { name: '저장' })
+    await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+
+    phase = 'refused'
+    await input.click(save)
+    const alert = await screen.findByRole('alert')
+    await waitFor(() => expect(reads).toBe(1))
+    expect(await within(alert).findByText(target.message)).toBeVisible()
+    expect(within(alert).queryByText('최신 저장 버전을 불러오지 못했습니다.')).not.toBeInTheDocument()
+    expect(within(alert).queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
+    expect(within(alert).queryByRole('button', { name: '바뀐 내용 보기' })).not.toBeInTheDocument()
+    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    expect(overwrite).toHaveAttribute('aria-disabled', 'true')
+    expect(within(alert).getByRole('button', { name: '내 수정 버리기' })).not.toHaveAttribute('aria-disabled')
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    await input.click(overwrite)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(putRequests).toBe(1)
+    expect(name).toHaveValue('변경한 이름')
+  },
+)
+
+test.each(staleTargets)('$kind 편집 덮어쓰기의 빈칸 검사는 요청하지 않고 안내와 다른 입력을 남긴다', async (target) => {
+  let phase: 'initial' | 'current' = 'initial'
+  const savedBodies: Record<string, unknown>[] = []
+  server.use(
+    http.get(endpoint(target.detailPath), () =>
+      HttpResponse.json(phase === 'initial' ? initialDetail(target) : latestDetail(target)),
+    ),
+    http.put(endpoint(target.putPath), async ({ request }) => {
+      savedBodies.push((await request.json()) as Record<string, unknown>)
+      if (savedBodies.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }
+      return HttpResponse.json(latestDetail(target))
+    }),
+  )
+  const { queryClient, input } = show(target.path)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '변경한 이름')
+  if (target.kind === 'TC') {
+    await input.clear(screen.getByLabelText('개요'))
+    await input.type(screen.getByLabelText('개요'), '고친 개요')
+  } else {
+    await input.clear(screen.getByLabelText('용도'))
+    await input.type(screen.getByLabelText('용도'), '고친 용도')
+  }
+  phase = 'current'
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+  await waitFor(() => expect(alert).toHaveTextContent(resolved))
+  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+  await input.clear(name)
+  await input.click(overwrite)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(savedBodies).toHaveLength(1)
+  expect(name).toHaveFocus()
+  expect(screen.getByText('이름을 입력하세요')).toBeVisible()
+  expect(alert).toHaveTextContent(resolved)
+  expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
+  expect(overwrite).not.toHaveAttribute('aria-disabled')
+  if (target.kind === 'TC') {
+    expect(screen.getByLabelText('개요')).toHaveValue('고친 개요')
+  } else {
+    expect(screen.getByLabelText('용도')).toHaveValue('고친 용도')
+  }
+})
+
+test.each(staleTargets)('$kind 편집 덮어쓰기가 503이면 안내와 입력을 남기고 다시 누를 수 있다', async (target) => {
+  let phase: 'initial' | 'current' = 'initial'
+  const savedBodies: Record<string, unknown>[] = []
+  server.use(
+    http.get(endpoint(target.detailPath), () =>
+      HttpResponse.json(phase === 'initial' ? initialDetail(target) : latestDetail(target)),
+    ),
+    http.put(endpoint(target.putPath), async ({ request }) => {
+      savedBodies.push((await request.json()) as Record<string, unknown>)
+      if (savedBodies.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }
+      if (savedBodies.length === 2) {
+        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      }
+      return HttpResponse.json(latestDetail(target))
+    }),
+  )
+  const { queryClient, input, router } = show(target.path)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: target.heading, level: 1 })).toBeVisible()
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '변경한 이름')
+  phase = 'current'
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+  await waitFor(() => expect(alert).toHaveTextContent(resolved))
+  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(2))
+  expect(await screen.findByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  expect(alert).toHaveTextContent(resolved)
+  expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
+  expect(name).toHaveValue('변경한 이름')
+  expect(savedBodies[1]).toMatchObject({ expectedRevision: 2, name: '변경한 이름' })
+  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(3))
+  expect(savedBodies[2]).toMatchObject({ expectedRevision: 2, name: '변경한 이름' })
+  await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
+})
+
+test('Tool 편집 덮어쓰기의 이름 중복은 이름 칸에 붙이고 안내를 남긴 채 다시 누를 수 있다', async () => {
+  let phase: 'initial' | 'current' = 'initial'
+  const savedBodies: Record<string, unknown>[] = []
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools/${tool.id}`), () =>
+      HttpResponse.json(phase === 'initial' ? toolDetailOutput : conflictToolDetail),
+    ),
+    http.put(endpoint(`/projects/${project.id}/tools/${tool.id}`), async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      savedBodies.push(body)
+      if (savedBodies.length === 1) {
+        return HttpResponse.json<ContractError>(
+          { code: 'STALE_REVISION', reason: 'Stale revision', retryable: false },
+          { status: 409 },
+        )
+      }
+      if (body.name === '이미 있는 이름') {
+        return HttpResponse.json<ContractError>(
+          { code: 'TOOL_NAME_TAKEN', reason: 'Tool name taken', retryable: false },
+          { status: 409 },
+        )
+      }
+      return HttpResponse.json(conflictToolDetail)
+    }),
+  )
+  const { queryClient, input, router } = show(`/tools/${tool.id}/edit?project=${project.key}`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '이미 있는 이름')
+  phase = 'current'
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const alert = await screen.findByRole('alert')
+  const resolved = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
+  await waitFor(() => expect(alert).toHaveTextContent(resolved))
+  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(2))
+  expect(await screen.findByText('이 프로젝트에 같은 이름의 Tool 정의가 있습니다.')).toBeVisible()
+  expect(name).toHaveAttribute('aria-invalid', 'true')
+  expect(name).toHaveAttribute('aria-describedby', 'tool-name-error')
+  await waitFor(() => expect(name).toHaveFocus())
+  expect(alert).toHaveTextContent(resolved)
+  expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
+  expect(screen.queryByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).not.toBeInTheDocument()
+  expect(overwrite).not.toHaveAttribute('aria-disabled')
+
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(3))
+  expect(savedBodies[2]).toMatchObject({ expectedRevision: 2, name: '이미 있는 이름' })
+  await input.clear(name)
+  await input.type(name, '고친 이름')
+  await input.click(overwrite)
+  await waitFor(() => expect(savedBodies).toHaveLength(4))
+  expect(savedBodies[3]).toMatchObject({ expectedRevision: 2, name: '고친 이름' })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+})
 
 test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async () => {
   let revision = 1

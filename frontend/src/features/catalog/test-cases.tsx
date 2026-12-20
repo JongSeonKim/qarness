@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useRef, useState } from 'react'
 
 import { caseDetail, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseDetail, CurrentUser, ProjectView } from '@/api/schema.gen'
+import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage } from '@/features/catalog/catalog-edit-page'
-import { BaseRevision, CatalogCard, type CatalogConflict, CatalogForm } from '@/features/catalog/catalog-form'
+import { BaseRevision, CatalogCard, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
@@ -29,23 +30,6 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   const [outlinePreview, setOutlinePreview] = useState(false)
   const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
   const [nameError, setNameError] = useState(false)
-  const [conflict, setConflict] = useState<CatalogConflict<CaseDetail> | null>(null)
-  const conflictRequest = useRef<AbortController | null>(null)
-  useEffect(() => () => conflictRequest.current?.abort(), [])
-
-  function handleStale() {
-    if (!initial) return false
-    conflictRequest.current?.abort()
-    const controller = new AbortController()
-    conflictRequest.current = controller
-    setConflict({ baseRevision: initial.revision })
-    void caseDetail(project.id, initial.id, controller.signal)
-      .then((current) => {
-        if (!controller.signal.aborted) setConflict((old) => (old ? { ...old, current } : old))
-      })
-      .catch(() => undefined)
-    return true
-  }
 
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -69,33 +53,47 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     return stepsValid
   }
 
-  function save(form: FormData) {
+  function save(form: FormData, latest?: CaseDetail) {
+    const steps = stepEditor.current?.getSteps() ?? []
+    const keptStepNos = latest ? new Set(latest.steps.map((step) => step.stepNo)) : null
     const input = {
       name,
       outlineMarkdown: outline,
       exclusiveRun: exclusive,
-      steps: stepEditor.current?.getSteps() ?? [],
+      steps: keptStepNos
+        ? steps.map((step) =>
+            typeof step.stepNo === 'number' && !keptStepNos.has(step.stepNo)
+              ? { title: step.title, bodyMarkdown: step.bodyMarkdown }
+              : step,
+          )
+        : steps,
       toolIds: form.getAll('tool').map(String),
     }
     return initial
-      ? editCase(project.id, initial.id, { ...input, expectedRevision: initial.revision })
+      ? editCase(project.id, initial.id, { ...input, expectedRevision: latest?.revision ?? initial.revision })
       : createCase(project.id, input)
   }
 
   return (
-    <CatalogForm
+    <CatalogForm<CaseDetail>
       title={initial ? `${initial.key} ${initial.name} 편집` : '새 TC'}
       kind="tc"
       project={project}
+      itemId={initial?.id}
       creating={!initial}
+      baseRevision={initial?.revision}
+      loadLatest={initial ? (signal) => caseDetail(project.id, initial.id, signal) : undefined}
+      compare={
+        initial
+          ? (latest) => <DefinitionDiff kind="tc" before={initial} after={latest} tools={available.data} />
+          : undefined
+      }
       save={save}
       refresh={[testCases(userId, project.id).queryKey, projectList(userId).queryKey]}
       validate={validate}
       noValidate
       saveDisabled={available.data === undefined}
       loadError={toolsRefusal ? available.error : undefined}
-      conflict={conflict}
-      onStaleRevision={handleStale}
     >
       {(saving) => (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
