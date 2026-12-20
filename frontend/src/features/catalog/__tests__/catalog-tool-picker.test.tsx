@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { tools } from '@/api/catalog'
 import type { ContractError, ToolListItem } from '@/api/schema.gen'
@@ -42,10 +42,10 @@ function captureFocusoutOnRemoval() {
     dispatch(this)
     return remove.call(this)
   })
-  return () => {
+  onTestFinished(() => {
     removeChildSpy.mockRestore()
     removeSpy.mockRestore()
-  }
+  })
 }
 
 test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리에 오류와 다시 시도를 보이고 저장을 막는다', async () => {
@@ -189,14 +189,9 @@ test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드�
   const area = screen.getByText('참조 Tool').closest('fieldset')
   if (!area) throw new Error('참조 Tool 영역을 찾지 못했습니다.')
   expect(area).toHaveFocus()
-  const restore = captureFocusoutOnRemoval()
-  act(() => {
-    queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
-  })
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
-  restore()
+  captureFocusoutOnRemoval()
   held.release()
-  await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('success'))
+  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
   expect(screen.getByLabelText('이름')).toHaveFocus()
 })
 
@@ -713,12 +708,11 @@ test('다시 읽은 Tool 목록이 비어도 고른 ID가 있으면 카드와 �
   expect(screen.getByText(savedId)).toBeVisible()
 
   chip.focus()
-  const restore = captureFocusoutOnRemoval()
+  captureFocusoutOnRemoval()
   act(() => {
     fireEvent.click(chip)
   })
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
-  restore()
   expect(screen.queryByRole('button', { name: `${savedId} 빼기` })).not.toBeInTheDocument()
   const form = screen.getByRole('button', { name: '저장' }).closest('form')
   expect(form?.contains(document.activeElement)).toBe(true)
@@ -748,8 +742,9 @@ test('다시 읽은 Tool 목록이 비어도 저장 요청에 고른 ID가 남�
 })
 
 test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초점이 문서로 빠지지 않는다', async () => {
+  let rows = [tool]
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(rows)),
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
   )
   const { queryClient, input } = show(`/tcs/${item.id}/edit?project=${project.key}`)
@@ -760,12 +755,10 @@ test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초�
   expect(search).toHaveFocus()
   expect(screen.getByRole('listbox', { name: '참조 Tool' })).toBeVisible()
 
-  const restore = captureFocusoutOnRemoval()
-  act(() => {
-    queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
-  })
+  captureFocusoutOnRemoval()
+  rows = []
+  visibilityRefetch()
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
-  restore()
   expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('이름')).toHaveFocus()
   expect(document.activeElement).not.toBe(document.body)
@@ -947,8 +940,9 @@ test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 �
 })
 
 test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 사라지면 초점을 옮기지 않는다', async () => {
+  let rows = [tool]
   server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([tool])),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(rows)),
     http.get(endpoint(`/projects/${project.id}/test-cases/${item.id}`), () => HttpResponse.json(caseOutput)),
   )
   const { queryClient } = show(`/tcs/${item.id}/edit?project=${project.key}`)
@@ -960,9 +954,8 @@ test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 
   await act(async () => {
     await Promise.resolve()
   })
-  act(() => {
-    queryClient.setQueryData(tools(user.id, project.id).queryKey, [])
-  })
+  rows = []
+  visibilityRefetch()
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
   expect(document.activeElement).toBe(document.body)
   expect(screen.getByLabelText('이름')).not.toHaveFocus()
