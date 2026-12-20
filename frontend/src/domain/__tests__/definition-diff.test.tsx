@@ -4,7 +4,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test } from 'vitest'
 
 import type { CaseDetail, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
-import { DefinitionDiff } from '@/features/catalog/definition-diff'
+import { DefinitionDiff } from '@/domain/definition-diff'
 
 afterEach(cleanup)
 
@@ -142,7 +142,7 @@ test.each<{
     beforeText: 'S1 취소 전 재고 확인',
     afterText: 'S1 취소 전 재고 세기',
   },
-])('TC 단계 $label은(는) $title로 보여 준다', ({ before, after, title, beforeText, afterText }) => {
+])('TC 단계 $label 결과는 $title로 보여 준다', ({ before, after, title, beforeText, afterText }) => {
   render(
     <DefinitionDiff
       kind="tc"
@@ -200,9 +200,37 @@ test('공통 단계의 상대 순서가 바뀌면 전후의 보이는 순서 목
 
   expect(fieldTitles()).toEqual(['단계 순서'])
   expect(screen.getByText('S1 첫 제목').closest('del')).toBeVisible()
-  expect(screen.getByText('S2 첫 제목').closest('ins')).toBeVisible()
+  expect(screen.getByText('S2 첫 제목 (변경 전 S1)').closest('ins')).toBeVisible()
   expect(screen.getByText('S2 둘째 제목').closest('del')).toBeVisible()
-  expect(screen.getByText('S1 둘째 제목').closest('ins')).toBeVisible()
+  expect(screen.getByText('S1 둘째 제목 (변경 전 S2)').closest('ins')).toBeVisible()
+})
+
+test('제목이 같은 단계끼리 자리를 바꾸면 변경 후 줄에 이전 번호를 붙인다', () => {
+  const before: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 1, title: '재시도', bodyMarkdown: '본문' },
+      { stepNo: 2, title: '재시도', bodyMarkdown: '본문' },
+    ],
+  }
+  const after: CaseDetail = {
+    ...baseCase,
+    steps: [
+      { stepNo: 2, title: '재시도', bodyMarkdown: '본문' },
+      { stepNo: 1, title: '재시도', bodyMarkdown: '본문' },
+    ],
+  }
+  render(<DefinitionDiff kind="tc" before={before} after={after} tools={tools} />)
+
+  expect(fieldTitles()).toEqual(['단계 순서'])
+  const beforeBox = screen.getByRole('heading', { name: '변경 전', level: 4 }).closest('section')
+  const afterBox = screen.getByRole('heading', { name: '변경 후', level: 4 }).closest('section')
+  expect(beforeBox).not.toBeNull()
+  expect(afterBox).not.toBeNull()
+  expect(within(beforeBox!).getByText('S1 재시도').closest('del')).toBeVisible()
+  expect(within(beforeBox!).getByText('S2 재시도').closest('del')).toBeVisible()
+  expect(within(afterBox!).getByText('S1 재시도 (변경 전 S2)').closest('ins')).toBeVisible()
+  expect(within(afterBox!).getByText('S2 재시도 (변경 전 S1)').closest('ins')).toBeVisible()
 })
 
 test('stepNo와 보이는 순서가 달라도 바뀐 단계는 각 버전에서 보이는 순서로 적는다', () => {

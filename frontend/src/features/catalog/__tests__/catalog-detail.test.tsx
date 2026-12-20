@@ -237,11 +237,25 @@ test('rev가 없거나 잘못됐으면 현재 버전을 연다', async () => {
     }),
   )
   for (const suffix of ['', '&rev=0', '&rev=-1', '&rev=abc', '&rev=1.5']) {
+    requested.length = 0
     const path = `/tcs/${caseId}?project=${project.key}${suffix}`
     const current = show(path)
     await waitForProjects(current.queryClient, user.id)
     expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
-    expect(requested[0]).toBeNull()
+    await waitFor(() =>
+      expect(current.queryClient.getQueryState(['catalog-detail', user.id, project.id, 'tc', caseId, 2])?.status).toBe(
+        'success',
+      ),
+    )
+    await waitFor(() =>
+      expect(current.queryClient.getQueryState(['catalog-detail', user.id, project.id, 'tc', caseId, 3])?.status).toBe(
+        'success',
+      ),
+    )
+    const invalid = suffix ? suffix.slice('&rev='.length) : null
+    if (invalid !== null) expect(requested).not.toContain(invalid)
+    expect(requested).toContain(null)
+    expect(requested.every((rev) => rev === null || rev === '2' || rev === '3')).toBe(true)
     current.view.unmount()
     cleanup()
   }
@@ -603,7 +617,7 @@ test('저장 버전은 최신순 항목을 보이고 고른 버전의 정의를 
   await waitFor(() => expect(searchParams(router).get('rev')).toBe('3'))
 })
 
-test('주소에 rev가 없어도 현재 버전 항목을 고르면 주소에 rev를 쓴다', async () => {
+test('주소에 rev가 없을 때 이미 고른 현재 버전 항목을 다시 골라도 주소에 rev를 붙이지 않는다', async () => {
   const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
@@ -614,6 +628,29 @@ test('주소에 rev가 없어도 현재 버전 항목을 고르면 주소에 rev
   await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
   const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
   await input.click(within(listbox).getByRole('option', { name: 'rev.3 (현재)' }))
+  await waitFor(() => expect(screen.queryByRole('listbox', { name: '저장 버전' })).not.toBeInTheDocument())
+  expect(searchParams(router).get('rev')).toBeNull()
+  expect(searchParams(router).get('project')).toBe(project.key)
+  expect(screen.getByRole('combobox', { name: '저장 버전' })).toHaveFocus()
+})
+
+test('이전 버전에서 현재 버전을 고르면 주소에 현재 번호를 쓴다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      return HttpResponse.json(rev === '2' ? caseDetail({ revision: 2, name: '두 번째 버전' }) : caseDetail())
+    }),
+  )
+  const { queryClient, input, router } = show(`/tcs/${caseId}?project=${project.key}&rev=2`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  const listbox = await screen.findByRole('listbox', { name: '저장 버전' })
+  await input.click(within(listbox).getByRole('option', { name: 'rev.3 (현재)' }))
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
   await waitFor(() => expect(searchParams(router).get('rev')).toBe('3'))
   expect(searchParams(router).get('project')).toBe(project.key)
 })
@@ -1002,3 +1039,169 @@ test.each([
   expect(screen.queryByRole('heading', { name: '저장 버전 비교' })).not.toBeInTheDocument()
   expect(screen.queryByRole('combobox', { name: '비교 기준 버전' })).not.toBeInTheDocument()
 })
+
+test.each([
+  {
+    label: 'TC',
+    kind: 'tc' as const,
+    itemId: caseId,
+    path: `/tcs/${caseId}?project=${project.key}&rev=3`,
+    detailPath: `/projects/${project.id}/test-cases/${caseId}`,
+    detail: (rev: string | null) => (rev === '2' ? caseDetail({ revision: 2, name: '두 번째 버전' }) : caseDetail()),
+    targetRevision: 2,
+    targetName: '두 번째 버전',
+  },
+  {
+    label: 'Tool',
+    kind: 'tool' as const,
+    itemId: toolId,
+    path: `/tools/${toolId}?project=${project.key}&rev=2`,
+    detailPath: `/projects/${project.id}/tools/${toolId}`,
+    detail: (rev: string | null) => (rev === '1' ? toolDetail({ revision: 1, name: '이전 Tool 이름' }) : toolDetail()),
+    targetRevision: 1,
+    targetName: '이전 Tool 이름',
+  },
+])(
+  '$label 상세에서 이미 읽은 버전을 키보드로 고르면 목록이 닫히고 초점이 저장 버전에 있다',
+  async ({ kind, itemId, path, detailPath, detail, targetRevision, targetName }) => {
+    server.use(
+      http.get(endpoint(detailPath), ({ request }) => {
+        const rev = new URL(request.url).searchParams.get('rev')
+        return HttpResponse.json(detail(rev))
+      }),
+    )
+    const { queryClient, input, router } = show(path)
+    await waitForProjects(queryClient, user.id)
+    expect(
+      await screen.findByRole('heading', {
+        name: targetName === '이전 Tool 이름' ? toolItem.name : caseItem.name,
+        level: 1,
+      }),
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryState(['catalog-detail', user.id, project.id, kind, itemId, targetRevision])?.status,
+      ).toBe('success'),
+    )
+
+    const select = screen.getByRole('combobox', { name: '저장 버전' })
+    select.focus()
+    await input.keyboard('{Enter}')
+    expect(await screen.findByRole('listbox', { name: '저장 버전' })).toBeVisible()
+    await input.keyboard('{ArrowDown}')
+    await input.keyboard('{Enter}')
+
+    expect(await screen.findByRole('heading', { name: targetName, level: 1 })).toBeVisible()
+    await waitFor(() => expect(searchParams(router).get('rev')).toBe(String(targetRevision)))
+    expect(screen.queryByRole('listbox', { name: '저장 버전' })).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '저장 버전' })).toHaveFocus()
+  },
+)
+
+test('처음 읽는 버전을 고르는 동안 스크롤이 맨 위로 가도 새 정의가 보이면 원래 위치로 돌아온다', async () => {
+  const started = holdResponse()
+  const held = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), async ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '2') {
+        started.release()
+        await held.pending
+        return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      }
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  const main = document.querySelector<HTMLElement>('main[data-scroll-restoration-id="main"]')
+  expect(main).not.toBeNull()
+  main!.scrollTop = 200
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  await input.click(await screen.findByRole('option', { name: 'rev.2' }))
+  await started.pending
+  main!.scrollTop = 0
+  held.release()
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  await waitFor(() => expect(main!.scrollTop).toBe(200))
+})
+
+test('새 정의를 기다리는 동안 사용자가 스크롤했으면 위치를 되돌리지 않는다', async () => {
+  const started = holdResponse()
+  const held = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), async ({ request }) => {
+      const rev = new URL(request.url).searchParams.get('rev')
+      if (rev === '2') {
+        started.release()
+        await held.pending
+        return HttpResponse.json(caseDetail({ revision: 2, name: '두 번째 버전' }))
+      }
+      return HttpResponse.json(caseDetail())
+    }),
+  )
+  const { queryClient, input } = show(`/tcs/${caseId}?project=${project.key}&rev=3`)
+  await waitForProjects(queryClient, user.id)
+  expect(await screen.findByRole('heading', { name: caseItem.name, level: 1 })).toBeVisible()
+  await waitFor(() =>
+    expect(queryClient.getQueryState(testCases(user.id, project.id).queryKey)?.status).toBe('success'),
+  )
+  const main = document.querySelector<HTMLElement>('main[data-scroll-restoration-id="main"]')
+  expect(main).not.toBeNull()
+  main!.scrollTop = 200
+
+  await input.click(screen.getByRole('combobox', { name: '저장 버전' }))
+  await input.click(await screen.findByRole('option', { name: 'rev.2' }))
+  await started.pending
+  main!.scrollTop = 0
+  act(() => {
+    window.dispatchEvent(new Event('wheel'))
+  })
+  held.release()
+  expect(await screen.findByRole('heading', { name: '두 번째 버전', level: 1 })).toBeVisible()
+  expect(main!.scrollTop).toBe(0)
+})
+
+test.each([
+  {
+    label: 'TC',
+    kind: 'tc',
+    itemId: caseId,
+    path: `/tcs/${caseId}?project=${project.key}&rev=1&from=1&to=3`,
+    detailPath: `/projects/${project.id}/test-cases/${caseId}`,
+    detail: (rev: string | null) => (rev === '1' ? caseDetail({ revision: 1, name: '첫 번째 버전' }) : caseDetail()),
+    field: '이름',
+  },
+  {
+    label: 'Tool',
+    kind: 'tool',
+    itemId: toolId,
+    path: `/tools/${toolId}?project=${project.key}&rev=1&from=1&to=2`,
+    detailPath: `/projects/${project.id}/tools/${toolId}`,
+    detail: (rev: string | null) => (rev === '1' ? toolDetail({ revision: 1, purpose: '이전 용도' }) : toolDetail()),
+    field: '용도',
+  },
+])(
+  '$label 상세는 이미 읽은 버전을 비교 조회로 다시 요청하지 않는다',
+  async ({ kind, itemId, path, detailPath, detail, field }) => {
+    const requested: (string | null)[] = []
+    server.use(
+      http.get(endpoint(detailPath), ({ request }) => {
+        const rev = new URL(request.url).searchParams.get('rev')
+        requested.push(rev)
+        return HttpResponse.json(detail(rev))
+      }),
+    )
+    const { queryClient } = show(path)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('heading', { name: field, level: 3 })).toBeVisible()
+    const cached = queryClient.getQueryState(['catalog-detail', user.id, project.id, kind, itemId, 1])
+    expect(cached?.status).toBe('success')
+    expect(requested.filter((rev) => rev === '1')).toHaveLength(1)
+  },
+)

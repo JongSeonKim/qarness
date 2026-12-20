@@ -37,7 +37,7 @@ function stepDiffs(before: StepView[], after: StepView[]) {
       diffs.push({
         key: `step-added-${step.stepNo}`,
         title: '추가된 단계',
-        before: '(빈 줄)',
+        before: '',
         after: stepText(step, index),
       })
     } else if (old.step.title !== step.title || old.step.bodyMarkdown !== step.bodyMarkdown) {
@@ -55,17 +55,24 @@ function stepDiffs(before: StepView[], after: StepView[]) {
       key: `step-removed-${step.stepNo}`,
       title: '삭제된 단계',
       before: stepText(step, index),
-      after: '(빈 줄)',
+      after: '',
     })
   }
   const beforeCommon = before.map((step, index) => ({ step, index })).filter(({ step }) => afterByNo.has(step.stepNo))
   const afterCommon = after.map((step, index) => ({ step, index })).filter(({ step }) => beforeByNo.has(step.stepNo))
   if (beforeCommon.some((entry, index) => entry.step.stepNo !== afterCommon[index]?.step.stepNo)) {
+    const beforeIndex = new Map(beforeCommon.map((entry) => [entry.step.stepNo, entry.index]))
     diffs.push({
       key: 'step-order',
       title: '단계 순서',
       before: beforeCommon.map(({ step, index }) => `S${index + 1} ${step.title}`).join('\n'),
-      after: afterCommon.map(({ step, index }) => `S${index + 1} ${step.title}`).join('\n'),
+      after: afterCommon
+        .map(({ step, index }) => {
+          const previousIndex = beforeIndex.get(step.stepNo) ?? index
+          const moved = previousIndex === index ? '' : ` (변경 전 S${previousIndex + 1})`
+          return `S${index + 1} ${step.title}${moved}`
+        })
+        .join('\n'),
     })
   }
   return diffs

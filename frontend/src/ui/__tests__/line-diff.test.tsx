@@ -73,22 +73,44 @@ test('원문을 Markdown이나 HTML로 그리지 않고 글자 그대로 보여 
   expect(screen.getByText(/들여쓰기/).textContent).toBe('  들여쓰기  두 칸')
 })
 
-test.each([
-  ['끝 줄바꿈 유무', '같은 줄', '같은 줄\n'],
-  ['CRLF와 LF', '같은 줄\r\n', '같은 줄\n'],
-])('%s만 달라도 바뀐 줄로 보여 준다', (_, before, after) => {
-  render(<LineDiff title="용도" before={before} after={after} />)
+test('마지막 줄 뒤에 줄을 더하면 앞줄은 그대로 두고 새 줄만 더한 줄로 보여 준다', () => {
+  render(<LineDiff title="개요" before={'a\nb'} after={'a\nb\nc'} />)
 
-  const removed = screen.getAllByText('같은 줄').find((node) => node.closest('del'))
-  const added = screen.getAllByText('같은 줄').find((node) => node.closest('ins'))
-  expect(removed).toBeVisible()
-  expect(added).toBeVisible()
+  expect(screen.getAllByText('b').every((node) => node.closest('del') === null && node.closest('ins') === null)).toBe(
+    true,
+  )
+  expect(screen.getByText('c').closest('ins')).toBeVisible()
+})
+
+test('끝에 줄바꿈만 더하면 더한 빈 줄이 보인다', () => {
+  render(<LineDiff title="용도" before={'같은 줄'} after={'같은 줄\n'} />)
+
+  expect(
+    screen.getAllByText('같은 줄').every((node) => node.closest('del') === null && node.closest('ins') === null),
+  ).toBe(true)
+  expect(screen.getByText('(빈 줄)').closest('ins')).toBeVisible()
+})
+
+test('빈 글에 내용을 채우면 변경 전에 빈 줄이 보인다', () => {
+  render(<LineDiff title="용도" before="" after="내용" />)
+
+  expect(screen.getByText('(빈 줄)').closest('del')).toBeVisible()
+  expect(screen.getByText('내용').closest('ins')).toBeVisible()
+})
+
+test('줄 내용은 모두 같고 줄바꿈 방식만 다르면 상자 대신 안내를 보여 준다', () => {
+  render(<LineDiff title="용도" before={'첫 줄\r\n둘째 줄\r\n'} after={'첫 줄\n둘째 줄\n'} />)
+
+  expect(screen.getByRole('heading', { name: '용도', level: 3 })).toBeVisible()
+  expect(screen.getByText('줄바꿈 방식만 다릅니다.')).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '변경 전' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '변경 후' })).not.toBeInTheDocument()
 })
 
 test('서로 완전히 다른 60,000자 두 글도 계산 한도 안에서 전체를 지운 줄과 더한 줄로 보여 준다', () => {
   const line = (prefix: string, index: number) => `${prefix}${String(index).padStart(36, '0')}`
-  const before = `${Array.from({ length: 1500 }, (_, index) => line('old', index)).join('\n')}\n`
-  const after = `${Array.from({ length: 1500 }, (_, index) => line('new', index)).join('\n')}\n`
+  const before = `${Array.from({ length: 1500 }, (_, index) => line('old', index)).join('\n')}!`
+  const after = `${Array.from({ length: 1500 }, (_, index) => line('new', index)).join('\n')}!`
   expect(before.length).toBe(60000)
   expect(after.length).toBe(60000)
 
@@ -97,5 +119,5 @@ test('서로 완전히 다른 60,000자 두 글도 계산 한도 안에서 전�
   expect(container.querySelectorAll('del')).toHaveLength(1500)
   expect(container.querySelectorAll('ins')).toHaveLength(1500)
   expect(screen.getByText(line('old', 0)).closest('del')).toBeVisible()
-  expect(screen.getByText(line('new', 1499)).closest('ins')).toBeVisible()
+  expect(screen.getByText(`${line('new', 1499)}!`).closest('ins')).toBeVisible()
 }, 5000)

@@ -1,5 +1,5 @@
 import { cn } from 'cn'
-import { diffLines } from 'diff'
+import { diffArrays } from 'diff'
 
 const MAX_EDIT_LENGTH = 2000
 
@@ -11,31 +11,33 @@ interface DiffRow {
 }
 
 function splitLines(value: string) {
-  if (value === '') return []
-  const lines = value.split(/\r\n|\n|\r/)
-  if (/(\r\n|\n|\r)$/.test(value)) lines.pop()
-  return lines
+  return value.split(/\r\n|\n|\r/)
 }
 
-function replacedRows(before: string, after: string): DiffRow[] {
+function replacedRows(before: string[], after: string[]): DiffRow[] {
   return [
-    ...splitLines(before).map((text): DiffRow => ({ kind: 'removed', text })),
-    ...splitLines(after).map((text): DiffRow => ({ kind: 'added', text })),
+    ...before.map((text): DiffRow => ({ kind: 'removed', text })),
+    ...after.map((text): DiffRow => ({ kind: 'added', text })),
   ]
 }
 
+function sameLines(before: string[], after: string[]) {
+  return before.length === after.length && before.every((line, index) => line === after[index])
+}
+
 function diffRows(before: string, after: string): DiffRow[] {
-  if (before === after) return splitLines(before).map((text): DiffRow => ({ kind: 'same', text }))
-  const changes = diffLines(before, after, { maxEditLength: MAX_EDIT_LENGTH })
-  if (!changes) return replacedRows(before, after)
+  const beforeLines = splitLines(before)
+  const afterLines = splitLines(after)
+  if (before === after) return beforeLines.map((text): DiffRow => ({ kind: 'same', text }))
+  if (sameLines(beforeLines, afterLines)) return []
+  const changes = diffArrays(beforeLines, afterLines, { maxEditLength: MAX_EDIT_LENGTH })
+  if (!changes) return replacedRows(beforeLines, afterLines)
   const rows: DiffRow[] = []
-  let changed = false
   for (const change of changes) {
     const kind: LineKind = change.added ? 'added' : change.removed ? 'removed' : 'same'
-    if (kind !== 'same') changed = true
-    for (const text of splitLines(change.value)) rows.push({ kind, text })
+    for (const text of change.value) rows.push({ kind, text })
   }
-  return changed ? rows : replacedRows(before, after)
+  return rows
 }
 
 function DiffLine({ kind, text }: DiffRow) {
@@ -79,6 +81,16 @@ function DiffBox({ title, rows }: { title: string; rows: DiffRow[] }) {
 }
 
 export function LineDiff({ title, before, after }: { title: string; before: string; after: string }) {
+  const beforeLines = splitLines(before)
+  const afterLines = splitLines(after)
+  if (before !== after && sameLines(beforeLines, afterLines)) {
+    return (
+      <div className="@container flex min-w-0 flex-col gap-2">
+        <h3 className="text-sm leading-5 font-semibold">{title}</h3>
+        <p className="text-sm leading-5">줄바꿈 방식만 다릅니다.</p>
+      </div>
+    )
+  }
   const rows = diffRows(before, after)
   const beforeRows = rows.filter((row) => row.kind !== 'added')
   const afterRows = rows.filter((row) => row.kind !== 'removed')

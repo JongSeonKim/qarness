@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import type { KeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { caseDetail, catalogError, testCases, toolDetail, tools } from '@/api/catalog'
@@ -15,6 +15,7 @@ import type {
   ToolDetail,
   ToolListItem,
 } from '@/api/schema.gen'
+import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -24,7 +25,85 @@ import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectVa
 import { CatalogEditLookup, CatalogProjectPage } from './catalog-edit-page'
 import { CatalogCard } from './catalog-form'
 import type { CatalogKind } from './catalog-notice'
-import { DefinitionDiff } from './definition-diff'
+
+interface RevisionTransition {
+  focus: boolean
+  scrollTop: number
+  userScrolled: boolean
+  cleanup: () => void
+}
+
+interface RevisionTransitionRef {
+  current: RevisionTransition | null
+}
+
+function beginRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
+  revisionTransitionRef.current?.cleanup()
+  const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+  const transition: RevisionTransition = {
+    focus: true,
+    scrollTop: main?.scrollTop ?? 0,
+    userScrolled: false,
+    cleanup: () => undefined,
+  }
+  if (main) {
+    const markScrolled = () => {
+      transition.userScrolled = true
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) return
+      const target = event.target
+      if (
+        target instanceof Element &&
+        target.closest('button, a, input, textarea, select, [role="combobox"], [role="listbox"], [role="option"]')
+      ) {
+        return
+      }
+      markScrolled()
+    }
+    window.addEventListener('wheel', markScrolled, { passive: true })
+    window.addEventListener('touchmove', markScrolled, { passive: true })
+    window.addEventListener('keydown', onKeyDown)
+    transition.cleanup = () => {
+      window.removeEventListener('wheel', markScrolled)
+      window.removeEventListener('touchmove', markScrolled)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }
+  revisionTransitionRef.current = transition
+}
+
+function clearRevisionTransition(revisionTransitionRef: RevisionTransitionRef) {
+  const transition = revisionTransitionRef.current
+  if (!transition) return
+  transition.cleanup()
+  revisionTransitionRef.current = null
+}
+
+function finishRevisionTransition(
+  revisionTransitionRef: RevisionTransitionRef,
+  revisionSelectRef: { current: HTMLButtonElement | null },
+) {
+  const transition = revisionTransitionRef.current
+  if (!transition) return
+  revisionTransitionRef.current = null
+  transition.cleanup()
+  const active = document.activeElement
+  if (transition.focus && (!active || active === document.body || active === document.documentElement)) {
+    const target = revisionSelectRef.current
+    window.setTimeout(() => {
+      if (!target?.isConnected) return
+      const current = document.activeElement
+      if (!current || current === document.body || current === document.documentElement) {
+        target.focus({ preventScroll: true })
+      }
+    }, 0)
+  }
+  if (!transition.userScrolled) {
+    const main = document.querySelector<HTMLElement>('[data-scroll-restoration-id="main"]')
+    if (main) main.scrollTop = transition.scrollTop
+  }
+}
 
 export function CaseDetailPage({
   user,
@@ -47,7 +126,13 @@ export function CaseDetailPage({
   from: number | undefined
   to: number | undefined
 }) {
-  const focusAfterRevisionRef = useRef(false)
+  const revisionTransitionRef = useRef<RevisionTransition | null>(null)
+  useEffect(
+    () => () => {
+      clearRevisionTransition(revisionTransitionRef)
+    },
+    [],
+  )
   return (
     <CatalogProjectPage
       user={user}
@@ -65,7 +150,7 @@ export function CaseDetailPage({
           revision={revision}
           from={from}
           to={to}
-          focusAfterRevisionRef={focusAfterRevisionRef}
+          revisionTransitionRef={revisionTransitionRef}
         />
       )}
     </CatalogProjectPage>
@@ -79,7 +164,7 @@ function CaseDetailQuery({
   revision,
   from,
   to,
-  focusAfterRevisionRef,
+  revisionTransitionRef,
 }: {
   userId: string
   project: ProjectView
@@ -87,7 +172,7 @@ function CaseDetailQuery({
   revision: number | undefined
   from: number | undefined
   to: number | undefined
-  focusAfterRevisionRef: { current: boolean }
+  revisionTransitionRef: RevisionTransitionRef
 }) {
   const selected = useQuery({
     queryKey: ['catalog-detail', userId, project.id, 'tc', caseId, revision ?? null],
@@ -95,8 +180,8 @@ function CaseDetailQuery({
     retry: false,
   })
   useEffect(() => {
-    if (selected.isError) focusAfterRevisionRef.current = false
-  }, [focusAfterRevisionRef, selected.isError])
+    if (selected.isError) clearRevisionTransition(revisionTransitionRef)
+  }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
       query={selected}
@@ -110,7 +195,7 @@ function CaseDetailQuery({
           revisionExplicit={revision !== undefined}
           from={from}
           to={to}
-          focusAfterRevisionRef={focusAfterRevisionRef}
+          revisionTransitionRef={revisionTransitionRef}
         />
       )}
     />
@@ -138,7 +223,13 @@ export function ToolDetailPage({
   from: number | undefined
   to: number | undefined
 }) {
-  const focusAfterRevisionRef = useRef(false)
+  const revisionTransitionRef = useRef<RevisionTransition | null>(null)
+  useEffect(
+    () => () => {
+      clearRevisionTransition(revisionTransitionRef)
+    },
+    [],
+  )
   return (
     <CatalogProjectPage
       user={user}
@@ -156,7 +247,7 @@ export function ToolDetailPage({
           revision={revision}
           from={from}
           to={to}
-          focusAfterRevisionRef={focusAfterRevisionRef}
+          revisionTransitionRef={revisionTransitionRef}
         />
       )}
     </CatalogProjectPage>
@@ -170,7 +261,7 @@ function ToolDetailQuery({
   revision,
   from,
   to,
-  focusAfterRevisionRef,
+  revisionTransitionRef,
 }: {
   userId: string
   project: ProjectView
@@ -178,7 +269,7 @@ function ToolDetailQuery({
   revision: number | undefined
   from: number | undefined
   to: number | undefined
-  focusAfterRevisionRef: { current: boolean }
+  revisionTransitionRef: RevisionTransitionRef
 }) {
   const selected = useQuery({
     queryKey: ['catalog-detail', userId, project.id, 'tool', toolId, revision ?? null],
@@ -186,8 +277,8 @@ function ToolDetailQuery({
     retry: false,
   })
   useEffect(() => {
-    if (selected.isError) focusAfterRevisionRef.current = false
-  }, [focusAfterRevisionRef, selected.isError])
+    if (selected.isError) clearRevisionTransition(revisionTransitionRef)
+  }, [revisionTransitionRef, selected.isError])
   return (
     <CatalogEditLookup
       query={selected}
@@ -201,7 +292,7 @@ function ToolDetailQuery({
           revisionExplicit={revision !== undefined}
           from={from}
           to={to}
-          focusAfterRevisionRef={focusAfterRevisionRef}
+          revisionTransitionRef={revisionTransitionRef}
         />
       )}
     />
@@ -418,17 +509,7 @@ function RevisionSelect({
         </SelectTrigger>
         <SelectContent aria-label={label}>
           {items.map((item) => (
-            <SelectItem
-              key={item.value}
-              value={item.value}
-              onPointerUp={() => {
-                if (item.value === String(value)) onChange(Number(item.value))
-              }}
-              onKeyDown={(event) => {
-                if (item.value !== String(value)) return
-                if (event.key === 'Enter' || event.key === ' ') onChange(Number(item.value))
-              }}
-            >
+            <SelectItem key={item.value} value={item.value}>
               {item.label}
             </SelectItem>
           ))}
@@ -454,6 +535,7 @@ type VersionCompareProps = {
 
 function VersionCompareCard(props: VersionCompareProps) {
   const area = useRef<HTMLDivElement>(null)
+  const [reservedHeight, setReservedHeight] = useState<number | undefined>(undefined)
   const before = useQuery<CaseDetail | ToolDetail>({
     queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.from],
     queryFn: ({ signal }) =>
@@ -462,6 +544,7 @@ function VersionCompareCard(props: VersionCompareProps) {
         : toolDetail(props.project.id, props.itemId, signal, props.from),
     enabled: props.from !== props.to,
     retry: false,
+    staleTime: Infinity,
   })
   const after = useQuery<CaseDetail | ToolDetail>({
     queryKey: ['catalog-detail', props.userId, props.project.id, props.kind, props.itemId, props.to],
@@ -471,6 +554,7 @@ function VersionCompareCard(props: VersionCompareProps) {
         : toolDetail(props.project.id, props.itemId, signal, props.to),
     enabled: props.from !== props.to,
     retry: false,
+    staleTime: Infinity,
   })
   const items = revisionItems(props.currentRevision, props.currentRevision)
 
@@ -482,6 +566,13 @@ function VersionCompareCard(props: VersionCompareProps) {
   }
 
   const error = before.isError ? before.error : after.isError ? after.error : null
+  const loading = props.from !== props.to && error === null && (before.data === undefined || after.data === undefined)
+  const settled = error === null && (props.from === props.to || (before.data !== undefined && after.data !== undefined))
+  useLayoutEffect(() => {
+    if (!settled || !area.current) return
+    const height = area.current.getBoundingClientRect().height
+    setReservedHeight((current) => (current === height ? current : height))
+  }, [after.data, before.data, props.from, props.to, settled])
   let content: ReactNode
   if (props.from === props.to) {
     content = <p className="text-sm leading-5">서로 다른 저장 버전을 고르세요</p>
@@ -493,7 +584,7 @@ function VersionCompareCard(props: VersionCompareProps) {
     ) : (
       <InlineFailure onRetry={retry} />
     )
-  } else if (before.data === undefined || after.data === undefined) {
+  } else if (loading) {
     content = <InlineLoading />
   } else if (props.kind === 'tc') {
     content = (
@@ -529,7 +620,12 @@ function VersionCompareCard(props: VersionCompareProps) {
           }}
         />
       </div>
-      <div ref={area} tabIndex={-1} className="min-w-0 outline-none focus-visible:outline-none">
+      <div
+        ref={area}
+        tabIndex={-1}
+        className="min-w-0 outline-none focus-visible:outline-none"
+        style={loading && reservedHeight !== undefined ? { minHeight: reservedHeight } : undefined}
+      >
         {content}
       </div>
     </CatalogCard>
@@ -543,7 +639,7 @@ function CaseDetail({
   revisionExplicit,
   from,
   to,
-  focusAfterRevisionRef,
+  revisionTransitionRef,
 }: {
   userId: string
   project: ProjectView
@@ -551,7 +647,7 @@ function CaseDetail({
   revisionExplicit: boolean
   from: number | undefined
   to: number | undefined
-  focusAfterRevisionRef: { current: boolean }
+  revisionTransitionRef: RevisionTransitionRef
 }) {
   const cases = useQuery({ ...testCases(userId, project.id), retry: false })
   const toolList = useQuery({ ...tools(userId, project.id), retry: false })
@@ -569,17 +665,12 @@ function CaseDetail({
   const revisionSelect = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    if (!focusAfterRevisionRef.current) return
-    focusAfterRevisionRef.current = false
-    const active = document.activeElement
-    if (!active || active === document.body || active === document.documentElement) {
-      revisionSelect.current?.focus({ preventScroll: true })
-    }
-  }, [focusAfterRevisionRef])
+    finishRevisionTransition(revisionTransitionRef, revisionSelect)
+  }, [revisionSelect, revisionTransitionRef])
 
   function chooseRevision(next: number) {
     if (next === definition.revision && revisionExplicit) return
-    focusAfterRevisionRef.current = true
+    beginRevisionTransition(revisionTransitionRef)
     selectRevision(next)
   }
 
@@ -650,7 +741,7 @@ function CaseBodyCard({ definition }: { definition: CaseDetail }) {
     target.focus({ preventScroll: true })
   }
 
-  function closeToc(event: KeyboardEvent<HTMLDivElement>) {
+  function closeToc(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Escape' || !tocOpen) return
     event.preventDefault()
     setTocOpen(false)
@@ -811,7 +902,7 @@ function ToolDetail({
   revisionExplicit,
   from,
   to,
-  focusAfterRevisionRef,
+  revisionTransitionRef,
 }: {
   userId: string
   project: ProjectView
@@ -819,7 +910,7 @@ function ToolDetail({
   revisionExplicit: boolean
   from: number | undefined
   to: number | undefined
-  focusAfterRevisionRef: { current: boolean }
+  revisionTransitionRef: RevisionTransitionRef
 }) {
   const toolList = useQuery({ ...tools(userId, project.id), retry: false })
   const cases = useQuery({ ...testCases(userId, project.id), retry: false })
@@ -832,17 +923,12 @@ function ToolDetail({
   const revisionSelect = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    if (!focusAfterRevisionRef.current) return
-    focusAfterRevisionRef.current = false
-    const active = document.activeElement
-    if (!active || active === document.body || active === document.documentElement) {
-      revisionSelect.current?.focus({ preventScroll: true })
-    }
-  }, [focusAfterRevisionRef])
+    finishRevisionTransition(revisionTransitionRef, revisionSelect)
+  }, [revisionSelect, revisionTransitionRef])
 
   function chooseRevision(next: number) {
     if (next === definition.revision && revisionExplicit) return
-    focusAfterRevisionRef.current = true
+    beginRevisionTransition(revisionTransitionRef)
     selectRevision(next)
   }
 
