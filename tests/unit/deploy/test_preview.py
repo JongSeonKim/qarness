@@ -1,12 +1,17 @@
 import os
 import sys
 
+from email.message import Message
+from http.client import IncompleteRead
+from io import BytesIO
 from pathlib import Path
 from select import select
 from signal import SIGINT, SIGTERM, Signals
+from ssl import SSLCertVerificationError
 from subprocess import PIPE, Popen, run
 from typing import TYPE_CHECKING
-from unittest.mock import Mock, call
+from unittest.mock import MagicMock, Mock, call
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -22,6 +27,41 @@ if TYPE_CHECKING:
     from botocore.awsrequest import AWSPreparedRequest
 
 pytestmark = [pytest.mark.unit, pytest.mark.preview]
+
+
+@pytest.mark.parametrize(
+    ('failure', 'reason'),
+    [
+        ('http', 'sut_failed (503)'),
+        ('connect', 'connection_failed'),
+        ('tls', 'tls_verification_failed'),
+        ('body_read', 'connection_failed (200)'),
+    ],
+)
+def test_console_reports_only_safe_failure_details(monkeypatch: pytest.MonkeyPatch, failure: str, reason: str) -> None:
+    """Report HTTP status or a fixed connection error without leaking response details."""
+    console = preview_bootstrap.Console('https://fixture.invalid', 'examples')
+    headers = Message()
+    headers['Retry-After'] = 'private-header'
+    open_request = Mock()
+    if failure == 'http':
+        open_request.side_effect = HTTPError(console.origin, 503, 'private-message', headers, BytesIO(b'private-body'))
+    elif failure == 'tls':
+        open_request.side_effect = URLError(SSLCertVerificationError('private-certificate-detail'))
+    elif failure == 'body_read':
+        response = MagicMock(status=200)
+        response.__enter__.return_value = response
+        response.read.side_effect = IncompleteRead(b'private-body')
+        open_request.return_value = response
+    else:
+        open_request.side_effect = URLError(ConnectionRefusedError('private-connection-detail'))
+    monkeypatch.setattr(console.opener, 'open', open_request)
+
+    with pytest.raises(preview.PreviewError) as captured:
+        console.request('POST', '/api/v1/console/projects/demo/sut-targets', 200, 'sut_failed', body={})
+
+    assert str(captured.value) == f'examples: {reason}'
+    open_request.assert_called_once()
 
 
 def test_keychain_detects_unsaved_password(monkeypatch: pytest.MonkeyPatch) -> None:

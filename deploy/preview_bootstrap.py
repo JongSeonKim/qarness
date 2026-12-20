@@ -295,16 +295,21 @@ class Console:
         data = json.dumps(body).encode() if body is not None else None
         request = Request(self.origin + path, data, self.headers, method=method)  # ruff:ignore[suspicious-url-open-usage]
         while True:
-            failure = reason
+            failure = 'connection_failed'
+            received_status = None
             try:
                 timeout = max(0.1, min(5.0, self.deadline - monotonic())) if retry else 5.0
                 with self.opener.open(request, timeout=timeout) as response:
+                    received_status = response.status
+                    failure = reason
                     payload = self.response_payload(response, status, expected or {})
                     if payload is not None:
                         return payload
                     transient = path in ('/health', '/ready')
             except HTTPError as error:
                 error.close()
+                received_status = error.code
+                failure = reason
                 if path == API + '/login' and error.code == 401:
                     failure = 'admin_credentials_rejected'
                 transient = error.code in TRANSIENT_STATUSES
@@ -313,11 +318,14 @@ class Console:
                 if not transient:
                     failure = 'tls_verification_failed'
             except OSError, HTTPException:
+                failure = 'connection_failed'
                 transient = True
             except ValueError:
+                failure = reason
                 transient = False
             if not (retry and transient) or monotonic() >= self.deadline:
-                raise PreviewError(f'{self.stage}: {failure}')
+                status_suffix = f' ({received_status})' if received_status is not None else ''
+                raise PreviewError(f'{self.stage}: {failure}{status_suffix}')
             sleep(min(1.0, max(0, self.deadline - monotonic())))
 
     @staticmethod

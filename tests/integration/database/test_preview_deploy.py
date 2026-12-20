@@ -449,9 +449,9 @@ async def test_preview_prepares_image_before_writing(
     ('failure', 'reason', 'paths'),
     [
         ('digest', 'deploy: machine_image_mismatch', []),
-        ('sha', 'public: health_mismatch', ['/health']),
-        ('ready', 'public: not_ready', ['/health', '/ready']),
-        ('login', 'public: admin_credentials_rejected', ['/health', '/ready', '/api/v1/console/login']),
+        ('sha', 'public: health_mismatch (200)', ['/health']),
+        ('ready', 'public: not_ready (200)', ['/health', '/ready']),
+        ('login', 'public: admin_credentials_rejected (401)', ['/health', '/ready', '/api/v1/console/login']),
     ],
 )
 async def test_preview_does_not_complete_unaccepted_image(

@@ -1,8 +1,13 @@
-from contextlib import contextmanager
+import asyncio
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, nullcontext, suppress
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from pathlib import Path
+from time import sleep
 from typing import TYPE_CHECKING, Literal
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -113,6 +118,69 @@ async def test_instance_and_bucket_entry_gate(
         assert isolation_warnings == ([('evidence_bucket', probe)] if status == 503 else [])
         assert storage.get_object.call_count == 2
         assert storage.get_object.call_args.kwargs['Key'] == evidence_storage.EVIDENCE_INSTANCE_MARKER
+
+
+async def test_evidence_marker_accepts_a_slow_storage_response() -> None:
+    """Read an installation marker from a socket after the former read timeout."""
+    marker = registrar.settings.INSTANCE_ID.encode()
+
+    class MarkerHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            sleep(1.25)
+            self.send_response_only(200)
+            self.send_header('Content-Length', str(len(marker)))
+            with suppress(ConnectionError):
+                self.end_headers()
+                self.wfile.write(marker)
+
+    with HTTPServer(('127.0.0.1', 0), MarkerHandler) as server, ThreadPoolExecutor(max_workers=1) as executor:
+        server.timeout = 3
+        config = registrar.settings.model_copy(update={'S3_ENDPOINT_URL': f'http://127.0.0.1:{server.server_port}'})
+        storage = evidence_storage.create_evidence_client(config)
+        assert storage is not None
+        response = executor.submit(server.handle_request)
+        with closing(storage):
+            await evidence_storage.check_evidence_storage(storage, config.S3_BUCKET, config.INSTANCE_ID)
+        response.result()
+
+
+async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cancel a stalled storage probe three seconds after the database check started."""
+    loop = asyncio.get_running_loop()
+    started = clock = loop.time()
+    monkeypatch.setattr(loop, 'time', lambda: clock)
+    monkeypatch.setattr(entry_gate, 'async_db_session', nullcontext)
+    monkeypatch.setattr(entry_gate, 'begin_read_snapshot', AsyncMock())
+
+    def read_database(_db: object) -> entry_gate.EntryState:
+        nonlocal clock
+        clock = started + 1
+        return entry_gate.EntryState.READY
+
+    async def process_ready_callbacks() -> None:
+        for _ in range(15):
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(entry_gate, 'database_state', AsyncMock(side_effect=read_database))
+    read_storage = AsyncMock(side_effect=asyncio.Event().wait)
+    with _capture_isolation_warnings(monkeypatch) as isolation_warnings:
+        task = asyncio.create_task(entry_gate.read_entry_state(check_storage=read_storage))
+        try:
+            await process_ready_callbacks()
+            read_storage.assert_awaited_once()
+            clock = started + 2.99
+            await process_ready_callbacks()
+            assert not task.done()
+
+            clock = started + 3
+            await process_ready_callbacks()
+            assert task.done()
+            assert task.result() == entry_gate.EntryState.UNAVAILABLE
+            assert isolation_warnings == [('evidence_bucket', 'timeout')]
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 @pytest.mark.fresh_db

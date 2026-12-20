@@ -78,4 +78,4 @@ security add-generic-password -U -a qarness-preview -s qarness-preview-admin-pas
 
 실패하면 출력된 단계와 사유 코드를 확인한다. 대상 불일치나 잠금 경합은 대상 설정을 확인하거나 진행 중인 배포가 끝난 뒤 다시 실행한다. `baseline_digest_unreadable`은 대상을 확인한 뒤 `--reset`으로 복구한다. 앱 DB 자격 확인이 실패하면 키체인에서 기존 역할의 자격을 확인한다. 초기화 중 끊겼다면 수정한 커밋으로 같은 명령을 실행한다. 전용 스키마와 버킷을 비운 뒤 다시 설치한다.
 
-이미지만 교체할 때 `public: admin_credentials_rejected`가 나오면 웹에서 쓰는 현재 관리자 이메일과 암호를 키체인에 저장하고 같은 명령을 다시 실행한다. 이미지 교체 실패 시 완료 기록과 기존 데이터가 유지된다.
+이미지만 교체할 때 `public: admin_credentials_rejected (401)`가 나오면 웹에서 쓰는 현재 관리자 이메일과 암호를 키체인에 저장하고 같은 명령을 다시 실행한다. 이미지 교체 실패 시 완료 기록과 기존 데이터가 유지된다.
