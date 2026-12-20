@@ -36,10 +36,7 @@ type TargetItem = Pick<
 >
 
 function firstNonEmpty(...values: (string | null | undefined)[]) {
-  for (const value of values) {
-    if (value) return value
-  }
-  return ''
+  return values.find(Boolean) ?? ''
 }
 
 export function proposalTargetKey(item: TargetItem) {
