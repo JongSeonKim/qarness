@@ -13,6 +13,7 @@ FILE_SCOPES = {
     'deploy/seaweedfs-loopback.json': ('controller', 'author_mcp'),
     'deploy/compose.ci.yml': ('controller', 'author_mcp'),
     'deploy/compose.local.yml': ('controller',),
+    'deploy/supabase-root-2021-ca.crt': ('controller_checks',),
     'README.md': ('controller_image',),
 }
 PREFIX_SCOPES = {
@@ -20,6 +21,7 @@ PREFIX_SCOPES = {
     'frontend/': ('controller_checks', 'controller_image'),
     'tests/': ('controller', 'controller_checks', 'author_mcp'),
     'deploy/controller/': ('controller_image',),
+    'deploy/preview': ('controller_checks',),
     'tools/author_mcp/': ('author_mcp',),
 }
 

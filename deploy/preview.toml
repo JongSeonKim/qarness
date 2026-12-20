@@ -1,0 +1,14 @@
+# Public values shared by the preview command and Fly's environment.
+[env]
+SUPABASE_PROJECT_REF = "jhrisiaptrxkesbdeogz"
+DEPLOYMENT_CHANNEL = "test"
+DATABASE_HOST = "aws-1-ap-northeast-1.pooler.supabase.com"
+DATABASE_PORT = "5432"
+DATABASE_NAME = "postgres"
+DATABASE_SCHEMA = "qarness_preview"
+DATABASE_USER = "qarness_preview_app.jhrisiaptrxkesbdeogz"
+DATABASE_POOL_SIZE = "5"
+DATABASE_MAX_OVERFLOW = "0"
+S3_ENDPOINT_URL = "https://jhrisiaptrxkesbdeogz.storage.supabase.co/storage/v1/s3"
+S3_REGION = "ap-northeast-1"
+S3_BUCKET = "qarness-preview-evidence"

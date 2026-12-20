@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.core.conf import settings
+from backend.database.connection import configure_database_schema, database_connect_args
 from backend.database.errors import DatabaseOperationError, is_refused_by_server
 from backend.database.rollback_cleanup import keep_side_effects
 from backend.utils.concurrency import run_to_completion
@@ -46,7 +47,7 @@ def create_database_async_engine(
     pool_size: int | None = None,
     max_overflow: int | None = None,
 ) -> AsyncEngine:
-    return create_async_engine(
+    engine = create_async_engine(
         url,
         echo=settings.DATABASE_ECHO,
         hide_parameters=True,
@@ -55,8 +56,9 @@ def create_database_async_engine(
         pool_timeout=settings.DATABASE_POOL_TIMEOUT,
         pool_recycle=settings.DATABASE_POOL_RECYCLE,
         pool_pre_ping=True,
-        connect_args={'server_settings': {'timezone': 'UTC'}},
+        connect_args=database_connect_args(settings.DATABASE_SSL_CA_FILE),
     )
+    return configure_database_schema(engine, settings.DATABASE_SCHEMA)
 
 
 def create_database_async_session(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
