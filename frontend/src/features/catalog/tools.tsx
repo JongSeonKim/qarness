@@ -98,6 +98,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
     <CatalogForm<ToolDetail>
       title={initial ? `${initial.name} 편집` : '새 Tool'}
       kind="tool"
+      userId={userId}
       project={project}
       itemId={initial?.id}
       creating={!initial}

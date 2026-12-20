@@ -116,6 +116,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     <CatalogForm<CaseDetail>
       title={initial ? `${initial.key} ${initial.name} 편집` : '새 TC'}
       kind="tc"
+      userId={userId}
       project={project}
       itemId={initial?.id}
       creating={!initial}

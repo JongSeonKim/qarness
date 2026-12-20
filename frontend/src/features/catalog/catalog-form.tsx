@@ -5,7 +5,7 @@ import type { ComponentProps, FormEvent, ReactNode, Ref } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
-import { catalogError } from '@/api/catalog'
+import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -79,9 +79,30 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   onDiscard: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
+  const overwriteButton = useRef<HTMLButtonElement>(null)
+  const overwritePress = useRef<{ allowed: boolean; revision: number | undefined } | null>(null)
+  const retryFocused = useRef(false)
   useEffect(() => {
     box.current?.focus()
   }, [conflict.focusToken])
+  useEffect(() => {
+    function handlePointerEnd(event: PointerEvent) {
+      const target = event.target
+      const inside = target instanceof Node && Boolean(overwriteButton.current?.contains(target))
+      if (event.type === 'pointercancel' || !inside) overwritePress.current = null
+    }
+    function handleWindowBlur() {
+      overwritePress.current = null
+    }
+    window.addEventListener('pointerup', handlePointerEnd, true)
+    window.addEventListener('pointercancel', handlePointerEnd, true)
+    window.addEventListener('blur', handleWindowBlur)
+    return () => {
+      window.removeEventListener('pointerup', handlePointerEnd, true)
+      window.removeEventListener('pointercancel', handlePointerEnd, true)
+      window.removeEventListener('blur', handleWindowBlur)
+    }
+  }, [])
   const current = conflict.current
   const body = current
     ? `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
@@ -95,6 +116,12 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   const overwriteDisabled = pending || saveDisabled || !ready
   const retryDisabled = pending || reading || !failed || refusal
   const discardDisabled = pending
+  useEffect(() => {
+    if (!retryFocused.current) return
+    if (failed && !refusal) return
+    retryFocused.current = false
+    if (refusal) box.current?.focus()
+  }, [failed, refusal])
 
   return (
     <>
@@ -120,6 +147,12 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
                 type="button"
                 aria-disabled={retryDisabled || undefined}
                 className={conflictButtonClass}
+                onFocus={() => {
+                  retryFocused.current = true
+                }}
+                onBlur={() => {
+                  retryFocused.current = false
+                }}
                 onClick={(event) => {
                   if (retryDisabled) {
                     event.preventDefault()
@@ -150,6 +183,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             </Button>
           )}
           <Button
+            ref={overwriteButton}
             variant="ghost"
             type="button"
             aria-disabled={overwriteDisabled || undefined}
@@ -157,11 +191,34 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
               conflictButtonClass,
               'bg-[#e7000b]/10 text-[#e7000b] hover:bg-[#e7000b]/15 hover:text-[#e7000b]',
             )}
-            onClick={(event) => {
-              if (overwriteDisabled) {
-                event.preventDefault()
+            onPointerDown={() => {
+              overwritePress.current = { allowed: !overwriteDisabled, revision: current?.revision }
+            }}
+            onPointerCancel={() => {
+              overwritePress.current = null
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              if (event.repeat) {
+                if (event.key === 'Enter' || !overwritePress.current) {
+                  overwritePress.current = { allowed: false, revision: current?.revision }
+                }
                 return
               }
+              overwritePress.current = { allowed: !overwriteDisabled, revision: current?.revision }
+            }}
+            onKeyUp={(event) => {
+              if (event.key === 'Enter' && overwritePress.current) overwritePress.current = null
+            }}
+            onBlur={() => {
+              overwritePress.current = null
+            }}
+            onClick={(event) => {
+              const pressed = overwritePress.current
+              overwritePress.current = null
+              if (event.detail > 1) return
+              if (overwriteDisabled) return
+              if (pressed && (!pressed.allowed || pressed.revision !== current?.revision)) return
               onOverwrite()
             }}
           >
@@ -213,6 +270,7 @@ export function BaseRevision({ revision }: { revision: number }) {
 export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDetail>({
   title,
   kind,
+  userId,
   project,
   itemId,
   creating,
@@ -230,6 +288,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 }: {
   title: string
   kind: CatalogKind
+  userId: string
   project: ProjectView
   itemId?: string
   creating: boolean
@@ -382,6 +441,9 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   function discard() {
     if (!itemId) return
+    const detailKey = catalogDetailQueryKey(userId, project.id, kind, itemId)
+    if (conflict?.current) client.setQueryData(detailKey, conflict.current)
+    else client.removeQueries({ queryKey: detailKey, exact: true })
     if (kind === 'tc') {
       void navigate({ to: '/tcs/$caseId', params: { caseId: itemId }, search: { project: project.key } })
     } else {
