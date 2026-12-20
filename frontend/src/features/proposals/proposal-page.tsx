@@ -1,9 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useRef, useState } from 'react'
+import { cn } from 'cn'
+import { User, X } from 'lucide-react'
+import { type ComponentProps, Fragment, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
+import { tools } from '@/api/catalog'
 import { decideProposal, type Decision, isProposalDenied, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { AgentMarkdown } from '@/ui/agent-markdown'
@@ -12,8 +15,71 @@ import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { Textarea } from '@/ui/textarea'
 
-import { entityLabels, proposalError, stateBadgeVariants, stateLabels, submitterLabels } from './proposal-labels'
+import {
+  entityLabels,
+  objectParticle,
+  proposalError,
+  proposalTargetId,
+  proposalTargetText,
+  stateBadgeVariants,
+  stateLabels,
+  submitterLabels,
+} from './proposal-labels'
 import type { ProposalSearch } from './proposal-search'
+
+const staleNoticeId = 'proposal-stale-notice'
+const blankUsageNoticeId = 'proposal-blank-usage-notice'
+
+function ProposalCard({ className, ...props }: ComponentProps<'section'>) {
+  return (
+    <section
+      className={cn('bg-card flex min-w-0 flex-col gap-4 rounded-[14px] border p-[15px]', className)}
+      {...props}
+    />
+  )
+}
+
+function revealInMain(element: HTMLElement) {
+  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
+  if (!scroller) {
+    element.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  const bounds = scroller.getBoundingClientRect()
+  const rect = element.getBoundingClientRect()
+  if (rect.top < bounds.top) scroller.scrollTop -= bounds.top - rect.top
+  else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
+}
+
+function scrollTopOf(element: HTMLElement) {
+  const scroller = element.closest<HTMLElement>('[data-scroll-restoration-id="main"]')
+  return scroller ? scroller.scrollTop : window.scrollY
+}
+
+function hasBlankToolUsage(row: Proposal) {
+  if (row.entity !== 'tool') return false
+  const body = row.replacement.bodyMarkdown
+  return typeof body !== 'string' || body.trim() === ''
+}
+
+function focusMoved(origin: Element | null) {
+  const active = document.activeElement
+  return (
+    active !== null &&
+    active !== document.body &&
+    active !== origin &&
+    active instanceof HTMLElement &&
+    active.isConnected
+  )
+}
+
+function ProposalMarkdown({ children }: { children: string }) {
+  return (
+    <div className="[&_code]:bg-muted flex min-w-0 flex-col gap-3 text-sm leading-5 [overflow-wrap:anywhere] break-keep [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
+      <AgentMarkdown>{children}</AgentMarkdown>
+    </div>
+  )
+}
 
 function Definition({ title, data }: { title: string; data: Record<string, unknown> }) {
   const outline = data.outlineMarkdown ?? data.bodyMarkdown
@@ -54,25 +120,285 @@ function Definition({ title, data }: { title: string; data: Record<string, unkno
 }
 
 function RevisionLink({ proposal, applied }: { proposal: Proposal; applied: AppliedRevision }) {
+  const label = `${applied.key} rev.${applied.revision} 보기`
+  const className = 'h-auto min-h-8 w-full justify-center text-center whitespace-normal [overflow-wrap:anywhere]'
   if (proposal.entity === 'tc') {
     return (
-      <Link
-        to="/tcs/$caseId"
-        params={{ caseId: applied.id }}
-        search={{ projectId: proposal.projectId, rev: applied.revision }}
-      >
-        {applied.key} · 리비전 {applied.revision} 보기
-      </Link>
+      <Button variant="link" asChild className={className}>
+        <Link
+          to="/tcs/$caseId"
+          params={{ caseId: applied.id }}
+          search={{ projectId: proposal.projectId, rev: applied.revision }}
+        >
+          {label}
+        </Link>
+      </Button>
     )
   }
   return (
-    <Link
-      to="/tools/$toolId"
-      params={{ toolId: applied.id }}
-      search={{ projectId: proposal.projectId, rev: applied.revision }}
-    >
-      {applied.key} · 리비전 {applied.revision} 보기
-    </Link>
+    <Button variant="link" asChild className={className}>
+      <Link
+        to="/tools/$toolId"
+        params={{ toolId: applied.id }}
+        search={{ projectId: proposal.projectId, rev: applied.revision }}
+      >
+        {label}
+      </Link>
+    </Button>
+  )
+}
+
+function StateBadge({ state }: { state: Proposal['state'] }) {
+  if (state === 'pending') {
+    return (
+      <Badge variant="outline" className="gap-1 border-[#fed7aa] bg-[#ffedd5] text-[#9a3412]">
+        <User aria-hidden="true" className="size-3" />
+        {stateLabels.pending}
+      </Badge>
+    )
+  }
+  return <Badge variant={stateBadgeVariants[state]}>{stateLabels[state]}</Badge>
+}
+
+function TargetCard({ row }: { row: Proposal }) {
+  const targetId = proposalTargetId(row)
+  const text = proposalTargetText(row)
+  const linkClass =
+    'h-auto min-h-8 max-w-full self-start justify-start px-2.5 text-left break-keep whitespace-normal [overflow-wrap:anywhere]'
+  return (
+    <ProposalCard className="gap-2">
+      {targetId ? (
+        row.entity === 'tc' ? (
+          <Button variant="link" asChild className={linkClass}>
+            <Link to="/tcs/$caseId" params={{ caseId: targetId }} search={{ projectId: row.projectId }}>
+              {text}
+            </Link>
+          </Button>
+        ) : (
+          <Button variant="link" asChild className={linkClass}>
+            <Link to="/tools/$toolId" params={{ toolId: targetId }} search={{ projectId: row.projectId }}>
+              {text}
+            </Link>
+          </Button>
+        )
+      ) : (
+        <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">{text}</p>
+      )}
+      <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-xs leading-4">
+        <span>제출</span>
+        <Badge variant="outline">{submitterLabels[row.submitterKind]}</Badge>
+        <span className="min-w-0 [overflow-wrap:anywhere] break-words">
+          ·{' '}
+          <time dateTime={row.submittedAt} title={formatDateTime(row.submittedAt)} className="whitespace-nowrap">
+            {formatShortDateTime(row.submittedAt)}
+          </time>{' '}
+          · {row.operation === 'create' ? '새로 만듦' : `기준 rev.${row.baseRevision}`}
+        </span>
+      </div>
+    </ProposalCard>
+  )
+}
+
+function ReasonCard({ reason }: { reason: string }) {
+  return (
+    <ProposalCard>
+      <h2 className="text-sm leading-5 font-semibold">사유</h2>
+      <p className="text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">{reason}</p>
+    </ProposalCard>
+  )
+}
+
+function CaseCreationCard({ row, userId }: { row: Proposal; userId: string }) {
+  const data = row.replacement
+  const name = typeof data.name === 'string' ? data.name : row.name
+  const outline = typeof data.outlineMarkdown === 'string' ? data.outlineMarkdown : ''
+  const exclusiveRun = data.exclusiveRun === true
+  const steps = Array.isArray(data.steps) ? (data.steps as { title?: unknown; bodyMarkdown?: unknown }[]) : []
+  const toolIds = Array.isArray(data.toolIds) ? data.toolIds.filter((id): id is string => typeof id === 'string') : []
+  const toolList = useQuery({ ...tools(userId, row.projectId), enabled: toolIds.length > 0, retry: false })
+  const toolNames = toolIds.map((id) => toolList.data?.find((item) => item.id === id)?.name ?? id)
+
+  return (
+    <ProposalCard className="gap-3">
+      <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
+      <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
+      {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">단독 실행 · 예</p>}
+      {toolNames.length > 0 && (
+        <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">참조 Tool · {toolNames.join(', ')}</p>
+      )}
+      {outline.trim() !== '' && <ProposalMarkdown>{outline}</ProposalMarkdown>}
+      {steps.map((step, index) => {
+        const title = typeof step.title === 'string' ? step.title : ''
+        const body = typeof step.bodyMarkdown === 'string' ? step.bodyMarkdown : ''
+        return (
+          <Fragment key={index}>
+            <h3 className="text-sm leading-5 font-semibold [overflow-wrap:anywhere] break-keep">
+              S{index + 1} {title}
+            </h3>
+            {body.trim() !== '' && <ProposalMarkdown>{body}</ProposalMarkdown>}
+          </Fragment>
+        )
+      })}
+    </ProposalCard>
+  )
+}
+
+function ToolCreationCard({ row }: { row: Proposal }) {
+  const data = row.replacement
+  const name = typeof data.name === 'string' ? data.name : row.name
+  const purpose = typeof data.purpose === 'string' ? data.purpose : ''
+  const requiresBrowserSession = data.requiresBrowserSession === true
+  const body = typeof data.bodyMarkdown === 'string' ? data.bodyMarkdown : ''
+  return (
+    <ProposalCard className="gap-3">
+      <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
+      <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
+      <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">{purpose}</p>
+      <p className="text-sm leading-5">실행에 필요한 브라우저 · {requiresBrowserSession ? '필요' : '불필요'}</p>
+      {body.trim() !== '' && <ProposalMarkdown>{body}</ProposalMarkdown>}
+    </ProposalCard>
+  )
+}
+
+function CompareCard({ row }: { row: Proposal }) {
+  return (
+    <ProposalCard>
+      <h2 className="text-sm leading-5 font-semibold">변경 전후 비교</h2>
+      <div className="stack">
+        {row.base && <Definition title="제출 당시 기준" data={row.base} />}
+        {row.current && <Definition title="현재" data={row.current} />}
+        <Definition title="제안 내용" data={row.replacement} />
+      </div>
+    </ProposalCard>
+  )
+}
+
+function DecisionCard({
+  row,
+  canDecide,
+  permission,
+  deciding,
+  stale,
+  blankUsage,
+  conflictPending,
+  error,
+  resultRef,
+  permissionRef,
+  errorRef,
+  onApprove,
+  onReject,
+}: {
+  row: Proposal
+  canDecide: boolean
+  permission: boolean
+  deciding: boolean
+  stale: boolean
+  blankUsage: boolean
+  conflictPending: boolean
+  error: string | null
+  resultRef: RefObject<HTMLDivElement | null>
+  permissionRef: RefObject<HTMLParagraphElement | null>
+  errorRef: RefObject<HTMLParagraphElement | null>
+  onApprove: () => void
+  onReject: () => void
+}) {
+  const state = row.state
+  const rejectionReason = row.rejectionReason
+  const longReason =
+    !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
+  const describedBy = [stale ? staleNoticeId : null, blankUsage ? blankUsageNoticeId : null].filter(Boolean).join(' ')
+  return (
+    <ProposalCard className="gap-3">
+      <h2 className="text-sm leading-5 font-semibold">결정</h2>
+      {state === 'pending' && !conflictPending && permission && (
+        <>
+          <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">
+            {row.operation === 'create'
+              ? `승인하면 새 ${entityLabels[row.entity]} ‘${row.name}’${objectParticle(row.name)} 저장 버전 1로 등록합니다.`
+              : `승인하면 ${row.targetKey ?? row.name}의 새 저장 버전으로 저장합니다.`}
+          </p>
+          {stale && (
+            <p id={staleNoticeId} role="status" className="text-sm leading-5">
+              기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.
+            </p>
+          )}
+          {blankUsage && (
+            <p id={blankUsageNoticeId} className="text-sm leading-5">
+              사용법이 비어 있어 승인할 수 없습니다.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              type="button"
+              id="proposal-reject-trigger"
+              disabled={!canDecide || deciding}
+              onClick={onReject}
+            >
+              거절
+            </Button>
+            <Button
+              type="button"
+              disabled={!canDecide || deciding || stale || blankUsage}
+              aria-describedby={describedBy === '' ? undefined : describedBy}
+              onClick={onApprove}
+            >
+              승인
+            </Button>
+          </div>
+        </>
+      )}
+      {state === 'pending' && !conflictPending && !permission && (
+        <p ref={permissionRef} tabIndex={-1} className="text-sm leading-5 outline-none">
+          이 제안을 결정할 권한이 없습니다.
+        </p>
+      )}
+      {state !== 'pending' && (
+        <>
+          <div
+            ref={resultRef}
+            tabIndex={-1}
+            className="flex min-w-0 flex-wrap items-center gap-2 text-sm leading-5 outline-none"
+          >
+            <Badge variant={stateBadgeVariants[state] ?? 'neutral'}>{stateLabels[state]}</Badge>
+            {row.decidedByEmail && (
+              <span className="min-w-0 [overflow-wrap:anywhere] break-words break-keep">· {row.decidedByEmail} ·</span>
+            )}
+            {row.decidedAt && (
+              <time dateTime={row.decidedAt} title={formatDateTime(row.decidedAt)} className="whitespace-nowrap">
+                {formatShortDateTime(row.decidedAt)}
+              </time>
+            )}
+          </div>
+          {state === 'approved' && row.applied && <RevisionLink proposal={row} applied={row.applied} />}
+          {state === 'rejected' && rejectionReason && (
+            <>
+              <h3 className="text-sm leading-5 font-semibold">거절 사유</h3>
+              <div className="min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
+                {longReason ? (
+                  <details>
+                    <summary>거절 사유 보기</summary>
+                    <p className="mt-2 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">{rejectionReason}</p>
+                  </details>
+                ) : (
+                  rejectionReason
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {error && (
+        <p
+          ref={errorRef}
+          role="alert"
+          tabIndex={-1}
+          className="text-sm leading-5 [overflow-wrap:anywhere] outline-none"
+        >
+          {error}
+        </p>
+      )}
+    </ProposalCard>
   )
 }
 
@@ -80,6 +406,7 @@ function RejectDialog({
   active,
   proposalKey,
   pending,
+  decidable,
   error,
   close,
   reject,
@@ -87,6 +414,7 @@ function RejectDialog({
   active: boolean
   proposalKey: string
   pending: boolean
+  decidable: boolean
   error: string | null
   close: () => void
   reject: (reason: string) => void
@@ -121,7 +449,7 @@ function RejectDialog({
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              if (valid && !pending) reject(reason)
+              if (valid && !pending && decidable) reject(reason)
             }}
           >
             <div className="grid gap-1.5 p-4">
@@ -148,7 +476,7 @@ function RejectDialog({
                   취소
                 </Button>
               </Dialog.Close>
-              <Button type="submit" variant="destructive" disabled={!valid || pending}>
+              <Button type="submit" variant="destructive" disabled={!valid || pending || !decidable}>
                 거절
               </Button>
             </div>
@@ -172,9 +500,20 @@ export function ProposalPage({
   const options = proposalDetail(userId, proposalId)
   const proposal = useQuery(options)
   const [rejecting, setRejecting] = useState(false)
+  const [conflictPending, setConflictPending] = useState(false)
+  const [conflictError, setConflictError] = useState<string | null>(null)
+  const [permissionLostAfterForbidden, setPermissionLostAfterForbidden] = useState(false)
+  const [focusRequest, setFocusRequest] = useState<'result' | 'conflict' | null>(null)
   const attempt = useRef<{ body: string; key: string } | null>(null)
+  const resultRef = useRef<HTMLDivElement>(null)
+  const permissionRef = useRef<HTMLParagraphElement>(null)
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  const focusOrigin = useRef<Element | null>(null)
+  const conflictDataAt = useRef(0)
+  const emailScroll = useRef<{ element: HTMLElement; scrollTop: number; waitEmail: boolean } | null>(null)
   const decision = useMutation({
     mutationFn: (body: Decision) => {
+      focusOrigin.current = document.activeElement
       if (tabUser() !== userId) throw new AccountError('FORBIDDEN', 0)
       const fingerprint = JSON.stringify(body)
       if (attempt.current?.body !== fingerprint) attempt.current = { body: fingerprint, key: crypto.randomUUID() }
@@ -182,6 +521,10 @@ export function ProposalPage({
     },
     retry: false,
     onSuccess: (data) => {
+      setFocusRequest('result')
+      setConflictPending(false)
+      setConflictError(null)
+      setPermissionLostAfterForbidden(false)
       setRejecting(false)
       client.setQueryData<Proposal>(options.queryKey, (current) => {
         if (!current) return current
@@ -210,131 +553,207 @@ export function ProposalPage({
     },
     onError: async (error) => {
       if (
-        error instanceof AccountError &&
-        ['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
+        !(error instanceof AccountError) ||
+        !['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
       ) {
-        await client.invalidateQueries({ queryKey: options.queryKey })
-        const refreshed = client.getQueryData(options.queryKey)
-        if (refreshed && refreshed.state !== 'pending') setRejecting(false)
+        return
       }
+      if (error.code === 'ALREADY_DECIDED') {
+        conflictDataAt.current = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
+        setConflictError(proposalError(error))
+        setPermissionLostAfterForbidden(false)
+        setRejecting(false)
+        setConflictPending(true)
+        setFocusRequest('conflict')
+      }
+      await client.invalidateQueries({ queryKey: options.queryKey })
+      const queryState = client.getQueryState(options.queryKey)
+      const refreshed = client.getQueryData<Proposal>(options.queryKey)
+      if (error.code === 'ALREADY_DECIDED') {
+        if (queryState?.status === 'success') setConflictPending(false)
+        if (refreshed?.state !== 'pending') setFocusRequest('result')
+        return
+      }
+      if (error.code === 'FORBIDDEN' && refreshed?.state === 'pending' && !refreshed.canDecide) {
+        setPermissionLostAfterForbidden(true)
+      }
+      if (refreshed && refreshed.state !== 'pending') setRejecting(false)
     },
   })
   const denied = isProposalDenied(proposal.error)
   const row = denied ? undefined : proposal.data
   const state = row?.state
-  const stateBadge = state ? stateBadgeVariants[state] : null
-  const showRejectDialog = rejecting && state === 'pending'
-  const applied = row?.applied
-  const rejectionReason = row?.rejectionReason
-  const canDecide =
-    !!row?.canDecide && state === 'pending' && !proposal.isError && !proposal.isFetching && tabUser() === userId
+  const conflictDecided = conflictPending && state === 'pending'
+  const permission = !!row?.canDecide && state === 'pending'
+  const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
-  const error = decision.isError ? proposalError(decision.error) : null
+  const blankUsage = row ? hasBlankToolUsage(row) : false
+  const decisionError = decision.isError ? proposalError(decision.error) : null
+  const error = conflictError ?? decisionError
+  const forbiddenError =
+    decision.isError && decision.error instanceof AccountError && decision.error.code === 'FORBIDDEN'
   const refreshFailed =
     proposal.isError && !denied && (decision.isSuccess || (row !== undefined && row.state !== 'pending'))
+  const closeRejectForPermission =
+    rejecting && state === 'pending' && !!row && !row.canDecide && !decision.isPending && !proposal.isFetching
+  const showRejectDialog = rejecting && state === 'pending' && !conflictDecided && !closeRejectForPermission
+  const resetDecision = decision.reset
+
+  useEffect(() => {
+    if (!conflictPending || !proposal.isSuccess || proposal.isFetching) return
+    if (proposal.dataUpdatedAt > conflictDataAt.current) setConflictPending(false)
+  }, [conflictPending, proposal.isSuccess, proposal.isFetching, proposal.dataUpdatedAt])
+
+  useEffect(() => {
+    if (!permissionLostAfterForbidden || !forbiddenError) return
+    if (row?.state !== 'pending' || !row.canDecide) return
+    resetDecision()
+  }, [permissionLostAfterForbidden, forbiddenError, row?.state, row?.canDecide, resetDecision])
+
+  useEffect(() => {
+    if (!closeRejectForPermission) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setRejecting(false)
+  }, [closeRejectForPermission])
+
+  useEffect(() => {
+    if (!closeRejectForPermission) return
+    const target = permissionRef.current
+    if (!target) return
+    target.focus({ preventScroll: true })
+    revealInMain(target)
+  }, [closeRejectForPermission])
+
+  useEffect(() => {
+    if (!focusRequest) return
+    if (focusRequest === 'result') {
+      if (!row || row.state === 'pending') return
+      const target = resultRef.current
+      if (!target) return
+      if (focusMoved(focusOrigin.current)) {
+        setFocusRequest(null)
+        return
+      }
+      setFocusRequest(null)
+      target.focus({ preventScroll: true })
+      revealInMain(target)
+      focusOrigin.current = target
+      emailScroll.current = {
+        element: target,
+        scrollTop: scrollTopOf(target),
+        waitEmail: !row.decidedByEmail,
+      }
+      return
+    }
+    const target = errorRef.current
+    if (!target) return
+    if (document.activeElement === target) {
+      focusOrigin.current = target
+      setFocusRequest(null)
+      return
+    }
+    if (focusMoved(focusOrigin.current)) {
+      setFocusRequest(null)
+      return
+    }
+    setFocusRequest(null)
+    target.focus({ preventScroll: true })
+    revealInMain(target)
+    focusOrigin.current = target
+  }, [focusRequest, row, error])
+
+  useEffect(() => {
+    const armed = emailScroll.current
+    if (!armed || !armed.waitEmail || !row?.decidedByEmail) return
+    const target = resultRef.current
+    if (!target || target !== armed.element || document.activeElement !== target) {
+      emailScroll.current = null
+      return
+    }
+    if (scrollTopOf(target) !== armed.scrollTop) {
+      emailScroll.current = null
+      return
+    }
+    emailScroll.current = null
+    revealInMain(target)
+  }, [row?.decidedByEmail])
 
   return (
     <section className="stack">
-      <Link to="/proposals" search={{ ...back, project: row?.projectId ?? back.project }}>
-        제안 목록
-      </Link>
+      <div className="flex h-8 min-w-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="min-w-0 truncate">{row ? `제안 ${row.proposalKey}` : '제안'}</h1>
+          {row && state && !conflictDecided && <StateBadge state={state} />}
+        </div>
+        <Button variant="ghost" size="icon" asChild className="shrink-0">
+          <Link
+            to="/proposals"
+            search={{ ...back, project: row?.projectId ?? back.project }}
+            aria-label="닫기 · 제안 목록으로 돌아가기"
+          >
+            <X aria-hidden="true" />
+          </Link>
+        </Button>
+      </div>
       {proposal.isPending && <p role="status">제안을 불러오는 중</p>}
       {proposal.isError && !refreshFailed && <p role="alert">{proposalError(proposal.error)}</p>}
       {row && state && (
         <>
-          <div className="flex flex-wrap items-center gap-3">
-            <h1>
-              {row.proposalKey} {row.name}
-            </h1>
-            <span className="rounded-full bg-zinc-100 px-2 py-1 text-sm">{submitterLabels[row.submitterKind]}</span>
-            {stateBadge ? <Badge variant={stateBadge}>{stateLabels[state]}</Badge> : <span>{stateLabels[state]}</span>}
-          </div>
-          <dl className="grid gap-2 rounded-md border bg-white p-4 sm:grid-cols-2">
-            <div>
-              <dt className="muted">대상</dt>
-              <dd>
-                {entityLabels[row.entity]} {row.targetKey ?? '새 항목'}
-              </dd>
-            </div>
-            <div>
-              <dt className="muted">제출 시각</dt>
-              <dd>
-                <time dateTime={row.submittedAt}>{new Date(row.submittedAt).toLocaleString('ko-KR')}</time>
-              </dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="muted">제출 이유</dt>
-              <dd>{row.reason}</dd>
-            </div>
-          </dl>
-          {stale && state === 'pending' && <p role="status">기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.</p>}
-          <div className={row.operation === 'update' ? 'grid gap-3 lg:grid-cols-3' : 'stack'}>
-            {row.base && <Definition title="제출 당시 기준" data={row.base} />}
-            {row.current && <Definition title="현재" data={row.current} />}
-            <Definition title="제안 내용" data={row.replacement} />
-          </div>
-          {state !== 'pending' && row.decidedByEmail && row.decidedAt && (
-            <div className="flex flex-wrap items-center gap-2 text-sm leading-5">
-              <Badge variant={stateBadge ?? 'neutral'}>{stateLabels[state]}</Badge>
-              <span className="min-w-0 break-words break-keep">· {row.decidedByEmail} ·</span>
-              <time dateTime={row.decidedAt} title={formatDateTime(row.decidedAt)} className="whitespace-nowrap">
-                {formatShortDateTime(row.decidedAt)}
-              </time>
-            </div>
-          )}
-          {applied && (
-            <p role="status">
-              <RevisionLink proposal={row} applied={applied} />
-            </p>
-          )}
-          {rejectionReason && (
-            <dl>
-              <dt>거절 사유</dt>
-              <dd className="break-words whitespace-pre-wrap">
-                {Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3 ? (
-                  <details>
-                    <summary>거절 사유 보기</summary>
-                    <p className="mt-2">{rejectionReason}</p>
-                  </details>
+          <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="flex min-w-0 flex-col gap-4">
+              <TargetCard row={row} />
+              <ReasonCard reason={row.reason} />
+              {row.operation === 'create' ? (
+                row.entity === 'tc' ? (
+                  <CaseCreationCard row={row} userId={userId} />
                 ) : (
-                  rejectionReason
-                )}
-              </dd>
-            </dl>
-          )}
-          {error && !showRejectDialog && <p role="alert">{error}</p>}
-          {row.canDecide && state === 'pending' && (
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                disabled={!canDecide || decision.isPending || stale}
-                onClick={() => decision.mutate({ decision: 'approve' })}
-              >
-                승인
-              </Button>
-              <Button
-                variant="outline"
-                type="button"
-                id="proposal-reject-trigger"
-                disabled={!canDecide || decision.isPending}
-                onClick={() => {
+                  <ToolCreationCard row={row} />
+                )
+              ) : (
+                <CompareCard row={row} />
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              <DecisionCard
+                row={row}
+                canDecide={canDecide}
+                permission={permission}
+                deciding={decision.isPending}
+                stale={stale}
+                blankUsage={blankUsage}
+                conflictPending={conflictDecided}
+                error={showRejectDialog ? null : error}
+                resultRef={resultRef}
+                permissionRef={permissionRef}
+                errorRef={errorRef}
+                onApprove={() => {
+                  setPermissionLostAfterForbidden(false)
+                  setConflictError(null)
+                  decision.mutate({ decision: 'approve' })
+                }}
+                onReject={() => {
+                  setPermissionLostAfterForbidden(false)
+                  setConflictError(null)
                   decision.reset()
                   setRejecting(true)
                 }}
-              >
-                거절
-              </Button>
+              />
             </div>
-          )}
+          </div>
           {showRejectDialog && (
             <RejectDialog
               active={showRejectDialog}
               proposalKey={row.proposalKey}
               pending={decision.isPending}
+              decidable={canDecide}
               error={error}
               close={() => setRejecting(false)}
               reject={(reason) => {
-                if (canDecide) decision.mutate({ decision: 'reject', reason })
+                if (canDecide) {
+                  setPermissionLostAfterForbidden(false)
+                  setConflictError(null)
+                  decision.mutate({ decision: 'reject', reason })
+                }
               }}
             />
           )}
