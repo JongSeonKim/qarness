@@ -1,6 +1,6 @@
 from subprocess import CompletedProcess
 
-from deploy import preview
+from deploy import preview_target as preview
 
 
 class FakeSecurity:

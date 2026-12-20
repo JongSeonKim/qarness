@@ -1,4 +1,30 @@
 # Public values shared by the preview command and Fly's environment.
+app = "qarness-preview"
+primary_region = "nrt"
+kill_signal = "SIGTERM"
+kill_timeout = 5
+swap_size_mb = 256
+
+[build]
+dockerfile = "controller/Dockerfile"
+
+[http_service]
+internal_port = 8000
+force_https = true
+auto_stop_machines = "off"
+auto_start_machines = false
+
+[[http_service.checks]]
+method = "GET"
+path = "/health"
+interval = "15s"
+timeout = "2s"
+grace_period = "15s"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "256mb"
+
 [env]
 SUPABASE_PROJECT_REF = "jhrisiaptrxkesbdeogz"
 DEPLOYMENT_CHANNEL = "test"
@@ -12,3 +38,8 @@ DATABASE_MAX_OVERFLOW = "0"
 S3_ENDPOINT_URL = "https://jhrisiaptrxkesbdeogz.storage.supabase.co/storage/v1/s3"
 S3_REGION = "ap-northeast-1"
 S3_BUCKET = "qarness-preview-evidence"
+INSTANCE_ID = "qarness-preview"
+DATABASE_SSL_CA_FILE = "/app/deploy/supabase-root-2021-ca.crt"
+COOKIE_SECURE = "true"
+EVIDENCE_MAX_BYTES = "52428800"
+FASTAPI_OPENAPI_URL = ""

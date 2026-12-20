@@ -1,99 +1,259 @@
-import logging
+import os
+import sys
 
-from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, Mock
+from pathlib import Path
+from select import select
+from shutil import rmtree
+from signal import SIGINT, SIGTERM, Signals
+from subprocess import PIPE, Popen, run
+from typing import TYPE_CHECKING, Never
+from unittest.mock import Mock
 
 import pytest
 
-from deploy import preview
+from deploy import preview, preview_target
+from tests.fixtures.preview_deploy import git
 from tests.support.preview_security import FakeSecurity
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from botocore.awsrequest import AWSPreparedRequest
 
 pytestmark = [pytest.mark.unit, pytest.mark.preview]
-
-
-@pytest.mark.parametrize(('failure', 'status'), [(None, 0), ('keychain', 1), ('storage', 1), ('database', 1)])
-def test_prepare_keeps_credentials_private(
-    failure: str | None,
-    status: int,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Keep raw Keychain values out of terminal output, logging and child-process arguments."""
-    security = FakeSecurity('synthetic-installer-secret')
-    security.read_error = failure == 'keychain'
-    credentials = security.items
-    secret_text = ' '.join(credentials.values())
-    logger = logging.getLogger(__name__)
-
-    def act(step: str) -> None:
-        logger.error('Sensitive SDK diagnostic: %s', secret_text)
-        if failure == step:
-            raise RuntimeError(secret_text)
-
-    def prepare_database(_target: object, _tls: object, _keychain: object, password: str) -> None:
-        assert password == credentials[preview.INSTALLER_PASSWORD]
-        preview.Keychain().store_app_password('a' * 64)
-        act('database')
-
-    def s3_client(*args: object, **kwargs: object) -> Mock:
-        assert args == ('s3',)
-        assert kwargs['endpoint_url'] == preview.read_target(preview.CONFIG_FILE).storage_url
-        assert kwargs['aws_access_key_id'] == credentials[preview.S3_KEY_ID]
-        assert kwargs['aws_secret_access_key'] == credentials[preview.S3_SECRET]
-        return client
-
-    client = Mock()
-    client.head_bucket.side_effect = lambda **_: act('storage')
-    monkeypatch.setattr(preview, 'run', security)
-    monkeypatch.setattr(preview, 'verified_database_tls', lambda _: object())
-    monkeypatch.setattr(preview.boto3, 'client', s3_client)
-    monkeypatch.setattr(preview, 'prepare_database', AsyncMock(side_effect=prepare_database))
-
-    assert preview.main(['prepare']) == status
-    captured = capsys.readouterr()
-    if failure:
-        assert not captured.out
-        expected = 'keychain: read_failed' if failure == 'keychain' else f'{failure}: failed'
-        assert captured.err == expected + '\n'
-    else:
-        assert captured.out == 'preview: database TLS, private bucket and app role verified\n'
-        client.head_bucket.assert_called_once_with(Bucket=preview.read_target(preview.CONFIG_FILE).bucket)
-    for value in credentials.values():
-        assert value not in captured.out + captured.err + caplog.text
 
 
 def test_keychain_detects_unsaved_password(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail before changing the database if the Keychain write did not persist."""
     security = FakeSecurity('synthetic-installer-secret')
     security.ignore_write = True
-    monkeypatch.setattr(preview, 'run', security)
+    monkeypatch.setattr(preview_target, 'run', security)
 
     with pytest.raises(preview.PreviewError, match=r'^keychain: write_failed$'):
         preview.Keychain().store_app_password('a' * 64)
 
 
-@pytest.mark.parametrize('setting', ['DATABASE_USER', 'S3_ENDPOINT_URL'])
-def test_prepare_ref_mismatch_stops_before_keychain(
-    setting: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ('setting', 'replacement'),
+    [
+        ('DATABASE_USER', 'qarness_preview_app.abcdefghijklmnopqrst'),
+        ('S3_ENDPOINT_URL', 'https://abcdefghijklmnopqrst.storage.supabase.co/storage/v1/s3'),
+        ('DEPLOYMENT_CHANNEL', 'production'),
+        ('DATABASE_SCHEMA', 'public'),
+        ('DATABASE_NAME', 'other'),
+        ('INSTANCE_ID', 'other'),
+        ('DATABASE_HOST', 'other.example.org'),
+    ],
+)
+def test_preview_config_mismatch(
+    setting: str, replacement: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Reject a pooler or storage ref mismatch before reading credentials or reaching a server."""
-    path = tmp_path / 'preview.toml'
-    target = preview.read_target(preview.CONFIG_FILE)
-    lines = preview.CONFIG_FILE.read_text().splitlines()
-    path.write_text(
-        '\n'.join(
-            line.replace(target.ref, 'abcdefghijklmnopqrst') if line.startswith(setting + ' =') else line
-            for line in lines
+    """Reject a contradictory committed target before reading credentials or reaching a server."""
+    source = preview.ROOT / preview.CONFIG_FILE
+
+    def export(_commit: str | None, tree: Path) -> str:
+        path = tree / preview.CONFIG_FILE
+        path.parent.mkdir()
+        path.write_text(
+            '\n'.join(
+                f'{setting} = "{replacement}"' if line.startswith(setting + ' =') else line
+                for line in source.read_text().splitlines()
+            )
         )
-    )
-    monkeypatch.setattr(preview, 'CONFIG_FILE', path)
+        return 'a' * 40
+
+    monkeypatch.setattr(preview, 'export_commit', export)
+    monkeypatch.setattr(preview, 'run_selected', preview.selected_main)
     keychain = Mock()
     monkeypatch.setattr(preview, 'Keychain', keychain)
 
-    assert preview.main(['prepare']) == 1
+    assert preview.main([], executable=str(tmp_path / 'missing-flyctl')) == 1
     assert capsys.readouterr().err == 'config: target_mismatch\n'
     keychain.assert_not_called()
+
+
+def _bootstrap(repo: Path, executable: Path, *args: str) -> list[str]:
+    return [
+        sys.executable,
+        '-c',
+        """
+import sys
+from pathlib import Path
+
+from deploy import preview
+
+real_command = preview.command
+
+def checked_command(*args, **kwargs):
+    if args[:2] == ('uv', 'sync'):
+        assert 'DATABASE_PASSWORD' not in kwargs['env']
+        assert '--locked' in args
+    return real_command(*args, **kwargs)
+
+preview.command = checked_command
+preview.ROOT = Path(sys.argv[1])
+raise SystemExit(preview.main(sys.argv[3:], executable=sys.argv[2]))
+""",
+        str(repo),
+        str(executable),
+        *args,
+    ]
+
+
+def test_preview_invokes_only_the_committed_worker(tmp_path: Path) -> None:
+    """Launch the commit's worker in an external locked environment without inherited secrets."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    script = repo / 'deploy/preview.py'
+    script.parent.mkdir()
+    (repo / 'pyproject.toml').write_text(
+        '[project]\nname = "preview-worker-fixture"\nversion = "0.0.1"\nrequires-python = ">=3.14"\n'
+    )
+    script.write_text(
+        """\
+import os
+import sys
+from pathlib import Path
+
+def selected_main(tree, sha, *, reset, executable):
+    assert Path(sys.prefix).resolve() == (tree.parent / 'venv').resolve()
+    assert not (tree / '.venv').exists()
+    assert executable.endswith('/fixture-flyctl')
+    assert 'DATABASE_PASSWORD' not in os.environ
+    if reset:
+        print('target: retry_in_2_seconds', file=sys.stderr)
+        return 7
+    print(f'https://committed.fly.dev {sha} acceptance_complete')
+    return 0
+"""
+    )
+
+    git(repo, 'init', '--quiet')
+    git(repo, 'config', 'user.name', 'Preview Fixture')
+    git(repo, 'config', 'user.email', 'preview-fixture@example.invalid')
+    git(repo, 'config', 'commit.gpgsign', 'false')
+    git(repo, 'config', 'core.hooksPath', '/dev/null')
+    preview.command('uv', 'lock', '--offline', cwd=repo, env=preview.subprocess_environment())
+    git(repo, 'add', '.')
+    git(repo, 'commit', '--quiet', '-m', 'commit the worker')
+    sha = git(repo, 'rev-parse', 'HEAD')
+    script.write_text('raise RuntimeError("Dirty worktree code ran")\n')
+
+    env = dict(os.environ) | {'DATABASE_PASSWORD': 'synthetic-parent-installer-secret', 'TMPDIR': str(tmp_path)}
+    executable = tmp_path / 'fixture-flyctl'
+    for args, code, stdout, stderr in (
+        ((), 0, f'https://committed.fly.dev {sha} acceptance_complete\n', ''),
+        (('--reset',), 7, '', 'target: retry_in_2_seconds\n'),
+    ):
+        result = run(
+            _bootstrap(repo, executable, sha, *args),
+            cwd=preview.ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert (result.returncode, result.stdout, result.stderr) == (code, stdout, stderr)
+        assert not list(tmp_path.glob('qarness-preview-*'))
+
+
+@pytest.mark.parametrize('interrupt', [SIGTERM, SIGINT])
+def test_preview_signals_stop_selected_worker(
+    deployment_repo: Path,
+    tmp_path: Path,
+    interrupt: Signals,
+) -> None:
+    """Signal the original PID while the selected worker waits before its next step."""
+    script = deployment_repo / 'deploy/preview.py'
+    script.write_bytes((preview.ROOT / 'deploy/preview.py').read_bytes())
+    with script.open('a') as worker:
+        worker.write(
+            """
+async def deploy_preview(tree, sha, *, reset, executable):
+    loop = asyncio.get_running_loop()
+    proceed = asyncio.Event()
+    loop.add_reader(sys.stdin.fileno(), proceed.set)
+    try:
+        print(os.getpid(), flush=True)
+        await proceed.wait()
+        Path(executable).with_name('later-stage').touch()
+        return 'https://fixture.fly.dev', 'initializing'
+    finally:
+        loop.remove_reader(sys.stdin.fileno())
+"""
+        )
+    (deployment_repo / 'deploy/preview_target.py').write_bytes((preview.ROOT / 'deploy/preview_target.py').read_bytes())
+    git(deployment_repo, 'add', 'deploy')
+    git(deployment_repo, 'commit', '--quiet', '-m', 'commit the signal fixture')
+    sha = git(deployment_repo, 'rev-parse', 'HEAD')
+    env = dict(os.environ) | {'TMPDIR': str(tmp_path)}
+    with Popen(
+        _bootstrap(deployment_repo, tmp_path / 'fixture-flyctl', sha),
+        cwd=preview.ROOT,
+        env=env,
+        stdin=PIPE,
+        stdout=PIPE,
+        stderr=PIPE,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdout is not None
+            assert select([process.stdout], [], [], 60)[0], 'Selected worker did not become ready'
+            assert process.stdout.readline().strip() == str(process.pid)
+            (workspace,) = tmp_path.glob('qarness-preview-*')
+            process.send_signal(interrupt)
+            process.wait(timeout=10)
+            stdout, stderr = process.communicate(timeout=10)
+            assert not stdout and not (tmp_path / 'later-stage').exists()
+            if interrupt == SIGINT:
+                assert process.returncode == 1 and stderr == 'preview: interrupted\n'
+                assert not workspace.exists()
+            else:
+                assert process.returncode == -SIGTERM and not stderr
+                if workspace.exists():
+                    rmtree(workspace)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def test_failed_exec_cleans_up_untransferred_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Release the bootstrap workspace and restore cwd when process replacement fails."""
+    cwd = Path.cwd()
+    monkeypatch.setattr(preview, 'export_commit', Mock(return_value='a' * 40))
+    monkeypatch.setattr(preview, 'command', Mock())
+    monkeypatch.setattr(preview.os, 'execve', Mock(side_effect=OSError('fixture exec failure')))
+    monkeypatch.setenv('TMPDIR', str(tmp_path))
+    monkeypatch.setattr('tempfile.tempdir', None)
+    assert preview.main([], executable=str(tmp_path / 'fixture-flyctl')) == 1
+    assert capsys.readouterr().err == 'source: failed\n'
+    assert Path.cwd() == cwd
+    assert not list(tmp_path.glob('qarness-preview-*'))
+
+
+def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bind the actual S3 client to the preview HTTPS endpoint, signing credentials and operation timeout."""
+    target = preview_target.read_target(preview.ROOT / preview.CONFIG_FILE)
+    factory = Mock(wraps=preview_target.boto3.client)
+    monkeypatch.setattr(preview_target.boto3, 'client', factory)
+    access_key = 'synthetic-preview-access-key'
+    secret_key = 'synthetic-preview-secret-key'
+    client = preview_target.storage_client(target, access_key, secret_key)
+
+    def inspect_request(request: AWSPreparedRequest, **_: object) -> Never:
+        assert request.url == f'{target.storage_url}/{target.bucket}'
+        authorization = str(request.headers['Authorization'])
+        assert f'Credential={access_key}/' in authorization
+        assert f'/{target.region}/s3/' in authorization
+        raise OSError('fixture: no network')
+
+    client.meta.events.register('before-send.s3.HeadBucket', inspect_request)
+    try:
+        assert factory.call_args.kwargs['verify'] is True
+        assert factory.call_args.kwargs['aws_secret_access_key'] == secret_key
+        assert factory.call_args.kwargs['config'].read_timeout == 30
+        with pytest.raises(OSError, match='fixture: no network'):
+            client.head_bucket(Bucket=target.bucket)
+    finally:
+        client.close()
