@@ -1,7 +1,13 @@
 import { type RouterHistory, useRouter } from '@tanstack/react-router'
 import { useLayoutEffect, useRef } from 'react'
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    catalogFocus?: string
+  }
+}
 interface EntryState {
+  catalogFocus?: string
   __TSR_key?: string
   key?: string
   __TSR_index?: number
@@ -59,6 +65,7 @@ export function useCatalogHistoryFocus() {
     const memory = memoryOf(router)
     const key = entryKey(router.state.location.state)
     memory.entry = key
+    restoreIdRef.current ??= router.state.location.state.catalogFocus ?? null
     if (memory.action !== 'back') return
     memory.action = null
     const id = memory.clicked.get(key)

@@ -17,6 +17,7 @@ class CaseContent:
     exclusive_run: bool
     steps: tuple[Step, ...]
     tool_ids: tuple[UUID, ...]
+    category: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,3 +44,4 @@ class CaseListItem:
     revision: int
     updated_at: datetime
     tools: tuple[PinnedTool, ...]
+    category: str | None

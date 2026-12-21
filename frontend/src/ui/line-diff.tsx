@@ -98,7 +98,7 @@ export function LineDiff({ title, before, after }: { title: string; before: stri
   return (
     <div className="@container flex min-w-0 flex-col gap-2">
       <h3 className="text-sm leading-5 font-semibold">{title}</h3>
-      <div className="grid min-w-0 grid-cols-1 gap-3 @min-[560px]:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 min-[641px]:@min-[560px]:grid-cols-2">
         <DiffBox title="변경 전" rows={beforeRows} />
         <DiffBox title="변경 후" rows={afterRows} />
       </div>

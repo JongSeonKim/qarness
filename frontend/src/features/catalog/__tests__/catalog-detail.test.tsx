@@ -64,6 +64,7 @@ const secondTool: ToolListItem = {
   purpose: '결제 응답을 확인합니다.',
 }
 const caseItem: CatalogItem = {
+  category: null,
   id: caseId,
   key: 'TC-104',
   name: '주문 취소 후 재고 복구',
@@ -72,6 +73,7 @@ const caseItem: CatalogItem = {
   updatedAt: savedAt,
 }
 const caseDetail = (overrides: Partial<CaseDetail> = {}): CaseDetail => ({
+  category: null,
   savedByEmail: user.email,
   savedAt,
   id: caseId,

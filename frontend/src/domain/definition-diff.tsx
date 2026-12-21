@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import type { CaseDetail, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
+import { categoryLabel } from '@/domain/category'
 import { LineDiff } from '@/ui/line-diff'
 
 function booleanLines(before: boolean, after: boolean, yes: string, no: string) {
@@ -93,6 +94,16 @@ function CaseDiff({
   const fields: ReactNode[] = []
   if (before.name !== after.name) {
     fields.push(<LineDiff key="name" title="이름" before={before.name} after={after.name} />)
+  }
+  if (before.category !== after.category) {
+    fields.push(
+      <LineDiff
+        key="category"
+        title="분류"
+        before={categoryLabel(before.category)}
+        after={categoryLabel(after.category)}
+      />,
+    )
   }
   if (before.exclusiveRun !== after.exclusiveRun) {
     const values = booleanLines(before.exclusiveRun, after.exclusiveRun, '예', '아니요')

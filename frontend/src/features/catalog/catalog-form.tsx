@@ -25,6 +25,7 @@ import { revealInMain } from '@/ui/main-scroll'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
+import { revisionSearch } from './revision-search'
 
 interface CatalogSavedDetail {
   savedByEmail: string
@@ -356,8 +357,13 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
 
   function goToList() {
-    const to = kind === 'tc' ? '/tcs' : '/tools'
-    void navigate({ to, search: { project: project.key } })
+    if (kind === 'tc')
+      void navigate({
+        to: '/tcs',
+        search: (prev) => ({ ...revisionSearch(prev), project: project.key }),
+        state: { catalogFocus: itemId },
+      })
+    else void navigate({ to: '/tools', search: { project: project.key } })
   }
 
   function readConflict(mode: 'start' | 'retry') {
@@ -461,7 +467,11 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     if (conflict?.current) client.setQueryData(detailKey, conflict.current)
     else client.removeQueries({ queryKey: detailKey, exact: true })
     if (kind === 'tc') {
-      void navigate({ to: '/tcs/$caseId', params: { caseId: itemId }, search: { project: project.key } })
+      void navigate({
+        to: '/tcs/$caseId',
+        params: { caseId: itemId },
+        search: (prev) => ({ ...revisionSearch(prev), project: project.key }),
+      })
     } else {
       void navigate({ to: '/tools/$toolId', params: { toolId: itemId }, search: { project: project.key } })
     }

@@ -65,6 +65,7 @@ async def edit_test_case(
                 item_id,
                 definitions.case_content(body),
                 expected_revision=body.expected_revision,
+                keep_category='category' not in body.model_fields_set,
                 actor_id=actor.account.id,
             )
         except test_cases.ToolReferenceMissingError:

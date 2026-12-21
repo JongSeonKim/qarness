@@ -5,6 +5,7 @@ import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useM
 
 import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { categoryLabel } from '@/domain/category'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -12,7 +13,7 @@ import { Input } from '@/ui/input'
 import { mainElementSelector } from '@/ui/main-scroll'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
-import { catalogToolOptions, filterCases, filterTools } from './catalog-filter'
+import { catalogToolOptions, categories, filterCases, filterTools } from './catalog-filter'
 import { useCatalogHistoryFocus } from './catalog-focus'
 import { CaseListTable, catalogListTitleId, ToolListTable } from './catalog-lists'
 import {
@@ -96,9 +97,15 @@ function CatalogItems({
   const toolExists = requestedToolId !== undefined && toolOptions.some((tool) => tool.id === requestedToolId)
   const selectedToolId = toolExists ? requestedToolId : undefined
   const invalidToolId = requestedToolId !== undefined && !toolExists ? requestedToolId : undefined
+  const options = useMemo(() => categories(tcItems ?? []), [tcItems])
+  const requestedCategory = kind === 'tc' ? search.category : undefined
+  const category =
+    requestedCategory === 'none' || options.some((name) => requestedCategory === `name:${name}`)
+      ? requestedCategory
+      : undefined
   const filteredCases = useMemo(
-    () => (tcItems ? filterCases(tcItems, query, selectedToolId) : []),
-    [query, selectedToolId, tcItems],
+    () => (tcItems ? filterCases(tcItems, query, selectedToolId, category) : []),
+    [query, selectedToolId, tcItems, category],
   )
   const filteredTools = useMemo(() => (toolItems ? filterTools(toolItems, query) : []), [query, toolItems])
   const filtered = kind === 'tc' ? filteredCases : filteredTools
@@ -107,20 +114,23 @@ function CatalogItems({
   const searchActive = trimmedQuery !== ''
   const toolActive = kind === 'tc' && selectedToolId !== undefined
   const selectedToolName = toolActive ? (toolOptions.find((tool) => tool.id === selectedToolId)?.name ?? '') : ''
-  const conditionsActive = searchActive || toolActive
+  const conditionsActive = searchActive || toolActive || !!category
   const settled = active.isSuccess && active.isFetchedAfterMount && !active.isFetching
 
   useEffect(() => {
-    if (!invalidToolId || !settled) return
-    change({ ...search, tool: undefined })
-  }, [change, invalidToolId, search, settled])
+    if (!settled || (!invalidToolId && requestedCategory === category)) return
+    change({ ...search, tool: selectedToolId, category })
+  }, [change, invalidToolId, search, settled, requestedCategory, category, selectedToolId])
 
   useEffect(() => {
     const id = restoreIdRef.current
     if (!id || active.data === undefined) return
     restoreIdRef.current = null
     const link = linkRefs.current.get(id)
-    if (!link) return
+    if (!link) {
+      searchInputRef.current?.focus()
+      return
+    }
     link.focus()
     const box = link.closest<HTMLElement>(mainElementSelector)
     restoreScrollRef.current = {
@@ -176,14 +186,19 @@ function CatalogItems({
 
   function clearQuery() {
     pendingFocusRef.current =
-      kind === 'tc' ? (filterCases(tcItems ?? [], '', selectedToolId).length > 0 ? 'search' : 'toolChip') : 'search'
+      kind === 'tc'
+        ? filterCases(tcItems ?? [], '', selectedToolId, category).length > 0 || !toolActive
+          ? 'search'
+          : 'toolChip'
+        : 'search'
     setQuery('')
     lastSentQuery.current = ''
     change({ ...search, q: undefined })
   }
 
   function clearTool() {
-    pendingFocusRef.current = filterCases(tcItems ?? [], query, undefined).length > 0 ? 'tool' : 'searchChip'
+    pendingFocusRef.current =
+      filterCases(tcItems ?? [], query, undefined, category).length > 0 || !searchActive ? 'tool' : 'searchChip'
     change({ ...search, tool: undefined })
   }
 
@@ -191,7 +206,7 @@ function CatalogItems({
     pendingFocusRef.current = 'search'
     setQuery('')
     lastSentQuery.current = ''
-    change({ ...search, q: undefined, tool: undefined })
+    change({ ...search, q: undefined, tool: undefined, category: undefined })
   }
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
@@ -248,6 +263,32 @@ function CatalogItems({
               onCompositionEnd={endComposition}
             />
           </label>
+          {kind === 'tc' && (
+            <SelectField className="w-[156px]">
+              분류
+              <Select
+                value={category ?? 'all'}
+                onValueChange={(value) => change({ ...search, category: value === 'all' ? undefined : value })}
+              >
+                <SelectTrigger aria-label="분류" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent aria-label="분류">
+                  <SelectItem value="all">모든 분류</SelectItem>
+                  {options.map((name) => (
+                    <SelectItem
+                      key={name}
+                      value={`name:${name}`}
+                      className="[overflow-wrap:anywhere] whitespace-normal"
+                    >
+                      {categoryLabel(name)}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="none">분류 없음</SelectItem>
+                </SelectContent>
+              </Select>
+            </SelectField>
+          )}
           {kind === 'tc' && (
             <div ref={toolFieldRef} className="w-[156px] max-w-full">
               <SelectField className="w-full">
@@ -314,7 +355,7 @@ function CatalogItems({
                     <X aria-hidden="true" className="size-3 shrink-0" />
                   </Button>
                 )}
-                {searchActive && toolActive && (
+                {conditionsActive && (
                   <Button variant="link" size="xs" type="button" onClick={clearAll}>
                     모든 조건 해제
                   </Button>
@@ -334,7 +375,13 @@ function CatalogItems({
             </Empty>
           )
         ) : kind === 'tc' ? (
-          <CaseListTable items={filteredCases} project={project} linkRefs={linkRefs} onOpen={rememberClicked} />
+          <CaseListTable
+            search={search}
+            items={filteredCases}
+            project={project}
+            linkRefs={linkRefs}
+            onOpen={rememberClicked}
+          />
         ) : (
           <ToolListTable items={filteredTools} project={project} linkRefs={linkRefs} onOpen={rememberClicked} />
         )}

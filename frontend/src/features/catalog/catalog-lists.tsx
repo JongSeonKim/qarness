@@ -2,28 +2,34 @@ import { Link } from '@tanstack/react-router'
 import type { RefObject } from 'react'
 
 import type { CatalogItem, ProjectView, ToolListItem } from '@/api/schema.gen'
+import { categoryLabel } from '@/domain/category'
 import { Badge } from '@/ui/badge'
 import { formatDate, formatDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+
+import type { RevisionSearch } from './revision-search'
 
 export const catalogListTitleId = 'catalog-list-title'
 
 export function CaseListTable({
   items,
+  search,
   project,
   linkRefs,
   onOpen,
 }: {
   items: CatalogItem[]
+  search: RevisionSearch
   project: ProjectView
   linkRefs: RefObject<Map<string, HTMLAnchorElement>>
   onOpen: (id: string) => void
 }) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
+      <Table aria-labelledby={catalogListTitleId} className="min-w-[732px] table-fixed">
         <colgroup>
           <col />
+          <col className="w-[132px]" />
           <col className="w-24" />
           <col className="w-[200px]" />
           <col className="w-24" />
@@ -31,6 +37,7 @@ export function CaseListTable({
         <TableHeader>
           <TableRow>
             <TableHead scope="col">TC</TableHead>
+            <TableHead scope="col">분류</TableHead>
             <TableHead scope="col">저장 버전</TableHead>
             <TableHead scope="col">참조 Tool</TableHead>
             <TableHead scope="col">수정</TableHead>
@@ -47,7 +54,7 @@ export function CaseListTable({
                   <Link
                     to="/tcs/$caseId"
                     params={{ caseId: item.id }}
-                    search={{ project: project.key }}
+                    search={{ ...search, project: project.key }}
                     ref={(node) => {
                       if (node) linkRefs.current.set(item.id, node)
                       else linkRefs.current.delete(item.id)
@@ -60,6 +67,11 @@ export function CaseListTable({
                   </Link>
                 </div>
               </TableHead>
+              <TableCell className="[overflow-wrap:anywhere] whitespace-normal">
+                <span className={item.category ? undefined : 'text-muted-foreground'}>
+                  {categoryLabel(item.category)}
+                </span>
+              </TableCell>
               <TableCell>rev.{item.revision}</TableCell>
               <TableCell className="whitespace-normal">
                 {item.tools.length === 0 ? (

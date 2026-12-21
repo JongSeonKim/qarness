@@ -1,3 +1,5 @@
+import unicodedata
+
 from typing import Annotated
 from uuid import UUID
 
@@ -23,7 +25,26 @@ class StepInput(WireModel):
     step_no: Annotated[StrictInt, Field(ge=1)] | None = None
 
 
+def clean_category(value: str | None) -> str | None:
+    if value is None:
+        return None
+    name = ' '.join(unicodedata.normalize('NFC', no_nul(value)).split())
+    if len(name) > 50:
+        raise ValueError('Category exceeds 50 characters')
+    return name or None
+
+
+def stored_category(value: str | None) -> str | None:
+    if clean_category(value) != value:
+        raise ValueError('Invalid stored category')
+    return value
+
+
+Category = Annotated[str | None, AfterValidator(stored_category)]
+
+
 class CaseFields(WireModel):
+    category: Annotated[str | None, AfterValidator(clean_category)] = None
     name: Name
     outline_markdown: Markdown
     exclusive_run: StrictBool

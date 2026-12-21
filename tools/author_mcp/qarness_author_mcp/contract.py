@@ -1,3 +1,5 @@
+import unicodedata
+
 from importlib.resources import files
 from json import loads
 
@@ -40,6 +42,22 @@ _validator = validators.extend(
     type_checker=Draft202012Validator.TYPE_CHECKER.redefine('integer', lambda _, value: type(value) is int),
 )
 _checks = FormatChecker()
+
+
+def _clean_category(value: str) -> str:
+    return ' '.join(unicodedata.normalize('NFC', value).split())
+
+
+@_checks.checks('category-input')
+def _category_input(value: object) -> bool:
+    return value is None or (isinstance(value, str) and '\x00' not in value and len(_clean_category(value)) <= 50)
+
+
+@_checks.checks('category-output')
+def _category_output(value: object) -> bool:
+    return value is None or (isinstance(value, str) and bool(value) and _clean_category(value) == value)
+
+
 INPUTS = {name: _validator(tool['input'], format_checker=_checks) for name, tool in CONTRACT.items()}
 OUTPUTS = {name: _validator(tool['output'], format_checker=_checks) for name, tool in CONTRACT.items()}
 

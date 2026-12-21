@@ -561,8 +561,27 @@ async def test_installed_stdio_tools_and_controller_boundaries(
             content = result['structuredContent']
             if name == 'proposal_submit':
                 assert content['state'] == 'pending' and content['proposal_id']
+            if name in ('tc_list', 'tc_get'):
+                case = content['items'][0] if name == 'tc_list' else content
+                assert case['body']['category'] is None
             if name == 'project_get':
                 assert set(content) == {'id', 'name', 'project_key'}
+        controller.submissions = submissions = []
+        for operation in ('create', 'update'):
+            request = _arguments(controller)['proposal_submit'] | {'entity': 'tc', 'operation': operation}
+            body = deepcopy(_VECTORS['mcp_bodies']['tc'])
+            body['toolIds'] = []
+            if operation == 'update':
+                request.update(target_id=str(controller.case), base_revision=1)
+            else:
+                for step in body['steps']:
+                    step.pop('stepNo', None)
+            request['replacement'] = body
+            body['category'] = '가' * 51
+            _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
+            body['category'] = '  ' + '가' * 50 + ' '
+            assert not (await server.call('proposal_submit', request))['isError']
+            assert submissions[-1][1]['replacement']['category'] == body['category']
         _is_error(await server.call('proposal_approve', {}), 403, 'FORBIDDEN')
         _is_error(await server.call('project_get', {'project_id': str(controller.outside)}), 404, 'NOT_FOUND')
         _is_error(await server.call('project_list', {'size': 51}), 422, 'INVALID_PAYLOAD')
@@ -751,6 +770,8 @@ _OUTPUT_CHANGES = {
     'extra_item': (('unknown',), ['unrecognized']),
     'extra_body': (('body', 'unknown'), 'unrecognized'),
     'extra_step': (('body', 'steps', 0, 'unknown'), 'unrecognized'),
+    'missing_category': (('body', 'category'), _REMOVE),
+    'bad_category': (('body', 'category'), ['QA']),
     'missing_name': (('body', 'name'), _REMOVE),
     'bad_step': (('body', 'steps', 0, 'stepNo'), '1'),
     'float_revision': (('revision',), 1.0),

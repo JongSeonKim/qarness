@@ -1491,6 +1491,7 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
       toolIds: [],
     },
     base: {
+      category: '환불',
       id: applied.id,
       key: 'TC-107',
       name: '환불 이력 조회',
@@ -1501,6 +1502,7 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
       toolIds: [],
     },
     current: {
+      category: '환불',
       id: applied.id,
       key: 'TC-107',
       name: '환불 이력 조회',
@@ -1580,6 +1582,7 @@ test('기존 TC 제안은 새 단계 둘과 지운 단계, 바뀐 순서를 변�
     { stepNo: 2, title: '둘째 단계', bodyMarkdown: '둘째 본문' },
   ]
   const saved = {
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1680,6 +1683,7 @@ const malformedCaseRow: Proposal = {
     toolIds: [1, null],
   },
   base: {
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1690,6 +1694,7 @@ const malformedCaseRow: Proposal = {
     toolIds: [],
   },
   current: {
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1748,6 +1753,7 @@ test('TC 비교는 참조 Tool 목록을 읽지 못해도 ID로 비교를 보여
 
 test('기준이 바뀐 대기 제안은 두 비교 기준을 오가도 요청과 초점, 스크롤을 바꾸지 않는다', async () => {
   const saved = (revision: number, outlineMarkdown: string) => ({
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',

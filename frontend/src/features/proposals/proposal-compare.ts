@@ -80,6 +80,7 @@ function comparisonDefinition(
       name: text(source, 'name'),
       outlineMarkdown:
         typeof source.outlineMarkdown === 'string' ? source.outlineMarkdown : text(source, 'bodyMarkdown'),
+      category: text(source, 'category') || null,
       exclusiveRun: flag(source, 'exclusiveRun'),
       steps: comparisonSteps(source.steps, reservedStepNos),
       toolIds: comparisonToolIds(source.toolIds),
@@ -108,7 +109,7 @@ export function proposalComparison(
     return {
       kind: 'tc',
       before: before === 'base' ? base : current,
-      after: comparisonDefinition(row.replacement, 'tc', reserved),
+      after: comparisonDefinition({ category: base.category, ...row.replacement }, 'tc', reserved),
     }
   }
   return {

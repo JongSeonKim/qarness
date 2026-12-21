@@ -609,6 +609,8 @@ export interface components {
         };
         /** CaseChange */
         CaseChange: {
+            /** Category */
+            category?: string | null;
             /** Name */
             name: string;
             /** Outlinemarkdown */
@@ -645,6 +647,8 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
+            /** Category */
+            category: string | null;
             /** Outlinemarkdown */
             outlineMarkdown: string;
             /** Exclusiverun */
@@ -656,6 +660,8 @@ export interface components {
         };
         /** CaseInput */
         CaseInput: {
+            /** Category */
+            category?: string | null;
             /** Name */
             name: string;
             /** Outlinemarkdown */
@@ -680,6 +686,8 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
+            /** Category */
+            category: string | null;
             /** Outlinemarkdown */
             outlineMarkdown: string;
             /** Exclusiverun */
@@ -702,6 +710,8 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
+            /** Category */
+            category: string | null;
             /** Tools */
             tools: components["schemas"]["ReferencedTool"][];
             /**

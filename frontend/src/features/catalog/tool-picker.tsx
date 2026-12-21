@@ -7,16 +7,14 @@ import { Button } from '@/ui/button'
 import { Input } from '@/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 
+import { composing, revealOption } from './picker'
+
 const SIDE_OFFSET = 4
 const VIEWPORT_MARGIN = 8
 const MIN_BELOW_HEIGHT = 160
 
 function firstLine(purpose: string) {
   return purpose.split(/\r?\n/, 1)[0] ?? ''
-}
-
-function composing(event: KeyboardEvent<HTMLInputElement>) {
-  return event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.keyCode === 229
 }
 
 function firstMatchId(tools: ToolListItem[], query: string) {
@@ -125,17 +123,7 @@ export function ToolPicker({
 
   const reveal = useCallback(() => {
     const listElement = list.current
-    if (!listElement || !activeId) return
-    const option = document.getElementById(activeId)
-    if (!option) return
-    const listRect = listElement.getBoundingClientRect()
-    const optionRect = option.getBoundingClientRect()
-    if (optionRect.height >= listRect.height) {
-      if (optionRect.top !== listRect.top) listElement.scrollTop += optionRect.top - listRect.top
-      return
-    }
-    if (optionRect.top < listRect.top) listElement.scrollTop += optionRect.top - listRect.top
-    else if (optionRect.bottom > listRect.bottom) listElement.scrollTop += optionRect.bottom - listRect.bottom
+    revealOption(listElement, activeId)
   }, [activeId])
 
   useEffect(() => {

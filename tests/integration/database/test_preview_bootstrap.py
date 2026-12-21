@@ -266,6 +266,11 @@ async def test_preview_bootstrap_recovers_and_preserves_data(
         assert next_sha != sha
         assert await deployment.call(next_sha) == 0
         assert await catalog_counts(deployment) == [1, 1, 1, 2, 3, 4]
+        assert await deployment.scalar(f'SELECT array_agg(category ORDER BY name) FROM {SCHEMA}.tc_revision') == [
+            '통신',
+            None,
+            '화면',
+        ]
         assert await deployment.scalar(COMMENT) == deployment.target.schema_comment('complete')
         assert capsys.readouterr().out == f'{deployment.target.origin} {next_sha} initialized\n'
         # A later recovery must use a distinct commit even with the same schema.
