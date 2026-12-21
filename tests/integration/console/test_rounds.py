@@ -12,10 +12,12 @@ from backend.app.catalog.model.projects import SutTarget
 from backend.app.catalog.service import projects, test_cases
 from backend.app.console.service import user_access
 from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase
+from backend.app.execution.service import rounds
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.model.accounts import WebSession
 from backend.app.user.service import add_human
 from backend.app.user.service.sessions import SessionIdentity
+from backend.common.exception.contract_failure import ContractFailureError
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 
 pytestmark = pytest.mark.integration
@@ -428,6 +430,11 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
         if loss != 'role':
             db.add(AccountProject(account_id=user, project_id=project))
         sid = (await db.scalars(select(WebSession.id).where(WebSession.account_id == administrator))).one()
+    if loss == 'disabled':
+        await issue_session_headers(isolated_db, user)
+        with pytest.raises(ContractFailureError, match=r'^LAST_ADMIN_REQUIRED$') as rejected:
+            await user_access.disable_user(SessionIdentity(administrator, sid), isolated_db, administrator, uuid4())
+        assert rejected.value.status == 409
     async with client_for_console() as client, asyncio.timeout(12):
         created = await client.post(
             f'{API}/projects/{project}/rounds', headers=admin | {'Idempotency-Key': 'start'}, json=BODY
@@ -449,6 +456,10 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
             ):
                 assert not pending.done()
                 await asyncio.sleep(0.01)
+            # The waiting replacement must already hold the candidate account.
+            assert (
+                await db.scalar(select(Account.id).where(Account.id == user).with_for_update(skip_locked=True)) is None
+            )
             if loss == 'finalized':
                 await db.execute(update(Round).where(Round.id == key).values(status='finalized'))
             elif loss == 'disabled':
@@ -473,6 +484,10 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
             else:
                 assert (await change).is_success
         async with isolated_db() as db:
+            if loss == 'disabled':
+                session = (await db.scalars(select(WebSession).where(WebSession.account_id == user))).one()
+                assert session.revoked_at is not None
+                assert (await db.get_one(Account, user)).session_epoch > session.epoch
             assert list(await db.scalars(select(RoundAssignee.user_id))) == [administrator]
             assert (await db.get_one(Round, key)).version == (1 if loss == 'finalized' else 3)
 
@@ -599,3 +614,109 @@ async def test_direct_change_failure(project: UUID, administrator: UUID, isolate
             path, headers=headers, json={'assigneeIds': [str(reader), str(administrator)], 'expectedAssigneeVersion': 1}
         )
         assert response.json()['assigneeVersion'] == 2
+
+
+async def test_creator_precedes_manager(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """An eligible creator takes priority over a manager with a lower ID."""
+    async with isolated_db.begin() as db:
+        other = await add_human(db, email='manager@example.org', hashed_password='fixture', role='admin')
+        user = await add_human(db, email='sole@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=user, project_id=project))
+    manager, creator = sorted((administrator, other))
+    author = await issue_session_headers(isolated_db, creator)
+    admin = await issue_session_headers(isolated_db, manager)
+    async with client_for_console() as client:
+        created = await client.post(
+            f'{API}/projects/{project}/rounds',
+            headers=author | {'Idempotency-Key': 'create'},
+            json=BODY | {'assigneeIds': [str(user)]},
+        )
+        assert created.status_code == 201
+        assert (await client.put(f'{API}/users/{user}/projects', headers=admin, json={'projectIds': []})).is_success
+    async with isolated_db() as db:
+        assert list(await db.scalars(select(RoundAssignee.user_id))) == [creator]
+
+
+@pytest.mark.parametrize('action', ['cases', 'assignees'])
+async def test_detail_write_requires_permission(
+    project: UUID, administrator: UUID, isolated_db: Factory, action: str
+) -> None:
+    """A reader may open the round but cannot add a valid case or replace its team."""
+    async with isolated_db.begin() as db:
+        user = await add_human(db, email='reader@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=user, project_id=project))
+        db.add(AccountPermission(account_id=user, code='console.qa.write', effect='deny'))
+        content = test_cases.CaseContent('Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), ())
+        tc = await test_cases.create_case(db, project, content, actor_id=administrator)
+    admin = await issue_session_headers(isolated_db, administrator)
+    reader = await issue_session_headers(isolated_db, user)
+    async with client_for_console() as client:
+        created = await client.post(
+            f'{API}/projects/{project}/rounds', headers=admin | {'Idempotency-Key': 'create'}, json=BODY
+        )
+        key = created.json()['roundId']
+        view = await client.get(f'{API}/projects/{project}/execution-view?screen=S6&roundId={key}', headers=reader)
+        assert view.json()['canWriteRounds'] is False
+        body = (
+            {'tcIds': [str(tc.id)]} if action == 'cases' else {'assigneeIds': [str(user)], 'expectedAssigneeVersion': 1}
+        )
+        response = await client.request(
+            'POST' if action == 'cases' else 'PUT',
+            f'{API}/rounds/{key}/{action}',
+            headers=reader | {'Idempotency-Key': 'write'},
+            json=body,
+        )
+        assert_contract_error(response, 403, 'SCOPE_DENIED')
+    async with isolated_db() as db:
+        assert await db.scalar(select(Round.version)) == 1
+        assert await db.scalar(select(RoundCase.id)) is None
+        assert list(await db.scalars(select(RoundAssignee.user_id))) == [administrator]
+
+
+async def test_loss_restarts_after_team_change(
+    project: UUID, administrator: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Commit a new member after discovery and require a fresh transaction before removal."""
+    async with isolated_db.begin() as db:
+        target, other = [
+            await add_human(db, email=f'member{i}@example.org', hashed_password='fixture', role='user')
+            for i in range(2)
+        ]
+        db.add_all(AccountProject(account_id=u, project_id=project) for u in (target, other))
+    admin = await issue_session_headers(isolated_db, administrator)
+    original = rounds.participants
+    attempts: list[int] = []
+    async with client_for_console() as client, asyncio.timeout(10):
+        created = await client.post(
+            f'{API}/projects/{project}/rounds',
+            headers=admin | {'Idempotency-Key': 'create'},
+            json=BODY | {'assigneeIds': [str(target)]},
+        )
+        key = created.json()['roundId']
+
+        async def discover(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID, UUID]]:
+            members = await original(db, user)
+            attempts.append((await db.execute(text('select txid_current()'))).scalar_one())
+            if len(attempts) == 1:
+                response = await client.put(
+                    f'{API}/rounds/{key}/assignees',
+                    headers=admin | {'Idempotency-Key': 'replace'},
+                    json={'expectedAssigneeVersion': 1, 'assigneeIds': [str(target), str(other)]},
+                )
+                assert response.status_code == 200
+            return members
+
+        monkeypatch.setattr(rounds, 'participants', discover)
+        assert (await client.put(f'{API}/users/{target}/projects', headers=admin, json={'projectIds': []})).is_success
+    assert len(attempts) == len(set(attempts)) == 2
+    async with isolated_db() as db:
+        assert list(await db.scalars(select(RoundAssignee.user_id))) == [other]
+        assert await db.scalar(select(Round.assignee_version)) == 3
+        assert (
+            await db.scalar(
+                text("select count(*) from audit where subject_type='round' and metadata->>'reason'='access_lost'")
+            )
+            == 1
+        )
+        assert await db.scalar(text("select count(*) from change where type='round.changed'")) == 3
+        assert await db.scalar(text("select count(*) from change where type='inbox.changed'")) == 3

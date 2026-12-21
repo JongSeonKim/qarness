@@ -8,6 +8,7 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
 
 import { Picker } from './picker'
 import { Loading, Refusal, type Scope } from './screen'
@@ -41,7 +42,7 @@ export function RoundAction(props: Props) {
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
   const heading = useRef<HTMLElement | null>(null)
   return (
-    <>
+    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
       <Button
         type="button"
         variant="outline"
@@ -49,7 +50,7 @@ export function RoundAction(props: Props) {
         disabled={!!lock}
         aria-describedby={lock ? id : undefined}
         onClick={(e) => {
-          heading.current = e.currentTarget.parentElement?.querySelector('h1,h2') ?? null
+          heading.current = e.currentTarget.parentElement?.parentElement?.querySelector('h1,h2') ?? null
           setNotice('')
           setOpen(true)
         }}
@@ -76,7 +77,7 @@ export function RoundAction(props: Props) {
           }}
         />
       )}
-    </>
+    </div>
   )
 }
 function Editor({
@@ -95,6 +96,18 @@ function Editor({
   const client = useQueryClient()
   const [base, setBase] = useState(row)
   const [ids, setIds] = useState(() => (cases ? [] : row.assignees.map((a) => a.userId)))
+  const [previousCases, setPreviousCases] = useState(query.data?.cases)
+  const [missing, setMissing] = useState<string[]>([])
+  const included = new Set(base.cases?.map((tc) => tc.tcId))
+  if (cases && query.data && query.data.cases !== previousCases) {
+    setPreviousCases(query.data.cases)
+    const current = new Set(query.data.cases.map((tc) => tc.tcId))
+    const lost = previousCases?.filter((tc) => ids.includes(tc.tcId) && !current.has(tc.tcId))
+    if (lost?.length) {
+      setIds(ids.filter((id) => current.has(id)))
+      setMissing([...missing, ...lost.map((tc) => tc.tcKey + ' ' + tc.name)])
+    }
+  }
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   const [retry, setRetry] = useState<Retry>()
@@ -108,9 +121,15 @@ function Editor({
   const added = ids.filter((id) => !original.includes(id)).length
   const removed = original.filter((id) => !ids.includes(id)).length
   const unavailable = !cases && ids.some((id) => !query.data?.assigneeCandidates.some((a) => a.userId === id))
-  const guidanceText = lock || (!retry && cases && !ids.length ? '추가할 TC를 선택하세요.' : '')
+  const unchanged = !cases && !added && !removed
+  const showSelectionHint = cases && !lock && !retry && !ids.length && !!query.data
   const disabled =
-    !!lock || blocked || !query.data || query.isError || conflict || (!retry && (!ids.length || unavailable))
+    !!lock ||
+    blocked ||
+    !query.data ||
+    query.isError ||
+    conflict ||
+    (!retry && (!ids.length || unavailable || unchanged))
   useLayoutEffect(() => {
     active.current = true
     return () => {
@@ -120,8 +139,21 @@ function Editor({
   useLayoutEffect(() => {
     if (row.phase === 'finalized' && !pending) close()
   }, [row.phase, pending, close])
+  useLayoutEffect(() => {
+    if (blocked) title.current?.focus()
+  }, [blocked])
+  function refreshViews() {
+    void client.invalidateQueries({ queryKey: [...roundKey(user, project.id), 'list'], refetchType: 'all' })
+    void refresh()
+  }
+  function cancel() {
+    if (busy.current) return
+    if (retry) refreshViews()
+    close()
+  }
   function edit(next: string[]) {
     if (!busy.current) {
+      setMissing([])
       setIds(next)
       setRetry(undefined)
       setMessage('')
@@ -153,8 +185,7 @@ function Editor({
     try {
       const result = await modifyRound(row.roundId, request.body, request.key)
       if (!active.current || tabUser() !== user) return
-      void client.invalidateQueries({ queryKey: [...roundKey(user, project.id), 'list'] })
-      void refresh()
+      refreshViews()
       close(
         'added' in result
           ? 'TC ' + result.added.length + '개 추가, 이미 추가된 TC ' + result.existing.length + '개'
@@ -164,8 +195,13 @@ function Editor({
       if (!active.current || tabUser() !== user) return
       if (uncertain(error) || (retry && error instanceof AccountError && [401, 403, 429].includes(error.status))) {
         setRetry(request)
-        setMessage('저장 결과를 확인하지 못했습니다. 다시 시도하세요.')
-      } else setRetry(undefined)
+        if (error instanceof AccountError && error.status === 403) {
+          void refresh()
+          void query.refetch()
+        }
+        return
+      }
+      setRetry(undefined)
       if (error instanceof AccountError && error.code === 'NOT_FOUND') {
         setMessage('회차 또는 선택한 항목을 찾을 수 없습니다. 선택을 확인하세요.')
         void refresh()
@@ -180,7 +216,7 @@ function Editor({
         setMessage('저장 요청이 거절되었습니다. 다시 시도하세요.')
         void refresh()
         void query.refetch()
-      } else if (!uncertain(error)) setMessage('저장하지 못했습니다. 선택을 확인한 뒤 다시 시도하세요.')
+      } else setMessage('저장하지 못했습니다. 선택을 확인한 뒤 다시 시도하세요.')
     } finally {
       busy.current = false
       setPending(false)
@@ -190,12 +226,16 @@ function Editor({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value && !busy.current) close()
+        if (!value) cancel()
       }}
     >
       <DialogContent
         aria-describedby={undefined}
-        className={cases ? 'max-w-[min(48rem,calc(100vw_-_2rem))]' : 'max-w-[min(32rem,calc(100vw_-_2rem))]'}
+        className={
+          cases
+            ? 'bg-popover border-border max-h-[min(85dvh,780px)] max-w-[min(576px,calc(100vw_-_2rem))]'
+            : 'max-w-[min(32rem,calc(100vw_-_2rem))]'
+        }
         onCloseAutoFocus={(e) => {
           e.preventDefault()
           restore()
@@ -241,7 +281,8 @@ function Editor({
                     <Picker
                       cases={query.data.cases}
                       selected={ids}
-                      included={new Set(base.cases?.map((tc) => tc.tcId))}
+                      included={included}
+                      hintId={showSelectionHint ? guidance : undefined}
                       change={edit}
                     />
                   ) : (
@@ -267,6 +308,7 @@ function Editor({
                             onCheckedChange={() => edit(toggle(ids, person.userId))}
                           />
                           {person.email}
+                          {person.userId === user ? ' (나)' : ''}
                         </label>
                       ))}
                     </>
@@ -275,20 +317,28 @@ function Editor({
               )}
             </>
           )}
-          {guidanceText && (
+          {!blocked && lock && (
             <p id={guidance} className="muted">
-              {guidanceText}
+              {lock}
             </p>
           )}
-          {message && <p role="alert">{message}</p>}
+          {!blocked && missing.length > 0 && (
+            <p role="alert">더 이상 선택할 수 없어 제외했습니다. {missing.join(', ')}</p>
+          )}
+          {retry ? (
+            <p role="alert">저장 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
+          ) : (
+            message && <p role="alert">{message}</p>
+          )}
         </DialogBody>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={pending} onClick={() => close()}>
+          <Button type="button" variant="outline" disabled={pending} onClick={cancel}>
             취소
           </Button>
           <Button
             type="button"
-            aria-describedby={guidanceText ? guidance : undefined}
+            className={lockedButtonClass}
+            aria-describedby={!blocked && (lock || showSelectionHint) ? guidance : undefined}
             aria-disabled={pending || disabled}
             onClick={() => void submit()}
           >

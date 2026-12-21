@@ -66,9 +66,10 @@ function RoundForm({
   const [name, setName] = useState('')
   const [version, setVersion] = useState('')
   const [defaults, setDefaults] = useState(!!data.sutUrls)
+  const [snapshot, setSnapshot] = useState<Record<string, string> | null>(null)
   const [customTargets, setCustomTargets] = useState<{ key: string; url: string; id: number }[] | null>(null)
   const targets =
-    customTargets ?? Object.entries(data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id }))
+    customTargets ?? Object.entries(snapshot ?? data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id }))
   // 기본 주소의 배열 인덱스와 사용자가 추가한 행의 키를 구분한다.
   const nextId = useRef(-1)
   const names = useRef(new Map<number, HTMLInputElement>())
@@ -233,7 +234,7 @@ function RoundForm({
         </p>
       )}
       {failed && <Failure area="options" retry={() => void refresh()} />}
-      {message && <p role="alert">{message}</p>}
+      {canWrite && message && <p role="alert">{message}</p>}
       {retryWrite && canWrite && !failed && (
         <>
           <p role="alert">회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
@@ -283,7 +284,7 @@ function RoundForm({
               value={defaults ? 'defaults' : 'custom'}
               onValueChange={(value) => {
                 edit()
-                if (value === 'custom') setCustomTargets(targets)
+                setSnapshot(value === 'custom' ? data.sutUrls : null)
                 setDefaults(value === 'defaults')
               }}
             >

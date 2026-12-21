@@ -18,8 +18,10 @@ export function Picker({
   selected,
   change,
   included,
+  hintId,
 }: {
   included?: Set<string>
+  hintId?: string
   cases: RoundOption[]
   selected: string[]
   change: (ids: string[]) => void
@@ -46,10 +48,8 @@ export function Picker({
     setCategory('all')
   }
   return (
-    <SectionCard>
-      <h2 className="text-sm leading-5 font-semibold">
-        {included ? '추가 가능 ' + available.length + '개' : 'TC 고르기'}
-      </h2>
+    <SectionCard className={included ? 'border-0 bg-transparent p-0' : undefined}>
+      {!included && <h2 className="text-sm leading-5 font-semibold">TC 고르기</h2>}
       {!cases.length ? (
         <EmptyNotice
           icon={InboxIcon}
@@ -87,23 +87,26 @@ export function Picker({
                 <SelectItem value="none">분류 없음</SelectItem>
               </SelectContent>
             </Select>
-            <span role="status">TC {selected.length}개 선택</span>
-          </div>
-          {included && rows.length > 0 && !available.length && (
-            <div className="flex flex-wrap items-center gap-2">
-              {filtered ? (
-                <>
-                  조건에 맞는 TC가 모두 추가됐습니다.
-                  <Button type="button" variant="outline" onClick={clear}>
-                    모든 조건 해제
-                  </Button>
-                </>
-              ) : (
-                '모든 TC가 추가됐습니다.'
-              )}
+            <div className="flex items-center gap-3" role="status">
+              {included && <span>추가 가능 {available.length}개</span>}
+              <span>TC {selected.length}개 선택</span>
             </div>
-          )}
+          </div>
           <div className="h-72 min-w-0 overflow-auto" ref={list}>
+            {included && rows.length > 0 && !available.length && (
+              <div className="flex flex-wrap items-center gap-2">
+                {filtered ? (
+                  <>
+                    조건에 맞는 TC가 모두 추가됐습니다.
+                    <Button type="button" variant="outline" onClick={clear}>
+                      모든 조건 해제
+                    </Button>
+                  </>
+                ) : (
+                  '모든 TC가 추가됐습니다.'
+                )}
+              </div>
+            )}
             {rows.length ? (
               <Table aria-label="TC 고르기" className="table-fixed">
                 <TableHeader>
@@ -120,13 +123,13 @@ export function Picker({
                         <Checkbox
                           disabled={included?.has(tc.tcId)}
                           aria-label={tc.key + ' ' + tc.name}
-                          checked={selected.includes(tc.tcId)}
+                          checked={selected.includes(tc.tcId) || !!included?.has(tc.tcId)}
                           onCheckedChange={() => change(toggle(selected, tc.tcId))}
                         />
                       </TableCell>
                       <TableCell className="whitespace-normal">
                         <div className="muted font-mono text-xs">{tc.key}</div>
-                        {tc.name} {included?.has(tc.tcId) && <span className="muted">추가됨</span>}
+                        {tc.name} {included?.has(tc.tcId) && <span className="muted block">추가됨</span>}
                       </TableCell>
                       <TableCell className="whitespace-normal">{categoryLabel(tc.category)}</TableCell>
                     </TableRow>
@@ -151,6 +154,11 @@ export function Picker({
             )}
           </div>
         </>
+      )}
+      {hintId && (
+        <p id={hintId} className="muted min-h-5">
+          {available.length > 0 ? '추가할 TC를 선택하세요.' : ''}
+        </p>
       )}
     </SectionCard>
   )
