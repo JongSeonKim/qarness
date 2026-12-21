@@ -18,9 +18,9 @@ from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.console.service import proposals as console_proposals
 from backend.app.console.service import write_access
 from backend.app.proposal.crud import proposals as proposals_crud
-from backend.app.proposal.model import Proposal, ProposalDecision, RequestReplay
+from backend.app.proposal.model import Proposal, ProposalDecision
 from backend.app.proposal.service import decisions
-from backend.app.system.model import Audit
+from backend.app.system.model import Audit, RequestReplay
 from backend.app.user.model import Account, AccountPermission, AccountProject, WebSession
 from backend.app.user.service import add_human, sessions
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers

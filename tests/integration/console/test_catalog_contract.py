@@ -69,6 +69,7 @@ class CatalogSetup:
             'TargetListChange': {'expectedVersion': 0, 'targets': [_TARGET]},
             'ProjectAssignments': {'projectIds': [self.project_id]},
             'ChangeRole': {'role': 'admin'},
+            'RoundCreate': {'sutVersion': 'v1', 'tcIds': [], 'defaultsRevision': 0},
             'ProposalDecision': {'decision': 'approve'},
             'ToolInput': _TOOL | {'name': 'Second tool'},
             'ToolChange': _TOOL | {'expectedRevision': 1},
@@ -668,6 +669,7 @@ _WRITE_PATHS = [
     ('POST C/users/{id}/temporary-password', None),
     ('POST C/users/{id}/reactivate', None),
     ('POST C/proposals/{id}/decision', 'ProposalDecision'),
+    ('POST C/projects/{projectId}/rounds', 'RoundCreate'),
 ]
 
 
@@ -697,7 +699,9 @@ async def test_write_path_validation_before_session_authentication(
     method, url, body = setup.request(operation, input_schema)
     if input_schema is None:
         body = {'expectedVersion': 1}
-    headers = ORIGIN_HEADER | ({'Idempotency-Key': 'validate-path'} if input_schema == 'ProposalDecision' else {})
+    headers = ORIGIN_HEADER | (
+        {'Idempotency-Key': 'validate-path'} if input_schema in ('ProposalDecision', 'RoundCreate') else {}
+    )
     parts = url.split('/')
     ids = {setup.project_id, setup.tool_id, setup.case_id, str(setup.member_id)}
     path_slots = [index for index, part in enumerate(parts) if part in ids]

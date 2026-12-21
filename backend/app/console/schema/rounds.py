@@ -1,0 +1,112 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic.json_schema import SkipJsonSchema
+
+from backend.app.console.schema.accounts import EmailOutput
+from backend.app.console.schema.catalog import sut_url
+from backend.app.console.schema.timestamps import UtcOutput
+from backend.common.schema import WireModel, WireOutput
+
+Target = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]*$')]
+Address = Annotated[str, StringConstraints(pattern=r'^https?://[^/?#@\s]+(?:[/?#]|$)'), AfterValidator(sut_url)]
+Targets = Annotated[dict[Target, Address], Field(min_length=1)]
+
+
+class RoundCreate(WireModel):
+    name: Annotated[str, Field(min_length=1, max_length=100)] | SkipJsonSchema[None] = None
+    sut_version: str = Field(pattern=r'\S')
+    tc_ids: list[UUID] = Field(json_schema_extra={'uniqueItems': True})
+    assignee_ids: (
+        Annotated[list[UUID], Field(min_length=1, json_schema_extra={'uniqueItems': True})] | SkipJsonSchema[None]
+    ) = None
+    defaults_revision: Annotated[int, Field(ge=0, strict=True)] | SkipJsonSchema[None] = None
+    sut_urls: Targets | SkipJsonSchema[None] = None
+
+    @model_validator(mode='after')
+    def validate_selection(self) -> RoundCreate:
+        if any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError('Omit optional fields instead of sending null')
+        if (self.defaults_revision is None) == (self.sut_urls is None):
+            raise ValueError('Choose exactly one target source')
+        if any(len(ids) != len(set(ids)) for ids in [self.tc_ids, self.assignee_ids or []]):
+            raise ValueError('Duplicate selection')
+        if '\x00' in self.sut_version or '\x00' in (self.name or ''):
+            raise ValueError('NUL is not allowed')
+        return self
+
+
+class Assignee(WireOutput):
+    user_id: UUID
+    email: EmailOutput
+
+
+class RoundCaseItem(WireOutput):
+    tc_id: UUID
+    tc_key: str
+    name: str
+
+
+class RoundOption(RoundCaseItem):
+    category: str | None
+
+
+class RoundOptions(WireOutput):
+    can_write_rounds: bool
+    defaults_revision: int
+    sut_urls: Targets | None
+    cases: list[RoundOption]
+    assignee_candidates: list[Assignee]
+
+
+class RoundCreated(WireOutput):
+    round_id: UUID
+    round_no: int
+    assignees: list[Assignee]
+    assignee_version: Literal[1]
+
+
+class StoredCreation(WireOutput):
+    round_no: int
+    assignee_ids: list[UUID]
+    assignee_version: Literal[1]
+
+
+class RoundQuery(WireModel):
+    screen: Literal['S4', 'S6']
+    search: str | None = None
+    round_id: UUID | None = None
+
+    @model_validator(mode='after')
+    def check_screen(self) -> RoundQuery:
+        if (
+            (self.screen == 'S6') != (self.round_id is not None)
+            or (self.screen == 'S6' and self.search is not None)
+            or '\x00' in (self.search or '')
+        ):
+            raise ValueError('Invalid screen parameters')
+        return self
+
+
+class RoundView(WireOutput):
+    round_id: UUID
+    round_no: int
+    name: str | None
+    sut_version: str
+    sut_urls: Targets
+    created_by_email: EmailOutput
+    assignees: list[Assignee]
+    assignee_version: int
+    tc_count: int
+    created_at: UtcOutput
+    last_activity_at: UtcOutput
+    phase: Literal['in_progress', 'finalized']
+    version: int
+    cases: list[RoundCaseItem] | None = None
+
+
+class ExecutionView(WireOutput):
+    can_write_rounds: bool
+    screen: Literal['S4', 'S6']
+    rounds: list[RoundView]

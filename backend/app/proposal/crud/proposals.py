@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, cast, func, select
 
-from backend.app.proposal.model import Proposal, ProposalDecision, RequestReplay
+from backend.app.proposal.model import Proposal, ProposalDecision
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -24,14 +24,9 @@ async def next_proposal_key(db: AsyncSession, project_id: UUID) -> str:
     return f'P-{(latest or 0) + 1}'
 
 
-async def find_replay(db: AsyncSession, owner_id: UUID, operation: str, key_digest: bytes) -> RequestReplay | None:
-    return await db.get(RequestReplay, (owner_id, operation, key_digest))
-
-
-async def insert_submission(db: AsyncSession, proposal: Proposal, replay: RequestReplay) -> None:
+async def insert_submission(db: AsyncSession, proposal: Proposal) -> None:
     db.add(proposal)
     await db.flush()
-    db.add(replay)
 
 
 async def find_proposal(
@@ -74,6 +69,6 @@ async def find_decision(db: AsyncSession, proposal_id: UUID) -> ProposalDecision
     return await db.get(ProposalDecision, proposal_id)
 
 
-def store_decision(db: AsyncSession, proposal: Proposal, decision: ProposalDecision, replay: RequestReplay) -> None:
+def store_decision(db: AsyncSession, proposal: Proposal, decision: ProposalDecision) -> None:
     proposal.state = 'approved' if decision.rejection_reason is None else 'rejected'
-    db.add_all([decision, replay])
+    db.add(decision)

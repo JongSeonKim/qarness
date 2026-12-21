@@ -19,8 +19,9 @@ from backend.app.catalog import model as catalog_model
 from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.guide.service import guides
 from backend.app.proposal.crud import proposals as proposal_crud
-from backend.app.proposal.domain import replay
-from backend.app.proposal.model import Proposal, RequestReplay
+from backend.app.proposal.model import Proposal
+from backend.app.system.domain import replay
+from backend.app.system.model import RequestReplay
 from backend.app.user.crud import author_keys as author_keys_crud
 from backend.app.user.model import Account, AccountPermission, AccountProject, AuthorKey
 from backend.app.user.service import add_human, author_access, sessions
@@ -574,8 +575,8 @@ async def held_submission(  # ruff:ignore[unused-async]
     commit = asyncio.Event()
     original_insert = proposal_crud.insert_submission
 
-    async def insert_then_wait(db: AsyncSession, proposal: Proposal, replay: RequestReplay) -> None:
-        await original_insert(db, proposal, replay)
+    async def insert_then_wait(db: AsyncSession, proposal: Proposal) -> None:
+        await original_insert(db, proposal)
         if not inserted.done():
             writer_pid = await db.scalar(text('SELECT pg_backend_pid()'))
             assert writer_pid is not None
@@ -723,7 +724,7 @@ async def test_tc_update_holds_exclusive_attachment_lock(
     """Block a shared candidate snapshot in the same project until the TC proposal commits."""
     original = proposal_crud.insert_submission
 
-    async def check_before_commit(db: AsyncSession, proposal: Proposal, replay: RequestReplay) -> None:
+    async def check_before_commit(db: AsyncSession, proposal: Proposal) -> None:
         async with isolated_db.begin() as peer:
             for project_id, expected in [(workspace.project, False), (workspace.outside, True)]:
                 can_read = await peer.scalar(
@@ -734,7 +735,7 @@ async def test_tc_update_holds_exclusive_attachment_lock(
                     )
                 )
                 assert can_read is expected
-        await original(db, proposal, replay)
+        await original(db, proposal)
 
     monkeypatch.setattr(proposal_crud, 'insert_submission', check_before_commit)
     body = workspace.proposal() | {

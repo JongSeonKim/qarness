@@ -220,3 +220,40 @@ def record_proposal_decision(
             details=_metadata(actor_role=actor_role, project_name=project_name),
         ),
     )
+
+
+def record_round_creation(
+    db: AsyncSession,
+    *,
+    actor_id: UUID,
+    actor_role: ActorRole,
+    project_id: UUID,
+    project_name: str,
+    round_id: UUID,
+    request_id: UUID,
+    users: list[UUID],
+    now: datetime,
+) -> None:
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            event=AuditEvent.ROUND_ASSIGNEES_CHANGED,
+            at=now,
+            source='web',
+            actor_id=actor_id,
+            subject_type='round',
+            subject_id=round_id,
+            project_id=project_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+            details=_metadata(actor_role=actor_role, project_name=project_name)
+            | {
+                'reason': 'created',
+                'before': [],
+                'after': [str(user) for user in users],
+                'beforeVersion': 0,
+                'afterVersion': 1,
+            },
+        ),
+    )

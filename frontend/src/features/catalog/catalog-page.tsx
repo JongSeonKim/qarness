@@ -1,20 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link, useRouter } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
 import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { catalogToolOptions, categories, filterCases, filterTools } from '@/domain/catalog-filter'
 import { categoryLabel } from '@/domain/category'
+import { useListFocus } from '@/domain/list-focus'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
-import { mainElementSelector } from '@/ui/main-scroll'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
-import { catalogToolOptions, categories, filterCases, filterTools } from './catalog-filter'
-import { useCatalogHistoryFocus } from './catalog-focus'
 import { CaseListTable, catalogListTitleId, ToolListTable } from './catalog-lists'
 import {
   CatalogFailureNotice,
@@ -29,12 +28,6 @@ import type { RevisionSearch } from './revision-search'
 const ALL_TOOLS = '__all__'
 
 type FilterFocus = 'search' | 'tool' | 'category' | 'chip'
-
-interface RestoredScroll {
-  link: HTMLAnchorElement
-  scrollTop: number
-  scrollLeft: number
-}
 
 function withCatalogProject(next: RevisionSearch, project: ProjectView): RevisionSearch {
   if (next.project || (!next.q && !next.tool && !next.category)) return next
@@ -63,13 +56,10 @@ function CatalogItems({
   change: (next: RevisionSearch) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
-  const searchInputRef = useRef<HTMLInputElement>(null)
   const toolFieldRef = useRef<HTMLDivElement>(null)
   const categoryFieldRef = useRef<HTMLDivElement>(null)
   const chipsRef = useRef<HTMLDivElement>(null)
-  const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map())
   const pendingFocusRef = useRef<FilterFocus | null>(null)
-  const restoreScrollRef = useRef<RestoredScroll | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
   const active = kind === 'tc' ? cases : definitions
@@ -77,8 +67,6 @@ function CatalogItems({
   const refusal = refusalNotice(active.error)
   const loading = (active.isFetching && (active.isError || !active.data)) || (!active.isError && !active.data)
   const hasItems = !refusal && !loading && !active.isError && !!active.data && active.data.length > 0
-  const router = useRouter()
-  const { restoreIdRef, rememberClicked } = useCatalogHistoryFocus()
 
   const urlQuery = search.q ?? ''
   const [query, setQuery] = useState(urlQuery)
@@ -124,64 +112,7 @@ function CatalogItems({
     change({ ...search, tool: selectedToolId, category })
   }, [change, invalidToolId, search, settled, requestedCategory, category, selectedToolId])
 
-  useEffect(() => {
-    const id = restoreIdRef.current
-    if (!id || active.data === undefined) return
-    restoreIdRef.current = null
-    const link = linkRefs.current.get(id)
-    if (!link) {
-      searchInputRef.current?.focus()
-      return
-    }
-    link.focus()
-    const box = link.closest<HTMLElement>(mainElementSelector)
-    restoreScrollRef.current = {
-      link,
-      scrollTop: box ? box.scrollTop : window.scrollY,
-      scrollLeft: box ? box.scrollLeft : window.scrollX,
-    }
-    // 재조회가 끝나기 전에 다른 곳으로 옮긴 초점은 복원 대상에서 제외한다.
-    function cancelRestore(event: FocusEvent) {
-      if (event.target !== link) restoreScrollRef.current = null
-    }
-    document.addEventListener('focusin', cancelRestore, { once: true })
-    return () => document.removeEventListener('focusin', cancelRestore)
-  }, [active.data, restoreIdRef])
-
-  // 캐시된 행에 초점을 둔 뒤 라우터가 스크롤을 초기화하면 해당 행을 다시 보여 준다.
-  useEffect(() => {
-    const link = restoreScrollRef.current?.link
-    if (!link) return
-    const unsubscribe = router.subscribe('onRendered', () => {
-      cancel()
-      if (document.activeElement === link) link.closest('tr')?.scrollIntoView({ block: 'nearest' })
-    })
-    const events = ['wheel', 'touchmove', 'pointerdown', 'keydown', 'focusin']
-    function cancel() {
-      unsubscribe()
-      for (const event of events) document.removeEventListener(event, cancel, true)
-    }
-    for (const event of events) document.addEventListener(event, cancel, { capture: true, passive: true })
-    return cancel
-  }, [router])
-
-  useEffect(() => {
-    const restored = restoreScrollRef.current
-    if (!restored || !settled || invalidToolId) return
-    restoreScrollRef.current = null
-    const { link } = restored
-    if (!link.isConnected) {
-      if (document.activeElement === document.body) searchInputRef.current?.focus()
-      return
-    }
-    if (document.activeElement !== link) return
-    const box = link.closest<HTMLElement>(mainElementSelector)
-    const scrollTop = box ? box.scrollTop : window.scrollY
-    const scrollLeft = box ? box.scrollLeft : window.scrollX
-    if (scrollTop !== restored.scrollTop || scrollLeft !== restored.scrollLeft) return
-    link.scrollIntoView({ block: 'nearest' })
-  }, [invalidToolId, settled])
-
+  const { linkRefs, searchInputRef, rememberClicked } = useListFocus(active.data, settled && !invalidToolId)
   useEffect(() => {
     const target = pendingFocusRef.current
     if (!target) return

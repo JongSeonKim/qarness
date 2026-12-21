@@ -187,3 +187,11 @@ async def page_cases(db: AsyncSession, project_id: UUID, after: UUID | None, lim
 async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tuple[UUID, ...]) -> None:
     if (await tools_crud.tool_revisions(db, project_id, tool_ids)).keys() != set(tool_ids):
         raise ToolReferenceMissingError
+
+
+async def case_labels(
+    db: AsyncSession, project_id: UUID, ids: set[UUID] | None = None
+) -> list[tuple[UUID, str, str, str | None]]:
+    if ids == set():
+        return []
+    return await test_cases_crud.case_labels(db, project_id, ids)

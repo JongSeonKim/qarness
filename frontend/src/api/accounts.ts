@@ -37,15 +37,23 @@ function clearTabUser() {
 export class AccountError extends Error {
   readonly code: string
   readonly retryAfter: number
+  readonly status: number
 
-  constructor(code: string, retryAfter: number) {
+  constructor(code: string, retryAfter: number, status = 0) {
     super(code)
     this.code = code
     this.retryAfter = retryAfter
+    this.status = status
   }
 }
 
-const accessDeniedCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'])
+const accessDeniedCodes = new Set([
+  'SCOPE_DENIED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'SESSION_EXPIRED',
+  'PASSWORD_CHANGE_REQUIRED',
+])
 
 export function isAccessDenied(error: unknown) {
   return error instanceof AccountError && accessDeniedCodes.has(error.code)
@@ -74,7 +82,11 @@ export async function consoleRequest<T>(
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ContractError | null
     if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) clearTabUser()
-    throw new AccountError(error?.code ?? 'UNAVAILABLE', Number(response.headers.get('Retry-After')) || 0)
+    throw new AccountError(
+      error?.code ?? 'UNAVAILABLE',
+      Number(response.headers.get('Retry-After')) || 0,
+      response.status,
+    )
   }
 
   return (response.status === 204 ? undefined : await response.json()) as T

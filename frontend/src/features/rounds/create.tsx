@@ -1,0 +1,400 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
+
+import { AccountError, tabUser } from '@/api/accounts'
+import { createRound, options, roundKey } from '@/api/rounds'
+import type { RoundCreate, RoundOptions } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
+import { LeaveGuard } from '@/domain/leave-guard'
+import { Button } from '@/ui/button'
+import { Checkbox } from '@/ui/checkbox'
+import { lockedButtonClass } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { SectionCard } from '@/ui/section-card'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+
+import { Picker } from './picker'
+import { Failure, Loading, noWrite, Refusal, type Scope } from './screen'
+import { toggle } from './search'
+
+type Props = Scope & { q?: string }
+
+export function NewRound(props: Props) {
+  const config = options(props.user, props.project.id)
+  const query = useQuery(config)
+  const { blocked } = useAccessBlocked(config.queryKey, query)
+  if (blocked) return <Refusal error={query.error} />
+  const retry = () => query.refetch()
+  if (!query.data) return query.isError ? <Failure area="options" retry={retry} /> : <Loading area="options" />
+  if (!query.isFetchedAfterMount && query.isFetching) return <Loading area="options" />
+  return <RoundForm {...props} data={query.data} failed={query.isError} refresh={retry} />
+}
+
+function validAddress(value: string) {
+  try {
+    const url = new URL(value)
+    return (
+      /^https?:\/\/[^/?#@\s]+(?:[/?#]|$)/.test(value) && !/[\s\\]/.test(value) && !!url.hostname && url.port !== '0'
+    )
+  } catch {
+    return false
+  }
+}
+
+function RoundForm({
+  project,
+  user,
+  q,
+  data,
+  failed,
+  refresh,
+}: Props & { data: RoundOptions; failed: boolean; refresh: () => Promise<unknown> }) {
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  const active = useRef(false)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  const [previous, setPrevious] = useState(data)
+  const [removed, setRemoved] = useState<string[]>([])
+  const [retryWrite, setRetryWrite] = useState<{ body: RoundCreate; id: string } | null>(null)
+  const canWrite = data.canWriteRounds
+  const [name, setName] = useState('')
+  const [version, setVersion] = useState('')
+  const [defaults, setDefaults] = useState(!!data.sutUrls)
+  const [customTargets, setCustomTargets] = useState<{ key: string; url: string; id: number }[] | null>(null)
+  const targets =
+    customTargets ?? Object.entries(data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id }))
+  // 기본 주소의 배열 인덱스와 사용자가 추가한 행의 키를 구분한다.
+  const nextId = useRef(-1)
+  const names = useRef(new Map<number, HTMLInputElement>())
+  const addTarget = useRef<HTMLButtonElement>(null)
+  const [users, setUsers] = useState(() =>
+    data.assigneeCandidates.some((person) => person.userId === user) ? [user] : [],
+  )
+  const [cases, setCases] = useState<string[]>([])
+  const [dirty, setDirty] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [message, setMessage] = useState('')
+  const [attempted, setAttempted] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const returnFocus = useRef<HTMLInputElement | null>(null)
+  useLayoutEffect(() => {
+    if (pending) return
+    if (document.activeElement === document.body) returnFocus.current?.focus()
+    returnFocus.current = null
+  }, [pending])
+  const submitting = useRef(false)
+  const composing = useRef(false)
+  const validTargets = defaults
+    ? !!data.sutUrls
+    : targets.length > 0 &&
+      new Set(targets.map((t) => t.key)).size === targets.length &&
+      targets.every((t) => /^[a-z][a-z0-9_]*$/.test(t.key) && validAddress(t.url))
+  function edit() {
+    setRetryWrite(null)
+    setRemoved([])
+    setDirty(true)
+    setMessage('')
+  }
+  function updateTarget(id: number, field: 'key' | 'url', value: string) {
+    edit()
+    setCustomTargets(targets.map((t) => (t.id === id ? { ...t, [field]: value } : t)))
+  }
+  // 새 후보와 선택을 같은 렌더에서 맞춰 숨겨진 항목이 제출되지 않게 한다.
+  if (previous !== data) {
+    setPrevious(data)
+    const people = new Set(data.assigneeCandidates.map((person) => person.userId))
+    const available = new Set(data.cases.map((tc) => tc.tcId))
+    const missing = [
+      ...previous.assigneeCandidates
+        .filter((person) => users.includes(person.userId) && !people.has(person.userId))
+        .map((person) => person.email),
+      ...previous.cases
+        .filter((tc) => cases.includes(tc.tcId) && !available.has(tc.tcId))
+        .map((tc) => tc.tcKey + ' ' + tc.name),
+    ]
+    if (missing.length) {
+      setUsers(users.filter((id) => people.has(id)))
+      setCases(cases.filter((id) => available.has(id)))
+      setRemoved([...removed, ...missing])
+    }
+    if (defaults && data.defaultsRevision !== previous.defaultsRevision) {
+      if (!data.sutUrls) setDefaults(false)
+      setMessage('프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.')
+    }
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (composing.current || submitting.current || failed || !canWrite || tabUser() !== user) return
+    // 자동 재조회로 바뀐 양식과 무관하게 결과가 불확실한 요청은 그대로 재생한다.
+    let request = retryWrite
+    if (!request) {
+      setAttempted(true)
+      if (!validTargets || !version.trim() || !users.length) return
+      const body: RoundCreate = {
+        ...(name.trim() ? { name: name.trim() } : {}),
+        sutVersion: version.trim(),
+        assigneeIds: users,
+        tcIds: cases,
+        ...(defaults
+          ? { defaultsRevision: data.defaultsRevision }
+          : { sutUrls: Object.fromEntries(targets.map((t) => [t.key, t.url])) }),
+      }
+      request = { body, id: crypto.randomUUID() }
+    }
+    const focused = document.activeElement
+    returnFocus.current = focused instanceof HTMLInputElement && focused.form === e.currentTarget ? focused : null
+    setRetryWrite(null)
+    submitting.current = true
+    setPending(true)
+    setMessage('')
+    try {
+      const result = await createRound(project.id, request.body, request.id)
+      if (!active.current || tabUser() !== user) return
+      setDirty(false)
+      void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
+      await navigate({
+        to: '/rounds/$no',
+        params: { no: String(result.roundNo) },
+        search: { project: project.key, q },
+        state: { roundId: result.roundId },
+        ignoreBlocker: true,
+      })
+    } catch (error) {
+      if (!active.current || tabUser() !== user) return
+      if (!(error instanceof AccountError) || error.status < 400 || error.status >= 500 || error.status === 408) {
+        setRetryWrite(request)
+      } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
+        setMessage(
+          error.code === 'NOT_FOUND'
+            ? '프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.'
+            : '프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.',
+        )
+        await refresh()
+      } else if (error.status === 403) {
+        await refresh()
+      } else if (error.code === 'INVALID_PAYLOAD') {
+        setMessage('입력한 SUT와 버전, 담당자를 확인하세요.')
+      } else {
+        setMessage('회차 만들기 요청이 거절되었습니다.')
+      }
+    } finally {
+      submitting.current = false
+      if (active.current) setPending(false)
+    }
+  }
+  return (
+    <form
+      className="stack min-w-0"
+      noValidate
+      onSubmit={submit}
+      onCompositionStart={() => {
+        composing.current = true
+      }}
+      onCompositionEnd={() => {
+        composing.current = false
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (composing.current || e.nativeEvent.isComposing || e.keyCode === 229))
+          e.preventDefault()
+      }}
+    >
+      <LeaveGuard dirty={dirty} />
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 ref={heading} tabIndex={-1} className="mr-auto outline-none focus-visible:outline-none">
+          회차 만들기
+        </h1>
+        <Button asChild variant="outline">
+          <Link to="/rounds" search={{ project: project.key, q }}>
+            취소
+          </Link>
+        </Button>
+        <Button
+          type="submit"
+          className={lockedButtonClass}
+          aria-disabled={pending || failed || !canWrite}
+          aria-describedby={!canWrite ? 'write-info' : undefined}
+        >
+          {pending ? '만드는 중' : '회차 만들기'}
+        </Button>
+      </div>
+      {!canWrite && (
+        <p role="alert" id="write-info">
+          {noWrite}
+        </p>
+      )}
+      {failed && <Failure area="options" retry={() => void refresh()} />}
+      {message && <p role="alert">{message}</p>}
+      {retryWrite && canWrite && !failed && (
+        <>
+          <p role="alert">회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
+          <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
+            다시 시도
+          </Button>
+        </>
+      )}
+      {removed.length > 0 && <p role="alert">더 이상 선택할 수 없어 제외했습니다. {removed.join(', ')}</p>}
+      <fieldset disabled={pending || !canWrite} className="stack min-w-0">
+        <SectionCard>
+          <h2 className="text-sm leading-5 font-semibold">회차 정보</h2>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label>
+              프로젝트
+              <Input value={project.name} readOnly />
+            </label>
+            <label>
+              회차 이름 (선택)
+              <Input
+                maxLength={100}
+                value={name}
+                onChange={(e) => {
+                  edit()
+                  setName(e.target.value)
+                }}
+              />
+            </label>
+            <label>
+              SUT 버전
+              <Input
+                required
+                value={version}
+                onChange={(e) => {
+                  edit()
+                  setVersion(e.target.value)
+                }}
+                aria-invalid={attempted && !version.trim()}
+              />
+            </label>
+          </div>
+          {attempted && !version.trim() && <p role="alert">버전을 입력하세요.</p>}
+          <SelectField className="grid gap-1">
+            SUT 주소
+            <Select
+              disabled={pending || !canWrite}
+              value={defaults ? 'defaults' : 'custom'}
+              onValueChange={(value) => {
+                edit()
+                setDefaults(value === 'defaults')
+              }}
+            >
+              <SelectTrigger aria-label="SUT 주소" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="defaults" disabled={!data.sutUrls}>
+                  프로젝트 기본값
+                </SelectItem>
+                <SelectItem value="custom">직접 입력</SelectItem>
+              </SelectContent>
+            </Select>
+          </SelectField>
+          {defaults ? (
+            <dl className="divide-y text-sm">
+              {Object.entries(data.sutUrls ?? {}).map(([key, url]) => (
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-4 py-2" key={key}>
+                  <dt className="text-muted-foreground">{key}</dt>
+                  <dd className="font-mono">{url}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <>
+              {targets.map((t, i) => (
+                <div key={t.id} className="grid min-w-0 items-end gap-2 sm:grid-cols-[1fr_2fr_auto]">
+                  <label>
+                    SUT 이름
+                    <Input
+                      ref={(node) => {
+                        if (node) names.current.set(t.id, node)
+                        else names.current.delete(t.id)
+                      }}
+                      value={t.key}
+                      onChange={(e) => updateTarget(t.id, 'key', e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    SUT 주소
+                    <Input
+                      placeholder="https://"
+                      value={t.url}
+                      onChange={(e) => updateTarget(t.id, 'url', e.target.value)}
+                    />
+                  </label>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    aria-label={`SUT ${i + 1} 삭제`}
+                    onClick={() => {
+                      edit()
+                      const neighbor = targets[i + 1] ?? targets[i - 1]
+                      const focus = neighbor ? names.current.get(neighbor.id) : addTarget.current
+                      focus?.focus()
+                      setCustomTargets(targets.filter((other) => other.id !== t.id))
+                    }}
+                  >
+                    삭제
+                  </Button>
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                type="button"
+                ref={addTarget}
+                className="justify-self-start"
+                onClick={() => {
+                  edit()
+                  setCustomTargets([...targets, { id: nextId.current--, key: '', url: '' }])
+                }}
+              >
+                SUT 추가
+              </Button>
+            </>
+          )}
+          {attempted && !validTargets && (
+            <p role="alert">
+              {!targets.length
+                ? '테스트 대상을 한 개 이상 지정하세요.'
+                : 'SUT 이름은 영문 소문자로 시작하고 소문자, 숫자, 밑줄만 사용하세요. 중복되지 않는 이름과 HTTP(S) 주소를 입력하세요.'}
+            </p>
+          )}
+          <p className="muted text-sm">회차를 만들면 SUT와 버전은 바꿀 수 없습니다.</p>
+        </SectionCard>
+        <SectionCard>
+          <h2 className="text-sm leading-5 font-semibold">회차 담당자</h2>
+          {!users.length && <p role="alert">회차 담당자를 한 명 이상 선택하세요.</p>}
+          <div className="flex flex-wrap gap-4">
+            {data.assigneeCandidates.map((person) => (
+              <label className="flex min-w-0 items-center gap-2 text-sm" key={person.userId}>
+                <Checkbox
+                  checked={users.includes(person.userId)}
+                  disabled={pending || !canWrite || (users.length === 1 && users[0] === person.userId)}
+                  onCheckedChange={() => {
+                    edit()
+                    setUsers(toggle(users, person.userId))
+                  }}
+                />
+                <span>
+                  {person.email}
+                  {person.userId === user ? ' (나)' : ''}
+                </span>
+              </label>
+            ))}
+          </div>
+        </SectionCard>
+        <Picker
+          cases={data.cases}
+          selected={cases}
+          change={(ids) => {
+            edit()
+            setCases(ids)
+          }}
+        />
+      </fieldset>
+    </form>
+  )
+}

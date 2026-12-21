@@ -49,6 +49,10 @@ function addressReference(
   search: Record<string, unknown>,
   proposalProjectId: string | undefined,
 ): AddressRef | null {
+  if (routeId?.startsWith('/rounds/')) {
+    const key = searchString(search, 'project')
+    return key ? { kind: 'key', value: key } : null
+  }
   if (includesRoute(catalogListRoutes, routeId) || includesRoute(catalogEditRoutes, routeId)) {
     const key = searchString(search, 'project')
     return key ? { kind: 'key', value: key } : null
@@ -154,6 +158,10 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
   }
 
   function selectProject(next: ProjectView) {
+    if (routeId?.startsWith('/rounds/')) {
+      if (project?.id !== next.id) void router.navigate({ to: '/rounds', search: { project: next.key } })
+      return
+    }
     setSaved((previous) => ({ ...previous, storedId: next.id }))
     writeStored(user.id, next.id)
 

@@ -7,8 +7,8 @@ from pydantic import ValidationError
 from backend.app.catalog.service import definitions, projects, test_cases, tools
 from backend.app.proposal import model as proposal_model
 from backend.app.proposal.crud import proposals as proposals_crud
-from backend.app.proposal.domain import replay
 from backend.app.proposal.schema import submission
+from backend.app.system.service import replay
 from backend.app.user.service import author_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import begin_read_snapshot, request_transaction
@@ -34,8 +34,7 @@ async def submit(
     command = submission.parse(payload)
     if idempotency_key is None or not idempotency_key.strip():
         raise ContractFailureError('INVALID_PAYLOAD')
-    key_digest = replay.key_digest(idempotency_key)
-    body_digest = replay.body_digest(payload)
+    request = replay.Request.proposal(actor.identity.owner_id, _OPERATION, idempotency_key, payload)
 
     async with request_transaction(factory) as db:
         await begin_read_snapshot(db)
@@ -46,11 +45,9 @@ async def submit(
         actor = await author_access.recheck_key(db, actor.identity)
         scope = await author_access.project_scope(db, actor, write=True)
         await _require_project(db, command.project_id, scope, lock=False)
-        receipt = await proposals_crud.find_replay(db, actor.identity.owner_id, _OPERATION, key_digest)
-        if receipt is not None:
-            if receipt.body_digest != body_digest:
-                raise ContractFailureError('REQUEST_CHANGED')
-            return receipt.proposal_id
+        previous = await replay.find_proposal(db, request)
+        if previous is not None:
+            return previous
 
         if command.entity == 'tc' and command.operation == 'update':
             await proposals_crud.lock_attachment_candidates(db, command.project_id)
@@ -73,17 +70,8 @@ async def submit(
             submitted_at=now,
             state='pending',
         )
-        await proposals_crud.insert_submission(
-            db,
-            proposal,
-            proposal_model.RequestReplay(
-                owner_id=actor.identity.owner_id,
-                operation=_OPERATION,
-                key_digest=key_digest,
-                body_digest=body_digest,
-                proposal_id=proposal.id,
-            ),
-        )
+        await proposals_crud.insert_submission(db, proposal)
+        replay.save(db, request, proposal_id=proposal.id)
         return proposal.id
 
 
