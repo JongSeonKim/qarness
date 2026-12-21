@@ -56,6 +56,7 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
     body = BODY | {'name': 'Alpha', 'assigneeIds': [str(user)], 'tcIds': [str(tc.id)]}
     async with client_for_console() as client:
         options = await client.get(path + '/round-options', headers=headers)
+        assert options.json()['canWriteRounds'] is True
         assert options.json()['cases'] == [{'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login', 'category': 'Auth'}]
         assert 'private' not in options.text and str(ref) not in options.text
         assert {x['userId'] for x in options.json()['assigneeCandidates']} == {str(user), str(administrator)}
@@ -69,6 +70,7 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             {'name': None},
             {'sutUrls': None},
             {'profiles': {}},
+            {'canWriteRounds': True},
             {'testAccountRef': 'secret'},
             {'sutUrls': {'web': 'http://user@host'}},
             {'sutVersion': ' '},
@@ -110,6 +112,7 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
         assert 'cases' not in row and row['tcCount'] == 1 and row['assigneeVersion'] == 1
         params = {'screen': 'S6', 'roundId': key}
         detail = await client.get(path + '/execution-view', params=params, headers=headers)
+        assert detail.json()['canWriteRounds'] is True
         assert detail.json()['rounds'] == [row | {'cases': [{'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login'}]}]
         assert_contract_error(
             await client.get(f'{API}/projects/{other.id}/execution-view', params=params, headers=headers),
@@ -121,7 +124,9 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             db.add(AccountPermission(account_id=administrator, code='console.qa.write', effect='deny'))
         assert_contract_error(await client.get(lookup, headers=headers), 404, 'NOT_FOUND')
         assert_contract_error(await client.post(path + '/rounds', headers=headers, json=body), 403, 'SCOPE_DENIED')
-        assert (await client.get(path + '/round-options', headers=headers)).headers['x-qa-can-create-round'] == 'false'
+        assert (await client.get(path + '/round-options', headers=headers)).json()['canWriteRounds'] is False
+        empty = await client.get(path + '/execution-view?screen=S4&search=missing', headers=headers)
+        assert empty.json() == {'screen': 'S4', 'rounds': [], 'canWriteRounds': False}
 
 
 async def test_concurrent_rounds(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
@@ -256,3 +261,68 @@ async def test_shared_assignment(project: UUID, administrator: UUID, isolated_db
                 == selected
             )
             assert await db.scalar(text("select metadata->'after' from audit where subject_type='round'")) == selected
+
+
+async def test_assignment_locks_candidate(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """Recheck the nominated reader after a concurrent deactivation commits."""
+    async with isolated_db.begin() as db:
+        reader = await add_human(db, email='reader@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=reader, project_id=project))
+    headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'nominate'}
+    async with client_for_console() as client, asyncio.timeout(10):
+        async with isolated_db.begin() as db:
+            pid = await db.scalar(text('select pg_backend_pid()'))
+            # A non-key update does not block the FK check. The service must lock the reader itself.
+            await db.execute(update(Account).where(Account.id == reader).values(status='disabled'))
+            pending = asyncio.create_task(
+                client.post(
+                    f'{API}/projects/{project}/rounds', headers=headers, json=BODY | {'assigneeIds': [str(reader)]}
+                )
+            )
+            while not await db.scalar(
+                text('select exists(select from pg_locks where not granted and :pid=any(pg_blocking_pids(pid)))'),
+                {'pid': pid},
+            ):
+                assert not pending.done()
+                await asyncio.sleep(0.01)
+        assert_contract_error(await pending, 404, 'NOT_FOUND')
+    async with isolated_db() as db:
+        assert await db.scalar(select(Round.id)) is None
+
+
+async def test_project_access_loss_blocks_replay(project: UUID, isolated_db: Factory) -> None:
+    """Removing the original project assignment blocks both replay paths, even for a different requested project."""
+    async with isolated_db.begin() as db:
+        writer = await add_human(db, email='writer@example.org', hashed_password='fixture', role='user')
+        other = await projects.create_project(db, key='XX', name='Other')
+        db.add_all(AccountProject(account_id=writer, project_id=key) for key in [project, other.id])
+    headers = await issue_session_headers(isolated_db, writer) | {'Idempotency-Key': 'lost'}
+    async with client_for_console() as client:
+        path = f'{API}/projects/{project}/rounds'
+        assert (await client.post(path, headers=headers, json=BODY)).status_code == 201
+        async with isolated_db.begin() as db:
+            await db.execute(
+                delete(AccountProject).where(AccountProject.account_id == writer, AccountProject.project_id == project)
+            )
+        assert_contract_error(await client.get(f'{API}/me/requests/lost', headers=headers), 404, 'NOT_FOUND')
+        for key in [project, other.id]:
+            assert_contract_error(
+                await client.post(f'{API}/projects/{key}/rounds', headers=headers, json=BODY), 404, 'NOT_FOUND'
+            )
+
+
+async def test_list_order_and_literal_search(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """Match literal wildcards and order both search and unfiltered results newest number first."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    path = f'{API}/projects/{project}'
+    async with client_for_console() as client:
+        for name in ['A_B', 'A%B', 'A%_B', 'AxB']:
+            response = await client.post(
+                path + '/rounds', headers=headers | {'Idempotency-Key': str(uuid4())}, json=BODY | {'name': name}
+            )
+            assert response.status_code == 201
+        for search, expected in [('', [4, 3, 2, 1]), ('%', [3, 2]), ('_', [3, 1]), ('  a% ', [3, 2]), ('2', [2])]:
+            response = await client.get(
+                path + '/execution-view', headers=headers, params={'screen': 'S4', 'search': search}
+            )
+            assert [row['roundNo'] for row in response.json()['rounds']] == expected

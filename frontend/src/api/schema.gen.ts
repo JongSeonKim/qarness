@@ -1030,6 +1030,8 @@ export interface components {
         };
         /** ExecutionView */
         ExecutionView: {
+            /** Canwriterounds */
+            canWriteRounds: boolean;
             /**
              * Screen
              * @enum {string}
@@ -1488,6 +1490,8 @@ export interface components {
         };
         /** RoundOptions */
         RoundOptions: {
+            /** Canwriterounds */
+            canWriteRounds: boolean;
             /** Defaultsrevision */
             defaultsRevision: number;
             /** Suturls */
@@ -4628,7 +4632,6 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
-                    "X-QA-Can-Create-Round"?: boolean;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4709,7 +4712,6 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
-                    "X-QA-Can-Create-Round"?: boolean;
                     [name: string]: unknown;
                 };
                 content: {

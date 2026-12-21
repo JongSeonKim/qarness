@@ -53,6 +53,7 @@ class RoundOption(RoundCaseItem):
 
 
 class RoundOptions(WireOutput):
+    can_write_rounds: bool
     defaults_revision: int
     sut_urls: Targets | None
     cases: list[RoundOption]
@@ -106,5 +107,6 @@ class RoundView(WireOutput):
 
 
 class ExecutionView(WireOutput):
+    can_write_rounds: bool
     screen: Literal['S4', 'S6']
     rounds: list[RoundView]

@@ -1,24 +1,34 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { InboxIcon, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { useListFocus } from '@/domain/list-focus'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
+import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { card, Failure, noWrite, type Scope } from './screen'
+import { Failure, Loading, noWrite, Refusal, type Scope } from './screen'
 
 function title(row: RoundView) {
   return [row.roundNo + '회차', row.name].filter(Boolean).join(' · ')
 }
 function Phase({ row }: { row: RoundView }) {
-  return <Badge variant="neutral">{row.phase === 'finalized' ? '확정' : '진행 중'}</Badge>
+  return row.phase === 'finalized' ? (
+    <Badge variant="success">확정</Badge>
+  ) : (
+    <span className="text-link inline-flex items-center gap-1 text-sm font-medium whitespace-nowrap">
+      <Play className="size-4" aria-hidden="true" />
+      진행 중
+    </span>
+  )
 }
 function created(value: string) {
   const minutes = Math.floor((Date.now() - Date.parse(value)) / 60000)
@@ -38,15 +48,18 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
     setPrevious(q)
     setText(q)
   }
-  const query = useQuery(roundList(user, project.id, q))
+  const config = roundList(user, project.id, q)
+  const query = useQuery(config)
+  const { blocked } = useAccessBlocked(config.queryKey, query)
   const { linkRefs, searchInputRef, rememberClicked } = useListFocus(query.data, query.isSuccess && !query.isFetching)
   const search = { project: project.key, q: q || undefined }
-  const rows = query.data?.data.rounds
+  if (blocked) return <Refusal error={query.error} />
+  const rows = query.data?.rounds
   return (
     <>
       <div className="flex items-center justify-between gap-3">
         <h1>회차</h1>
-        {query.data?.writable && !query.isError ? (
+        {query.data?.canWriteRounds ? (
           <Button asChild>
             <Link to="/rounds/new" search={search}>
               새 회차
@@ -58,7 +71,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
           </Button>
         )}
       </div>
-      {query.data?.writable === false && <p id="write-info">{noWrite}</p>}
+      {query.data?.canWriteRounds === false && <p id="write-info">{noWrite}</p>}
       <Input
         ref={searchInputRef}
         type="search"
@@ -78,15 +91,15 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
           if (!composing.current) change(event.target.value)
         }}
       />
-      {query.isError ? (
-        <Failure retry={() => void query.refetch()} />
-      ) : !rows ? (
-        <p role="status">불러오는 중</p>
+      {query.isError && <Failure area="list" retry={() => void query.refetch()} />}
+      {!rows ? (
+        !query.isError && <Loading area="list" />
       ) : !rows.length ? (
-        <div className={card + ' justify-items-center py-10'}>
-          {q.trim() ? (
-            <>
-              <h2>검색 결과가 없습니다</h2>
+        q.trim() ? (
+          <EmptyNotice
+            icon={InboxIcon}
+            title="검색 결과가 없습니다"
+            action={
               <Button
                 variant="outline"
                 onClick={() => {
@@ -96,14 +109,15 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
               >
                 검색어 지우기
               </Button>
-            </>
-          ) : (
-            <>
-              <h2>회차가 없습니다.</h2>
-              <p>새 회차를 만들고 테스트할 대상과 버전을 정하세요.</p>
-            </>
-          )}
-        </div>
+            }
+          />
+        ) : (
+          <EmptyNotice
+            icon={InboxIcon}
+            title="회차가 없습니다."
+            description="새 회차를 만들고 테스트할 대상과 버전을 정하세요."
+          />
+        )
       ) : (
         <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
           <Table aria-label="회차 목록" className="min-w-[520px] table-fixed">
@@ -121,7 +135,8 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
                 <TableRow key={row.roundId}>
                   <TableCell className="whitespace-normal">
                     <Link
-                      className="font-medium"
+                      aria-label={title(row)}
+                      className="inline-flex flex-wrap items-baseline gap-x-2 font-medium"
                       to="/rounds/$no"
                       params={{ no: String(row.roundNo) }}
                       search={search}
@@ -132,7 +147,8 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
                       }}
                       onClick={() => rememberClicked(row.roundId)}
                     >
-                      {title(row)}
+                      <span className="font-mono">{row.roundNo}회차</span>
+                      {row.name && <span className="text-foreground">{row.name}</span>}
                     </Link>
                   </TableCell>
                   <TableCell>
@@ -162,8 +178,10 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
 }
 
 export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; id?: string; q?: string }) {
-  const query = useQuery(detail(user, project.id, no, id))
-  const row = query.data
+  const config = detail(user, project.id, no, id)
+  const query = useQuery(config)
+  const { blocked } = useAccessBlocked(config.queryKey, query)
+  const row = blocked ? undefined : query.data
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (row?.roundId) heading.current?.focus()
@@ -178,42 +196,43 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
       >
         회차 목록
       </Link>
-      {query.isError ? (
-        query.error instanceof AccountError && query.error.code === 'NOT_FOUND' ? (
-          <h1>회차를 찾을 수 없습니다.</h1>
-        ) : (
-          <Failure retry={() => void query.refetch()} />
-        )
+      {blocked ? (
+        <Refusal error={query.error} />
+      ) : query.isError ? (
+        <Failure area="detail" retry={() => void query.refetch()} />
       ) : !row ? (
-        <p>불러오는 중</p>
-      ) : (
+        <Loading area="detail" />
+      ) : null}
+      {row && (
         <>
           <div className="flex flex-wrap items-center gap-3">
-            <h1 tabIndex={-1} ref={heading}>
+            <h1 className="min-w-0 outline-none focus-visible:outline-none" tabIndex={-1} ref={heading}>
               {title(row)}
             </h1>
             <Phase row={row} />
           </div>
-          <dl className={card + ' [&_dt]:text-muted-foreground grid-cols-[auto_minmax(0,1fr)] text-sm'}>
-            <dt>SUT</dt>
-            <dd>
-              {Object.entries(row.sutUrls).map(([name, url]) => (
-                <p key={name}>
-                  <strong>{name}</strong> · {url}
-                </p>
-              ))}
-            </dd>
-            <dt>버전</dt>
-            <dd>{row.sutVersion}</dd>
-            <dt>생성자</dt>
-            <dd>{row.createdByEmail}</dd>
-            <dt>회차 담당자</dt>
-            <dd>{row.assignees.map((a) => a.email).join(', ')}</dd>
-            <dt>TC</dt>
-            <dd>{row.tcCount}개</dd>
-          </dl>
-          <div className={card}>
-            <h2>TC 목록</h2>
+          <SectionCard>
+            <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
+              <dt>SUT</dt>
+              <dd>
+                {Object.entries(row.sutUrls).map(([name, url]) => (
+                  <p key={name}>
+                    <strong>{name}</strong> · {url}
+                  </p>
+                ))}
+              </dd>
+              <dt>SUT 버전</dt>
+              <dd>{row.sutVersion}</dd>
+              <dt>생성자</dt>
+              <dd>{row.createdByEmail}</dd>
+              <dt>회차 담당자</dt>
+              <dd>{row.assignees.map((a) => a.email).join(', ')}</dd>
+              <dt>TC</dt>
+              <dd>{row.tcCount}개</dd>
+            </dl>
+          </SectionCard>
+          <SectionCard>
+            <h2 className="text-sm leading-5 font-semibold">TC 목록</h2>
             {row.cases?.length ? (
               <Table aria-label="TC 목록" className="table-fixed">
                 <TableHeader>
@@ -232,9 +251,9 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
                 </TableBody>
               </Table>
             ) : (
-              <p>회차에 추가된 TC가 없습니다.</p>
+              <EmptyNotice icon={InboxIcon} title="회차에 추가된 TC가 없습니다." bordered={false} />
             )}
-          </div>
+          </SectionCard>
         </>
       )}
     </>

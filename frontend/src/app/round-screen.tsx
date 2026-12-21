@@ -1,8 +1,9 @@
 import { type ReactNode } from 'react'
 
+import { isAccessDenied } from '@/api/accounts'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
-import { Failure, type Scope } from '@/features/rounds/screen'
+import { Failure, Loading, Refusal, type Scope } from '@/features/rounds/screen'
 declare module '@tanstack/react-router' {
   interface HistoryState {
     roundId?: string
@@ -13,17 +14,20 @@ export function RoundScreen({ children }: { children: (scope: Scope) => ReactNod
   const {
     query: { data },
   } = useSession()
-  if (projectsError) return <Failure retry={refetchProjects} />
-  if (projectsLoading || data?.state !== 'full') return <p>불러오는 중</p>
+  if (isAccessDenied(projectsError)) return <Refusal error={projectsError} />
+  if (!project && projectsError) return <Failure area="projects" retry={refetchProjects} />
+  if (missingProject) return <Refusal />
+  if (projectsLoading || data?.state !== 'full') return <Loading area="projects" />
   if (!project)
     return (
       <section className="stack">
         <h1>회차</h1>
-        <p>{missingProject ? '회차를 찾을 수 없습니다.' : '프로젝트를 선택하세요.'}</p>
+        <p>프로젝트를 선택하세요.</p>
       </section>
     )
   return (
     <section key={data.user.id + project.id} className="stack min-w-0 [overflow-wrap:anywhere]">
+      {!!projectsError && <Failure area="projects" retry={refetchProjects} />}
       {children({ user: data.user.id, project })}
     </section>
   )

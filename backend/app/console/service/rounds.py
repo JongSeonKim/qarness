@@ -39,23 +39,22 @@ def _team(emails: dict[UUID, str], ids: list[UUID]) -> list[Assignee]:
     return [Assignee(user_id=user, email=emails[user]) for user in ids]
 
 
-async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> tuple[RoundOptions, bool]:
+async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> RoundOptions:
     writable = await _authorize(db, actor)
     project = await project_access.project_for(db, actor, project_id)
     candidates = await accounts.eligible_readers(db, project_id)
     targets = await projects.list_targets(db, project_id)
     labels = await test_cases.case_labels(db, project_id)
     return RoundOptions(
+        can_write_rounds=writable,
         defaults_revision=project.sut_targets_version,
         sut_urls={t.name: t.url for t in targets} or None,
         assignee_candidates=_team(candidates, list(candidates)),
         cases=[RoundOption(tc_id=tc, tc_key=key, name=name, category=category) for tc, key, name, category in labels],
-    ), writable
+    )
 
 
-async def view(
-    db: AsyncSession, actor: sessions.Principal, project_id: UUID, query: RoundQuery
-) -> tuple[ExecutionView, bool]:
+async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, query: RoundQuery) -> ExecutionView:
     writable = await _authorize(db, actor)
     await project_access.project_for(db, actor, project_id)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id)
@@ -84,7 +83,7 @@ async def view(
             RoundCaseItem(tc_id=tc, tc_key=key, name=name)
             for tc, key, name, _ in await test_cases.case_labels(db, project_id, ids)
         ]
-    return ExecutionView(screen=query.screen, rounds=items), writable
+    return ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
 
 
 def _created(round_id: UUID, result: StoredCreation, emails: dict[UUID, str]) -> RoundCreated:

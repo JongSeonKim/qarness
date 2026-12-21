@@ -114,7 +114,9 @@ const toolOutput: ToolDetail = {
 }
 
 const server = setupServer(
-  http.get(endpoint('/projects/:id/execution-view'), () => HttpResponse.json({ screen: 'S4', rounds: [] })),
+  http.get(endpoint('/projects/:id/execution-view'), () =>
+    HttpResponse.json({ screen: 'S4', canWriteRounds: true, rounds: [] }),
+  ),
   http.get(endpoint('/me'), () => HttpResponse.json(member)),
   http.get(endpoint('/projects'), () => HttpResponse.json([projectA, projectB])),
   http.get(endpoint(`/projects/${projectA.id}/test-cases`), () => HttpResponse.json([])),

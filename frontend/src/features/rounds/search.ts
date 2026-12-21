@@ -1,6 +1,6 @@
 export function roundSearch(input: Record<string, unknown>): { q?: string; project?: string } {
   return {
-    q: typeof input.q === 'string' ? input.q : undefined,
+    q: typeof input.q === 'string' || typeof input.q === 'number' ? String(input.q) : undefined,
     project: typeof input.project === 'string' ? input.project : undefined,
   }
 }

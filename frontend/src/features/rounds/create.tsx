@@ -5,29 +5,30 @@ import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
 import { AccountError, tabUser } from '@/api/accounts'
 import { createRound, options, roundKey } from '@/api/rounds'
 import type { RoundCreate, RoundOptions } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
+import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { SectionCard } from '@/ui/section-card'
+import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { Picker } from './picker'
-import { card, Failure, noWrite, type Scope } from './screen'
+import { Failure, Loading, noWrite, Refusal, type Scope } from './screen'
 import { toggle } from './search'
 
 type Props = Scope & { q?: string }
 
 export function NewRound(props: Props) {
-  const query = useQuery(options(props.user, props.project.id))
-  if (!query.data) return query.isError ? <Failure retry={() => void query.refetch()} /> : <p>불러오는 중</p>
-  if (!query.isFetchedAfterMount && query.isFetching) return <p>불러오는 중</p>
-  return (
-    <RoundForm
-      {...props}
-      initial={query.data.data}
-      writable={query.data.writable && !query.isError}
-      refresh={async () => (await query.refetch()).data?.data}
-    />
-  )
+  const config = options(props.user, props.project.id)
+  const query = useQuery(config)
+  const { blocked } = useAccessBlocked(config.queryKey, query)
+  if (blocked) return <Refusal error={query.error} />
+  const retry = () => query.refetch()
+  if (!query.data) return query.isError ? <Failure area="options" retry={retry} /> : <Loading area="options" />
+  if (!query.isFetchedAfterMount && query.isFetching) return <Loading area="options" />
+  return <RoundForm {...props} data={query.data} failed={query.isError} refresh={retry} />
 }
 
 function validAddress(value: string) {
@@ -45,10 +46,10 @@ function RoundForm({
   project,
   user,
   q,
-  initial,
-  writable,
+  data,
+  failed,
   refresh,
-}: Props & { initial: RoundOptions; writable: boolean; refresh: () => Promise<RoundOptions | undefined> }) {
+}: Props & { data: RoundOptions; failed: boolean; refresh: () => Promise<unknown> }) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const active = useRef(false)
@@ -58,22 +59,27 @@ function RoundForm({
       active.current = false
     }
   }, [])
-  const [data, setData] = useState(initial)
-  const [needsRefresh, setNeedsRefresh] = useState(false)
+  const [previous, setPrevious] = useState(data)
+  const [removed, setRemoved] = useState<string[]>([])
+  const [writeDenied, setWriteDenied] = useState(false)
+  const [retryWrite, setRetryWrite] = useState(false)
+  const canWrite = data.canWriteRounds && !writeDenied
   const [name, setName] = useState('')
   const [version, setVersion] = useState('')
-  const [defaults, setDefaults] = useState(!!initial.sutUrls)
+  const [defaults, setDefaults] = useState(!!data.sutUrls)
   const [targets, setTargets] = useState(() =>
-    Object.entries(initial.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id })),
+    Object.entries(data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id })),
   )
   const nextId = useRef(targets.length)
-  const [users, setUsers] = useState([user])
+  const [users, setUsers] = useState(() =>
+    data.assigneeCandidates.some((person) => person.userId === user) ? [user] : [],
+  )
   const [cases, setCases] = useState<string[]>([])
   const [dirty, setDirty] = useState(false)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   const [attempted, setAttempted] = useState(false)
-  const key = useRef('')
+  const key = useRef<{ body: string; id: string } | null>(null)
   const submitting = useRef(false)
   const composing = useRef(false)
   const validTargets = defaults
@@ -82,7 +88,9 @@ function RoundForm({
       new Set(targets.map((t) => t.key)).size === targets.length &&
       targets.every((t) => /^[a-z][a-z0-9_]*$/.test(t.key) && validAddress(t.url))
   function edit() {
-    key.current = ''
+    key.current = null
+    setRetryWrite(false)
+    setRemoved([])
     setDirty(true)
     setMessage('')
   }
@@ -90,24 +98,35 @@ function RoundForm({
     edit()
     setTargets(targets.map((t) => (t.id === id ? { ...t, [field]: value } : t)))
   }
-  async function reloadDefaults() {
-    const latest = await refresh()
-    if (!active.current || tabUser() !== user) return
-    if (!latest || latest.defaultsRevision === data.defaultsRevision) {
-      setNeedsRefresh(true)
-      setMessage('변경된 기본 SUT를 불러오지 못했습니다.')
-      return
+  // 새 후보와 선택을 같은 렌더에서 맞춰 숨겨진 항목이 제출되지 않게 한다.
+  if (previous !== data) {
+    setPrevious(data)
+    const people = new Set(data.assigneeCandidates.map((person) => person.userId))
+    const available = new Set(data.cases.map((tc) => tc.tcId))
+    const missing = [
+      ...previous.assigneeCandidates
+        .filter((person) => users.includes(person.userId) && !people.has(person.userId))
+        .map((person) => person.email),
+      ...previous.cases
+        .filter((tc) => cases.includes(tc.tcId) && !available.has(tc.tcId))
+        .map((tc) => tc.tcKey + ' ' + tc.name),
+    ]
+    if (missing.length) {
+      setUsers(users.filter((id) => people.has(id)))
+      setCases(cases.filter((id) => available.has(id)))
+      setRemoved(missing)
     }
-    setNeedsRefresh(false)
-    setData(latest)
-    setDefaults(!!latest.sutUrls)
-    if (!latest.sutUrls) setTargets([{ id: nextId.current++, key: '', url: '' }])
-    key.current = ''
-    setMessage('프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.')
+    if (defaults && data.defaultsRevision !== previous.defaultsRevision) {
+      if (!data.sutUrls) {
+        setDefaults(false)
+        setTargets([{ id: 0, key: '', url: '' }])
+      }
+      setMessage('프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.')
+    }
   }
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (composing.current || submitting.current || needsRefresh || !writable || tabUser() !== user) return
+    if (composing.current || submitting.current || failed || !canWrite || tabUser() !== user) return
     setAttempted(true)
     if (!validTargets || !version.trim() || !users.length) return
     const body: RoundCreate = {
@@ -119,12 +138,14 @@ function RoundForm({
         ? { defaultsRevision: data.defaultsRevision }
         : { sutUrls: Object.fromEntries(targets.map((t) => [t.key, t.url])) }),
     }
-    key.current ||= crypto.randomUUID()
+    const serialized = JSON.stringify(body)
+    if (key.current?.body !== serialized) key.current = { body: serialized, id: crypto.randomUUID() }
+    setRetryWrite(false)
     submitting.current = true
     setPending(true)
     setMessage('')
     try {
-      const result = await createRound(project.id, body, key.current)
+      const result = await createRound(project.id, body, key.current.id)
       if (!active.current || tabUser() !== user) return
       setDirty(false)
       void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
@@ -137,14 +158,22 @@ function RoundForm({
       })
     } catch (error) {
       if (!active.current || tabUser() !== user) return
-      if (error instanceof AccountError && error.code === 'DEFAULTS_CHANGED') {
-        await reloadDefaults()
-      } else if (error instanceof AccountError && error.code === 'SCOPE_DENIED') setMessage(noWrite)
-      else if (error instanceof AccountError && error.code === 'NOT_FOUND')
-        setMessage('프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.')
-      else if (error instanceof AccountError && error.code === 'INVALID_PAYLOAD')
+      if (error instanceof AccountError && (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND')) {
+        setMessage(
+          error.code === 'NOT_FOUND'
+            ? '프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.'
+            : '프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.',
+        )
+        await refresh()
+      } else if (error instanceof AccountError && ['SCOPE_DENIED', 'FORBIDDEN'].includes(error.code)) {
+        setWriteDenied(true)
+        await refresh()
+      } else if (error instanceof AccountError && error.code === 'INVALID_PAYLOAD')
         setMessage('입력한 SUT와 버전, 담당자를 확인하세요.')
-      else setMessage('회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.')
+      else {
+        setMessage('회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.')
+        setRetryWrite(true)
+      }
     } finally {
       submitting.current = false
       if (active.current) setPending(false)
@@ -174,22 +203,36 @@ function RoundForm({
             취소
           </Link>
         </Button>
-        <Button type="submit" aria-disabled={pending || needsRefresh || !writable}>
+        <Button
+          type="submit"
+          className={lockedButtonClass}
+          aria-disabled={pending || failed || !canWrite}
+          aria-describedby={!canWrite ? 'write-info' : undefined}
+        >
           {pending ? '만드는 중' : '회차 만들기'}
         </Button>
       </div>
-      {!writable && !needsRefresh && <p role="alert">{noWrite}</p>}
-      {needsRefresh && (
-        <Button type="button" onClick={() => void reloadDefaults()}>
+      {!canWrite && (
+        <p role="alert" id="write-info">
+          {noWrite}
+        </p>
+      )}
+      {failed && <Failure area="options" retry={() => void refresh()} />}
+      {message && <p role="alert">{message}</p>}
+      {retryWrite && canWrite && !failed && (
+        <Button className="self-start" variant="outline" type="submit">
           다시 시도
         </Button>
       )}
-      {message && <p role="alert">{message}</p>}
-      <fieldset disabled={pending || !writable} className="stack min-w-0">
-        <section className={card}>
-          <h2>회차 기준</h2>
-          <p className="text-sm">프로젝트 · {project.name}</p>
-          <div className="grid gap-4 sm:grid-cols-2">
+      {removed.length > 0 && <p role="alert">더 이상 선택할 수 없어 제외했습니다. {removed.join(', ')}</p>}
+      <fieldset disabled={pending || !canWrite} className="stack min-w-0">
+        <SectionCard>
+          <h2 className="text-sm leading-5 font-semibold">회차 정보</h2>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label>
+              프로젝트
+              <Input value={project.name} readOnly />
+            </label>
             <label>
               회차 이름 (선택)
               <Input
@@ -202,7 +245,7 @@ function RoundForm({
               />
             </label>
             <label>
-              버전
+              SUT 버전
               <Input
                 required
                 value={version}
@@ -215,27 +258,36 @@ function RoundForm({
             </label>
           </div>
           {attempted && !version.trim() && <p role="alert">버전을 입력하세요.</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3>SUT</h3>
-            {data.sutUrls && (
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={defaults}
-                  onCheckedChange={(checked) => {
-                    edit()
-                    setDefaults(checked === true)
-                  }}
-                />
-                프로젝트 기본 SUT 사용
-              </label>
-            )}
-          </div>
+          <SelectField className="grid gap-1">
+            SUT 주소
+            <Select
+              disabled={pending || !canWrite}
+              value={defaults ? 'defaults' : 'custom'}
+              onValueChange={(value) => {
+                edit()
+                setDefaults(value === 'defaults')
+              }}
+            >
+              <SelectTrigger aria-label="SUT 주소" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="defaults" disabled={!data.sutUrls}>
+                  프로젝트 기본값
+                </SelectItem>
+                <SelectItem value="custom">직접 입력</SelectItem>
+              </SelectContent>
+            </Select>
+          </SelectField>
           {defaults ? (
-            Object.entries(data.sutUrls ?? {}).map(([key, url]) => (
-              <p className="bg-muted rounded-lg p-3 text-sm" key={key}>
-                <strong>{key}</strong> · {url}
-              </p>
-            ))
+            <dl className="divide-y text-sm">
+              {Object.entries(data.sutUrls ?? {}).map(([key, url]) => (
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-4 py-2" key={key}>
+                  <dt className="text-muted-foreground">{key}</dt>
+                  <dd className="font-mono">{url}</dd>
+                </div>
+              ))}
+            </dl>
           ) : (
             <>
               {targets.map((t, i) => (
@@ -286,25 +338,29 @@ function RoundForm({
             </p>
           )}
           <p className="muted text-sm">회차를 만들면 SUT와 버전은 바꿀 수 없습니다.</p>
-        </section>
-        <section className={card}>
-          <h2>회차 담당자</h2>
+        </SectionCard>
+        <SectionCard>
+          <h2 className="text-sm leading-5 font-semibold">회차 담당자</h2>
+          {!users.length && <p role="alert">회차 담당자를 한 명 이상 선택하세요.</p>}
           <div className="flex flex-wrap gap-4">
             {data.assigneeCandidates.map((person) => (
               <label className="flex min-w-0 items-center gap-2 text-sm" key={person.userId}>
                 <Checkbox
                   checked={users.includes(person.userId)}
-                  disabled={pending || !writable || (users.length === 1 && users[0] === person.userId)}
+                  disabled={pending || !canWrite || (users.length === 1 && users[0] === person.userId)}
                   onCheckedChange={() => {
                     edit()
                     setUsers(toggle(users, person.userId))
                   }}
                 />
-                <span>{person.email}</span>
+                <span>
+                  {person.email}
+                  {person.userId === user ? ' (나)' : ''}
+                </span>
               </label>
             ))}
           </div>
-        </section>
+        </SectionCard>
         <Picker
           cases={data.cases}
           selected={cases}

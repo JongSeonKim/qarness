@@ -1,3 +1,4 @@
+import { InboxIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import type { RoundOption } from '@/api/schema.gen'
@@ -5,11 +6,12 @@ import { categories, filterCases } from '@/domain/catalog-filter'
 import { categoryLabel } from '@/domain/category'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
+import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { card } from './screen'
 import { toggle } from './search'
 export function Picker({
   cases,
@@ -33,15 +35,23 @@ export function Picker({
     category === 'all' ? undefined : category,
   )
   return (
-    <section className={card}>
-      <h2>TC 고르기</h2>
+    <SectionCard>
+      <h2 className="text-sm leading-5 font-semibold">TC 고르기</h2>
       {!cases.length ? (
-        <p>TC 없이 회차를 만든 뒤 회차 상세에서 TC를 추가할 수 있습니다.</p>
+        <EmptyNotice
+          icon={InboxIcon}
+          title="TC가 없습니다."
+          description="TC 없이 회차를 만든 뒤 회차 상세에서 TC를 추가할 수 있습니다."
+          bordered={false}
+        />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-3">
             <Input
               type="search"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault()
+              }}
               className="min-w-0 flex-[2_1_180px]"
               placeholder="TC 키 또는 이름"
               aria-label="TC 키 또는 이름"
@@ -56,13 +66,13 @@ export function Picker({
                 <SelectItem value="all">모든 분류</SelectItem>
                 {categories(cases).map((name) => (
                   <SelectItem key={name} className="[overflow-wrap:anywhere] whitespace-normal" value={'name:' + name}>
-                    {name}
+                    {categoryLabel(name)}
                   </SelectItem>
                 ))}
                 <SelectItem value="none">분류 없음</SelectItem>
               </SelectContent>
             </Select>
-            <span role="status">선택 {selected.length}개</span>
+            <span role="status">TC {selected.length}개 선택</span>
           </div>
           <div className="h-72 min-w-0 overflow-auto" ref={list}>
             {rows.length ? (
@@ -111,6 +121,6 @@ export function Picker({
           </div>
         </>
       )}
-    </section>
+    </SectionCard>
   )
 }

@@ -45,7 +45,13 @@ export class AccountError extends Error {
   }
 }
 
-const accessDeniedCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'])
+const accessDeniedCodes = new Set([
+  'SCOPE_DENIED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'SESSION_EXPIRED',
+  'PASSWORD_CHANGE_REQUIRED',
+])
 
 export function isAccessDenied(error: unknown) {
   return error instanceof AccountError && accessDeniedCodes.has(error.code)
@@ -57,7 +63,6 @@ export async function consoleRequest<T>(
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,
-  readHeaders?: (headers: Headers) => void,
 ): Promise<T> {
   const headers = new Headers()
   if (body) headers.set('Content-Type', 'application/json')
@@ -78,7 +83,6 @@ export async function consoleRequest<T>(
     throw new AccountError(error?.code ?? 'UNAVAILABLE', Number(response.headers.get('Retry-After')) || 0)
   }
 
-  readHeaders?.(response.headers)
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
