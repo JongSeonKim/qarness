@@ -184,10 +184,12 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
   const { blocked } = useAccessBlocked(config.queryKey, query)
   const [frozenId, setFrozenId] = useState<string>()
   const row = blocked ? undefined : query.data
+  const refusal = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (row?.roundId) heading.current?.focus()
-  }, [row?.roundId])
+    if (blocked && document.activeElement === document.body) refusal.current?.focus()
+  }, [blocked, row?.roundId])
   return (
     <>
       <Link
@@ -199,7 +201,9 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
         회차 목록
       </Link>
       {blocked ? (
-        <Refusal error={query.error} />
+        <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
+          <Refusal error={query.error} />
+        </div>
       ) : query.isError ? (
         <Failure area="detail" retry={() => void query.refetch()} />
       ) : !row ? (

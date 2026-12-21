@@ -481,8 +481,9 @@ test('직접 입력은 최신 기본 주소로 시작하고 수정한 주소는 
   await input.click(select)
   await input.click(await screen.findByRole('option', { name: '직접 입력' }))
   expect(address()).toHaveValue(changedDefaults.sutUrls.web)
-  options = data
+  options = { ...data, cases: [{ ...data.cases[0]!, name: '갱신된 후보' }] }
   await refresh()
+  await screen.findByText('갱신된 후보')
   expect(address()).toHaveValue(changedDefaults.sutUrls.web)
   await input.click(select)
   await input.click(await screen.findByRole('option', { name: '프로젝트 기본값' }))
@@ -767,7 +768,7 @@ test('저장 중에는 닫히지 않고 확정 거절 뒤에는 두 버튼에 �
   await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())
 })
 
-test('사라진 TC는 선택에서 빼고 결과를 모르는 요청을 닫을 때 목록과 상세를 갱신한다', async () => {
+test('사라진 TC는 선택에서 빼고 결과를 모르는 요청을 닫을 때 상세를 갱신한다', async () => {
   const requests: unknown[] = []
   let latest = data
   const reads: string[] = []
@@ -800,7 +801,7 @@ test('사라진 TC는 선택에서 빼고 결과를 모르는 요청을 닫을 �
   expect(requests).toEqual([requests[0], requests[0]])
   reads.length = 0
   await input.keyboard('{Escape}')
-  await waitFor(() => expect(reads).toEqual(expect.arrayContaining(['S4', 'S6'])))
+  await waitFor(() => expect(reads).toContain('S6'))
 })
 
 test('후보 접근이 회수되면 창 제목으로 초점을 옮긴다', async () => {
@@ -814,4 +815,73 @@ test('후보 접근이 회수되면 창 제목으로 초점을 옮긴다', async
   server.use(http.get(path + '/round-options', () => failure(403, 'SCOPE_DENIED')))
   await act(() => queryClient.invalidateQueries({ queryKey: ['round-options'] }))
   await waitFor(() => expect(screen.getByRole('heading', { name: '회차에 TC 추가' })).toHaveFocus())
+})
+
+test('결과를 모르는 요청 후 선택을 바꾸고 닫아도 상세와 돌아간 목록의 TC 수를 갱신한다', async () => {
+  let saved = false
+  let listReads = 0
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+    http.get(path + '/execution-view', ({ request }) => {
+      const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
+      if (screen === 'S4') listReads++
+      const cases = saved ? data.cases : [tc]
+      return HttpResponse.json<ExecutionView>({
+        screen,
+        canWriteRounds: true,
+        rounds: [{ ...row, cases, tcCount: cases.length }],
+      })
+    }),
+    http.post(endpoint('/rounds/' + row.roundId + '/cases'), () => {
+      saved = true
+      return HttpResponse.error()
+    }),
+  )
+  const { input } = show('/rounds')
+  await input.click(await screen.findByRole('link', { name: '12회차 · 배포' }))
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const box = await dialog.findByRole('checkbox', { name: /QA-002/ })
+  await input.click(box)
+  await input.click(dialog.getByRole('button', { name: 'TC 추가' }))
+  await retryButton()
+  await input.click(box)
+  const before = listReads
+  await input.click(dialog.getByRole('button', { name: '취소' }))
+  await screen.findByText('로그아웃')
+  expect(listReads).toBe(before)
+  await input.click(screen.getByRole('link', { name: '회차 목록' }))
+  expect(await screen.findByRole('cell', { name: '2' })).toBeVisible()
+})
+
+test('상세 접근을 잃어 TC 추가 창이 닫히면 접근 안내로 초점을 옮긴다', async () => {
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+  )
+  const { input, queryClient } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  await screen.findByRole('searchbox')
+  server.use(http.get(path + '/execution-view', () => failure(403, 'SCOPE_DENIED')))
+  await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
+  const notice = await screen.findByText('접근 권한이 없습니다.')
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body))
+  expect(document.activeElement).toContainElement(notice)
+})
+
+test('첫 TC를 선택하면 안내 자리를 유지하고 버튼 설명을 해제한다', async () => {
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+  )
+  const { input } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const hint = await dialog.findByText('추가할 TC를 선택하세요.')
+  const button = dialog.getByRole('button', { name: 'TC 추가' })
+  expect(button).toHaveAccessibleDescription(hint.textContent)
+  await input.click(dialog.getByRole('checkbox', { name: /QA-002/ }))
+  expect(hint).toBeInTheDocument()
+  expect(hint).toBeEmptyDOMElement()
+  expect(button).not.toHaveAccessibleDescription()
 })

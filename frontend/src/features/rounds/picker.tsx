@@ -155,9 +155,9 @@ export function Picker({
           </div>
         </>
       )}
-      {hintId && (
+      {included && (
         <p id={hintId} className="muted min-h-5">
-          {available.length > 0 ? '추가할 TC를 선택하세요.' : ''}
+          {hintId && available.length > 0 ? '추가할 TC를 선택하세요.' : ''}
         </p>
       )}
     </SectionCard>
