@@ -1298,3 +1298,29 @@ async def test_category_proposals(
             assert result.status_code == 200
             current = (await client.get(f'{root}/{workspace.case.id}', headers=human)).json()
             assert (current['revision'], current['category']) == (rev + 1, saved)
+
+
+@pytest.mark.parametrize(('fields', 'expected'), [({'category': '  QA  도구 '}, 'QA 도구'), ({}, None)])
+async def test_approve_case_creation_category(
+    workspace: Workspace,
+    isolated_db: async_sessionmaker[AsyncSession],
+    administrator: UUID,
+    fields: dict[str, str],
+    expected: str | None,
+) -> None:
+    """Check the proposed and saved category for both explicit and omitted creation input."""
+    human = await issue_session_headers(isolated_db, administrator)
+    body = {key: value for key, value in _CASE.items() if key != 'category'} | fields
+    command = workspace.proposal() | {'entity': 'tc', 'replacement': body}
+    async with client_for_console() as client:
+        receipt = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=command)
+        assert receipt.status_code == 200
+        url = f'{API}/proposals/{receipt.json()["proposal_id"]}'
+        assert (await client.get(url, headers=human)).json()['replacement']['category'] == expected
+        decision = await client.post(
+            url + '/decision', headers=human | {'Idempotency-Key': str(uuid4())}, json={'decision': 'approve'}
+        )
+        assert decision.status_code == 200
+        target = decision.json()['applied']['id']
+        saved = await client.get(f'{API}/projects/{workspace.project}/test-cases/{target}?rev=1', headers=human)
+        assert saved.json()['category'] == expected

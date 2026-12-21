@@ -771,6 +771,8 @@ _OUTPUT_CHANGES = {
     'extra_body': (('body', 'unknown'), 'unrecognized'),
     'extra_step': (('body', 'steps', 0, 'unknown'), 'unrecognized'),
     'missing_category': (('body', 'category'), _REMOVE),
+    'long_category': (('body', 'category'), '가' * 51),
+    'nul_category': (('body', 'category'), 'QA\x00'),
     'bad_category': (('body', 'category'), ['QA']),
     'missing_name': (('body', 'name'), _REMOVE),
     'bad_step': (('body', 'steps', 0, 'stepNo'), '1'),

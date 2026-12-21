@@ -716,3 +716,55 @@ test.each(['저장', '취소'])('분류를 지우고 %s하면 목록 조건과 �
     expect(screen.getByRole('link', { name: item.name })).toHaveFocus()
   }
 })
+
+test.each([
+  ['겨', '결제', true],
+  ['ㄹ', '로그인', false],
+  ['로그이', '로그인', false],
+] as const)('마우스로 %s 조합이 먼저 끝나도 같은 자리에 있던 %s 후보를 저장한다', async (partial, name, pressed) => {
+  let saved: unknown
+  server.use(
+    caseDetailResponse(),
+    caseListResponse([{ ...item, category: name }]),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(rev2Case)
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.click(field)
+  fireEvent.compositionStart(field)
+  fireEvent.input(field, { target: { value: partial }, isComposing: true })
+  const row = await screen.findByRole('option', { name })
+  if (pressed) fireEvent.pointerDown(row)
+  fireEvent.compositionEnd(field, { data: partial })
+  fireEvent.input(field, { target: { value: partial } })
+  if (!pressed) {
+    expect(screen.getAllByRole('option').map((el) => el.textContent)).toEqual([name, `새 분류 · ${partial}`])
+    fireEvent.pointerDown(row)
+  }
+  const first = screen.getAllByRole('option')[0]!
+  fireEvent.pointerUp(first)
+  fireEvent.click(first)
+  fireEvent.input(field, { target: { value: partial } })
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({ category: name })
+})
+
+test('분류 후보는 완전 일치, 접두어, 나머지 순서로 표시하고 Esc로 닫는다', async () => {
+  server.use(
+    caseDetailResponse(),
+    caseListResponse(['가결제', '결제', '결제 확인'].map((category, i) => ({ ...item, id: String(i), category }))),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.type(field, '결제')
+  expect((await screen.findAllByRole('option')).map((row) => row.textContent)).toEqual(['결제', '결제 확인', '가결제'])
+  await input.keyboard('{Escape}')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(field).toHaveFocus()
+  fireEvent.input(field, { target: { value: '결\0제' } })
+  expect(screen.getByRole('alert')).toHaveTextContent('분류에 사용할 수 없는 문자가 있습니다.')
+})

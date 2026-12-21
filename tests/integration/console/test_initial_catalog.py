@@ -744,3 +744,34 @@ async def test_category_versions_and_races(administrator: UUID, isolated_db: asy
         async with isolated_db.begin() as db:
             # Check category length independently of HTTP validation.
             await db.execute(update(CaseRevision).values(category=''))
+
+
+@pytest.mark.parametrize(('current', 'fields', 'expected', 'changed'), CASES['case_categories'])
+async def test_case_categories(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    current: str | None,
+    fields: dict[str, str | None],
+    expected: str | None,
+    *,
+    changed: bool,
+) -> None:
+    """Apply the category vectors against a project with an active spelling."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    body = {
+        'name': '확인',
+        'exclusiveRun': False,
+        'outlineMarkdown': '',
+        'steps': [{'title': '열기', 'bodyMarkdown': ''}],
+    }
+    async with client_for_console() as client:
+        project = await client.post(f'{API}/projects', headers=headers, json={'key': 'QA', 'name': 'QA'})
+        root = f'{API}/projects/{project.json()["id"]}/test-cases'
+        active = await client.post(root, headers=headers, json=body | {'category': 'QA 도구'})
+        assert active.status_code == 201
+        created = (await client.post(root, headers=headers, json=body | {'category': current})).json()
+        edit = body | {'steps': created['steps'], 'expectedRevision': 1} | fields
+        response = await client.put(f'{root}/{created["id"]}', headers=headers, json=edit)
+        assert response.status_code == 200
+        assert response.json()['category'] == expected
+        assert response.json()['revision'] == (2 if changed else 1)

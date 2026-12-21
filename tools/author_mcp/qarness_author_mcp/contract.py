@@ -55,7 +55,9 @@ def _category_input(value: object) -> bool:
 
 @_checks.checks('category-output')
 def _category_output(value: object) -> bool:
-    return value is None or (isinstance(value, str) and bool(value) and _clean_category(value) == value)
+    return value is None or (
+        isinstance(value, str) and bool(value) and _category_input(value) and _clean_category(value) == value
+    )
 
 
 INPUTS = {name: _validator(tool['input'], format_checker=_checks) for name, tool in CONTRACT.items()}

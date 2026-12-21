@@ -1286,6 +1286,7 @@ const toolListItem = (id: string, name: string): ToolListItem => ({
   usedByTcCount: 0,
 })
 const tcReplacement = {
+  category: '판촉',
   name: '장바구니 할인 한도 확인',
   outlineMarkdown: '할인 한도를 넘긴 장바구니의 최종 금액을 확인합니다.',
   exclusiveRun: true,
@@ -1329,6 +1330,7 @@ test('새 TC는 만들 내용과 참조 Tool, 승인 안내를 보여 주고 거
   expect(screen.getByText(tcCreate.reason)).toBeVisible()
   expect(screen.getByRole('heading', { name: '만들 내용' })).toBeVisible()
   expect(screen.getByText(tcReplacement.name)).toBeVisible()
+  expect(screen.getByText('분류').parentElement).toHaveTextContent('분류 · 판촉')
   expect(screen.getByText('단독 실행 · 예')).toBeVisible()
   expect(await screen.findByText('참조 Tool · 로그인 도구, 결제 도구')).toBeVisible()
   expect(screen.getByText(tcReplacement.outlineMarkdown)).toBeVisible()
@@ -1484,6 +1486,7 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
     name: '환불 이력 조회',
     reason: '환불 이력 조회 기준을 제안합니다.',
     replacement: {
+      category: '환불',
       name: '환불 이력 조회',
       outlineMarkdown: '환불 이력을 조회한다.',
       exclusiveRun: false,

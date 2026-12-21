@@ -10,6 +10,6 @@ export function cleanCategory(value: string) {
 }
 
 export function categoryError(value: string) {
-  if (value.includes('\0')) return '분류에 NUL 문자를 사용할 수 없습니다.'
+  if (value.includes('\0')) return '분류에 사용할 수 없는 문자가 있습니다.'
   return [...cleanCategory(value)].length > 50 ? '분류는 공백을 정리한 뒤 50자 이하여야 합니다.' : null
 }

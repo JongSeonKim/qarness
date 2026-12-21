@@ -20,7 +20,7 @@ export function categories(items: readonly { category: string | null }[]) {
 }
 
 export function matchesCategory(value: string | null, filter?: string) {
-  return !filter || (filter === 'none' ? value === null : filter === `name:${value}`)
+  return !filter || (filter === 'none' ? value === null : value !== null && filter === `name:${value}`)
 }
 
 export function filterCases(

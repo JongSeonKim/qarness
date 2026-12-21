@@ -109,7 +109,7 @@ export function proposalComparison(
     return {
       kind: 'tc',
       before: before === 'base' ? base : current,
-      after: comparisonDefinition({ category: base.category, ...row.replacement }, 'tc', reserved),
+      after: comparisonDefinition(row.replacement, 'tc', reserved),
     }
   }
   return {

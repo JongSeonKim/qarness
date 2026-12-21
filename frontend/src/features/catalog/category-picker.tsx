@@ -15,7 +15,7 @@ function key(value: string) {
 
 function suggestions(names: string[], query: string, composing: boolean) {
   const name = cleanCategory(query)
-  const search = (value: string) => (composing ? key(value).normalize('NFKD') : key(value))
+  const search = (value: string) => key(value).normalize('NFKD')
   const needle = search(name)
   const rank = (value: string) => (key(value) === key(name) ? 0 : search(value).startsWith(needle) ? 1 : 2)
   const options = names
@@ -40,26 +40,38 @@ export function CategoryPicker({
 }) {
   const [query, setQuery] = useState<string | null>(null)
   const [ime, setIme] = useState(false)
+  // 마우스를 누르고 떼는 사이에 조합이 끝나거나 목록이 갱신돼도 누른 행을 유지한다.
+  const [pressed, setPressed] = useState<ReturnType<typeof suggestions> | null>(null)
   const [active, setActive] = useState(-1)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const chosen = useRef<string | null>(null)
   const error = categoryError(value)
-  const options = readOnly || query === null ? [] : suggestions(names, query, ime)
+  const options = readOnly || query === null ? [] : (pressed ?? suggestions(names, query, ime))
   const open = options.length > 0
+  useEffect(() => {
+    if (!pressed) return
+    function releaseOutside(event: PointerEvent) {
+      if (!list.current?.contains(event.target as Node)) setPressed(null)
+    }
+    document.addEventListener('pointerup', releaseOutside, { once: true })
+    return () => document.removeEventListener('pointerup', releaseOutside)
+  }, [pressed])
   const activeId = options[active] ? `category-${active}` : undefined
   useEffect(() => revealOption(list.current, activeId), [activeId])
   function show(next: string | null) {
+    if (next === null) setPressed(null)
     setQuery(next)
     setActive(-1)
   }
   function resume() {
+    setPressed(null)
     chosen.current = null
   }
   function choose(next: string) {
     // 조합 종료 뒤 늦게 도착하는 입력보다 사용자가 선택한 후보를 우선한다.
+    chosen.current = next
     if (ime) {
-      chosen.current = next
       setIme(false)
       input.current?.blur()
       input.current?.focus({ preventScroll: true })
@@ -156,8 +168,13 @@ export function CategoryPicker({
             ref={list}
             role="listbox"
             aria-label="분류 후보"
-            className="bg-popover text-popover-foreground absolute top-full z-20 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border p-1 shadow-md"
-            onPointerDown={(e) => e.preventDefault()}
+            className="bg-popover text-popover-foreground absolute top-full z-20 mt-1 max-h-60 w-full [scrollbar-gutter:stable] overflow-y-auto rounded-lg border p-1 shadow-md"
+            onPointerDown={(e) => {
+              e.preventDefault()
+              if (e.button === 0) setPressed(options)
+            }}
+            onPointerCancel={() => setPressed(null)}
+            onClick={() => setPressed(null)}
           >
             {options.map(({ value: option, label }, i) => (
               <div
