@@ -37,7 +37,6 @@ export function MarkdownField({
   inputRef,
   error,
   errorId,
-  labelGapClassName = 'mb-1.5',
   hideLabel = false,
 }: {
   id: string
@@ -53,7 +52,6 @@ export function MarkdownField({
   inputRef?: RefObject<HTMLTextAreaElement | null>
   error?: string | null
   errorId?: string
-  labelGapClassName?: string
   hideLabel?: boolean
 }) {
   const editing = !preview
@@ -62,7 +60,7 @@ export function MarkdownField({
     <div className="flex min-w-0 flex-col">
       <label
         htmlFor={editing ? id : undefined}
-        className={hideLabel ? 'sr-only' : cn('text-sm leading-5 font-normal', labelGapClassName)}
+        className={hideLabel ? 'sr-only' : 'mb-1.5 text-sm leading-5 font-normal'}
       >
         {label}
       </label>
@@ -105,13 +103,14 @@ export function MarkdownField({
             style={{ visibility: editing ? 'hidden' : 'visible' }}
             className="focus-visible:ring-ring/50 absolute inset-0 flex max-w-full min-w-0 flex-col overflow-y-auto rounded-[10px] border px-2.5 py-2 text-sm leading-5 font-normal [overflow-wrap:anywhere] focus-visible:ring-3"
           >
-            {value.trim() ? (
-              <div className={markdownClassName}>
-                <AgentMarkdown newTabLinks>{value}</AgentMarkdown>
-              </div>
-            ) : (
-              <p className="text-muted-foreground">—</p>
-            )}
+            {!editing &&
+              (value.trim() ? (
+                <div className={markdownClassName}>
+                  <AgentMarkdown newTabLinks>{value}</AgentMarkdown>
+                </div>
+              ) : (
+                <p className="text-muted-foreground">—</p>
+              ))}
           </TabsContent>
         </div>
       </Tabs>

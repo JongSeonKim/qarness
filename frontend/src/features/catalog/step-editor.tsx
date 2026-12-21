@@ -7,6 +7,7 @@ import { MarkdownField } from '@/features/catalog/markdown-field'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { Input } from '@/ui/input'
+import { revealErrorInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 
 interface DraftStep {
@@ -21,7 +22,10 @@ interface DropTarget {
   position: 'before' | 'after'
 }
 
-type FocusTarget = { type: 'title' } | { type: 'add' } | { type: 'step'; key: string }
+type FocusTarget =
+  | { type: 'title'; errorId?: string }
+  | { type: 'add'; errorId?: string }
+  | { type: 'step'; key: string; errorId?: string }
 
 export interface StepEditorHandle {
   validate: (options: { focus: boolean }) => boolean
@@ -68,9 +72,11 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
     useEffect(() => {
       if (!focusRequest) return
       const { target } = focusRequest
-      if (target.type === 'title') titleInput.current?.focus()
-      else if (target.type === 'add') addButton.current?.focus()
-      else nameButtons.current.get(target.key)?.focus()
+      const focusOptions = target.errorId ? { preventScroll: true } : undefined
+      if (target.type === 'title') titleInput.current?.focus(focusOptions)
+      else if (target.type === 'add') addButton.current?.focus(focusOptions)
+      else nameButtons.current.get(target.key)?.focus(focusOptions)
+      if (target.errorId) revealErrorInMain(document.getElementById(target.errorId))
       setFocusRequest(null)
     }, [focusRequest])
 
@@ -318,7 +324,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       if (steps.length === 0) {
         setStepsError(true)
         setErrorKeys(new Set())
-        if (focus) requestFocus({ type: 'add' })
+        if (focus) requestFocus({ type: 'add', errorId: 'tc-steps-error' })
         return false
       }
       const badKeys = steps.filter((step) => !step.title.trim()).map((step) => step.key)
@@ -327,7 +333,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       const firstKey = badKeys[0]
       if (!firstKey) return true
       selectStep(firstKey)
-      if (focus) requestFocus({ type: 'title' })
+      if (focus) requestFocus({ type: 'title', errorId: 'tc-step-title-error' })
       return false
     }
 
@@ -362,7 +368,11 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
             </Button>
           </div>
           {steps.length === 0 ? (
-            stepsError && <p role="alert">단계를 하나 이상 추가하세요</p>
+            stepsError && (
+              <p id="tc-steps-error" role="alert">
+                단계를 하나 이상 추가하세요
+              </p>
+            )
           ) : (
             <>
               <div className="@container min-w-0" onDragLeave={clearDropIfOutside}>

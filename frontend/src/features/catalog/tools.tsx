@@ -9,6 +9,7 @@ import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from 
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { MarkdownField } from '@/features/catalog/markdown-field'
 import { Input } from '@/ui/input'
+import { revealErrorInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
@@ -20,6 +21,15 @@ interface FieldErrors {
   body?: string
 }
 
+type ToolFocusTarget = 'name' | 'purpose' | 'browser' | 'body'
+
+const focusErrorIds: Record<ToolFocusTarget, string> = {
+  name: 'tool-name-error',
+  purpose: 'tool-purpose-error',
+  browser: 'tool-browser-error',
+  body: 'tool-body-error',
+}
+
 function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolDetail }) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [initial] = useState(current)
@@ -28,7 +38,8 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const [browser, setBrowser] = useState(initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '')
   const [body, setBody] = useState(initial?.bodyMarkdown ?? '')
   const [bodyPreview, setBodyPreview] = useState(false)
-  const [focusBodyRequest, setFocusBodyRequest] = useState(0)
+  const [focusRequest, setFocusRequest] = useState<{ seq: number; target: ToolFocusTarget } | null>(null)
+  const focusSequence = useRef(0)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [browserOpen, setBrowserOpen] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
@@ -36,9 +47,23 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const browserTrigger = useRef<HTMLButtonElement>(null)
   const bodyInput = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (focusBodyRequest === 0) return
-    bodyInput.current?.focus()
-  }, [focusBodyRequest])
+    if (!focusRequest) return
+    const target =
+      focusRequest.target === 'name'
+        ? nameInput.current
+        : focusRequest.target === 'purpose'
+          ? purposeInput.current
+          : focusRequest.target === 'browser'
+            ? browserTrigger.current
+            : bodyInput.current
+    target?.focus({ preventScroll: true })
+    revealErrorInMain(document.getElementById(focusErrorIds[focusRequest.target]))
+  }, [focusRequest])
+
+  function requestFocus(target: ToolFocusTarget) {
+    focusSequence.current += 1
+    setFocusRequest({ seq: focusSequence.current, target })
+  }
 
   function clearError(field: keyof FieldErrors) {
     setErrors((old) => (old[field] ? { ...old, [field]: undefined } : old))
@@ -64,24 +89,20 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
     if (!body.trim()) next.body = '사용법을 입력하세요'
     setErrors(next)
     if (next.name) {
-      nameInput.current?.focus()
+      requestFocus('name')
       return false
     }
     if (next.purpose) {
-      purposeInput.current?.focus()
+      requestFocus('purpose')
       return false
     }
     if (next.browser) {
-      browserTrigger.current?.focus()
+      requestFocus('browser')
       return false
     }
     if (next.body) {
-      if (bodyPreview) {
-        setBodyPreview(false)
-        setFocusBodyRequest((count) => count + 1)
-      } else {
-        bodyInput.current?.focus()
-      }
+      if (bodyPreview) setBodyPreview(false)
+      requestFocus('body')
       return false
     }
     return true
@@ -90,7 +111,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   function handleError(error: unknown) {
     if (error instanceof AccountError && error.code === 'TOOL_NAME_TAKEN') {
       setErrors((old) => ({ ...old, name: catalogError(error) }))
-      nameInput.current?.focus()
+      requestFocus('name')
       return true
     }
     return false

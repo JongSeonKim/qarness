@@ -72,6 +72,31 @@ test('공백뿐인 개요는 처음에 접혀 있고 펼쳐서 고친 값도 저
   expect(saved).toMatchObject({ outlineMarkdown: '   내용' })
 })
 
+test('개요 칸은 안쪽 라벨을 입력 칸의 낭독 이름으로 연결하고 탭 낭독 이름에도 칸 이름을 쓴다', async () => {
+  server.use(caseDetailResponse({ ...caseOutput, outlineMarkdown: '개요 내용' }))
+  await openEditor(caseEditor)
+  const textbox = screen.getByRole('textbox', { name: '개요' })
+  const label = screen.getByText('개요', { selector: 'label' })
+  expect(textbox).toHaveAttribute('id', 'tc-outline')
+  expect(label).toHaveAttribute('for', 'tc-outline')
+  expect(screen.getByRole('tablist', { name: '개요 보기 방식' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '개요 편집' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '개요 미리 보기' })).toBeInTheDocument()
+})
+
+test('편집 중에는 숨은 미리 보기를 만들지 않고 미리 보기를 열 때만 마크다운을 변환한다', async () => {
+  server.use(caseDetailResponse({ ...caseOutput, outlineMarkdown: previewContent('개요') }))
+  const { input } = await openEditor(caseEditor)
+  expect(document.querySelector('[role="tabpanel"][inert]')?.querySelector('h1, ul')).toBeNull()
+
+  await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
+  const active = screen.getByRole('tabpanel', { name: '개요 미리 보기' })
+  expect(within(active).getByRole('heading', { name: '개요 제목' })).toBeVisible()
+
+  await input.click(screen.getByRole('tab', { name: '개요 편집' }))
+  expect(document.querySelector('[role="tabpanel"][inert]')?.querySelector('h1, ul')).toBeNull()
+})
+
 const previewContent = (name: string) =>
   `# ${name} 제목\n\n- ${name} 목록\n\n<script>alert('${name}')</script>\n\n<strong>${name} 태그</strong>\n\n![사진](data:image/png;base64,AAAA)`
 
@@ -124,7 +149,8 @@ test.each(previewFields)(
     const previewTab = screen.getByRole('tab', { name: `${field.label} 미리 보기` })
     expect(editTab).toHaveAttribute('aria-selected', 'true')
     expect(previewTab).toHaveAttribute('aria-selected', 'false')
-    expect(screen.getByLabelText(field.label)).toHaveValue(content)
+    expect(screen.getByRole('tablist', { name: `${field.label} 보기 방식` })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: field.label })).toHaveValue(content)
 
     await input.click(previewTab)
     const region = screen.getByRole('tabpanel', { name: field.region })
@@ -133,9 +159,9 @@ test.each(previewFields)(
     expect(region.querySelector('script, img, strong')).toBeNull()
     expect(region).not.toHaveTextContent('alert(')
     const label = screen.getByText(field.label, { selector: 'label' })
-    if (field.fieldName === '개요') expect(label).toHaveClass('sr-only')
+    if (field.fieldName === '개요') expect(label).toBeInTheDocument()
     else expect(label).toBeVisible()
-    expect(screen.queryByLabelText(field.label)).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: field.label })).not.toBeInTheDocument()
     expect(previewTab).toHaveFocus()
     expect(previewTab).toHaveAttribute('aria-selected', 'true')
     expect(editTab).toHaveAttribute('aria-selected', 'false')

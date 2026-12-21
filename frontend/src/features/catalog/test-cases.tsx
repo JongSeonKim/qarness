@@ -31,6 +31,7 @@ import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-edito
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Input } from '@/ui/input'
+import { revealErrorInMain } from '@/ui/main-scroll'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { SectionCard } from '@/ui/section-card'
 import { TagPicker } from '@/ui/tag-picker'
@@ -160,6 +161,7 @@ function CaseForm({
   const retryingTools = retriedTools && available.data === undefined && !available.isSuccess
   const toolsArea = useRef<HTMLFieldSetElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
+  const [nameFocusRequest, setNameFocusRequest] = useState(0)
   const stepEditor = useRef<StepEditorHandle>(null)
   const [name, setName] = useState(initial?.name ?? '')
   const [outline, setOutline] = useState(initial?.outlineMarkdown ?? '')
@@ -172,6 +174,11 @@ function CaseForm({
   const toolsWereShown = useRef(showTools)
   const focusInTools = useRef(false)
   const [nameError, setNameError] = useState(false)
+  useEffect(() => {
+    if (nameFocusRequest === 0) return
+    nameInput.current?.focus({ preventScroll: true })
+    revealErrorInMain(document.getElementById('tc-name-error'))
+  }, [nameFocusRequest])
   useEffect(() => {
     const wasShown = toolsWereShown.current
     toolsWereShown.current = showTools
@@ -220,7 +227,7 @@ function CaseForm({
     setNameError(nameMissing)
     const stepsValid = stepEditor.current?.validate({ focus: !nameMissing && !hasDeleted }) ?? true
     if (nameMissing) {
-      nameInput.current?.focus()
+      setNameFocusRequest((count) => count + 1)
       return false
     }
     if (hasDeleted) {
@@ -432,7 +439,6 @@ function CaseForm({
                     preview={outlinePreview}
                     onPreviewChange={setOutlinePreview}
                     minHeightClassName="min-h-[130px]"
-                    labelGapClassName="mb-2"
                     hideLabel
                   />
                 </div>
