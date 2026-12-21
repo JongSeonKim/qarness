@@ -201,7 +201,7 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
         회차 목록
       </Link>
       {blocked ? (
-        <div tabIndex={-1} ref={refusal}>
+        <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
           <Refusal error={query.error} />
         </div>
       ) : query.isError ? (

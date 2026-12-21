@@ -235,7 +235,7 @@ function Editor({
         aria-describedby={undefined}
         className={
           cases
-            ? 'bg-popover border-border max-h-[min(85dvh,780px)] max-w-[min(576px,calc(100vw_-_2rem))]'
+            ? 'bg-popover border-border max-h-[min(85dvh,780px)] max-w-[min(576px,calc(100vw_-_2rem))] [overflow-wrap:anywhere]'
             : 'max-w-[min(32rem,calc(100vw_-_2rem))]'
         }
         onCloseAutoFocus={(e) => {
