@@ -328,7 +328,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const client = useQueryClient()
   const navigate = useNavigate()
   const formRef = useRef<HTMLFormElement>(null)
-  const handleSaveShortcut = useSaveShortcut()
   const compareButton = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<unknown>(null)
@@ -485,6 +484,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   const error = actionError ?? loadError
   const blocked = pending || saveDisabled || !!conflict
+  const handleSaveShortcut = useSaveShortcut(blocked || withheld)
 
   return (
     <>

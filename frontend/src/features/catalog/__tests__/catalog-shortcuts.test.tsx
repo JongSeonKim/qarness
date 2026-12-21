@@ -9,9 +9,11 @@ import {
   caseDetailResponse,
   caseEditor,
   caseOutput,
+  categoriesResponse,
   endpoint,
   item,
   openEditor,
+  payment,
   setupCatalogServer,
   show,
   tool,
@@ -386,27 +388,56 @@ test.each(composingFields)('$fieldName 조합 중의 저장 단축키는 글자�
   expect(bodies).toHaveLength(1)
 })
 
-test.each(composingFields)('$fieldName 조합 끝에 같은 단축키가 한 번 더 와도 한 번만 저장한다', async (field) => {
-  const { bodies } = await openSavable(field)
-  const target = screen.getByLabelText(field.label)
-  pressWhileComposing(target, { ctrlKey: true })
-  commit(target)
-  expect(fireEvent.keyDown(target, { key: 'Enter', ctrlKey: true })).toBe(false)
+// 조합이 끝난 뒤에 마지막 글자의 입력이 오는 순서들이다. `again`은 그 사이에 한 번 더 오는 같은 단축키다.
+const lateInputs = [
+  { order: '조합 중 단축키, 조합 종료, 최종 입력', composing: true },
+  { order: '조합 중 단축키, 조합 종료, 같은 단축키, 최종 입력', composing: true, again: {} },
+  { order: '조합 중 단축키, 조합 종료, 229 단축키, 최종 입력', composing: true, again: { keyCode: 229 } },
+  { order: '조합 종료, 229 단축키, 최종 입력', composing: false, again: { keyCode: 229 } },
+]
+
+test.each(lateInputs)('$order 순서에도 최종 글자를 한 번 저장한다', async ({ composing, again }) => {
+  const { bodies } = await openSavable(composingFields[1]!)
+  const target = screen.getByLabelText('S1 본문')
+  if (composing) pressWhileComposing(target, { metaKey: true })
+  else {
+    act(() => target.focus())
+    fireEvent.compositionStart(target)
+    fireEvent.change(target, { target: { value: '한ㄱ' } })
+  }
+  fireEvent.compositionEnd(target)
+  if (again) expect(fireEvent.keyDown(target, { key: 'Enter', metaKey: true, ...again })).toBe(false)
+  fireEvent.change(target, { target: { value: '한글' } })
   await waitFor(() => expect(bodies).toHaveLength(1))
   await settle()
   expect(bodies).toHaveLength(1)
-  expect(bodies[0]).toMatchObject(field.saved)
+  expect(bodies[0]).toMatchObject({ steps: [{ bodyMarkdown: '한글' }] })
 })
 
-test.each(composingFields)('$fieldName 조합이 끝난 뒤 229로 오는 저장 단축키는 바로 저장한다', async (field) => {
-  const { bodies } = await openSavable(field)
-  const target = screen.getByLabelText(field.label)
-  act(() => target.focus())
-  fireEvent.compositionStart(target)
+test('저장할 수 없을 때 조합 중에 누른 저장 단축키는 저장할 수 있게 된 뒤에도 실행하지 않는다', async () => {
+  const held = holdResponse()
+  let requests = 0
+  server.use(
+    caseDetailResponse(),
+    http.get(endpoint(toolEditor.listPath), async () => {
+      await held.pending
+      return HttpResponse.json([])
+    }),
+    http.put(endpoint(caseEditor.detailPath), () => {
+      requests += 1
+      return HttpResponse.json({ ...caseOutput, revision: 2 })
+    }),
+  )
+  await openEditor(caseEditor)
+  const save = screen.getByRole('button', { name: '저장' })
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  const target = screen.getByLabelText('S1 본문')
+  pressWhileComposing(target, { metaKey: true })
+  held.release()
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
   commit(target)
-  fireEvent.keyDown(target, { key: 'Enter', metaKey: true, keyCode: 229 })
-  await waitFor(() => expect(bodies).toHaveLength(1))
-  expect(bodies[0]).toMatchObject(field.saved)
+  await settle()
+  expect(requests).toBe(0)
 })
 
 const exclusiveBox = () => screen.getByRole('checkbox', { name: '단독 실행' })
@@ -448,16 +479,28 @@ test.each(interruptions)('조합이 끝난 직후 $cause 저장하지 않는다'
   expect(bodies).toHaveLength(0)
 })
 
-test('태그 입력의 조합 중 저장 단축키는 조합이 끝난 뒤 검색어 없이 한 번 저장한다', async () => {
-  const { bodies } = await openSavable(composingFields[0]!)
-  const search = screen.getByRole('combobox', { name: '분류 (선택)' })
-  pressWhileComposing(search, { ctrlKey: true })
-  await settle()
-  expect(bodies).toHaveLength(0)
-  commit(search)
-  await waitFor(() => expect(bodies).toHaveLength(1))
-  expect(bodies[0]).toMatchObject({ name: item.name, categoryIds: [] })
-})
+test.each([{ composing: false }, { composing: true }])(
+  '태그 검색어가 있을 때의 저장 단축키는 고르지 않고 한 번 저장한다 (조합 중: $composing)',
+  async ({ composing }) => {
+    server.use(categoriesResponse([payment]))
+    const { input, bodies } = await openSavable(composingFields[0]!)
+    const search = screen.getByRole('combobox', { name: '분류 (선택)' })
+    if (composing) {
+      pressWhileComposing(search, { ctrlKey: true })
+      await settle()
+      expect(bodies).toHaveLength(0)
+      fireEvent.change(search, { target: { value: '결' } })
+      fireEvent.compositionEnd(search)
+    } else {
+      await input.type(search, '결')
+      await input.keyboard('{Meta>}{Enter}{/Meta}')
+    }
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ name: item.name, categoryIds: [] })
+    await settle()
+    expect(bodies).toHaveLength(1)
+  },
+)
 
 test('클릭이 초점을 주지 않는 브라우저에서도 미리 보기 뒤에 바로 저장한다', async () => {
   const { input, bodies } = await openSavable(composingFields[2]!)
