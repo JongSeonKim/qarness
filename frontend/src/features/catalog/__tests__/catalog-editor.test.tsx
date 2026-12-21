@@ -762,5 +762,12 @@ test.each([
   const { input } = await openEditor(caseEditor)
   await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
   await waitFor(() => expect(document.body).toHaveTextContent(guidance))
-  expect(screen.queryAllByRole('link', { name: '프로젝트 설정(새 탭)' })).toHaveLength(links)
+  const settings = screen.queryAllByRole('link', { name: '프로젝트 설정(새 탭)' })
+  expect(settings).toHaveLength(links)
+  // 새 탭에서 쓰려면 로그인한 탭의 정보를 이어받아야 한다.
+  for (const link of settings) {
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'opener')
+    expect(link).toHaveAttribute('href', `/admin/projects/${project.id}#s-tc-categories`)
+  }
 })

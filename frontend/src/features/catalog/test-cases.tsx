@@ -82,7 +82,8 @@ function CategoryField({
               params={{ projectId: project.id }}
               hash="s-tc-categories"
               target="_blank"
-              rel="noopener"
+              // 새 탭이 로그인한 탭의 정보를 이어받아야 거기서 분류를 추가할 수 있다.
+              rel="opener"
               className="text-link underline underline-offset-4"
             >
               프로젝트 설정(새 탭)
