@@ -448,8 +448,26 @@ async def begin_initialization(
 
 
 async def clear_schema(connection: asyncpg.Connection) -> None:
-    # The baseline uses ordinary tables and their sequences. Fail closed on inherited tables
-    # or unsupported objects. Grouping ordinary tables permits intra-schema foreign keys.
+    # Capture only the baseline's local trigger functions before dropping their tables.
+    # Unrelated overloads and external dependents must still block reset.
+    functions = await connection.fetch(
+        """
+        SELECT DISTINCT format('%I.%I()', $1::text, p.proname) AS qualified
+        FROM pg_trigger t
+        JOIN pg_proc p ON p.oid = t.tgfoid
+        JOIN pg_class c ON c.oid = t.tgrelid
+        WHERE c.relnamespace = $1::regnamespace AND p.pronamespace = c.relnamespace
+          AND p.proowner = $2::text::regrole AND p.pronargs = 0 AND p.prorettype = 'trigger'::regtype
+          AND (c.relname, t.tgname, p.proname) IN (
+            ('qa_round', 'preserve_round', 'preserve_round'),
+            ('qa_round', 'initial_assignee', 'require_assignee'),
+            ('round_assignee', 'remaining_assignee', 'require_assignee')
+          )
+        """,
+        PREVIEW_SCHEMA,
+        INSTALLER_ROLE,
+    )
+    # Grouping ordinary tables permits intra-schema foreign keys.
     relations = await connection.fetch(
         """
         SELECT relkind, format('%I.%I', $1::text, relname) AS qualified,
@@ -463,6 +481,8 @@ async def clear_schema(connection: asyncpg.Connection) -> None:
     tables = [row['qualified'] for row in relations if row['relkind'] == b'r']
     if tables:
         await connection.execute(f'DROP TABLE {", ".join(tables)} RESTRICT')
+    for function in functions:
+        await connection.execute(f'DROP FUNCTION {function["qualified"]} RESTRICT')
     sequences = await connection.fetch(
         """
         SELECT format('%I.%I', $1::text, relname)

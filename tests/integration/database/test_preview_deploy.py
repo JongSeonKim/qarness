@@ -277,6 +277,11 @@ async def test_preview_refuses_cross_schema_cascade(preview_deployment: PreviewD
     assert await deployment.scalar("SELECT to_regclass('public.outside_preview') IS NOT NULL") is True
     assert deployment.writes == []
     await deployment.sql('DROP VIEW public.outside_preview')
+    await deployment.sql(f"CREATE FUNCTION {SCHEMA}.preserve_round(int) RETURNS int LANGUAGE sql AS 'SELECT $1'")
+    assert await deployment.call('--reset') == 1
+    assert await deployment.scalar(f'SELECT {SCHEMA}.preserve_round(7)') == 7
+    assert await deployment.owner_data() == ('owner-fixture', True)
+    await deployment.sql(f'DROP FUNCTION {SCHEMA}.preserve_round(int)')
     assert await deployment.call() == 0
 
 
