@@ -25,19 +25,29 @@ export function revealInMain(element: HTMLElement | null) {
   else if (rect.bottom > bounds.bottom) scroller.scrollTop += rect.bottom - bounds.bottom
 }
 
-export function revealErrorInMain(element: HTMLElement | null) {
-  if (!element) return
-  const scroller = element.closest<HTMLElement>(mainScrollSelector)
+export function revealErrorInMain(field: HTMLElement | null, error: HTMLElement | null) {
+  const anchor = error ?? field
+  if (!anchor) return
+  const scroller = anchor.closest<HTMLElement>(mainScrollSelector)
   if (!scroller) {
-    element.scrollIntoView({ block: 'nearest' })
+    field?.scrollIntoView({ block: 'nearest' })
     return
   }
   const bounds = scroller.getBoundingClientRect()
-  const rect = element.getBoundingClientRect()
+  const rects = [field, error]
+    .filter((element): element is HTMLElement => Boolean(element))
+    .map((element) => element.getBoundingClientRect())
+  const rangeTop = Math.min(...rects.map((rect) => rect.top))
+  const rangeBottom = Math.max(...rects.map((rect) => rect.bottom))
   const top = bounds.top + scrollPaddingTopOf(scroller)
   const bottom = bounds.bottom - 8
-  if (rect.bottom > bottom) scroller.scrollTop += rect.bottom - bottom
-  else if (rect.top < top) scroller.scrollTop -= top - rect.top
+  // 입력 칸과 오류가 함께 들어가면 둘 다 온전히 보이게 하고, 너무 길어 함께 들어갈 수 없을 때만 아래쪽을 우선한다.
+  if (rangeBottom - rangeTop > bottom - top) {
+    if (rangeBottom > bottom) scroller.scrollTop += rangeBottom - bottom
+    return
+  }
+  if (rangeTop < top) scroller.scrollTop -= top - rangeTop
+  else if (rangeBottom > bottom) scroller.scrollTop += rangeBottom - bottom
 }
 
 /**

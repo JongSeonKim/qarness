@@ -57,7 +57,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
             ? browserTrigger.current
             : bodyInput.current
     target?.focus({ preventScroll: true })
-    revealErrorInMain(document.getElementById(focusErrorIds[focusRequest.target]))
+    revealErrorInMain(target, document.getElementById(focusErrorIds[focusRequest.target]))
   }, [focusRequest])
 
   function requestFocus(target: ToolFocusTarget) {

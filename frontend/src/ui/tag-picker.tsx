@@ -133,8 +133,8 @@ export function TagPicker({
 
   useEffect(() => {
     if (revealRequest === 0) return
-    revealErrorInMain(errorRef.current)
-  }, [error, revealRequest])
+    revealErrorInMain(input.current, errorRef.current)
+  }, [revealRequest])
 
   const measure = useCallback(() => {
     const anchor = control.current?.getBoundingClientRect()

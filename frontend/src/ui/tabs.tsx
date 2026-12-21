@@ -2,37 +2,25 @@ import { cn } from 'cn'
 import { Tabs as TabsPrimitive } from 'radix-ui'
 import * as React from 'react'
 
-interface TabsContextValue {
-  value: string | undefined
-  onValueChange: (value: string) => void
-}
-
-const TabsContext = React.createContext<TabsContextValue | null>(null)
+const TabsContext = React.createContext<string | null>(null)
 
 function Tabs({
   value,
-  defaultValue,
   onValueChange,
   className,
   ...props
-}: React.ComponentProps<typeof TabsPrimitive.Root>) {
-  const [uncontrolled, setUncontrolled] = React.useState(defaultValue ?? '')
-  const selected = value ?? uncontrolled
-  const change = React.useCallback(
-    (next: string) => {
-      if (value === undefined) setUncontrolled(next)
-      onValueChange?.(next)
-    },
-    [onValueChange, value],
-  )
+}: Omit<React.ComponentProps<typeof TabsPrimitive.Root>, 'value' | 'defaultValue' | 'onValueChange'> & {
+  value: string
+  onValueChange?: (value: string) => void
+}) {
   return (
-    <TabsContext.Provider value={{ value: selected, onValueChange: change }}>
+    <TabsContext.Provider value={value}>
       <TabsPrimitive.Root
         data-slot="tabs"
         data-variant="line"
         className={cn('flex min-w-0 flex-col gap-2', className)}
-        value={selected}
-        onValueChange={change}
+        value={value}
+        onValueChange={onValueChange}
         {...props}
       />
     </TabsContext.Provider>
@@ -56,8 +44,7 @@ function TabsTrigger({
   value,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
-  const tabs = React.useContext(TabsContext)
-  const selected = tabs?.value === value
+  const selected = React.useContext(TabsContext) === value
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
@@ -73,7 +60,6 @@ function TabsTrigger({
         event.preventDefault()
         if (event.currentTarget.disabled || event.button !== 0 || event.ctrlKey) return
         event.currentTarget.focus({ preventScroll: true, focusVisible: false })
-        if (value !== undefined) tabs?.onValueChange(value)
       }}
       onClick={(event) => {
         onClick?.(event)

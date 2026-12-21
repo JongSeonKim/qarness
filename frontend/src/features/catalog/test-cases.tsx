@@ -177,7 +177,7 @@ function CaseForm({
   useEffect(() => {
     if (nameFocusRequest === 0) return
     nameInput.current?.focus({ preventScroll: true })
-    revealErrorInMain(document.getElementById('tc-name-error'))
+    revealErrorInMain(nameInput.current, document.getElementById('tc-name-error'))
   }, [nameFocusRequest])
   useEffect(() => {
     const wasShown = toolsWereShown.current

@@ -87,14 +87,21 @@ test('개요 칸은 안쪽 라벨을 입력 칸의 낭독 이름으로 연결하
 test('편집 중에는 숨은 미리 보기를 만들지 않고 미리 보기를 열 때만 마크다운을 변환한다', async () => {
   server.use(caseDetailResponse({ ...caseOutput, outlineMarkdown: previewContent('개요') }))
   const { input } = await openEditor(caseEditor)
-  expect(document.querySelector('[role="tabpanel"][inert]')?.querySelector('h1, ul')).toBeNull()
+  const previewPanel = () => {
+    const previewTab = screen.getByRole('tab', { name: '개요 미리 보기' })
+    const id = previewTab.getAttribute('aria-controls')
+    const panel = id ? document.getElementById(id) : null
+    if (!panel) throw new Error('미리 보기 패널을 찾지 못했습니다.')
+    return panel
+  }
+  expect(previewPanel().querySelector('h1, ul')).toBeNull()
 
   await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
   const active = screen.getByRole('tabpanel', { name: '개요 미리 보기' })
   expect(within(active).getByRole('heading', { name: '개요 제목' })).toBeVisible()
 
   await input.click(screen.getByRole('tab', { name: '개요 편집' }))
-  expect(document.querySelector('[role="tabpanel"][inert]')?.querySelector('h1, ul')).toBeNull()
+  expect(previewPanel().querySelector('h1, ul')).toBeNull()
 })
 
 const previewContent = (name: string) =>

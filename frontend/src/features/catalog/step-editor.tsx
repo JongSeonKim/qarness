@@ -73,10 +73,14 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
       if (!focusRequest) return
       const { target } = focusRequest
       const focusOptions = target.errorId ? { preventScroll: true } : undefined
-      if (target.type === 'title') titleInput.current?.focus(focusOptions)
-      else if (target.type === 'add') addButton.current?.focus(focusOptions)
-      else nameButtons.current.get(target.key)?.focus(focusOptions)
-      if (target.errorId) revealErrorInMain(document.getElementById(target.errorId))
+      const field =
+        target.type === 'title'
+          ? titleInput.current
+          : target.type === 'add'
+            ? addButton.current
+            : (nameButtons.current.get(target.key) ?? null)
+      field?.focus(focusOptions)
+      if (target.errorId) revealErrorInMain(field, document.getElementById(target.errorId))
       setFocusRequest(null)
     }, [focusRequest])
 
