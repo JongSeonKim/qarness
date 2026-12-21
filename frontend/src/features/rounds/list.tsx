@@ -272,7 +272,7 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
               />
             </div>
             {row.cases?.length ? (
-              <Table aria-label="TC 목록" className="table-fixed">
+              <Table flush aria-label="TC 목록" className="table-fixed">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-1/3">TC 키</TableHead>

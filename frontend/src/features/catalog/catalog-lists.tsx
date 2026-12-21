@@ -26,7 +26,7 @@ export function CaseListTable({
 }) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <Table aria-labelledby={catalogListTitleId} className="min-w-[732px] table-fixed">
+      <Table aria-labelledby={catalogListTitleId} className="min-w-[740px] table-fixed">
         <colgroup>
           <col />
           <col className="w-[132px]" />
@@ -46,7 +46,7 @@ export function CaseListTable({
         <TableBody>
           {items.map((item) => (
             <TableRow key={item.id}>
-              <TableHead scope="row" className="h-auto p-2 align-middle font-normal whitespace-normal">
+              <TableHead scope="row" className="h-auto py-2 align-middle font-normal whitespace-normal">
                 <div className="flex min-w-0 flex-col gap-1">
                   <span id={`tc-key-${item.id}`} className="muted font-mono text-xs leading-4">
                     {item.key}
@@ -128,7 +128,7 @@ export function ToolListTable({
         <TableBody>
           {items.map((tool) => (
             <TableRow key={tool.id} className="h-10">
-              <TableHead scope="row" className="p-2 align-middle font-normal whitespace-normal">
+              <TableHead scope="row" className="py-2 align-middle font-normal whitespace-normal">
                 <Link
                   to="/tools/$toolId"
                   params={{ toolId: tool.id }}

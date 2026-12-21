@@ -354,8 +354,8 @@ export function Permissions({
             <div className="border-border bg-card overflow-hidden rounded-[14px] border">
               <Table aria-labelledby="permissions-title" className="min-w-[966px] table-fixed">
                 <colgroup>
-                  <col className="w-[310px]" />
-                  <col className="w-[145px]" />
+                  <col className="w-[318px]" />
+                  <col className="w-[137px]" />
                   <col className="w-[360px]" />
                   <col className="w-[151px]" />
                 </colgroup>

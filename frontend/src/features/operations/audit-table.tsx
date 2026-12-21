@@ -17,7 +17,7 @@ import {
 
 type CopyId = (id: string) => void
 
-const bodyCell = 'h-auto px-3 py-2 align-top text-sm leading-5 font-normal break-words whitespace-normal'
+const bodyCell = 'h-auto py-2 align-top text-sm leading-5 font-normal break-words whitespace-normal'
 
 function shortId(id: string) {
   return `${id.slice(0, 8)}…`
@@ -164,25 +164,25 @@ export function AuditTable({
           </colgroup>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 시각
               </TableHead>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 이벤트
               </TableHead>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 행위자
               </TableHead>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 대상
               </TableHead>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 프로젝트
               </TableHead>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 결과
               </TableHead>
-              <TableHead scope="col" className="px-3 py-2 leading-5">
+              <TableHead scope="col" className="py-2 leading-5">
                 요청 ID
               </TableHead>
             </TableRow>
@@ -218,7 +218,7 @@ export function AuditTable({
       </div>
       <ul aria-label="감사 기록" className="grid gap-3 min-[641px]:hidden">
         {items.map((row) => (
-          <li key={row.id} className="border-border min-w-0 rounded-[14px] border bg-white p-3">
+          <li key={row.id} className="border-border min-w-0 rounded-[14px] border bg-white px-4 py-3">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 text-sm leading-5">
               <dt>시각</dt>
               <dd className="min-w-0">

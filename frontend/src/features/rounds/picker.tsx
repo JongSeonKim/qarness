@@ -92,7 +92,7 @@ export function Picker({
               <span>TC {selected.length}개 선택</span>
             </div>
           </div>
-          <div className="h-72 min-w-0 overflow-auto" ref={list}>
+          <div className="-mx-1 h-72 min-w-0 overflow-auto px-1" ref={list}>
             {included && rows.length > 0 && !available.length && (
               <div className="flex flex-wrap items-center gap-2">
                 {filtered ? (
@@ -108,7 +108,7 @@ export function Picker({
               </div>
             )}
             {rows.length ? (
-              <Table aria-label="TC 고르기" className="table-fixed">
+              <Table flush aria-label="TC 고르기" className="table-fixed">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-14">선택</TableHead>
