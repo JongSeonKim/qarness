@@ -17,6 +17,7 @@ from backend.app.console.schema.catalog import (
     ToolInput,
 )
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
+from backend.app.console.schema.rounds import RoundCreate
 from backend.app.user.security.session import AuthorizedWrite, authorize_write
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
@@ -154,3 +155,18 @@ async def _decide_proposal(
 
 
 ProposalDecisionWrite = Annotated[AuthorizedWrite[DecisionInput], Depends(_decide_proposal)]
+
+
+async def _create_round(
+    request: Request,
+    factory: CurrentSessionFactory,
+    project_id: UUID,
+    body: RoundCreate,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[RoundCreate, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+RoundWrite = Annotated[AuthorizedWrite[tuple[RoundCreate, str]], Depends(_create_round)]

@@ -402,22 +402,121 @@ def upgrade() -> None:
             name='ck_proposal_decision_result',
         ),
     )
+
+    op.execute("""
+    CREATE TABLE qa_round (
+      id uuid PRIMARY KEY, project_id uuid NOT NULL REFERENCES project(id), no integer NOT NULL,
+      name text, created_by uuid NOT NULL REFERENCES account(id), created_at timestamptz NOT NULL,
+      last_activity_at timestamptz NOT NULL, version integer NOT NULL, assignee_version integer NOT NULL,
+      sut_urls jsonb NOT NULL, account_snapshot_ref jsonb NOT NULL, sut_version text NOT NULL, status text NOT NULL,
+      UNIQUE(project_id,no), UNIQUE(project_id,id),
+      CONSTRAINT ck_round_numbers CHECK(no > 0 AND version > 0 AND assignee_version > 0),
+      CONSTRAINT ck_round_sut CHECK(sut_version ~ '[^[:space:]]' AND
+          jsonb_typeof(sut_urls)='object' AND sut_urls <> '{}'::jsonb),
+      CONSTRAINT ck_round_status CHECK(status IN ('in_progress','finalized'))
+    );
+    """)
+    op.execute("""
+    CREATE TABLE round_case (
+      id uuid PRIMARY KEY, project_id uuid NOT NULL, round_id uuid NOT NULL, tc_id uuid NOT NULL,
+      UNIQUE(round_id,tc_id), FOREIGN KEY(project_id,round_id) REFERENCES qa_round(project_id,id),
+      FOREIGN KEY(project_id,tc_id) REFERENCES tc(project_id,id)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE round_assignee (
+      round_id uuid REFERENCES qa_round(id), user_id uuid REFERENCES account(id),
+      assigned_at timestamptz NOT NULL, assigned_by uuid NOT NULL REFERENCES account(id), PRIMARY KEY(round_id,user_id)
+    );
+    """)
+    op.execute("""
+    CREATE INDEX ix_round_assignee_user ON round_assignee(user_id,round_id);
+    """)
+    op.execute("""
+    CREATE TABLE stream_head (
+      scope text, id uuid, seq bigint DEFAULT 0 NOT NULL, PRIMARY KEY(scope,id),
+      CONSTRAINT ck_stream_scope CHECK(scope IN ('project','self') AND seq >= 0)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE change (
+      scope text, id uuid, seq bigint, type text NOT NULL, entity_id uuid NOT NULL, version bigint NOT NULL,
+      at timestamptz NOT NULL, PRIMARY KEY(scope,id,seq), FOREIGN KEY(scope,id) REFERENCES stream_head(scope,id)
+    );
+    """)
+    op.execute("""
+    CREATE INDEX ix_change_at ON change(at);
+    """)
+    op.execute("""
+    CREATE FUNCTION preserve_round() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF (OLD.id,OLD.project_id,OLD.no,OLD.created_by,OLD.created_at,
+          OLD.sut_urls,OLD.sut_version,OLD.account_snapshot_ref)
+          IS DISTINCT FROM
+         (NEW.id,NEW.project_id,NEW.no,NEW.created_by,NEW.created_at,
+          NEW.sut_urls,NEW.sut_version,NEW.account_snapshot_ref) THEN
+        RAISE EXCEPTION 'immutable round' USING ERRCODE='23514';
+      END IF;
+      RETURN NEW;
+    END $$;
+    """)
+    op.execute("""
+    CREATE TRIGGER preserve_round BEFORE UPDATE ON qa_round FOR EACH ROW EXECUTE FUNCTION preserve_round();
+    """)
+    op.execute("""
+    CREATE FUNCTION require_assignee() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE target uuid;
+    BEGIN
+      IF TG_OP='INSERT' THEN target := NEW.id; ELSE target := OLD.round_id; END IF;
+      PERFORM 1 FROM qa_round WHERE id=target FOR NO KEY UPDATE;
+      IF FOUND AND NOT EXISTS (SELECT FROM round_assignee WHERE round_id=target) THEN
+        RAISE EXCEPTION 'missing assignee' USING ERRCODE='23514';
+      END IF;
+      RETURN NULL;
+    END $$;
+    """)
+    op.execute("""
+    CREATE CONSTRAINT TRIGGER initial_assignee AFTER INSERT ON qa_round DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION require_assignee();
+    """)
+    op.execute("""
+    CREATE CONSTRAINT TRIGGER remaining_assignee AFTER UPDATE OR DELETE ON round_assignee DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION require_assignee();
+    """)
     op.create_table(
         'request_replay',
         sa.Column('owner_id', sa.Uuid(), sa.ForeignKey('account.id'), primary_key=True),
         sa.Column('operation', sa.Text(), primary_key=True),
         sa.Column('key_digest', sa.LargeBinary(32), primary_key=True),
         sa.Column('body_digest', sa.LargeBinary(32), nullable=False),
-        sa.Column('proposal_id', sa.Uuid(), sa.ForeignKey('proposal.id', ondelete='CASCADE'), nullable=False),
+        sa.Column('proposal_id', sa.Uuid(), sa.ForeignKey('proposal.id', ondelete='CASCADE'), nullable=True),
+        sa.Column('round_id', sa.Uuid(), sa.ForeignKey('qa_round.id'), nullable=True),
+        sa.Column('result', postgresql.JSONB(), nullable=True),
+        sa.CheckConstraint(
+            '(proposal_id IS NOT NULL AND round_id IS NULL AND result IS NULL) OR '
+            "(proposal_id IS NULL AND round_id IS NOT NULL AND jsonb_typeof(result) = 'object' AND result IS NOT NULL)",
+            name='ck_replay_result',
+        ),
         sa.CheckConstraint(
             'octet_length(key_digest) = 32 AND octet_length(body_digest) = 32', name='ck_replay_digests'
         ),
+    )
+    op.create_index(
+        'uq_round_replay',
+        'request_replay',
+        ['owner_id', 'key_digest'],
+        unique=True,
+        postgresql_where=sa.text('round_id IS NOT NULL'),
     )
     seed_instance()
 
 
 def downgrade() -> None:
     op.drop_table('request_replay')
+    for table in ('change', 'stream_head', 'round_assignee', 'round_case', 'qa_round'):
+        op.drop_table(table)
+    op.execute('DROP FUNCTION require_assignee()')
+    op.execute('DROP FUNCTION preserve_round()')
     op.drop_table('proposal_decision')
     op.drop_table('proposal')
     op.drop_column('project', 'last_tc_no')

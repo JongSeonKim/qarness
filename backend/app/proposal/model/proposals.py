@@ -1,7 +1,7 @@
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, LargeBinary, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -42,19 +42,6 @@ class Proposal(Base):
     reason: Mapped[str] = mapped_column(Text)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(Text)
-
-
-class RequestReplay(Base):
-    __tablename__ = 'request_replay'
-    __table_args__ = (
-        CheckConstraint('octet_length(key_digest) = 32 AND octet_length(body_digest) = 32', name='ck_replay_digests'),
-    )
-
-    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'), primary_key=True)
-    operation: Mapped[str] = mapped_column(Text, primary_key=True)
-    key_digest: Mapped[bytes] = mapped_column(LargeBinary(32), primary_key=True)
-    body_digest: Mapped[bytes] = mapped_column(LargeBinary(32))
-    proposal_id: Mapped[UUID] = mapped_column(ForeignKey('proposal.id', ondelete='CASCADE'))
 
 
 class ProposalDecision(Base):

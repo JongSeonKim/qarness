@@ -131,3 +131,7 @@ async def change_human_role(db: AsyncSession, target: AccountSummary, role: str)
         raise LastAdminRequiredError
     await accounts_crud.replace_human_role(db, target.id, role)
     return True
+
+
+async def eligible_readers(db: AsyncSession, project_id: UUID) -> dict[UUID, str]:
+    return await accounts_crud.eligible_readers(db, project_id)

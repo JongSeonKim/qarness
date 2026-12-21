@@ -23,18 +23,15 @@ export function matchesCategory(value: string | null, filter?: string) {
   return !filter || (filter === 'none' ? value === null : value !== null && filter === `name:${value}`)
 }
 
-export function filterCases(
-  items: readonly CatalogItem[],
-  query: string,
-  toolId: string | undefined,
-  category?: string,
-) {
+export function filterCases<
+  T extends Pick<CatalogItem, 'category' | 'key' | 'name'> & Partial<Pick<CatalogItem, 'tools'>>,
+>(items: readonly T[], query: string, toolId: string | undefined, category?: string) {
   const needle = normalize(query.trim())
   return items.filter(
     (item) =>
       matches(needle, item.name, item.key) &&
       matchesCategory(item.category, category) &&
-      (!toolId || item.tools.some((tool) => tool.id === toolId)),
+      (!toolId || item.tools?.some((tool) => tool.id === toolId)),
   )
 }
 

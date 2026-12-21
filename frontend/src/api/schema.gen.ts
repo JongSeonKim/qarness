@@ -475,6 +475,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/projects/{project_id}/round-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Round Options */
+        get: operations["round_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/execution-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Execution View */
+        get: operations["execution_view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/me/requests/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Request Result */
+        get: operations["request_result"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Round */
+        post: operations["create_round"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -532,6 +600,19 @@ export interface components {
              * @enum {string}
              */
             decision: "approve";
+        };
+        /** Assignee */
+        Assignee: {
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
         };
         /**
          * AuditEvent
@@ -947,6 +1028,16 @@ export interface components {
             /** Lastwriteat */
             lastWriteAt: string | null;
         };
+        /** ExecutionView */
+        ExecutionView: {
+            /**
+             * Screen
+             * @enum {string}
+             */
+            screen: "S4" | "S6";
+            /** Rounds */
+            rounds: components["schemas"]["RoundView"][];
+        };
         /** Guide */
         Guide: {
             /**
@@ -1335,6 +1426,127 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** RoundCaseItem */
+        RoundCaseItem: {
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /** Tckey */
+            tcKey: string;
+            /** Name */
+            name: string;
+        };
+        /** RoundCreate */
+        RoundCreate: {
+            /** Name */
+            name?: string;
+            /** Sutversion */
+            sutVersion: string;
+            /** Tcids */
+            tcIds: string[];
+            /** Assigneeids */
+            assigneeIds?: string[];
+            /** Defaultsrevision */
+            defaultsRevision?: number;
+            /** Suturls */
+            sutUrls?: {
+                [key: string]: string;
+            };
+        };
+        /** RoundCreated */
+        RoundCreated: {
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId: string;
+            /** Roundno */
+            roundNo: number;
+            /** Assignees */
+            assignees: components["schemas"]["Assignee"][];
+            /**
+             * Assigneeversion
+             * @constant
+             */
+            assigneeVersion: 1;
+        };
+        /** RoundOption */
+        RoundOption: {
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /** Tckey */
+            tcKey: string;
+            /** Name */
+            name: string;
+            /** Category */
+            category: string | null;
+        };
+        /** RoundOptions */
+        RoundOptions: {
+            /** Defaultsrevision */
+            defaultsRevision: number;
+            /** Suturls */
+            sutUrls: {
+                [key: string]: string;
+            } | null;
+            /** Cases */
+            cases: components["schemas"]["RoundOption"][];
+            /** Assigneecandidates */
+            assigneeCandidates: components["schemas"]["Assignee"][];
+        };
+        /** RoundView */
+        RoundView: {
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId: string;
+            /** Roundno */
+            roundNo: number;
+            /** Name */
+            name: string | null;
+            /** Sutversion */
+            sutVersion: string;
+            /** Suturls */
+            sutUrls: {
+                [key: string]: string;
+            };
+            /**
+             * Createdbyemail
+             * Format: email
+             */
+            createdByEmail: string;
+            /** Assignees */
+            assignees: components["schemas"]["Assignee"][];
+            /** Assigneeversion */
+            assigneeVersion: number;
+            /** Tccount */
+            tcCount: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Lastactivityat
+             * Format: date-time
+             */
+            lastActivityAt: string;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "in_progress" | "finalized";
+            /** Version */
+            version: number;
+            /** Cases */
+            cases?: components["schemas"]["RoundCaseItem"][] | null;
+        };
         /** StepInput */
         StepInput: {
             /** Title */
@@ -1677,6 +1889,7 @@ export type AccessibleProject = components['schemas']['AccessibleProject'];
 export type AdminCounts = components['schemas']['AdminCounts'];
 export type AppliedRevision = components['schemas']['AppliedRevision'];
 export type ApproveProposal = components['schemas']['ApproveProposal'];
+export type Assignee = components['schemas']['Assignee'];
 export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
@@ -1704,6 +1917,7 @@ export type DeploymentChannel = components['schemas']['DeploymentChannel'];
 export type EntryState = components['schemas']['EntryState'];
 export type EnvironmentView = components['schemas']['EnvironmentView'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
+export type ExecutionView = components['schemas']['ExecutionView'];
 export type Guide = components['schemas']['Guide'];
 export type HealthData = components['schemas']['HealthData'];
 export type InstallOption = components['schemas']['InstallOption'];
@@ -1729,6 +1943,12 @@ export type ReissuePassword = components['schemas']['ReissuePassword'];
 export type RejectProposal = components['schemas']['RejectProposal'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
 export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
+export type RoundCaseItem = components['schemas']['RoundCaseItem'];
+export type RoundCreate = components['schemas']['RoundCreate'];
+export type RoundCreated = components['schemas']['RoundCreated'];
+export type RoundOption = components['schemas']['RoundOption'];
+export type RoundOptions = components['schemas']['RoundOptions'];
+export type RoundView = components['schemas']['RoundView'];
 export type StepInput = components['schemas']['StepInput'];
 export type StepView = components['schemas']['StepView'];
 export type SystemInfo = components['schemas']['SystemInfo'];
@@ -4336,6 +4556,322 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecisionResult"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    round_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-QA-Can-Create-Round"?: boolean;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundOptions"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    execution_view: {
+        parameters: {
+            query: {
+                screen: "S4" | "S6";
+                search?: string | null;
+                roundId?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-QA-Can-Create-Round"?: boolean;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionView"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    request_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundCreated"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    create_round: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoundCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundCreated"];
                 };
             };
             /** @description 콘솔 요청 오류 */

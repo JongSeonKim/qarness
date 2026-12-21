@@ -5,10 +5,9 @@ from pydantic import ValidationError
 from backend.app.catalog.service import definitions, projects, revisions, test_cases, tools
 from backend.app.proposal import model as proposal_model
 from backend.app.proposal.crud import proposals as proposals_crud
-from backend.app.proposal.domain import replay
 from backend.app.proposal.domain.decisions import Applied
 from backend.app.proposal.domain.decisions import DecisionReceipt as DecisionReceipt
-from backend.app.system.service import audit
+from backend.app.system.service import audit, replay
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
@@ -38,15 +37,15 @@ async def decide(
         raise ContractFailureError('FORBIDDEN')
 
     operation = f'POST /proposals/{proposal_id}/decision'
-    key_hash = replay.key_digest(idempotency_key)
-    body_hash = replay.body_digest(
-        {'decision': 'approve'} if rejection_reason is None else {'decision': 'reject', 'reason': rejection_reason}
+    request = replay.Request.proposal(
+        actor_id,
+        operation,
+        idempotency_key,
+        {'decision': 'approve'} if rejection_reason is None else {'decision': 'reject', 'reason': rejection_reason},
     )
-    previous = await proposals_crud.find_replay(db, actor_id, operation, key_hash)
+    previous = await replay.find_proposal(db, request)
     if previous is not None:
-        if body_hash != previous.body_digest:
-            raise ContractFailureError('REQUEST_CHANGED')
-        decision = await proposals_crud.find_decision(db, previous.proposal_id)
+        decision = await proposals_crud.find_decision(db, previous)
         if decision is None:
             raise ContractFailureError('UNAVAILABLE')
         return receipt(decision)
@@ -68,14 +67,8 @@ async def decide(
         applied_key=applied.key if applied else None,
         applied_revision=applied.revision if applied else None,
     )
-    proposals_crud.store_decision(
-        db,
-        proposal,
-        decision,
-        proposal_model.RequestReplay(
-            owner_id=actor_id, operation=operation, key_digest=key_hash, body_digest=body_hash, proposal_id=proposal_id
-        ),
-    )
+    proposals_crud.store_decision(db, proposal, decision)
+    replay.save(db, request, proposal_id=proposal_id)
     audit.record_proposal_decision(
         db,
         approved=applied is not None,

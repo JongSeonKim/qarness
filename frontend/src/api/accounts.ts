@@ -57,6 +57,7 @@ export async function consoleRequest<T>(
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,
+  readHeaders?: (headers: Headers) => void,
 ): Promise<T> {
   const headers = new Headers()
   if (body) headers.set('Content-Type', 'application/json')
@@ -77,6 +78,7 @@ export async function consoleRequest<T>(
     throw new AccountError(error?.code ?? 'UNAVAILABLE', Number(response.headers.get('Retry-After')) || 0)
   }
 
+  readHeaders?.(response.headers)
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 

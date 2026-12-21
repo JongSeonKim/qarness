@@ -98,3 +98,14 @@ async def insert_case_revision(
     await db.flush()
     db.add_all(steps)
     db.add_all(tools)
+
+
+async def case_labels(
+    db: AsyncSession, project_id: UUID, ids: set[UUID] | None
+) -> list[tuple[UUID, str, str, str | None]]:
+    stmt = _project_revisions(project_id).with_only_columns(
+        TestCase.id, TestCase.key, TestCaseRevision.name, TestCaseRevision.category
+    )
+    if ids is not None:
+        stmt = stmt.where(TestCase.id.in_(ids))
+    return [tuple(row) for row in await db.execute(stmt.order_by(TestCase.key))]

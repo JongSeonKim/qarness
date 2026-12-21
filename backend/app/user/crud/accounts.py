@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from backend.app.user.domain.errors import AccountEmailInUseError, AccountLockBusyError
-from backend.app.user.model import Account, AccountProject, AccountRole, AgentProfile
+from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, AgentProfile, RolePermission
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -180,3 +180,28 @@ async def read_account_emails(db: AsyncSession, account_ids: list[UUID]) -> dict
         select(Account.id, Account.email_norm).where(Account.id.in_(account_ids), Account.email_norm.is_not(None))
     )
     return {account_id: email for account_id, email in rows if email is not None}
+
+
+async def eligible_readers(db: AsyncSession, project_id: UUID) -> dict[UUID, str]:
+    code = 'console.qa.read'
+    inherited = (
+        select(RolePermission.code).where(RolePermission.role == AccountRole.role, RolePermission.code == code).exists()
+    )
+    assigned = (
+        select(AccountProject.account_id)
+        .where(AccountProject.account_id == Account.id, AccountProject.project_id == project_id)
+        .exists()
+    )
+    rows = await db.execute(
+        select(Account.id, Account.email_norm)
+        .join(AccountRole, AccountRole.account_id == Account.id)
+        .outerjoin(AccountPermission, (AccountPermission.account_id == Account.id) & (AccountPermission.code == code))
+        .where(
+            Account.kind == 'human',
+            Account.status == 'active',
+            (AccountRole.role == 'admin') | ((AccountRole.role == 'user') & assigned),
+            (AccountPermission.effect == 'allow') | (AccountPermission.effect.is_(None) & inherited),
+        )
+        .order_by(Account.id)
+    )
+    return {key: email for key, email in rows if email is not None}

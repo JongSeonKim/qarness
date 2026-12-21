@@ -1,0 +1,183 @@
+from typing import TYPE_CHECKING
+
+from backend.app.catalog.service import projects, test_cases
+from backend.app.console.crud import changes as changes_crud
+from backend.app.console.schema.rounds import (
+    Assignee,
+    ExecutionView,
+    RoundCaseItem,
+    RoundCreate,
+    RoundCreated,
+    RoundOption,
+    RoundOptions,
+    RoundQuery,
+    RoundView,
+    StoredCreation,
+)
+from backend.app.console.service import project_access
+from backend.app.execution.service import rounds
+from backend.app.system.service import audit, replay
+from backend.app.user.service import accounts, sessions
+from backend.common.exception.contract_failure import ContractFailureError
+from backend.database.db import SessionFactory, request_transaction
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from uuid import UUID
+
+    from backend.database import AsyncSession
+
+
+async def _authorize(db: AsyncSession, actor: sessions.Principal, *, write: bool = False, lookup: bool = False) -> bool:
+    permissions = await sessions.effective_permissions(db, actor)
+    if 'console.qa.read' not in permissions or (write and 'console.qa.write' not in permissions):
+        raise ContractFailureError('NOT_FOUND' if lookup else 'SCOPE_DENIED')
+    return 'console.qa.write' in permissions
+
+
+def _team(emails: dict[UUID, str], ids: list[UUID]) -> list[Assignee]:
+    return [Assignee(user_id=user, email=emails[user]) for user in ids]
+
+
+async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> tuple[RoundOptions, bool]:
+    writable = await _authorize(db, actor)
+    project = await project_access.project_for(db, actor, project_id)
+    candidates = await accounts.eligible_readers(db, project_id)
+    targets = await projects.list_targets(db, project_id)
+    labels = await test_cases.case_labels(db, project_id)
+    return RoundOptions(
+        defaults_revision=project.sut_targets_version,
+        sut_urls={t.name: t.url for t in targets} or None,
+        assignee_candidates=_team(candidates, list(candidates)),
+        cases=[RoundOption(tc_id=tc, tc_key=key, name=name, category=category) for tc, key, name, category in labels],
+    ), writable
+
+
+async def view(
+    db: AsyncSession, actor: sessions.Principal, project_id: UUID, query: RoundQuery
+) -> tuple[ExecutionView, bool]:
+    writable = await _authorize(db, actor)
+    await project_access.project_for(db, actor, project_id)
+    rows = await rounds.read(db, project_id, query.search or '', query.round_id)
+    emails = await accounts.account_emails(db, [user for row in rows for user in [row.created_by, *row.assignee_ids]])
+    items = [
+        RoundView(
+            round_id=row.round_id,
+            round_no=row.round_no,
+            name=row.name,
+            sut_version=row.sut_version,
+            sut_urls=row.sut_urls,
+            created_by_email=emails[row.created_by],
+            assignees=_team(emails, row.assignee_ids),
+            assignee_version=row.assignee_version,
+            tc_count=row.tc_count,
+            created_at=row.created_at,
+            last_activity_at=row.last_activity_at,
+            phase='finalized' if row.phase == 'finalized' else 'in_progress',
+            version=row.version,
+        )
+        for row in rows
+    ]
+    if query.round_id:
+        ids = await rounds.case_ids(db, project_id, query.round_id)
+        items[0].cases = [
+            RoundCaseItem(tc_id=tc, tc_key=key, name=name)
+            for tc, key, name, _ in await test_cases.case_labels(db, project_id, ids)
+        ]
+    return ExecutionView(screen=query.screen, rounds=items), writable
+
+
+def _created(round_id: UUID, result: StoredCreation, emails: dict[UUID, str]) -> RoundCreated:
+    return RoundCreated(
+        round_id=round_id,
+        round_no=result.round_no,
+        assignees=_team(emails, result.assignee_ids),
+        assignee_version=result.assignee_version,
+    )
+
+
+async def _restore(
+    db: AsyncSession, actor: sessions.Principal, previous: replay.RoundResult, request: replay.Request | None = None
+) -> RoundCreated:
+    project = await rounds.project_for_replay(db, previous.round_id, await sessions.project_scope(db, actor))
+    await project_access.project_for(db, actor, project)
+    if request and previous.request != request:
+        raise ContractFailureError('REQUEST_CHANGED')
+    result = StoredCreation.model_validate(previous.result)
+    return _created(previous.round_id, result, await accounts.account_emails(db, result.assignee_ids))
+
+
+async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) -> RoundCreated:
+    await _authorize(db, actor, write=True, lookup=True)
+    previous = await replay.find_round(db, actor.account.id, await replay.round_key(db, key))
+    if previous is None:
+        raise ContractFailureError('NOT_FOUND')
+    return await _restore(db, actor, previous)
+
+
+async def create(
+    factory: SessionFactory,
+    identity: sessions.SessionIdentity,
+    project_id: UUID,
+    body: RoundCreate,
+    key: str,
+    request_id: UUID,
+    *,
+    operation: str,
+    now: datetime,
+) -> RoundCreated:
+    owner = identity.account_id
+    users = sorted(body.assignee_ids or [owner])
+    async with request_transaction(factory) as db:
+        await accounts.lock_accounts(db, [owner, *users])
+        actor = await sessions.recheck_session(db, identity, lock=False)
+        await _authorize(db, actor, write=True)
+        digest = await replay.round_key(db, key)
+        request = replay.round_request(
+            owner, operation, digest, body.model_dump(mode='json', by_alias=True, exclude_none=True)
+        )
+        previous = await replay.find_round(db, owner, digest)
+        if previous:
+            return await _restore(db, actor, previous, request)
+        project = await project_access.project_for(db, actor, project_id, lock=True)
+        candidates = await accounts.eligible_readers(db, project_id)
+        if not set(users) <= candidates.keys():
+            raise ContractFailureError('NOT_FOUND')
+        if len(await test_cases.case_labels(db, project_id, set(body.tc_ids))) != len(body.tc_ids):
+            raise ContractFailureError('NOT_FOUND')
+        if body.defaults_revision is not None and project.sut_targets_version != body.defaults_revision:
+            raise ContractFailureError('DEFAULTS_CHANGED')
+        targets = await projects.list_targets(db, project_id)
+        urls = body.sut_urls or {t.name: t.url for t in targets}
+        if not urls:
+            raise ContractFailureError('INVALID_PAYLOAD')
+        refs = {
+            t.name: str(t.test_account_version) for t in targets if t.test_account_version and urls.get(t.name) == t.url
+        }
+        round_id, no = await rounds.create(
+            db,
+            project_id,
+            actor=owner,
+            name=body.name,
+            urls=urls,
+            version=body.sut_version,
+            refs=refs,
+            users=users,
+            cases=body.tc_ids,
+            now=now,
+        )
+        audit.record_round_creation(
+            db,
+            actor_id=owner,
+            actor_role=actor.role,
+            project_id=project_id,
+            project_name=project.name,
+            round_id=round_id,
+            request_id=request_id,
+            users=users,
+            now=now,
+        )
+        await changes_crud.record_creation(db, project_id, round_id, users, now)
+        result = StoredCreation(round_no=no, assignee_ids=users, assignee_version=1)
+        replay.save(db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True))
+        return _created(round_id, result, candidates)
