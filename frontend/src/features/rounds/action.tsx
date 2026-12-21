@@ -113,6 +113,7 @@ function Editor({
   const [retry, setRetry] = useState<Retry>()
   const [conflict, setConflict] = useState(false)
   const active = useRef(false)
+  const refreshOnCancel = useRef(false)
   const busy = useRef(false)
   const guidance = useId()
   const title = useRef<HTMLHeadingElement>(null)
@@ -143,12 +144,12 @@ function Editor({
     if (blocked) title.current?.focus()
   }, [blocked])
   function refreshViews() {
-    void client.invalidateQueries({ queryKey: [...roundKey(user, project.id), 'list'], refetchType: 'all' })
+    void client.invalidateQueries({ queryKey: [...roundKey(user, project.id), 'list'] })
     void refresh()
   }
   function cancel() {
     if (busy.current) return
-    if (retry) refreshViews()
+    if (refreshOnCancel.current) refreshViews()
     close()
   }
   function edit(next: string[]) {
@@ -194,6 +195,7 @@ function Editor({
     } catch (error) {
       if (!active.current || tabUser() !== user) return
       if (uncertain(error) || (retry && error instanceof AccountError && [401, 403, 429].includes(error.status))) {
+        refreshOnCancel.current = true
         setRetry(request)
         if (error instanceof AccountError && error.status === 403) {
           void refresh()
@@ -253,7 +255,7 @@ function Editor({
             {cases ? '회차에 TC 추가' : '회차 담당자 변경'}
           </DialogTitle>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className={cases ? 'pt-1' : undefined}>
           {blocked ? (
             <Refusal error={query.error} />
           ) : (
