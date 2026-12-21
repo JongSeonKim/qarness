@@ -59,6 +59,9 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.ChangeRoleWrite',
     'backend.app.console.api.authorized_writes.CreateCaseWrite',
     'backend.app.console.api.authorized_writes.EditCaseWrite',
+    'backend.app.console.api.authorized_writes.CreateCategoryWrite',
+    'backend.app.console.api.authorized_writes.RenameCategoryWrite',
+    'backend.app.console.api.authorized_writes.DeleteCategoryWrite',
     'backend.app.console.api.authorized_writes.CreateToolWrite',
     'backend.app.console.api.authorized_writes.EditToolWrite',
 }

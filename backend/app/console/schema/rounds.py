@@ -5,7 +5,7 @@ from pydantic import AfterValidator, Field, StringConstraints, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
-from backend.app.console.schema.catalog import sut_url
+from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.schema import WireModel, WireOutput
 
@@ -49,7 +49,7 @@ class RoundCaseItem(WireOutput):
 
 
 class RoundOption(RoundCaseItem):
-    category: str | None
+    category_ids: CategoryIds
 
 
 class RoundOptions(WireOutput):
@@ -57,7 +57,15 @@ class RoundOptions(WireOutput):
     defaults_revision: int
     sut_urls: Targets | None
     cases: list[RoundOption]
+    categories: list[CategoryRef] = Field(json_schema_extra={'uniqueItems': True})
     assignee_candidates: list[Assignee]
+
+    @model_validator(mode='after')
+    def listed_categories(self) -> RoundOptions:
+        listed = {category.id for category in self.categories}
+        if len(listed) != len(self.categories) or any(not listed.issuperset(case.category_ids) for case in self.cases):
+            raise ValueError('Every selected category must be listed once')
+        return self
 
 
 class RoundCreated(WireOutput):

@@ -1,9 +1,11 @@
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import projects, test_cases, tools
+from backend.app.catalog.service import categories, projects, test_cases, tools
 from backend.app.console.schema.catalog import (
     CaseDetail,
     CatalogItem,
+    CategoryItem,
+    CategoryRef,
     ProjectDetail,
     ProjectMember,
     ReferencedTool,
@@ -54,12 +56,21 @@ async def _saved_by_email(db: AsyncSession, account_id: UUID) -> str:
     return await accounts.account_email(db, account_id)
 
 
+def _category_refs(refs: tuple[categories.CategoryRef, ...]) -> list[CategoryRef]:
+    return [CategoryRef(id=ref.id, name=ref.name) for ref in refs]
+
+
+def category_item(item: categories.CategoryCount) -> CategoryItem:
+    return CategoryItem(id=item.id, name=item.name, tc_count=item.tc_count)
+
+
 async def case_detail(db: AsyncSession, view: test_cases.CaseView | None) -> CaseDetail:
     if view is None:
         raise ContractFailureError('NOT_FOUND')
     content = view.content
     return CaseDetail(
-        category=content.category,
+        category_ids=list(content.category_ids),
+        categories=_category_refs(view.categories),
         id=view.id,
         key=view.key,
         saved_by_email=await _saved_by_email(db, view.created_by),
@@ -75,7 +86,8 @@ async def case_detail(db: AsyncSession, view: test_cases.CaseView | None) -> Cas
 
 def case_list_item(item: test_cases.CaseListItem) -> CatalogItem:
     return CatalogItem(
-        category=item.category,
+        category_ids=[category.id for category in item.categories],
+        categories=_category_refs(item.categories),
         id=item.id,
         key=item.key,
         name=item.name,

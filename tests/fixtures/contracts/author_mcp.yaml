@@ -1,4 +1,4 @@
-# TC category vectors: qarness-bmad c72f1c7
+# TC category vectors: qarness-bmad 59376b1
 # qarness-bmad b6dcac1 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 web_cases:
   - [ToolInput, true, &toolIn {name: 검색, purpose: 목록 조회, requiresBrowserSession: true, bodyMarkdown: '조회한다.'}]
@@ -23,7 +23,12 @@ mcp_submit:
   - [initial, same, unknown_field, INVALID_PAYLOAD, 0]
   - [initial, same, unknown_step_field, INVALID_PAYLOAD, 0]
 
-mcp_bodies: {tc: *caseIn, tool: *toolIn}
+mcp_bodies:
+  tc:
+    <<: *caseIn
+    categoryIds: [&catA '71000000-0000-4000-8000-000000000001', &catB '71000000-0000-4000-8000-000000000002']
+    categories: [{id: *catA, name: 주문}, {id: *catB, name: 결제}]
+  tool: *toolIn
 # [도구, 서버 성공 응답의 변형, wheel 결과]. projected는 추가 필드를 제거한 원래 응답이다.
 mcp_output:
   - [guide_get, extra_root, projected]
@@ -36,8 +41,13 @@ mcp_output:
   - [tool_get, extra_body, projected]
   - [tool_list, extra_body, projected]
   - [proposal_submit, extra_root, projected]
+  - [tc_category_list, extra_item, projected]
+  - [tc_category_list, bad_cursor, INVALID_RESPONSE]
+  - [tc_category_list, missing_ref_name, INVALID_RESPONSE]
   - [tc_get, missing_category, INVALID_RESPONSE]
   - [tc_list, bad_category, INVALID_RESPONSE]
+  - [tc_list, mismatched_refs, INVALID_RESPONSE]
+  - [tc_get, same_id_two_names, INVALID_RESPONSE]
   - [tc_get, long_category, INVALID_RESPONSE]
   - [tc_list, nul_category, INVALID_RESPONSE]
   - [tc_get, missing_name, INVALID_RESPONSE]

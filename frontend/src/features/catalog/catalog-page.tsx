@@ -5,9 +5,11 @@ import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useM
 
 import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
-import { catalogToolOptions, categories, filterCases, filterTools } from '@/domain/catalog-filter'
-import { categoryLabel } from '@/domain/category'
+import { catalogToolOptions, filterCases, filterTools } from '@/domain/catalog-filter'
+import { categoryFilterText, filterIds, UNCATEGORIZED } from '@/domain/category'
+import { CategoryFilter } from '@/domain/category-filter'
 import { useListFocus } from '@/domain/list-focus'
+import { useTcCategories } from '@/domain/tc-categories'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -86,12 +88,16 @@ function CatalogItems({
   const toolExists = requestedToolId !== undefined && toolOptions.some((tool) => tool.id === requestedToolId)
   const selectedToolId = toolExists ? requestedToolId : undefined
   const invalidToolId = requestedToolId !== undefined && !toolExists ? requestedToolId : undefined
-  const options = useMemo(() => categories(tcItems ?? []), [tcItems])
-  const requestedCategory = kind === 'tc' ? search.category : undefined
-  const category =
-    requestedCategory === 'none' || options.some((name) => requestedCategory === `name:${name}`)
-      ? requestedCategory
-      : undefined
+  const category = kind === 'tc' ? search.category : undefined
+  const categoryList = useTcCategories(user.id, project.id, kind === 'tc')
+  const categoryOptions = categoryList.data ?? []
+  // 목록을 새로 읽는 데 성공했을 때만 사라진 분류를 조건에서 뺀다.
+  const categoriesSettled = categoryList.isSuccess && categoryList.isFetchedAfterMount && !categoryList.isFetching
+  const activeIds = new Set(categoryOptions.map((item) => item.id))
+  const keptIds = filterIds(category).filter((id) => activeIds.has(id))
+  const deletedCondition = categoriesSettled && keptIds.length < filterIds(category).length
+  const keptCategory = category === UNCATEGORIZED ? category : keptIds.join(',') || undefined
+  const [filterNotice, setFilterNotice] = useState('')
   const filteredCases = useMemo(
     () => (tcItems ? filterCases(tcItems, query, selectedToolId, category) : []),
     [query, selectedToolId, tcItems, category],
@@ -103,14 +109,23 @@ function CatalogItems({
   const searchActive = trimmedQuery !== ''
   const toolActive = kind === 'tc' && selectedToolId !== undefined
   const selectedToolName = toolActive ? (toolOptions.find((tool) => tool.id === selectedToolId)?.name ?? '') : ''
-  const selectedCategoryName = categoryLabel(category?.startsWith('name:') ? category.slice(5) : null)
+  const selectedCategoryName = categoryFilterText(category, categoryOptions).short
+  const unusedCategory = categoryOptions.some((item) => item.tcCount === 0 && filterIds(category).includes(item.id))
   const conditionsActive = searchActive || toolActive || !!category
   const settled = active.isSuccess && active.isFetchedAfterMount && !active.isFetching
 
   useEffect(() => {
-    if (!settled || (!invalidToolId && requestedCategory === category)) return
-    change({ ...search, tool: selectedToolId, category })
-  }, [change, invalidToolId, search, settled, requestedCategory, category, selectedToolId])
+    if (!settled || !invalidToolId) return
+    change({ ...search, tool: selectedToolId })
+  }, [change, invalidToolId, search, settled, selectedToolId])
+
+  const removedNotice = keptCategory
+    ? '삭제된 분류의 필터를 해제했습니다.'
+    : '선택한 분류가 삭제되어 모든 분류로 돌아갔습니다.'
+  if (deletedCondition && filterNotice !== removedNotice) setFilterNotice(removedNotice)
+  useEffect(() => {
+    if (deletedCondition) change({ ...search, category: keptCategory })
+  }, [change, deletedCondition, keptCategory, search])
 
   const { linkRefs, searchInputRef, rememberClicked } = useListFocus(active.data, settled && !invalidToolId)
   useEffect(() => {
@@ -119,10 +134,8 @@ function CatalogItems({
     let element: HTMLElement | null
     if (target === 'search') element = searchInputRef.current
     else if (target === 'chip') element = chipsRef.current?.querySelector('button') ?? null
-    else {
-      const field = target === 'tool' ? toolFieldRef : categoryFieldRef
-      element = field.current?.querySelector<HTMLElement>('[data-slot="select-trigger"]') ?? null
-    }
+    else if (target === 'category') element = categoryFieldRef.current?.querySelector('button') ?? null
+    else element = toolFieldRef.current?.querySelector<HTMLElement>('[data-slot="select-trigger"]') ?? null
     if (!element) return
     pendingFocusRef.current = null
     element.focus()
@@ -154,6 +167,7 @@ function CatalogItems({
     } else next[target] = undefined
     pendingFocusRef.current =
       kind === 'tc' && filterCases(tcItems ?? [], next.q ?? '', next.tool, next.category).length === 0 ? 'chip' : target
+    setFilterNotice('')
     change(next)
   }
 
@@ -161,6 +175,7 @@ function CatalogItems({
     pendingFocusRef.current = 'search'
     setQuery('')
     lastSentQuery.current = ''
+    setFilterNotice('')
     change({ ...search, q: undefined, tool: undefined, category: undefined })
   }
 
@@ -220,30 +235,14 @@ function CatalogItems({
           </label>
           {kind === 'tc' && (
             <div ref={categoryFieldRef} className="w-[156px] max-w-full">
-              <SelectField className="w-full">
-                분류
-                <Select
-                  value={category ?? 'all'}
-                  onValueChange={(value) => change({ ...search, category: value === 'all' ? undefined : value })}
-                >
-                  <SelectTrigger aria-label="분류" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent aria-label="분류">
-                    <SelectItem value="all">모든 분류</SelectItem>
-                    {options.map((name) => (
-                      <SelectItem
-                        key={name}
-                        value={`name:${name}`}
-                        className="[overflow-wrap:anywhere] whitespace-normal"
-                      >
-                        {categoryLabel(name)}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value="none">분류 없음</SelectItem>
-                  </SelectContent>
-                </Select>
-              </SelectField>
+              <CategoryFilter
+                value={category}
+                options={categoryOptions}
+                onChange={(value) => {
+                  setFilterNotice('')
+                  change({ ...search, category: value })
+                }}
+              />
             </div>
           )}
           {kind === 'tc' && (
@@ -276,11 +275,28 @@ function CatalogItems({
             {conditionsActive ? `${filtered.length} / ${total}개` : `${total}개`}
           </p>
         </div>
+        {kind === 'tc' && filterNotice && (
+          <p role="status" className="text-muted-foreground text-sm leading-5">
+            {filterNotice}
+          </p>
+        )}
+        {kind === 'tc' && categoryList.isError && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm leading-5">
+              분류를 불러오지 못했습니다.
+            </p>
+            <Button variant="outline" type="button" onClick={() => void categoryList.refetch()}>
+              다시 시도
+            </Button>
+          </div>
+        )}
         {filtered.length === 0 ? (
           kind === 'tc' ? (
             <Empty className="border border-solid">
               <EmptyHeader>
-                <EmptyTitle>조건에 맞는 TC가 없습니다</EmptyTitle>
+                <EmptyTitle>
+                  {unusedCategory ? '이 분류를 쓰는 TC가 없습니다.' : '조건에 맞는 TC가 없습니다'}
+                </EmptyTitle>
                 <EmptyDescription>아래 조건을 해제하면 다시 찾아볼 수 있습니다.</EmptyDescription>
               </EmptyHeader>
               <EmptyContent ref={chipsRef} className="-mt-1 flex-row flex-wrap justify-center gap-1.5">

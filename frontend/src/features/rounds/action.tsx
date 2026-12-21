@@ -282,6 +282,8 @@ function Editor({
                   {cases ? (
                     <Picker
                       cases={query.data.cases}
+                      categories={query.data.categories}
+                      fresh={query.isFetchedAfterMount && !query.isFetching && !query.isError}
                       selected={ids}
                       included={included}
                       hintId={showSelectionHint ? guidance : undefined}

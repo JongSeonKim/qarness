@@ -65,7 +65,10 @@ const none: EnvironmentView = {
   providers: { codex: provider, claude: provider },
   profiles: [],
 }
-const server = setupServer(http.get(endpoint('/me'), () => HttpResponse.json(person)))
+const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+  http.get(endpoint('/me'), () => HttpResponse.json(person)),
+)
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())

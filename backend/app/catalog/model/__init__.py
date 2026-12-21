@@ -1,3 +1,5 @@
+from backend.app.catalog.model.categories import TcCategory as TcCategory
+from backend.app.catalog.model.categories import TestCaseCategory as TestCaseCategory
 from backend.app.catalog.model.projects import Project as Project
 from backend.app.catalog.model.projects import ProjectDeletion as ProjectDeletion
 from backend.app.catalog.model.projects import SutTarget as SutTarget

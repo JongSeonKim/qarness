@@ -1,10 +1,9 @@
-import unicodedata
-
 from typing import Annotated
 from uuid import UUID
 
 from pydantic import AfterValidator, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
+from backend.app.catalog.domain.categories import MAX_CASE_CATEGORIES, MAX_CATEGORY_NAME, clean_category_name
 from backend.common.schema import WireModel
 
 
@@ -25,26 +24,30 @@ class StepInput(WireModel):
     step_no: Annotated[StrictInt, Field(ge=1)] | None = None
 
 
-def clean_category(value: str | None) -> str | None:
-    if value is None:
-        return None
-    name = ' '.join(unicodedata.normalize('NFC', no_nul(value)).split())
-    if len(name) > 50:
-        raise ValueError('Category exceeds 50 characters')
-    return name or None
+# A name the server cleans before storing it, and the cleaned form it returns.
+CategoryInputName = Annotated[str, AfterValidator(clean_category_name)]
+CategoryName = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=MAX_CATEGORY_NAME, pattern=r'^\S+(?: \S+)*$'),
+    AfterValidator(no_nul),
+]
 
 
-def stored_category(value: str | None) -> str | None:
-    if clean_category(value) != value:
-        raise ValueError('Invalid stored category')
+def unique_ids(value: list[UUID]) -> list[UUID]:
+    if len(set(value)) != len(value):
+        raise ValueError('IDs must be unique')
     return value
 
 
-Category = Annotated[str | None, AfterValidator(stored_category)]
+CategoryIds = Annotated[
+    list[UUID],
+    Field(max_length=MAX_CASE_CATEGORIES, json_schema_extra={'uniqueItems': True}),
+    AfterValidator(unique_ids),
+]
 
 
 class CaseFields(WireModel):
-    category: Annotated[str | None, AfterValidator(clean_category)] = None
+    category_ids: CategoryIds = Field(default_factory=list)
     name: Name
     outline_markdown: Markdown
     exclusive_run: StrictBool

@@ -9,7 +9,8 @@ import { DefinitionDiff } from '@/domain/definition-diff'
 afterEach(cleanup)
 
 const baseCase: CaseDetail = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   savedByEmail: 'writer@example.org',
   savedAt: '2026-12-14T06:30:00Z',
   id: '11111111-1111-4111-8111-111111111111',
@@ -66,7 +67,8 @@ test('TC는 바뀐 필드만 이름, 분류, 단독 실행, 참조 Tool, 개요,
   const after: CaseDetail = {
     ...baseCase,
     name: '주문 취소 후 재고 되돌리기',
-    category: '분류 없음',
+    categories: [{ id: 'cat-none', name: '분류 없음' }],
+    categoryIds: ['cat-none'],
     exclusiveRun: true,
     toolIds: ['tool-a'],
     outlineMarkdown: '취소 전 수량과 취소 후 수량을 기록합니다.',
@@ -74,11 +76,64 @@ test('TC는 바뀐 필드만 이름, 분류, 단독 실행, 참조 Tool, 개요,
   }
   render(<DefinitionDiff kind="tc" before={baseCase} after={after} tools={tools} />)
 
-  expect(screen.getByText('분류 없음').closest('del')).toBeVisible()
   expect(screen.getByText('분류 없음 (이름)').closest('ins')).toBeVisible()
-  expect(fieldTitles()).toEqual(['이름', '분류', '단독 실행', '참조 Tool', '개요', '단계'])
+  expect(fieldTitles()).toEqual(['이름', '분류 추가', '단독 실행', '참조 Tool', '개요', '단계'])
   expect(screen.getByText('아니요').closest('del')).toBeVisible()
   expect(screen.getByText('예').closest('ins')).toBeVisible()
+})
+
+const orderCategory = { id: 'cat-a', name: '주문' }
+const payCategory = { id: 'cat-b', name: '결제' }
+const shipCategory = { id: 'cat-c', name: '배송' }
+const withCategories = (...categories: CaseDetail['categories']): CaseDetail => ({
+  ...baseCase,
+  categories,
+  categoryIds: categories.map((category) => category.id),
+})
+
+test.each([
+  {
+    label: '이름이 같아도 ID가 다르면 제거와 추가',
+    before: [orderCategory],
+    after: [{ ...shipCategory, name: '주문' }],
+    titles: ['분류 제거', '분류 추가'],
+    list: ['− 주문', '+ 주문'],
+  },
+  {
+    label: '이름 변경과 추가·제거',
+    before: [orderCategory, payCategory],
+    after: [{ ...payCategory, name: '정산' }, shipCategory],
+    titles: ['분류 제거', '분류 이름 변경', '분류 추가'],
+    list: ['− 주문', '결제 → 정산 · 이름 변경', '+ 배송'],
+  },
+])('TC 분류는 ID로 비교해 $label를 보여 준다', ({ before, after, titles, list }) => {
+  const view = render(
+    <DefinitionDiff kind="tc" before={withCategories(...before)} after={withCategories(...after)} tools={tools} />,
+  )
+  expect(fieldTitles()).toEqual(titles)
+  view.rerender(
+    <DefinitionDiff
+      kind="tc"
+      before={withCategories(...before)}
+      after={withCategories(...after)}
+      tools={tools}
+      groupCategories
+    />,
+  )
+  const items = within(screen.getByRole('list', { name: '분류 변경' })).getAllByRole('listitem')
+  expect(items.map((item) => item.textContent)).toEqual(list)
+})
+
+test('TC 분류의 순서만 다르면 변경이 아니다', () => {
+  render(
+    <DefinitionDiff
+      kind="tc"
+      before={withCategories(orderCategory, payCategory)}
+      after={withCategories(payCategory, orderCategory)}
+      tools={tools}
+    />,
+  )
+  expect(screen.getByText('변경 없음')).toBeVisible()
 })
 
 test('TC 참조 Tool은 순서와 관계없이 ID 묶음으로 비교하고 이름을 모르면 ID를 보여 준다', () => {

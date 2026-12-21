@@ -32,7 +32,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from backend.app.catalog.service import projects, test_cases, tools
+from backend.app.catalog.service import categories, projects, test_cases, tools
 from backend.app.proposal.model import Proposal
 from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
@@ -215,6 +215,7 @@ class Controller:
     tool: UUID
     case: UUID
     blank_tool: UUID
+    categories: tuple[UUID, UUID]
     writer_headers: dict[str, str]
     request_targets: list[tuple[str, bytes]]
     redirect: bool = False
@@ -240,10 +241,13 @@ async def controller(
         blank_tool = await tools.create_tool(
             db, project.id, tools.ToolContent('Blank', 'Blank usage', False, ''), actor_id=administrator
         )
+        selected = await categories.create_category(db, project.id, '주문')
+        unused = await categories.create_category(db, project.id, '결제')
+        steps = (test_cases.Step('Step', 'Inspect'),)
         case = await test_cases.create_case(
             db,
             project.id,
-            test_cases.CaseContent('Inspect', 'Outline', False, (test_cases.Step('Step', 'Inspect'),), (tool.id,)),
+            test_cases.CaseContent('Inspect', 'Outline', False, steps, (tool.id,), (selected.id,)),
             actor_id=administrator,
         )
     cert = tmp_path / 'localhost.pem'
@@ -283,6 +287,7 @@ async def controller(
             tool=tool.id,
             case=case.id,
             blank_tool=blank_tool.id,
+            categories=(selected.id, unused.id),
             writer_headers=await issue_session_headers(isolated_db, writer),
             request_targets=[],
         )
@@ -512,6 +517,7 @@ def _arguments(controller: Controller) -> dict[str, Any]:
         'tool_get': project | {'id': str(controller.tool)},
         'tc_list': project,
         'tc_get': project | {'id': str(controller.case)},
+        'tc_category_list': project,
         'proposal_submit': project
         | {
             'entity': 'tool',
@@ -536,6 +542,17 @@ async def _issue(controller: Controller) -> tuple[str, str]:
     return issued['keyId'], issued['secret']
 
 
+async def _refuses_recased_ids(server: Stdio, controller: Controller, request: dict) -> None:
+    """One ID written in two cases is refused before any request leaves the client."""
+    before = list(controller.request_targets)
+    body = request['replacement']
+    for field, repeated in (('categoryIds', controller.categories[0]), ('toolIds', controller.tool)):
+        body[field] = [str(repeated), str(repeated).upper()]
+        _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
+        assert controller.request_targets == before
+        body[field] = []
+
+
 def _is_error(result: dict, status: int, code: str) -> None:
     assert result['isError'] and result['structuredContent'] == {
         'status': status,
@@ -547,7 +564,7 @@ def _is_error(result: dict, status: int, code: str) -> None:
 async def test_installed_stdio_tools_and_controller_boundaries(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """Call all eight tools from the wheel and reject scope, size, credential and tool violations."""
+    """Call every tool from the wheel and reject scope, size, credential and tool violations."""
     key_id, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -563,13 +580,17 @@ async def test_installed_stdio_tools_and_controller_boundaries(
                 assert content['state'] == 'pending' and content['proposal_id']
             if name in ('tc_list', 'tc_get'):
                 case = content['items'][0] if name == 'tc_list' else content
-                assert case['body']['category'] is None
+                selected = str(controller.categories[0])
+                assert case['body']['categoryIds'] == [selected]
+                assert case['body']['categories'] == [{'id': selected, 'name': '주문'}]
+            if name == 'tc_category_list':
+                assert {item['name'] for item in content['items']} == {'주문', '결제'}
             if name == 'project_get':
                 assert set(content) == {'id', 'name', 'project_key'}
         controller.submissions = submissions = []
         for operation in ('create', 'update'):
             request = _arguments(controller)['proposal_submit'] | {'entity': 'tc', 'operation': operation}
-            body = deepcopy(_VECTORS['mcp_bodies']['tc'])
+            body = _case_input()
             body['toolIds'] = []
             if operation == 'update':
                 request.update(target_id=str(controller.case), base_revision=1)
@@ -577,11 +598,17 @@ async def test_installed_stdio_tools_and_controller_boundaries(
                 for step in body['steps']:
                     step.pop('stepNo', None)
             request['replacement'] = body
-            body['category'] = '가' * 51
-            _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
-            body['category'] = '  ' + '가' * 50 + ' '
+            ordered = sorted(str(item) for item in controller.categories)
+            await _refuses_recased_ids(server, controller, request)
+            body['categoryIds'] = ordered[::-1]
             assert not (await server.call('proposal_submit', request))['isError']
-            assert submissions[-1][1]['replacement']['category'] == body['category']
+            assert submissions[-1][1]['replacement']['categoryIds'] == ordered
+            if operation == 'update':
+                # An omitted selection keeps the categories of the base revision.
+                del body['categoryIds']
+                request['idempotency_key'] = str(uuid.uuid4())
+                assert not (await server.call('proposal_submit', request))['isError']
+                assert 'categoryIds' not in submissions[-1][1]['replacement']
         _is_error(await server.call('proposal_approve', {}), 403, 'FORBIDDEN')
         _is_error(await server.call('project_get', {'project_id': str(controller.outside)}), 404, 'NOT_FOUND')
         _is_error(await server.call('project_list', {'size': 51}), 422, 'INVALID_PAYLOAD')
@@ -686,7 +713,7 @@ async def test_installed_proposal_rejects_invalid_input_before_http(
     if body == 'unknown_field':
         request['unrecognized'] = True
     elif body == 'unknown_step_field':
-        case = deepcopy(_VECTORS['mcp_bodies']['tc'])
+        case = _case_input()
         case['steps'][0]['unrecognized'] = True
         request |= {'entity': 'tc', 'replacement': case}
     async with _stdio(installation, controller, port, token) as server:
@@ -694,6 +721,13 @@ async def test_installed_proposal_rejects_invalid_input_before_http(
     assert submissions == []
     async with isolated_db() as db:
         assert await db.scalar(select(func.count(Proposal.id))) == added
+
+
+def _case_input() -> dict[str, Any]:
+    """Drop the read-only category names from the vector's TC body."""
+    body = deepcopy(_VECTORS['mcp_bodies']['tc'])
+    del body['categories']
+    return body
 
 
 def _wire_submission(request: dict) -> tuple[str, dict]:
@@ -770,10 +804,13 @@ _OUTPUT_CHANGES = {
     'extra_item': (('unknown',), ['unrecognized']),
     'extra_body': (('body', 'unknown'), 'unrecognized'),
     'extra_step': (('body', 'steps', 0, 'unknown'), 'unrecognized'),
-    'missing_category': (('body', 'category'), _REMOVE),
-    'long_category': (('body', 'category'), '가' * 51),
-    'nul_category': (('body', 'category'), 'QA\x00'),
-    'bad_category': (('body', 'category'), ['QA']),
+    'missing_category': (('body', 'categoryIds'), _REMOVE),
+    'long_category': (('body', 'categories', 0, 'name'), '가' * 51),
+    'nul_category': (('body', 'categories', 0, 'name'), 'QA\x00'),
+    'bad_category': (('body', 'categoryIds'), ['QA']),
+    'mismatched_refs': (('body', 'categoryIds'), []),
+    'same_id_two_names': (('body', 'categories'), None),
+    'missing_ref_name': (('name',), _REMOVE),
     'missing_name': (('body', 'name'), _REMOVE),
     'bad_step': (('body', 'steps', 0, 'stepNo'), '1'),
     'float_revision': (('revision',), 1.0),
@@ -792,8 +829,13 @@ def _change_output(data: dict, variation: str, token: str) -> dict:
         node = node[segment]
     if value is _REMOVE:
         del node[path[-1]]
-    else:
-        node[path[-1]] = [{'nested': token}] if variation == 'reflected_key_in_extra' else value
+        return data
+    if variation == 'reflected_key_in_extra':
+        value = [{'nested': token}]
+    elif variation == 'same_id_two_names':
+        (named,) = node[path[-1]]
+        value = [named, named | {'name': '다른 이름'}]
+    node[path[-1]] = value
     return data
 
 

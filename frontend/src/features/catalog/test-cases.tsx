@@ -1,31 +1,157 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 
-import { caseDetail, caseEditQuery, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
+import { AccountError } from '@/api/accounts'
+import {
+  caseDetail,
+  caseEditQuery,
+  createCase,
+  editCase,
+  projectList,
+  tcCategories,
+  testCases,
+  tools,
+} from '@/api/catalog'
 import type { CaseDetail, ProjectView } from '@/api/schema.gen'
-import { categories } from '@/domain/catalog-filter'
+import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
+import { useTcCategories } from '@/domain/tc-categories'
+import {
+  CatalogEditLookup,
+  CatalogProjectPage,
+  type CatalogProjectProps,
+  EditFailureNotice,
+  EditLoadingNotice,
+} from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
-import { ToolPicker } from '@/features/catalog/tool-picker'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { SectionCard } from '@/ui/section-card'
+import { TagPicker } from '@/ui/tag-picker'
 
 import { CatalogRefusalNotice } from './catalog-notice'
-import { categoryError, cleanCategory } from './category-input'
-import { CategoryPicker } from './category-picker'
+const MAX_CATEGORIES = 10
 
-function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseDetail }) {
+function CategoryField({
+  project,
+  isAdmin,
+  categories,
+  selectedIds,
+  knownNames,
+  onToggle,
+  locked,
+  error,
+  picker,
+}: {
+  project: ProjectView
+  isAdmin: boolean
+  categories: { id: string; name: string }[] | undefined
+  selectedIds: string[]
+  knownNames: ReadonlyMap<string, string>
+  onToggle: (id: string) => void
+  locked: boolean
+  error: string | null
+  picker: RefObject<{ showError: () => void } | null>
+}) {
+  const current = new Map((categories ?? []).map((item) => [item.id, item.name]))
+  const chosen = sortCategories(selectedIds.map((id) => ({ id, name: current.get(id) ?? knownNames.get(id) ?? id })))
+  const lead = categories?.length ? '원하는 분류가 없으면 ' : '아직 분류가 없습니다. '
+  return (
+    <TagPicker
+      label="분류 (선택)"
+      placeholder="분류 선택"
+      options={sortCategories(categories ?? []).map((item) => ({ id: item.id, label: categoryLabel(item.name) }))}
+      tags={chosen.map((item) => ({
+        id: item.id,
+        label: categoryLabel(item.name),
+        // 목록을 읽지 못한 것은 삭제로 보지 않는다.
+        note: categories && !current.has(item.id) ? '삭제됨' : undefined,
+      }))}
+      onToggle={onToggle}
+      searchKey={categoryKey}
+      noMatch="찾는 분류가 없습니다."
+      noneLeft="더 고를 수 있는 분류가 없습니다."
+      locked={locked}
+      limit={MAX_CATEGORIES}
+      limitNotice="최대 10개까지 고를 수 있습니다."
+      guidance={
+        categories &&
+        (isAdmin ? (
+          <>
+            {lead}
+            <Link
+              to="/admin/projects/$projectId"
+              params={{ projectId: project.id }}
+              hash="s-tc-categories"
+              target="_blank"
+              // 새 탭이 로그인한 탭의 정보를 이어받아야 거기서 분류를 추가할 수 있다.
+              rel="opener"
+              className="text-link underline underline-offset-4"
+            >
+              프로젝트 설정(새 탭)
+            </Link>
+            에서 추가하세요.
+          </>
+        ) : (
+          `${lead}관리자에게 요청하세요.`
+        ))
+      }
+      error={error}
+      inputRef={picker}
+    />
+  )
+}
+
+function CaseForm({
+  userId,
+  isAdmin,
+  project,
+  current,
+  withheld: detailWithheld = false,
+}: {
+  userId: string
+  isAdmin: boolean
+  project: ProjectView
+  current?: CaseDetail
+  /** TC 상세의 접근이 거절돼 바깥에서 폼을 감춘 상태다. */
+  withheld?: boolean
+}) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [initial] = useState(current)
-  const cases = useQuery({ ...testCases(userId, project.id), retry: false })
-  const names = useMemo(() => categories(cases.data ?? []), [cases.data])
-  const [category, setCategory] = useState(initial?.category ?? '')
+  const categoryList = useTcCategories(userId, project.id)
+  const [categoryIds, setCategoryIds] = useState(() => initial?.categoryIds ?? [])
+  // 목록에서 사라진 선택도 마지막으로 알던 이름을 보인다.
+  const [knownNames, setKnownNames] = useState(
+    () => new Map(initial?.categories.map((item) => [item.id, item.name]) ?? []),
+  )
+  const [seenCategories, setSeenCategories] = useState<typeof categoryList.data>(undefined)
+  if (categoryList.data !== seenCategories) {
+    setSeenCategories(categoryList.data)
+    setKnownNames(new Map([...knownNames, ...(categoryList.data?.map((item) => [item.id, item.name] as const) ?? [])]))
+  }
+  const [saveRejected, setSaveRejected] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const accessArea = useRef<HTMLDivElement>(null)
+  const categoryPicker = useRef<{ showError: () => void }>(null)
+  const activeIds = categoryList.data && new Set(categoryList.data.map((item) => item.id))
+  const hasDeleted = !!activeIds && categoryIds.some((id) => !activeIds.has(id))
+  // 거절 직후 다시 읽는 중이거나 읽지 못했어도 안내를 지우지 않는다.
+  const categoryError =
+    saveRejected && (hasDeleted || categoryList.isFetching || categoryList.isError) ? DELETED_CATEGORY_MESSAGE : null
+
+  function rejectDeletedCategory() {
+    setSaveRejected(true)
+    categoryPicker.current?.showError()
+  }
+
+  function toggleCategory(id: string) {
+    setCategoryIds((ids) => (ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]))
+  }
   const available = useQuery({ ...tools(userId, project.id), retry: false })
   const toolsRefusal = refusalNotice(available.error)
   const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
@@ -58,8 +184,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   useEffect(() => {
     if (!showTools) return
     const inside = (target: EventTarget | null) =>
-      target instanceof Element &&
-      (Boolean(toolsArea.current?.contains(target)) || target.closest('[data-tool-picker]') !== null)
+      target instanceof Element && Boolean(toolsArea.current?.contains(target))
     focusInTools.current = inside(document.activeElement)
     const handleFocus = (event: FocusEvent) => {
       focusInTools.current = inside(event.target)
@@ -92,9 +217,13 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
   function validate() {
     const nameMissing = !name.trim()
     setNameError(nameMissing)
-    const stepsValid = stepEditor.current?.validate({ focus: !nameMissing }) ?? true
+    const stepsValid = stepEditor.current?.validate({ focus: !nameMissing && !hasDeleted }) ?? true
     if (nameMissing) {
       nameInput.current?.focus()
+      return false
+    }
+    if (hasDeleted) {
+      rejectDeletedCategory()
       return false
     }
     return stepsValid
@@ -105,7 +234,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     const keptStepNos = latest ? new Set(latest.steps.map((step) => step.stepNo)) : null
     const input = {
       name,
-      category: cleanCategory(category) || null,
+      categoryIds,
       outlineMarkdown: outline,
       exclusiveRun: exclusive,
       steps: keptStepNos
@@ -122,9 +251,28 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       : createCase(project.id, input)
   }
 
-  if (refusalNotice(cases.error)) return <CatalogRefusalNotice error={cases.error} />
-  return (
+  // 분류 조회가 거절되면 권한을 다시 확인할 때까지 폼을 감춘다. 상태는 남아 돌아오면 그대로 보인다.
+  const withheld = detailWithheld || categoryList.blocked
+  if (withheld && helpOpen) setHelpOpen(false)
+
+  function retryAccess(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void categoryList.refetch({ cancelRefetch: false })
+    if (available.isError) void available.refetch({ cancelRefetch: false })
+    accessArea.current?.focus()
+  }
+
+  let accessNotice: ReactNode = null
+  if (!detailWithheld && categoryList.blocked) {
+    if (refusalNotice(categoryList.error)) accessNotice = <CatalogRefusalNotice error={categoryList.error} />
+    else if (categoryList.isError && !categoryList.isFetching)
+      accessNotice = <EditFailureNotice onRetry={retryAccess} />
+    else accessNotice = <EditLoadingNotice />
+  }
+
+  const form = (
     <CatalogForm<CaseDetail>
+      withheld={withheld}
       title={initial ? `${initial.key} ${initial.name} 편집` : '새 TC'}
       kind="tc"
       userId={userId}
@@ -139,11 +287,21 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
           : undefined
       }
       save={save}
-      refresh={[testCases(userId, project.id).queryKey, projectList(userId).queryKey]}
+      refresh={[
+        testCases(userId, project.id).queryKey,
+        tcCategories(userId, project.id).queryKey,
+        projectList(userId).queryKey,
+      ]}
       validate={validate}
       noValidate
-      saveDisabled={available.data === undefined || !!categoryError(category)}
-      loadError={toolsRefusal ? available.error : cases.error}
+      saveDisabled={available.data === undefined}
+      loadError={toolsRefusal ? available.error : null}
+      onError={(error) => {
+        if (!(error instanceof AccountError) || error.code !== 'CATEGORY_DELETED') return false
+        rejectDeletedCategory()
+        void categoryList.refetch()
+        return true
+      }}
     >
       {(saving) => (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -174,7 +332,27 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   </p>
                 )}
               </div>
-              <CategoryPicker names={names} value={category} onChange={setCategory} readOnly={saving} />
+              <CategoryField
+                project={project}
+                isAdmin={isAdmin}
+                categories={categoryList.data}
+                selectedIds={categoryIds}
+                knownNames={knownNames}
+                onToggle={toggleCategory}
+                locked={saving}
+                error={categoryError}
+                picker={categoryPicker}
+              />
+              {categoryList.isError && !categoryList.data && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p role="alert" className="text-sm leading-5">
+                    분류를 불러오지 못했습니다.
+                  </p>
+                  <Button variant="outline" type="button" onClick={() => void categoryList.refetch()}>
+                    다시 시도
+                  </Button>
+                </div>
+              )}
             </SectionCard>
             <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
           </div>
@@ -205,11 +383,25 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   ) : retryingTools ? (
                     <p role="status">불러오는 중</p>
                   ) : (
-                    <ToolPicker
-                      tools={available.data ?? []}
-                      selectedIds={toolIds}
-                      onChange={setToolIds}
-                      saving={saving}
+                    <TagPicker
+                      label="참조 Tool"
+                      hideLabel
+                      placeholder="Tool 선택"
+                      options={(available.data ?? []).map((tool) => ({
+                        id: tool.id,
+                        label: tool.name,
+                        description: tool.purpose.split(/\r?\n/, 1)[0],
+                      }))}
+                      tags={toolIds.map((id) => ({
+                        id,
+                        label: available.data?.find((tool) => tool.id === id)?.name ?? id,
+                      }))}
+                      onToggle={(id) =>
+                        setToolIds((ids) => (ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]))
+                      }
+                      searchKey={(text) => text.trim().toLowerCase()}
+                      noMatch="이름이 맞는 Tool이 없습니다."
+                      locked={saving}
                     />
                   )}
                 </fieldset>
@@ -260,7 +452,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                 </label>
               </div>
               <div className="self-start">
-                <Popover>
+                <Popover open={helpOpen} onOpenChange={setHelpOpen}>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" type="button">
                       단독 실행 도움말
@@ -283,6 +475,19 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       )}
     </CatalogForm>
   )
+
+  return (
+    <div
+      ref={accessArea}
+      tabIndex={-1}
+      className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+    >
+      {accessNotice}
+      <div hidden={categoryList.blocked} className="contents">
+        {form}
+      </div>
+    </div>
+  )
 }
 
 export function CaseCreatePage({ user, project, projects, projectsError, missingProject }: CatalogProjectProps) {
@@ -295,12 +500,22 @@ export function CaseCreatePage({ user, project, projects, projectsError, missing
       projectsError={projectsError}
       missingProject={missingProject}
     >
-      {(project) => <CaseForm userId={user.id} project={project} />}
+      {(project) => <CaseForm userId={user.id} isAdmin={user.isAdmin} project={project} />}
     </CatalogProjectPage>
   )
 }
 
-function CaseEditQuery({ userId, project, itemId }: { userId: string; project: ProjectView; itemId: string }) {
+function CaseEditQuery({
+  userId,
+  isAdmin,
+  project,
+  itemId,
+}: {
+  userId: string
+  isAdmin: boolean
+  project: ProjectView
+  itemId: string
+}) {
   const options = caseEditQuery(userId, project.id, itemId)
   const selected = useQuery({ ...options, staleTime: 0, gcTime: 0, retry: false })
   return (
@@ -308,7 +523,17 @@ function CaseEditQuery({ userId, project, itemId }: { userId: string; project: P
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
-      renderForm={(current) => <CaseForm key={current.id} userId={userId} project={project} current={current} />}
+      keepInput
+      renderForm={(current, withheld) => (
+        <CaseForm
+          key={current.id}
+          userId={userId}
+          isAdmin={isAdmin}
+          project={project}
+          current={current}
+          withheld={withheld}
+        />
+      )}
     />
   )
 }
@@ -332,7 +557,13 @@ export function CaseEditPage({
       missingProject={missingProject}
     >
       {(project) => (
-        <CaseEditQuery key={`${project.id}:${caseId}`} userId={user.id} project={project} itemId={caseId} />
+        <CaseEditQuery
+          key={`${project.id}:${caseId}`}
+          userId={user.id}
+          isAdmin={user.isAdmin}
+          project={project}
+          itemId={caseId}
+        />
       )}
     </CatalogProjectPage>
   )

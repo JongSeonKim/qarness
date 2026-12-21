@@ -301,6 +301,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   saveDisabled = false,
   loadError,
   onError,
+  withheld = false,
   children,
 }: {
   title: string
@@ -319,6 +320,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   saveDisabled?: boolean
   loadError?: unknown
   onError?: (error: unknown) => boolean
+  /** 폼을 감춘 동안에는 화면 위에 따로 뜬 비교 창도 닫는다. */
+  withheld?: boolean
   children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
   const client = useQueryClient()
@@ -330,6 +333,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const [failureCount, setFailureCount] = useState(0)
   const [conflict, setConflict] = useState<CatalogConflict<TDetail> | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
+  if (withheld && compareOpen) setCompareOpen(false)
   const failureNotice = useRef<HTMLParagraphElement>(null)
   const submitting = useRef(false)
   const mounted = useRef(true)
@@ -420,7 +424,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || pending || saveDisabled || conflict) return
+    if (submitting.current || pending || saveDisabled || withheld || conflict) return
     setActionError(null)
     if (validate && !validate()) return
     const form = new FormData(event.currentTarget)
@@ -440,7 +444,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   async function overwrite() {
     if (!conflict?.current || conflict.status !== 'ready') return
-    if (submitting.current || pending || saveDisabled) return
+    if (submitting.current || pending || saveDisabled || withheld) return
     const formElement = formRef.current
     if (!formElement) return
     setActionError(null)

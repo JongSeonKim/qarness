@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import definitions, revisions, test_cases
+from backend.app.catalog.service import categories, definitions, revisions, test_cases
 from backend.app.console.service import catalog_responses, project_access, write_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
@@ -41,8 +41,10 @@ async def create_test_case(
             result = await test_cases.create_case(
                 db, project_id, definitions.case_content(body), actor_id=actor.account.id
             )
-        except test_cases.ToolReferenceMissingError:
+        except test_cases.ToolReferenceMissingError, categories.CategoryNotFoundError:
             raise ContractFailureError('NOT_FOUND') from None
+        except categories.CategoryDeletedError:
+            raise ContractFailureError('CATEGORY_DELETED') from None
         except ValueError:
             raise ContractFailureError('INVALID_PAYLOAD') from None
         return await catalog_responses.case_detail(db, result)
@@ -65,11 +67,13 @@ async def edit_test_case(
                 item_id,
                 definitions.case_content(body),
                 expected_revision=body.expected_revision,
-                keep_category='category' not in body.model_fields_set,
+                keep_categories='category_ids' not in body.model_fields_set,
                 actor_id=actor.account.id,
             )
-        except test_cases.ToolReferenceMissingError:
+        except test_cases.ToolReferenceMissingError, categories.CategoryNotFoundError:
             raise ContractFailureError('NOT_FOUND') from None
+        except categories.CategoryDeletedError:
+            raise ContractFailureError('CATEGORY_DELETED') from None
         except ValueError:
             raise ContractFailureError('INVALID_PAYLOAD') from None
         except revisions.StaleRevisionError:

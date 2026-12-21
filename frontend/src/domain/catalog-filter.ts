@@ -1,4 +1,5 @@
 import type { CatalogItem, ToolListItem } from '@/api/schema.gen'
+import { matchesCategories } from '@/domain/category'
 
 interface CatalogToolOption {
   id: string
@@ -13,24 +14,14 @@ function matches(needle: string, name: string, other: string) {
   return !needle || normalize(name).includes(needle) || normalize(other).includes(needle)
 }
 
-export function categories(items: readonly { category: string | null }[]) {
-  return [...new Set(items.flatMap((item) => (item.category ? [item.category] : [])))].sort((a, b) =>
-    a.localeCompare(b, 'ko'),
-  )
-}
-
-export function matchesCategory(value: string | null, filter?: string) {
-  return !filter || (filter === 'none' ? value === null : value !== null && filter === `name:${value}`)
-}
-
 export function filterCases<
-  T extends Pick<CatalogItem, 'category' | 'key' | 'name'> & Partial<Pick<CatalogItem, 'tools'>>,
+  T extends Pick<CatalogItem, 'categoryIds' | 'key' | 'name'> & Partial<Pick<CatalogItem, 'tools'>>,
 >(items: readonly T[], query: string, toolId: string | undefined, category?: string) {
   const needle = normalize(query.trim())
   return items.filter(
     (item) =>
       matches(needle, item.name, item.key) &&
-      matchesCategory(item.category, category) &&
+      matchesCategories(item.categoryIds, category) &&
       (!toolId || item.tools?.some((tool) => tool.id === toolId)),
   )
 }

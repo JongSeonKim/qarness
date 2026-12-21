@@ -100,13 +100,13 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   const retryAgain = screen.getByRole('button', { name: '다시 시도' })
   retryAgain.focus()
   await input.keyboard('{Enter}')
-  expect(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toBeVisible()
+  expect(await screen.findByRole('combobox', { name: '참조 Tool' })).toBeVisible()
   expect(area).toHaveFocus()
   expect(document.activeElement).not.toBe(document.body)
   expect(screen.getByLabelText('이름')).toHaveValue('새 검사')
   expect(screen.getByLabelText('제목')).toHaveValue('단계 제목')
   expect(screen.getByRole('button', { name: '만들기' })).not.toHaveAttribute('aria-disabled')
-  await input.click(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  await input.click(screen.getByRole('combobox', { name: '참조 Tool' }))
   const option = await screen.findByRole('option', { name: new RegExp(tool.name) })
   await input.click(option)
   expect(option).toHaveAttribute('aria-selected', 'true')
@@ -210,15 +210,15 @@ test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실�
   const { queryClient, input, router } = show(`/tcs/new?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   await screen.findByRole('heading', { name: '새 TC', level: 1 })
-  expect(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toBeVisible()
+  expect(await screen.findByRole('combobox', { name: '참조 Tool' })).toBeVisible()
   phase = 'fail'
   visibilityRefetch()
   await waitFor(() => expect(queryClient.getQueryState(tools(user.id, project.id).queryKey)?.status).toBe('error'))
-  expect(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: '참조 Tool' })).toBeVisible()
   expect(screen.queryByText('불러오지 못했습니다.')).not.toBeInTheDocument()
   const save = screen.getByRole('button', { name: '만들기' })
   expect(save).not.toHaveAttribute('aria-disabled')
-  await input.click(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  await input.click(screen.getByRole('combobox', { name: '참조 Tool' }))
   const option = await screen.findByRole('option', { name: new RegExp(tool.name) })
   await input.click(option)
   expect(option).toHaveAttribute('aria-selected', 'true')
@@ -261,8 +261,8 @@ test('이름으로 찾아 마우스와 키보드로 각각 참조 Tool을 더하
   await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
   await input.type(screen.getByLabelText('제목'), '첫 단계')
 
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  await input.click(await screen.findByRole('combobox', { name: '참조 Tool' }))
+  const search = screen.getByRole('combobox', { name: '참조 Tool' })
   expect(search).toHaveFocus()
   expect(search).toHaveValue('')
   await input.type(search, ' api ')
@@ -272,21 +272,19 @@ test('이름으로 찾아 마우스와 키보드로 각각 참조 Tool을 더하
   expect(orderOption).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('button', { name: `${orderTool.name} 빼기` })).toBeVisible()
   expect(search).toHaveFocus()
-  expect(search).toHaveValue(' api ')
+  expect(search).toHaveValue('')
   expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
 
-  await input.clear(search)
   await input.type(search, '결제')
   const paymentOption = await screen.findByRole('option', { name: new RegExp(paymentTool.name) })
   expect(screen.getAllByRole('option')).toHaveLength(1)
-  expect(search).toHaveAttribute('aria-activedescendant', paymentOption.id)
   await input.keyboard('{Enter}')
   expect(paymentOption).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('button', { name: `${paymentTool.name} 빼기` })).toBeVisible()
   expect(search).toHaveFocus()
 
   await input.keyboard('{Escape}')
-  expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('listbox', { name: '참조 Tool 후보' })).not.toBeInTheDocument()
   await input.click(screen.getByRole('button', { name: '만들기' }))
   await waitFor(() => expect(saved).toBeDefined())
   expect((saved as { toolIds: string[] }).toolIds).toEqual([orderTool.id, paymentTool.id])
@@ -314,7 +312,7 @@ test('저장된 TC에서 참조 Tool 칩을 빼고 저장하면 남은 ID만 요
   expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
   await input.click(secondChip)
   expect(screen.queryByRole('button', { name: `${otherTool.name} 빼기` })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toHaveFocus()
+  expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toHaveFocus()
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(saved).toBeDefined())
   expect((saved as { toolIds: string[] }).toolIds).toEqual([tool.id])
@@ -331,7 +329,7 @@ test('같은 Tool을 여러 번 골라도 칩이 하나이고 저장 요청에 I
     }),
   )
   const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  await input.click(await screen.findByRole('combobox', { name: '참조 Tool' }))
   const option = await screen.findByRole('option', { name: new RegExp(tool.name) })
   await input.keyboard('{Enter}')
   expect(option).toHaveAttribute('aria-selected', 'true')
@@ -348,28 +346,31 @@ test('같은 Tool을 여러 번 골라도 칩이 하나이고 저장 요청에 I
   expect((saved as { toolIds: string[] }).toolIds).toEqual([tool.id])
 })
 
-test('참조 Tool 검색 칸의 Enter와 저장 단축키로 저장 요청이 나가지 않는다', async () => {
-  let requests = 0
+test('참조 Tool 검색의 Enter는 고르기만 하고 저장 단축키는 조합 중이 아닐 때 한 번 저장한다', async () => {
+  const bodies: { toolIds: string[] }[] = []
   server.use(
     toolListResponse([tool]),
     caseDetailResponse(),
-    http.put(endpoint(caseEditor.detailPath), () => {
-      requests += 1
-      return HttpResponse.json(caseOutput)
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      bodies.push((await request.json()) as { toolIds: string[] })
+      return HttpResponse.json({ ...caseOutput, toolIds: [tool.id] })
     }),
   )
   const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
-  await input.type(search, '로그인')
-  expect(fireEvent.keyDown(search, { key: 'Enter', ctrlKey: true })).toBe(false)
-  expect(fireEvent.keyDown(search, { key: 'Enter', metaKey: true })).toBe(false)
+  await input.click(await screen.findByRole('combobox', { name: '참조 Tool' }))
+  const search = screen.getByRole('combobox', { name: '참조 Tool' })
+  await input.type(search, tool.name)
+  expect(fireEvent.keyDown(search, { key: 'Enter', isComposing: true })).toBe(false)
+  expect(fireEvent.keyDown(search, { key: 'Enter', ctrlKey: true, isComposing: true })).toBe(false)
+  expect(fireEvent.keyDown(search, { key: 'Enter', metaKey: true, keyCode: 229 })).toBe(false)
+  expect(screen.queryByRole('button', { name: `${tool.name} 빼기` })).not.toBeInTheDocument()
   expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
+  expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
+  expect(bodies).toHaveLength(0)
+
   await input.keyboard('{Control>}{Enter}{/Control}')
-  await input.keyboard('{Meta>}{Enter}{/Meta}')
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  expect(requests).toBe(0)
-  expect(await screen.findByRole('option', { name: new RegExp(tool.name) })).toHaveAttribute('aria-selected', 'true')
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(bodies[0]?.toolIds).toEqual([tool.id])
 })
 
 test('참조 Tool 목록에 없는 저장 ID는 칩에 그대로 보이고 저장 요청에서 사라지지 않는다', async () => {
@@ -415,12 +416,11 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
   }
   server.use(toolListResponse([orderTool, cancelTool, paymentTool]), caseDetailResponse())
   const { input } = await openEditor(caseEditor)
-  const trigger = await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })
-  await input.click(trigger)
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  const search = await screen.findByRole('combobox', { name: '참조 Tool' })
+  await input.click(search)
   expect(search).toHaveFocus()
   expect(search).toHaveValue('')
-  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool 후보' })
   expect(listbox).toHaveAttribute('aria-multiselectable', 'true')
   expect(within(listbox).getAllByRole('option')).toHaveLength(3)
   const orderOption = within(listbox).getByRole('option', { name: new RegExp(orderTool.name) })
@@ -428,10 +428,12 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
   expect(orderOption).toHaveAttribute('aria-selected', 'false')
   expect(orderOption).toHaveTextContent('주문을 확인한다')
   expect(orderOption).not.toHaveTextContent('두 번째 줄')
-  expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
+  expect(search).not.toHaveAttribute('aria-activedescendant')
 
   await input.type(search, '주')
   expect(within(listbox).getAllByRole('option')).toHaveLength(2)
+  await input.keyboard('{ArrowDown}')
+  expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
   listbox.scrollTop = 0
   const listRect = vi.spyOn(listbox, 'getBoundingClientRect').mockReturnValue({
     x: 0,
@@ -461,9 +463,9 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
   listRect.mockRestore()
   optionRect.mockRestore()
   await input.type(search, '문')
-  expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
+  expect(search).not.toHaveAttribute('aria-activedescendant')
 
-  await input.keyboard('{Enter}')
+  await input.keyboard('{ArrowDown}{Enter}')
   expect(orderOption).toHaveAttribute('aria-selected', 'true')
   expect(search).toHaveAttribute('aria-activedescendant', orderOption.id)
   expect(screen.getAllByRole('button', { name: /빼기$/ })).toHaveLength(1)
@@ -496,120 +498,21 @@ test('참조 Tool 검색과 방향키는 목록을 따르고 Esc·바깥 클릭�
   expect(screen.getAllByRole('button', { name: /빼기$/ })).toHaveLength(2)
 
   await input.keyboard('{Escape}')
-  expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
-  expect(trigger).toHaveFocus()
-  await input.click(trigger)
-  expect(screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })).toHaveFocus()
+  expect(screen.queryByRole('listbox', { name: '참조 Tool 후보' })).not.toBeInTheDocument()
+  expect(search).toHaveFocus()
+  await input.keyboard('{Backspace}{Backspace}')
+  expect(screen.getByRole('button', { name: `${cancelTool.name} 빼기` })).toHaveFocus()
+  expect(screen.getAllByRole('button', { name: /빼기$/ })).toHaveLength(2)
+
+  await input.click(search)
+  expect(screen.getByRole('listbox', { name: '참조 Tool 후보' })).toBeVisible()
   const outside = screen.getByRole('button', { name: '개요 (선택)' })
   await input.click(outside)
-  expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByRole('listbox', { name: '참조 Tool 후보' })).not.toBeInTheDocument())
   expect(outside).toHaveFocus()
 })
 
-test('검색어가 바뀌면 같은 첫 항목을 가리켜도 목록 안에서 보이게 스크롤한다', async () => {
-  const loginTool: ToolListItem = {
-    ...tool,
-    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
-    key: 'QA-010',
-    name: '로그인 확인',
-  }
-  const logoutTool: ToolListItem = {
-    ...tool,
-    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
-    key: 'QA-011',
-    name: '로그아웃 확인',
-  }
-  server.use(toolListResponse([loginTool, logoutTool]), caseDetailResponse())
-  const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
-  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
-  const loginOption = within(listbox).getByRole('option', { name: new RegExp(loginTool.name) })
-  expect(search).toHaveAttribute('aria-activedescendant', loginOption.id)
-  listbox.scrollTop = 100
-  const listRect = vi.spyOn(listbox, 'getBoundingClientRect').mockReturnValue({
-    x: 0,
-    y: 100,
-    top: 100,
-    left: 0,
-    right: 200,
-    bottom: 300,
-    width: 200,
-    height: 200,
-    toJSON: () => ({}),
-  })
-  const optionRect = vi.spyOn(loginOption, 'getBoundingClientRect').mockReturnValue({
-    x: 0,
-    y: 350,
-    top: 350,
-    left: 0,
-    right: 200,
-    bottom: 390,
-    width: 200,
-    height: 40,
-    toJSON: () => ({}),
-  })
-  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
-
-  await input.type(search, '로')
-  expect(within(listbox).getAllByRole('option')).toHaveLength(2)
-  expect(search).toHaveAttribute('aria-activedescendant', loginOption.id)
-  expect(listbox.scrollTop).toBe(190)
-  expect(scroll).not.toHaveBeenCalled()
-  scroll.mockRestore()
-  listRect.mockRestore()
-  optionRect.mockRestore()
-})
-
-test('목록보다 키가 큰 항목은 검색해도 위쪽에 맞추고 유지한다', async () => {
-  server.use(toolListResponse([tool]), caseDetailResponse())
-  const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
-  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
-  const option = within(listbox).getByRole('option', { name: new RegExp(tool.name) })
-  let scrollTop = 0
-  Object.defineProperty(listbox, 'scrollTop', {
-    configurable: true,
-    get: () => scrollTop,
-    set: (value: number) => {
-      scrollTop = value
-    },
-  })
-  const listRect = vi.spyOn(listbox, 'getBoundingClientRect').mockReturnValue({
-    x: 0,
-    y: 100,
-    top: 100,
-    left: 0,
-    right: 200,
-    bottom: 200,
-    width: 200,
-    height: 100,
-    toJSON: () => ({}),
-  })
-  const optionRect = vi.spyOn(option, 'getBoundingClientRect').mockImplementation(() => ({
-    x: 0,
-    y: 130 - scrollTop,
-    top: 130 - scrollTop,
-    left: 0,
-    right: 200,
-    bottom: 290 - scrollTop,
-    width: 200,
-    height: 160,
-    toJSON: () => ({}),
-  }))
-
-  await input.type(search, ' ')
-  expect(scrollTop).toBe(30)
-  await input.type(search, '  ')
-  expect(scrollTop).toBe(30)
-  await input.type(search, '   ')
-  expect(scrollTop).toBe(30)
-  listRect.mockRestore()
-  optionRect.mockRestore()
-})
-
-test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을 유지하고 없어지면 첫 항목을 가리킨다', async () => {
+test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을 유지하고 없어지면 가리키지 않는다', async () => {
   const firstTool: ToolListItem = {
     ...tool,
     id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
@@ -640,12 +543,11 @@ test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을
     caseDetailResponse(),
   )
   const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
-  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
+  await input.click(await screen.findByRole('combobox', { name: '참조 Tool' }))
+  const search = screen.getByRole('combobox', { name: '참조 Tool' })
+  const listbox = screen.getByRole('listbox', { name: '참조 Tool 후보' })
   const secondOption = within(listbox).getByRole('option', { name: new RegExp(secondTool.name) })
-  expect(search).toHaveAttribute('aria-activedescendant', within(listbox).getByRole('option', { name: /첫 도구/ }).id)
-  await input.keyboard('{ArrowDown}')
+  await input.keyboard('{ArrowDown}{ArrowDown}')
   expect(search).toHaveAttribute('aria-activedescendant', secondOption.id)
 
   phase = 'reordered'
@@ -657,8 +559,7 @@ test('목록을 다시 읽어 순서와 이름이 바뀌어도 가리킨 Tool을
   phase = 'removed'
   visibilityRefetch()
   await waitFor(() => expect(within(listbox).queryByRole('option', { name: /둘째 도구 고침/ })).not.toBeInTheDocument())
-  const firstRemaining = within(listbox).getByRole('option', { name: new RegExp(thirdTool.name) })
-  expect(search).toHaveAttribute('aria-activedescendant', firstRemaining.id)
+  expect(search).not.toHaveAttribute('aria-activedescendant')
 })
 
 test('다시 읽은 Tool 목록이 비어도 고른 ID가 있으면 카드와 칩을 보이고 뺄 수 있다', async () => {
@@ -707,127 +608,18 @@ test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초�
     caseDetailResponse(),
   )
   const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
+  await input.click(await screen.findByRole('combobox', { name: '참조 Tool' }))
+  const search = screen.getByRole('combobox', { name: '참조 Tool' })
   expect(search).toHaveFocus()
-  expect(screen.getByRole('listbox', { name: '참조 Tool' })).toBeVisible()
+  expect(screen.getByRole('listbox', { name: '참조 Tool 후보' })).toBeVisible()
 
   captureFocusoutOnRemoval()
   rows = []
   visibilityRefetch()
   await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
-  expect(screen.queryByRole('listbox', { name: '참조 Tool' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('listbox', { name: '참조 Tool 후보' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('이름')).toHaveFocus()
   expect(document.activeElement).not.toBe(document.body)
-})
-
-test('방향키 없이 열었던 첫 항목이 두 번째로 밀려도 Enter는 그 항목을 고르고 저장한다', async () => {
-  const firstTool: ToolListItem = {
-    ...tool,
-    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
-    key: 'QA-020',
-    name: '첫 도구',
-  }
-  const secondTool: ToolListItem = {
-    ...tool,
-    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
-    key: 'QA-021',
-    name: '둘째 도구',
-  }
-  let phase: 'initial' | 'reordered' = 'initial'
-  let saved: unknown
-  server.use(
-    http.get(endpoint(toolEditor.listPath), () =>
-      HttpResponse.json(phase === 'initial' ? [firstTool, secondTool] : [secondTool, firstTool]),
-    ),
-    caseDetailResponse(),
-    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
-      saved = await request.json()
-      return HttpResponse.json({ ...caseOutput, toolIds: [firstTool.id] })
-    }),
-  )
-  const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
-  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
-  expect(search).toHaveAttribute(
-    'aria-activedescendant',
-    within(listbox).getByRole('option', { name: new RegExp(firstTool.name) }).id,
-  )
-
-  phase = 'reordered'
-  visibilityRefetch()
-  await waitFor(() =>
-    expect(within(listbox).getAllByRole('option')[1]).toHaveAccessibleName(new RegExp(firstTool.name)),
-  )
-  const movedOption = within(listbox).getByRole('option', { name: new RegExp(firstTool.name) })
-  expect(search).toHaveAttribute('aria-activedescendant', movedOption.id)
-  await input.keyboard('{Enter}')
-  expect(movedOption).toHaveAttribute('aria-selected', 'true')
-  expect(screen.getByRole('button', { name: `${firstTool.name} 빼기` })).toBeVisible()
-  await input.keyboard('{Escape}')
-  await input.click(screen.getByRole('button', { name: '저장' }))
-  await waitFor(() => expect(saved).toBeDefined())
-  expect((saved as { toolIds: string[] }).toolIds).toEqual([firstTool.id])
-})
-
-test('가리킨 Tool이 사라졌다가 다시 나타나도 Enter는 대신 가리킨 첫 항목을 고르고 저장한다', async () => {
-  const firstTool: ToolListItem = {
-    ...tool,
-    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
-    key: 'QA-022',
-    name: '첫 도구',
-  }
-  const secondTool: ToolListItem = {
-    ...tool,
-    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
-    key: 'QA-023',
-    name: '둘째 도구',
-  }
-  let phase: 'initial' | 'removed' | 'restored' = 'initial'
-  let saved: unknown
-  server.use(
-    http.get(endpoint(toolEditor.listPath), () => {
-      if (phase === 'initial') return HttpResponse.json([firstTool, secondTool])
-      if (phase === 'removed') return HttpResponse.json([secondTool])
-      return HttpResponse.json([firstTool, secondTool])
-    }),
-    caseDetailResponse(),
-    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
-      saved = await request.json()
-      return HttpResponse.json({ ...caseOutput, toolIds: [secondTool.id] })
-    }),
-  )
-  const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
-  const search = screen.getByRole('combobox', { name: 'Tool 이름으로 찾아 더하기' })
-  const listbox = screen.getByRole('listbox', { name: '참조 Tool' })
-  expect(search).toHaveAttribute(
-    'aria-activedescendant',
-    within(listbox).getByRole('option', { name: new RegExp(firstTool.name) }).id,
-  )
-
-  phase = 'removed'
-  visibilityRefetch()
-  await waitFor(() =>
-    expect(within(listbox).queryByRole('option', { name: new RegExp(firstTool.name) })).not.toBeInTheDocument(),
-  )
-  const fallbackOption = within(listbox).getByRole('option', { name: new RegExp(secondTool.name) })
-  expect(search).toHaveAttribute('aria-activedescendant', fallbackOption.id)
-
-  phase = 'restored'
-  visibilityRefetch()
-  const restoredOption = await within(listbox).findByRole('option', { name: new RegExp(firstTool.name) })
-  expect(within(listbox).getAllByRole('option')[0]).toBe(restoredOption)
-  const stillActive = within(listbox).getByRole('option', { name: new RegExp(secondTool.name) })
-  expect(search).toHaveAttribute('aria-activedescendant', stillActive.id)
-  await input.keyboard('{Enter}')
-  expect(stillActive).toHaveAttribute('aria-selected', 'true')
-  expect(screen.getByRole('button', { name: `${secondTool.name} 빼기` })).toBeVisible()
-  await input.keyboard('{Escape}')
-  await input.click(screen.getByRole('button', { name: '저장' }))
-  await waitFor(() => expect(saved).toBeDefined())
-  expect((saved as { toolIds: string[] }).toolIds).toEqual([secondTool.id])
 })
 
 test('고른 Tool이 있는 채로 목록이 비었다가 다시 채워지면 칩과 저장 ID가 유지된다', async () => {
@@ -876,7 +668,7 @@ test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 �
     caseDetailResponse(),
   )
   await openEditor(caseEditor)
-  expect(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })).toBeVisible()
+  expect(await screen.findByRole('combobox', { name: '참조 Tool' })).toBeVisible()
   expect(document.activeElement).toBe(document.body)
 
   phase = 'empty'
@@ -893,7 +685,7 @@ test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 
     caseDetailResponse(),
   )
   await openEditor(caseEditor)
-  const trigger = await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' })
+  const trigger = await screen.findByRole('combobox', { name: '참조 Tool' })
   trigger.focus()
   fireEvent.focusOut(trigger, { relatedTarget: null })
   await act(async () => {
@@ -925,7 +717,7 @@ test('TC 저장 실패와 저장 충돌 뒤에도 고른 참조 Tool이 남는�
     }),
   )
   const { input } = await openEditor(caseEditor)
-  await input.click(await screen.findByRole('button', { name: 'Tool 이름으로 찾아 더하기' }))
+  await input.click(await screen.findByRole('combobox', { name: '참조 Tool' }))
   await input.click(await screen.findByRole('option', { name: new RegExp(otherTool.name) }))
   await input.keyboard('{Escape}')
   expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()

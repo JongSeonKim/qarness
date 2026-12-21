@@ -15,6 +15,8 @@ class ContractError(BaseModel):
             'STALE_REVISION',
             'REQUEST_CHANGED',
             'TOOL_NAME_TAKEN',
+            'CATEGORY_NAME_TAKEN',
+            'CATEGORY_DELETED',
             'ADMIN_REQUIRED',
         }:
             raise ValueError('This conflict requires a new decision')

@@ -3,6 +3,7 @@ import json
 import ssl
 
 from importlib.metadata import version
+from uuid import UUID
 
 import httpx
 
@@ -23,13 +24,14 @@ _DESCRIPTIONS = {
     'tool_get': 'Read a Tool definition and its current revision.',
     'tc_list': 'List test cases in a project.',
     'tc_get': 'Read a test case and its current revision.',
+    'tc_category_list': 'List the TC categories of a project.',
     'proposal_submit': 'Submit a whole TC or Tool replacement. Reuse its caller-generated idempotency key for retries.',
 }
 _ERROR_CODES = {
     401: {'INVALID_CREDENTIALS'},
     403: {'FORBIDDEN'},
     404: {'NOT_FOUND'},
-    409: {'ADMIN_REQUIRED', 'REQUEST_CHANGED', 'STALE_REVISION'},
+    409: {'ADMIN_REQUIRED', 'REQUEST_CHANGED', 'STALE_REVISION', 'CATEGORY_DELETED'},
     413: {'PAYLOAD_TOO_LARGE'},
     422: {'INVALID_PAYLOAD'},
     500: {'INTERNAL'},
@@ -68,17 +70,40 @@ def _http_error(response: httpx.Response) -> types.CallToolResult:
     return _failure(status, code)
 
 
+def _repeats_an_id(body: dict) -> bool:
+    """JSON Schema compares IDs as text, so one ID written in two cases passes ``uniqueItems``."""
+    replacement = body['replacement']
+    return any(
+        len({UUID(item) for item in replacement.get(key, ())}) != len(replacement.get(key, ()))
+        for key in ('categoryIds', 'toolIds')
+    )
+
+
+def _sort_category_ids(body: dict) -> dict:
+    """Send a validated category selection in UUID order. An omitted selection stays omitted."""
+    replacement = body['replacement']
+    if body['entity'] != 'tc' or 'categoryIds' not in replacement:
+        return body
+    return body | {'replacement': replacement | {'categoryIds': sorted(replacement['categoryIds'], key=str.lower)}}
+
+
+def _encode(body: dict) -> bytes:
+    return json.dumps(body, ensure_ascii=True, separators=(',', ':'), allow_nan=False).encode()
+
+
 async def _invoke(client: httpx.AsyncClient, origin: str, name: str, arguments: dict) -> types.CallToolResult:
     if name not in CONTRACT:
         return _failure(403, 'FORBIDDEN')
     submission = name == 'proposal_submit'
     body = {key: value for key, value in arguments.items() if key != 'idempotency_key'} if submission else arguments
     try:
-        payload = json.dumps(body, ensure_ascii=True, separators=(',', ':'), allow_nan=False).encode()
+        payload = _encode(body)
         if len(payload) > _MAX_BODY:
             return _failure(413, 'PAYLOAD_TOO_LARGE')
-        if not INPUTS[name].is_valid(arguments):
+        if not INPUTS[name].is_valid(arguments) or (submission and _repeats_an_id(body)):
             return _failure(422, 'INVALID_PAYLOAD')
+        if submission:
+            payload = _encode(_sort_category_ids(body))
     except (ValueError, RecursionError):
         return _failure(422, 'INVALID_PAYLOAD')
     try:

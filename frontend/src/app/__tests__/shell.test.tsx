@@ -63,6 +63,8 @@ const environment: EnvironmentView = {
 }
 
 const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json([])),
   http.get(endpoint('/admin/projects'), () => HttpResponse.json([])),

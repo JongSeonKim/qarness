@@ -10,7 +10,9 @@ import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { categoryLabel } from '@/domain/category'
+import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -19,7 +21,7 @@ import { mainScrollSelector, revealInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 import { Textarea } from '@/ui/textarea'
 
-import { hasToolReferences, proposalComparison } from './proposal-compare'
+import { comparisonCategories, hasToolReferences, proposalComparison } from './proposal-compare'
 import {
   entityLabels,
   objectParticle,
@@ -34,6 +36,33 @@ import type { ProposalSearch } from './proposal-search'
 
 const staleNoticeId = 'proposal-stale-notice'
 const blankUsageNoticeId = 'proposal-blank-usage-notice'
+const deletedCategoryNoticeId = 'proposal-deleted-category-notice'
+const categoryCheckNoticeId = 'proposal-category-check-notice'
+
+/** 제안이 고른 분류를 현재 분류 목록과 ID로 맞춰 본다. 목록을 읽지 못하면 삭제로 보지 않는다. */
+function categoryState(row: Proposal | undefined, active: { id: string; name: string }[] | undefined) {
+  const submitted = row?.entity === 'tc' ? comparisonCategories(row.replacement.categories) : []
+  const names = row?.state === 'pending' && active ? new Map(active.map((item) => [item.id, item.name])) : undefined
+  return {
+    submitted,
+    current: submitted.map((item) => ({ id: item.id, name: names?.get(item.id) ?? item.name })),
+    deleted: names ? submitted.filter((item) => !names.has(item.id)) : [],
+    renamed: submitted.flatMap((item) => {
+      const name = names?.get(item.id)
+      return name === undefined || name === item.name ? [] : [{ id: item.id, before: item.name, after: name }]
+    }),
+  }
+}
+
+type CategoryState = ReturnType<typeof categoryState>
+
+function RenamedCategories({ categories }: { categories: CategoryState }) {
+  return categories.renamed.map((item) => (
+    <p key={item.id} className="text-muted-foreground text-xs leading-4 [overflow-wrap:anywhere]">
+      제출 당시 {categoryLabel(item.before)} → 현재 {categoryLabel(item.after)}
+    </p>
+  ))
+}
 
 function scrollTopOf(element: HTMLElement) {
   const scroller = element.closest<HTMLElement>(mainScrollSelector)
@@ -154,7 +183,7 @@ function ReasonCard({ reason }: { reason: string }) {
   )
 }
 
-function CaseCreationCard({ row, userId }: { row: Proposal; userId: string }) {
+function CaseCreationCard({ row, userId, categories }: { row: Proposal; userId: string; categories: CategoryState }) {
   const data = row.replacement
   const name = typeof data.name === 'string' ? data.name : row.name
   const outline = typeof data.outlineMarkdown === 'string' ? data.outlineMarkdown : ''
@@ -168,9 +197,8 @@ function CaseCreationCard({ row, userId }: { row: Proposal; userId: string }) {
     <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
       <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
-      <p className="text-sm leading-5 [overflow-wrap:anywhere]">
-        <strong>분류</strong> · {categoryLabel(typeof data.category === 'string' ? data.category : null)}
-      </p>
+      <CategoryBadges categories={categories.current} deletedIds={new Set(categories.deleted.map((item) => item.id))} />
+      <RenamedCategories categories={categories} />
       {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">단독 실행 · 예</p>}
       {toolNames.length > 0 && (
         <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">참조 Tool · {toolNames.join(', ')}</p>
@@ -209,12 +237,14 @@ function ToolCreationCard({ row }: { row: Proposal }) {
   )
 }
 
-function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
+function CompareCard({ row, userId, categories }: { row: Proposal; userId: string; categories: CategoryState }) {
   const [basis, setBasis] = useState<'current' | 'base'>('current')
   const pending = row.state === 'pending'
   const stale = row.current?.revision !== row.baseRevision
   const before = pending ? (stale && basis === 'base' ? 'base' : 'current') : 'base'
   const comparison = proposalComparison(row, before)
+  // 지금 내용과 비교할 때는 제안의 분류도 현재 이름으로 맞춰 개명이 변경으로 보이지 않게 한다.
+  if (comparison.kind === 'tc' && before === 'current') comparison.after.categories = categories.current
   const needsTools = row.entity === 'tc' && [row.base, row.current, row.replacement].some(hasToolReferences)
   const toolList = useQuery({ ...tools(userId, row.projectId), enabled: needsTools, retry: false })
   const targetId = proposalTargetId(row)
@@ -270,10 +300,13 @@ function CompareCard({ row, userId }: { row: Proposal; userId: string }) {
           before={comparison.before}
           after={comparison.after}
           tools={toolList.isError ? undefined : toolList.data}
+          groupCategories
+          deletedCategoryIds={new Set(categories.deleted.map((item) => item.id))}
         />
       ) : (
         <DefinitionDiff kind="tool" before={comparison.before} after={comparison.after} />
       )}
+      <RenamedCategories categories={categories} />
     </SectionCard>
   )
 }
@@ -285,6 +318,9 @@ function DecisionCard({
   deciding,
   stale,
   blankUsage,
+  deletedCategories,
+  categoryCheck,
+  onRetryCategories,
   conflictPending,
   error,
   resultRef,
@@ -299,6 +335,10 @@ function DecisionCard({
   deciding: boolean
   stale: boolean
   blankUsage: boolean
+  deletedCategories: CategoryState['deleted']
+  /** 제안이 고른 분류를 아직 확인하지 못했으면 그 사정을 담는다. */
+  categoryCheck: 'loading' | 'refreshing' | 'failed' | null
+  onRetryCategories: () => void
   conflictPending: boolean
   error: string | null
   resultRef: RefObject<HTMLDivElement | null>
@@ -311,7 +351,15 @@ function DecisionCard({
   const rejectionReason = row.rejectionReason
   const longReason =
     !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
-  const describedBy = [stale ? staleNoticeId : null, blankUsage ? blankUsageNoticeId : null].filter(Boolean).join(' ')
+  const categoryDeleted = deletedCategories.length > 0
+  const describedBy = [
+    stale ? staleNoticeId : null,
+    blankUsage ? blankUsageNoticeId : null,
+    categoryDeleted ? deletedCategoryNoticeId : null,
+    categoryCheck === 'loading' || categoryCheck === 'failed' ? categoryCheckNoticeId : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
     <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">결정</h2>
@@ -332,6 +380,27 @@ function DecisionCard({
               사용법이 비어 있어 승인할 수 없습니다.
             </p>
           )}
+          {categoryDeleted && (
+            <p id={deletedCategoryNoticeId} role="status" className="text-sm leading-5 [overflow-wrap:anywhere]">
+              삭제된 분류가 있어 승인할 수 없습니다.{' '}
+              {deletedCategories.map((item) => categoryLabel(item.name)).join(', ')}
+            </p>
+          )}
+          {categoryCheck === 'loading' && (
+            <p id={categoryCheckNoticeId} role="status" className="text-sm leading-5">
+              분류를 불러오는 중
+            </p>
+          )}
+          {categoryCheck === 'failed' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p id={categoryCheckNoticeId} role="alert" className="text-sm leading-5">
+                분류를 불러오지 못했습니다.
+              </p>
+              <Button variant="outline" type="button" onClick={onRetryCategories}>
+                다시 시도
+              </Button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
@@ -344,7 +413,7 @@ function DecisionCard({
             </Button>
             <Button
               type="button"
-              disabled={!canDecide || deciding || stale || blankUsage}
+              disabled={!canDecide || deciding || stale || blankUsage || categoryDeleted || categoryCheck !== null}
               aria-describedby={describedBy === '' ? undefined : describedBy}
               onClick={onApprove}
             >
@@ -554,16 +623,29 @@ export function ProposalPage({
           client.invalidateQueries({
             queryKey: [proposal.data.entity === 'tc' ? 'test-cases' : 'tools', userId, projectId],
           }),
+          // 승인하면 분류별 사용 수와 회차 선택지도 바뀐다.
+          client.invalidateQueries({ queryKey: ['tc-categories', userId, projectId] }),
+          client.invalidateQueries({ queryKey: ['round-options', userId, projectId] }),
         ]).catch(() => undefined)
       }
     },
     onError: async (error) => {
       if (
         !(error instanceof AccountError) ||
-        !['ALREADY_DECIDED', 'STALE_REVISION', 'REQUEST_CHANGED', 'FORBIDDEN', 'NOT_FOUND'].includes(error.code)
+        ![
+          'ALREADY_DECIDED',
+          'STALE_REVISION',
+          'REQUEST_CHANGED',
+          'FORBIDDEN',
+          'NOT_FOUND',
+          'CATEGORY_DELETED',
+        ].includes(error.code)
       ) {
         return
       }
+      // 기준 리비전 충돌은 분류 삭제보다 먼저 보고되므로 그때도 분류를 다시 읽는다.
+      if (error.code === 'CATEGORY_DELETED' || error.code === 'STALE_REVISION')
+        void client.invalidateQueries({ queryKey: ['tc-categories', userId] })
       if (error.code === 'ALREADY_DECIDED') {
         conflictDataAt.current = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
         setConflictError(proposalError(error))
@@ -593,6 +675,17 @@ export function ProposalPage({
   const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const blankUsage = row ? hasBlankToolUsage(row) : false
+  const categoryList = useTcCategories(userId, row?.projectId ?? '', row?.entity === 'tc')
+  const categories = categoryState(row, categoryList.data)
+  // 제안이 고른 분류는 지금 목록에서 확인한 뒤에만 승인한다.
+  const categoryCheck =
+    !categories.submitted.length || (categoryList.isSuccess && !categoryList.isFetching)
+      ? null
+      : categoryList.isError
+        ? 'failed'
+        : categoryList.data
+          ? 'refreshing'
+          : 'loading'
   const decisionError = decision.isError ? proposalError(decision.error) : null
   const error = conflictError ?? decisionError
   const forbiddenError =
@@ -710,12 +803,12 @@ export function ProposalPage({
               <ReasonCard reason={row.reason} />
               {row.operation === 'create' ? (
                 row.entity === 'tc' ? (
-                  <CaseCreationCard row={row} userId={userId} />
+                  <CaseCreationCard row={row} userId={userId} categories={categories} />
                 ) : (
                   <ToolCreationCard row={row} />
                 )
               ) : (
-                <CompareCard row={row} userId={userId} />
+                <CompareCard row={row} userId={userId} categories={categories} />
               )}
             </div>
             <div className="flex min-w-0 flex-col gap-4">
@@ -726,6 +819,9 @@ export function ProposalPage({
                 deciding={decision.isPending}
                 stale={stale}
                 blankUsage={blankUsage}
+                deletedCategories={categories.deleted}
+                categoryCheck={categoryCheck}
+                onRetryCategories={() => void categoryList.refetch()}
                 conflictPending={conflictDecided}
                 error={showRejectDialog ? null : error}
                 resultRef={resultRef}

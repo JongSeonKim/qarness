@@ -1,5 +1,3 @@
-import unicodedata
-
 from importlib.resources import files
 from json import loads
 
@@ -43,23 +41,6 @@ _validator = validators.extend(
 )
 _checks = FormatChecker()
 
-
-def _clean_category(value: str) -> str:
-    return ' '.join(unicodedata.normalize('NFC', value).split())
-
-
-@_checks.checks('category-input')
-def _category_input(value: object) -> bool:
-    return value is None or (isinstance(value, str) and '\x00' not in value and len(_clean_category(value)) <= 50)
-
-
-@_checks.checks('category-output')
-def _category_output(value: object) -> bool:
-    return value is None or (
-        isinstance(value, str) and bool(value) and _category_input(value) and _clean_category(value) == value
-    )
-
-
 INPUTS = {name: _validator(tool['input'], format_checker=_checks) for name, tool in CONTRACT.items()}
 OUTPUTS = {name: _validator(tool['output'], format_checker=_checks) for name, tool in CONTRACT.items()}
 
@@ -83,8 +64,23 @@ def _project(value: object, shape: dict) -> object:
     return value
 
 
+def _named_once(name: str, data: dict) -> bool:
+    """Each category ID has one name, and a TC body names exactly the IDs it selects."""
+    if name == 'tc_category_list':
+        return len({item['id'].lower() for item in data['items']}) == len(data['items'])
+    if name not in ('tc_get', 'tc_list'):
+        return True
+    for case in data.get('items', [data]):
+        body = case['body']
+        named = [item['id'].lower() for item in body['categories']]
+        selected = {item.lower() for item in body['categoryIds']}
+        if len(set(named)) != len(named) or set(named) != selected or len(selected) != len(body['categoryIds']):
+            return False
+    return True
+
+
 def project_output(name: str, data: dict) -> dict | None:
     projected = _project(data, CONTRACT[name]['output'])
-    if isinstance(projected, dict) and OUTPUTS[name].is_valid(projected):
+    if isinstance(projected, dict) and OUTPUTS[name].is_valid(projected) and _named_once(name, projected):
         return projected
     return None

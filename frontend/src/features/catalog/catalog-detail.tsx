@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { catalogDetailQuery, catalogError, testCases, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
-import { categoryLabel } from '@/domain/category'
+import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -555,10 +555,7 @@ function CaseDetail({
             />
           </div>
         </div>
-        <p className="text-sm leading-5">
-          <span className="font-bold">분류</span> ·{' '}
-          <span className="[overflow-wrap:anywhere]">{categoryLabel(definition.category, '없음')}</span>
-        </p>
+        <CategoryBadges categories={definition.categories} />
         <p className="text-sm leading-5">
           <span className="font-bold">단독 실행</span> · {definition.exclusiveRun ? '예' : '아니요'}
         </p>

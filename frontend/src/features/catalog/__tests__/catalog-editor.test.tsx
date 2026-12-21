@@ -2,20 +2,23 @@ import '@testing-library/jest-dom/vitest'
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { testCases } from '@/api/catalog'
 import type { CaseDetail, ContractError, ToolDetail, ToolListItem } from '@/api/schema.gen'
-import { rev2Case, rev2ToolDetail } from '@/test/catalog-conflict'
+import { conflictCase, rev2Case, rev2ToolDetail } from '@/test/catalog-conflict'
 import {
   asToolDetail,
   caseDetailResponse,
   caseEditor,
   caseListResponse,
   caseOutput,
+  categoriesResponse,
   endpoint,
   item,
+  login,
   openEditor,
+  payment,
   project,
   projectB,
   refocus,
@@ -85,9 +88,7 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
   let saved: unknown
   server.use(
     http.get(endpoint(caseEditor.listPath), () => {
-      return HttpResponse.json([
-        revision === 1 ? item : { ...item, revision: 2, name: rev2Case.name, category: '결제' },
-      ])
+      return HttpResponse.json([revision === 1 ? item : { ...item, revision: 2, name: rev2Case.name }])
     }),
     http.get(endpoint(caseEditor.detailPath), () => {
       detailRequests += 1
@@ -98,6 +99,7 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
       return HttpResponse.json(rev2Case)
     }),
   )
+  server.use(categoriesResponse([payment]))
   const { queryClient, input, heading } = await openEditor(caseEditor)
   expect(heading).toBeVisible()
   expect(screen.getByText('기준 rev.1')).toBeVisible()
@@ -114,9 +116,10 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
   expect(screen.getByText('기준 rev.1')).toBeVisible()
   await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
   await input.click(await screen.findByRole('option', { name: '결제' }))
+  await input.keyboard('{Escape}')
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(saved).toBeDefined())
-  expect(saved).toMatchObject({ expectedRevision: 1, name: '변경한 이름', category: '결제' })
+  expect(saved).toMatchObject({ expectedRevision: 1, name: '변경한 이름', categoryIds: [payment.id] })
 })
 
 test('TC 편집 중 상세 일반 재조회 실패는 입력을 유지하고 취소하면 목록을 다시 읽는다', async () => {
@@ -183,7 +186,8 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록�
   expect(alert).toHaveTextContent('접근 권한이 없습니다.')
   expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   expect(screen.queryByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).not.toBeInTheDocument()
-  expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
+  // 입력하던 값을 되살릴 수 있게 폼은 남기되 보이지 않는다.
+  expect(screen.getByLabelText('이름')).not.toBeVisible()
 })
 
 test('Tool의 네 칸이 비면 문구 네 개와 첫 오류 초점을 보이고 요청하지 않으며 고친 칸의 오류만 지운다', async () => {
@@ -633,159 +637,325 @@ test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을
   expect(await screen.findByRole('listbox')).toBeVisible()
 })
 
-test.each(['버튼', 'Control', 'Meta'])(
-  '한글 조합 중 후보를 고른 뒤 늦은 입력이 와도 %s 저장은 선택값을 한 번만 보낸다',
-  async (method) => {
-    const saved: unknown[] = []
-    server.use(
-      caseDetailResponse(caseOutput),
-      http.get(endpoint(caseEditor.listPath), () =>
-        HttpResponse.json([
-          { ...item, category: '결제' },
-          { ...item, id: 'other', category: '로그인' },
-        ]),
-      ),
-      http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
-        saved.push(await request.json())
-        return HttpResponse.json(rev2Case)
-      }),
-    )
-    const { input } = await openEditor(caseEditor)
-    const field = screen.getByRole('combobox', { name: '분류 (선택)' })
-    await input.click(field)
-    fireEvent.compositionStart(field)
-    fireEvent.input(field, { target: { value: '겨' }, isComposing: true })
-    const option = await screen.findByRole('option', { name: '결제' })
-    expect(screen.getAllByRole('option')).toHaveLength(1)
-    await input.click(option)
-    fireEvent.compositionEnd(field, { data: '겨' })
-    fireEvent.input(field, { target: { value: '겨' } })
-    expect(field).toHaveValue('결제')
-    if (method === '버튼') await input.click(screen.getByRole('button', { name: '저장' }))
-    else await input.keyboard(`{${method}>}{Enter}{/${method}}`)
-    await waitFor(() => expect(saved).toEqual([expect.objectContaining({ category: '결제' })]))
-  },
-)
-
-test('분류는 조합 확정 후 새 후보를 보여 주고 강조된 후보와 무관하게 정리한 입력을 단축키로 저장한다', async () => {
+test.each(['저장', '취소'])('분류를 빼고 %s하면 목록 조건과 결과에 맞는 초점을 복원한다', async (action) => {
+  const another = {
+    ...item,
+    id: 'other',
+    key: 'QA-002',
+    name: '다른 검사',
+    categories: [payment],
+    categoryIds: [payment.id],
+  }
+  let categories = [payment]
   let saved: unknown
+  const current = () => ({ categories, categoryIds: categories.map((category) => category.id) })
   server.use(
-    caseDetailResponse(caseOutput),
-    http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([{ ...item, category: '결제' }])),
+    categoriesResponse([payment]),
+    caseDetailResponse({ ...caseOutput, ...current() }),
+    http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([{ ...item, ...current() }, another])),
     http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
       saved = await request.json()
-      return HttpResponse.json(rev2Case)
+      categories = []
+      return HttpResponse.json({ ...rev2Case, ...current() })
     }),
   )
-  const { input } = await openEditor(caseEditor)
-  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
-  await input.click(field)
-  fireEvent.input(field, { target: { value: '😀'.repeat(51) } })
-  expect(screen.getByRole('alert')).toHaveTextContent('50자')
-  expect(screen.getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true')
-  fireEvent.input(field, { target: { value: '  ' + '😀'.repeat(50) } })
-  expect(screen.getByText('비워 두면 분류 없이 저장됩니다.')).toBeVisible()
-  fireEvent.compositionStart(field)
-  fireEvent.input(field, { target: { value: '결' }, isComposing: true })
-  fireEvent.compositionEnd(field, { data: '결' })
-  expect(await screen.findByRole('option', { name: '새 분류 · 결' })).toBeVisible()
-  await input.keyboard('{ArrowDown}{Control>}{Enter}{/Control}')
-  await waitFor(() => expect(saved).toMatchObject({ category: '결' }))
-})
-
-test.each(['저장', '취소'])('분류를 지우고 %s하면 목록 조건과 결과에 맞는 초점을 복원한다', async (action) => {
-  const another = { ...item, id: 'other', key: 'QA-002', name: '다른 검사', category: '계정' }
-  let category: string | null = '계정'
-  server.use(
-    caseDetailResponse({ ...caseOutput, category }),
-    http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([{ ...item, category }, another])),
-    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
-      category = ((await request.json()) as { category: string | null }).category
-      return HttpResponse.json({ ...rev2Case, category })
-    }),
-  )
-  const { input, router } = await openEditor({ ...caseEditor, path: caseEditor.path + '&q=검사&category=name%3A계정' })
-  await input.clear(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  const { input, router } = await openEditor({
+    ...caseEditor,
+    path: `${caseEditor.path}&q=검사&category=${payment.id}`,
+  })
+  await input.click(await screen.findByRole('button', { name: '결제 빼기' }))
   await input.click(screen.getByRole('button', { name: action }))
   await screen.findByRole('link', { name: another.name })
-  expect(router.state.location.search).toMatchObject({ q: '검사', category: 'name:계정' })
+  expect(router.state.location.search).toMatchObject({ q: '검사', category: payment.id })
   if (action === '저장') {
-    expect(category).toBeNull()
+    expect(saved).toMatchObject({ categoryIds: [] })
     expect(screen.getByLabelText('이름 · 키 검색')).toHaveFocus()
   } else {
     expect(screen.getByRole('link', { name: item.name })).toHaveFocus()
   }
 })
 
+test.each(['저장 전에 읽은 목록', '저장 거절 뒤 다시 읽은 목록'])(
+  '%s에서 분류가 삭제됐으면 검색해도 남는 오류로 저장을 막고 태그를 빼면 저장한다',
+  async (when) => {
+    const rejected = when === '저장 거절 뒤 다시 읽은 목록'
+    const bodies: { categoryIds: string[] }[] = []
+    let deleted = !rejected
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/tc-categories`), () =>
+        HttpResponse.json(deleted ? [login] : [payment, login]),
+      ),
+      caseDetailResponse({ ...caseOutput, categories: [payment], categoryIds: [payment.id] }),
+      http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+        bodies.push((await request.json()) as { categoryIds: string[] })
+        if (deleted && bodies.at(-1)?.categoryIds.includes(payment.id)) {
+          return HttpResponse.json<ContractError>(
+            { code: 'CATEGORY_DELETED', reason: 'deleted', retryable: false },
+            { status: 409 },
+          )
+        }
+        if (bodies.length === 1 && rejected) {
+          deleted = true
+          return HttpResponse.json<ContractError>(
+            { code: 'CATEGORY_DELETED', reason: 'deleted', retryable: false },
+            { status: 409 },
+          )
+        }
+        return HttpResponse.json(rev2Case)
+      }),
+    )
+    const { input, router } = await openEditor(caseEditor)
+    const save = screen.getByRole('button', { name: '저장' })
+    await screen.findByRole('button', { name: rejected ? '결제 빼기' : '결제 (삭제됨) 빼기' })
+    await input.click(save)
+    const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+    const message = '분류가 삭제됐습니다. 해당 태그를 빼고 다시 저장하세요.'
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    await screen.findByRole('button', { name: '결제 (삭제됨) 빼기' })
+    expect(field).toHaveFocus()
+    await input.type(field, '로')
+    await input.keyboard('{Escape}')
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    expect(bodies).toHaveLength(rejected ? 1 : 0)
+
+    await input.click(screen.getByRole('button', { name: '결제 (삭제됨) 빼기' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await input.click(save)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+    expect(bodies.at(-1)?.categoryIds).toEqual([])
+  },
+)
+
+test('분류는 10개까지 고르고 한도에서는 고른 분류를 빼는 것만 된다', async () => {
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    id: `c1a7e9d2-4b8f-4f0a-9e2d-6a5b3c1d${String(index).padStart(4, '0')}`,
+    name: `분류${String(index).padStart(2, '0')}`,
+    tcCount: 0,
+  }))
+  const chosen = many.slice(0, 10)
+  server.use(
+    categoriesResponse(many),
+    caseDetailResponse({ ...caseOutput, categories: chosen, categoryIds: chosen.map((category) => category.id) }),
+  )
+  const { input } = await openEditor(caseEditor)
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('최대 10개까지 고를 수 있습니다.')
+  const extra = screen.getByRole('option', { name: '분류10' })
+  expect(extra).toHaveAttribute('aria-disabled', 'true')
+  await input.click(extra)
+  expect(screen.getAllByRole('button', { name: /빼기$/ })).toHaveLength(10)
+
+  await input.click(screen.getByRole('option', { name: '분류00' }))
+  expect(extra).not.toHaveAttribute('aria-disabled')
+  await input.click(extra)
+  expect(screen.getByRole('button', { name: '분류10 빼기' })).toBeVisible()
+})
+
 test.each([
-  ['겨', '결제', true],
-  ['ㄹ', '로그인', false],
-  ['로그이', '로그인', false],
-] as const)('마우스로 %s 조합이 먼저 끝나도 같은 자리에 있던 %s 후보를 저장한다', async (partial, name, pressed) => {
-  let saved: unknown
+  { role: '관리자', isAdmin: true, guidance: '원하는 분류가 없으면 프로젝트 설정(새 탭)에서 추가하세요.', links: 1 },
+  { role: '일반', isAdmin: false, guidance: '원하는 분류가 없으면 관리자에게 요청하세요.', links: 0 },
+] as const)('$role 사용자에게 맞는 분류 추가 안내를 열린 목록에 보인다', async ({ isAdmin, guidance, links }) => {
   server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json({ ...user, isAdmin })),
+    categoriesResponse([payment]),
     caseDetailResponse(),
-    caseListResponse([{ ...item, category: name }]),
-    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
-      saved = await request.json()
-      return HttpResponse.json(rev2Case)
-    }),
   )
   const { input } = await openEditor(caseEditor)
-  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
-  await input.click(field)
-  fireEvent.compositionStart(field)
-  fireEvent.input(field, { target: { value: partial }, isComposing: true })
-  const row = await screen.findByRole('option', { name })
-  if (pressed) fireEvent.pointerDown(row)
-  fireEvent.compositionEnd(field, { data: partial })
-  fireEvent.input(field, { target: { value: partial } })
-  if (!pressed) {
-    expect(screen.getAllByRole('option').map((el) => el.textContent)).toEqual([name, `새 분류 · ${partial}`])
-    fireEvent.pointerDown(row)
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  await waitFor(() => expect(document.body).toHaveTextContent(guidance))
+  const settings = screen.queryAllByRole('link', { name: '프로젝트 설정(새 탭)' })
+  expect(settings).toHaveLength(links)
+  // 새 탭에서 쓰려면 로그인한 탭의 정보를 이어받아야 한다.
+  for (const link of settings) {
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'opener')
+    expect(link).toHaveAttribute('href', `/admin/projects/${project.id}#s-tc-categories`)
   }
-  const first = screen.getAllByRole('option')[0]!
-  fireEvent.pointerUp(first)
-  fireEvent.click(first)
-  fireEvent.input(field, { target: { value: partial } })
-  await input.click(screen.getByRole('button', { name: '저장' }))
-  await waitFor(() => expect(saved).toBeDefined())
-  expect(saved).toMatchObject({ category: name })
 })
 
-test('분류 후보는 완전 일치, 접두어, 나머지 순서로 표시하고 Esc로 닫는다', async () => {
+test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가고 그대로면 직접 옮긴 스크롤을 둔다', async () => {
+  const rows = ['가', '나', '다', '라'].map((name, index) => ({
+    id: `c1a7e9d2-4b8f-4f0a-9e2d-6a5b3c1d${String(index).padStart(4, '0')}`,
+    name,
+    tcCount: 0,
+  }))
+  let categories = rows
+  let requests = 0
   server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => {
+      requests += 1
+      return HttpResponse.json(categories)
+    }),
     caseDetailResponse(),
-    caseListResponse(['가결제', '결제', '결제 확인'].map((category, i) => ({ ...item, id: String(i), category }))),
   )
   const { input } = await openEditor(caseEditor)
-  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
-  await input.type(field, '결제')
-  expect((await screen.findAllByRole('option')).map((row) => row.textContent)).toEqual(['결제', '결제 확인', '가결제'])
-  await input.keyboard('{Escape}')
-  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-  expect(field).toHaveFocus()
-  fireEvent.input(field, { target: { value: '결\0제' } })
-  expect(screen.getByRole('alert')).toHaveTextContent('분류에 사용할 수 없는 문자가 있습니다.')
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  await screen.findByRole('option', { name: '라' })
+  const listbox = screen.getByRole('listbox', { name: '분류 (선택) 후보' })
+  // 한 줄이 32px이고 두 줄만 보이는 목록이다.
+  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === listbox) return new DOMRect(0, 0, 200, 64)
+    const index = [...listbox.children].indexOf(this)
+    return index < 0 ? new DOMRect() : new DOMRect(0, index * 32 - listbox.scrollTop, 200, 32)
+  })
+  try {
+    await input.keyboard('{ArrowDown}')
+    expect(listbox.scrollTop).toBe(0)
+
+    // 가리킨 「가」가 뒤로 밀리는 이름으로 바뀐다.
+    categories = rows.map((row, index) => (index === 0 ? { ...row, name: '하' } : row))
+    visibilityRefetch()
+    await waitFor(() => expect(screen.getByRole('option', { name: '하' })).toBeInTheDocument())
+    expect(listbox.scrollTop).toBe(64)
+
+    listbox.scrollTop = 0
+    const seen = requests
+    visibilityRefetch()
+    await waitFor(() => expect(requests).toBeGreaterThan(seen))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(listbox.scrollTop).toBe(0)
+  } finally {
+    rect.mockRestore()
+  }
 })
 
-test.each(['결제😀', '결제 확인', ''])('후보 선택 뒤 키 이벤트 없이 받은 입력 "%s"을 저장한다', async (value) => {
-  let saved: unknown
+function answer(status: number, body: object) {
+  if (status === 200) return HttpResponse.json(body)
+  return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+}
+
+/** 감춘 폼의 입력과 태그는 보이지도, 조작되지도 않는다. */
+function expectFormWithheld() {
+  for (const field of screen.queryAllByLabelText('이름')) expect(field).not.toBeVisible()
+  expect(screen.queryByRole('button', { name: '결제 빼기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: '분류 (선택)' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^(저장|만들기)$/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+}
+
+test.each([
+  { form: '만들기', refused: '분류와 Tool', path: `/tcs/new?project=${project.key}` },
+  { form: '편집', refused: '분류', path: caseEditor.path },
+  { form: '편집', refused: '상세, 분류, Tool', path: caseEditor.path },
+])(
+  'TC $form 중 $refused 조회가 거절되면 다시 확인될 때까지 폼을 감추고 돌아오면 입력을 되살린다',
+  async ({ refused, path }) => {
+    let status = 200
+    let requests = 0
+    const reply = (name: string, body: object) => {
+      requests += 1
+      return answer(refused.includes(name) ? status : 200, body)
+    }
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/tc-categories`), () => reply('분류', [payment])),
+      http.get(endpoint(`/projects/${project.id}/tools`), () => reply('Tool', [tool])),
+      http.get(endpoint(caseEditor.detailPath), () => reply('상세', caseOutput)),
+    )
+    const { input } = show(path)
+    const name = await screen.findByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '입력하던 이름')
+    await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+    await input.click(await screen.findByRole('option', { name: '결제' }))
+    await input.keyboard('{Escape}')
+    if (path !== caseEditor.path) await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+    await input.clear(screen.getByLabelText('제목'))
+    await input.type(screen.getByLabelText('제목'), '입력하던 단계')
+    await input.click(screen.getByRole('button', { name: '단독 실행 도움말' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+
+    status = 403
+    visibilityRefetch()
+    expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+    await waitFor(expectFormWithheld)
+
+    status = 503
+    const seen = requests
+    visibilityRefetch()
+    await waitFor(() => expect(requests).toBeGreaterThan(seen))
+    expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+    expectFormWithheld()
+
+    status = 200
+    await input.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(screen.getByLabelText('이름')).toBeVisible())
+    expect(screen.getByLabelText('이름')).toHaveValue('입력하던 이름')
+    expect(screen.getByRole('button', { name: '결제 빼기' })).toBeVisible()
+    expect(screen.getByLabelText('제목')).toHaveValue('입력하던 단계')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  },
+)
+
+test('거절된 적 없는 분류 조회 오류에서는 TC 폼의 입력과 태그를 그대로 둔다', async () => {
+  let status = 200
   server.use(
-    caseDetailResponse(),
-    caseListResponse([{ ...item, category: '결제' }]),
-    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
-      saved = await request.json()
-      return HttpResponse.json(rev2Case)
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => answer(status, [payment])),
+    caseDetailResponse({ ...caseOutput, categories: [payment], categoryIds: [payment.id] }),
+  )
+  const { input, queryClient } = await openEditor(caseEditor)
+  await input.type(screen.getByLabelText('이름'), ' 고침')
+  status = 503
+  visibilityRefetch()
+  await waitFor(() => expect(queryClient.getQueryState(['tc-categories', user.id, project.id])?.status).toBe('error'))
+  expect(screen.getByLabelText('이름')).toBeVisible()
+  expect(screen.getByLabelText('이름')).toHaveValue(`${caseOutput.name} 고침`)
+  expect(screen.getByRole('button', { name: '결제 빼기' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '저장' })).toBeVisible()
+})
+
+test('바뀐 내용 보기를 연 채 분류 조회가 거절되면 비교 창을 닫는다', async () => {
+  let status = 200
+  let stale = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => answer(status, [payment])),
+    http.get(endpoint(caseEditor.detailPath), () => HttpResponse.json(stale ? conflictCase : caseOutput)),
+    http.put(endpoint(caseEditor.detailPath), () => {
+      stale = true
+      return HttpResponse.json({ code: 'STALE_REVISION', retryable: false }, { status: 409 })
     }),
   )
   const { input } = await openEditor(caseEditor)
-  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
-  await input.type(field, '결')
-  await input.click(await screen.findByRole('option', { name: '결제' }))
-  fireEvent.input(field, { target: { value } })
-  expect.soft(field).toHaveValue(value)
   await input.click(screen.getByRole('button', { name: '저장' }))
-  await waitFor(() => expect(saved).toBeDefined())
-  expect(saved).toMatchObject({ category: value || null })
+  const compare = await screen.findByRole('button', { name: '바뀐 내용 보기' })
+  await waitFor(() => expect(compare).not.toHaveAttribute('aria-disabled'))
+  await input.click(compare)
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  status = 403
+  visibilityRefetch()
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+test.each(['저장', '덮어쓰기'])('감춘 TC 폼은 %s 요청을 보내지 않는다', async (action) => {
+  let status = 200
+  let puts = 0
+  let stale = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => answer(status, [payment])),
+    http.get(endpoint(caseEditor.detailPath), () => HttpResponse.json(stale ? conflictCase : caseOutput)),
+    http.put(endpoint(caseEditor.detailPath), () => {
+      puts += 1
+      stale = true
+      return HttpResponse.json({ code: 'STALE_REVISION', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const save = screen.getByRole('button', { name: '저장' })
+  const form = save.closest('form')!
+  if (action === '덮어쓰기') {
+    await input.click(save)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '내 수정으로 덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
+    )
+  }
+  const sent = puts
+  status = 403
+  visibilityRefetch()
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+
+  // 감춘 폼에 남은 버튼과 제출 처리기를 직접 부른다.
+  if (action === '저장') fireEvent.submit(form)
+  else fireEvent.click(within(form).getByText('내 수정으로 덮어쓰기'))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(puts).toBe(sent)
 })

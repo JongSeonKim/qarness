@@ -13,6 +13,7 @@ _COLLECTIONS = {
     'ProjectList': TypeAdapter(list[catalog.ProjectView]),
     'ManagedProjectList': TypeAdapter(list[catalog.ManagedProject]),
     'CaseList': TypeAdapter(list[catalog.CatalogItem]),
+    'CategoryList': TypeAdapter(list[catalog.CategoryItem]),
     'ToolList': TypeAdapter(list[catalog.ToolListItem]),
     'UserAccessList': TypeAdapter(list[catalog.UserAccess]),
 }

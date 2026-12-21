@@ -383,8 +383,15 @@ class Console:
             key: self.request('POST', path + '/tools', 201, 'tool_failed', body=tool)['id']
             for key, tool in examples['tools'].items()
         }
+        categories = {
+            key: self.request('POST', path + '/tc-categories', 201, 'category_failed', body={'name': name})['id']
+            for key, name in examples['categories'].items()
+        }
         for case in examples['testCases']:
-            body = case | {'toolIds': [tools[key] for key in case['toolIds']]}
+            body = case | {
+                'toolIds': [tools[key] for key in case['toolIds']],
+                'categoryIds': [categories[key] for key in case.get('categoryIds', [])],
+            }
             self.request('POST', path + '/test-cases', 201, 'tc_failed', body=body)
 
 

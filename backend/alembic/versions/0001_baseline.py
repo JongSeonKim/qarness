@@ -276,10 +276,6 @@ def upgrade() -> None:
         sa.Column('revision', sa.Integer(), nullable=False),
         sa.Column('name', sa.Text(), nullable=False),
         sa.Column('outline_markdown', sa.Text(), nullable=False),
-        sa.Column('category', sa.Text(), nullable=True),
-        sa.CheckConstraint(
-            'category IS NULL OR char_length(category) BETWEEN 1 AND 50', name='ck_tc_revision_category'
-        ),
         sa.Column('exclusive_run', sa.Boolean(), nullable=False),
         sa.Column('created_by', sa.Uuid(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
@@ -350,6 +346,54 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(['tool_id', 'tool_revision'], ['tool_revision.tool_id', 'tool_revision.revision']),
         sa.PrimaryKeyConstraint('tc_id', 'revision', 'tool_id'),
+    )
+    op.create_table(
+        'tc_category',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('name_key', sa.Text(), nullable=False),
+        sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint('char_length(name) BETWEEN 1 AND 50', name='ck_tc_category_name'),
+        sa.CheckConstraint("name_key <> ''", name='ck_tc_category_name_key'),
+        sa.ForeignKeyConstraint(
+            ['project_id'],
+            ['project.id'],
+        ),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('project_id', 'id'),
+    )
+    op.create_index(
+        'uq_tc_category_active_name',
+        'tc_category',
+        ['project_id', 'name_key'],
+        unique=True,
+        postgresql_where=sa.text('deleted_at IS NULL'),
+    )
+    op.create_table(
+        'tc_revision_category',
+        sa.Column('project_id', sa.Uuid(), nullable=False),
+        sa.Column('tc_id', sa.Uuid(), nullable=False),
+        sa.Column('revision', sa.Integer(), nullable=False),
+        sa.Column('category_id', sa.Uuid(), nullable=False),
+        sa.Column('category_name_at_save', sa.Text(), nullable=False),
+        sa.CheckConstraint('char_length(category_name_at_save) BETWEEN 1 AND 50', name='ck_tc_revision_category_name'),
+        sa.ForeignKeyConstraint(
+            ['project_id', 'category_id'],
+            ['tc_category.project_id', 'tc_category.id'],
+        ),
+        sa.ForeignKeyConstraint(
+            ['project_id', 'tc_id'],
+            ['tc.project_id', 'tc.id'],
+        ),
+        sa.ForeignKeyConstraint(
+            ['tc_id', 'revision'],
+            ['tc_revision.tc_id', 'tc_revision.revision'],
+        ),
+        sa.PrimaryKeyConstraint('tc_id', 'revision', 'category_id'),
+    )
+    op.create_index(
+        'ix_tc_revision_category_usage', 'tc_revision_category', ['project_id', 'category_id', 'tc_id', 'revision']
     )
     op.add_column('project', sa.Column('sut_targets_version', sa.Integer(), server_default='0', nullable=False))
     op.add_column('project', sa.Column('last_tc_no', sa.Integer(), server_default='0', nullable=False))
@@ -521,6 +565,8 @@ def downgrade() -> None:
     op.drop_table('proposal')
     op.drop_column('project', 'last_tc_no')
     op.drop_column('project', 'sut_targets_version')
+    op.drop_table('tc_revision_category')
+    op.drop_table('tc_category')
     op.drop_table('tc_revision_tool')
     op.drop_table('tc_revision_step')
     op.drop_table('tool_revision')
@@ -591,6 +637,8 @@ def seed_instance() -> None:
 - 프로젝트 범위에서 지침과 기존 TC·Tool의 기준 리비전을 먼저 읽는다.
 - TC에는 검증 목적, 사전 조건, 실행 단계별 기대 결과와 필요한 증거를 적는다.
 - 기존 리비전과 단계의 대응을 보존하고, 수정 사유와 함께 변경을 제안한다.
+- TC 분류는 `tc_category_list`로 같은 프로젝트의 목록을 읽고 `replacement.categoryIds`에 ID로 지정한다.
+  원하는 분류가 없으면 만들지 말고 관리자에게 요청한다.
 - 비밀값을 제안, 명령, 출력이나 증거에 기록하지 않는다. 변경 결정은 사람이 내린다.
 """,
     }

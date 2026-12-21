@@ -1,8 +1,9 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import projects, test_cases
+from backend.app.catalog.service import categories, projects, test_cases
 from backend.app.console.crud import changes as changes_crud
+from backend.app.console.schema.catalog import CategoryRef
 from backend.app.console.schema.rounds import (
     AddCases,
     Assignee,
@@ -51,12 +52,18 @@ async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID)
     candidates = await accounts.eligible_readers(db, project_id)
     targets = await projects.list_targets(db, project_id)
     labels = await test_cases.case_labels(db, project_id)
+    selected = await test_cases.head_category_ids(db, project_id)
     return RoundOptions(
         can_write_rounds=writable,
         defaults_revision=project.sut_targets_version,
         sut_urls={t.name: t.url for t in targets} or None,
         assignee_candidates=_team(candidates, list(candidates)),
-        cases=[RoundOption(tc_id=tc, tc_key=key, name=name, category=category) for tc, key, name, category in labels],
+        cases=[
+            RoundOption(tc_id=tc, tc_key=key, name=name, category_ids=selected.get(tc, [])) for tc, key, name in labels
+        ],
+        categories=[
+            CategoryRef(id=item.id, name=item.name) for item in await categories.list_categories(db, project_id)
+        ],
     )
 
 
@@ -90,7 +97,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         ids = await rounds.case_ids(db, project_id, query.round_id)
         items[0].cases = [
             RoundCaseItem(tc_id=tc, tc_key=key, name=name)
-            for tc, key, name, _ in await test_cases.case_labels(db, project_id, ids)
+            for tc, key, name in await test_cases.case_labels(db, project_id, ids)
         ]
     return ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
 

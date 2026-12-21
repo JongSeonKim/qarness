@@ -1,4 +1,4 @@
-import type { QueryKey } from '@tanstack/react-query'
+import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { Clock, TriangleAlert } from 'lucide-react'
 import { type MouseEvent, type ReactNode, useRef } from 'react'
 
@@ -20,11 +20,11 @@ interface CatalogEditQuery {
   refetch: (options?: { cancelRefetch?: boolean }) => Promise<unknown>
 }
 
-function EditLoadingNotice() {
+export function EditLoadingNotice() {
   return <EmptyNotice icon={Clock} title="불러오는 중" role="status" bordered={false} />
 }
 
-function EditFailureNotice({ onRetry }: { onRetry: (event: MouseEvent<HTMLButtonElement>) => void }) {
+export function EditFailureNotice({ onRetry }: { onRetry: (event: MouseEvent<HTMLButtonElement>) => void }) {
   return (
     <EmptyNotice
       icon={TriangleAlert}
@@ -44,13 +44,17 @@ export function CatalogEditLookup<T>({
   query,
   queryKey,
   item,
+  keepInput = false,
   renderForm,
 }: {
   query: CatalogEditQuery
   queryKey: QueryKey
   item: T | undefined
-  renderForm: (item: T) => ReactNode
+  /** 접근이 거절되면 폼을 없애지 않고 감춰, 다시 확인된 뒤 입력하던 값을 되살린다. */
+  keepInput?: boolean
+  renderForm: (item: T, withheld: boolean) => ReactNode
 }) {
+  const client = useQueryClient()
   const container = useRef<HTMLDivElement>(null)
   const refusal = refusalNotice(query.error)
   const { blocked } = useAccessBlocked(queryKey, query)
@@ -58,16 +62,34 @@ export function CatalogEditLookup<T>({
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void query.refetch({ cancelRefetch: false })
+    // 감춘 폼에서 함께 실패한 조회도 같이 다시 읽는다.
+    if (keepInput)
+      void client.refetchQueries(
+        { type: 'active', predicate: (other) => other.state.status === 'error' },
+        { cancelRefetch: false },
+      )
     container.current?.focus()
   }
 
+  let notice: ReactNode = null
+  if (refusal) notice = <CatalogRefusalNotice error={query.error} />
+  else if (blocked)
+    notice = query.isError && !query.isFetching ? <EditFailureNotice onRetry={retry} /> : <EditLoadingNotice />
+
   let content: ReactNode
-  if (refusal) {
-    content = <CatalogRefusalNotice error={query.error} />
-  } else if (blocked) {
-    content = query.isError && !query.isFetching ? <EditFailureNotice onRetry={retry} /> : <EditLoadingNotice />
+  if (keepInput && item !== undefined) {
+    content = (
+      <>
+        {notice}
+        <div hidden={!!notice} className="contents">
+          {renderForm(item, !!notice)}
+        </div>
+      </>
+    )
+  } else if (notice) {
+    content = notice
   } else if (item !== undefined) {
-    content = renderForm(item)
+    content = renderForm(item, false)
   } else if (query.isFetching || (query.data === undefined && !query.isError)) {
     content = <EditLoadingNotice />
   } else if (query.isError) {

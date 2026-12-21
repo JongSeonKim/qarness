@@ -1,14 +1,12 @@
-import asyncio
 import json
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import pytest
 
-from sqlalchemy import event, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import event, select, update
 
 from backend.app.catalog.model import Project, ProjectDeletion, SutTarget
 from backend.app.catalog.model import TestCase as CaseHead
@@ -216,7 +214,11 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         empty_project = await client.get(second_url, headers=admin)
         assert empty_project.status_code == 200
         assert empty_project.json()['tcCount'] == 0
-        hidden = await client.post(f'{second_url}/test-cases', headers=admin, json=case_input | {'category': 'Private'})
+        private = await client.post(f'{second_url}/tc-categories', headers=admin, json={'name': 'Private'})
+        assert_contract_error(await client.get(f'{second_url}/tc-categories', headers=member), 404, 'NOT_FOUND')
+        hidden = await client.post(
+            f'{second_url}/test-cases', headers=admin, json=case_input | {'categoryIds': [private.json()['id']]}
+        )
         for suffix in ('', '/' + hidden.json()['id']):
             denied = await client.get(f'{second_url}/test-cases{suffix}', headers=member)
             assert_contract_error(denied, 404, 'NOT_FOUND')
@@ -404,12 +406,12 @@ def _assert_catalog_lists(
     by_key = {row['key']: row for row in case_rows}
     expected_cases = {
         tc_key: (name, revision)
-        for project, tc_key, name, revision, head, _at, _references in revisions
+        for project, tc_key, name, revision, head, _at, _references, _categories in revisions
         if project == fixture['project'] and revision == head
     }
     for key, (revision, created_at) in stored.items():
         row = by_key[key]
-        assert set(row) == {'id', 'key', 'name', 'revision', 'tools', 'updatedAt', 'category'}
+        assert set(row) == {'id', 'key', 'name', 'revision', 'tools', 'updatedAt', 'categoryIds', 'categories'}
         assert (row['name'], row['revision']) == expected_cases[key]
         assert row['revision'] == revision
         assert row['updatedAt'].endswith('Z')
@@ -420,7 +422,7 @@ def _assert_catalog_lists(
         assert [tool['name'] for tool in by_key[key]['tools']] == names
 
     symbols_by_project: dict[str, set[str]] = {}
-    for project, _tc_key, _name, _revision, _head, _at, references in revisions:
+    for project, _tc_key, _name, _revision, _head, _at, references, _categories in revisions:
         symbols_by_project.setdefault(project, set()).update(symbol for symbol, _ in references)
     expected_tool_counts = {
         tool_names[symbol][max(tool_names[symbol])]: fixture['counts'][symbol]
@@ -443,6 +445,62 @@ def _assert_catalog_lists(
     assert [(row['name'], row['usedByTcCount']) for row in other_tool_rows] == [('외부', 1)]
 
 
+def _listed_case_body(name: str, tool_ids: list[str]) -> dict[str, Any]:
+    return {
+        'name': name,
+        'outlineMarkdown': '',
+        'exclusiveRun': False,
+        'steps': [{'title': '열기', 'bodyMarkdown': '연다.'}],
+        'toolIds': tool_ids,
+    }
+
+
+def _listed_tool_body(name: str) -> dict[str, Any]:
+    return {'name': name, 'purpose': '용도', 'requiresBrowserSession': False, 'bodyMarkdown': f'{name} 방법'}
+
+
+async def _pin_saved_times(
+    isolated_db: async_sessionmaker[AsyncSession], case_ids: dict[tuple[str, str], str], revisions: list[list[Any]]
+) -> None:
+    async with isolated_db.begin() as db:
+        for project_label, tc_key, _name, revision, _head, at, _references, _categories in revisions:
+            await db.execute(
+                update(CaseRevision)
+                .where(CaseRevision.tc_id == UUID(case_ids[project_label, tc_key]), CaseRevision.revision == revision)
+                .values(created_at=datetime.fromisoformat(at))
+            )
+
+
+async def _create_fixture_categories(
+    client: httpx.AsyncClient, admin: dict[str, str], fixture: dict[str, Any], owner_label: str, project_id: str
+) -> dict[str, str]:
+    created: dict[str, str] = {}
+    for owner, symbol, name in fixture['categories']:
+        if owner == owner_label:
+            url = f'{API}/projects/{project_id}/tc-categories'
+            response = await client.post(url, headers=admin, json={'name': name})
+            assert response.status_code == 201
+            created[symbol] = response.json()['id']
+    return created
+
+
+def _assert_list_categories(
+    fixture: dict[str, Any], category_ids: dict[str, str], cases: list[dict[str, Any]], choices: list[dict[str, Any]]
+) -> None:
+    assert {row['id']: (row['name'], row['tcCount']) for row in choices} == {
+        category_ids[choice['id']]: (choice['name'], choice['tcCount']) for choice in fixture['choices']
+    }
+    names = {category_ids[symbol]: name for _owner, symbol, name in fixture['categories']}
+    selected = {
+        tc_key: sorted(category_ids[symbol] for symbol in categories)
+        for project, tc_key, _name, revision, head, _at, _references, categories in fixture['revisions']
+        if project == fixture['project'] and revision == head
+    }
+    for row in cases:
+        assert row['categoryIds'] == selected[row['key']]
+        assert row['categories'] == [{'id': item, 'name': names[item]} for item in selected[row['key']]]
+
+
 async def test_catalog_lists_follow_contract_fixture(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -457,22 +515,7 @@ async def test_catalog_lists_follow_contract_fixture(
     case_ids: dict[tuple[str, str], str] = {}
     case_revisions: dict[tuple[str, str], int] = {}
 
-    def case_body(name: str, tool_ids_for_case: list[str]) -> dict:
-        return {
-            'name': name,
-            'outlineMarkdown': '',
-            'exclusiveRun': False,
-            'steps': [{'title': '열기', 'bodyMarkdown': '연다.'}],
-            'toolIds': tool_ids_for_case,
-        }
-
-    def tool_body(name: str) -> dict:
-        return {
-            'name': name,
-            'purpose': '용도',
-            'requiresBrowserSession': False,
-            'bodyMarkdown': f'{name} 방법',
-        }
+    category_ids: dict[str, str] = {}
 
     async def ensure_tool(client: httpx.AsyncClient, project_label: str, symbol: str, revision: int) -> str:
         key = (project_label, symbol)
@@ -480,7 +523,7 @@ async def test_catalog_lists_follow_contract_fixture(
             created = await client.post(
                 f'{API}/projects/{project_ids[project_label]}/tools',
                 headers=admin,
-                json=tool_body(tool_names[symbol][1]),
+                json=_listed_tool_body(tool_names[symbol][1]),
             )
             assert created.status_code == 201
             tool_ids[key] = created.json()['id']
@@ -490,14 +533,14 @@ async def test_catalog_lists_follow_contract_fixture(
             updated = await client.put(
                 f'{API}/projects/{project_ids[project_label]}/tools/{tool_ids[key]}',
                 headers=admin,
-                json=tool_body(tool_names[symbol][next_revision]) | {'expectedRevision': next_revision - 1},
+                json=_listed_tool_body(tool_names[symbol][next_revision]) | {'expectedRevision': next_revision - 1},
             )
             assert updated.status_code == 200
             tool_revisions[key] = updated.json()['revision']
         return tool_ids[key]
 
     async with client_for_console() as client:
-        for project_label, tc_key, name, revision, _head, _at, references in revisions:
+        for project_label, tc_key, name, revision, _head, _at, references, categories in revisions:
             if project_label not in project_ids:
                 project_key = tc_key.split('-', 1)[0]
                 created_project = await client.post(
@@ -505,11 +548,16 @@ async def test_catalog_lists_follow_contract_fixture(
                 )
                 assert created_project.status_code == 201
                 project_ids[project_label] = created_project.json()['id']
+                category_ids |= await _create_fixture_categories(
+                    client, admin, fixture, project_label, project_ids[project_label]
+                )
             referenced_ids = [
                 await ensure_tool(client, project_label, symbol, tool_revision) for symbol, tool_revision in references
             ]
             case_key = (project_label, tc_key)
-            body = case_body(name, referenced_ids)
+            body: dict[str, Any] = _listed_case_body(name, referenced_ids) | {
+                'categoryIds': [category_ids[symbol] for symbol in categories]
+            }
             if case_key not in case_ids:
                 created_case = await client.post(
                     f'{API}/projects/{project_ids[project_label]}/test-cases', headers=admin, json=body
@@ -529,16 +577,7 @@ async def test_catalog_lists_follow_contract_fixture(
                 case_revisions[case_key] = updated_case.json()['revision']
             assert case_revisions[case_key] == revision
 
-        async with isolated_db.begin() as db:
-            for project_label, tc_key, _name, revision, _head, at, _references in revisions:
-                await db.execute(
-                    update(CaseRevision)
-                    .where(
-                        CaseRevision.tc_id == UUID(case_ids[project_label, tc_key]),
-                        CaseRevision.revision == revision,
-                    )
-                    .values(created_at=datetime.fromisoformat(at))
-                )
+        await _pin_saved_times(isolated_db, case_ids, revisions)
 
         project_a = project_ids[fixture['project']]
         cases_response = await client.get(f'{API}/projects/{project_a}/test-cases', headers=admin)
@@ -546,6 +585,7 @@ async def test_catalog_lists_follow_contract_fixture(
         other_project = next(label for label in project_ids if label != fixture['project'])
         other_cases = await client.get(f'{API}/projects/{project_ids[other_project]}/test-cases', headers=admin)
         other_tools = await client.get(f'{API}/projects/{project_ids[other_project]}/tools', headers=admin)
+        choices = await client.get(f'{API}/projects/{project_a}/tc-categories', headers=admin)
 
     assert cases_response.status_code == 200
     assert tools_response.status_code == 200
@@ -561,6 +601,7 @@ async def test_catalog_lists_follow_contract_fixture(
             .order_by(CaseHead.key, CaseHead.id)
         )
         stored = {key: (revision, created_at) for key, revision, created_at in stored_rows}
+    _assert_list_categories(fixture, category_ids, cases_response.json(), choices.json())
     _assert_catalog_lists(
         fixture,
         stored,
@@ -651,6 +692,8 @@ async def test_catalog_list_query_count_is_constant(
         ]
         root = f'{API}/projects/{project_id}'
         first_tool = (await client.post(f'{root}/tools', headers=admin, json=tool_input)).json()['id']
+        category = (await client.post(f'{root}/tc-categories', headers=admin, json={'name': '주문'})).json()['id']
+        case_input = case_input | {'categoryIds': [category]}
         created = await client.post(f'{root}/test-cases', headers=admin, json=case_input | {'toolIds': [first_tool]})
         assert created.status_code == 201
 
@@ -680,98 +723,3 @@ async def test_catalog_list_query_count_is_constant(
         ]
         assert many_case_count == one_case_count
         assert many_tool_count == one_tool_count
-
-
-async def test_category_versions_and_races(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Race two writers behind a project lock, then compare current and historical categories."""
-    admin = await issue_session_headers(isolated_db, administrator)
-    body = {
-        'name': '확인',
-        'exclusiveRun': False,
-        'outlineMarkdown': '',
-        'steps': [{'title': '열기', 'bodyMarkdown': ''}],
-    }
-    async with client_for_console() as client:
-
-        async def create_project(key: str) -> str:
-            project = await client.post(f'{API}/projects', headers=admin, json={'key': key, 'name': key})
-            return project.json()['id']
-
-        project_id = await create_project('QA')
-        root = f'{API}/projects/{project_id}/test-cases'
-        outside = f'{API}/projects/{await create_project("QB")}/test-cases'
-        other = await client.post(outside, headers=admin, json=body | {'category': 'Qa 도구'})
-        assert other.status_code == 201
-        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
-            async with isolated_db.begin() as lock:
-                await lock.execute(select(Project).where(Project.id == UUID(project_id)).with_for_update())
-                pid = await lock.scalar(text('select pg_backend_pid()'))
-                requests = [
-                    group.create_task(client.post(root, headers=admin, json=body | {'category': value}))
-                    for value in (' QA  도구 ', 'qa 도구')
-                ]
-                while True:
-                    if await lock.scalar(
-                        text(
-                            'select exists(select from pg_locks where not granted '
-                            'and :pid = any(pg_blocking_pids(pid)))'
-                        ),
-                        {'pid': pid},
-                    ):
-                        break
-                    await asyncio.sleep(0.01)
-        one, two = [task.result().json() for task in requests]
-        assert one['category'] == two['category'] and one['category'] in ('QA 도구', 'qa 도구')
-        assert [row['category'] for row in (await client.get(outside, headers=admin)).json()] == ['Qa 도구']
-        url = f'{root}/{one["id"]}'
-        edit = body | {'steps': one['steps'], 'expectedRevision': 1}
-        for patch in ({}, {'category': 'qA 도구'}):
-            assert (await client.put(url, headers=admin, json=edit | patch)).json() == one
-        for bad in ('가' * 51, 'a\x00', [], 123):
-            assert_contract_error(
-                await client.put(url, headers=admin, json=edit | {'category': bad}), 422, 'INVALID_PAYLOAD'
-            )
-        changed = await client.put(url, headers=admin, json=edit | {'category': '  ' + '가' * 50 + '  '})
-        assert changed.json()['category'] == '가' * 50
-        assert_contract_error(
-            await client.put(url, headers=admin, json=edit | {'category': None}), 409, 'STALE_REVISION'
-        )
-        removed = await client.put(url, headers=admin, json=edit | {'category': '  ', 'expectedRevision': 2})
-        assert removed.json()['category'] is None and removed.json()['revision'] == 3
-        assert (await client.get(url + '?rev=2', headers=admin)).json()['category'] == '가' * 50
-        assert {row['category'] for row in (await client.get(root, headers=admin)).json()} == {None, one['category']}
-    with pytest.raises(IntegrityError, match='ck_tc_revision_category'):
-        async with isolated_db.begin() as db:
-            # Check category length independently of HTTP validation.
-            await db.execute(update(CaseRevision).values(category=''))
-
-
-@pytest.mark.parametrize(('current', 'fields', 'expected', 'changed'), CASES['case_categories'])
-async def test_case_categories(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    current: str | None,
-    fields: dict[str, str | None],
-    expected: str | None,
-    *,
-    changed: bool,
-) -> None:
-    """Apply the category vectors against a project with an active spelling."""
-    headers = await issue_session_headers(isolated_db, administrator)
-    body = {
-        'name': '확인',
-        'exclusiveRun': False,
-        'outlineMarkdown': '',
-        'steps': [{'title': '열기', 'bodyMarkdown': ''}],
-    }
-    async with client_for_console() as client:
-        project = await client.post(f'{API}/projects', headers=headers, json={'key': 'QA', 'name': 'QA'})
-        root = f'{API}/projects/{project.json()["id"]}/test-cases'
-        active = await client.post(root, headers=headers, json=body | {'category': 'QA 도구'})
-        assert active.status_code == 201
-        created = (await client.post(root, headers=headers, json=body | {'category': current})).json()
-        edit = body | {'steps': created['steps'], 'expectedRevision': 1} | fields
-        response = await client.put(f'{root}/{created["id"]}', headers=headers, json=edit)
-        assert response.status_code == 200
-        assert response.json()['category'] == expected
-        assert response.json()['revision'] == (2 if changed else 1)

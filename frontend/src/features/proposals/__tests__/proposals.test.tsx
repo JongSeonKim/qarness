@@ -76,6 +76,8 @@ const decidedProposal: Proposal = {
   applied: null,
 }
 const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/projects'), () => HttpResponse.json([project, otherProject])),
 )
@@ -1286,7 +1288,8 @@ const toolListItem = (id: string, name: string): ToolListItem => ({
   usedByTcCount: 0,
 })
 const tcReplacement = {
-  category: '판촉',
+  categories: [{ id: 'ffffffff-ffff-4fff-8fff-fffffffffff1', name: '판촉' }],
+  categoryIds: ['ffffffff-ffff-4fff-8fff-fffffffffff1'],
   name: '장바구니 할인 한도 확인',
   outlineMarkdown: '할인 한도를 넘긴 장바구니의 최종 금액을 확인합니다.',
   exclusiveRun: true,
@@ -1330,7 +1333,7 @@ test('새 TC는 만들 내용과 참조 Tool, 승인 안내를 보여 주고 거
   expect(screen.getByText(tcCreate.reason)).toBeVisible()
   expect(screen.getByRole('heading', { name: '만들 내용' })).toBeVisible()
   expect(screen.getByText(tcReplacement.name)).toBeVisible()
-  expect(screen.getByText('분류').parentElement).toHaveTextContent('분류 · 판촉')
+  expect(within(screen.getByRole('list', { name: '분류' })).getByRole('listitem')).toHaveTextContent('판촉')
   expect(screen.getByText('단독 실행 · 예')).toBeVisible()
   expect(await screen.findByText('참조 Tool · 로그인 도구, 결제 도구')).toBeVisible()
   expect(screen.getByText(tcReplacement.outlineMarkdown)).toBeVisible()
@@ -1346,6 +1349,135 @@ test('새 TC는 만들 내용과 참조 Tool, 승인 안내를 보여 주고 거
       .getAllByRole('button')
       .map((button) => button.textContent),
   ).toEqual(['거절', '승인'])
+})
+
+test.each([
+  { state: '삭제', current: [], disabled: true, note: '삭제된 분류가 있어 승인할 수 없습니다. 판촉' },
+  {
+    state: '이름 변경',
+    current: [{ id: tcReplacement.categoryIds[0], name: '할인', tcCount: 0 }],
+    disabled: false,
+    note: '제출 당시 판촉 → 현재 할인',
+  },
+])('제안한 분류의 $state 상태를 알리고 승인 가능 여부를 맞춘다', async ({ current, disabled, note }) => {
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.json(current)),
+  )
+  show(`/proposals/${proposalId}`)
+  await waitFor(() => expect(document.body).toHaveTextContent(note))
+  const approve = within(decisionCard()).getByRole('button', { name: '승인' })
+  if (disabled) expect(approve).toBeDisabled()
+  else expect(approve).toBeEnabled()
+  expect(within(decisionCard()).getByRole('button', { name: '거절' })).toBeEnabled()
+})
+
+test('TC 승인이 기준 리비전 충돌로 거절되면 분류를 다시 읽어 삭제 사유도 함께 알린다', async () => {
+  const steps = tcReplacement.steps.map((step, index) => ({ ...step, stepNo: index + 1 }))
+  const base = { ...tcReplacement, steps, id: 'tc-1', key: 'TC-104', revision: 1 }
+  const tcUpdate: Proposal = {
+    ...tcCreate,
+    operation: 'update',
+    targetId: 'tc-1',
+    targetKey: 'TC-104',
+    baseRevision: 1,
+    base,
+    current: base,
+  }
+  let moved = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json(moved ? { ...tcUpdate, current: { ...base, revision: 2 } } : tcUpdate),
+    ),
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () =>
+      HttpResponse.json(moved ? [] : [{ ...tcReplacement.categories[0], tcCount: 1 }]),
+    ),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      moved = true
+      return HttpResponse.json({ code: 'STALE_REVISION', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  const approve = await screen.findByRole('button', { name: '승인' })
+  await waitFor(() => expect(approve).toBeEnabled())
+  await input.click(approve)
+  const card = within(decisionCard())
+  expect(await card.findByText('삭제된 분류가 있어 승인할 수 없습니다. 판촉')).toBeVisible()
+  expect(card.getByText('기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.')).toBeVisible()
+  expect(approve).toBeDisabled()
+})
+
+test.each(['조회 중', '조회 실패'])(
+  '제안한 분류를 확인하기 전에는 승인할 수 없고 거절은 할 수 있다 (%s)',
+  async (state) => {
+    const held = holdResponse()
+    let fail = state === '조회 실패'
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+      http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
+      http.get(endpoint(`/projects/${project.id}/tc-categories`), async () => {
+        if (fail) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+        if (state === '조회 중') await held.pending
+        return HttpResponse.json([{ ...tcReplacement.categories[0], tcCount: 1 }])
+      }),
+    )
+    const { input } = show(`/proposals/${proposalId}`)
+    const approve = await screen.findByRole('button', { name: '승인' })
+    const card = within(decisionCard())
+    if (state === '조회 중') expect(await card.findByText('분류를 불러오는 중')).toBeVisible()
+    else expect(await card.findByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
+    expect(approve).toBeDisabled()
+    expect(card.getByRole('button', { name: '거절' })).toBeEnabled()
+    if (state === '조회 중') held.release()
+    else {
+      fail = false
+      await input.click(card.getByRole('button', { name: '다시 시도' }))
+    }
+    await waitFor(() => expect(approve).toBeEnabled())
+  },
+)
+
+test('분류 조회가 거절되면 뒤이은 일시 오류에도 읽어 둔 현재 분류 이름을 보이지 않는다', async () => {
+  let status = 200
+  let requests = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => {
+      requests += 1
+      if (status === 200) return HttpResponse.json([{ ...tcReplacement.categories[0], name: '할인', tcCount: 0 }])
+      return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+    }),
+  )
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByText('제출 당시 판촉 → 현재 할인')).toBeVisible()
+  for (const next of [403, 503]) {
+    status = next
+    const seen = requests
+    refetchOnFocus()
+    await waitFor(() => expect(requests).toBeGreaterThan(seen))
+    expect(await within(decisionCard()).findByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
+    expect(screen.queryByText('할인')).not.toBeInTheDocument()
+    expect(screen.queryByText(/현재 할인$/)).not.toBeInTheDocument()
+    expect(within(decisionCard()).getByRole('button', { name: '승인' })).toBeDisabled()
+  }
+})
+
+test('분류가 없는 TC 제안은 분류를 읽지 못해도 승인할 수 있다', async () => {
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json<Proposal>({ ...tcCreate, replacement: { ...tcReplacement, categories: [], categoryIds: [] } }),
+    ),
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () =>
+      HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 }),
+    ),
+  )
+  const { queryClient } = show(`/proposals/${proposalId}`)
+  await waitFor(() => expect(queryClient.getQueryState(['tc-categories', user.id, project.id])?.status).toBe('error'))
+  expect(screen.getByRole('button', { name: '승인' })).toBeEnabled()
+  expect(within(decisionCard()).queryByRole('alert')).not.toBeInTheDocument()
 })
 
 test('참조 Tool 목록을 읽지 못해도 새 TC 제안과 참조 ID를 보여 준다', async () => {
@@ -1486,7 +1618,8 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
     name: '환불 이력 조회',
     reason: '환불 이력 조회 기준을 제안합니다.',
     replacement: {
-      category: '환불',
+      categories: [{ id: 'ffffffff-ffff-4fff-8fff-fffffffffff2', name: '환불' }],
+      categoryIds: ['ffffffff-ffff-4fff-8fff-fffffffffff2'],
       name: '환불 이력 조회',
       outlineMarkdown: '환불 이력을 조회한다.',
       exclusiveRun: false,
@@ -1494,7 +1627,8 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
       toolIds: [],
     },
     base: {
-      category: '환불',
+      categories: [{ id: 'ffffffff-ffff-4fff-8fff-fffffffffff2', name: '환불' }],
+      categoryIds: ['ffffffff-ffff-4fff-8fff-fffffffffff2'],
       id: applied.id,
       key: 'TC-107',
       name: '환불 이력 조회',
@@ -1505,7 +1639,8 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
       toolIds: [],
     },
     current: {
-      category: '환불',
+      categories: [{ id: 'ffffffff-ffff-4fff-8fff-fffffffffff2', name: '환불' }],
+      categoryIds: ['ffffffff-ffff-4fff-8fff-fffffffffff2'],
       id: applied.id,
       key: 'TC-107',
       name: '환불 이력 조회',
@@ -1585,7 +1720,8 @@ test('기존 TC 제안은 새 단계 둘과 지운 단계, 바뀐 순서를 변�
     { stepNo: 2, title: '둘째 단계', bodyMarkdown: '둘째 본문' },
   ]
   const saved = {
-    category: null,
+    categoryIds: [],
+    categories: [],
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1686,7 +1822,8 @@ const malformedCaseRow: Proposal = {
     toolIds: [1, null],
   },
   base: {
-    category: null,
+    categoryIds: [],
+    categories: [],
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1697,7 +1834,8 @@ const malformedCaseRow: Proposal = {
     toolIds: [],
   },
   current: {
-    category: null,
+    categoryIds: [],
+    categories: [],
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1756,7 +1894,8 @@ test('TC 비교는 참조 Tool 목록을 읽지 못해도 ID로 비교를 보여
 
 test('기준이 바뀐 대기 제안은 두 비교 기준을 오가도 요청과 초점, 스크롤을 바꾸지 않는다', async () => {
   const saved = (revision: number, outlineMarkdown: string) => ({
-    category: null,
+    categoryIds: [],
+    categories: [],
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',

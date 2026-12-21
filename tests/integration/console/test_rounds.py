@@ -1,5 +1,6 @@
 import asyncio
 
+from dataclasses import replace
 from uuid import UUID, uuid4
 
 import pytest
@@ -9,7 +10,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.catalog.model.projects import SutTarget
-from backend.app.catalog.service import projects, test_cases
+from backend.app.catalog.service import categories, projects, test_cases
 from backend.app.console.service import user_access
 from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase
 from backend.app.execution.service import rounds
@@ -50,11 +51,12 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
         user = await add_human(db, email='one@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=user, project_id=project))
         other = await projects.create_project(db, key='ZZ', name='Other')
+        category = await categories.create_category(db, project, 'Auth')
         content = test_cases.CaseContent(
-            'Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), (), category='Auth'
+            'Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), (), category_ids=(category.id,)
         )
         tc = await test_cases.create_case(db, project, content, actor_id=administrator)
-        foreign = await test_cases.create_case(db, other.id, content, actor_id=administrator)
+        foreign = await test_cases.create_case(db, other.id, replace(content, category_ids=()), actor_id=administrator)
         ref = (await db.get_one(SutTarget, (project, 'web'))).test_account_ref
     headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'same'}
     second = await issue_session_headers(isolated_db, user)
@@ -62,7 +64,10 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
     async with client_for_console() as client:
         options = await client.get(path + '/round-options', headers=headers)
         assert options.json()['canWriteRounds'] is True
-        assert options.json()['cases'] == [{'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login', 'category': 'Auth'}]
+        assert options.json()['categories'] == [{'id': str(category.id), 'name': 'Auth'}]
+        assert options.json()['cases'] == [
+            {'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login', 'categoryIds': [str(category.id)]}
+        ]
         assert 'private' not in options.text and str(ref) not in options.text
         assert {x['userId'] for x in options.json()['assigneeCandidates']} == {str(user), str(administrator)}
         for change in [{'tcIds': [str(tc.id), str(foreign.id)]}, {'assigneeIds': [str(user), str(uuid4())]}]:

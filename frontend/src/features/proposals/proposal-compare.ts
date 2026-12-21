@@ -48,6 +48,13 @@ function comparisonSteps(value: unknown, reserved: Iterable<number>): StepView[]
   })
 }
 
+export function comparisonCategories(value: unknown): CaseDetail['categories'] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((item) => record(item))
+    .flatMap((item) => (text(item, 'id') ? [{ id: text(item, 'id'), name: text(item, 'name') }] : []))
+}
+
 function comparisonToolIds(value: unknown) {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
@@ -75,12 +82,14 @@ function comparisonDefinition(
 ): CaseDetail | ToolDetail {
   const source = record(data)
   if (kind === 'tc') {
+    const categories = comparisonCategories(source.categories)
     return {
       ...metadata(source),
       name: text(source, 'name'),
       outlineMarkdown:
         typeof source.outlineMarkdown === 'string' ? source.outlineMarkdown : text(source, 'bodyMarkdown'),
-      category: text(source, 'category') || null,
+      categoryIds: categories.map((item) => item.id),
+      categories,
       exclusiveRun: flag(source, 'exclusiveRun'),
       steps: comparisonSteps(source.steps, reservedStepNos),
       toolIds: comparisonToolIds(source.toolIds),

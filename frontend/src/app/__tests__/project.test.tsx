@@ -71,7 +71,8 @@ const proposal: Proposal = {
   replacement: { name: '브라우저' },
 }
 const caseA: CatalogItem = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   id: '44444444-4444-4444-8444-444444444444',
   key: 'QA-001',
   name: 'A 검사',
@@ -80,7 +81,8 @@ const caseA: CatalogItem = {
   updatedAt: '2026-12-16T04:00:00Z',
 }
 const caseB: CatalogItem = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   id: '55555555-5555-4555-8555-555555555555',
   key: 'QB-001',
   name: 'B 검사',
@@ -89,7 +91,8 @@ const caseB: CatalogItem = {
   updatedAt: '2026-12-16T04:00:00Z',
 }
 const caseOutput: CaseDetail = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   savedByEmail: member.email,
   savedAt: '2026-12-16T04:00:00Z',
   id: caseB.id,
@@ -114,6 +117,8 @@ const toolOutput: ToolDetail = {
 }
 
 const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+
   http.get(endpoint('/projects/:id/execution-view'), () =>
     HttpResponse.json({ screen: 'S4', canWriteRounds: true, rounds: [] }),
   ),
