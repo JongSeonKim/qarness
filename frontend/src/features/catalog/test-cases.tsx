@@ -26,10 +26,11 @@ import {
 } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
-import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
+import { MarkdownField } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
+import { Input } from '@/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { SectionCard } from '@/ui/section-card'
 import { TagPicker } from '@/ui/tag-picker'
@@ -312,7 +313,7 @@ function CaseForm({
                 <label htmlFor="tc-name" className="text-sm leading-5 font-medium">
                   이름
                 </label>
-                <SaveShortcutInput
+                <Input
                   id="tc-name"
                   ref={nameInput}
                   name="name"

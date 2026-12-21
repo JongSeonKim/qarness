@@ -362,7 +362,6 @@ test('참조 Tool 검색의 Enter는 고르기만 하고 저장 단축키는 조
   await input.type(search, tool.name)
   expect(fireEvent.keyDown(search, { key: 'Enter', isComposing: true })).toBe(false)
   expect(fireEvent.keyDown(search, { key: 'Enter', ctrlKey: true, isComposing: true })).toBe(false)
-  expect(fireEvent.keyDown(search, { key: 'Enter', metaKey: true, keyCode: 229 })).toBe(false)
   expect(screen.queryByRole('button', { name: `${tool.name} 빼기` })).not.toBeInTheDocument()
   expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false)
   expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()

@@ -182,7 +182,10 @@ export function TagPicker({
     document.addEventListener('pointerup', release, true)
     document.addEventListener('pointercancel', release, true)
     document.addEventListener('focusin', focused, true)
+    const form = input.current?.form
+    form?.addEventListener('submit', close)
     return () => {
+      form?.removeEventListener('submit', close)
       document.removeEventListener('pointerdown', down, true)
       document.removeEventListener('pointerup', release, true)
       document.removeEventListener('pointercancel', release, true)
@@ -227,16 +230,9 @@ export function TagPicker({
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Enter') {
-      const save = event.ctrlKey || event.metaKey
       event.preventDefault()
-      // 조합 중 Enter는 글자만 확정한다.
-      if (composing(event)) return
-      if (save) {
-        if (event.repeat || event.altKey || event.shiftKey) return
-        close()
-        event.currentTarget.form?.requestSubmit()
-        return
-      }
+      // Ctrl/⌘+Enter는 고르지 않고 폼에 맡긴다. 조합 중 Enter는 글자만 확정한다.
+      if (event.ctrlKey || event.metaKey || composing(event)) return
       if (locked) return
       if (!open) setOpen(true)
       else if (active) choose(active)
