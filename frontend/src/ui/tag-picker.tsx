@@ -99,6 +99,8 @@ export function TagPicker({
   const enabled = (option: TagOption) => !full || selected.has(option.id)
   const active = visible.find((option) => option.id === activeId)
   const activeOptionId = open && active ? `${id}-option-${active.id}` : undefined
+  // 가리킨 항목의 자리를 정하는 위쪽 후보들이다. 목록을 새로 읽어 이것이 달라질 때만 다시 보이게 한다.
+  const rowsToActive = active ? JSON.stringify(visible.slice(0, visible.indexOf(active) + 1).map((o) => o.label)) : ''
   const allPicked = !query && !full && options.length > 0 && options.every((option) => selected.has(option.id))
   const emptyText = query && !visible.length ? noMatch : allPicked ? noneLeft : undefined
   const note = full ? limitNotice : guidance
@@ -196,7 +198,7 @@ export function TagPicker({
     const row = option.getBoundingClientRect()
     if (row.top < bounds.top) list.current.scrollTop -= bounds.top - row.top
     else if (row.bottom > bounds.bottom) list.current.scrollTop += row.bottom - bounds.bottom
-  }, [activeOptionId, query, place.height])
+  }, [activeOptionId, query, place.height, rowsToActive])
 
   useLayoutEffect(() => {
     const index = removedAt.current

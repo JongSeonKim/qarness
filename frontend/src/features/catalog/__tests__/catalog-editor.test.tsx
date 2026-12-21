@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { testCases } from '@/api/catalog'
 import type { CaseDetail, ContractError, ToolDetail, ToolListItem } from '@/api/schema.gen'
@@ -769,5 +769,85 @@ test.each([
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'opener')
     expect(link).toHaveAttribute('href', `/admin/projects/${project.id}#s-tc-categories`)
+  }
+})
+
+test('편집 중 분류 조회가 거절되면 뒤이은 일시 오류에서 이전 후보를 고를 수 없다', async () => {
+  let status = 200
+  let requests = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => {
+      requests += 1
+      if (status === 200) return HttpResponse.json([payment])
+      return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+    }),
+    caseDetailResponse(),
+  )
+  const { input } = await openEditor(caseEditor)
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  expect(await screen.findByRole('option', { name: '결제' })).toBeVisible()
+
+  status = 403
+  visibilityRefetch()
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+  status = 503
+  const seen = requests
+  visibilityRefetch()
+  await waitFor(() => expect(requests).toBeGreaterThan(seen))
+
+  expect(await screen.findByText('분류를 불러오지 못했습니다.')).toBeVisible()
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  expect(screen.queryByRole('option', { name: '결제' })).not.toBeInTheDocument()
+
+  status = 200
+  await input.keyboard('{Escape}')
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  expect(await screen.findByRole('option', { name: '결제' })).toBeVisible()
+})
+
+test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가고 그대로면 직접 옮긴 스크롤을 둔다', async () => {
+  const rows = ['가', '나', '다', '라'].map((name, index) => ({
+    id: `c1a7e9d2-4b8f-4f0a-9e2d-6a5b3c1d${String(index).padStart(4, '0')}`,
+    name,
+    tcCount: 0,
+  }))
+  let categories = rows
+  let requests = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => {
+      requests += 1
+      return HttpResponse.json(categories)
+    }),
+    caseDetailResponse(),
+  )
+  const { input } = await openEditor(caseEditor)
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  await screen.findByRole('option', { name: '라' })
+  const listbox = screen.getByRole('listbox', { name: '분류 (선택) 후보' })
+  // 한 줄이 32px이고 두 줄만 보이는 목록이다.
+  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === listbox) return new DOMRect(0, 0, 200, 64)
+    const index = [...listbox.children].indexOf(this)
+    return index < 0 ? new DOMRect() : new DOMRect(0, index * 32 - listbox.scrollTop, 200, 32)
+  })
+  try {
+    await input.keyboard('{ArrowDown}')
+    expect(listbox.scrollTop).toBe(0)
+
+    // 가리킨 「가」가 뒤로 밀리는 이름으로 바뀐다.
+    categories = rows.map((row, index) => (index === 0 ? { ...row, name: '하' } : row))
+    visibilityRefetch()
+    await waitFor(() => expect(screen.getByRole('option', { name: '하' })).toBeInTheDocument())
+    expect(listbox.scrollTop).toBe(64)
+
+    listbox.scrollTop = 0
+    const seen = requests
+    visibilityRefetch()
+    await waitFor(() => expect(requests).toBeGreaterThan(seen))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(listbox.scrollTop).toBe(0)
+  } finally {
+    rect.mockRestore()
   }
 })

@@ -220,6 +220,40 @@ async def test_case_category_sets(
         assert response.json()['categoryIds'] == project.selected(expected)
 
 
+_TOOL = {'name': '확인 도구', 'purpose': '확인', 'requiresBrowserSession': False, 'bodyMarkdown': '연다.'}
+
+
+async def _pins(isolated_db: async_sessionmaker[AsyncSession], case_id: str) -> list[tuple[int, int]]:
+    async with isolated_db() as db:
+        rows = await db.execute(
+            text('SELECT revision, tool_revision FROM tc_revision_tool WHERE tc_id = :tc ORDER BY revision'),
+            {'tc': UUID(case_id)},
+        )
+        return [(revision, tool_revision) for revision, tool_revision in rows]
+
+
+async def test_category_only_save_keeps_pinned_tools(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Copy the base revision's Tool pins when only the categories differ and pin the latest otherwise."""
+    admin = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+        project = await Project.create(client, admin)
+        tool = (await client.post(f'{project.root}/tools', headers=admin, json=_TOOL)).json()
+        case = await project.case(fields={'toolIds': [tool['id']]})
+        changed = _TOOL | {'bodyMarkdown': '다시 연다.', 'expectedRevision': 1}
+        assert (await client.put(f'{project.root}/tools/{tool["id"]}', headers=admin, json=changed)).is_success
+
+        kept = await project.save(case, toolIds=[tool['id']], categoryIds=project.selected([_VECTOR_A]))
+        assert kept.json()['revision'] == 2
+        assert kept.json()['steps'] == case['steps']
+        assert await _pins(isolated_db, case['id']) == [(1, 1), (2, 1)]
+
+        edited = await project.save(kept.json(), toolIds=[tool['id']], categoryIds=[], outlineMarkdown='개요도 고친다.')
+        assert edited.json()['revision'] == 3
+        assert await _pins(isolated_db, case['id']) == [(1, 1), (2, 1), (3, 2)]
+
+
 async def test_case_category_limits(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
     """Accept ten categories and refuse an eleventh or the same ID twice."""
     admin = await issue_session_headers(isolated_db, administrator)

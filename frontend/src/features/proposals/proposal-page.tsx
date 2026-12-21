@@ -5,13 +5,14 @@ import { User, X } from 'lucide-react'
 import { Fragment, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { tcCategories, tools } from '@/api/catalog'
+import { tools } from '@/api/catalog'
 import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { categoryLabel } from '@/domain/category'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -36,6 +37,7 @@ import type { ProposalSearch } from './proposal-search'
 const staleNoticeId = 'proposal-stale-notice'
 const blankUsageNoticeId = 'proposal-blank-usage-notice'
 const deletedCategoryNoticeId = 'proposal-deleted-category-notice'
+const categoryCheckNoticeId = 'proposal-category-check-notice'
 
 /** 제안이 고른 분류를 현재 분류 목록과 ID로 맞춰 본다. 목록을 읽지 못하면 삭제로 보지 않는다. */
 function categoryState(row: Proposal | undefined, active: { id: string; name: string }[] | undefined) {
@@ -317,6 +319,8 @@ function DecisionCard({
   stale,
   blankUsage,
   deletedCategories,
+  categoryCheck,
+  onRetryCategories,
   conflictPending,
   error,
   resultRef,
@@ -332,6 +336,9 @@ function DecisionCard({
   stale: boolean
   blankUsage: boolean
   deletedCategories: CategoryState['deleted']
+  /** 제안이 고른 분류를 아직 확인하지 못했으면 그 사정을 담는다. */
+  categoryCheck: 'loading' | 'refreshing' | 'failed' | null
+  onRetryCategories: () => void
   conflictPending: boolean
   error: string | null
   resultRef: RefObject<HTMLDivElement | null>
@@ -349,6 +356,7 @@ function DecisionCard({
     stale ? staleNoticeId : null,
     blankUsage ? blankUsageNoticeId : null,
     categoryDeleted ? deletedCategoryNoticeId : null,
+    categoryCheck === 'loading' || categoryCheck === 'failed' ? categoryCheckNoticeId : null,
   ]
     .filter(Boolean)
     .join(' ')
@@ -378,6 +386,21 @@ function DecisionCard({
               {deletedCategories.map((item) => categoryLabel(item.name)).join(', ')}
             </p>
           )}
+          {categoryCheck === 'loading' && (
+            <p id={categoryCheckNoticeId} role="status" className="text-sm leading-5">
+              분류를 불러오는 중
+            </p>
+          )}
+          {categoryCheck === 'failed' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p id={categoryCheckNoticeId} role="alert" className="text-sm leading-5">
+                분류를 불러오지 못했습니다.
+              </p>
+              <Button variant="outline" type="button" onClick={onRetryCategories}>
+                다시 시도
+              </Button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
@@ -390,7 +413,7 @@ function DecisionCard({
             </Button>
             <Button
               type="button"
-              disabled={!canDecide || deciding || stale || blankUsage || categoryDeleted}
+              disabled={!canDecide || deciding || stale || blankUsage || categoryDeleted || categoryCheck !== null}
               aria-describedby={describedBy === '' ? undefined : describedBy}
               onClick={onApprove}
             >
@@ -620,7 +643,9 @@ export function ProposalPage({
       ) {
         return
       }
-      if (error.code === 'CATEGORY_DELETED') void client.invalidateQueries({ queryKey: ['tc-categories', userId] })
+      // 기준 리비전 충돌은 분류 삭제보다 먼저 보고되므로 그때도 분류를 다시 읽는다.
+      if (error.code === 'CATEGORY_DELETED' || error.code === 'STALE_REVISION')
+        void client.invalidateQueries({ queryKey: ['tc-categories', userId] })
       if (error.code === 'ALREADY_DECIDED') {
         conflictDataAt.current = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
         setConflictError(proposalError(error))
@@ -650,12 +675,17 @@ export function ProposalPage({
   const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const blankUsage = row ? hasBlankToolUsage(row) : false
-  const categoryList = useQuery({
-    ...tcCategories(userId, row?.projectId ?? ''),
-    enabled: row?.entity === 'tc',
-    retry: false,
-  })
+  const categoryList = useTcCategories(userId, row?.projectId ?? '', row?.entity === 'tc')
   const categories = categoryState(row, categoryList.data)
+  // 제안이 고른 분류는 지금 목록에서 확인한 뒤에만 승인한다.
+  const categoryCheck =
+    !categories.submitted.length || (categoryList.isSuccess && !categoryList.isFetching)
+      ? null
+      : categoryList.isError
+        ? 'failed'
+        : categoryList.data
+          ? 'refreshing'
+          : 'loading'
   const decisionError = decision.isError ? proposalError(decision.error) : null
   const error = conflictError ?? decisionError
   const forbiddenError =
@@ -790,6 +820,8 @@ export function ProposalPage({
                 stale={stale}
                 blankUsage={blankUsage}
                 deletedCategories={categories.deleted}
+                categoryCheck={categoryCheck}
+                onRetryCategories={() => void categoryList.refetch()}
                 conflictPending={conflictDecided}
                 error={showRejectDialog ? null : error}
                 resultRef={resultRef}

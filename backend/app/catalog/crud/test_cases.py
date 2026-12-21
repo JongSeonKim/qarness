@@ -92,6 +92,15 @@ async def case_details(db: AsyncSession, head: TestCase, revision: int) -> tuple
     return list(steps), list(tools)
 
 
+async def pinned_tools(db: AsyncSession, head: TestCase, revision: int) -> dict[UUID, int]:
+    rows = await db.execute(
+        select(TestCaseTool.tool_id, TestCaseTool.tool_revision).where(
+            TestCaseTool.project_id == head.project_id, TestCaseTool.tc_id == head.id, TestCaseTool.revision == revision
+        )
+    )
+    return {row.tool_id: row.tool_revision for row in rows}
+
+
 async def insert_case_revision(
     db: AsyncSession,
     head: TestCase,

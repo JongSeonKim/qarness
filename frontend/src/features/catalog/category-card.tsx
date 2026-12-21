@@ -1,14 +1,16 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AccountError } from '@/api/accounts'
-import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
+import { createCategory, deleteCategory, renameCategory } from '@/api/catalog'
+import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
 import { LeaveGuard } from '@/domain/leave-guard'
+import { useTcCategories } from '@/domain/tc-categories'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
@@ -85,7 +87,7 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
   const id = useId()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
-  const list = useQuery({ ...tcCategories(userId, projectId), retry: false })
+  const list = useTcCategories(userId, projectId)
   const items = sortCategories(list.data ?? [])
   const [draft, setDraft] = useState<Target>(null)
   const [invalid, setInvalid] = useState('')
@@ -149,7 +151,9 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
 
   function startEdit(next: Draft) {
     if (busy.current) return
-    if (dirty && draft?.id !== next.id) setSwitching({ to: next })
+    // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
+    if (draft && draft.id === next.id) input.current?.focus()
+    else if (dirty) setSwitching({ to: next })
     else open(next)
   }
 
@@ -165,6 +169,14 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
   }
 
+  /** 다시 읽는 데 성공한 목록만 돌려준다. */
+  async function reload() {
+    // 오프라인에서는 조회가 연결될 때까지 멈추므로 기다리지 않는다.
+    if (!onlineManager.isOnline()) return
+    const result = await list.refetch()
+    return result.isSuccess ? result.data : undefined
+  }
+
   async function save() {
     if (!draft || busy.current) return
     const name = cleanCategory(draft.value)
@@ -178,17 +190,22 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     }
     busy.current = true
     setSaving(true)
+    const complete = (saved: CategoryItem) => {
+      if (!draft.id) toast(`${quoted(saved.name)}${particle(saved.name, '을')} 추가했습니다.`)
+      else if (saved.name !== draft.expectedName)
+        toast(`이름을 ${quoted(saved.name)}${particle(saved.name, '로')} 바꿨습니다.`)
+      finish({ id: saved.id, control: 'rename' })
+    }
+    const gone = () => {
+      toast(deletedNotice)
+      finish('add')
+    }
     try {
-      if (draft.id) {
-        const saved = await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
-        if (saved.name !== draft.expectedName)
-          toast(`이름을 ${quoted(saved.name)}${particle(saved.name, '로')} 바꿨습니다.`)
-        finish({ id: saved.id, control: 'rename' })
-      } else {
-        const saved = await createCategory(projectId, { name })
-        toast(`${quoted(saved.name)}${particle(saved.name, '을')} 추가했습니다.`)
-        finish({ id: saved.id, control: 'rename' })
-      }
+      complete(
+        draft.id
+          ? await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
+          : await createCategory(projectId, { name }),
+      )
       invalidate()
     } catch (error) {
       const code = error instanceof AccountError ? error.code : null
@@ -198,7 +215,7 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
         input.current?.focus()
       } else if (code === 'STALE_REVISION') {
         // 다른 사람이 바꾼 이름을 알리고, 입력한 이름은 남겨 다시 저장하게 한다.
-        const latest = (await list.refetch()).data?.find((item) => item.id === draft.id)
+        const latest = (await reload())?.find((item) => item.id === draft.id)
         invalidate()
         if (!latest) {
           setFeedback(failedMessage)
@@ -210,12 +227,19 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
           input.current?.focus()
         }
       } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
-        toast(deletedNotice)
-        finish('add')
+        gone()
         invalidate()
       } else {
-        setFeedback(failedMessage)
-        input.current?.focus()
+        // 결과를 알 수 없는 요청은 반영됐을 수 있다. 다시 보내지 않고 목록을 읽어 확인한다.
+        const rows = uncertain(error) ? await reload() : undefined
+        if (uncertain(error)) invalidate()
+        const applied = rows?.find((item) => item.name === name && (!draft.id || item.id === draft.id))
+        if (applied) complete(applied)
+        else if (draft.id && rows && !rows.some((item) => item.id === draft.id)) gone()
+        else {
+          setFeedback(failedMessage)
+          input.current?.focus()
+        }
       }
     } finally {
       busy.current = false
@@ -260,7 +284,7 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     } catch (error) {
       const code = error instanceof AccountError ? error.code : null
       if (code === 'STALE_REVISION') {
-        const latest = (await list.refetch()).data?.find((other) => other.id === item.id)
+        const latest = (await reload())?.find((other) => other.id === item.id)
         invalidate()
         if (!latest) {
           setRemovalError(failedMessage)
@@ -273,6 +297,14 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
         toast(deletedNotice)
         done()
         invalidate()
+      } else if (uncertain(error)) {
+        const rows = await reload()
+        invalidate()
+        if (rows && !rows.some((other) => other.id === item.id)) {
+          // 몇 개에서 빠졌는지는 응답에만 있어 알리지 않는다.
+          toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
+          done()
+        } else setRemovalError(failedMessage)
       } else {
         setRemovalError(failedMessage)
       }

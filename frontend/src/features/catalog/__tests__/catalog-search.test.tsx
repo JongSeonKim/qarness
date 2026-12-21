@@ -756,3 +756,35 @@ test.each([true, false])('뒤로 간 뒤 재조회로 행이 사라지면 사용
   await waitFor(() => expect(restored).not.toBeInTheDocument())
   expect(moved ? other : screen.getByLabelText('이름 · 키 검색')).toHaveFocus()
 })
+
+test('분류 조회가 거절되면 뒤이은 일시 오류에도 다시 확인할 때까지 이전 후보를 보이지 않는다', async () => {
+  server.use(...categoryOptions([categorized(loginCase, payment), logoutCase], payment))
+  const { input } = show('/tcs?project=QA')
+  await input.click(await screen.findByRole('button', { name: '분류 · 모든 분류' }))
+  expect(await screen.findByRole('checkbox', { name: '결제' })).toBeVisible()
+
+  let status = 403
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () =>
+      HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status }),
+    ),
+  )
+  visibilityRefetch()
+  expect(await screen.findByText('분류를 불러오지 못했습니다.')).toBeVisible()
+  expect(screen.queryByRole('checkbox', { name: '결제' })).not.toBeInTheDocument()
+
+  status = 503
+  let requests = 0
+  server.events.on('request:start', () => (requests += 1))
+  visibilityRefetch()
+  await waitFor(() => expect(requests).toBeGreaterThan(0))
+  await screen.findByText('분류를 불러오지 못했습니다.')
+  expect(screen.queryByRole('checkbox', { name: '결제' })).not.toBeInTheDocument()
+
+  server.use(...categoryOptions([categorized(loginCase, payment), logoutCase], payment))
+  visibilityRefetch()
+  await waitFor(() => expect(screen.queryByText('분류를 불러오지 못했습니다.')).not.toBeInTheDocument())
+  if (!screen.queryByRole('checkbox', { name: '결제' }))
+    await input.click(screen.getByRole('button', { name: '분류 · 모든 분류' }))
+  expect(await screen.findByRole('checkbox', { name: '결제' })).toBeVisible()
+})

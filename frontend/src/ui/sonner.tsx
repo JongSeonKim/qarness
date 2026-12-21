@@ -2,8 +2,9 @@ import type { CSSProperties } from 'react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
 const toastStyle: CSSProperties = {
-  height: '52px',
-  padding: '0 16px',
+  // 한 줄은 52px를 지키고, 긴 글은 위아래 여백을 두고 높아진다.
+  minHeight: '52px',
+  padding: '12px 16px',
   border: '1px solid var(--border)',
   borderRadius: '10px',
   background: 'var(--popover)',

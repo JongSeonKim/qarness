@@ -3,12 +3,13 @@ import { Link } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
 import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
-import { tcCategories, testCases, tools } from '@/api/catalog'
+import { testCases, tools } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { catalogToolOptions, filterCases, filterTools } from '@/domain/catalog-filter'
 import { categoryFilterText, filterIds, UNCATEGORIZED } from '@/domain/category'
 import { CategoryFilter } from '@/domain/category-filter'
 import { useListFocus } from '@/domain/list-focus'
+import { useTcCategories } from '@/domain/tc-categories'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -88,7 +89,7 @@ function CatalogItems({
   const selectedToolId = toolExists ? requestedToolId : undefined
   const invalidToolId = requestedToolId !== undefined && !toolExists ? requestedToolId : undefined
   const category = kind === 'tc' ? search.category : undefined
-  const categoryList = useQuery({ ...tcCategories(user.id, project.id), enabled: kind === 'tc', retry: false })
+  const categoryList = useTcCategories(user.id, project.id, kind === 'tc')
   const categoryOptions = categoryList.data ?? []
   // 목록을 새로 읽는 데 성공했을 때만 사라진 분류를 조건에서 뺀다.
   const categoriesSettled = categoryList.isSuccess && categoryList.isFetchedAfterMount && !categoryList.isFetching

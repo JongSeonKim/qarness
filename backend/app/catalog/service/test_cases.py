@@ -112,7 +112,11 @@ async def update_case(
     supplied = [step.step_no for step in content.steps if step.step_no is not None]
     if len(supplied) != len(set(supplied)) or not existing.issuperset(supplied):
         raise ValueError('Invalid persistent step number')
-    return await _save_case(db, head, content, categories, actor_id=actor_id)
+    # A change of categories alone copies the base revision, so its Tools stay at the revisions it pinned.
+    pinned = None
+    if replace(before.content, category_ids=content.category_ids) == content:
+        pinned = await test_cases_crud.pinned_tools(db, head, previous.revision)
+    return await _save_case(db, head, content, categories, actor_id=actor_id, pinned=pinned)
 
 
 async def _save_case(
@@ -122,8 +126,11 @@ async def _save_case(
     categories: tuple[categories_service.CategoryRef, ...],
     *,
     actor_id: UUID,
+    pinned: dict[UUID, int] | None = None,
 ) -> CaseView:
-    tool_revisions = await tools_crud.tool_revisions(db, head.project_id, content.tool_ids)
+    tool_revisions = pinned
+    if tool_revisions is None:
+        tool_revisions = await tools_crud.tool_revisions(db, head.project_id, content.tool_ids)
     if tool_revisions.keys() != set(content.tool_ids):
         raise ToolReferenceMissingError
     head.head_revision += 1

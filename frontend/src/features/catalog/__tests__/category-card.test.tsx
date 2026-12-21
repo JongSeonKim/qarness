@@ -1,12 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
+import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
@@ -49,6 +50,8 @@ beforeAll(() => {
   server.listen({ onUnhandledFrame: 'error' })
 })
 afterEach(() => {
+  onlineManager.setOnline(true)
+  toast.dismiss()
   cleanup()
   server.resetHandlers()
   sessionStorage.clear()
@@ -163,4 +166,147 @@ test('확인한 뒤 이름이나 사용 수가 바뀌면 다시 확인받고 삭
     { expectedName: '주문', expectedTcCount: 2 },
     { expectedName: '주문', expectedTcCount: 3 },
   ])
+})
+
+test('분류 조회가 거절되면 뒤이은 일시 오류에도 다시 확인할 때까지 이전 목록을 보이지 않는다', async () => {
+  const { card, input } = await openCard(() => [order])
+  let status = 403
+  let requests = 0
+  server.use(
+    http.get(endpoint(base), () => {
+      requests += 1
+      return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+    }),
+  )
+  window.dispatchEvent(new Event('visibilitychange'))
+  expect(await card.findByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
+  expect(card.queryByRole('table')).not.toBeInTheDocument()
+
+  status = 503
+  const seen = requests
+  await input.click(card.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(requests).toBeGreaterThan(seen))
+  expect(card.queryByRole('table')).not.toBeInTheDocument()
+
+  server.use(http.get(endpoint(base), () => HttpResponse.json([order])))
+  await input.click(card.getByRole('button', { name: '다시 시도' }))
+  expect(await card.findByRole('table')).toBeVisible()
+})
+
+const lost = {
+  '통신 실패': () => HttpResponse.error(),
+  '서버 오류': () => new HttpResponse(null, { status: 500 }),
+}
+type Opened = Awaited<ReturnType<typeof openCard>>
+const writes = [
+  {
+    action: '추가',
+    path: base,
+    method: http.post,
+    applied: [order, { ...payment, name: '배송' }],
+    run: async (card: Opened['card'], input: Opened['input']) => {
+      await input.click(card.getByRole('button', { name: '분류 추가' }))
+      await input.type(card.getByLabelText('새 분류 이름'), '배송')
+      await input.click(card.getByRole('button', { name: '저장' }))
+    },
+    done: '‘배송’을 추가했습니다.',
+  },
+  {
+    action: '이름 변경',
+    path: `${base}/${order.id}`,
+    method: http.put,
+    applied: [{ ...order, name: '배송' }],
+    run: async (card: Opened['card'], input: Opened['input']) => {
+      await input.click(card.getByRole('button', { name: '주문 이름 변경' }))
+      await input.clear(card.getByLabelText('주문의 새 이름'))
+      await input.type(card.getByLabelText('주문의 새 이름'), '배송')
+      await input.click(card.getByRole('button', { name: '저장' }))
+    },
+    done: '이름을 ‘배송’으로 바꿨습니다.',
+  },
+  {
+    action: '삭제',
+    path: `${base}/${order.id}/delete`,
+    method: http.post,
+    applied: [],
+    run: async (card: Opened['card'], input: Opened['input']) => {
+      await input.click(card.getByRole('button', { name: '주문 삭제' }))
+      await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
+    },
+    done: '‘주문’을 삭제했습니다.',
+  },
+]
+
+test.each(
+  writes.flatMap((write) => Object.entries(lost).map(([failure, respond]) => ({ ...write, failure, respond }))),
+)(
+  '$action 요청의 결과를 알 수 없으면($failure) 목록을 다시 읽고 반영됐으면 완료한다',
+  async ({ path, method, applied, run, done, respond }) => {
+    let categories = [order]
+    let sent = 0
+    server.use(
+      method(endpoint(path), () => {
+        sent += 1
+        categories = applied
+        return respond()
+      }),
+    )
+    const { card, input } = await openCard(() => categories)
+    await run(card, input)
+    expect(await screen.findByText(done)).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(card.queryByRole('button', { name: '저장' })).not.toBeInTheDocument()
+    expect(sent).toBe(1)
+  },
+)
+
+test.each(writes)(
+  '$action 요청이 반영되지 않았으면 다시 읽은 뒤 입력을 남기고 실패를 알린다',
+  async ({ path, method, run, done }) => {
+    let reads = 0
+    let sent = 0
+    server.use(
+      method(endpoint(path), () => {
+        sent += 1
+        return HttpResponse.error()
+      }),
+    )
+    const { card, input } = await openCard(() => {
+      reads += 1
+      return [order]
+    })
+    const before = reads
+    await run(card, input)
+    await waitFor(() => expect(reads).toBeGreaterThan(before))
+    expect(await screen.findByRole('alert')).toHaveTextContent('저장하지 못했습니다. 다시 시도하세요.')
+    expect(screen.queryByText(done)).not.toBeInTheDocument()
+    expect(sent).toBe(1)
+    if (!screen.queryByRole('dialog')) expect(card.getByDisplayValue('배송')).toBeVisible()
+  },
+)
+
+test('오프라인이 되어 목록을 읽을 수 없으면 기다리지 않고 실패를 알린다', async () => {
+  server.use(
+    http.post(endpoint(base), () => {
+      onlineManager.setOnline(false)
+      return HttpResponse.error()
+    }),
+  )
+  const { card, input } = await openCard(() => [order])
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  await input.type(card.getByLabelText('새 분류 이름'), '배송{Enter}')
+  expect(await card.findByRole('alert')).toHaveTextContent('저장하지 못했습니다. 다시 시도하세요.')
+  expect(card.getByLabelText('새 분류 이름')).toHaveValue('배송')
+  expect(card.getByRole('button', { name: '저장' })).not.toHaveAttribute('aria-disabled')
+})
+
+test('이미 열린 추가 입력에서 분류 추가를 다시 누르면 입력을 남기고 그 입력으로 간다', async () => {
+  const { card, input } = await openCard(() => [order])
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  const name = card.getByLabelText('새 분류 이름')
+  await input.type(name, '배송')
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  expect(card.getByLabelText('새 분류 이름')).toHaveValue('배송')
+  expect(name).toHaveFocus()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })

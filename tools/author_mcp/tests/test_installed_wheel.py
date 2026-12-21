@@ -542,6 +542,17 @@ async def _issue(controller: Controller) -> tuple[str, str]:
     return issued['keyId'], issued['secret']
 
 
+async def _refuses_recased_ids(server: Stdio, controller: Controller, request: dict) -> None:
+    """One ID written in two cases is refused before any request leaves the client."""
+    before = list(controller.request_targets)
+    body = request['replacement']
+    for field, repeated in (('categoryIds', controller.categories[0]), ('toolIds', controller.tool)):
+        body[field] = [str(repeated), str(repeated).upper()]
+        _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
+        assert controller.request_targets == before
+        body[field] = []
+
+
 def _is_error(result: dict, status: int, code: str) -> None:
     assert result['isError'] and result['structuredContent'] == {
         'status': status,
@@ -588,8 +599,7 @@ async def test_installed_stdio_tools_and_controller_boundaries(
                     step.pop('stepNo', None)
             request['replacement'] = body
             ordered = sorted(str(item) for item in controller.categories)
-            body['categoryIds'] = [ordered[0], ordered[0].upper()]
-            _is_error(await server.call('proposal_submit', request), 422, 'INVALID_PAYLOAD')
+            await _refuses_recased_ids(server, controller, request)
             body['categoryIds'] = ordered[::-1]
             assert not (await server.call('proposal_submit', request))['isError']
             assert submissions[-1][1]['replacement']['categoryIds'] == ordered

@@ -3,6 +3,7 @@ import json
 import ssl
 
 from importlib.metadata import version
+from uuid import UUID
 
 import httpx
 
@@ -69,6 +70,15 @@ def _http_error(response: httpx.Response) -> types.CallToolResult:
     return _failure(status, code)
 
 
+def _repeats_an_id(body: dict) -> bool:
+    """JSON Schema compares IDs as text, so one ID written in two cases passes ``uniqueItems``."""
+    replacement = body['replacement']
+    return any(
+        len({UUID(item) for item in replacement.get(key, ())}) != len(replacement.get(key, ()))
+        for key in ('categoryIds', 'toolIds')
+    )
+
+
 def _sort_category_ids(body: dict) -> dict:
     """Send a validated category selection in UUID order. An omitted selection stays omitted."""
     replacement = body['replacement']
@@ -90,7 +100,7 @@ async def _invoke(client: httpx.AsyncClient, origin: str, name: str, arguments: 
         payload = _encode(body)
         if len(payload) > _MAX_BODY:
             return _failure(413, 'PAYLOAD_TOO_LARGE')
-        if not INPUTS[name].is_valid(arguments):
+        if not INPUTS[name].is_valid(arguments) or (submission and _repeats_an_id(body)):
             return _failure(422, 'INVALID_PAYLOAD')
         if submission:
             payload = _encode(_sort_category_ids(body))

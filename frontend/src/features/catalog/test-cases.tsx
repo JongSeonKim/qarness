@@ -16,6 +16,7 @@ import {
 import type { CaseDetail, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { useTcCategories } from '@/domain/tc-categories'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
@@ -113,7 +114,7 @@ function CaseForm({
 }) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [initial] = useState(current)
-  const categoryList = useQuery({ ...tcCategories(userId, project.id), retry: false })
+  const categoryList = useTcCategories(userId, project.id)
   const [categoryIds, setCategoryIds] = useState(() => initial?.categoryIds ?? [])
   // 목록에서 사라진 선택도 마지막으로 알던 이름을 보인다.
   const [knownNames, setKnownNames] = useState(

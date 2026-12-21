@@ -1360,6 +1360,34 @@ async def test_proposal_category_omission(
         assert saved['categories'] == expected
 
 
+async def test_category_only_approval_keeps_pinned_tools(
+    workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID
+) -> None:
+    """Approve a change of categories alone without moving the TC to a newer Tool revision."""
+    human = await issue_session_headers(isolated_db, administrator)
+    tool = f'{API}/projects/{workspace.project}/tools/{workspace.tool.id}'
+    async with client_for_console() as client:
+        ids = await _categories(client, workspace, human)
+        changed = _TOOL | {'bodyMarkdown': 'New guide', 'expectedRevision': 1}
+        assert (await client.put(tool, headers=human, json=changed)).status_code == 200
+        body = _CASE | {
+            'steps': [_STEP | {'stepNo': 1}],
+            'toolIds': [str(workspace.tool.id)],
+            'categoryIds': [ids['주문']],
+        }
+        receipt = await _submit(client, workspace, _case_proposal(workspace, body, update=True))
+        assert receipt.status_code == 200
+        approved = await _decide(client, human, receipt.json()['proposal_id'], decision='approve')
+        assert approved.json()['applied']['revision'] == 2
+    async with isolated_db() as db:
+        pins = await db.execute(
+            select(catalog_model.TestCaseTool.revision, catalog_model.TestCaseTool.tool_revision)
+            .where(catalog_model.TestCaseTool.tc_id == workspace.case.id)
+            .order_by(catalog_model.TestCaseTool.revision)
+        )
+        assert [tuple(row) for row in pins] == [(1, 1), (2, 1)]
+
+
 @pytest.mark.parametrize('update', [False, True], ids=['create', 'update'])
 async def test_approval_after_category_rename_and_deletion(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, *, update: bool
