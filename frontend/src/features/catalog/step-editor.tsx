@@ -3,9 +3,10 @@ import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
 import { type DragEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 
 import type { StepInput, StepView } from '@/api/schema.gen'
-import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
+import { MarkdownField } from '@/features/catalog/markdown-field'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
+import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
 
 interface DraftStep {
@@ -518,7 +519,7 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               <label htmlFor="tc-step-title" className="text-sm leading-5 font-medium">
                 제목
               </label>
-              <SaveShortcutInput
+              <Input
                 id="tc-step-title"
                 ref={titleInput}
                 maxLength={100}

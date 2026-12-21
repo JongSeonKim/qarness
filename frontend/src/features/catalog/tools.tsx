@@ -7,7 +7,8 @@ import type { ProjectView, ToolDetail } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
-import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
+import { MarkdownField } from '@/features/catalog/markdown-field'
+import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
@@ -120,7 +121,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
               <label htmlFor="tool-name" className="text-sm leading-5 font-medium">
                 이름
               </label>
-              <SaveShortcutInput
+              <Input
                 id="tool-name"
                 ref={nameInput}
                 name="name"

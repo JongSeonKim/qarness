@@ -1,9 +1,8 @@
 import { cn } from 'cn'
-import { type ComponentProps, type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from 'react'
+import { type RefObject, useLayoutEffect, useRef } from 'react'
 
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Button } from '@/ui/button'
-import { Input } from '@/ui/input'
 import { Textarea } from '@/ui/textarea'
 
 const markdownClassName = [
@@ -23,26 +22,6 @@ const markdownClassName = [
   '[&_td]:border [&_td]:px-2 [&_td]:py-1',
   '[&_blockquote]:my-0 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground',
 ].join(' ')
-
-function submitShortcut(event: KeyboardEvent<HTMLInputElement>) {
-  if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return
-  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.keyCode === 229) return
-  event.preventDefault()
-  if (event.repeat) return
-  event.currentTarget.form?.requestSubmit()
-}
-
-export function SaveShortcutInput({ onKeyDown, ...props }: ComponentProps<typeof Input>) {
-  return (
-    <Input
-      {...props}
-      onKeyDown={(event) => {
-        onKeyDown?.(event)
-        if (!event.defaultPrevented) submitShortcut(event)
-      }}
-    />
-  )
-}
 
 export function MarkdownField({
   id,
@@ -91,6 +70,9 @@ export function MarkdownField({
   }, [preview])
 
   function choose(next: boolean) {
+    // 눌러도 버튼에 초점을 주지 않는 브라우저가 있다. 초점이 폼 밖에 있으면 저장 단축키가 닿지 않는다.
+    const button = next ? previewButton.current : editButton.current
+    button?.focus({ preventScroll: true })
     if (next === preview) return
     reveal.current = next ? 'preview' : 'edit'
     onPreviewChange(next)
@@ -139,7 +121,7 @@ export function MarkdownField({
           </p>
         )}
       </div>
-      <div role="group" aria-label={groupLabel} className="mt-4 flex gap-2">
+      <div role="group" aria-label={groupLabel} data-save-shortcut="" className="mt-4 flex gap-2">
         <Button
           ref={editButton}
           variant={editing ? 'ghost' : 'outline'}

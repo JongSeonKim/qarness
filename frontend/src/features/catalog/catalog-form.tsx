@@ -26,6 +26,7 @@ import { revealInMain } from '@/ui/main-scroll'
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
 import { revisionSearch } from './revision-search'
+import { useSaveShortcut } from './save-shortcut'
 
 interface CatalogSavedDetail {
   savedByEmail: string
@@ -483,6 +484,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   const error = actionError ?? loadError
   const blocked = pending || saveDisabled || !!conflict
+  const handleSaveShortcut = useSaveShortcut(blocked || withheld)
 
   return (
     <>
@@ -491,6 +493,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
         noValidate={noValidate}
         className="flex min-w-0 flex-1 flex-col gap-4"
         onSubmit={(event) => void submit(event)}
+        onKeyDown={handleSaveShortcut}
       >
         <CatalogEditHeading
           title={title}
