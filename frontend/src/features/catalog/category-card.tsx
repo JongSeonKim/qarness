@@ -45,7 +45,7 @@ interface Draft {
 }
 
 type Target = Draft | null
-type FocusTarget = { id: string; control: 'rename' | 'delete' } | 'add'
+type FocusTarget = { id: string; control: 'rename' | 'delete' } | 'add' | 'refusal'
 
 function composing(event: KeyboardEvent) {
   return event.nativeEvent.isComposing || event.keyCode === 229
@@ -55,12 +55,14 @@ function RowButton({
   label,
   control,
   id,
+  locked,
   onClick,
   children,
 }: {
   label: string
   control: 'rename' | 'delete'
   id: string
+  locked: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -73,6 +75,8 @@ function RowButton({
           size="icon-sm"
           aria-label={label}
           data-category-control={`${control}:${id}`}
+          aria-disabled={locked || undefined}
+          className={lockedButtonClass}
           onClick={onClick}
         >
           {children}
@@ -84,7 +88,18 @@ function RowButton({
 }
 
 /** 관리자 프로젝트 상세의 TC 분류 관리. 프로젝트 이름과 테스트 대상의 입력은 건드리지 않는다. */
-export function CategoryCard({ userId, projectId }: { userId: string; projectId: string }) {
+export function CategoryCard({
+  userId,
+  projectId,
+  sessionReadAt,
+  reloadSession,
+}: {
+  userId: string
+  projectId: string
+  /** 현재 사용자를 마지막으로 읽은 시각. */
+  sessionReadAt: number
+  reloadSession: () => Promise<void>
+}) {
   const client = useQueryClient()
   const id = useId()
   const hintId = `${id}-hint`
@@ -99,15 +114,21 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
   const [removalError, setRemovalError] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number } | null>(null)
+  // 쓰기가 거절되면 그 뒤에 현재 사용자를 다시 읽을 때까지 관리 조작을 막는다. 목록 조회 성공은 관리 권한을 뜻하지 않는다.
+  const locked = refusal?.readAt === sessionReadAt
+  const latestReadAt = useRef(sessionReadAt)
+  const listRefused = !!refusalNotice(list.error)
   const busy = useRef(false)
   const card = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
+  const refusalArea = useRef<HTMLDivElement>(null)
   const pendingFocus = useRef<FocusTarget | null>(null)
   const scrolled = useRef(false)
   const hash = useLocation({ select: (location) => location.hash })
-  // 접근이 거절되면 따로 들고 있던 이름과 사용 수를 버리고, 열린 창과 입력을 닫는다.
-  if (list.blocked && (draft || switching || removal)) {
+  /** 따로 들고 있던 이름과 사용 수를 버리고, 열린 창과 입력을 닫는다. */
+  function discardOpen() {
     setDraft(null)
     setSwitching(null)
     setRemoval(null)
@@ -115,6 +136,7 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     setInvalid('')
     setFeedback('')
   }
+  if (list.blocked && (draft || switching || removal)) discardOpen()
   const dirty = !!draft && draft.value !== draft.expectedName
   const loaded = list.data !== undefined
 
@@ -123,6 +145,10 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     scrolled.current = true
     card.current?.scrollIntoView({ block: 'start' })
   }, [hash, loaded])
+
+  useLayoutEffect(() => {
+    latestReadAt.current = sessionReadAt
+  }, [sessionReadAt])
 
   const editing = draft ? (draft.id ?? '') : null
   useLayoutEffect(() => {
@@ -133,9 +159,11 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     const target = pendingFocus.current
     if (!target) return
     const element =
-      target === 'add'
-        ? addButton.current
-        : card.current?.querySelector<HTMLElement>(`[data-category-control="${target.control}:${target.id}"]`)
+      target === 'refusal'
+        ? refusalArea.current
+        : target === 'add'
+          ? addButton.current
+          : card.current?.querySelector<HTMLElement>(`[data-category-control="${target.control}:${target.id}"]`)
     if (!element) return
     pendingFocus.current = null
     element.focus()
@@ -162,7 +190,8 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
   }
 
   function startEdit(next: Draft) {
-    if (busy.current) return
+    if (busy.current || locked) return
+    setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
     if (draft && draft.id === next.id) input.current?.focus()
     else if (dirty) setSwitching({ to: next })
@@ -179,6 +208,14 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
   function cancel() {
     if (busy.current || !draft) return
     finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
+  }
+
+  function refuse(error: unknown) {
+    setRefusal({ error, readAt: latestReadAt.current })
+    discardOpen()
+    pendingFocus.current = 'refusal'
+    invalidate()
+    void reloadSession()
   }
 
   /** 쓰기 뒤에 시작한 조회가 성공했을 때의 목록만 돌려준다. */
@@ -223,7 +260,9 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
       invalidate()
     } catch (error) {
       const code = error instanceof AccountError ? error.code : null
-      if (code === 'CATEGORY_NAME_TAKEN') {
+      if (code === 'FORBIDDEN') {
+        refuse(error)
+      } else if (code === 'CATEGORY_NAME_TAKEN') {
         setInvalid(takenMessage)
         invalidate()
         input.current?.focus()
@@ -298,7 +337,9 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
       invalidate()
     } catch (error) {
       const code = error instanceof AccountError ? error.code : null
-      if (code === 'STALE_REVISION') {
+      if (code === 'FORBIDDEN') {
+        refuse(error)
+      } else if (code === 'STALE_REVISION') {
         const latest = (await reload())?.find((other) => other.id === item.id)
         invalidate()
         if (!latest) {
@@ -417,7 +458,8 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
         <Button
           ref={addButton}
           type="button"
-          className="self-start"
+          aria-disabled={locked || undefined}
+          className={`self-start ${lockedButtonClass}`}
           onClick={() => startEdit({ expectedName: '', value: '' })}
         >
           분류 추가
@@ -433,9 +475,12 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
       )}
-      {refusalNotice(list.error) ? (
-        <CatalogRefusalNotice error={list.error} />
-      ) : !list.data ? (
+      {(listRefused || refusal) && (
+        <div ref={refusalArea} tabIndex={-1} className="outline-none">
+          <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
+        </div>
+      )}
+      {listRefused ? null : !list.data ? (
         list.isError && !list.isFetching ? (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className="text-sm leading-5">
@@ -492,6 +537,7 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
                                 label={`${label} 이름 변경`}
                                 control="rename"
                                 id={item.id}
+                                locked={locked}
                                 onClick={() => startEdit({ id: item.id, expectedName: item.name, value: item.name })}
                               >
                                 <PencilIcon aria-hidden="true" className="size-4" />
@@ -500,8 +546,10 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
                                 label={`${label} 삭제`}
                                 control="delete"
                                 id={item.id}
+                                locked={locked}
                                 onClick={() => {
-                                  if (busy.current) return
+                                  if (busy.current || locked) return
+                                  setRefusal(null)
                                   setRemovalError('')
                                   setRemoval({ item, position: items.indexOf(item) })
                                 }}

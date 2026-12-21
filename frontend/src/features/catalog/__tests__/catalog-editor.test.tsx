@@ -925,3 +925,37 @@ test('바뀐 내용 보기를 연 채 분류 조회가 거절되면 비교 창�
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 })
+
+test.each(['저장', '덮어쓰기'])('감춘 TC 폼은 %s 요청을 보내지 않는다', async (action) => {
+  let status = 200
+  let puts = 0
+  let stale = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => answer(status, [payment])),
+    http.get(endpoint(caseEditor.detailPath), () => HttpResponse.json(stale ? conflictCase : caseOutput)),
+    http.put(endpoint(caseEditor.detailPath), () => {
+      puts += 1
+      stale = true
+      return HttpResponse.json({ code: 'STALE_REVISION', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const save = screen.getByRole('button', { name: '저장' })
+  const form = save.closest('form')!
+  if (action === '덮어쓰기') {
+    await input.click(save)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '내 수정으로 덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
+    )
+  }
+  const sent = puts
+  status = 403
+  visibilityRefetch()
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+
+  // 감춘 폼에 남은 버튼과 제출 처리기를 직접 부른다.
+  if (action === '저장') fireEvent.submit(form)
+  else fireEvent.click(within(form).getByText('내 수정으로 덮어쓰기'))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(puts).toBe(sent)
+})

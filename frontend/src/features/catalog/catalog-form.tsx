@@ -424,7 +424,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || pending || saveDisabled || conflict) return
+    if (submitting.current || pending || saveDisabled || withheld || conflict) return
     setActionError(null)
     if (validate && !validate()) return
     const form = new FormData(event.currentTarget)
@@ -444,7 +444,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   async function overwrite() {
     if (!conflict?.current || conflict.status !== 'ready') return
-    if (submitting.current || pending || saveDisabled) return
+    if (submitting.current || pending || saveDisabled || withheld) return
     const formElement = formRef.current
     if (!formElement) return
     setActionError(null)

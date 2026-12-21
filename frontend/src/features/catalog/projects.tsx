@@ -653,7 +653,17 @@ function ProjectNotFound() {
   )
 }
 
-export function ProjectEditor({ userId, projectId }: { userId: string; projectId: string }) {
+export function ProjectEditor({
+  userId,
+  projectId,
+  sessionReadAt,
+  reloadSession,
+}: {
+  userId: string
+  projectId: string
+  sessionReadAt: number
+  reloadSession: () => Promise<void>
+}) {
   const client = useQueryClient()
   const options = projectDetail(userId, projectId)
   const query = useQuery({ ...options, retry: false })
@@ -727,7 +737,13 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
                 <dd className="font-semibold">{item.key}</dd>
               </dl>
               <Targets item={item} userId={userId} reload={reloadDetail} />
-              <CategoryCard key={item.id} userId={userId} projectId={item.id} />
+              <CategoryCard
+                key={item.id}
+                userId={userId}
+                projectId={item.id}
+                sessionReadAt={sessionReadAt}
+                reloadSession={reloadSession}
+              />
               <div>
                 <Link to="/tcs" search={{ project: item.key }}>
                   TC 열기
