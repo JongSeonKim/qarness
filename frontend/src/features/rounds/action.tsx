@@ -1,0 +1,351 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+
+import { AccountError, tabUser } from '@/api/accounts'
+import { modifyRound, options, roundKey, uncertain } from '@/api/rounds'
+import type { AddCases, ReplaceAssignees, RoundView } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
+import { Button } from '@/ui/button'
+import { Checkbox } from '@/ui/checkbox'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
+
+import { Picker } from './picker'
+import { Loading, Refusal, type Scope } from './screen'
+import { toggle } from './search'
+
+type Row = RoundView & { canWriteRounds: boolean }
+type Props = Scope & {
+  kind: 'cases' | 'team'
+  frozen: boolean
+  freeze: () => void
+  row: Row
+  refresh: () => Promise<{ data?: Row; isError: boolean }>
+}
+interface Retry {
+  body: AddCases | ReplaceAssignees
+  key: string
+}
+function reason(row: Row) {
+  return row.phase === 'finalized'
+    ? '확정된 회차는 변경할 수 없습니다.'
+    : !row.canWriteRounds
+      ? '회차를 변경할 권한이 없습니다.'
+      : ''
+}
+export function RoundAction(props: Props) {
+  const { row, kind } = props
+  const [open, setOpen] = useState(false)
+  const [notice, setNotice] = useState('')
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
+  const heading = useRef<HTMLElement | null>(null)
+  return (
+    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        ref={trigger}
+        disabled={!!lock}
+        aria-describedby={lock ? id : undefined}
+        onClick={(e) => {
+          heading.current = e.currentTarget.parentElement?.parentElement?.querySelector('h1,h2') ?? null
+          setNotice('')
+          setOpen(true)
+        }}
+      >
+        {kind === 'cases' ? 'TC 추가' : '담당자 변경'}
+      </Button>
+      {lock && (
+        <span id={id} className="muted">
+          {lock}
+        </span>
+      )}
+      {notice && <span role="status">{notice}</span>}
+      {open && (
+        <Editor
+          {...props}
+          restore={() => {
+            const el = trigger.current
+            ;(el && !el.disabled ? el : heading.current)?.focus()
+          }}
+          close={(message = '', freeze = false) => {
+            setNotice(message)
+            if (freeze) props.freeze()
+            setOpen(false)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+function Editor({
+  row,
+  user,
+  project,
+  kind,
+  refresh,
+  close,
+  restore,
+}: Props & { close: (message?: string, freeze?: boolean) => void; restore: () => void }) {
+  const cases = kind === 'cases'
+  const config = options(user, project.id)
+  const query = useQuery(config)
+  const { blocked } = useAccessBlocked(config.queryKey, query)
+  const client = useQueryClient()
+  const [base, setBase] = useState(row)
+  const [ids, setIds] = useState(() => (cases ? [] : row.assignees.map((a) => a.userId)))
+  const [previousCases, setPreviousCases] = useState(query.data?.cases)
+  const [missing, setMissing] = useState<string[]>([])
+  const included = new Set(base.cases?.map((tc) => tc.tcId))
+  if (cases && query.data && query.data.cases !== previousCases) {
+    setPreviousCases(query.data.cases)
+    const current = new Set(query.data.cases.map((tc) => tc.tcId))
+    const lost = previousCases?.filter((tc) => ids.includes(tc.tcId) && !current.has(tc.tcId))
+    if (lost?.length) {
+      setIds(ids.filter((id) => current.has(id)))
+      setMissing([...missing, ...lost.map((tc) => tc.tcKey + ' ' + tc.name)])
+    }
+  }
+  const [pending, setPending] = useState(false)
+  const [message, setMessage] = useState('')
+  const [retry, setRetry] = useState<Retry>()
+  const [conflict, setConflict] = useState(false)
+  const active = useRef(false)
+  const busy = useRef(false)
+  const guidance = useId()
+  const title = useRef<HTMLHeadingElement>(null)
+  const lock = reason(row) || (query.data && !query.data.canWriteRounds ? '회차를 변경할 권한이 없습니다.' : '')
+  const original = base.assignees.map((a) => a.userId)
+  const added = ids.filter((id) => !original.includes(id)).length
+  const removed = original.filter((id) => !ids.includes(id)).length
+  const unavailable = !cases && ids.some((id) => !query.data?.assigneeCandidates.some((a) => a.userId === id))
+  const unchanged = !cases && !added && !removed
+  const showSelectionHint = cases && !lock && !retry && !ids.length && !!query.data
+  const disabled =
+    !!lock ||
+    blocked ||
+    !query.data ||
+    query.isError ||
+    conflict ||
+    (!retry && (!ids.length || unavailable || unchanged))
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  useLayoutEffect(() => {
+    if (row.phase === 'finalized' && !pending) close()
+  }, [row.phase, pending, close])
+  useLayoutEffect(() => {
+    if (blocked) title.current?.focus()
+  }, [blocked])
+  function refreshViews() {
+    void client.invalidateQueries({ queryKey: [...roundKey(user, project.id), 'list'], refetchType: 'all' })
+    void refresh()
+  }
+  function cancel() {
+    if (busy.current) return
+    if (retry) refreshViews()
+    close()
+  }
+  function edit(next: string[]) {
+    if (!busy.current) {
+      setMissing([])
+      setIds(next)
+      setRetry(undefined)
+      setMessage('')
+    }
+  }
+  async function reload() {
+    title.current?.focus()
+    const [latest, candidates] = await Promise.all([refresh(), query.refetch()])
+    if (latest.isError || candidates.isError || !latest.data) {
+      setConflict(true)
+      return
+    }
+    if (!cases) {
+      setBase(latest.data)
+      setIds(latest.data.assignees.map((a) => a.userId))
+      setMessage('담당자가 변경되었습니다. 최신 명단을 다시 확인한 뒤 저장하세요.')
+    }
+    setConflict(false)
+  }
+  async function submit() {
+    if (disabled || busy.current || tabUser() !== user) return
+    const request = retry ?? {
+      key: crypto.randomUUID(),
+      body: cases ? { tcIds: ids } : { assigneeIds: ids, expectedAssigneeVersion: base.assigneeVersion },
+    }
+    busy.current = true
+    setPending(true)
+    setMessage('')
+    try {
+      const result = await modifyRound(row.roundId, request.body, request.key)
+      if (!active.current || tabUser() !== user) return
+      refreshViews()
+      close(
+        'added' in result
+          ? 'TC ' + result.added.length + '개 추가, 이미 추가된 TC ' + result.existing.length + '개'
+          : '담당자 명단을 저장했습니다.',
+      )
+    } catch (error) {
+      if (!active.current || tabUser() !== user) return
+      if (uncertain(error) || (retry && error instanceof AccountError && [401, 403, 429].includes(error.status))) {
+        setRetry(request)
+        if (error instanceof AccountError && error.status === 403) {
+          void refresh()
+          void query.refetch()
+        }
+        return
+      }
+      setRetry(undefined)
+      if (error instanceof AccountError && error.code === 'NOT_FOUND') {
+        setMessage('회차 또는 선택한 항목을 찾을 수 없습니다. 선택을 확인하세요.')
+        void refresh()
+        void query.refetch()
+      } else if (error instanceof AccountError && error.code === 'ROUND_FROZEN') {
+        close('', true)
+        void refresh()
+      } else if (error instanceof AccountError && error.code === 'ASSIGNEES_CHANGED') {
+        setConflict(true)
+        await reload()
+      } else if (error instanceof AccountError && error.status === 403) {
+        setMessage('저장 요청이 거절되었습니다. 다시 시도하세요.')
+        void refresh()
+        void query.refetch()
+      } else setMessage('저장하지 못했습니다. 선택을 확인한 뒤 다시 시도하세요.')
+    } finally {
+      busy.current = false
+      setPending(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(value) => {
+        if (!value) cancel()
+      }}
+    >
+      <DialogContent
+        aria-describedby={undefined}
+        className={
+          cases
+            ? 'bg-popover border-border max-h-[min(85dvh,780px)] max-w-[min(576px,calc(100vw_-_2rem))]'
+            : 'max-w-[min(32rem,calc(100vw_-_2rem))]'
+        }
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          restore()
+        }}
+        onKeyDownCapture={(e) => {
+          if (
+            e.key === 'Enter' &&
+            (e.nativeEvent.isComposing || e.keyCode === 229 || e.target instanceof HTMLInputElement)
+          )
+            e.preventDefault()
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle tabIndex={-1} ref={title}>
+            {cases ? '회차에 TC 추가' : '회차 담당자 변경'}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          {blocked ? (
+            <Refusal error={query.error} />
+          ) : (
+            <>
+              {(query.isError || conflict) && !pending && (
+                <div role="alert">
+                  최신 정보를 불러오지 못했습니다.{' '}
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      title.current?.focus()
+                      if (conflict) void reload()
+                      else void query.refetch()
+                    }}
+                  >
+                    다시 시도
+                  </Button>
+                </div>
+              )}
+              {!query.data ? (
+                !query.isError && <Loading area="options" />
+              ) : (
+                <fieldset disabled={pending || !!lock || conflict} className="min-w-0 space-y-3">
+                  {cases ? (
+                    <Picker
+                      cases={query.data.cases}
+                      selected={ids}
+                      included={included}
+                      hintId={showSelectionHint ? guidance : undefined}
+                      change={edit}
+                    />
+                  ) : (
+                    <>
+                      <p role="status">
+                        담당자를 한 명 이상 유지하세요. 추가 {added}명 · 제외 {removed}명
+                      </p>
+                      {unavailable && (
+                        <p role="alert">
+                          선택할 수 없는 담당자가 있습니다.{' '}
+                          <Button type="button" onClick={() => void reload()}>
+                            최신 명단 확인
+                          </Button>
+                        </p>
+                      )}
+                      {query.data.assigneeCandidates.map((person) => (
+                        <label key={person.userId} className="flex items-center gap-2 text-sm [overflow-wrap:anywhere]">
+                          <Checkbox
+                            checked={ids.includes(person.userId)}
+                            disabled={
+                              pending || !!lock || conflict || (ids.length === 1 && ids.includes(person.userId))
+                            }
+                            onCheckedChange={() => edit(toggle(ids, person.userId))}
+                          />
+                          {person.email}
+                          {person.userId === user ? ' (나)' : ''}
+                        </label>
+                      ))}
+                    </>
+                  )}
+                </fieldset>
+              )}
+            </>
+          )}
+          {!blocked && lock && (
+            <p id={guidance} className="muted">
+              {lock}
+            </p>
+          )}
+          {!blocked && missing.length > 0 && (
+            <p role="alert">더 이상 선택할 수 없어 제외했습니다. {missing.join(', ')}</p>
+          )}
+          {retry ? (
+            <p role="alert">저장 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
+          ) : (
+            message && <p role="alert">{message}</p>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={pending} onClick={cancel}>
+            취소
+          </Button>
+          <Button
+            type="button"
+            className={lockedButtonClass}
+            aria-describedby={!blocked && (lock || showSelectionHint) ? guidance : undefined}
+            aria-disabled={pending || disabled}
+            onClick={() => void submit()}
+          >
+            {pending ? '저장 중' : retry ? '다시 시도' : cases ? 'TC 추가' : '저장'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

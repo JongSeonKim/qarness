@@ -10,6 +10,7 @@ from backend.database.errors import DatabaseOperationError
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from uuid import UUID
 
     from backend.app.system.domain.audit import AuditFilter, AuditPosition
     from backend.database import AsyncSession
@@ -78,3 +79,22 @@ async def insert_install_guide_event(db: AsyncSession, entry: Audit) -> None:
         )
     )
     await db.execute(stmt)
+
+
+async def replacement(db: AsyncSession, project: UUID, key: UUID, version: int) -> str | None:
+    details = await db.scalar(
+        select(Audit.details).where(
+            Audit.project_id == project,
+            Audit.subject_id == key,
+            Audit.event == AuditEvent.ROUND_ASSIGNEES_CHANGED,
+            Audit.details['afterVersion'].as_integer() == version,
+        )
+    )
+    if (
+        details
+        and isinstance(details['before'], list)
+        and len(details['before']) == 1
+        and details['before'] != details['after']
+    ):
+        return str(details['reason'])
+    return None

@@ -543,6 +543,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/rounds/{round_id}/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Cases */
+        post: operations["add_cases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/rounds/{round_id}/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace Assignees */
+        put: operations["replace_assignees"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -575,6 +609,11 @@ export interface components {
             key: string;
             /** Name */
             name: string;
+        };
+        /** AddCases */
+        AddCases: {
+            /** Tcids */
+            tcIds: string[];
         };
         /** AdminCounts */
         AdminCounts: {
@@ -777,6 +816,13 @@ export interface components {
             steps: components["schemas"]["StepView"][];
             /** Toolids */
             toolIds: string[];
+        };
+        /** CasesAdded */
+        CasesAdded: {
+            /** Added */
+            added: string[];
+            /** Existing */
+            existing: string[];
         };
         /** CatalogItem */
         CatalogItem: {
@@ -1414,6 +1460,13 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** ReplaceAssignees */
+        ReplaceAssignees: {
+            /** Assigneeids */
+            assigneeIds: string[];
+            /** Expectedassigneeversion */
+            expectedAssigneeVersion: number;
+        };
         /** Results[Definition] */
         Results_Definition_: {
             /** Items */
@@ -1427,6 +1480,20 @@ export interface components {
             items: components["schemas"]["ProjectResult"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** RoundAssignees */
+        RoundAssignees: {
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId: string;
+            /** Assignees */
+            assignees: components["schemas"]["Assignee"][];
+            /** Assigneeversion */
+            assigneeVersion: number;
+            /** Version */
+            version: number;
         };
         /** RoundCaseItem */
         RoundCaseItem: {
@@ -1548,6 +1615,11 @@ export interface components {
             phase: "in_progress" | "finalized";
             /** Version */
             version: number;
+            /**
+             * Assigneereplacement
+             * @enum {string}
+             */
+            assigneeReplacement?: "access_lost" | "account_disabled";
             /** Cases */
             cases?: components["schemas"]["RoundCaseItem"][] | null;
         };
@@ -1890,6 +1962,7 @@ export interface components {
     pathItems: never;
 }
 export type AccessibleProject = components['schemas']['AccessibleProject'];
+export type AddCases = components['schemas']['AddCases'];
 export type AdminCounts = components['schemas']['AdminCounts'];
 export type AppliedRevision = components['schemas']['AppliedRevision'];
 export type ApproveProposal = components['schemas']['ApproveProposal'];
@@ -1903,6 +1976,7 @@ export type CaseChange = components['schemas']['CaseChange'];
 export type CaseDetail = components['schemas']['CaseDetail'];
 export type CaseInput = components['schemas']['CaseInput'];
 export type CaseOutput = components['schemas']['CaseOutput'];
+export type CasesAdded = components['schemas']['CasesAdded'];
 export type CatalogItem = components['schemas']['CatalogItem'];
 export type ChangeOwnPassword = components['schemas']['ChangeOwnPassword'];
 export type ChangeRole = components['schemas']['ChangeRole'];
@@ -1945,8 +2019,10 @@ export type ReadinessData = components['schemas']['ReadinessData'];
 export type ReferencedTool = components['schemas']['ReferencedTool'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
 export type RejectProposal = components['schemas']['RejectProposal'];
+export type ReplaceAssignees = components['schemas']['ReplaceAssignees'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
 export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
+export type RoundAssignees = components['schemas']['RoundAssignees'];
 export type RoundCaseItem = components['schemas']['RoundCaseItem'];
 export type RoundCreate = components['schemas']['RoundCreate'];
 export type RoundCreated = components['schemas']['RoundCreated'];
@@ -4791,7 +4867,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoundCreated"];
+                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -4874,6 +4950,170 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoundCreated"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    add_cases: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                round_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCases"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CasesAdded"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    replace_assignees: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                round_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceAssignees"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundAssignees"];
                 };
             };
             /** @description 콘솔 요청 오류 */

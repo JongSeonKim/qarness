@@ -43,6 +43,8 @@ _SECURITY_DEPENDENCIES = {
     'session.require_human_credential',
 }
 _WRITE_DEPENDENCIES = {
+    'backend.app.console.api.authorized_writes.AddCasesWrite',
+    'backend.app.console.api.authorized_writes.ReplaceAssigneesWrite',
     'backend.app.console.api.authorized_writes.RoundWrite',
     'backend.app.console.api.authorized_writes.AuthorKeyWrite',
     'backend.app.console.api.authorized_writes.ProposalDecisionWrite',

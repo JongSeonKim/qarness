@@ -15,6 +15,7 @@ import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
+import { RoundAction } from './action'
 import { Failure, Loading, noWrite, Refusal, type Scope } from './screen'
 
 function title(row: RoundView) {
@@ -181,6 +182,7 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
   const config = detail(user, project.id, no, id)
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
+  const [frozenId, setFrozenId] = useState<string>()
   const row = blocked ? undefined : query.data
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -210,9 +212,27 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
               {title(row)}
             </h1>
             <Phase row={row} />
+            <RoundAction
+              key={row.roundId + 'team'}
+              row={row}
+              user={user}
+              project={project}
+              kind="team"
+              frozen={frozenId === row.roundId}
+              freeze={() => setFrozenId(row.roundId)}
+              refresh={query.refetch}
+            />
           </div>
+          {row.assigneeReplacement && (
+            <p role="status" className="[overflow-wrap:anywhere]">
+              {row.assigneeReplacement === 'account_disabled'
+                ? '기존 담당자 계정이 비활성화되어'
+                : '기존 담당자의 접근 권한이 회수되어'}{' '}
+              {row.assignees[0]?.email}님이 담당자로 자동 지정됐습니다.
+            </p>
+          )}
           <SectionCard>
-            <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
+            <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm [overflow-wrap:anywhere]">
               <dt>SUT</dt>
               <dd>
                 {Object.entries(row.sutUrls).map(([name, url]) => (
@@ -232,7 +252,21 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
             </dl>
           </SectionCard>
           <SectionCard>
-            <h2 className="text-sm leading-5 font-semibold">TC 목록</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 tabIndex={-1} className="text-sm leading-5 font-semibold">
+                TC 목록
+              </h2>
+              <RoundAction
+                key={row.roundId + 'cases'}
+                row={row}
+                user={user}
+                project={project}
+                kind="cases"
+                frozen={frozenId === row.roundId}
+                freeze={() => setFrozenId(row.roundId)}
+                refresh={query.refetch}
+              />
+            </div>
             {row.cases?.length ? (
               <Table aria-label="TC 목록" className="table-fixed">
                 <TableHeader>
@@ -251,7 +285,12 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
                 </TableBody>
               </Table>
             ) : (
-              <EmptyNotice icon={InboxIcon} title="회차에 추가된 TC가 없습니다." bordered={false} />
+              <EmptyNotice
+                icon={InboxIcon}
+                title="회차에 추가된 TC가 없습니다."
+                description="테스트할 TC를 추가하세요."
+                bordered={false}
+              />
             )}
           </SectionCard>
         </>

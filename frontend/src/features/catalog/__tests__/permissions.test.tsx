@@ -1108,3 +1108,17 @@ test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+test('대체 담당자가 필요하면 변경한 프로젝트 선택을 유지한다', async () => {
+  server.use(
+    http.put('*/api/v1/console/users/:accountId/projects', () => contractError('ROUND_ASSIGNEE_REQUIRED', 409)),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  const checkbox = dialog.getByRole('checkbox', { name: '프로젝트 B' })
+  await input.click(checkbox)
+  const checked = checkbox.getAttribute('aria-checked')
+  await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
+  expect(await dialog.findByRole('alert')).toHaveTextContent(/대체 담당자를 먼저 지정/)
+  expect(checkbox).toHaveAttribute('aria-checked', checked)
+})

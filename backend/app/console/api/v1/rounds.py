@@ -4,9 +4,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from backend.app.console.api.authorized_writes import RoundWrite
+from backend.app.console.api.authorized_writes import AddCasesWrite, ReplaceAssigneesWrite, RoundWrite
 from backend.app.console.api.responses import CATALOG_ERRORS
-from backend.app.console.schema.rounds import ExecutionView, RoundCreated, RoundOptions, RoundQuery
+from backend.app.console.schema.rounds import (
+    CasesAdded,
+    ExecutionView,
+    RequestResult,
+    RoundAssignees,
+    RoundCreated,
+    RoundOptions,
+    RoundQuery,
+)
 from backend.app.console.service import rounds
 from backend.app.user.security.session import (
     CurrentActor,
@@ -35,7 +43,7 @@ async def execution_view(
 
 
 @router.get('/me/requests/{key}')
-async def request_result(actor: CurrentActor, db: CurrentReadSession, key: str) -> RoundCreated:
+async def request_result(actor: CurrentActor, db: CurrentReadSession, key: str) -> RequestResult:
     return await rounds.request_result(db, actor, key)
 
 
@@ -58,3 +66,31 @@ async def create_round(
         operation=f'POST {request.url.path}',
         now=datetime.now(UTC),
     )
+
+
+@router.post('/rounds/{round_id}/cases', dependencies=[RequireOrigin])
+async def add_cases(
+    request: Request, round_id: UUID, command: AddCasesWrite, factory: CurrentSessionFactory, request_id: RequestId
+) -> CasesAdded:
+    body, key = command.body
+    result = await rounds.modify(
+        factory, command.actor.identity, round_id, body, key, request_id, operation=f'POST {request.url.path}'
+    )
+    assert isinstance(result, CasesAdded)
+    return result
+
+
+@router.put('/rounds/{round_id}/assignees', dependencies=[RequireOrigin])
+async def replace_assignees(
+    request: Request,
+    round_id: UUID,
+    command: ReplaceAssigneesWrite,
+    factory: CurrentSessionFactory,
+    request_id: RequestId,
+) -> RoundAssignees:
+    body, key = command.body
+    result = await rounds.modify(
+        factory, command.actor.identity, round_id, body, key, request_id, operation=f'PUT {request.url.path}'
+    )
+    assert isinstance(result, RoundAssignees)
+    return result

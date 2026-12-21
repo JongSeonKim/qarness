@@ -1,11 +1,13 @@
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Text, cast, func, select
+from sqlalchemy import Text, cast, delete, func, select
 
 from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from backend.database import AsyncSession
 
 
@@ -67,3 +69,50 @@ async def project(db: AsyncSession, round_id: UUID, scope: list[UUID] | None) ->
     if scope is not None:
         stmt = stmt.where(Round.project_id.in_(scope))
     return await db.scalar(stmt)
+
+
+async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]:
+    stmt = (
+        select(Round.project_id, Round.id)
+        .join(RoundAssignee)
+        .where(RoundAssignee.user_id == user, Round.status == 'in_progress')
+        .order_by(Round.id)
+    )
+    stmt = stmt.with_for_update(of=Round)
+    return [(project, key) for project, key in await db.execute(stmt)]
+
+
+async def lock_round(db: AsyncSession, project: UUID, key: UUID) -> None:
+    await db.scalar(select(Round.id).where(Round.project_id == project, Round.id == key).with_for_update())
+
+
+async def update_round(
+    db: AsyncSession,
+    project: UUID,
+    key: UUID,
+    actor: UUID,
+    now: datetime,
+    *,
+    cases: list[UUID],
+    added: set[UUID],
+    removed: set[UUID],
+) -> None:
+    row = (await db.scalars(select(Round).where(Round.id == key, Round.project_id == project))).one()
+    row.version += 1
+    row.last_activity_at = max(now, row.last_activity_at)
+    if added or removed:
+        row.assignee_version += 1
+        await db.execute(delete(RoundAssignee).where(RoundAssignee.round_id == key, RoundAssignee.user_id.in_(removed)))
+        db.add_all(RoundAssignee(round_id=key, user_id=user, assigned_by=actor, assigned_at=now) for user in added)
+    db.add_all(RoundCase(id=uuid4(), project_id=project, round_id=key, tc_id=tc) for tc in cases)
+    await db.flush()
+
+
+async def participants(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID, UUID]]:
+    membership = select(RoundAssignee.round_id).where(RoundAssignee.user_id == user)
+    rows = await db.execute(
+        select(Round.project_id, Round.created_by, RoundAssignee.user_id)
+        .join(RoundAssignee)
+        .where(Round.id.in_(membership), Round.status == 'in_progress')
+    )
+    return [(p, c, u) for p, c, u in rows]

@@ -135,6 +135,8 @@ export function catalogError(error: unknown) {
         return '다른 곳에서 변경했습니다. 입력을 확인하고 최신 내용을 불러오세요.'
       case 'PROJECT_KEY_TAKEN':
         return '이미 사용했거나 사용 중인 TC 번호 앞글자입니다.'
+      case 'ROUND_ASSIGNEE_REQUIRED':
+        return '접근을 회수하기 전에 회차에 대체 담당자를 먼저 지정하세요.'
       case 'LAST_ADMIN_REQUIRED':
         return '활성 관리자가 한 명 이상 있어야 합니다.'
       case 'TOOL_NAME_TAKEN':

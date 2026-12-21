@@ -2,7 +2,16 @@ import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
 import { AccountError, consoleRequest } from './accounts'
-import type { ExecutionView, RoundCreate, RoundCreated, RoundOptions } from './schema.gen'
+import type {
+  AddCases,
+  CasesAdded,
+  ExecutionView,
+  ReplaceAssignees,
+  RoundAssignees,
+  RoundCreate,
+  RoundCreated,
+  RoundOptions,
+} from './schema.gen'
 
 export const roundKey = (user: string, project: string) => ['rounds', user, project] as const
 
@@ -47,11 +56,21 @@ export function detail(user: string, project: string, no: string, id?: string) {
       )
       const row = data.rounds[0]
       if (!row || String(row.roundNo) !== no) throw new AccountError('NOT_FOUND', 0)
-      return row
+      return { ...row, canWriteRounds: data.canWriteRounds }
     }),
   })
 }
 
 export function createRound(project: string, body: RoundCreate, key: string) {
   return consoleRequest<RoundCreated>(`/projects/${encodeURIComponent(project)}/rounds`, 'POST', body, undefined, key)
+}
+
+export function uncertain(error: unknown) {
+  return !(error instanceof AccountError) || error.status < 400 || error.status >= 500 || error.status === 408
+}
+export function modifyRound(round: string, body: AddCases | ReplaceAssignees, key: string) {
+  const path = '/rounds/' + encodeURIComponent(round)
+  return 'tcIds' in body
+    ? consoleRequest<CasesAdded>(path + '/cases', 'POST', body, undefined, key)
+    : consoleRequest<RoundAssignees>(path + '/assignees', 'PUT', body, undefined, key)
 }

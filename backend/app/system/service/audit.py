@@ -222,7 +222,7 @@ def record_proposal_decision(
     )
 
 
-def record_round_creation(
+def record_round_team(
     db: AsyncSession,
     *,
     actor_id: UUID,
@@ -233,6 +233,9 @@ def record_round_creation(
     request_id: UUID,
     users: list[UUID],
     now: datetime,
+    before: list[UUID],
+    version: int,
+    reason: str,
 ) -> None:
     audit_crud.insert_event(
         db,
@@ -249,11 +252,15 @@ def record_round_creation(
             outcome=AuditOutcome.SUCCESS,
             details=_metadata(actor_role=actor_role, project_name=project_name)
             | {
-                'reason': 'created',
-                'before': [],
+                'reason': reason,
+                'before': [str(user) for user in before],
                 'after': [str(user) for user in users],
-                'beforeVersion': 0,
-                'afterVersion': 1,
+                'beforeVersion': version - 1,
+                'afterVersion': version,
             },
         ),
     )
+
+
+async def replacement(db: AsyncSession, project: UUID, key: UUID, version: int) -> str | None:
+    return await audit_crud.replacement(db, project, key, version)

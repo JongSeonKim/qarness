@@ -97,3 +97,36 @@ async def create(
     )
     await rounds_crud.insert(db, row, users, cases)
     return row.id, row.no
+
+
+async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]:
+    return await rounds_crud.lock_affected(db, user)
+
+
+async def lock_open(db: AsyncSession, project: UUID, key: UUID) -> Summary:
+    await rounds_crud.lock_round(db, project, key)
+    row = (await read(db, project, '', key))[0]
+    if row.phase == 'finalized':
+        raise ContractFailureError('ROUND_FROZEN')
+    return row
+
+
+async def update_round(
+    db: AsyncSession,
+    project: UUID,
+    row: Summary,
+    actor: UUID,
+    now: datetime,
+    *,
+    cases: list[UUID] | None = None,
+    team: list[UUID] | None = None,
+) -> None:
+    before = set(row.assignee_ids)
+    after = set(team) if team is not None else before
+    await rounds_crud.update_round(
+        db, project, row.round_id, actor, now, cases=cases or [], added=after - before, removed=before - after
+    )
+
+
+async def participants(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID, UUID]]:
+    return await rounds_crud.participants(db, user)
