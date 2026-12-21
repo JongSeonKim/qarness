@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest'
 
 import { testCases } from '@/api/catalog'
 import type { CaseDetail, ContractError, ToolDetail, ToolListItem } from '@/api/schema.gen'
-import { rev2Case, rev2ToolDetail } from '@/test/catalog-conflict'
+import { conflictCase, rev2Case, rev2ToolDetail } from '@/test/catalog-conflict'
 import {
   asToolDetail,
   caseDetailResponse,
@@ -186,7 +186,8 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록�
   expect(alert).toHaveTextContent('접근 권한이 없습니다.')
   expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   expect(screen.queryByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).not.toBeInTheDocument()
-  expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
+  // 입력하던 값을 되살릴 수 있게 폼은 남기되 보이지 않는다.
+  expect(screen.getByLabelText('이름')).not.toBeVisible()
 })
 
 test('Tool의 네 칸이 비면 문구 네 개와 첫 오류 초점을 보이고 요청하지 않으며 고친 칸의 오류만 지운다', async () => {
@@ -772,40 +773,6 @@ test.each([
   }
 })
 
-test('편집 중 분류 조회가 거절되면 뒤이은 일시 오류에서 이전 후보를 고를 수 없다', async () => {
-  let status = 200
-  let requests = 0
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => {
-      requests += 1
-      if (status === 200) return HttpResponse.json([payment])
-      return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
-    }),
-    caseDetailResponse(),
-  )
-  const { input } = await openEditor(caseEditor)
-  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
-  expect(await screen.findByRole('option', { name: '결제' })).toBeVisible()
-
-  status = 403
-  visibilityRefetch()
-  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
-  status = 503
-  const seen = requests
-  visibilityRefetch()
-  await waitFor(() => expect(requests).toBeGreaterThan(seen))
-
-  expect(await screen.findByText('분류를 불러오지 못했습니다.')).toBeVisible()
-  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
-  expect(screen.queryByRole('option', { name: '결제' })).not.toBeInTheDocument()
-
-  status = 200
-  await input.keyboard('{Escape}')
-  await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
-  expect(await screen.findByRole('option', { name: '결제' })).toBeVisible()
-})
-
 test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가고 그대로면 직접 옮긴 스크롤을 둔다', async () => {
   const rows = ['가', '나', '다', '라'].map((name, index) => ({
     id: `c1a7e9d2-4b8f-4f0a-9e2d-6a5b3c1d${String(index).padStart(4, '0')}`,
@@ -850,4 +817,111 @@ test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가�
   } finally {
     rect.mockRestore()
   }
+})
+
+function answer(status: number, body: object) {
+  if (status === 200) return HttpResponse.json(body)
+  return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+}
+
+/** 감춘 폼의 입력과 태그는 보이지도, 조작되지도 않는다. */
+function expectFormWithheld() {
+  for (const field of screen.queryAllByLabelText('이름')) expect(field).not.toBeVisible()
+  expect(screen.queryByRole('button', { name: '결제 빼기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: '분류 (선택)' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^(저장|만들기)$/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+}
+
+test.each([
+  { form: '만들기', refused: '분류와 Tool', path: `/tcs/new?project=${project.key}` },
+  { form: '편집', refused: '분류', path: caseEditor.path },
+  { form: '편집', refused: '상세, 분류, Tool', path: caseEditor.path },
+])(
+  'TC $form 중 $refused 조회가 거절되면 다시 확인될 때까지 폼을 감추고 돌아오면 입력을 되살린다',
+  async ({ refused, path }) => {
+    let status = 200
+    let requests = 0
+    const reply = (name: string, body: object) => {
+      requests += 1
+      return answer(refused.includes(name) ? status : 200, body)
+    }
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/tc-categories`), () => reply('분류', [payment])),
+      http.get(endpoint(`/projects/${project.id}/tools`), () => reply('Tool', [tool])),
+      http.get(endpoint(caseEditor.detailPath), () => reply('상세', caseOutput)),
+    )
+    const { input } = show(path)
+    const name = await screen.findByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, '입력하던 이름')
+    await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+    await input.click(await screen.findByRole('option', { name: '결제' }))
+    await input.keyboard('{Escape}')
+    if (path !== caseEditor.path) await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+    await input.clear(screen.getByLabelText('제목'))
+    await input.type(screen.getByLabelText('제목'), '입력하던 단계')
+    await input.click(screen.getByRole('button', { name: '단독 실행 도움말' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+
+    status = 403
+    visibilityRefetch()
+    expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+    await waitFor(expectFormWithheld)
+
+    status = 503
+    const seen = requests
+    visibilityRefetch()
+    await waitFor(() => expect(requests).toBeGreaterThan(seen))
+    expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+    expectFormWithheld()
+
+    status = 200
+    await input.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(screen.getByLabelText('이름')).toBeVisible())
+    expect(screen.getByLabelText('이름')).toHaveValue('입력하던 이름')
+    expect(screen.getByRole('button', { name: '결제 빼기' })).toBeVisible()
+    expect(screen.getByLabelText('제목')).toHaveValue('입력하던 단계')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  },
+)
+
+test('거절된 적 없는 분류 조회 오류에서는 TC 폼의 입력과 태그를 그대로 둔다', async () => {
+  let status = 200
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => answer(status, [payment])),
+    caseDetailResponse({ ...caseOutput, categories: [payment], categoryIds: [payment.id] }),
+  )
+  const { input, queryClient } = await openEditor(caseEditor)
+  await input.type(screen.getByLabelText('이름'), ' 고침')
+  status = 503
+  visibilityRefetch()
+  await waitFor(() => expect(queryClient.getQueryState(['tc-categories', user.id, project.id])?.status).toBe('error'))
+  expect(screen.getByLabelText('이름')).toBeVisible()
+  expect(screen.getByLabelText('이름')).toHaveValue(`${caseOutput.name} 고침`)
+  expect(screen.getByRole('button', { name: '결제 빼기' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '저장' })).toBeVisible()
+})
+
+test('바뀐 내용 보기를 연 채 분류 조회가 거절되면 비교 창을 닫는다', async () => {
+  let status = 200
+  let stale = false
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => answer(status, [payment])),
+    http.get(endpoint(caseEditor.detailPath), () => HttpResponse.json(stale ? conflictCase : caseOutput)),
+    http.put(endpoint(caseEditor.detailPath), () => {
+      stale = true
+      return HttpResponse.json({ code: 'STALE_REVISION', retryable: false }, { status: 409 })
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  const compare = await screen.findByRole('button', { name: '바뀐 내용 보기' })
+  await waitFor(() => expect(compare).not.toHaveAttribute('aria-disabled'))
+  await input.click(compare)
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  status = 403
+  visibilityRefetch()
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 })

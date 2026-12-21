@@ -1438,6 +1438,32 @@ test.each(['조회 중', '조회 실패'])(
   },
 )
 
+test('분류 조회가 거절되면 뒤이은 일시 오류에도 읽어 둔 현재 분류 이름을 보이지 않는다', async () => {
+  let status = 200
+  let requests = 0
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
+    http.get(endpoint(`/projects/${project.id}/tc-categories`), () => {
+      requests += 1
+      if (status === 200) return HttpResponse.json([{ ...tcReplacement.categories[0], name: '할인', tcCount: 0 }])
+      return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+    }),
+  )
+  show(`/proposals/${proposalId}`)
+  expect(await screen.findByText('제출 당시 판촉 → 현재 할인')).toBeVisible()
+  for (const next of [403, 503]) {
+    status = next
+    const seen = requests
+    refetchOnFocus()
+    await waitFor(() => expect(requests).toBeGreaterThan(seen))
+    expect(await within(decisionCard()).findByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
+    expect(screen.queryByText('할인')).not.toBeInTheDocument()
+    expect(screen.queryByText(/현재 할인$/)).not.toBeInTheDocument()
+    expect(within(decisionCard()).getByRole('button', { name: '승인' })).toBeDisabled()
+  }
+})
+
 test('분류가 없는 TC 제안은 분류를 읽지 못해도 승인할 수 있다', async () => {
   server.use(
     http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),

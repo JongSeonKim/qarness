@@ -4,13 +4,15 @@ import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError } from '@/api/accounts'
-import { createCategory, deleteCategory, renameCategory } from '@/api/catalog'
+import { AccountError, isAccessDenied } from '@/api/accounts'
+import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { useTcCategories } from '@/domain/tc-categories'
+import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
+import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
@@ -104,6 +106,15 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
   const pendingFocus = useRef<FocusTarget | null>(null)
   const scrolled = useRef(false)
   const hash = useLocation({ select: (location) => location.hash })
+  // 접근이 거절되면 따로 들고 있던 이름과 사용 수를 버리고, 열린 창과 입력을 닫는다.
+  if (list.blocked && (draft || switching || removal)) {
+    setDraft(null)
+    setSwitching(null)
+    setRemoval(null)
+    setRemovalError('')
+    setInvalid('')
+    setFeedback('')
+  }
   const dirty = !!draft && draft.value !== draft.expectedName
   const loaded = list.data !== undefined
 
@@ -140,7 +151,8 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
       ['round-options', userId, projectId],
       ['proposal', userId],
     ])
-      void client.invalidateQueries({ queryKey: key })
+      // 데이터가 없는 첫 조회는 무효화해도 그대로 쓰이므로, 쓰기 전에 시작한 조회를 먼저 취소한다.
+      void client.cancelQueries({ queryKey: key }).then(() => client.invalidateQueries({ queryKey: key }))
   }
 
   function open(next: Draft) {
@@ -169,10 +181,12 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
     finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
   }
 
-  /** 다시 읽는 데 성공한 목록만 돌려준다. */
+  /** 쓰기 뒤에 시작한 조회가 성공했을 때의 목록만 돌려준다. */
   async function reload() {
     // 오프라인에서는 조회가 연결될 때까지 멈추므로 기다리지 않는다.
     if (!onlineManager.isOnline()) return
+    // 첫 조회가 진행 중이면 refetch가 그 요청을 함께 쓰므로 먼저 취소한다.
+    await client.cancelQueries({ queryKey: tcCategories(userId, projectId).queryKey, exact: true })
     const result = await list.refetch()
     return result.isSuccess ? result.data : undefined
   }
@@ -232,7 +246,8 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
       } else {
         // 결과를 알 수 없는 요청은 반영됐을 수 있다. 다시 보내지 않고 목록을 읽어 확인한다.
         const rows = uncertain(error) ? await reload() : undefined
-        if (uncertain(error)) invalidate()
+        // 쓰기가 거절되면 목록도 다시 읽어 접근을 확인한다.
+        if (uncertain(error) || isAccessDenied(error)) invalidate()
         const applied = rows?.find((item) => item.name === name && (!draft.id || item.id === draft.id))
         if (applied) complete(applied)
         else if (draft.id && rows && !rows.some((item) => item.id === draft.id)) gone()
@@ -307,6 +322,7 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
         } else setRemovalError(failedMessage)
       } else {
         setRemovalError(failedMessage)
+        if (isAccessDenied(error)) invalidate()
       }
     } finally {
       busy.current = false
@@ -397,14 +413,16 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
       <h2 id={`${id}-title`} className="text-sm leading-5 font-semibold">
         TC 분류
       </h2>
-      <Button
-        ref={addButton}
-        type="button"
-        className="self-start"
-        onClick={() => startEdit({ expectedName: '', value: '' })}
-      >
-        분류 추가
-      </Button>
+      {!list.blocked && (
+        <Button
+          ref={addButton}
+          type="button"
+          className="self-start"
+          onClick={() => startEdit({ expectedName: '', value: '' })}
+        >
+          분류 추가
+        </Button>
+      )}
       {draft && !draft.id && (
         <div className="flex min-w-0 flex-col gap-2 rounded-[10px] border p-3">
           <label htmlFor={`${id}-name`} className="text-sm leading-5 font-medium">
@@ -415,8 +433,10 @@ export function CategoryCard({ userId, projectId }: { userId: string; projectId:
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
       )}
-      {!list.data ? (
-        list.isError ? (
+      {refusalNotice(list.error) ? (
+        <CatalogRefusalNotice error={list.error} />
+      ) : !list.data ? (
+        list.isError && !list.isFetching ? (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className="text-sm leading-5">
               분류를 불러오지 못했습니다.

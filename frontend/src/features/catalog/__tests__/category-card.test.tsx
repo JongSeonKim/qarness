@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const admin: CurrentUser = {
@@ -62,8 +63,7 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-async function openCard(categories: () => CategoryItem[]) {
-  server.use(http.get(endpoint(base), () => HttpResponse.json(categories())))
+async function showCard() {
   sessionStorage.setItem('qarness-web:tab-user', admin.id)
   const router = makeRouter(createMemoryHistory({ initialEntries: [`/admin/projects/${projectId}`] }))
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -75,8 +75,14 @@ async function openCard(categories: () => CategoryItem[]) {
     </StrictMode>,
   )
   const card = within(await screen.findByRole('region', { name: 'TC 분류' }))
-  await card.findByRole('table')
   return { card, input: userEvent.setup() }
+}
+
+async function openCard(categories: () => CategoryItem[]) {
+  server.use(http.get(endpoint(base), () => HttpResponse.json(categories())))
+  const opened = await showCard()
+  await opened.card.findByRole('table')
+  return opened
 }
 
 test('이름은 정리해 보내고 겹치는 이름은 입력을 남긴 채 입력 아래에 알린다', async () => {
@@ -166,31 +172,6 @@ test('확인한 뒤 이름이나 사용 수가 바뀌면 다시 확인받고 삭
     { expectedName: '주문', expectedTcCount: 2 },
     { expectedName: '주문', expectedTcCount: 3 },
   ])
-})
-
-test('분류 조회가 거절되면 뒤이은 일시 오류에도 다시 확인할 때까지 이전 목록을 보이지 않는다', async () => {
-  const { card, input } = await openCard(() => [order])
-  let status = 403
-  let requests = 0
-  server.use(
-    http.get(endpoint(base), () => {
-      requests += 1
-      return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
-    }),
-  )
-  window.dispatchEvent(new Event('visibilitychange'))
-  expect(await card.findByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
-  expect(card.queryByRole('table')).not.toBeInTheDocument()
-
-  status = 503
-  const seen = requests
-  await input.click(card.getByRole('button', { name: '다시 시도' }))
-  await waitFor(() => expect(requests).toBeGreaterThan(seen))
-  expect(card.queryByRole('table')).not.toBeInTheDocument()
-
-  server.use(http.get(endpoint(base), () => HttpResponse.json([order])))
-  await input.click(card.getByRole('button', { name: '다시 시도' }))
-  expect(await card.findByRole('table')).toBeVisible()
 })
 
 const lost = {
@@ -309,4 +290,139 @@ test('이미 열린 추가 입력에서 분류 추가를 다시 누르면 입력
   expect(card.getByLabelText('새 분류 이름')).toHaveValue('배송')
   expect(name).toHaveFocus()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+const delivery: CategoryItem = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3', name: '배송', tcCount: 0 }
+
+test.each([
+  { read: '최신 목록에만 있으면 완료한다', lost: true, early: [order], latest: [order, delivery] },
+  { read: '먼저 읽던 목록에만 있으면 실패로 알린다', lost: true, early: [order, delivery], latest: [order] },
+  { read: '저장에 성공하면 최신 목록을 보인다', lost: false, early: [order], latest: [order, delivery] },
+])('첫 목록을 읽는 중에 추가하고 $read', async ({ lost, early, latest }) => {
+  const held = holdResponse()
+  let sent = 0
+  server.use(
+    http.get(endpoint(base), async () => {
+      if (sent) return HttpResponse.json(latest)
+      await held.pending
+      return HttpResponse.json(early)
+    }),
+    http.post(endpoint(base), () => {
+      sent += 1
+      return lost ? HttpResponse.error() : HttpResponse.json(delivery, { status: 201 })
+    }),
+  )
+  const { card, input } = await showCard()
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  await input.type(card.getByLabelText('새 분류 이름'), '배송{Enter}')
+  await waitFor(() => expect(sent).toBe(1))
+  // 쓰기 전에 시작한 조회는 결과가 확인된 뒤에야 도착한다.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  held.release()
+  const applied = latest.includes(delivery)
+  if (applied) {
+    expect(await card.findByRole('button', { name: '배송 삭제' })).toBeVisible()
+    expect(screen.getByText('‘배송’을 추가했습니다.')).toBeVisible()
+  } else {
+    expect(await card.findByRole('alert')).toHaveTextContent('저장하지 못했습니다. 다시 시도하세요.')
+    expect(card.getByLabelText('새 분류 이름')).toHaveValue('배송')
+    expect(screen.queryByText('‘배송’을 추가했습니다.')).not.toBeInTheDocument()
+  }
+  expect(sent).toBe(1)
+})
+
+const answer = (status: number, rows: CategoryItem[]) =>
+  status === 200
+    ? HttpResponse.json(rows)
+    : HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+const openStates = [
+  {
+    open: '삭제 확인',
+    run: async (card: Opened['card'], input: Opened['input']) => {
+      await input.click(card.getByRole('button', { name: '주문 삭제' }))
+      expect(screen.getByRole('dialog', { name: '‘주문’ 삭제' })).toBeVisible()
+    },
+  },
+  {
+    open: '편집 폐기 확인',
+    run: async (card: Opened['card'], input: Opened['input']) => {
+      await input.click(card.getByRole('button', { name: '주문 이름 변경' }))
+      await input.type(card.getByLabelText('주문의 새 이름'), ' 처리')
+      await input.click(card.getByRole('button', { name: '결제 이름 변경' }))
+      expect(screen.getByRole('dialog', { name: '저장하지 않은 변경을 버릴까요?' })).toBeVisible()
+    },
+  },
+  {
+    open: '이름 입력',
+    run: async (card: Opened['card'], input: Opened['input']) => {
+      await input.click(card.getByRole('button', { name: '분류 추가' }))
+      await input.type(card.getByLabelText('새 분류 이름'), '배송')
+    },
+  },
+]
+
+test.each(openStates)('$open 중에 조회가 거절되면 닫고 다시 확인될 때까지 분류 값을 보이지 않는다', async ({ run }) => {
+  let status = 200
+  let reads = 0
+  const writes: string[] = []
+  const note = ({ request }: { request: Request }) => {
+    if (request.method !== 'GET') writes.push(request.method)
+  }
+  server.events.on('request:start', note)
+  server.use(
+    http.get(endpoint(base), () => {
+      reads += 1
+      return answer(status, [order, payment])
+    }),
+  )
+  const { card, input } = await showCard()
+  await card.findByRole('table')
+  await run(card, input)
+  const withheld = () => {
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(card.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(card.queryByRole('table')).not.toBeInTheDocument()
+    expect(card.queryByRole('button', { name: '분류 추가' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/주문/, { selector: 'h2, p, td' })).not.toBeInTheDocument()
+  }
+
+  status = 403
+  window.dispatchEvent(new Event('visibilitychange'))
+  expect(await card.findByText('접근 권한이 없습니다.')).toBeVisible()
+  withheld()
+  status = 503
+  const seen = reads
+  window.dispatchEvent(new Event('visibilitychange'))
+  await waitFor(() => expect(reads).toBeGreaterThan(seen))
+  expect(await card.findByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
+  withheld()
+
+  status = 200
+  await input.click(card.getByRole('button', { name: '다시 시도' }))
+  expect(await card.findByRole('table')).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(card.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(writes).toEqual([])
+  server.events.removeListener('request:start', note)
+})
+
+test('삭제가 거절되고 목록도 거절되면 확인 창을 닫고 권한 안내로 바꾼다', async () => {
+  let status = 200
+  let sent = 0
+  server.use(
+    http.get(endpoint(base), () => answer(status, [order])),
+    http.post(endpoint(`${base}/${order.id}/delete`), () => {
+      sent += 1
+      status = 403
+      return HttpResponse.json({ code: 'FORBIDDEN', retryable: false }, { status: 403 })
+    }),
+  )
+  const { card, input } = await showCard()
+  await card.findByRole('table')
+  await input.click(card.getByRole('button', { name: '주문 삭제' }))
+  await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
+  expect(await card.findByText('접근 권한이 없습니다.')).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(card.queryByRole('table')).not.toBeInTheDocument()
+  expect(sent).toBe(1)
 })

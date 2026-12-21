@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { type MouseEvent, type RefObject, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import {
@@ -17,7 +17,13 @@ import type { CaseDetail, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { useTcCategories } from '@/domain/tc-categories'
-import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
+import {
+  CatalogEditLookup,
+  CatalogProjectPage,
+  type CatalogProjectProps,
+  EditFailureNotice,
+  EditLoadingNotice,
+} from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField, SaveShortcutInput } from '@/features/catalog/markdown-field'
@@ -106,11 +112,14 @@ function CaseForm({
   isAdmin,
   project,
   current,
+  withheld: detailWithheld = false,
 }: {
   userId: string
   isAdmin: boolean
   project: ProjectView
   current?: CaseDetail
+  /** TC 상세의 접근이 거절돼 바깥에서 폼을 감춘 상태다. */
+  withheld?: boolean
 }) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [initial] = useState(current)
@@ -126,6 +135,8 @@ function CaseForm({
     setKnownNames(new Map([...knownNames, ...(categoryList.data?.map((item) => [item.id, item.name] as const) ?? [])]))
   }
   const [saveRejected, setSaveRejected] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const accessArea = useRef<HTMLDivElement>(null)
   const categoryPicker = useRef<{ showError: () => void }>(null)
   const activeIds = categoryList.data && new Set(categoryList.data.map((item) => item.id))
   const hasDeleted = !!activeIds && categoryIds.some((id) => !activeIds.has(id))
@@ -240,9 +251,28 @@ function CaseForm({
       : createCase(project.id, input)
   }
 
-  if (refusalNotice(categoryList.error)) return <CatalogRefusalNotice error={categoryList.error} />
-  return (
+  // 분류 조회가 거절되면 권한을 다시 확인할 때까지 폼을 감춘다. 상태는 남아 돌아오면 그대로 보인다.
+  const withheld = detailWithheld || categoryList.blocked
+  if (withheld && helpOpen) setHelpOpen(false)
+
+  function retryAccess(event: MouseEvent<HTMLButtonElement>) {
+    if (event.detail > 1) return
+    void categoryList.refetch({ cancelRefetch: false })
+    if (available.isError) void available.refetch({ cancelRefetch: false })
+    accessArea.current?.focus()
+  }
+
+  let accessNotice: ReactNode = null
+  if (!detailWithheld && categoryList.blocked) {
+    if (refusalNotice(categoryList.error)) accessNotice = <CatalogRefusalNotice error={categoryList.error} />
+    else if (categoryList.isError && !categoryList.isFetching)
+      accessNotice = <EditFailureNotice onRetry={retryAccess} />
+    else accessNotice = <EditLoadingNotice />
+  }
+
+  const form = (
     <CatalogForm<CaseDetail>
+      withheld={withheld}
       title={initial ? `${initial.key} ${initial.name} 편집` : '새 TC'}
       kind="tc"
       userId={userId}
@@ -422,7 +452,7 @@ function CaseForm({
                 </label>
               </div>
               <div className="self-start">
-                <Popover>
+                <Popover open={helpOpen} onOpenChange={setHelpOpen}>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" type="button">
                       단독 실행 도움말
@@ -444,6 +474,19 @@ function CaseForm({
         </div>
       )}
     </CatalogForm>
+  )
+
+  return (
+    <div
+      ref={accessArea}
+      tabIndex={-1}
+      className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+    >
+      {accessNotice}
+      <div hidden={categoryList.blocked} className="contents">
+        {form}
+      </div>
+    </div>
   )
 }
 
@@ -480,8 +523,16 @@ function CaseEditQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
-      renderForm={(current) => (
-        <CaseForm key={current.id} userId={userId} isAdmin={isAdmin} project={project} current={current} />
+      keepInput
+      renderForm={(current, withheld) => (
+        <CaseForm
+          key={current.id}
+          userId={userId}
+          isAdmin={isAdmin}
+          project={project}
+          current={current}
+          withheld={withheld}
+        />
       )}
     />
   )

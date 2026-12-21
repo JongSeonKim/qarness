@@ -759,9 +759,10 @@ test.each([true, false])('뒤로 간 뒤 재조회로 행이 사라지면 사용
 
 test('분류 조회가 거절되면 뒤이은 일시 오류에도 다시 확인할 때까지 이전 후보를 보이지 않는다', async () => {
   server.use(...categoryOptions([categorized(loginCase, payment), logoutCase], payment))
-  const { input } = show('/tcs?project=QA')
-  await input.click(await screen.findByRole('button', { name: '분류 · 모든 분류' }))
+  const { input } = show(`/tcs?project=QA&category=${payment.id}`)
+  await input.click(await screen.findByRole('button', { name: '분류 · 결제' }))
   expect(await screen.findByRole('checkbox', { name: '결제' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '결제 조건 해제' })).toBeVisible()
 
   let status = 403
   server.use(
@@ -772,6 +773,8 @@ test('분류 조회가 거절되면 뒤이은 일시 오류에도 다시 확인�
   visibilityRefetch()
   expect(await screen.findByText('분류를 불러오지 못했습니다.')).toBeVisible()
   expect(screen.queryByRole('checkbox', { name: '결제' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '결제 조건 해제' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '분류 · 결제' })).not.toBeInTheDocument()
 
   status = 503
   let requests = 0
@@ -785,6 +788,6 @@ test('분류 조회가 거절되면 뒤이은 일시 오류에도 다시 확인�
   visibilityRefetch()
   await waitFor(() => expect(screen.queryByText('분류를 불러오지 못했습니다.')).not.toBeInTheDocument())
   if (!screen.queryByRole('checkbox', { name: '결제' }))
-    await input.click(screen.getByRole('button', { name: '분류 · 모든 분류' }))
+    await input.click(screen.getByRole('button', { name: '분류 · 결제' }))
   expect(await screen.findByRole('checkbox', { name: '결제' })).toBeVisible()
 })
