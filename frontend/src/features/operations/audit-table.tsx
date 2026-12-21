@@ -154,13 +154,13 @@ export function AuditTable({
       <div className="hidden rounded-[14px] bg-white shadow-[inset_0_0_0_1px_var(--border)] min-[641px]:block">
         <Table aria-label="감사 기록" className="w-full min-w-[968px] table-fixed text-left">
           <colgroup>
-            <col className="w-[98px]" />
-            <col className="w-[190px]" />
+            <col className="w-[106px]" />
+            <col className="w-[174px]" />
             <col className="w-[130px]" />
             <col className="w-[154px]" />
             <col className="w-[129px]" />
             <col className="w-[134px]" />
-            <col className="w-[133px]" />
+            <col className="w-[141px]" />
           </colgroup>
           <TableHeader>
             <TableRow>

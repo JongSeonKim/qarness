@@ -123,8 +123,8 @@ function PendingCardView({
         <colgroup>
           <col />
           <col className="w-[112px]" />
-          <col className="w-[128px]" />
-          <col className="w-[96px]" />
+          <col className="w-[112px]" />
+          <col className="w-[112px]" />
         </colgroup>
         <TableHeader>
           <TableRow>

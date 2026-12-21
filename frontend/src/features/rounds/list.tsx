@@ -128,7 +128,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
                 <TableHead className="w-20">상태</TableHead>
                 <TableHead>SUT·버전</TableHead>
                 <TableHead className="w-14">TC</TableHead>
-                <TableHead className="w-28">만든 날짜</TableHead>
+                <TableHead className="w-24">만든 날짜</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

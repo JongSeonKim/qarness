@@ -30,9 +30,9 @@ export function CaseListTable({
         <colgroup>
           <col />
           <col className="w-[132px]" />
-          <col className="w-24" />
+          <col className="w-[84px]" />
           <col className="w-[200px]" />
-          <col className="w-24" />
+          <col className="w-[108px]" />
         </colgroup>
         <TableHeader>
           <TableRow>
