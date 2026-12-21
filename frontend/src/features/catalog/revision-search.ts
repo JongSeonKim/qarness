@@ -1,3 +1,5 @@
+import { normalizeCategoryFilter } from '@/domain/category'
+
 import { catalogProjectSearch } from './project-search'
 
 export interface RevisionSearch {
@@ -12,7 +14,7 @@ export function revisionSearch(search: Record<string, unknown>): RevisionSearch 
   const query = typeof q === 'string' ? q.trim() : ''
   return {
     ...catalogProjectSearch(search),
-    category: typeof search.category === 'string' && search.category ? search.category : undefined,
+    category: normalizeCategoryFilter(search.category),
     q: query || undefined,
     tool: typeof tool === 'string' && tool ? tool : undefined,
   }

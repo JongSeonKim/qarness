@@ -51,13 +51,16 @@ class CatalogSetup:
     member_id: UUID
     case_id: str
     tool_id: str
+    category_id: str
 
     def request(
         self, operation: str, input_schema: str | None, *, target: UUID | None = None
     ) -> tuple[str, str, dict | None]:
         method, path = operation.split(' C', 1)
         item_id = (
-            self.case_id
+            self.category_id
+            if '/tc-categories' in path
+            else self.case_id
             if '/test-cases' in path
             else self.tool_id
             if '/tools' in path
@@ -74,6 +77,9 @@ class CatalogSetup:
             'RoundCreate': {'sutVersion': 'v1', 'tcIds': [], 'defaultsRevision': 0},
             'ProposalDecision': {'decision': 'approve'},
             'ToolInput': _TOOL | {'name': 'Second tool'},
+            'CategoryCreate': {'name': '결제'},
+            'CategoryRename': {'name': '발주', 'expectedName': '주문'},
+            'CategoryDelete': {'expectedName': '주문', 'expectedTcCount': 0},
             'ToolChange': _TOOL | {'expectedRevision': 1},
             'CaseInput': _CASE,
             'CaseChange': _CASE | {'expectedRevision': 1, 'steps': [_STEP | {'stepNo': 1}]},
@@ -98,8 +104,9 @@ async def setup(administrator: UUID, isolated_db: async_sessionmaker[AsyncSessio
         project = f'{API}/projects/{project_id}'
         case = await client.post(f'{project}/test-cases', headers=admin, json=_CASE)
         tool = await client.post(f'{project}/tools', headers=admin, json=_TOOL)
-        assert case.status_code == tool.status_code == 201
-    return CatalogSetup(admin, project_id, member_id, case.json()['id'], tool.json()['id'])
+        category = await client.post(f'{project}/tc-categories', headers=admin, json={'name': '주문'})
+        assert case.status_code == tool.status_code == category.status_code == 201
+    return CatalogSetup(admin, project_id, member_id, case.json()['id'], tool.json()['id'], category.json()['id'])
 
 
 def _parameters(rows: list[list], label: int = 0) -> list:
@@ -256,6 +263,39 @@ async def test_project_access(
                 assert body['accounts'] == []
 
 
+async def _category_rejection(
+    client: httpx.AsyncClient, setup: CatalogSetup, method: str, url: str, condition: str
+) -> tuple[str, dict]:
+    """Arrange one rejected category write or TC selection and return its request."""
+    root = f'{API}/projects/{setup.project_id}'
+    categories = f'{root}/tc-categories'
+    if condition == 'foreign_category':
+        other = await _project(client, setup.admin, 'OTHER')
+        foreign = await client.post(f'{API}/projects/{other}/tc-categories', headers=setup.admin, json={'name': '외부'})
+        selected = foreign.json()['id']
+    elif condition == 'deleted_category':
+        selected = setup.category_id
+        deletion = {'expectedName': '주문', 'expectedTcCount': 0}
+        assert (await client.post(f'{categories}/{selected}/delete', headers=setup.admin, json=deletion)).is_success
+    if condition == 'duplicate_name_key':
+        second = await client.post(categories, headers=setup.admin, json={'name': '결 제'})
+        assert second.status_code == 201
+        rename = {'name': '결제', 'expectedName': '주문'}
+        return url, rename if method == 'PUT' else {'name': '결제'}
+    if condition == 'already_deleted':
+        deletion = {'expectedName': '주문', 'expectedTcCount': 0}
+        assert (await client.post(url, headers=setup.admin, json=deletion)).is_success
+        return url, deletion
+    if condition == 'changed_count':
+        return url, {'expectedName': '주문', 'expectedTcCount': 1}
+    if '/tc-categories/' in url:
+        return f'{categories}/{selected}', {'name': '발주', 'expectedName': '외부'}
+    body: dict[str, object] = _CASE | {'categoryIds': [selected]}
+    if method == 'PUT':
+        body |= {'expectedRevision': 1, 'steps': [_STEP | {'stepNo': 1}]}
+    return url, body
+
+
 @pytest.mark.parametrize(('operation', 'condition', 'status', 'code'), CASES['catalog_rejections'])
 async def test_catalog_rejections(
     setup: CatalogSetup,
@@ -289,7 +329,9 @@ async def test_catalog_rejections(
                     )
                 )
         method, url, _ = setup.request(operation, None, target=target)
-        if condition == 'foreign_tool':
+        if 'category' in condition or condition in ('duplicate_name_key', 'already_deleted', 'changed_count'):
+            url, body = await _category_rejection(client, setup, method, url, condition)
+        elif condition == 'foreign_tool':
             foreign = await _project(client, setup.admin, 'OTHER')
             created = await client.post(f'{API}/projects/{foreign}/tools', headers=setup.admin, json=_TOOL)
             assert created.status_code == 201
@@ -709,7 +751,7 @@ async def test_write_path_validation_before_session_authentication(
         else {}
     )
     parts = url.split('/')
-    ids = {setup.project_id, setup.tool_id, setup.case_id, str(setup.member_id)}
+    ids = {setup.project_id, setup.tool_id, setup.case_id, setup.category_id, str(setup.member_id)}
     path_slots = [index for index, part in enumerate(parts) if part in ids]
     assert len(path_slots) == len(re.findall(r'{[^}]+}', operation))
     async with client_for_console() as client:

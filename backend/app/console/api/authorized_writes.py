@@ -8,6 +8,9 @@ from backend.app.console.schema.author_keys import CurrentKey
 from backend.app.console.schema.catalog import (
     CaseChange,
     CaseInput,
+    CategoryCreate,
+    CategoryDelete,
+    CategoryRename,
     ChangeRole,
     CreateProject,
     ProjectAssignments,
@@ -88,6 +91,24 @@ async def _edit_case(
     return await authorize_write(request, db_sessions, body, permission='console.qa.write')
 
 
+async def _create_category(
+    request: Request, db_sessions: CurrentSessionFactory, body: CategoryCreate, project_id: UUID
+) -> AuthorizedWrite[CategoryCreate]:
+    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
+
+
+async def _rename_category(
+    request: Request, db_sessions: CurrentSessionFactory, body: CategoryRename, project_id: UUID, item_id: UUID
+) -> AuthorizedWrite[CategoryRename]:
+    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
+
+
+async def _delete_category(
+    request: Request, db_sessions: CurrentSessionFactory, body: CategoryDelete, project_id: UUID, item_id: UUID
+) -> AuthorizedWrite[CategoryDelete]:
+    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
+
+
 async def _create_tool(
     request: Request, db_sessions: CurrentSessionFactory, body: ToolInput, project_id: UUID
 ) -> AuthorizedWrite[ToolInput]:
@@ -110,6 +131,9 @@ ChangeProjectAssignmentsWrite = Annotated[AuthorizedWrite[ProjectAssignments], D
 ChangeRoleWrite = Annotated[AuthorizedWrite[ChangeRole], Depends(_change_role)]
 CreateCaseWrite = Annotated[AuthorizedWrite[CaseInput], Depends(_create_case)]
 EditCaseWrite = Annotated[AuthorizedWrite[CaseChange], Depends(_edit_case)]
+CreateCategoryWrite = Annotated[AuthorizedWrite[CategoryCreate], Depends(_create_category)]
+RenameCategoryWrite = Annotated[AuthorizedWrite[CategoryRename], Depends(_rename_category)]
+DeleteCategoryWrite = Annotated[AuthorizedWrite[CategoryDelete], Depends(_delete_category)]
 CreateToolWrite = Annotated[AuthorizedWrite[ToolInput], Depends(_create_tool)]
 EditToolWrite = Annotated[AuthorizedWrite[ToolChange], Depends(_edit_tool)]
 

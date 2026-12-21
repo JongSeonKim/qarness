@@ -148,6 +148,36 @@ def record_project_event(
     )
 
 
+def record_category_event(
+    db: AsyncSession,
+    *,
+    event: AuditEvent,
+    category_id: UUID,
+    project_id: UUID,
+    project_name: str,
+    actor_id: UUID,
+    actor_role: ActorRole,
+    request_id: UUID,
+    private: Mapping[str, object],
+) -> None:
+    """Record a category change. ``private`` is kept with the event and never returned by the audit view."""
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            event=event,
+            source='s13',
+            subject_type='tc_category',
+            subject_id=category_id,
+            project_id=project_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+            details={**_metadata(actor_role=actor_role, project_name=project_name), **private},
+        ),
+    )
+
+
 async def has_admin_creation(db: AsyncSession) -> bool:
     return await audit_crud.has_admin_creation(db)
 

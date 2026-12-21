@@ -15,6 +15,8 @@ export function proposalError(error: unknown) {
       return '기준 리비전이 바뀌었습니다. 현재 내용과 비교한 뒤 새 제안을 제출하세요.'
     case 'REQUEST_CHANGED':
       return '이전 요청과 내용이 다릅니다. 현재 결정을 확인하세요.'
+    case 'CATEGORY_DELETED':
+      return '삭제된 분류가 있어 승인할 수 없습니다.'
     case 'TOOL_NAME_TAKEN':
       return '이 프로젝트에 같은 이름의 Tool 정의가 있습니다.'
     case 'NOT_FOUND':

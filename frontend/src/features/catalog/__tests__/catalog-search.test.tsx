@@ -43,7 +43,8 @@ const sameToolBId = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2'
 const sharedToolId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
 const caseItem = (overrides: Partial<CatalogItem> = {}): CatalogItem => ({
-  category: null,
+  categoryIds: [],
+  categories: [],
   id: '11111111-1111-4111-8111-111111111111',
   key: 'QA-001',
   name: '로그인 검사',
@@ -104,7 +105,8 @@ const toolDetail = (entry: ToolListItem): ToolDetail => ({
 })
 
 const caseOutput = (item: CatalogItem): CaseDetail => ({
-  category: null,
+  categoryIds: [],
+  categories: [],
   savedByEmail: user.email,
   savedAt: '2026-12-16T04:00:00Z',
   id: item.id,
@@ -118,6 +120,8 @@ const caseOutput = (item: CatalogItem): CaseDetail => ({
 })
 
 const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/projects'), () => HttpResponse.json([project])),
   http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(mainCases)),
@@ -644,10 +648,30 @@ test('NFD 한글과 대소문자를 가리지 않고 특수 문자는 글자 그
   }
 })
 
+const named = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', name: '분류 없음' }
+const payment = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2', name: '결제' }
+const unused = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3', name: '환불' }
+const categorized = (item: CatalogItem, ...categories: CatalogItem['categories']): CatalogItem => ({
+  ...item,
+  categories,
+  categoryIds: categories.map((category) => category.id),
+})
+const categoryOptions = (rows: CatalogItem[], ...categories: CatalogItem['categories']) => [
+  http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(rows)),
+  http.get(endpoint(`/projects/${project.id}/tc-categories`), () =>
+    HttpResponse.json(
+      categories.map((category) => ({
+        ...category,
+        tcCount: rows.filter((row) => row.categoryIds.includes(category.id)).length,
+      })),
+    ),
+  ),
+]
+
 test('새 탭의 TC 상세에서 목록 주소의 검색과 분류, Tool ID를 복원하고 행에 초점을 둔다', async () => {
-  const row = { ...loginCase, category: '분류 없음' }
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([row, logoutCase])))
-  show(`/tcs?project=QA&q=로그인&category=name%3A분류%20없음&tool=${toolOrderId}`)
+  const row = categorized(loginCase, named)
+  server.use(...categoryOptions([row, logoutCase], named))
+  show(`/tcs?project=QA&q=로그인&category=${named.id}&tool=${toolOrderId}`)
   const link = await screen.findByRole('link', { name: row.name })
   expect(screen.getByRole('cell', { name: '분류 없음 (이름)' })).toBeVisible()
   const href = link.getAttribute('href')!
@@ -658,52 +682,58 @@ test('새 탭의 TC 상세에서 목록 주소의 검색과 분류, Tool ID를 �
   expect(router.history.location.state.catalogFocus).toBeUndefined()
   expect(Object.fromEntries(searchParams(router))).toMatchObject({
     q: '로그인',
-    category: 'name:분류 없음',
+    category: named.id,
     tool: toolOrderId,
   })
 })
 
-test('분류 없음 필터와 실제 이름을 구별하고 사용이 끝난 분류는 주소에서도 해제한다', async () => {
-  let rows = [{ ...loginCase, category: '분류 없음' }, logoutCase]
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(rows)))
+test('분류 없음 조건은 같은 이름의 분류와 구별하고 다른 분류와 함께 고르지 않는다', async () => {
+  server.use(...categoryOptions([categorized(loginCase, named), logoutCase], named))
   const { input, router } = show('/tcs?project=QA&category=none')
   expect(await screen.findByRole('link', { name: logoutCase.name })).toBeVisible()
   expect(screen.queryByRole('link', { name: loginCase.name })).not.toBeInTheDocument()
-  await input.click(screen.getByRole('combobox', { name: '분류' }))
-  await input.click(await screen.findByRole('option', { name: '분류 없음 (이름)' }))
+  await input.click(screen.getByRole('button', { name: '분류 · 분류 없음' }))
+  await input.click(await screen.findByRole('checkbox', { name: '분류 없음 (이름)' }))
   expect(await screen.findByRole('link', { name: loginCase.name })).toBeVisible()
   expect(screen.queryByRole('link', { name: logoutCase.name })).not.toBeInTheDocument()
-  rows = [loginCase, logoutCase]
-  visibilityRefetch()
-  await waitFor(() => expect(searchParams(router).has('category')).toBe(false))
-  expect(screen.getByRole('combobox', { name: '분류' })).toHaveTextContent('모든 분류')
+  expect(screen.getByRole('checkbox', { name: '분류 없음' })).not.toBeChecked()
+  expect(searchParams(router).get('category')).toBe(named.id)
 })
 
-test('분류만 골라도 프로젝트가 주소에 남고 null이라는 이름과 미분류를 구분한다', async () => {
-  const row = { ...loginCase, category: 'null' }
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([row, logoutCase])))
+test('고른 분류를 모두 가진 TC만 보이고 삭제된 분류는 조건에서 뺀 뒤 알린다', async () => {
+  const both = categorized(loginCase, named, payment)
+  const one = categorized(logoutCase, payment)
+  server.use(...categoryOptions([both, one], named, payment))
   const { input, router } = show('/tcs')
-  await input.click(await screen.findByRole('combobox', { name: '분류' }))
-  await input.click(await screen.findByRole('option', { name: 'null' }))
-  await waitFor(() => expect(searchParams(router).get('category')).toBe('name:null'))
+  await input.click(await screen.findByRole('button', { name: '분류 · 모든 분류' }))
+  await input.click(await screen.findByRole('checkbox', { name: '결제' }))
+  await waitFor(() => expect(searchParams(router).get('category')).toBe(payment.id))
   expect.soft(searchParams(router).get('project')).toBe(project.key)
-  expect(screen.queryByRole('link', { name: logoutCase.name })).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: one.name })).toBeVisible()
+  await input.click(screen.getByRole('checkbox', { name: '분류 없음 (이름)' }))
+  await waitFor(() => expect(screen.queryByRole('link', { name: one.name })).not.toBeInTheDocument())
+  expect(screen.getByRole('link', { name: both.name })).toBeVisible()
+  await input.keyboard('{Escape}')
+
+  server.use(...categoryOptions([categorized(loginCase, payment), one], payment))
+  visibilityRefetch()
+  expect(await screen.findByText('삭제된 분류의 필터를 해제했습니다.')).toBeVisible()
+  await waitFor(() => expect(searchParams(router).get('category')).toBe(payment.id))
+
+  server.use(...categoryOptions([loginCase, logoutCase]))
+  visibilityRefetch()
+  expect(await screen.findByText('선택한 분류가 삭제되어 모든 분류로 돌아갔습니다.')).toBeVisible()
+  await waitFor(() => expect(searchParams(router).has('category')).toBe(false))
+  expect(screen.getByRole('button', { name: '분류 · 모든 분류' })).toBeVisible()
 })
 
-test('분류 조건을 개별 해제하면 결과에 따라 분류 선택이나 남은 조건에 초점을 둔다', async () => {
-  const row = { ...loginCase, category: '분류 없음 (이름)' }
-  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([row, logoutCase])))
-  const { input } = show('/tcs?project=QA&q=로그아웃&category=name:분류%20없음%20(이름)')
-  const chip = () => screen.findByRole('button', { name: '분류: 분류 없음 (이름) (이름) 조건 해제' })
-  await input.click(await chip())
+test('쓰는 TC가 없는 분류를 고른 빈 결과에서 조건을 풀면 분류 필터에 초점을 둔다', async () => {
+  server.use(...categoryOptions([categorized(loginCase, payment), logoutCase], payment, unused))
+  const { input } = show(`/tcs?project=QA&category=${unused.id}`)
+  expect(await screen.findByText('이 분류를 쓰는 TC가 없습니다.')).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '분류: 환불 조건 해제' }))
   expect(await screen.findByRole('link', { name: logoutCase.name })).toBeVisible()
-  const select = screen.getByRole('combobox', { name: '분류' })
-  expect(select).toHaveFocus()
-  await input.click(select)
-  await input.click(await screen.findByRole('option', { name: '분류 없음 (이름) (이름)' }))
-  await input.type(screen.getByLabelText('이름 · 키 검색'), 'X')
-  await input.click(await chip())
-  await waitFor(() => expect(screen.getByRole('button', { name: '검색: 로그아웃X 조건 해제' })).toHaveFocus())
+  expect(screen.getByRole('button', { name: '분류 · 모든 분류' })).toHaveFocus()
 })
 
 test.each([true, false])('뒤로 간 뒤 재조회로 행이 사라지면 사용자가 옮긴 초점을 보존한다 (이동 %s)', async (moved) => {

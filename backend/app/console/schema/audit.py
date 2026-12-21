@@ -57,7 +57,7 @@ class AuditItem(WireOutput):
     source: Literal['server_cli', 's13', 'web', 'daemon', 'author', 'system', 'operator']
     actor_id: UUID | None
     actor_role: Literal['admin', 'user', 'unknown'] | None
-    subject_type: Literal['user', 'project', 'round', 'device', 'author_key', 'instance', 'proposal']
+    subject_type: Literal['user', 'project', 'tc_category', 'round', 'device', 'author_key', 'instance', 'proposal']
     subject_id: UUID | None
     project_id: UUID | None
     project_name: Name | None
@@ -121,7 +121,24 @@ class AuditItem(WireOutput):
             )
         ):
             raise ValueError('Invalid proposal audit entry')
-        project_scoped = self.event in (
+        category_event = self.event in (
+            events.TC_CATEGORY_CREATED,
+            events.TC_CATEGORY_RENAMED,
+            events.TC_CATEGORY_DELETED,
+        )
+        if category_event != (self.subject_type == 'tc_category') or (
+            category_event
+            and (
+                self.source != 's13'
+                or self.actor_id is None
+                or self.actor_role != 'admin'
+                or self.subject_id is None
+                or self.outcome != outcomes.SUCCESS
+                or self.reason_code is not None
+            )
+        ):
+            raise ValueError('Invalid category audit entry')
+        project_scoped = category_event or self.event in (
             events.PROJECT_ACCESS_CHANGED,
             events.PROJECT_CREATED,
             events.PROJECT_UPDATED,

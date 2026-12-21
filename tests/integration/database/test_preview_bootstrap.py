@@ -268,9 +268,16 @@ async def test_preview_bootstrap_recovers_and_preserves_data(
         assert next_sha != sha
         assert await deployment.call(next_sha) == 0
         assert await catalog_counts(deployment) == [1, 1, 1, 2, 3, 4]
-        categories = await deployment.scalar(f'SELECT json_object_agg(name, category) FROM {SCHEMA}.tc_revision')
-        assert isinstance(categories, str)
-        assert json.loads(categories) == {'첫 화면 열기': '화면', '공개 주소 응답 확인': '통신', '안내 링크 열기': None}
+        usage = await deployment.scalar(
+            f"""SELECT json_object_agg(name, cases) FROM (
+                SELECT category.name, count(link.tc_id) AS cases
+                FROM {SCHEMA}.tc_category AS category
+                LEFT JOIN {SCHEMA}.tc_revision_category AS link ON link.category_id = category.id
+                GROUP BY category.name
+            ) AS usage"""
+        )
+        assert isinstance(usage, str)
+        assert json.loads(usage) == {'화면': 1, '통신': 2, '계정': 0}
         assert await deployment.scalar(COMMENT) == deployment.target.schema_comment('complete')
         assert capsys.readouterr().out == f'{deployment.target.origin} {next_sha} initialized\n'
         # A later recovery must use a distinct commit even with the same schema.

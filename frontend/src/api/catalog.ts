@@ -7,6 +7,11 @@ import type {
   CaseDetail,
   CaseInput,
   CatalogItem,
+  CategoryCreate,
+  CategoryDelete,
+  CategoryDeleted,
+  CategoryItem,
+  CategoryRename,
   ChangeRole,
   CreateProject,
   ManagedProject,
@@ -124,6 +129,22 @@ export const createTool = (id: string, input: ToolInput) =>
 export const editTool = (id: string, item: string, input: ToolChange) =>
   consoleRequest<ToolDetail>(`${path(id)}/tools/${encodeURIComponent(item)}`, 'PUT', input)
 
+/** 다른 탭에서 관리자가 바꾼 분류를 화면에 돌아올 때 다시 읽는다. */
+export const tcCategories = (userId: string, id: string) =>
+  queryOptions({
+    queryKey: ['tc-categories', userId, id],
+    queryFn: withAccessBlocked(({ signal }) =>
+      consoleRequest<CategoryItem[]>(`${path(id)}/tc-categories`, 'GET', undefined, signal),
+    ),
+    refetchOnWindowFocus: 'always',
+  })
+export const createCategory = (id: string, body: CategoryCreate) =>
+  consoleRequest<CategoryItem>(`${path(id)}/tc-categories`, 'POST', body)
+export const renameCategory = (id: string, item: string, body: CategoryRename) =>
+  consoleRequest<CategoryItem>(`${path(id)}/tc-categories/${encodeURIComponent(item)}`, 'PUT', body)
+export const deleteCategory = (id: string, item: string, body: CategoryDelete) =>
+  consoleRequest<CategoryDeleted>(`${path(id)}/tc-categories/${encodeURIComponent(item)}/delete`, 'POST', body)
+
 export function catalogError(error: unknown) {
   if (error instanceof AccountError) {
     switch (error.code) {
@@ -141,6 +162,10 @@ export function catalogError(error: unknown) {
         return '활성 관리자가 한 명 이상 있어야 합니다.'
       case 'TOOL_NAME_TAKEN':
         return '이 프로젝트에 같은 이름의 Tool 정의가 있습니다.'
+      case 'CATEGORY_NAME_TAKEN':
+        return '같은 이름의 분류가 이미 있습니다.'
+      case 'CATEGORY_DELETED':
+        return '분류가 삭제됐습니다. 해당 태그를 빼고 다시 저장하세요.'
       case 'INVALID_PAYLOAD':
         return '입력한 값을 확인하세요.'
       case 'SESSION_EXPIRED':

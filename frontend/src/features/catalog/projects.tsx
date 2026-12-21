@@ -23,6 +23,8 @@ import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
+import { CategoryCard } from './category-card'
+
 interface Refusal {
   icon: LucideIcon
   title: string
@@ -725,6 +727,7 @@ export function ProjectEditor({ userId, projectId }: { userId: string; projectId
                 <dd className="font-semibold">{item.key}</dd>
               </dl>
               <Targets item={item} userId={userId} reload={reloadDetail} />
+              <CategoryCard key={item.id} userId={userId} projectId={item.id} />
               <div>
                 <Link to="/tcs" search={{ project: item.key }}>
                   TC 열기

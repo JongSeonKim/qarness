@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import type { RefObject } from 'react'
 
 import type { CatalogItem, ProjectView, ToolListItem } from '@/api/schema.gen'
-import { categoryLabel } from '@/domain/category'
+import { CategoryTags } from '@/domain/category-tags'
 import { Badge } from '@/ui/badge'
 import { formatDate, formatDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -67,10 +67,8 @@ export function CaseListTable({
                   </Link>
                 </div>
               </TableHead>
-              <TableCell className="[overflow-wrap:anywhere] whitespace-normal">
-                <span className={item.category ? undefined : 'text-muted-foreground'}>
-                  {categoryLabel(item.category)}
-                </span>
+              <TableCell>
+                <CategoryTags categories={item.categories} />
               </TableCell>
               <TableCell>rev.{item.revision}</TableCell>
               <TableCell className="whitespace-normal">

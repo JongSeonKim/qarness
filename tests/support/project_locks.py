@@ -1,0 +1,41 @@
+import asyncio
+
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from sqlalchemy import text
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine
+
+    import httpx
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+
+async def ordered_behind_project_lock(
+    isolated_db: async_sessionmaker[AsyncSession],
+    project_id: str,
+    first: Callable[[], Coroutine[Any, Any, httpx.Response]],
+    second: Callable[[], Coroutine[Any, Any, httpx.Response]],
+) -> tuple[httpx.Response, httpx.Response]:
+    """Queue two writers on the project row in a known order, then let them commit."""
+    async with asyncio.timeout(20), asyncio.TaskGroup() as group:
+        async with isolated_db.begin() as lock:
+            await lock.execute(text('SELECT id FROM project WHERE id = :id FOR UPDATE'), {'id': UUID(project_id)})
+            tasks = []
+            for waiting, send in enumerate((first, second), 1):
+                tasks.append(group.create_task(send()))
+                async with isolated_db() as watch:
+                    while (
+                        await watch.scalar(
+                            text(
+                                'SELECT count(*) FROM pg_stat_activity '
+                                'WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0'
+                            )
+                        )
+                        < waiting
+                    ):
+                        await asyncio.sleep(0.01)
+                        await watch.rollback()
+    return tasks[0].result(), tasks[1].result()

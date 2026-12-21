@@ -7,7 +7,15 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, vi } from 'vitest'
 
-import type { CaseDetail, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
+import type {
+  CaseDetail,
+  CatalogItem,
+  CategoryItem,
+  CurrentUser,
+  ProjectView,
+  ToolDetail,
+  ToolListItem,
+} from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -34,7 +42,8 @@ export const projectB: ProjectView = {
   tcCount: 0,
 }
 export const item: CatalogItem = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   id: '11111111-1111-4111-8111-111111111111',
   key: 'QA-001',
   name: '로그인 검사',
@@ -53,7 +62,8 @@ export const tool: ToolListItem = {
   usedByTcCount: 0,
 }
 export const caseOutput: CaseDetail = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   savedByEmail: user.email,
   savedAt: '2026-12-16T04:00:00Z',
   id: item.id,
@@ -80,11 +90,16 @@ export function asToolDetail(entry: ToolListItem): ToolDetail {
 }
 export const toolDetailOutput = asToolDetail(tool)
 
+export const payment = { id: 'c1a7e9d2-4b8f-4f0a-9e2d-6a5b3c1d0e01', name: '결제', tcCount: 1 }
+export const login = { id: 'c1a7e9d2-4b8f-4f0a-9e2d-6a5b3c1d0e02', name: '로그인', tcCount: 1 }
+export const categoriesResponse = (categories: CategoryItem[]) =>
+  http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.json(categories))
 export function setupCatalogServer() {
   const server = setupServer(
     http.get(endpoint('/me'), () => HttpResponse.json(user)),
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
     http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),
+    http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
     http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
     http.get(endpoint(`/projects/${project.id}/proposals`), () => HttpResponse.json({ items: [] })),
   )

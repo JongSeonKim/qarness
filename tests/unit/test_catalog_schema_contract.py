@@ -1,7 +1,9 @@
 import pytest
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
+from backend.app.catalog.domain.categories import category_name_key
+from backend.app.catalog.schema.definitions import CategoryInputName
 from backend.app.console.schema import catalog
 from tests.support.catalog_contract import CASES, schema_adapter
 
@@ -35,3 +37,10 @@ def test_tool_usage_preserves_surrounding_whitespace(schema: str) -> None:
         payload['expectedRevision'] = 1
     validated = schema_adapter(schema).validate_python(payload, by_alias=True, by_name=False)
     assert validated.body_markdown == payload['bodyMarkdown']
+
+
+@pytest.mark.parametrize(('first', 'second', 'key'), CASES['category_names'])
+def test_category_names_compare_without_spaces_and_case(first: str, second: str, key: str) -> None:
+    """Give every spelling of one name the same comparison key."""
+    cleaned = [TypeAdapter(CategoryInputName).validate_python(name) for name in (first, second)]
+    assert [category_name_key(name) for name in cleaned] == [key, key]

@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
+from backend.app.catalog.domain.categories import CategoryRef  # ruff:ignore[typing-only-first-party-import]
+
 
 @dataclass(frozen=True, slots=True)
 class Step:
@@ -17,7 +19,7 @@ class CaseContent:
     exclusive_run: bool
     steps: tuple[Step, ...]
     tool_ids: tuple[UUID, ...]
-    category: str | None = None
+    category_ids: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +30,7 @@ class CaseView:
     content: CaseContent
     created_by: UUID
     created_at: datetime
+    categories: tuple[CategoryRef, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,4 +47,4 @@ class CaseListItem:
     revision: int
     updated_at: datetime
     tools: tuple[PinnedTool, ...]
-    category: str | None
+    categories: tuple[CategoryRef, ...]

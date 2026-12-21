@@ -27,6 +27,9 @@ export const auditEventLabels: Record<AuditEvent, string> = {
   round_assignees_changed: '회차 담당자 변경',
   proposal_approved: '제안 승인',
   proposal_rejected: '제안 거절',
+  tc_category_created: 'TC 분류 추가',
+  tc_category_renamed: 'TC 분류 이름 변경',
+  tc_category_deleted: 'TC 분류 삭제',
 }
 
 export const auditOutcomeLabels: Record<AuditOutcome, string> = {
@@ -54,6 +57,7 @@ export const auditSubjectLabels: Record<AuditItem['subjectType'], string> = {
   author_key: '작성 Agent 키',
   instance: '인스턴스',
   proposal: '제안',
+  tc_category: 'TC 분류',
 }
 
 const reasonLabels: Record<string, string> = {

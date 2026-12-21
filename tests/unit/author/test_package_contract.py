@@ -27,7 +27,8 @@ _ID = '00000000-0000-4000-8000-00000000000a'
 _PROJECT = {'project_id': _ID}
 _TOOL = {'name': 'Inspect', 'purpose': 'Check layout', 'requiresBrowserSession': False, 'bodyMarkdown': 'Open it.'}
 _CASE = {
-    'category': None,
+    'categoryIds': [],
+    'categories': [],
     'name': 'Read homepage',
     'outlineMarkdown': '',
     'exclusiveRun': False,
@@ -69,6 +70,12 @@ def test_wheel_tool_names_match_server_dispatch() -> None:
             schema.Results[schema.Definition](items=[_CASE_RESULT], next_cursor=None),
         ),
         ('tc_get', schema.Asset, _PROJECT | {'id': _ID}, _CASE_RESULT),
+        (
+            'tc_category_list',
+            schema.ProjectPage,
+            _PROJECT,
+            schema.Results[schema.CategoryResult](items=[schema.CategoryResult(id=_ID, name='주문')], next_cursor=None),
+        ),
         (
             'proposal_submit',
             Submission,

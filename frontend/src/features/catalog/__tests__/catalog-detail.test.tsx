@@ -64,7 +64,8 @@ const secondTool: ToolListItem = {
   purpose: '결제 응답을 확인합니다.',
 }
 const caseItem: CatalogItem = {
-  category: null,
+  categoryIds: [],
+  categories: [],
   id: caseId,
   key: 'TC-104',
   name: '주문 취소 후 재고 복구',
@@ -73,7 +74,8 @@ const caseItem: CatalogItem = {
   updatedAt: savedAt,
 }
 const caseDetail = (overrides: Partial<CaseDetail> = {}): CaseDetail => ({
-  category: null,
+  categoryIds: [],
+  categories: [],
   savedByEmail: user.email,
   savedAt,
   id: caseId,
@@ -103,6 +105,8 @@ const toolDetail = (overrides: Partial<ToolDetail> = {}): ToolDetail => ({
 })
 
 const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])),
   http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([caseItem])),
@@ -160,7 +164,8 @@ test('이전 rev는 그 버전 정의와 현재 버전 아님 배지를 보이�
           ? caseDetail({
               revision: 2,
               name: '이전 취소 절차',
-              category: '이전 주문',
+              categories: [{ id: 'ffffffff-ffff-4fff-8fff-fffffffffff1', name: '이전 주문' }],
+              categoryIds: ['ffffffff-ffff-4fff-8fff-fffffffffff1'],
               outlineMarkdown: '이전 개요',
               steps: [{ stepNo: 1, title: '예전 단계', bodyMarkdown: '예전 내용' }],
             })

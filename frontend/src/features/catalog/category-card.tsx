@@ -1,0 +1,553 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation } from '@tanstack/react-router'
+import { PencilIcon, Trash2Icon } from 'lucide-react'
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+
+import { AccountError } from '@/api/accounts'
+import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
+import type { CategoryItem } from '@/api/schema.gen'
+import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
+import { LeaveGuard } from '@/domain/leave-guard'
+import { Button } from '@/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { SectionCard } from '@/ui/section-card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
+
+const anchor = 's-tc-categories'
+const takenMessage = '같은 이름의 분류가 이미 있습니다.'
+const failedMessage = '저장하지 못했습니다. 다시 시도하세요.'
+const deletedNotice = '다른 사람이 이 분류를 먼저 삭제했습니다.'
+
+/** 받침에 맞는 조사를 고른다. 「로」는 ㄹ 받침 뒤에도 그대로 쓴다. */
+function particle(name: string, kind: '을' | '로') {
+  const code = Array.from(name).at(-1)?.codePointAt(0) ?? 0
+  const final = code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 : -1
+  if (kind === '로') return final > 0 && final !== 8 ? '으로' : '로'
+  return final === 0 ? '를' : '을'
+}
+
+const quoted = (name: string) => `‘${categoryLabel(name)}’`
+
+interface Draft {
+  /** 새 분류면 없다. */
+  id?: string
+  /** 편집을 시작할 때의 이름. 저장할 때 그사이 바뀌지 않았는지 확인한다. */
+  expectedName: string
+  value: string
+}
+
+type Target = Draft | null
+type FocusTarget = { id: string; control: 'rename' | 'delete' } | 'add'
+
+function composing(event: KeyboardEvent) {
+  return event.nativeEvent.isComposing || event.keyCode === 229
+}
+
+function RowButton({
+  label,
+  control,
+  id,
+  onClick,
+  children,
+}: {
+  label: string
+  control: 'rename' | 'delete'
+  id: string
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          data-category-control={`${control}:${id}`}
+          onClick={onClick}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** 관리자 프로젝트 상세의 TC 분류 관리. 프로젝트 이름과 테스트 대상의 입력은 건드리지 않는다. */
+export function CategoryCard({ userId, projectId }: { userId: string; projectId: string }) {
+  const client = useQueryClient()
+  const id = useId()
+  const hintId = `${id}-hint`
+  const errorId = `${id}-error`
+  const list = useQuery({ ...tcCategories(userId, projectId), retry: false })
+  const items = sortCategories(list.data ?? [])
+  const [draft, setDraft] = useState<Target>(null)
+  const [invalid, setInvalid] = useState('')
+  const [feedback, setFeedback] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [switching, setSwitching] = useState<{ to: Draft } | null>(null)
+  const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
+  const [removalError, setRemovalError] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const busy = useRef(false)
+  const card = useRef<HTMLElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const pendingFocus = useRef<FocusTarget | null>(null)
+  const scrolled = useRef(false)
+  const hash = useLocation({ select: (location) => location.hash })
+  const dirty = !!draft && draft.value !== draft.expectedName
+  const loaded = list.data !== undefined
+
+  useEffect(() => {
+    if (scrolled.current || !loaded || hash !== anchor) return
+    scrolled.current = true
+    card.current?.scrollIntoView({ block: 'start' })
+  }, [hash, loaded])
+
+  const editing = draft ? (draft.id ?? '') : null
+  useLayoutEffect(() => {
+    if (editing !== null) input.current?.focus()
+  }, [editing])
+
+  useLayoutEffect(() => {
+    const target = pendingFocus.current
+    if (!target) return
+    const element =
+      target === 'add'
+        ? addButton.current
+        : card.current?.querySelector<HTMLElement>(`[data-category-control="${target.control}:${target.id}"]`)
+    if (!element) return
+    pendingFocus.current = null
+    element.focus()
+  })
+
+  /** 분류를 바꾸면 같은 탭에서 열어 둔 TC와 제안, 회차 선택지가 새 값을 읽어야 한다. */
+  function invalidate() {
+    for (const key of [
+      ['tc-categories', userId, projectId],
+      ['test-cases', userId, projectId],
+      ['test-case', userId, projectId],
+      ['catalog-detail', userId, projectId],
+      ['round-options', userId, projectId],
+      ['proposal', userId],
+    ])
+      void client.invalidateQueries({ queryKey: key })
+  }
+
+  function open(next: Draft) {
+    setDraft(next)
+    setInvalid('')
+    setFeedback('')
+  }
+
+  function startEdit(next: Draft) {
+    if (busy.current) return
+    if (dirty && draft?.id !== next.id) setSwitching({ to: next })
+    else open(next)
+  }
+
+  function finish(target: FocusTarget) {
+    pendingFocus.current = target
+    setDraft(null)
+    setInvalid('')
+    setFeedback('')
+  }
+
+  function cancel() {
+    if (busy.current || !draft) return
+    finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
+  }
+
+  async function save() {
+    if (!draft || busy.current) return
+    const name = cleanCategory(draft.value)
+    const taken = items.some((item) => item.id !== draft.id && categoryKey(item.name) === categoryKey(name))
+    const message = categoryError(draft.value) ?? (taken ? takenMessage : '')
+    setFeedback('')
+    setInvalid(message)
+    if (message) {
+      input.current?.focus()
+      return
+    }
+    busy.current = true
+    setSaving(true)
+    try {
+      if (draft.id) {
+        const saved = await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
+        if (saved.name !== draft.expectedName)
+          toast(`이름을 ${quoted(saved.name)}${particle(saved.name, '로')} 바꿨습니다.`)
+        finish({ id: saved.id, control: 'rename' })
+      } else {
+        const saved = await createCategory(projectId, { name })
+        toast(`${quoted(saved.name)}${particle(saved.name, '을')} 추가했습니다.`)
+        finish({ id: saved.id, control: 'rename' })
+      }
+      invalidate()
+    } catch (error) {
+      const code = error instanceof AccountError ? error.code : null
+      if (code === 'CATEGORY_NAME_TAKEN') {
+        setInvalid(takenMessage)
+        invalidate()
+        input.current?.focus()
+      } else if (code === 'STALE_REVISION') {
+        // 다른 사람이 바꾼 이름을 알리고, 입력한 이름은 남겨 다시 저장하게 한다.
+        const latest = (await list.refetch()).data?.find((item) => item.id === draft.id)
+        invalidate()
+        if (!latest) {
+          setFeedback(failedMessage)
+        } else {
+          setDraft((current) => current && { ...current, expectedName: latest.name })
+          setFeedback(
+            `다른 사람이 ${quoted(latest.name)}${particle(latest.name, '로')} 바꿨습니다. 계속하려면 다시 저장하세요.`,
+          )
+          input.current?.focus()
+        }
+      } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
+        toast(deletedNotice)
+        finish('add')
+        invalidate()
+      } else {
+        setFeedback(failedMessage)
+        input.current?.focus()
+      }
+    } finally {
+      busy.current = false
+      setSaving(false)
+    }
+  }
+
+  /** 삭제한 자리의 다음 행, 마지막이었으면 앞 행으로 초점을 옮긴다. */
+  function afterRemoval(removedId: string, position: number): FocusTarget {
+    const rest = items.filter((item) => item.id !== removedId)
+    const next = rest[Math.min(position, rest.length - 1)]
+    return next ? { id: next.id, control: 'delete' } : 'add'
+  }
+
+  function closeRemoval(target: FocusTarget) {
+    pendingFocus.current = target
+    setRemoval(null)
+    setRemovalError('')
+  }
+
+  async function remove() {
+    if (!removal || busy.current) return
+    const { item, position } = removal
+    busy.current = true
+    setDeleting(true)
+    setRemovalError('')
+    const done = () => {
+      if (draft?.id === item.id) setDraft(null)
+      closeRemoval(afterRemoval(item.id, position))
+    }
+    try {
+      const result = await deleteCategory(projectId, item.id, {
+        expectedName: item.name,
+        expectedTcCount: item.tcCount,
+      })
+      toast(
+        `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.` +
+          (result.removedCount ? ` TC ${result.removedCount}개에서 이 분류가 빠졌습니다.` : ''),
+      )
+      done()
+      invalidate()
+    } catch (error) {
+      const code = error instanceof AccountError ? error.code : null
+      if (code === 'STALE_REVISION') {
+        const latest = (await list.refetch()).data?.find((other) => other.id === item.id)
+        invalidate()
+        if (!latest) {
+          setRemovalError(failedMessage)
+        } else {
+          // 새 값은 다시 확인받기 전에는 보내지 않는다.
+          setRemoval({ item: latest, position })
+          setRemovalError('분류가 바뀌었습니다. 다시 확인해 주세요.')
+        }
+      } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
+        toast(deletedNotice)
+        done()
+        invalidate()
+      } else {
+        setRemovalError(failedMessage)
+      }
+    } finally {
+      busy.current = false
+      setDeleting(false)
+    }
+  }
+
+  const renaming = draft?.id ? items.find((item) => item.id === draft.id) : undefined
+  const usage =
+    renaming && renaming.tcCount > 0 && !invalid && !feedback
+      ? `이 분류를 쓰는 TC ${renaming.tcCount}개에 새 이름이 표시됩니다.`
+      : ''
+
+  function nameInput(label?: string) {
+    if (!draft) return null
+    return (
+      <Input
+        ref={input}
+        id={`${id}-name`}
+        aria-label={label}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={invalid ? errorId : hintId}
+        readOnly={saving}
+        value={draft.value}
+        onChange={(event) => {
+          setDraft({ ...draft, value: event.target.value })
+          setInvalid('')
+          setFeedback('')
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            if (!composing(event)) void save()
+          } else if (event.key === 'Escape' && !composing(event)) {
+            event.preventDefault()
+            cancel()
+          }
+        }}
+      />
+    )
+  }
+
+  const messages = (hint: string) => (
+    <>
+      {invalid ? (
+        <p id={errorId} role="alert" className="text-destructive text-sm leading-5">
+          {invalid}
+        </p>
+      ) : feedback ? (
+        <p id={hintId} role="alert" className="text-sm leading-5 [overflow-wrap:anywhere]">
+          {feedback}
+        </p>
+      ) : (
+        <p id={hintId} className="text-muted-foreground text-xs leading-4">
+          {hint}
+        </p>
+      )}
+    </>
+  )
+
+  const actions = (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        aria-disabled={saving || undefined}
+        className={lockedButtonClass}
+        onClick={() => void save()}
+      >
+        {saving ? '저장 중…' : '저장'}
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        aria-disabled={saving || undefined}
+        className={lockedButtonClass}
+        onClick={cancel}
+      >
+        취소
+      </Button>
+    </>
+  )
+
+  return (
+    <SectionCard ref={card} id={anchor} aria-labelledby={`${id}-title`}>
+      <LeaveGuard dirty={dirty} />
+      <h2 id={`${id}-title`} className="text-sm leading-5 font-semibold">
+        TC 분류
+      </h2>
+      <Button
+        ref={addButton}
+        type="button"
+        className="self-start"
+        onClick={() => startEdit({ expectedName: '', value: '' })}
+      >
+        분류 추가
+      </Button>
+      {draft && !draft.id && (
+        <div className="flex min-w-0 flex-col gap-2 rounded-[10px] border p-3">
+          <label htmlFor={`${id}-name`} className="text-sm leading-5 font-medium">
+            새 분류 이름
+          </label>
+          {nameInput()}
+          {messages('공백을 정리한 뒤 최대 50자')}
+          <div className="flex flex-wrap gap-2">{actions}</div>
+        </div>
+      )}
+      {!list.data ? (
+        list.isError ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-sm leading-5">
+              분류를 불러오지 못했습니다.
+            </p>
+            <Button type="button" variant="outline" onClick={() => void list.refetch()}>
+              다시 시도
+            </Button>
+          </div>
+        ) : (
+          <p role="status">분류를 불러오는 중</p>
+        )
+      ) : items.length === 0 ? (
+        <div className="text-sm leading-5">
+          <p>아직 분류가 없습니다.</p>
+          <p className="text-muted-foreground">분류를 추가하면 TC에 지정할 수 있습니다.</p>
+        </div>
+      ) : (
+        <TooltipProvider>
+          <div className="min-w-0 overflow-hidden rounded-[14px] border">
+            <Table aria-labelledby={`${id}-title`} className="table-fixed">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-[53%]">이름</TableHead>
+                  <TableHead className="w-1/5 whitespace-normal">사용 중인 TC</TableHead>
+                  <TableHead className="text-center">관리</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => {
+                  const renamingRow = draft?.id === item.id
+                  const label = categoryLabel(item.name)
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell className="[overflow-wrap:anywhere] whitespace-normal">
+                        {renamingRow ? (
+                          <div className="flex min-w-0 flex-col gap-1">
+                            {/* 입력의 글자 시작선을 다른 행의 이름에 맞춘다. */}
+                            <div className="-ml-[11px]">{nameInput(`${label}의 새 이름`)}</div>
+                            {messages(usage)}
+                          </div>
+                        ) : (
+                          label
+                        )}
+                      </TableCell>
+                      <TableCell>{item.tcCount}개</TableCell>
+                      <TableCell className="text-center whitespace-normal">
+                        <div className="flex flex-wrap items-center justify-center gap-1">
+                          {renamingRow ? (
+                            actions
+                          ) : (
+                            <>
+                              <RowButton
+                                label={`${label} 이름 변경`}
+                                control="rename"
+                                id={item.id}
+                                onClick={() => startEdit({ id: item.id, expectedName: item.name, value: item.name })}
+                              >
+                                <PencilIcon aria-hidden="true" className="size-4" />
+                              </RowButton>
+                              <RowButton
+                                label={`${label} 삭제`}
+                                control="delete"
+                                id={item.id}
+                                onClick={() => {
+                                  if (busy.current) return
+                                  setRemovalError('')
+                                  setRemoval({ item, position: items.indexOf(item) })
+                                }}
+                              >
+                                <Trash2Icon aria-hidden="true" className="size-4" />
+                              </RowButton>
+                            </>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </TooltipProvider>
+      )}
+      <Dialog
+        open={!!removal}
+        onOpenChange={(value) => {
+          if (!value && removal && !busy.current) closeRemoval({ id: removal.item.id, control: 'delete' })
+        }}
+      >
+        {removal && (
+          <DialogContent onCloseAutoFocus={(event) => event.preventDefault()}>
+            <DialogHeader>
+              <DialogTitle className="[overflow-wrap:anywhere]">{quoted(removal.item.name)} 삭제</DialogTitle>
+              <DialogDescription>
+                {removal.item.tcCount
+                  ? `TC ${removal.item.tcCount}개에서 이 분류가 빠집니다. TC마다 새 저장 버전이 생깁니다.`
+                  : '이 분류를 쓰는 TC가 없습니다.'}
+              </DialogDescription>
+              {removalError && (
+                <p role="alert" className="text-sm leading-5">
+                  {removalError}
+                </p>
+              )}
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                aria-disabled={deleting || undefined}
+                className={lockedButtonClass}
+                onClick={() => {
+                  if (!busy.current) closeRemoval({ id: removal.item.id, control: 'delete' })
+                }}
+              >
+                취소
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                aria-disabled={deleting || undefined}
+                className={lockedButtonClass}
+                onClick={() => void remove()}
+              >
+                {deleting ? '삭제 중…' : '삭제'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+      <Dialog
+        open={!!switching}
+        onOpenChange={(value) => {
+          if (!value) setSwitching(null)
+        }}
+      >
+        {switching && (
+          <DialogContent
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              input.current?.focus()
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>저장하지 않은 변경을 버릴까요?</DialogTitle>
+              <DialogDescription>다른 분류를 편집하면 지금 입력한 변경이 사라집니다.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setSwitching(null)}>
+                편집 계속
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  open(switching.to)
+                  setSwitching(null)
+                }}
+              >
+                변경 버리기
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+    </SectionCard>
+  )
+}

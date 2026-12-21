@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING, cast
 
 from pydantic import ValidationError
 
-from backend.app.catalog.service import definitions, projects, revisions, test_cases, tools
+from backend.app.catalog.service import categories, definitions, projects, revisions, test_cases, tools
 from backend.app.proposal import model as proposal_model
 from backend.app.proposal.crud import proposals as proposals_crud
 from backend.app.proposal.domain.decisions import Applied
@@ -111,8 +111,10 @@ async def _apply(db: AsyncSession, proposal: proposal_model.Proposal, actor_id: 
         raise ContractFailureError('STALE_REVISION') from None
     except tools.ToolNameTakenError:
         raise ContractFailureError('TOOL_NAME_TAKEN') from None
-    except test_cases.ToolReferenceMissingError:
+    except test_cases.ToolReferenceMissingError, categories.CategoryNotFoundError:
         raise ContractFailureError('NOT_FOUND') from None
+    except categories.CategoryDeletedError:
+        raise ContractFailureError('CATEGORY_DELETED') from None
     except ValidationError, ValueError:
         raise ContractFailureError('INVALID_PAYLOAD') from None
 
@@ -124,7 +126,7 @@ async def _apply(db: AsyncSession, proposal: proposal_model.Proposal, actor_id: 
 async def _apply_case(
     db: AsyncSession, proposal: proposal_model.Proposal, actor_id: UUID
 ) -> test_cases.CaseView | None:
-    content, _ = definitions.parse_case_replacement(proposal.replacement, new=proposal.operation == 'create')
+    content = definitions.parse_stored_case_replacement(proposal.replacement, new=proposal.operation == 'create')
     if proposal.target_id is None:
         return await test_cases.create_case(db, proposal.project_id, content, actor_id=actor_id)
     return await test_cases.update_case(

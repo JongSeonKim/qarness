@@ -394,6 +394,8 @@ function RoundForm({
         </SectionCard>
         <Picker
           cases={data.cases}
+          categories={data.categories}
+          fresh={!failed}
           selected={cases}
           change={(ids) => {
             edit()

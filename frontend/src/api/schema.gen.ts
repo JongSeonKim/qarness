@@ -352,6 +352,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/projects/{project_id}/tc-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Console Tc Categories */
+        get: operations["list_console_tc_categories"];
+        put?: never;
+        /** Create Console Tc Category */
+        post: operations["create_console_tc_category"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/tc-categories/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename Console Tc Category */
+        put: operations["rename_console_tc_category"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/tc-categories/{item_id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Console Tc Category */
+        post: operations["delete_console_tc_category"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/projects/{project_id}/test-cases": {
         parameters: {
             query?: never;
@@ -657,7 +709,7 @@ export interface components {
          * AuditEvent
          * @enum {string}
          */
-        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "session_conflict" | "defaults_saved" | "defaults_applied" | "install_guide_url_changed" | "round_assignees_changed" | "proposal_approved" | "proposal_rejected";
+        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "tc_category_created" | "tc_category_renamed" | "tc_category_deleted" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "session_conflict" | "defaults_saved" | "defaults_applied" | "install_guide_url_changed" | "round_assignees_changed" | "proposal_approved" | "proposal_rejected";
         /** AuditItem */
         AuditItem: {
             /**
@@ -684,7 +736,7 @@ export interface components {
              * Subjecttype
              * @enum {string}
              */
-            subjectType: "user" | "project" | "round" | "device" | "author_key" | "instance" | "proposal";
+            subjectType: "user" | "project" | "tc_category" | "round" | "device" | "author_key" | "instance" | "proposal";
             /** Subjectid */
             subjectId: string | null;
             /** Projectid */
@@ -729,8 +781,8 @@ export interface components {
         };
         /** CaseChange */
         CaseChange: {
-            /** Category */
-            category?: string | null;
+            /** Categoryids */
+            categoryIds?: string[];
             /** Name */
             name: string;
             /** Outlinemarkdown */
@@ -756,6 +808,10 @@ export interface components {
              * Format: date-time
              */
             savedAt: string;
+            /** Categoryids */
+            categoryIds: string[];
+            /** Categories */
+            categories: components["schemas"]["CategoryRef"][];
             /**
              * Id
              * Format: uuid
@@ -767,8 +823,6 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
-            /** Category */
-            category: string | null;
             /** Outlinemarkdown */
             outlineMarkdown: string;
             /** Exclusiverun */
@@ -780,8 +834,8 @@ export interface components {
         };
         /** CaseInput */
         CaseInput: {
-            /** Category */
-            category?: string | null;
+            /** Categoryids */
+            categoryIds?: string[];
             /** Name */
             name: string;
             /** Outlinemarkdown */
@@ -795,6 +849,10 @@ export interface components {
         };
         /** CaseOutput */
         CaseOutput: {
+            /** Categoryids */
+            categoryIds: string[];
+            /** Categories */
+            categories: components["schemas"]["CategoryRef"][];
             /**
              * Id
              * Format: uuid
@@ -806,8 +864,6 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
-            /** Category */
-            category: string | null;
             /** Outlinemarkdown */
             outlineMarkdown: string;
             /** Exclusiverun */
@@ -826,6 +882,10 @@ export interface components {
         };
         /** CatalogItem */
         CatalogItem: {
+            /** Categoryids */
+            categoryIds: string[];
+            /** Categories */
+            categories: components["schemas"]["CategoryRef"][];
             /**
              * Id
              * Format: uuid
@@ -837,8 +897,6 @@ export interface components {
             name: string;
             /** Revision */
             revision: number;
-            /** Category */
-            category: string | null;
             /** Tools */
             tools: components["schemas"]["ReferencedTool"][];
             /**
@@ -846,6 +904,62 @@ export interface components {
              * Format: date-time
              */
             updatedAt: string;
+        };
+        /** CategoryCreate */
+        CategoryCreate: {
+            /** Name */
+            name: string;
+        };
+        /** CategoryDelete */
+        CategoryDelete: {
+            /** Expectedname */
+            expectedName: string;
+            /** Expectedtccount */
+            expectedTcCount: number;
+        };
+        /** CategoryDeleted */
+        CategoryDeleted: {
+            /** Removedcount */
+            removedCount: number;
+        };
+        /** CategoryItem */
+        CategoryItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Tccount */
+            tcCount: number;
+        };
+        /** CategoryRef */
+        CategoryRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** CategoryRename */
+        CategoryRename: {
+            /** Name */
+            name: string;
+            /** Expectedname */
+            expectedName: string;
+        };
+        /** CategoryResult */
+        CategoryResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
@@ -1467,6 +1581,13 @@ export interface components {
             /** Expectedassigneeversion */
             expectedAssigneeVersion: number;
         };
+        /** Results[CategoryResult] */
+        Results_CategoryResult_: {
+            /** Items */
+            items: components["schemas"]["CategoryResult"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** Results[Definition] */
         Results_Definition_: {
             /** Items */
@@ -1552,8 +1673,8 @@ export interface components {
             tcKey: string;
             /** Name */
             name: string;
-            /** Category */
-            category: string | null;
+            /** Categoryids */
+            categoryIds: string[];
         };
         /** RoundOptions */
         RoundOptions: {
@@ -1567,6 +1688,8 @@ export interface components {
             } | null;
             /** Cases */
             cases: components["schemas"]["RoundOption"][];
+            /** Categories */
+            categories: components["schemas"]["CategoryRef"][];
             /** Assigneecandidates */
             assigneeCandidates: components["schemas"]["Assignee"][];
         };
@@ -1814,7 +1937,7 @@ export interface components {
             /** Bodymarkdown */
             bodyMarkdown: string;
         };
-        ToolResult: components["schemas"]["Guide"] | components["schemas"]["ProjectResult"] | components["schemas"]["Definition"] | components["schemas"]["Results_ProjectResult_"] | components["schemas"]["Results_Definition_"] | components["schemas"]["Pending"];
+        ToolResult: components["schemas"]["Guide"] | components["schemas"]["ProjectResult"] | components["schemas"]["Definition"] | components["schemas"]["Results_ProjectResult_"] | components["schemas"]["Results_CategoryResult_"] | components["schemas"]["Results_Definition_"] | components["schemas"]["Pending"];
         /** UnobservedProvider */
         UnobservedProvider: {
             /**
@@ -1978,6 +2101,13 @@ export type CaseInput = components['schemas']['CaseInput'];
 export type CaseOutput = components['schemas']['CaseOutput'];
 export type CasesAdded = components['schemas']['CasesAdded'];
 export type CatalogItem = components['schemas']['CatalogItem'];
+export type CategoryCreate = components['schemas']['CategoryCreate'];
+export type CategoryDelete = components['schemas']['CategoryDelete'];
+export type CategoryDeleted = components['schemas']['CategoryDeleted'];
+export type CategoryItem = components['schemas']['CategoryItem'];
+export type CategoryRef = components['schemas']['CategoryRef'];
+export type CategoryRename = components['schemas']['CategoryRename'];
+export type CategoryResult = components['schemas']['CategoryResult'];
 export type ChangeOwnPassword = components['schemas']['ChangeOwnPassword'];
 export type ChangeRole = components['schemas']['ChangeRole'];
 export type ChangeTemporaryPassword = components['schemas']['ChangeTemporaryPassword'];
@@ -2020,6 +2150,7 @@ export type ReferencedTool = components['schemas']['ReferencedTool'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
 export type RejectProposal = components['schemas']['RejectProposal'];
 export type ReplaceAssignees = components['schemas']['ReplaceAssignees'];
+export type ResultsCategoryResult = components['schemas']['Results_CategoryResult_'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
 export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
 export type RoundAssignees = components['schemas']['RoundAssignees'];
@@ -3766,6 +3897,324 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    list_console_tc_categories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryItem"][];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    create_console_tc_category: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryItem"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    rename_console_tc_category: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryItem"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    delete_console_tc_category: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryDeleted"];
+                };
             };
             /** @description 콘솔 요청 오류 */
             401: {

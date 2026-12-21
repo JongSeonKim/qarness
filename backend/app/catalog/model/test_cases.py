@@ -20,11 +20,6 @@ class TestCase(Base):
 
 class TestCaseRevision(Base):
     __tablename__ = 'tc_revision'
-    __table_args__ = (
-        CheckConstraint('category IS NULL OR char_length(category) BETWEEN 1 AND 50', name='ck_tc_revision_category'),
-    )
-
-    category: Mapped[str | None] = mapped_column(Text)
 
     tc_id: Mapped[UUID] = mapped_column(ForeignKey('tc.id'), primary_key=True)
     revision: Mapped[int] = mapped_column(primary_key=True)

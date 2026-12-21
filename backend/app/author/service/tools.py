@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from backend.app.author.schema import tools as schema
-from backend.app.catalog.service import definitions, projects, test_cases, tools
+from backend.app.catalog.service import categories, definitions, projects, test_cases, tools
 from backend.app.guide.service import guides
 from backend.app.proposal.service import submissions
 from backend.app.user.service import author_access
@@ -16,7 +16,16 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
-_READ_TOOLS = frozenset({'guide_get', 'project_list', 'project_get', 'tool_list', 'tool_get', 'tc_list', 'tc_get'})
+_READ_TOOLS = frozenset({
+    'guide_get',
+    'project_list',
+    'project_get',
+    'tool_list',
+    'tool_get',
+    'tc_list',
+    'tc_get',
+    'tc_category_list',
+})
 
 
 async def dispatch(
@@ -57,15 +66,24 @@ async def dispatch(
 
 async def _project_tool(
     db: AsyncSession, tool: str, payload: dict[str, object], scope: list[UUID] | None
-) -> schema.ProjectResult | schema.Definition | schema.Results[schema.Definition]:
+) -> (
+    schema.ProjectResult | schema.Definition | schema.Results[schema.Definition] | schema.Results[schema.CategoryResult]
+):
     if tool == 'project_get':
         args = parse_arguments(schema.Project, payload)
         project = await _project(db, args.project_id, scope)
         return build_result(schema.ProjectResult, id=project.id, project_key=project.key, name=project.name)
-    if tool in ('tool_list', 'tc_list'):
+    if tool in ('tool_list', 'tc_list', 'tc_category_list'):
         page = parse_arguments(schema.ProjectPage, payload)
         await _project(db, page.project_id, scope)
         after = _after(page.cursor)
+        if tool == 'tc_category_list':
+            refs = await categories.page_categories(db, page.project_id, after, page.size + 1)
+            return page_result(
+                schema.Results[schema.CategoryResult],
+                [build_result(schema.CategoryResult, id=ref.id, name=ref.name) for ref in refs],
+                page.size,
+            )
         if tool == 'tc_list':
             cases = await test_cases.page_cases(db, page.project_id, after, page.size + 1)
             return page_result(
@@ -137,7 +155,7 @@ def build_result[T: schema.AuthorModel](model: type[T], **fields: object) -> T:
         raise ContractFailureError('INTERNAL') from None
 
 
-def page_result[T: (schema.ProjectResult, schema.Definition)](
+def page_result[T: (schema.ProjectResult, schema.CategoryResult, schema.Definition)](
     model: type[schema.Results[T]], rows: list[T], size: int
 ) -> schema.Results[T]:
     cursor = rows[size - 1].id if len(rows) > size else None

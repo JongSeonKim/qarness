@@ -14,12 +14,14 @@ const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
 const team = [{ userId: user.id, email: user.email }]
 const tc = { tcId: item.id, tcKey: item.key, name: item.name }
+const login = { id: '5d0b7f3e-2a4c-4f7e-9b1d-0c6a8e2f4b17', name: '로그인' }
 const data: RoundOptions = {
+  categories: [login],
   canWriteRounds: true,
   assigneeCandidates: team,
   cases: [
-    { ...tc, category: '로그인' },
-    { tcId: projectB.id, tcKey: 'QA-002', name: '로그아웃', category: null },
+    { ...tc, categoryIds: [login.id] },
+    { tcId: projectB.id, tcKey: 'QA-002', name: '로그아웃', categoryIds: [] },
   ],
   defaultsRevision: 1,
   sutUrls: { web: 'https://example.org' },
@@ -93,8 +95,9 @@ test('분류와 검색으로 가린 선택을 유지하고 바뀐 기본 SUT를 
   await input.type(version, 'v1')
   await input.type(screen.getByLabelText('회차 이름 (선택)'), '배포')
   await input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
-  await input.click(screen.getByRole('combobox', { name: '분류' }))
-  await input.click(await screen.findByRole('option', { name: '분류 없음' }))
+  await input.click(screen.getByRole('button', { name: '분류 · 모든 분류' }))
+  await input.click(await screen.findByRole('checkbox', { name: '분류 없음' }))
+  await input.keyboard('{Escape}')
   expect(screen.queryByText(tc.name)).toBeNull()
   await input.type(screen.getByRole('searchbox'), 'zzz')
   expect(screen.getByText('TC 1개 선택')).toBeVisible()

@@ -1,20 +1,24 @@
 import { InboxIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import type { RoundOption } from '@/api/schema.gen'
-import { categories, filterCases } from '@/domain/catalog-filter'
-import { categoryLabel } from '@/domain/category'
+import type { CategoryRef, RoundOption } from '@/api/schema.gen'
+import { filterCases } from '@/domain/catalog-filter'
+import { filterIds, UNCATEGORIZED } from '@/domain/category'
+import { CategoryFilter } from '@/domain/category-filter'
+import { CategoryTags } from '@/domain/category-tags'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
-import { toggle } from './search'
+import { toggle, useCategorySearch } from './search'
 export function Picker({
   cases,
+  categories,
+  fresh,
   selected,
   change,
   included,
@@ -23,11 +27,22 @@ export function Picker({
   included?: Set<string>
   hintId?: string
   cases: RoundOption[]
+  categories: CategoryRef[]
+  /** 선택지를 새로 읽었을 때만 사라진 분류를 조건에서 뺀다. */
+  fresh: boolean
   selected: string[]
   change: (ids: string[]) => void
 }) {
   const [search, setSearch] = useState('')
-  const [category, setCategory] = useState('all')
+  const [category, setCategory] = useCategorySearch()
+  const activeIds = new Set(categories.map((item) => item.id))
+  const keptIds = filterIds(category).filter((id) => activeIds.has(id))
+  const deletedCondition = fresh && keptIds.length < filterIds(category).length
+  const keptCategory = category === UNCATEGORIZED ? category : keptIds.join(',') || undefined
+  useEffect(() => {
+    if (deletedCondition) setCategory(keptCategory)
+  })
+  const byId = new Map(categories.map((item) => [item.id, item]))
   const searchInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -37,15 +52,15 @@ export function Picker({
     cases.map((tc) => ({ ...tc, key: tc.tcKey })),
     search,
     undefined,
-    category === 'all' ? undefined : category,
+    category,
   )
   const available = rows.filter((tc) => !included?.has(tc.tcId))
   const existing = rows.filter((tc) => included?.has(tc.tcId))
-  const filtered = search !== '' || category !== 'all'
+  const filtered = search !== '' || !!category
   function clear() {
     searchInput.current?.focus()
     setSearch('')
-    setCategory('all')
+    setCategory(undefined)
   }
   return (
     <SectionCard className={included ? 'border-0 bg-transparent p-0' : undefined}>
@@ -59,35 +74,25 @@ export function Picker({
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3">
-            <Input
-              autoFocus={!!included}
-              ref={searchInput}
-              type="search"
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault()
-              }}
-              className="min-w-0 flex-[2_1_180px]"
-              placeholder="TC 키 또는 이름"
-              aria-label="TC 키 또는 이름"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="min-w-0 flex-[1_1_140px]" aria-label="분류">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent aria-label="분류">
-                <SelectItem value="all">모든 분류</SelectItem>
-                {categories(cases).map((name) => (
-                  <SelectItem key={name} className="[overflow-wrap:anywhere] whitespace-normal" value={'name:' + name}>
-                    {categoryLabel(name)}
-                  </SelectItem>
-                ))}
-                <SelectItem value="none">분류 없음</SelectItem>
-              </SelectContent>
-            </Select>
-            <div className="flex items-center gap-3" role="status">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex min-w-0 flex-[2_1_180px] flex-col gap-2 text-sm leading-5 font-medium">
+              TC 검색
+              <Input
+                autoFocus={!!included}
+                ref={searchInput}
+                type="search"
+                onKeyDown={(event) => {
+                  // 조합 중이거나 아니거나 Enter는 결과를 유지하고 회차를 제출하지 않는다.
+                  if (event.key === 'Enter') event.preventDefault()
+                }}
+                className="font-normal"
+                placeholder="TC 키 또는 이름"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <CategoryFilter value={category} options={categories} onChange={setCategory} className="w-[156px]" />
+            <div className="flex h-8 items-center gap-3" role="status">
               {included && <span>추가 가능 {available.length}개</span>}
               <span>TC {selected.length}개 선택</span>
             </div>
@@ -121,6 +126,7 @@ export function Picker({
                     <TableRow key={tc.tcId}>
                       <TableCell>
                         <Checkbox
+                          onKeyDown={toggleOnEnter}
                           disabled={included?.has(tc.tcId)}
                           aria-label={tc.key + ' ' + tc.name}
                           checked={selected.includes(tc.tcId) || !!included?.has(tc.tcId)}
@@ -131,7 +137,9 @@ export function Picker({
                         <div className="muted font-mono text-xs">{tc.key}</div>
                         {tc.name} {included?.has(tc.tcId) && <span className="muted block">추가됨</span>}
                       </TableCell>
-                      <TableCell className="whitespace-normal">{categoryLabel(tc.category)}</TableCell>
+                      <TableCell>
+                        <CategoryTags categories={tc.categoryIds.flatMap((id) => byId.get(id) ?? [])} />
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -139,15 +147,7 @@ export function Picker({
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 조건에 맞는 TC가 없습니다.
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setCategory('all')
-                    setSearch('')
-                    searchInput.current?.focus()
-                  }}
-                >
+                <Button type="button" variant="outline" onClick={clear}>
                   모든 조건 해제
                 </Button>
               </div>

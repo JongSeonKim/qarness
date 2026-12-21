@@ -1,8 +1,17 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import insert, literal, select, update
 
-from backend.app.catalog.model import TestCase, TestCaseRevision, TestCaseStep, TestCaseTool, ToolRevision
+from backend.app.catalog.domain.categories import CategoryRef
+from backend.app.catalog.model import (
+    TcCategory,
+    TestCase,
+    TestCaseCategory,
+    TestCaseRevision,
+    TestCaseStep,
+    TestCaseTool,
+    ToolRevision,
+)
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -22,12 +31,6 @@ def _project_revisions(project_id: UUID, revision: int | None = None) -> Select[
         )
         .where(TestCase.project_id == project_id)
     )
-
-
-async def active_categories(db: AsyncSession, project_id: UUID) -> list[str]:
-    category = TestCaseRevision.category
-    query = _project_revisions(project_id).with_only_columns(category).where(category.is_not(None)).distinct()
-    return [value for value in await db.scalars(query) if value is not None]
 
 
 async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[TestCase, TestCaseRevision]]:
@@ -90,7 +93,12 @@ async def case_details(db: AsyncSession, head: TestCase, revision: int) -> tuple
 
 
 async def insert_case_revision(
-    db: AsyncSession, head: TestCase, revision: TestCaseRevision, steps: list[TestCaseStep], tools: list[TestCaseTool]
+    db: AsyncSession,
+    head: TestCase,
+    revision: TestCaseRevision,
+    steps: list[TestCaseStep],
+    tools: list[TestCaseTool],
+    categories: list[TestCaseCategory],
 ) -> None:
     db.add(head)
     await db.flush()
@@ -98,14 +106,151 @@ async def insert_case_revision(
     await db.flush()
     db.add_all(steps)
     db.add_all(tools)
+    db.add_all(categories)
 
 
-async def case_labels(
-    db: AsyncSession, project_id: UUID, ids: set[UUID] | None
-) -> list[tuple[UUID, str, str, str | None]]:
-    stmt = _project_revisions(project_id).with_only_columns(
-        TestCase.id, TestCase.key, TestCaseRevision.name, TestCaseRevision.category
+async def revision_categories(
+    db: AsyncSession, project_id: UUID, case_ids: list[UUID], *, revision: int | None = None
+) -> dict[UUID, list[CategoryRef]]:
+    """Read each TC's categories, ordered by ID.
+
+    Current revisions show live names. A numbered revision shows the names it was saved with.
+    """
+    name = TcCategory.name if revision is None else TestCaseCategory.category_name_at_save
+    rows = await db.execute(
+        select(TestCaseCategory.tc_id, TestCaseCategory.category_id, name)
+        .join(
+            TestCase,
+            (TestCase.project_id == TestCaseCategory.project_id) & (TestCase.id == TestCaseCategory.tc_id),
+        )
+        .join(
+            TcCategory,
+            (TcCategory.project_id == TestCaseCategory.project_id) & (TcCategory.id == TestCaseCategory.category_id),
+        )
+        .where(
+            TestCaseCategory.project_id == project_id,
+            TestCaseCategory.tc_id.in_(case_ids),
+            TestCaseCategory.revision == (TestCase.head_revision if revision is None else revision),
+        )
+        .order_by(TestCaseCategory.tc_id, TestCaseCategory.category_id)
     )
+    categories: dict[UUID, list[CategoryRef]] = {}
+    for tc_id, category_id, label in rows:
+        categories.setdefault(tc_id, []).append(CategoryRef(category_id, label))
+    return categories
+
+
+async def head_category_ids(db: AsyncSession, project_id: UUID) -> dict[UUID, list[UUID]]:
+    rows = await db.execute(
+        select(TestCaseCategory.tc_id, TestCaseCategory.category_id)
+        .join(
+            TestCase,
+            (TestCase.project_id == TestCaseCategory.project_id)
+            & (TestCase.id == TestCaseCategory.tc_id)
+            & (TestCase.head_revision == TestCaseCategory.revision),
+        )
+        .where(TestCaseCategory.project_id == project_id)
+        .order_by(TestCaseCategory.tc_id, TestCaseCategory.category_id)
+    )
+    categories: dict[UUID, list[UUID]] = {}
+    for tc_id, category_id in rows:
+        categories.setdefault(tc_id, []).append(category_id)
+    return categories
+
+
+async def save_heads_without_category(
+    db: AsyncSession, project_id: UUID, category_id: UUID, actor_id: UUID
+) -> tuple[int, int]:
+    """Copy every current revision that has the category, without it, and advance those heads.
+
+    Steps and pinned Tool revisions are copied as saved. Returns the numbers of revisions written and heads
+    advanced.
+    """
+    heads = (
+        select(TestCase.id, TestCase.head_revision)
+        .join(
+            TestCaseCategory,
+            (TestCaseCategory.project_id == TestCase.project_id)
+            & (TestCaseCategory.tc_id == TestCase.id)
+            & (TestCaseCategory.revision == TestCase.head_revision),
+        )
+        .where(TestCase.project_id == project_id, TestCaseCategory.category_id == category_id)
+        .subquery()
+    )
+    saved = await db.scalars(
+        insert(TestCaseRevision)
+        .from_select(
+            ['tc_id', 'revision', 'name', 'outline_markdown', 'exclusive_run', 'created_by'],
+            select(
+                TestCaseRevision.tc_id,
+                TestCaseRevision.revision + 1,
+                TestCaseRevision.name,
+                TestCaseRevision.outline_markdown,
+                TestCaseRevision.exclusive_run,
+                literal(actor_id),
+            ).join(
+                heads, (heads.c.id == TestCaseRevision.tc_id) & (heads.c.head_revision == TestCaseRevision.revision)
+            ),
+        )
+        .returning(TestCaseRevision.tc_id)
+    )
+    written = len(saved.all())
+    await db.execute(
+        insert(TestCaseStep).from_select(
+            ['tc_id', 'revision', 'position', 'step_no', 'title', 'body_markdown'],
+            select(
+                TestCaseStep.tc_id,
+                TestCaseStep.revision + 1,
+                TestCaseStep.position,
+                TestCaseStep.step_no,
+                TestCaseStep.title,
+                TestCaseStep.body_markdown,
+            ).join(heads, (heads.c.id == TestCaseStep.tc_id) & (heads.c.head_revision == TestCaseStep.revision)),
+        )
+    )
+    await db.execute(
+        insert(TestCaseTool).from_select(
+            ['tc_id', 'revision', 'tool_id', 'tool_revision', 'project_id'],
+            select(
+                TestCaseTool.tc_id,
+                TestCaseTool.revision + 1,
+                TestCaseTool.tool_id,
+                TestCaseTool.tool_revision,
+                TestCaseTool.project_id,
+            ).join(heads, (heads.c.id == TestCaseTool.tc_id) & (heads.c.head_revision == TestCaseTool.revision)),
+        )
+    )
+    await db.execute(
+        insert(TestCaseCategory).from_select(
+            ['project_id', 'tc_id', 'revision', 'category_id', 'category_name_at_save'],
+            select(
+                TestCaseCategory.project_id,
+                TestCaseCategory.tc_id,
+                TestCaseCategory.revision + 1,
+                TestCaseCategory.category_id,
+                TcCategory.name,
+            )
+            .join(heads, (heads.c.id == TestCaseCategory.tc_id) & (heads.c.head_revision == TestCaseCategory.revision))
+            .join(
+                TcCategory,
+                (TcCategory.project_id == TestCaseCategory.project_id)
+                & (TcCategory.id == TestCaseCategory.category_id),
+            )
+            .where(TestCaseCategory.category_id != category_id),
+        )
+    )
+    advanced = await db.scalars(
+        update(TestCase)
+        .where(TestCase.project_id == project_id, TestCase.id.in_(select(heads.c.id)))
+        .values(head_revision=TestCase.head_revision + 1)
+        .returning(TestCase.id)
+        .execution_options(synchronize_session=False)
+    )
+    return written, len(advanced.all())
+
+
+async def case_labels(db: AsyncSession, project_id: UUID, ids: set[UUID] | None) -> list[tuple[UUID, str, str]]:
+    stmt = _project_revisions(project_id).with_only_columns(TestCase.id, TestCase.key, TestCaseRevision.name)
     if ids is not None:
         stmt = stmt.where(TestCase.id.in_(ids))
     return [tuple(row) for row in await db.execute(stmt.order_by(TestCase.key))]

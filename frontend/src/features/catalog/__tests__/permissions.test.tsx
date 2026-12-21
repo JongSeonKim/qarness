@@ -64,6 +64,8 @@ const contractError = (code: string, status: number) =>
   HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status })
 
 const server = setupServer(
+  http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+
   http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
   http.get(endpoint('/permissions'), () => HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])),
   http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>(projects)),

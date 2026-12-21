@@ -1,5 +1,3 @@
-import unicodedata
-
 from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -14,6 +12,7 @@ from backend.app.catalog.domain.test_cases import CaseListItem as CaseListItem
 from backend.app.catalog.domain.test_cases import CaseView as CaseView
 from backend.app.catalog.domain.test_cases import PinnedTool as PinnedTool
 from backend.app.catalog.domain.test_cases import Step as Step
+from backend.app.catalog.service import categories as categories_service
 from backend.app.catalog.service import revisions
 
 if TYPE_CHECKING:
@@ -27,6 +26,7 @@ async def list_cases(db: AsyncSession, project_id: UUID) -> list[CaseListItem]:
     tools_by_case: dict[UUID, list[PinnedTool]] = {}
     for tc_id, tool_id, name in await test_cases_crud.list_case_tools(db, project_id):
         tools_by_case.setdefault(tc_id, []).append(PinnedTool(tool_id, name))
+    categories = await test_cases_crud.revision_categories(db, project_id, [head.id for head, _ in rows])
     return [
         CaseListItem(
             head.id,
@@ -35,14 +35,17 @@ async def list_cases(db: AsyncSession, project_id: UUID) -> list[CaseListItem]:
             revision.revision,
             revision.created_at,
             tuple(tools_by_case.get(head.id, ())),
-            revision.category,
+            tuple(categories.get(head.id, ())),
         )
         for head, revision in rows
     ]
 
 
 async def _case_view(
-    db: AsyncSession, head: catalog_model.TestCase, revision: catalog_model.TestCaseRevision
+    db: AsyncSession,
+    head: catalog_model.TestCase,
+    revision: catalog_model.TestCaseRevision,
+    categories: list[categories_service.CategoryRef],
 ) -> CaseView:
     steps, tool_ids = await test_cases_crud.case_details(db, head, revision.revision)
     content = CaseContent(
@@ -51,36 +54,27 @@ async def _case_view(
         revision.exclusive_run,
         tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
         tuple(tool_ids),
-        revision.category,
+        tuple(category.id for category in categories),
     )
-    return CaseView(head.id, head.key, revision.revision, content, revision.created_by, revision.created_at)
+    return CaseView(
+        head.id, head.key, revision.revision, content, revision.created_by, revision.created_at, tuple(categories)
+    )
 
 
 async def read_case(
     db: AsyncSession, project_id: UUID, case_id: UUID, *, revision: int | None = None
 ) -> CaseView | None:
     row = await test_cases_crud.case_revision(db, project_id, case_id, revision)
-    return await _case_view(db, *row) if row is not None else None
-
-
-def _category_key(name: str) -> str:
-    return unicodedata.normalize('NFC', name.casefold())
-
-
-async def resolve_category(db: AsyncSession, project_id: UUID, content: CaseContent) -> CaseContent:
-    """Reuse the active spelling while the caller holds the project lock."""
-    if content.category is not None:
-        key = _category_key(content.category)
-        for name in await test_cases_crud.active_categories(db, project_id):
-            if _category_key(name) == key:
-                return replace(content, category=name)
-    return content
+    if row is None:
+        return None
+    categories = await test_cases_crud.revision_categories(db, project_id, [case_id], revision=revision)
+    return await _case_view(db, *row, categories.get(case_id, []))
 
 
 async def create_case(db: AsyncSession, project_id: UUID, content: CaseContent, *, actor_id: UUID) -> CaseView:
     if any(step.step_no is not None for step in content.steps):
         raise ValueError('A new TC cannot reuse step numbers')
-    content = await resolve_category(db, project_id, content)
+    categories = await categories_service.require_active(db, project_id, content.category_ids)
     head = catalog_model.TestCase(
         id=uuid4(),
         project_id=project_id,
@@ -88,7 +82,7 @@ async def create_case(db: AsyncSession, project_id: UUID, content: CaseContent, 
         head_revision=0,
         last_step_no=0,
     )
-    return await _save_case(db, head, content, actor_id=actor_id)
+    return await _save_case(db, head, content, categories, actor_id=actor_id)
 
 
 async def update_case(
@@ -99,7 +93,7 @@ async def update_case(
     *,
     expected_revision: int,
     actor_id: UUID,
-    keep_category: bool = False,
+    keep_categories: bool = False,
 ) -> CaseView | None:
     row = await test_cases_crud.case_revision(db, project_id, case_id)
     if row is None:
@@ -107,22 +101,27 @@ async def update_case(
     head, previous = row
     if head.head_revision != expected_revision:
         raise revisions.StaleRevisionError
-    before = await _case_view(db, head, previous)
-    if keep_category:
-        content = replace(content, category=previous.category)
-    else:
-        content = await resolve_category(db, project_id, content)
+    current = await test_cases_crud.revision_categories(db, project_id, [case_id])
+    before = await _case_view(db, head, previous, current.get(case_id, []))
+    if keep_categories:
+        content = replace(content, category_ids=before.content.category_ids)
+    categories = await categories_service.require_active(db, project_id, content.category_ids)
     if before.content == content:
         return before
     existing = {step.step_no for step in before.content.steps}
     supplied = [step.step_no for step in content.steps if step.step_no is not None]
     if len(supplied) != len(set(supplied)) or not existing.issuperset(supplied):
         raise ValueError('Invalid persistent step number')
-    return await _save_case(db, head, content, actor_id=actor_id)
+    return await _save_case(db, head, content, categories, actor_id=actor_id)
 
 
 async def _save_case(
-    db: AsyncSession, head: catalog_model.TestCase, content: CaseContent, *, actor_id: UUID
+    db: AsyncSession,
+    head: catalog_model.TestCase,
+    content: CaseContent,
+    categories: tuple[categories_service.CategoryRef, ...],
+    *,
+    actor_id: UUID,
 ) -> CaseView:
     tool_revisions = await tools_crud.tool_revisions(db, head.project_id, content.tool_ids)
     if tool_revisions.keys() != set(content.tool_ids):
@@ -135,7 +134,6 @@ async def _save_case(
         name=content.name,
         outline_markdown=content.outline_markdown,
         exclusive_run=content.exclusive_run,
-        category=content.category,
         created_by=actor_id,
     )
     steps = []
@@ -160,7 +158,17 @@ async def _save_case(
         )
         for tool_id, tool_revision in tool_revisions.items()
     ]
-    await test_cases_crud.insert_case_revision(db, head, revision, steps, tools)
+    links = [
+        catalog_model.TestCaseCategory(
+            project_id=head.project_id,
+            tc_id=head.id,
+            revision=version,
+            category_id=category.id,
+            category_name_at_save=category.name,
+        )
+        for category in categories
+    ]
+    await test_cases_crud.insert_case_revision(db, head, revision, steps, tools, links)
     return CaseView(
         head.id,
         head.key,
@@ -171,17 +179,18 @@ async def _save_case(
             content.exclusive_run,
             tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
             content.tool_ids,
-            content.category,
+            content.category_ids,
         ),
         revision.created_by,
         revision.created_at,
+        categories,
     )
 
 
 async def page_cases(db: AsyncSession, project_id: UUID, after: UUID | None, limit: int) -> list[CaseView]:
-    return [
-        await _case_view(db, head, rev) for head, rev in await test_cases_crud.page_cases(db, project_id, after, limit)
-    ]
+    rows = await test_cases_crud.page_cases(db, project_id, after, limit)
+    categories = await test_cases_crud.revision_categories(db, project_id, [head.id for head, _ in rows])
+    return [await _case_view(db, head, rev, categories.get(head.id, [])) for head, rev in rows]
 
 
 async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tuple[UUID, ...]) -> None:
@@ -189,9 +198,11 @@ async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tupl
         raise ToolReferenceMissingError
 
 
-async def case_labels(
-    db: AsyncSession, project_id: UUID, ids: set[UUID] | None = None
-) -> list[tuple[UUID, str, str, str | None]]:
+async def case_labels(db: AsyncSession, project_id: UUID, ids: set[UUID] | None = None) -> list[tuple[UUID, str, str]]:
     if ids == set():
         return []
     return await test_cases_crud.case_labels(db, project_id, ids)
+
+
+async def head_category_ids(db: AsyncSession, project_id: UUID) -> dict[UUID, list[UUID]]:
+    return await test_cases_crud.head_category_ids(db, project_id)

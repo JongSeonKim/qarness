@@ -52,7 +52,12 @@ class Definition(AuthorModel):
     body: dict[str, object]
 
 
-class Results[T: (ProjectResult, Definition)](AuthorModel):
+class CategoryResult(AuthorModel):
+    id: UUID
+    name: str
+
+
+class Results[T: (ProjectResult, CategoryResult, Definition)](AuthorModel):
     items: list[T] = Field(max_length=50)
     next_cursor: UUID | None
 
@@ -62,4 +67,12 @@ class Pending(AuthorModel):
     state: Literal['pending'] = 'pending'
 
 
-type ToolResult = Guide | ProjectResult | Definition | Results[ProjectResult] | Results[Definition] | Pending
+type ToolResult = (
+    Guide
+    | ProjectResult
+    | Definition
+    | Results[ProjectResult]
+    | Results[CategoryResult]
+    | Results[Definition]
+    | Pending
+)
