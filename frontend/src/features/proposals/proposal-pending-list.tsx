@@ -88,7 +88,7 @@ function PendingCardView({
   const targetId = proposalTargetId(first)
   return (
     <article className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <div className="flex items-center justify-between gap-2 px-3 py-3">
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
         <h2
           id={titleId}
           className={`min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words break-keep ${targetId ? 'font-normal' : 'font-medium'}`}
@@ -123,25 +123,21 @@ function PendingCardView({
         <colgroup>
           <col />
           <col className="w-[112px]" />
-          <col className="w-[128px]" />
-          <col className="w-[96px]" />
+          <col className="w-[112px]" />
+          <col className="w-[112px]" />
         </colgroup>
         <TableHeader>
           <TableRow>
-            <TableHead scope="col" className="pl-3">
-              제안
-            </TableHead>
+            <TableHead scope="col">제안</TableHead>
             <TableHead scope="col">제출</TableHead>
             <TableHead scope="col">기준 저장 버전</TableHead>
-            <TableHead scope="col" className="pr-3">
-              제출 시각
-            </TableHead>
+            <TableHead scope="col">제출 시각</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {card.items.map((item) => (
             <TableRow key={item.proposalId} className="h-14">
-              <TableCell className="py-1.5 pr-2 pl-3 whitespace-normal">
+              <TableCell className="py-1.5 whitespace-normal">
                 <div className="flex min-w-0 flex-col">
                   <Link
                     to="/proposals/$proposalId"
@@ -154,13 +150,13 @@ function PendingCardView({
                   <p className="line-clamp-2 break-words">{item.reason}</p>
                 </div>
               </TableCell>
-              <TableCell className="px-2 py-1.5">
+              <TableCell className="py-1.5">
                 <Badge variant="outline">{submitterLabels[item.submitterKind]}</Badge>
               </TableCell>
-              <TableCell className="px-2 py-1.5">
+              <TableCell className="py-1.5">
                 {item.baseRevision === null ? '새로 만듦' : `rev.${item.baseRevision}`}
               </TableCell>
-              <TableCell className="py-1.5 pr-3">
+              <TableCell className="py-1.5">
                 <SubmittedTime value={item.submittedAt} />
               </TableCell>
             </TableRow>

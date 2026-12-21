@@ -128,7 +128,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
                 <TableHead className="w-20">상태</TableHead>
                 <TableHead>SUT·버전</TableHead>
                 <TableHead className="w-14">TC</TableHead>
-                <TableHead className="w-28">만든 날짜</TableHead>
+                <TableHead className="w-24">만든 날짜</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -272,7 +272,7 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
               />
             </div>
             {row.cases?.length ? (
-              <Table aria-label="TC 목록" className="table-fixed">
+              <Table flush aria-label="TC 목록" className="table-fixed">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-1/3">TC 키</TableHead>

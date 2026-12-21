@@ -1,9 +1,20 @@
 import { cn } from 'cn'
 import * as React from 'react'
 
-function Table({ className, ...props }: React.ComponentProps<'table'>) {
+// 열 사이는 8px씩이고, 양 끝 여백은 표 감싸개의 --table-inset을 따른다.
+const cellInset = 'px-2 first:pl-(--table-inset) last:pr-(--table-inset)'
+
+// flush는 바깥 테두리 없이 쓰는 표다. 양 끝을 주위 글자 시작선에 맞추고,
+// 초점 테두리가 잘리지 않도록 스크롤 상자를 양옆으로 4px 넓힌다.
+function Table({ className, flush, ...props }: React.ComponentProps<'table'> & { flush?: boolean }) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      data-slot="table-container"
+      className={cn(
+        'relative overflow-x-auto',
+        flush ? '-mx-1 px-1 [--table-inset:0px]' : 'w-full [--table-inset:--spacing(4)]',
+      )}
+    >
       <table data-slot="table" className={cn('w-full caption-bottom text-sm', className)} {...props} />
     </div>
   )
@@ -44,10 +55,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
   return (
     <th
       data-slot="table-head"
-      className={cn(
-        'text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap [&:has([role=checkbox])]:pr-0',
-        className,
-      )}
+      className={cn('text-foreground h-10 text-left align-middle font-medium whitespace-nowrap', cellInset, className)}
       {...props}
     />
   )
@@ -55,11 +63,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
 
 function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
   return (
-    <td
-      data-slot="table-cell"
-      className={cn('p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0', className)}
-      {...props}
-    />
+    <td data-slot="table-cell" className={cn('py-2 align-middle whitespace-nowrap', cellInset, className)} {...props} />
   )
 }
 
