@@ -26,7 +26,12 @@ export function RoundScreen({ children }: { children: (scope: Scope) => ReactNod
       </section>
     )
   return (
-    <section key={data.user.id + project.id} className="stack min-w-0 [overflow-wrap:anywhere]">
+    <section
+      key={data.user.id + project.id}
+      data-round-screen=""
+      tabIndex={-1}
+      className="stack min-w-0 [overflow-wrap:anywhere] outline-none focus-visible:outline-none"
+    >
       {!!projectsError && <Failure area="projects" retry={refetchProjects} />}
       {children({ user: data.user.id, project })}
     </section>

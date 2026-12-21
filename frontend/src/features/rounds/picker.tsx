@@ -24,6 +24,7 @@ export function Picker({
 }) {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('all')
+  const searchInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
@@ -48,6 +49,7 @@ export function Picker({
         <>
           <div className="flex flex-wrap items-center gap-3">
             <Input
+              ref={searchInput}
               type="search"
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault()
@@ -112,6 +114,7 @@ export function Picker({
                   onClick={() => {
                     setCategory('all')
                     setSearch('')
+                    searchInput.current?.focus()
                   }}
                 >
                   모든 조건 해제

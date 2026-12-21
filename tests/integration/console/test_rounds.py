@@ -326,3 +326,16 @@ async def test_list_order_and_literal_search(project: UUID, administrator: UUID,
                 path + '/execution-view', headers=headers, params={'screen': 'S4', 'search': search}
             )
             assert [row['roundNo'] for row in response.json()['rounds']] == expected
+
+
+async def test_round_reads_require_permission(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """Project access alone cannot expose round options, the list or a known round."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    path = f'{API}/projects/{project}'
+    async with client_for_console() as client:
+        response = await client.post(path + '/rounds', headers=headers | {'Idempotency-Key': 'read'}, json=BODY)
+        key = response.json()['roundId']
+        async with isolated_db.begin() as db:
+            db.add(AccountPermission(account_id=administrator, code='console.qa.read', effect='deny'))
+        for route in ['round-options', 'execution-view?screen=S4', f'execution-view?screen=S6&roundId={key}']:
+            assert_contract_error(await client.get(f'{path}/{route}', headers=headers), 403, 'SCOPE_DENIED')

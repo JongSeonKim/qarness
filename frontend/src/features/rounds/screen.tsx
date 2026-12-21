@@ -38,7 +38,16 @@ export function Failure({ area, retry }: { area: Area; retry: () => void }) {
       role="alert"
       titleClassName="text-red-700"
       action={
-        <Button type="button" variant="outline" onClick={retry}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={(event) => {
+            const section = event.currentTarget.closest<HTMLElement>('[data-round-screen]')
+            const target = section?.querySelector<HTMLElement>('h1[tabindex]') ?? section
+            target?.focus()
+            retry()
+          }}
+        >
           다시 시도
         </Button>
       }

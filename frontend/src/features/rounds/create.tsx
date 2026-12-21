@@ -61,16 +61,18 @@ function RoundForm({
   }, [])
   const [previous, setPrevious] = useState(data)
   const [removed, setRemoved] = useState<string[]>([])
-  const [writeDenied, setWriteDenied] = useState(false)
-  const [retryWrite, setRetryWrite] = useState(false)
-  const canWrite = data.canWriteRounds && !writeDenied
+  const [retryWrite, setRetryWrite] = useState<{ body: RoundCreate; id: string } | null>(null)
+  const canWrite = data.canWriteRounds
   const [name, setName] = useState('')
   const [version, setVersion] = useState('')
   const [defaults, setDefaults] = useState(!!data.sutUrls)
-  const [targets, setTargets] = useState(() =>
-    Object.entries(data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id })),
-  )
-  const nextId = useRef(targets.length)
+  const [customTargets, setCustomTargets] = useState<{ key: string; url: string; id: number }[] | null>(null)
+  const targets =
+    customTargets ?? Object.entries(data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id }))
+  // 기본 주소의 배열 인덱스와 사용자가 추가한 행의 키를 구분한다.
+  const nextId = useRef(-1)
+  const names = useRef(new Map<number, HTMLInputElement>())
+  const addTarget = useRef<HTMLButtonElement>(null)
   const [users, setUsers] = useState(() =>
     data.assigneeCandidates.some((person) => person.userId === user) ? [user] : [],
   )
@@ -79,7 +81,13 @@ function RoundForm({
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
   const [attempted, setAttempted] = useState(false)
-  const key = useRef<{ body: string; id: string } | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const returnFocus = useRef<HTMLInputElement | null>(null)
+  useLayoutEffect(() => {
+    if (pending) return
+    if (document.activeElement === document.body) returnFocus.current?.focus()
+    returnFocus.current = null
+  }, [pending])
   const submitting = useRef(false)
   const composing = useRef(false)
   const validTargets = defaults
@@ -88,15 +96,14 @@ function RoundForm({
       new Set(targets.map((t) => t.key)).size === targets.length &&
       targets.every((t) => /^[a-z][a-z0-9_]*$/.test(t.key) && validAddress(t.url))
   function edit() {
-    key.current = null
-    setRetryWrite(false)
+    setRetryWrite(null)
     setRemoved([])
     setDirty(true)
     setMessage('')
   }
   function updateTarget(id: number, field: 'key' | 'url', value: string) {
     edit()
-    setTargets(targets.map((t) => (t.id === id ? { ...t, [field]: value } : t)))
+    setCustomTargets(targets.map((t) => (t.id === id ? { ...t, [field]: value } : t)))
   }
   // 새 후보와 선택을 같은 렌더에서 맞춰 숨겨진 항목이 제출되지 않게 한다.
   if (previous !== data) {
@@ -114,38 +121,40 @@ function RoundForm({
     if (missing.length) {
       setUsers(users.filter((id) => people.has(id)))
       setCases(cases.filter((id) => available.has(id)))
-      setRemoved(missing)
+      setRemoved([...removed, ...missing])
     }
     if (defaults && data.defaultsRevision !== previous.defaultsRevision) {
-      if (!data.sutUrls) {
-        setDefaults(false)
-        setTargets([{ id: 0, key: '', url: '' }])
-      }
+      if (!data.sutUrls) setDefaults(false)
       setMessage('프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.')
     }
   }
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (composing.current || submitting.current || failed || !canWrite || tabUser() !== user) return
-    setAttempted(true)
-    if (!validTargets || !version.trim() || !users.length) return
-    const body: RoundCreate = {
-      ...(name.trim() ? { name: name.trim() } : {}),
-      sutVersion: version.trim(),
-      assigneeIds: users,
-      tcIds: cases,
-      ...(defaults
-        ? { defaultsRevision: data.defaultsRevision }
-        : { sutUrls: Object.fromEntries(targets.map((t) => [t.key, t.url])) }),
+    // 자동 재조회로 바뀐 양식과 무관하게 결과가 불확실한 요청은 그대로 재생한다.
+    let request = retryWrite
+    if (!request) {
+      setAttempted(true)
+      if (!validTargets || !version.trim() || !users.length) return
+      const body: RoundCreate = {
+        ...(name.trim() ? { name: name.trim() } : {}),
+        sutVersion: version.trim(),
+        assigneeIds: users,
+        tcIds: cases,
+        ...(defaults
+          ? { defaultsRevision: data.defaultsRevision }
+          : { sutUrls: Object.fromEntries(targets.map((t) => [t.key, t.url])) }),
+      }
+      request = { body, id: crypto.randomUUID() }
     }
-    const serialized = JSON.stringify(body)
-    if (key.current?.body !== serialized) key.current = { body: serialized, id: crypto.randomUUID() }
-    setRetryWrite(false)
+    const focused = document.activeElement
+    returnFocus.current = focused instanceof HTMLInputElement && focused.form === e.currentTarget ? focused : null
+    setRetryWrite(null)
     submitting.current = true
     setPending(true)
     setMessage('')
     try {
-      const result = await createRound(project.id, body, key.current.id)
+      const result = await createRound(project.id, request.body, request.id)
       if (!active.current || tabUser() !== user) return
       setDirty(false)
       void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
@@ -158,21 +167,21 @@ function RoundForm({
       })
     } catch (error) {
       if (!active.current || tabUser() !== user) return
-      if (error instanceof AccountError && (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND')) {
+      if (!(error instanceof AccountError) || error.status < 400 || error.status >= 500 || error.status === 408) {
+        setRetryWrite(request)
+      } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
         setMessage(
           error.code === 'NOT_FOUND'
             ? '프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.'
             : '프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.',
         )
         await refresh()
-      } else if (error instanceof AccountError && ['SCOPE_DENIED', 'FORBIDDEN'].includes(error.code)) {
-        setWriteDenied(true)
+      } else if (error.status === 403) {
         await refresh()
-      } else if (error instanceof AccountError && error.code === 'INVALID_PAYLOAD')
+      } else if (error.code === 'INVALID_PAYLOAD') {
         setMessage('입력한 SUT와 버전, 담당자를 확인하세요.')
-      else {
-        setMessage('회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.')
-        setRetryWrite(true)
+      } else {
+        setMessage('회차 만들기 요청이 거절되었습니다.')
       }
     } finally {
       submitting.current = false
@@ -197,7 +206,9 @@ function RoundForm({
     >
       <LeaveGuard dirty={dirty} />
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto">회차 만들기</h1>
+        <h1 ref={heading} tabIndex={-1} className="mr-auto outline-none focus-visible:outline-none">
+          회차 만들기
+        </h1>
         <Button asChild variant="outline">
           <Link to="/rounds" search={{ project: project.key, q }}>
             취소
@@ -220,9 +231,12 @@ function RoundForm({
       {failed && <Failure area="options" retry={() => void refresh()} />}
       {message && <p role="alert">{message}</p>}
       {retryWrite && canWrite && !failed && (
-        <Button className="self-start" variant="outline" type="submit">
-          다시 시도
-        </Button>
+        <>
+          <p role="alert">회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
+          <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
+            다시 시도
+          </Button>
+        </>
       )}
       {removed.length > 0 && <p role="alert">더 이상 선택할 수 없어 제외했습니다. {removed.join(', ')}</p>}
       <fieldset disabled={pending || !canWrite} className="stack min-w-0">
@@ -294,7 +308,14 @@ function RoundForm({
                 <div key={t.id} className="grid min-w-0 items-end gap-2 sm:grid-cols-[1fr_2fr_auto]">
                   <label>
                     SUT 이름
-                    <Input value={t.key} onChange={(e) => updateTarget(t.id, 'key', e.target.value)} />
+                    <Input
+                      ref={(node) => {
+                        if (node) names.current.set(t.id, node)
+                        else names.current.delete(t.id)
+                      }}
+                      value={t.key}
+                      onChange={(e) => updateTarget(t.id, 'key', e.target.value)}
+                    />
                   </label>
                   <label>
                     SUT 주소
@@ -310,7 +331,10 @@ function RoundForm({
                     aria-label={`SUT ${i + 1} 삭제`}
                     onClick={() => {
                       edit()
-                      setTargets(targets.filter((other) => other.id !== t.id))
+                      const neighbor = targets[i + 1] ?? targets[i - 1]
+                      const focus = neighbor ? names.current.get(neighbor.id) : addTarget.current
+                      focus?.focus()
+                      setCustomTargets(targets.filter((other) => other.id !== t.id))
                     }}
                   >
                     삭제
@@ -320,10 +344,11 @@ function RoundForm({
               <Button
                 variant="outline"
                 type="button"
+                ref={addTarget}
                 className="justify-self-start"
                 onClick={() => {
                   edit()
-                  setTargets([...targets, { id: nextId.current++, key: '', url: '' }])
+                  setCustomTargets([...targets, { id: nextId.current--, key: '', url: '' }])
                 }}
               >
                 SUT 추가
