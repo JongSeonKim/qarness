@@ -43,7 +43,11 @@ export function revealErrorInMain(field: HTMLElement | null, error: HTMLElement 
   const bottom = bounds.bottom - 8
   // 입력 칸과 오류가 함께 들어가면 둘 다 온전히 보이게 하고, 너무 길어 함께 들어갈 수 없을 때만 아래쪽을 우선한다.
   if (rangeBottom - rangeTop > bottom - top) {
-    if (rangeBottom > bottom) scroller.scrollTop += rangeBottom - bottom
+    const errorRect = error?.getBoundingClientRect()
+    const errorVisible = errorRect
+      ? errorRect.top >= top && errorRect.bottom <= bottom
+      : rangeBottom >= top && rangeBottom <= bottom
+    if (!errorVisible) scroller.scrollTop += rangeBottom - bottom
     return
   }
   if (rangeTop < top) scroller.scrollTop -= top - rangeTop

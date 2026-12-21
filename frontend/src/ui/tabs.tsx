@@ -9,7 +9,10 @@ function Tabs({
   onValueChange,
   className,
   ...props
-}: Omit<React.ComponentProps<typeof TabsPrimitive.Root>, 'value' | 'defaultValue' | 'onValueChange'> & {
+}: Omit<
+  React.ComponentProps<typeof TabsPrimitive.Root>,
+  'value' | 'defaultValue' | 'onValueChange' | 'activationMode'
+> & {
   value: string
   onValueChange?: (value: string) => void
 }) {
