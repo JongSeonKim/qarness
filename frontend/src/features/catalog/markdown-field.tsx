@@ -1,8 +1,8 @@
 import { cn } from 'cn'
-import { type RefObject, useLayoutEffect, useRef } from 'react'
+import type { RefObject } from 'react'
 
 import { AgentMarkdown } from '@/ui/agent-markdown'
-import { Button } from '@/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Textarea } from '@/ui/textarea'
 
 const markdownClassName = [
@@ -27,7 +27,6 @@ export function MarkdownField({
   id,
   name,
   label,
-  groupLabel,
   value,
   onChange,
   preview,
@@ -38,12 +37,11 @@ export function MarkdownField({
   inputRef,
   error,
   errorId,
-  labelGapClassName = 'mb-1.5',
+  hideLabel = false,
 }: {
   id: string
   name?: string
   label: string
-  groupLabel: string
   value: string
   onChange: (value: string) => void
   preview: boolean
@@ -54,97 +52,73 @@ export function MarkdownField({
   inputRef?: RefObject<HTMLTextAreaElement | null>
   error?: string | null
   errorId?: string
-  labelGapClassName?: string
+  hideLabel?: boolean
 }) {
   const editing = !preview
-  const editButton = useRef<HTMLButtonElement>(null)
-  const previewButton = useRef<HTMLButtonElement>(null)
-  const reveal = useRef<'edit' | 'preview' | null>(null)
-
-  useLayoutEffect(() => {
-    const target = reveal.current
-    if (!target) return
-    reveal.current = null
-    const button = target === 'preview' ? previewButton.current : editButton.current
-    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [preview])
-
-  function choose(next: boolean) {
-    // 눌러도 버튼에 초점을 주지 않는 브라우저가 있다. 초점이 폼 밖에 있으면 저장 단축키가 닿지 않는다.
-    const button = next ? previewButton.current : editButton.current
-    button?.focus({ preventScroll: true })
-    if (next === preview) return
-    reveal.current = next ? 'preview' : 'edit'
-    onPreviewChange(next)
-  }
 
   return (
     <div className="flex min-w-0 flex-col">
-      <label htmlFor={editing ? id : undefined} className={cn('text-sm leading-5 font-normal', labelGapClassName)}>
+      <label
+        htmlFor={editing ? id : undefined}
+        className={hideLabel ? 'sr-only' : 'mb-1.5 text-sm leading-5 font-normal'}
+      >
         {label}
       </label>
-      <div className="flex min-w-0 flex-col gap-1.5">
-        <Textarea
-          id={id}
-          ref={inputRef}
-          name={name}
-          maxLength={maxLength}
-          readOnly={readOnly}
-          hidden={!editing}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          className={cn(minHeightClassName, 'font-mono text-sm leading-5')}
-        />
-        {!editing && (
-          <div
-            role="region"
-            aria-label={`${label} 미리 보기`}
-            className={cn(
-              'flex max-w-full min-w-0 flex-col rounded-[10px] border px-2.5 py-2 text-sm leading-5 font-normal [overflow-wrap:anywhere]',
-              minHeightClassName,
-            )}
+      <Tabs value={editing ? 'edit' : 'preview'} onValueChange={(next) => onPreviewChange(next === 'preview')}>
+        <TabsList aria-label={`${label} 보기 방식`} data-save-shortcut="">
+          <TabsTrigger value="edit" aria-label={`${label} 편집`}>
+            편집
+          </TabsTrigger>
+          <TabsTrigger value="preview" aria-label={`${label} 미리 보기`}>
+            미리 보기
+          </TabsTrigger>
+        </TabsList>
+        {/* 두 패널을 모두 두고 비활성 패널만 숨겨 입력 칸의 커서와 스크롤을 그대로 남긴다. */}
+        <div className="relative min-w-0">
+          <TabsContent
+            value="edit"
+            forceMount
+            tabIndex={-1}
+            inert={!editing || undefined}
+            style={{ visibility: editing ? 'visible' : 'hidden' }}
           >
-            {value.trim() ? (
-              <div className={markdownClassName}>
-                <AgentMarkdown newTabLinks>{value}</AgentMarkdown>
-              </div>
-            ) : (
-              <p className="text-muted-foreground">내용이 없습니다.</p>
-            )}
-          </div>
-        )}
-        {error && (
-          <p id={errorId} className="text-danger-foreground text-xs leading-4 font-normal">
-            {error}
-          </p>
-        )}
-      </div>
-      <div role="group" aria-label={groupLabel} data-save-shortcut="" className="mt-4 flex gap-2">
-        <Button
-          ref={editButton}
-          variant={editing ? 'ghost' : 'outline'}
-          size="sm"
-          type="button"
-          aria-pressed={editing}
-          className={editing ? 'bg-muted' : undefined}
-          onClick={() => choose(false)}
-        >
-          편집
-        </Button>
-        <Button
-          ref={previewButton}
-          variant={editing ? 'outline' : 'ghost'}
-          size="sm"
-          type="button"
-          aria-pressed={!editing}
-          className={editing ? undefined : 'bg-muted'}
-          onClick={() => choose(true)}
-        >
-          미리 보기
-        </Button>
-      </div>
+            <Textarea
+              id={id}
+              ref={inputRef}
+              name={name}
+              maxLength={maxLength}
+              readOnly={readOnly}
+              value={value}
+              onChange={(event) => onChange(event.target.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
+              className={cn(minHeightClassName, 'font-mono text-sm leading-5')}
+            />
+          </TabsContent>
+          <TabsContent
+            value="preview"
+            forceMount
+            tabIndex={0}
+            inert={editing || undefined}
+            style={{ visibility: editing ? 'hidden' : 'visible' }}
+            className="focus-visible:ring-ring/50 absolute inset-0 flex max-w-full min-w-0 flex-col overflow-y-auto rounded-[10px] border px-2.5 py-2 text-sm leading-5 font-normal [overflow-wrap:anywhere] focus-visible:ring-3"
+          >
+            {!editing &&
+              (value.trim() ? (
+                <div className={markdownClassName}>
+                  <AgentMarkdown newTabLinks>{value}</AgentMarkdown>
+                </div>
+              ) : (
+                <p className="text-muted-foreground">—</p>
+              ))}
+          </TabsContent>
+        </div>
+      </Tabs>
+      {error && (
+        <p id={errorId} className="text-danger-foreground mt-1.5 text-xs leading-4 font-normal">
+          {error}
+        </p>
+      )}
     </div>
   )
 }

@@ -72,6 +72,38 @@ test('공백뿐인 개요는 처음에 접혀 있고 펼쳐서 고친 값도 저
   expect(saved).toMatchObject({ outlineMarkdown: '   내용' })
 })
 
+test('개요 칸은 안쪽 라벨을 입력 칸의 낭독 이름으로 연결하고 탭 낭독 이름에도 칸 이름을 쓴다', async () => {
+  server.use(caseDetailResponse({ ...caseOutput, outlineMarkdown: '개요 내용' }))
+  await openEditor(caseEditor)
+  const textbox = screen.getByRole('textbox', { name: '개요' })
+  const label = screen.getByText('개요', { selector: 'label' })
+  expect(textbox).toHaveAttribute('id', 'tc-outline')
+  expect(label).toHaveAttribute('for', 'tc-outline')
+  expect(screen.getByRole('tablist', { name: '개요 보기 방식' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '개요 편집' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '개요 미리 보기' })).toBeInTheDocument()
+})
+
+test('편집 중에는 숨은 미리 보기를 만들지 않고 미리 보기를 열 때만 마크다운을 변환한다', async () => {
+  server.use(caseDetailResponse({ ...caseOutput, outlineMarkdown: previewContent('개요') }))
+  const { input } = await openEditor(caseEditor)
+  const previewPanel = () => {
+    const previewTab = screen.getByRole('tab', { name: '개요 미리 보기' })
+    const id = previewTab.getAttribute('aria-controls')
+    const panel = id ? document.getElementById(id) : null
+    if (!panel) throw new Error('미리 보기 패널을 찾지 못했습니다.')
+    return panel
+  }
+  expect(previewPanel().querySelector('h1, ul')).toBeNull()
+
+  await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
+  const active = screen.getByRole('tabpanel', { name: '개요 미리 보기' })
+  expect(within(active).getByRole('heading', { name: '개요 제목' })).toBeVisible()
+
+  await input.click(screen.getByRole('tab', { name: '개요 편집' }))
+  expect(previewPanel().querySelector('h1, ul')).toBeNull()
+})
+
 const previewContent = (name: string) =>
   `# ${name} 제목\n\n- ${name} 목록\n\n<script>alert('${name}')</script>\n\n<strong>${name} 태그</strong>\n\n![사진](data:image/png;base64,AAAA)`
 
@@ -79,7 +111,6 @@ const previewFields = [
   {
     fieldName: '개요',
     ...caseEditor,
-    group: '개요 보기',
     region: '개요 미리 보기',
     label: '개요',
     detail: (content: string): CaseDetail => ({ ...caseOutput, outlineMarkdown: content }),
@@ -88,7 +119,6 @@ const previewFields = [
   {
     fieldName: '단계 본문',
     ...caseEditor,
-    group: 'S1 본문 보기',
     region: 'S1 본문 미리 보기',
     label: 'S1 본문',
     detail: (content: string): CaseDetail => ({
@@ -100,7 +130,6 @@ const previewFields = [
   {
     fieldName: '사용법',
     ...toolEditor,
-    group: '사용법 보기',
     region: '사용법 미리 보기',
     label: '사용법',
     detail: (content: string): ToolDetail => asToolDetail({ ...tool, bodyMarkdown: content }),
@@ -123,30 +152,32 @@ test.each(previewFields)(
     )
     const { input, router, heading } = await openEditor(field)
     expect(heading).toBeVisible()
-    const group = screen.getByRole('group', { name: field.group })
-    const editButton = within(group).getByRole('button', { name: '편집' })
-    const previewButton = within(group).getByRole('button', { name: '미리 보기' })
-    expect(editButton).toHaveAttribute('aria-pressed', 'true')
-    expect(previewButton).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByLabelText(field.label)).toHaveValue(content)
+    const editTab = screen.getByRole('tab', { name: `${field.label} 편집` })
+    const previewTab = screen.getByRole('tab', { name: `${field.label} 미리 보기` })
+    expect(editTab).toHaveAttribute('aria-selected', 'true')
+    expect(previewTab).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('tablist', { name: `${field.label} 보기 방식` })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: field.label })).toHaveValue(content)
 
-    await input.click(previewButton)
-    const region = screen.getByRole('region', { name: field.region })
+    await input.click(previewTab)
+    const region = screen.getByRole('tabpanel', { name: field.region })
     expect(within(region).getByRole('heading', { name: `${field.fieldName} 제목` })).toBeVisible()
     expect(within(region).getByRole('listitem')).toHaveTextContent(`${field.fieldName} 목록`)
     expect(region.querySelector('script, img, strong')).toBeNull()
     expect(region).not.toHaveTextContent('alert(')
-    expect(screen.getByText(field.label, { selector: 'label' })).toBeVisible()
-    expect(screen.queryByLabelText(field.label)).not.toBeInTheDocument()
-    expect(previewButton).toHaveFocus()
-    expect(previewButton).toHaveAttribute('aria-pressed', 'true')
-    expect(editButton).toHaveAttribute('aria-pressed', 'false')
+    const label = screen.getByText(field.label, { selector: 'label' })
+    if (field.fieldName === '개요') expect(label).toBeInTheDocument()
+    else expect(label).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: field.label })).not.toBeInTheDocument()
+    expect(previewTab).toHaveFocus()
+    expect(previewTab).toHaveAttribute('aria-selected', 'true')
+    expect(editTab).toHaveAttribute('aria-selected', 'false')
 
-    await input.click(editButton)
-    expect(editButton).toHaveFocus()
+    await input.click(editTab)
+    expect(editTab).toHaveFocus()
     expect(screen.getByLabelText(field.label)).toHaveValue(content)
 
-    await input.click(previewButton)
+    await input.click(previewTab)
     const save = screen.getByRole('button', { name: '저장' })
     await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
     await input.click(save)
@@ -171,10 +202,9 @@ test('빈 사용법 미리 보기에서 저장하면 편집으로 바꾸고 입�
   const { queryClient, input } = show(`/tools/${emptyBodyTool.id}/edit?project=${project.key}`)
   await waitForProjects(queryClient, user.id)
   expect(await screen.findByRole('heading', { name: `${emptyBodyTool.name} 편집`, level: 1 })).toBeVisible()
-  const group = screen.getByRole('group', { name: '사용법 보기' })
-  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
-  const region = screen.getByRole('region', { name: '사용법 미리 보기' })
-  expect(region).toHaveTextContent('내용이 없습니다.')
+  await input.click(screen.getByRole('tab', { name: '사용법 미리 보기' }))
+  const region = screen.getByRole('tabpanel', { name: '사용법 미리 보기' })
+  expect(region).toHaveTextContent('—')
   expect(screen.queryByLabelText('사용법')).not.toBeInTheDocument()
   await input.click(screen.getByRole('button', { name: '저장' }))
   expect(await screen.findByText('사용법을 입력하세요')).toBeVisible()
@@ -182,22 +212,22 @@ test('빈 사용법 미리 보기에서 저장하면 편집으로 바꾸고 입�
   expect(bodyInput).toHaveFocus()
   expect(bodyInput).toHaveValue('')
   expect(bodyInput).toHaveAttribute('aria-describedby', 'tool-body-error')
-  expect(screen.queryByRole('region', { name: '사용법 미리 보기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('tabpanel', { name: '사용법 미리 보기' })).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '사용법 편집' })).toHaveAttribute('aria-selected', 'true')
   expect(requests).toBe(0)
 })
 
 test('개요를 접었다 펴도 미리 보기 상태를 유지한다', async () => {
   server.use(caseDetailResponse())
   const { input } = await openEditor(caseEditor)
-  const group = screen.getByRole('group', { name: '개요 보기' })
-  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
-  expect(screen.getByRole('region', { name: '개요 미리 보기' })).toBeVisible()
+  await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
+  expect(screen.getByRole('tabpanel', { name: '개요 미리 보기' })).toBeVisible()
   const toggle = screen.getByRole('button', { name: '개요 (선택)' })
   await input.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  expect(screen.queryByRole('region', { name: '개요 미리 보기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('tabpanel', { name: '개요 미리 보기' })).not.toBeInTheDocument()
   await input.click(toggle)
-  expect(screen.getByRole('region', { name: '개요 미리 보기' })).toBeVisible()
+  expect(screen.getByRole('tabpanel', { name: '개요 미리 보기' })).toBeVisible()
 })
 
 test('다른 단계를 고르면 본문은 편집으로 시작하고 순서만 바꾸면 보던 상태를 유지한다', async () => {
@@ -210,18 +240,14 @@ test('다른 단계를 고르면 본문은 편집으로 시작하고 순서만 �
   }
   server.use(caseDetailResponse(twoSteps))
   const { input } = await openEditor(caseEditor)
-  await input.click(
-    within(screen.getByRole('group', { name: 'S1 본문 보기' })).getByRole('button', { name: '미리 보기' }),
-  )
-  expect(screen.getByRole('region', { name: 'S1 본문 미리 보기' })).toBeVisible()
+  await input.click(screen.getByRole('tab', { name: 'S1 본문 미리 보기' }))
+  expect(screen.getByRole('tabpanel', { name: 'S1 본문 미리 보기' })).toBeVisible()
   await input.click(screen.getByRole('button', { name: 'S1 아래로' }))
-  const movedGroup = screen.getByRole('group', { name: 'S2 본문 보기' })
-  expect(within(movedGroup).getByRole('button', { name: '미리 보기' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByRole('region', { name: 'S2 본문 미리 보기' })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'S2 본문 미리 보기' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tabpanel', { name: 'S2 본문 미리 보기' })).toBeVisible()
   await input.click(screen.getByRole('button', { name: '둘째 단계' }))
-  const otherGroup = screen.getByRole('group', { name: 'S1 본문 보기' })
-  expect(within(otherGroup).getByRole('button', { name: '편집' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.queryByRole('region', { name: /미리 보기$/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'S1 본문 편집' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('tabpanel', { name: /미리 보기$/ })).not.toBeInTheDocument()
   expect(screen.getByLabelText('S1 본문')).toHaveValue('둘째 본문')
 })
 
@@ -239,19 +265,18 @@ test('저장 요청 중에도 미리 보기와 편집을 전환한다', async ()
     }),
   )
   const { input, router } = await openEditor(caseEditor)
-  const group = screen.getByRole('group', { name: '개요 보기' })
-  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
-  expect(screen.getByRole('region', { name: '개요 미리 보기' })).toBeVisible()
+  await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
+  expect(screen.getByRole('tabpanel', { name: '개요 미리 보기' })).toBeVisible()
   const save = screen.getByRole('button', { name: '저장' })
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
   await input.click(save)
   await waitFor(() => expect(requests).toBe(1))
-  await input.click(within(group).getByRole('button', { name: '편집' }))
+  await input.click(screen.getByRole('tab', { name: '개요 편집' }))
   const outline = screen.getByLabelText('개요')
   expect(outline).toHaveValue('개요 내용')
   expect(outline).toHaveAttribute('readonly')
-  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
-  expect(screen.getByRole('region', { name: '개요 미리 보기' })).toBeVisible()
+  await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
+  expect(screen.getByRole('tabpanel', { name: '개요 미리 보기' })).toBeVisible()
   held.release()
   await waitFor(() => expect(saved).toBeDefined())
   expect(saved).toMatchObject({ outlineMarkdown: '개요 내용' })
@@ -265,10 +290,8 @@ test('미리 보기의 일반 링크는 새 탭으로 열고 # 링크와 각주�
   )
   const { input, heading } = await openEditor(toolEditor)
   expect(heading).toBeVisible()
-  await input.click(
-    within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: '미리 보기' }),
-  )
-  const region = screen.getByRole('region', { name: '사용법 미리 보기' })
+  await input.click(screen.getByRole('tab', { name: '사용법 미리 보기' }))
+  const region = screen.getByRole('tabpanel', { name: '사용법 미리 보기' })
   const link = within(region).getByRole('link', { name: '문서' })
   expect(link).toHaveAttribute('href', 'https://example.org/doc')
   expect(link).toHaveAttribute('target', '_blank')
@@ -290,14 +313,13 @@ test('미리 보기로 바꿨다가 돌아와도 같은 입력 칸과 선택 범
   const textarea = screen.getByLabelText<HTMLTextAreaElement>('개요')
   textarea.focus()
   textarea.setSelectionRange(1, 3)
-  const group = screen.getByRole('group', { name: '개요 보기' })
-  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
+  await input.click(screen.getByRole('tab', { name: '개요 미리 보기' }))
   expect(textarea.isConnected).toBe(true)
   expect(textarea).not.toBeVisible()
   expect(textarea.selectionStart).toBe(1)
   expect(textarea.selectionEnd).toBe(3)
   expect(screen.queryByLabelText('개요')).not.toBeInTheDocument()
-  await input.click(within(group).getByRole('button', { name: '편집' }))
+  await input.click(screen.getByRole('tab', { name: '개요 편집' }))
   expect(screen.getByLabelText('개요')).toBe(textarea)
   expect(textarea.selectionStart).toBe(1)
   expect(textarea.selectionEnd).toBe(3)
@@ -310,10 +332,8 @@ test('미리 보기의 주소가 빈 링크는 href 없이 그리고 # 링크는
   )
   const { input, heading } = await openEditor(toolEditor)
   expect(heading).toBeVisible()
-  await input.click(
-    within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: '미리 보기' }),
-  )
-  const region = screen.getByRole('region', { name: '사용법 미리 보기' })
+  await input.click(screen.getByRole('tab', { name: '사용법 미리 보기' }))
+  const region = screen.getByRole('tabpanel', { name: '사용법 미리 보기' })
   for (const name of ['빈', '위험']) {
     const link = within(region).getByText(name)
     expect(link.tagName).toBe('A')
@@ -329,12 +349,11 @@ test('단계 제목을 비운 채 본문 미리 보기에서 저장하면 제목
   const { input, heading } = await openEditor(caseEditor)
   expect(heading).toBeVisible()
   await input.clear(screen.getByLabelText('제목'))
-  const group = screen.getByRole('group', { name: 'S1 본문 보기' })
-  await input.click(within(group).getByRole('button', { name: '미리 보기' }))
-  expect(screen.getByRole('region', { name: 'S1 본문 미리 보기' })).toBeVisible()
+  await input.click(screen.getByRole('tab', { name: 'S1 본문 미리 보기' }))
+  expect(screen.getByRole('tabpanel', { name: 'S1 본문 미리 보기' })).toBeVisible()
   await input.click(screen.getByRole('button', { name: '저장' }))
   expect(await screen.findByText('S1 제목을 입력하세요.')).toBeVisible()
   await waitFor(() => expect(screen.getByLabelText('제목')).toHaveFocus())
-  expect(screen.getByRole('region', { name: 'S1 본문 미리 보기' })).toBeVisible()
-  expect(within(group).getByRole('button', { name: '미리 보기' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('tabpanel', { name: 'S1 본문 미리 보기' })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'S1 본문 미리 보기' })).toHaveAttribute('aria-selected', 'true')
 })

@@ -13,7 +13,7 @@ import {
   useState,
 } from 'react'
 
-import { mainScrollSelector } from '@/ui/main-scroll'
+import { mainScrollSelector, revealErrorInMain, scrollPaddingTopOf } from '@/ui/main-scroll'
 
 export interface TagOption {
   id: string
@@ -84,11 +84,13 @@ export function TagPicker({
   const [activeId, setActiveId] = useState<string | null>(null)
   const [place, setPlace] = useState<{ up: boolean; height: number }>({ up: false, height: LIST_HEIGHT })
   const [moreBelow, setMoreBelow] = useState(false)
+  const [revealRequest, setRevealRequest] = useState(0)
   const root = useRef<HTMLDivElement>(null)
   const control = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const errorRef = useRef<HTMLParagraphElement>(null)
   const removedAt = useRef<number | null>(null)
   const open = opened && !locked
 
@@ -117,7 +119,8 @@ export function TagPicker({
     () => ({
       showError: () => {
         close()
-        input.current?.focus()
+        input.current?.focus({ preventScroll: true })
+        setRevealRequest((count) => count + 1)
       },
     }),
     [close],
@@ -128,11 +131,18 @@ export function TagPicker({
     if (element) setMoreBelow(element.scrollHeight - element.scrollTop - element.clientHeight > 1)
   }, [])
 
+  useEffect(() => {
+    if (revealRequest === 0) return
+    revealErrorInMain(input.current, errorRef.current)
+  }, [revealRequest])
+
   const measure = useCallback(() => {
     const anchor = control.current?.getBoundingClientRect()
     if (!anchor || !panel.current || !list.current) return
-    const area = control.current?.closest(mainScrollSelector)?.getBoundingClientRect()
-    const above = anchor.top - Math.max(0, area?.top ?? 0) - VIEWPORT_GAP
+    const scroller = control.current?.closest<HTMLElement>(mainScrollSelector)
+    const area = scroller?.getBoundingClientRect()
+    const visibleTop = Math.max(0, (area?.top ?? 0) + scrollPaddingTopOf(scroller ?? null))
+    const above = anchor.top - visibleTop - VIEWPORT_GAP
     const below = Math.min(window.innerHeight, area?.bottom ?? window.innerHeight) - anchor.bottom - VIEWPORT_GAP
     const chrome = panel.current.offsetHeight - list.current.offsetHeight
     const up = chrome + Math.min(list.current.scrollHeight, LIST_HEIGHT) > below && above > below
@@ -450,7 +460,12 @@ export function TagPicker({
         )}
       </div>
       {error && (
-        <p role="alert" id={errorId} className="text-destructive text-sm leading-5 [overflow-wrap:anywhere]">
+        <p
+          ref={errorRef}
+          role="alert"
+          id={errorId}
+          className="text-destructive text-sm leading-5 [overflow-wrap:anywhere]"
+        >
           {error}
         </p>
       )}
