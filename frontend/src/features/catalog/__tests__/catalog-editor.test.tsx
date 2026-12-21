@@ -768,3 +768,24 @@ test('분류 후보는 완전 일치, 접두어, 나머지 순서로 표시하�
   fireEvent.input(field, { target: { value: '결\0제' } })
   expect(screen.getByRole('alert')).toHaveTextContent('분류에 사용할 수 없는 문자가 있습니다.')
 })
+
+test.each(['결제😀', '결제 확인', ''])('후보 선택 뒤 키 이벤트 없이 받은 입력 "%s"을 저장한다', async (value) => {
+  let saved: unknown
+  server.use(
+    caseDetailResponse(),
+    caseListResponse([{ ...item, category: '결제' }]),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(rev2Case)
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.type(field, '결')
+  await input.click(await screen.findByRole('option', { name: '결제' }))
+  fireEvent.input(field, { target: { value } })
+  expect.soft(field).toHaveValue(value)
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({ category: value || null })
+})

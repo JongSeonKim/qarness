@@ -40,37 +40,27 @@ export function CategoryPicker({
 }) {
   const [query, setQuery] = useState<string | null>(null)
   const [ime, setIme] = useState(false)
-  // 마우스를 누르고 떼는 사이에 조합이 끝나거나 목록이 갱신돼도 누른 행을 유지한다.
-  const [pressed, setPressed] = useState<ReturnType<typeof suggestions> | null>(null)
   const [active, setActive] = useState(-1)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const chosen = useRef<string | null>(null)
+  const replaced = useRef('')
   const error = categoryError(value)
-  const options = readOnly || query === null ? [] : (pressed ?? suggestions(names, query, ime))
+  const options = readOnly || query === null ? [] : suggestions(names, query, ime)
   const open = options.length > 0
-  useEffect(() => {
-    if (!pressed) return
-    function releaseOutside(event: PointerEvent) {
-      if (!list.current?.contains(event.target as Node)) setPressed(null)
-    }
-    document.addEventListener('pointerup', releaseOutside, { once: true })
-    return () => document.removeEventListener('pointerup', releaseOutside)
-  }, [pressed])
   const activeId = options[active] ? `category-${active}` : undefined
   useEffect(() => revealOption(list.current, activeId), [activeId])
   function show(next: string | null) {
-    if (next === null) setPressed(null)
     setQuery(next)
     setActive(-1)
   }
   function resume() {
-    setPressed(null)
     chosen.current = null
   }
   function choose(next: string) {
     // 조합 종료 뒤 늦게 도착하는 입력보다 사용자가 선택한 후보를 우선한다.
     chosen.current = next
+    replaced.current = value
     if (ime) {
       setIme(false)
       input.current?.blur()
@@ -121,10 +111,11 @@ export function CategoryPicker({
             else if (document.activeElement === e.currentTarget) show(e.currentTarget.value)
           }}
           onChange={(e) => {
-            if (chosen.current !== null) {
+            if (chosen.current !== null && replaced.current && e.currentTarget.value === replaced.current) {
               e.currentTarget.value = chosen.current
               return
             }
+            resume()
             onChange(e.currentTarget.value)
             if (document.activeElement === e.currentTarget) show(e.currentTarget.value)
           }}
@@ -169,12 +160,7 @@ export function CategoryPicker({
             role="listbox"
             aria-label="분류 후보"
             className="bg-popover text-popover-foreground absolute top-full z-20 mt-1 max-h-60 w-full [scrollbar-gutter:stable] overflow-y-auto rounded-lg border p-1 shadow-md"
-            onPointerDown={(e) => {
-              e.preventDefault()
-              if (e.button === 0) setPressed(options)
-            }}
-            onPointerCancel={() => setPressed(null)}
-            onClick={() => setPressed(null)}
+            onPointerDown={(e) => e.preventDefault()}
           >
             {options.map(({ value: option, label }, i) => (
               <div

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
 import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -77,6 +77,7 @@ function CatalogItems({
   const refusal = refusalNotice(active.error)
   const loading = (active.isFetching && (active.isError || !active.data)) || (!active.isError && !active.data)
   const hasItems = !refusal && !loading && !active.isError && !!active.data && active.data.length > 0
+  const router = useRouter()
   const { restoreIdRef, rememberClicked } = useCatalogHistoryFocus()
 
   const urlQuery = search.q ?? ''
@@ -146,6 +147,23 @@ function CatalogItems({
     document.addEventListener('focusin', cancelRestore, { once: true })
     return () => document.removeEventListener('focusin', cancelRestore)
   }, [active.data, restoreIdRef])
+
+  // 캐시된 행에 초점을 둔 뒤 라우터가 스크롤을 초기화하면 해당 행을 다시 보여 준다.
+  useEffect(() => {
+    const link = restoreScrollRef.current?.link
+    if (!link) return
+    const unsubscribe = router.subscribe('onRendered', () => {
+      cancel()
+      if (document.activeElement === link) link.closest('tr')?.scrollIntoView({ block: 'nearest' })
+    })
+    const events = ['wheel', 'touchmove', 'pointerdown', 'keydown', 'focusin']
+    function cancel() {
+      unsubscribe()
+      for (const event of events) document.removeEventListener(event, cancel, true)
+    }
+    for (const event of events) document.addEventListener(event, cancel, { capture: true, passive: true })
+    return cancel
+  }, [router])
 
   useEffect(() => {
     const restored = restoreScrollRef.current
