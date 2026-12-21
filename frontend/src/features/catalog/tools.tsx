@@ -206,7 +206,6 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
               id="tool-body"
               name="body"
               label="사용법"
-              groupLabel="사용법 보기"
               maxLength={60000}
               readOnly={saving}
               value={body}

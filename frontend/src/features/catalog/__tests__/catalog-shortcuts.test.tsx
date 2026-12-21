@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
@@ -274,17 +274,17 @@ const textControls = [
   },
   ...['편집', '미리 보기'].flatMap((button) => [
     {
-      controlName: `TC 단계 본문의 ${button} 버튼`,
+      controlName: `TC 단계 본문의 ${button} 탭`,
       ...caseEditor,
       detail: caseOutput,
-      control: () => within(screen.getByRole('group', { name: 'S1 본문 보기' })).getByRole('button', { name: button }),
+      control: () => screen.getByRole('tab', { name: `S1 본문 ${button}` }),
       saved: { steps: [{ bodyMarkdown: '단계 내용' }] },
     },
     {
-      controlName: `Tool 사용법의 ${button} 버튼`,
+      controlName: `Tool 사용법의 ${button} 탭`,
       ...toolEditor,
       detail: toolDetailOutput,
-      control: () => within(screen.getByRole('group', { name: '사용법 보기' })).getByRole('button', { name: button }),
+      control: () => screen.getByRole('tab', { name: `사용법 ${button}` }),
       saved: { bodyMarkdown: tool.bodyMarkdown },
     },
   ]),
@@ -504,11 +504,26 @@ test.each([{ composing: false }, { composing: true }])(
 
 test('클릭이 초점을 주지 않는 브라우저에서도 미리 보기 뒤에 바로 저장한다', async () => {
   const { input, bodies } = await openSavable(composingFields[2]!)
-  const preview = screen.getByRole('button', { name: '미리 보기' })
+  const preview = screen.getByRole('tab', { name: '사용법 미리 보기' })
   fireEvent.click(preview)
   expect(preview).toHaveFocus()
   await input.keyboard('{Meta>}{Enter}{/Meta}')
   await waitFor(() => expect(bodies).toHaveLength(1))
+})
+
+test('조합 중 저장 단축키를 누른 뒤 미리 보기 탭을 누르면 예약을 버리고 탭만 바꾼다', async () => {
+  const { input, bodies } = await openSavable(composingFields[2]!)
+  const target = screen.getByLabelText('사용법')
+  pressWhileComposing(target, { metaKey: true })
+  const preview = screen.getByRole('tab', { name: '사용법 미리 보기' })
+  await input.click(preview)
+  expect(preview).toHaveFocus()
+  expect(preview).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tabpanel', { name: '사용법 미리 보기' })).toBeVisible()
+  await settle()
+  fireEvent.compositionEnd(target)
+  await settle()
+  expect(bodies).toHaveLength(0)
 })
 
 const overlays = [

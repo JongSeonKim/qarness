@@ -13,7 +13,7 @@ import {
   useState,
 } from 'react'
 
-import { mainScrollSelector } from '@/ui/main-scroll'
+import { mainScrollSelector, scrollPaddingTopOf } from '@/ui/main-scroll'
 
 export interface TagOption {
   id: string
@@ -131,8 +131,10 @@ export function TagPicker({
   const measure = useCallback(() => {
     const anchor = control.current?.getBoundingClientRect()
     if (!anchor || !panel.current || !list.current) return
-    const area = control.current?.closest(mainScrollSelector)?.getBoundingClientRect()
-    const above = anchor.top - Math.max(0, area?.top ?? 0) - VIEWPORT_GAP
+    const scroller = control.current?.closest<HTMLElement>(mainScrollSelector)
+    const area = scroller?.getBoundingClientRect()
+    const visibleTop = Math.max(0, (area?.top ?? 0) + scrollPaddingTopOf(scroller ?? null))
+    const above = anchor.top - visibleTop - VIEWPORT_GAP
     const below = Math.min(window.innerHeight, area?.bottom ?? window.innerHeight) - anchor.bottom - VIEWPORT_GAP
     const chrome = panel.current.offsetHeight - list.current.offsetHeight
     const up = chrome + Math.min(list.current.scrollHeight, LIST_HEIGHT) > below && above > below

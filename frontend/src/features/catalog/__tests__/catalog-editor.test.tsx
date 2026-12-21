@@ -37,6 +37,33 @@ import { waitForProjects } from '@/test/wait-for-projects'
 
 const server = setupCatalogServer()
 
+test.each([
+  {
+    label: 'TC 편집',
+    path: caseEditor.path,
+    heading: caseEditor.heading,
+    detail: () => HttpResponse.json(caseOutput),
+  },
+  {
+    label: 'Tool 편집',
+    path: toolEditor.path,
+    heading: toolEditor.heading,
+    detail: () => HttpResponse.json(toolDetailOutput),
+  },
+  { label: 'TC 만들기', path: `/tcs/new?project=${project.key}`, heading: '새 TC' },
+  { label: 'Tool 만들기', path: `/tools/new?project=${project.key}`, heading: '새 Tool' },
+])('$label 제목 줄은 전체 제목을 title로 제공한다', async ({ path, heading, detail }) => {
+  if (detail) {
+    const detailPath = path.startsWith('/tcs') ? caseEditor.detailPath : toolEditor.detailPath
+    server.use(http.get(endpoint(detailPath), detail))
+  }
+  const { queryClient } = show(path)
+  await waitForProjects(queryClient, user.id)
+  await screen.findByLabelText('이름')
+  const title = screen.getByRole('heading', { name: heading, level: 1 })
+  expect(title).toHaveAttribute('title', heading)
+})
+
 test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하면 실패 안내를 보여 준다', async () => {
   let requests = 0
   let failure = false

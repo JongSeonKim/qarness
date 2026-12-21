@@ -425,7 +425,6 @@ function CaseForm({
                     id="tc-outline"
                     name="outline"
                     label="개요"
-                    groupLabel="개요 보기"
                     maxLength={60000}
                     readOnly={saving}
                     value={outline}
@@ -434,6 +433,7 @@ function CaseForm({
                     onPreviewChange={setOutlinePreview}
                     minHeightClassName="min-h-[130px]"
                     labelGapClassName="mb-2"
+                    hideLabel
                   />
                 </div>
               )}

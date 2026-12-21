@@ -539,7 +539,6 @@ export const StepEditor = forwardRef<StepEditorHandle, { initialSteps?: StepView
               key={selectedStep.key}
               id="tc-step-body"
               label={`S${selectedIndex + 1} 본문`}
-              groupLabel={`S${selectedIndex + 1} 본문 보기`}
               maxLength={60000}
               readOnly={locked}
               value={selectedStep.bodyMarkdown}
