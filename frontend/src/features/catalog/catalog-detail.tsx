@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { catalogDetailQuery, catalogError, testCases, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
+import { categoryLabel } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -23,6 +24,7 @@ import {
   useDetailNavigation,
   useRevisionTransition,
 } from './revision-navigation'
+import { revisionSearch } from './revision-search'
 
 interface DetailPageProps extends CatalogProjectProps {
   revision: number | undefined
@@ -213,7 +215,11 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
       <div className="flex min-w-0 items-center gap-3">
         {kind === 'tc' ? (
           <Button variant="link" asChild>
-            <Link to="/tcs" search={{ project: project.key }}>
+            <Link
+              to="/tcs"
+              search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
+              state={{ catalogFocus: itemId }}
+            >
               TC 목록
             </Link>
           </Button>
@@ -236,7 +242,11 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
       </div>
       {kind === 'tc' ? (
         <Button asChild>
-          <Link to="/tcs/$caseId/edit" params={{ caseId: itemId }} search={{ project: project.key }}>
+          <Link
+            to="/tcs/$caseId/edit"
+            params={{ caseId: itemId }}
+            search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
+          >
             편집
           </Link>
         </Button>
@@ -545,6 +555,10 @@ function CaseDetail({
             />
           </div>
         </div>
+        <p className="text-sm leading-5">
+          <span className="font-bold">분류</span> ·{' '}
+          <span className="[overflow-wrap:anywhere]">{categoryLabel(definition.category, '없음')}</span>
+        </p>
         <p className="text-sm leading-5">
           <span className="font-bold">단독 실행</span> · {definition.exclusiveRun ? '예' : '아니요'}
         </p>

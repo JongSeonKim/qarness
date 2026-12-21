@@ -64,6 +64,7 @@ const secondTool: ToolListItem = {
   purpose: '결제 응답을 확인합니다.',
 }
 const caseItem: CatalogItem = {
+  category: null,
   id: caseId,
   key: 'TC-104',
   name: '주문 취소 후 재고 복구',
@@ -72,6 +73,7 @@ const caseItem: CatalogItem = {
   updatedAt: savedAt,
 }
 const caseDetail = (overrides: Partial<CaseDetail> = {}): CaseDetail => ({
+  category: null,
   savedByEmail: user.email,
   savedAt,
   id: caseId,
@@ -158,6 +160,7 @@ test('이전 rev는 그 버전 정의와 현재 버전 아님 배지를 보이�
           ? caseDetail({
               revision: 2,
               name: '이전 취소 절차',
+              category: '이전 주문',
               outlineMarkdown: '이전 개요',
               steps: [{ stepNo: 1, title: '예전 단계', bodyMarkdown: '예전 내용' }],
             })
@@ -170,6 +173,7 @@ test('이전 rev는 그 버전 정의와 현재 버전 아님 배지를 보이�
   await waitForProjects(older.queryClient, user.id)
   expect(await screen.findByRole('heading', { name: '이전 취소 절차', level: 1 })).toBeVisible()
   expect(await screen.findByText('현재 버전 아님')).toBeVisible()
+  expect(screen.getByText('이전 주문')).toBeVisible()
   const time = screen.getByText('12. 14. 15:30')
   expect(time.tagName).toBe('TIME')
   expect(time).toHaveAttribute('dateTime', savedAt)

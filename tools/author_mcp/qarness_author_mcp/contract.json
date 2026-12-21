@@ -183,12 +183,7 @@
           "const": "tc"
         },
         "body": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/CaseFields"
-            }
-          ],
-          "unevaluatedProperties": false
+          "$ref": "#/$defs/CaseBody"
         }
       }
     },
@@ -226,6 +221,14 @@
           "items": {
             "$ref": "#/$defs/Id"
           }
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "category-input",
+          "description": "NFC 및 공백 정리 후 최대 50자. 수정 시 생략하면 유지하고 null 또는 빈 값이면 제거합니다."
         }
       }
     },
@@ -393,6 +396,27 @@
           "$ref": "#/$defs/CaseFields"
         }
       ],
+      "unevaluatedProperties": false
+    },
+    "CaseBody": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/CaseFields"
+        }
+      ],
+      "required": [
+        "category",
+        "toolIds"
+      ],
+      "properties": {
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "category-output"
+        }
+      },
       "unevaluatedProperties": false
     }
   },
@@ -651,12 +675,7 @@
             "const": "tc"
           },
           "body": {
-            "allOf": [
-              {
-                "$ref": "#/$defs/CaseFields"
-              }
-            ],
-            "unevaluatedProperties": false
+            "$ref": "#/$defs/CaseBody"
           }
         }
       }

@@ -34,6 +34,7 @@ export const projectB: ProjectView = {
   tcCount: 0,
 }
 export const item: CatalogItem = {
+  category: null,
   id: '11111111-1111-4111-8111-111111111111',
   key: 'QA-001',
   name: '로그인 검사',
@@ -52,6 +53,7 @@ export const tool: ToolListItem = {
   usedByTcCount: 0,
 }
 export const caseOutput: CaseDetail = {
+  category: null,
   savedByEmail: user.email,
   savedAt: '2026-12-16T04:00:00Z',
   id: item.id,

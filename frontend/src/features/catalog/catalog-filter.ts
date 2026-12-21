@@ -13,10 +13,28 @@ function matches(needle: string, name: string, other: string) {
   return !needle || normalize(name).includes(needle) || normalize(other).includes(needle)
 }
 
-export function filterCases(items: readonly CatalogItem[], query: string, toolId: string | undefined) {
+export function categories(items: readonly { category: string | null }[]) {
+  return [...new Set(items.flatMap((item) => (item.category ? [item.category] : [])))].sort((a, b) =>
+    a.localeCompare(b, 'ko'),
+  )
+}
+
+export function matchesCategory(value: string | null, filter?: string) {
+  return !filter || (filter === 'none' ? value === null : value !== null && filter === `name:${value}`)
+}
+
+export function filterCases(
+  items: readonly CatalogItem[],
+  query: string,
+  toolId: string | undefined,
+  category?: string,
+) {
   const needle = normalize(query.trim())
   return items.filter(
-    (item) => matches(needle, item.name, item.key) && (!toolId || item.tools.some((tool) => tool.id === toolId)),
+    (item) =>
+      matches(needle, item.name, item.key) &&
+      matchesCategory(item.category, category) &&
+      (!toolId || item.tools.some((tool) => tool.id === toolId)),
   )
 }
 

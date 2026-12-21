@@ -6,7 +6,7 @@ from pydantic import AfterValidator, Field, StrictBool, StrictInt, StringConstra
 
 from backend.app.catalog.schema.definitions import CaseFields as CaseFields
 from backend.app.catalog.schema.definitions import CaseInput as CaseInput
-from backend.app.catalog.schema.definitions import Markdown, Name
+from backend.app.catalog.schema.definitions import Category, Markdown, Name
 from backend.app.catalog.schema.definitions import ToolInput as ToolInput
 from backend.app.catalog.service import projects
 from backend.app.console.schema import WireModel, WireOutput
@@ -146,6 +146,7 @@ class ReferencedTool(WireOutput):
 
 
 class CatalogItem(CatalogFields):
+    category: Category
     tools: list[ReferencedTool] = Field(max_length=100, json_schema_extra={'uniqueItems': True})
     updated_at: UtcOutput
 
@@ -163,6 +164,7 @@ class StepView(WireOutput):
 
 
 class CaseOutput(CatalogFields):
+    category: Category
     key: Annotated[str, StringConstraints(pattern=r'^[A-Z][A-Z0-9]{1,11}-[0-9]{3,}$')]
     outline_markdown: Markdown
     exclusive_run: StrictBool

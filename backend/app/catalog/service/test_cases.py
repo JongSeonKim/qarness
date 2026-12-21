@@ -1,3 +1,6 @@
+import unicodedata
+
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -32,6 +35,7 @@ async def list_cases(db: AsyncSession, project_id: UUID) -> list[CaseListItem]:
             revision.revision,
             revision.created_at,
             tuple(tools_by_case.get(head.id, ())),
+            revision.category,
         )
         for head, revision in rows
     ]
@@ -47,6 +51,7 @@ async def _case_view(
         revision.exclusive_run,
         tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
         tuple(tool_ids),
+        revision.category,
     )
     return CaseView(head.id, head.key, revision.revision, content, revision.created_by, revision.created_at)
 
@@ -58,9 +63,24 @@ async def read_case(
     return await _case_view(db, *row) if row is not None else None
 
 
+def _category_key(name: str) -> str:
+    return unicodedata.normalize('NFC', name.casefold())
+
+
+async def resolve_category(db: AsyncSession, project_id: UUID, content: CaseContent) -> CaseContent:
+    """Reuse the active spelling while the caller holds the project lock."""
+    if content.category is not None:
+        key = _category_key(content.category)
+        for name in await test_cases_crud.active_categories(db, project_id):
+            if _category_key(name) == key:
+                return replace(content, category=name)
+    return content
+
+
 async def create_case(db: AsyncSession, project_id: UUID, content: CaseContent, *, actor_id: UUID) -> CaseView:
     if any(step.step_no is not None for step in content.steps):
         raise ValueError('A new TC cannot reuse step numbers')
+    content = await resolve_category(db, project_id, content)
     head = catalog_model.TestCase(
         id=uuid4(),
         project_id=project_id,
@@ -72,7 +92,14 @@ async def create_case(db: AsyncSession, project_id: UUID, content: CaseContent, 
 
 
 async def update_case(
-    db: AsyncSession, project_id: UUID, case_id: UUID, content: CaseContent, *, expected_revision: int, actor_id: UUID
+    db: AsyncSession,
+    project_id: UUID,
+    case_id: UUID,
+    content: CaseContent,
+    *,
+    expected_revision: int,
+    actor_id: UUID,
+    keep_category: bool = False,
 ) -> CaseView | None:
     row = await test_cases_crud.case_revision(db, project_id, case_id)
     if row is None:
@@ -81,6 +108,10 @@ async def update_case(
     if head.head_revision != expected_revision:
         raise revisions.StaleRevisionError
     before = await _case_view(db, head, previous)
+    if keep_category:
+        content = replace(content, category=previous.category)
+    else:
+        content = await resolve_category(db, project_id, content)
     if before.content == content:
         return before
     existing = {step.step_no for step in before.content.steps}
@@ -104,6 +135,7 @@ async def _save_case(
         name=content.name,
         outline_markdown=content.outline_markdown,
         exclusive_run=content.exclusive_run,
+        category=content.category,
         created_by=actor_id,
     )
     steps = []
@@ -139,6 +171,7 @@ async def _save_case(
             content.exclusive_run,
             tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
             content.tool_ids,
+            content.category,
         ),
         revision.created_by,
         revision.created_at,

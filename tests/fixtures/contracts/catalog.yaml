@@ -1,3 +1,4 @@
+# TC category vectors: qarness-bmad c72f1c7
 # qarness-bmad 46ca4f9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 catalog_routes:
   - [GET C/projects, console.qa.read, null, 200, ProjectList, []]
@@ -140,6 +141,12 @@ web_cases:
   - [ToolList, false, [{<<: *toolIn, usedByTcCount: 2}]]
   - [ToolList, false, [{<<: *toolOut, usedByTcCount: -1}]]
   - [CaseInput, true, &caseIn {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
+  - [CaseInput, true, {<<: *caseIn, category: null}]
+  - [CaseInput, true, {<<: *caseIn, category: "  QA\t 도구  "}]
+  - [CaseInput, false, {<<: *caseIn, category: "QA\u0000"}]
+  - [CaseInput, false, {<<: *caseIn, category: [로그인, 계정]}]
+  - [CaseChange, true, {<<: *caseIn, expectedRevision: 1, category: null}]
+  - [CaseChange, false, {<<: *caseIn, expectedRevision: 1, category: 1}]
   - [CaseInput, true, {name: 확인, outlineMarkdown: '', exclusiveRun: true, steps: [{title: 열기, bodyMarkdown: 연다.}]}]
   - [CaseInput, false, {name: 확인, outlineMarkdown: '', exclusiveRun: 'false', steps: [{title: 열기, bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseInput, false, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [], toolIds: [55555555-5555-4555-8555-555555555555]}]
@@ -154,20 +161,25 @@ web_cases:
     expectedRevision: 0}]
   - [CaseChange, false, {name: 확인, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기, bodyMarkdown: 연다., stepNo: 0}], toolIds: [55555555-5555-4555-8555-555555555555],
     expectedRevision: 1}]
-  - [CaseList, true, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
-  - [CaseList, true, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16T04:00:00Z'}]]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: null}]]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: []}]]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1}]]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}, {id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16'}]]
-  - [CaseOutput, true, &caseOut {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
+  - [CaseList, true, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, true, [&listRow {category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, true, [{<<: *listRow, category: QA 도구}]]
+  - [CaseList, false, [{<<: *listRow, category: ''}]]
+  - [CaseList, false, [{<<: *listRow, category: 'QA  도구'}]]
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: null}]]
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: []}]]
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1}]]
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{id: 55555555-5555-4555-8555-555555555555, name: 검색}, {id: 55555555-5555-4555-8555-555555555555, name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [{name: 검색}], updatedAt: '2026-12-16T04:00:00Z'}]]
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: '2026-12-16'}]]
+  - [CaseOutput, true, &caseOut {category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다., stepNo: 1}], toolIds: [55555555-5555-4555-8555-555555555555]}]
-  - [CaseOutput, false, {id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
+  - [CaseOutput, false, {category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, outlineMarkdown: '', exclusiveRun: false, steps: [{title: 열기,
     bodyMarkdown: 연다.}], toolIds: [55555555-5555-4555-8555-555555555555]}]
   - [CaseList, false, [*caseOut]]
   - [CaseDetail, true, &caseDetail {<<: *caseOut, savedByEmail: writer@example.org, savedAt: &savedAt '2026-12-16T04:00:00Z'}]
+  - [CaseDetail, false, {<<: *caseDetail, category: "QA\n"}]
+  - [CaseOutput, false, {<<: *caseOut, category: [로그인]}]
   - [ToolDetail, true, &toolDetail {<<: *toolOut, savedByEmail: writer@example.org, savedAt: *savedAt}]
   - [ToolDetail, true, {<<: *toolDetail, bodyMarkdown: ''}]
   - [CaseDetail, false, {<<: *caseOut, savedAt: *savedAt}]
@@ -180,7 +192,7 @@ web_cases:
   - [ToolDetail, false, {<<: *toolDetail, usedByTcCount: 0}]
   - [CaseOutput, false, *caseDetail]
   - [ToolOutput, false, *toolDetail]
-  - [CaseList, false, [{id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: *savedAt,
+  - [CaseList, false, [{category: null, id: 66666666-6666-4666-8666-666666666666, key: QA-001, name: 확인, revision: 1, tools: [], updatedAt: *savedAt,
     savedByEmail: writer@example.org}]]
   - [ToolList, false, [{<<: *toolOut, usedByTcCount: 1, savedAt: *savedAt}]]
   - [CaseInput, false, {<<: *caseIn, savedByEmail: writer@example.org}]
@@ -205,3 +217,18 @@ catalog_lists:
     - [로그인, null, [QA-001, QA-003]]
     - [QA, other, []]
   tool_queries: [[검색, true], [조회, true], [보관, false]]
+
+# [현재 분류, 입력, 확정한 분류, 분류 변경 여부]. 생성은 기준값이 없다.
+case_categories:
+  - [null, {}, null, false]
+  - [null, {category: "   \t　"}, null, false]
+  - [null, {category: "  새　 분류  "}, 새 분류, true]
+  - [null, {category: "가"}, 가, true]
+  - [null, {category: "qa\t  도구"}, QA 도구, true]
+  - [QA 도구, {}, QA 도구, false]
+  - [QA 도구, {category: " qA  도구 "}, QA 도구, false]
+  - [QA 도구, {category: null}, null, true]
+  - [QA 도구, {category: ''}, null, true]
+  - [QA 도구, {category: 결제}, 결제, true]
+  - [null, {category: 분류 없음}, 분류 없음, true]
+  - [null, {category: 보관}, 보관, true]

@@ -215,7 +215,7 @@ async def test_catalog_saved_revision_sequence(  # ruff:ignore[complex-structure
         assert detail.status_code == 200
         proposal_body = detail.json()
         expected_snapshot_keys = (
-            {'id', 'key', 'revision', 'name', 'outlineMarkdown', 'exclusiveRun', 'steps', 'toolIds'}
+            {'id', 'key', 'revision', 'name', 'outlineMarkdown', 'exclusiveRun', 'category', 'steps', 'toolIds'}
             if entity == 'tc'
             else {'id', 'key', 'revision', 'name', 'purpose', 'requiresBrowserSession', 'bodyMarkdown'}
         )

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react'
 
 import { caseDetail, caseEditQuery, createCase, editCase, projectList, testCases, tools } from '@/api/catalog'
 import type { CaseDetail, ProjectView } from '@/api/schema.gen'
@@ -15,9 +15,17 @@ import { Checkbox } from '@/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { SectionCard } from '@/ui/section-card'
 
+import { categories } from './catalog-filter'
+import { CatalogRefusalNotice } from './catalog-notice'
+import { categoryError, cleanCategory } from './category-input'
+import { CategoryPicker } from './category-picker'
+
 function CaseForm({ userId, project, current }: { userId: string; project: ProjectView; current?: CaseDetail }) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [initial] = useState(current)
+  const cases = useQuery({ ...testCases(userId, project.id), retry: false })
+  const names = useMemo(() => categories(cases.data ?? []), [cases.data])
+  const [category, setCategory] = useState(initial?.category ?? '')
   const available = useQuery({ ...tools(userId, project.id), retry: false })
   const toolsRefusal = refusalNotice(available.error)
   const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
@@ -97,6 +105,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
     const keptStepNos = latest ? new Set(latest.steps.map((step) => step.stepNo)) : null
     const input = {
       name,
+      category: cleanCategory(category) || null,
       outlineMarkdown: outline,
       exclusiveRun: exclusive,
       steps: keptStepNos
@@ -113,6 +122,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       : createCase(project.id, input)
   }
 
+  if (refusalNotice(cases.error)) return <CatalogRefusalNotice error={cases.error} />
   return (
     <CatalogForm<CaseDetail>
       title={initial ? `${initial.key} ${initial.name} 편집` : '새 TC'}
@@ -132,8 +142,8 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
       refresh={[testCases(userId, project.id).queryKey, projectList(userId).queryKey]}
       validate={validate}
       noValidate
-      saveDisabled={available.data === undefined}
-      loadError={toolsRefusal ? available.error : undefined}
+      saveDisabled={available.data === undefined || !!categoryError(category)}
+      loadError={toolsRefusal ? available.error : cases.error}
     >
       {(saving) => (
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -164,6 +174,7 @@ function CaseForm({ userId, project, current }: { userId: string; project: Proje
                   </p>
                 )}
               </div>
+              <CategoryPicker names={names} value={category} onChange={setCategory} readOnly={saving} />
             </SectionCard>
             <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
           </div>

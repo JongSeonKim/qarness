@@ -1286,6 +1286,7 @@ const toolListItem = (id: string, name: string): ToolListItem => ({
   usedByTcCount: 0,
 })
 const tcReplacement = {
+  category: '판촉',
   name: '장바구니 할인 한도 확인',
   outlineMarkdown: '할인 한도를 넘긴 장바구니의 최종 금액을 확인합니다.',
   exclusiveRun: true,
@@ -1329,6 +1330,7 @@ test('새 TC는 만들 내용과 참조 Tool, 승인 안내를 보여 주고 거
   expect(screen.getByText(tcCreate.reason)).toBeVisible()
   expect(screen.getByRole('heading', { name: '만들 내용' })).toBeVisible()
   expect(screen.getByText(tcReplacement.name)).toBeVisible()
+  expect(screen.getByText('분류').parentElement).toHaveTextContent('분류 · 판촉')
   expect(screen.getByText('단독 실행 · 예')).toBeVisible()
   expect(await screen.findByText('참조 Tool · 로그인 도구, 결제 도구')).toBeVisible()
   expect(screen.getByText(tcReplacement.outlineMarkdown)).toBeVisible()
@@ -1484,6 +1486,7 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
     name: '환불 이력 조회',
     reason: '환불 이력 조회 기준을 제안합니다.',
     replacement: {
+      category: '환불',
       name: '환불 이력 조회',
       outlineMarkdown: '환불 이력을 조회한다.',
       exclusiveRun: false,
@@ -1491,6 +1494,7 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
       toolIds: [],
     },
     base: {
+      category: '환불',
       id: applied.id,
       key: 'TC-107',
       name: '환불 이력 조회',
@@ -1501,6 +1505,7 @@ test('기존 항목 변경 상세는 현재 버전 대상과 변경 전후 비�
       toolIds: [],
     },
     current: {
+      category: '환불',
       id: applied.id,
       key: 'TC-107',
       name: '환불 이력 조회',
@@ -1580,6 +1585,7 @@ test('기존 TC 제안은 새 단계 둘과 지운 단계, 바뀐 순서를 변�
     { stepNo: 2, title: '둘째 단계', bodyMarkdown: '둘째 본문' },
   ]
   const saved = {
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1680,6 +1686,7 @@ const malformedCaseRow: Proposal = {
     toolIds: [1, null],
   },
   base: {
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1690,6 +1697,7 @@ const malformedCaseRow: Proposal = {
     toolIds: [],
   },
   current: {
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',
@@ -1748,6 +1756,7 @@ test('TC 비교는 참조 Tool 목록을 읽지 못해도 ID로 비교를 보여
 
 test('기준이 바뀐 대기 제안은 두 비교 기준을 오가도 요청과 초점, 스크롤을 바꾸지 않는다', async () => {
   const saved = (revision: number, outlineMarkdown: string) => ({
+    category: null,
     id: applied.id,
     key: 'TC-107',
     name: '환불 이력 조회',

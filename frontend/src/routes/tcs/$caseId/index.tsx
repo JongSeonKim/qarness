@@ -4,9 +4,10 @@ import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { CaseDetailPage } from '@/features/catalog/catalog-detail'
 import { catalogDetailSearch } from '@/features/catalog/detail-search'
+import { revisionSearch } from '@/features/catalog/revision-search'
 
 export const Route = createFileRoute('/tcs/$caseId/')({
-  validateSearch: catalogDetailSearch,
+  validateSearch: (search: Record<string, unknown>) => ({ ...revisionSearch(search), ...catalogDetailSearch(search) }),
   component: function Screen() {
     const {
       query: { data },

@@ -9,6 +9,7 @@ import { DefinitionDiff } from '@/domain/definition-diff'
 afterEach(cleanup)
 
 const baseCase: CaseDetail = {
+  category: null,
   savedByEmail: 'writer@example.org',
   savedAt: '2026-12-14T06:30:00Z',
   id: '11111111-1111-4111-8111-111111111111',
@@ -61,10 +62,11 @@ const tools: ToolListItem[] = [
 
 const fieldTitles = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
 
-test('TC는 바뀐 필드만 이름, 단독 실행, 참조 Tool, 개요, 단계 순서로 보여 준다', () => {
+test('TC는 바뀐 필드만 이름, 분류, 단독 실행, 참조 Tool, 개요, 단계 순서로 보여 준다', () => {
   const after: CaseDetail = {
     ...baseCase,
     name: '주문 취소 후 재고 되돌리기',
+    category: '분류 없음',
     exclusiveRun: true,
     toolIds: ['tool-a'],
     outlineMarkdown: '취소 전 수량과 취소 후 수량을 기록합니다.',
@@ -72,7 +74,9 @@ test('TC는 바뀐 필드만 이름, 단독 실행, 참조 Tool, 개요, 단계 
   }
   render(<DefinitionDiff kind="tc" before={baseCase} after={after} tools={tools} />)
 
-  expect(fieldTitles()).toEqual(['이름', '단독 실행', '참조 Tool', '개요', '단계'])
+  expect(screen.getByText('분류 없음').closest('del')).toBeVisible()
+  expect(screen.getByText('분류 없음 (이름)').closest('ins')).toBeVisible()
+  expect(fieldTitles()).toEqual(['이름', '분류', '단독 실행', '참조 Tool', '개요', '단계'])
   expect(screen.getByText('아니요').closest('del')).toBeVisible()
   expect(screen.getByText('예').closest('ins')).toBeVisible()
 })

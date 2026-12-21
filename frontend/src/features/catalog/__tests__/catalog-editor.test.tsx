@@ -81,13 +81,13 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하�
 
 test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async () => {
   let revision = 1
-  let listRequests = 0
   let detailRequests = 0
   let saved: unknown
   server.use(
     http.get(endpoint(caseEditor.listPath), () => {
-      listRequests += 1
-      return HttpResponse.json([revision === 1 ? item : { ...item, revision: 2, name: rev2Case.name }])
+      return HttpResponse.json([
+        revision === 1 ? item : { ...item, revision: 2, name: rev2Case.name, category: '결제' },
+      ])
     }),
     http.get(endpoint(caseEditor.detailPath), () => {
       detailRequests += 1
@@ -112,10 +112,11 @@ test('TC 편집은 연 시점 리비전과 기준 표시로 저장한다', async
   )
   expect(screen.getByLabelText('이름')).toHaveValue('변경한 이름')
   expect(screen.getByText('기준 rev.1')).toBeVisible()
-  expect(listRequests).toBe(0)
+  await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  await input.click(await screen.findByRole('option', { name: '결제' }))
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(saved).toBeDefined())
-  expect(saved).toMatchObject({ expectedRevision: 1, name: '변경한 이름' })
+  expect(saved).toMatchObject({ expectedRevision: 1, name: '변경한 이름', category: '결제' })
 })
 
 test('TC 편집 중 상세 일반 재조회 실패는 입력을 유지하고 취소하면 목록을 다시 읽는다', async () => {
@@ -630,4 +631,161 @@ test('Tool 저장 응답을 기다리는 동안 입력과 브라우저 선택을
   expect(trigger).not.toHaveAttribute('aria-disabled')
   await input.click(trigger)
   expect(await screen.findByRole('listbox')).toBeVisible()
+})
+
+test.each(['버튼', 'Control', 'Meta'])(
+  '한글 조합 중 후보를 고른 뒤 늦은 입력이 와도 %s 저장은 선택값을 한 번만 보낸다',
+  async (method) => {
+    const saved: unknown[] = []
+    server.use(
+      caseDetailResponse(caseOutput),
+      http.get(endpoint(caseEditor.listPath), () =>
+        HttpResponse.json([
+          { ...item, category: '결제' },
+          { ...item, id: 'other', category: '로그인' },
+        ]),
+      ),
+      http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+        saved.push(await request.json())
+        return HttpResponse.json(rev2Case)
+      }),
+    )
+    const { input } = await openEditor(caseEditor)
+    const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+    await input.click(field)
+    fireEvent.compositionStart(field)
+    fireEvent.input(field, { target: { value: '겨' }, isComposing: true })
+    const option = await screen.findByRole('option', { name: '결제' })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    await input.click(option)
+    fireEvent.compositionEnd(field, { data: '겨' })
+    fireEvent.input(field, { target: { value: '겨' } })
+    expect(field).toHaveValue('결제')
+    if (method === '버튼') await input.click(screen.getByRole('button', { name: '저장' }))
+    else await input.keyboard(`{${method}>}{Enter}{/${method}}`)
+    await waitFor(() => expect(saved).toEqual([expect.objectContaining({ category: '결제' })]))
+  },
+)
+
+test('분류는 조합 확정 후 새 후보를 보여 주고 강조된 후보와 무관하게 정리한 입력을 단축키로 저장한다', async () => {
+  let saved: unknown
+  server.use(
+    caseDetailResponse(caseOutput),
+    http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([{ ...item, category: '결제' }])),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(rev2Case)
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.click(field)
+  fireEvent.input(field, { target: { value: '😀'.repeat(51) } })
+  expect(screen.getByRole('alert')).toHaveTextContent('50자')
+  expect(screen.getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.input(field, { target: { value: '  ' + '😀'.repeat(50) } })
+  expect(screen.getByText('비워 두면 분류 없이 저장됩니다.')).toBeVisible()
+  fireEvent.compositionStart(field)
+  fireEvent.input(field, { target: { value: '결' }, isComposing: true })
+  fireEvent.compositionEnd(field, { data: '결' })
+  expect(await screen.findByRole('option', { name: '새 분류 · 결' })).toBeVisible()
+  await input.keyboard('{ArrowDown}{Control>}{Enter}{/Control}')
+  await waitFor(() => expect(saved).toMatchObject({ category: '결' }))
+})
+
+test.each(['저장', '취소'])('분류를 지우고 %s하면 목록 조건과 결과에 맞는 초점을 복원한다', async (action) => {
+  const another = { ...item, id: 'other', key: 'QA-002', name: '다른 검사', category: '계정' }
+  let category: string | null = '계정'
+  server.use(
+    caseDetailResponse({ ...caseOutput, category }),
+    http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([{ ...item, category }, another])),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      category = ((await request.json()) as { category: string | null }).category
+      return HttpResponse.json({ ...rev2Case, category })
+    }),
+  )
+  const { input, router } = await openEditor({ ...caseEditor, path: caseEditor.path + '&q=검사&category=name%3A계정' })
+  await input.clear(screen.getByRole('combobox', { name: '분류 (선택)' }))
+  await input.click(screen.getByRole('button', { name: action }))
+  await screen.findByRole('link', { name: another.name })
+  expect(router.state.location.search).toMatchObject({ q: '검사', category: 'name:계정' })
+  if (action === '저장') {
+    expect(category).toBeNull()
+    expect(screen.getByLabelText('이름 · 키 검색')).toHaveFocus()
+  } else {
+    expect(screen.getByRole('link', { name: item.name })).toHaveFocus()
+  }
+})
+
+test.each([
+  ['겨', '결제', true],
+  ['ㄹ', '로그인', false],
+  ['로그이', '로그인', false],
+] as const)('마우스로 %s 조합이 먼저 끝나도 같은 자리에 있던 %s 후보를 저장한다', async (partial, name, pressed) => {
+  let saved: unknown
+  server.use(
+    caseDetailResponse(),
+    caseListResponse([{ ...item, category: name }]),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(rev2Case)
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.click(field)
+  fireEvent.compositionStart(field)
+  fireEvent.input(field, { target: { value: partial }, isComposing: true })
+  const row = await screen.findByRole('option', { name })
+  if (pressed) fireEvent.pointerDown(row)
+  fireEvent.compositionEnd(field, { data: partial })
+  fireEvent.input(field, { target: { value: partial } })
+  if (!pressed) {
+    expect(screen.getAllByRole('option').map((el) => el.textContent)).toEqual([name, `새 분류 · ${partial}`])
+    fireEvent.pointerDown(row)
+  }
+  const first = screen.getAllByRole('option')[0]!
+  fireEvent.pointerUp(first)
+  fireEvent.click(first)
+  fireEvent.input(field, { target: { value: partial } })
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({ category: name })
+})
+
+test('분류 후보는 완전 일치, 접두어, 나머지 순서로 표시하고 Esc로 닫는다', async () => {
+  server.use(
+    caseDetailResponse(),
+    caseListResponse(['가결제', '결제', '결제 확인'].map((category, i) => ({ ...item, id: String(i), category }))),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.type(field, '결제')
+  expect((await screen.findAllByRole('option')).map((row) => row.textContent)).toEqual(['결제', '결제 확인', '가결제'])
+  await input.keyboard('{Escape}')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(field).toHaveFocus()
+  fireEvent.input(field, { target: { value: '결\0제' } })
+  expect(screen.getByRole('alert')).toHaveTextContent('분류에 사용할 수 없는 문자가 있습니다.')
+})
+
+test.each(['결제😀', '결제 확인', ''])('후보 선택 뒤 키 이벤트 없이 받은 입력 "%s"을 저장한다', async (value) => {
+  let saved: unknown
+  server.use(
+    caseDetailResponse(),
+    caseListResponse([{ ...item, category: '결제' }]),
+    http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+      saved = await request.json()
+      return HttpResponse.json(rev2Case)
+    }),
+  )
+  const { input } = await openEditor(caseEditor)
+  const field = screen.getByRole('combobox', { name: '분류 (선택)' })
+  await input.type(field, '결')
+  await input.click(await screen.findByRole('option', { name: '결제' }))
+  fireEvent.input(field, { target: { value } })
+  expect.soft(field).toHaveValue(value)
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(saved).toBeDefined())
+  expect(saved).toMatchObject({ category: value || null })
 })

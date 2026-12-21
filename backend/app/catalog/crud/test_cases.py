@@ -24,6 +24,12 @@ def _project_revisions(project_id: UUID, revision: int | None = None) -> Select[
     )
 
 
+async def active_categories(db: AsyncSession, project_id: UUID) -> list[str]:
+    category = TestCaseRevision.category
+    query = _project_revisions(project_id).with_only_columns(category).where(category.is_not(None)).distinct()
+    return [value for value in await db.scalars(query) if value is not None]
+
+
 async def list_cases(db: AsyncSession, project_id: UUID) -> list[tuple[TestCase, TestCaseRevision]]:
     rows = await db.execute(_project_revisions(project_id).order_by(TestCase.key, TestCase.id))
     return [(head, revision) for head, revision in rows]

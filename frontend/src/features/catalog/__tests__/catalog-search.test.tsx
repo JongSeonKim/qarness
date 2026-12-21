@@ -43,6 +43,7 @@ const sameToolBId = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2'
 const sharedToolId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
 const caseItem = (overrides: Partial<CatalogItem> = {}): CatalogItem => ({
+  category: null,
   id: '11111111-1111-4111-8111-111111111111',
   key: 'QA-001',
   name: '로그인 검사',
@@ -103,6 +104,7 @@ const toolDetail = (entry: ToolListItem): ToolDetail => ({
 })
 
 const caseOutput = (item: CatalogItem): CaseDetail => ({
+  category: null,
   savedByEmail: user.email,
   savedAt: '2026-12-16T04:00:00Z',
   id: item.id,
@@ -640,4 +642,87 @@ test('NFD 한글과 대소문자를 가리지 않고 특수 문자는 글자 그
     }
     cleanup()
   }
+})
+
+test('새 탭의 TC 상세에서 목록 주소의 검색과 분류, Tool ID를 복원하고 행에 초점을 둔다', async () => {
+  const row = { ...loginCase, category: '분류 없음' }
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([row, logoutCase])))
+  show(`/tcs?project=QA&q=로그인&category=name%3A분류%20없음&tool=${toolOrderId}`)
+  const link = await screen.findByRole('link', { name: row.name })
+  expect(screen.getByRole('cell', { name: '분류 없음 (이름)' })).toBeVisible()
+  const href = link.getAttribute('href')!
+  cleanup()
+  const { input, router } = show(href)
+  await input.click(await screen.findByRole('link', { name: 'TC 목록' }))
+  await waitFor(() => expect(screen.getByRole('link', { name: row.name })).toHaveFocus())
+  expect(router.history.location.state.catalogFocus).toBeUndefined()
+  expect(Object.fromEntries(searchParams(router))).toMatchObject({
+    q: '로그인',
+    category: 'name:분류 없음',
+    tool: toolOrderId,
+  })
+})
+
+test('분류 없음 필터와 실제 이름을 구별하고 사용이 끝난 분류는 주소에서도 해제한다', async () => {
+  let rows = [{ ...loginCase, category: '분류 없음' }, logoutCase]
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json(rows)))
+  const { input, router } = show('/tcs?project=QA&category=none')
+  expect(await screen.findByRole('link', { name: logoutCase.name })).toBeVisible()
+  expect(screen.queryByRole('link', { name: loginCase.name })).not.toBeInTheDocument()
+  await input.click(screen.getByRole('combobox', { name: '분류' }))
+  await input.click(await screen.findByRole('option', { name: '분류 없음 (이름)' }))
+  expect(await screen.findByRole('link', { name: loginCase.name })).toBeVisible()
+  expect(screen.queryByRole('link', { name: logoutCase.name })).not.toBeInTheDocument()
+  rows = [loginCase, logoutCase]
+  visibilityRefetch()
+  await waitFor(() => expect(searchParams(router).has('category')).toBe(false))
+  expect(screen.getByRole('combobox', { name: '분류' })).toHaveTextContent('모든 분류')
+})
+
+test('분류만 골라도 프로젝트가 주소에 남고 null이라는 이름과 미분류를 구분한다', async () => {
+  const row = { ...loginCase, category: 'null' }
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([row, logoutCase])))
+  const { input, router } = show('/tcs')
+  await input.click(await screen.findByRole('combobox', { name: '분류' }))
+  await input.click(await screen.findByRole('option', { name: 'null' }))
+  await waitFor(() => expect(searchParams(router).get('category')).toBe('name:null'))
+  expect.soft(searchParams(router).get('project')).toBe(project.key)
+  expect(screen.queryByRole('link', { name: logoutCase.name })).not.toBeInTheDocument()
+})
+
+test('분류 조건을 개별 해제하면 결과에 따라 분류 선택이나 남은 조건에 초점을 둔다', async () => {
+  const row = { ...loginCase, category: '분류 없음 (이름)' }
+  server.use(http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([row, logoutCase])))
+  const { input } = show('/tcs?project=QA&q=로그아웃&category=name:분류%20없음%20(이름)')
+  const chip = () => screen.findByRole('button', { name: '분류: 분류 없음 (이름) (이름) 조건 해제' })
+  await input.click(await chip())
+  expect(await screen.findByRole('link', { name: logoutCase.name })).toBeVisible()
+  const select = screen.getByRole('combobox', { name: '분류' })
+  expect(select).toHaveFocus()
+  await input.click(select)
+  await input.click(await screen.findByRole('option', { name: '분류 없음 (이름) (이름)' }))
+  await input.type(screen.getByLabelText('이름 · 키 검색'), 'X')
+  await input.click(await chip())
+  await waitFor(() => expect(screen.getByRole('button', { name: '검색: 로그아웃X 조건 해제' })).toHaveFocus())
+})
+
+test.each([true, false])('뒤로 간 뒤 재조회로 행이 사라지면 사용자가 옮긴 초점을 보존한다 (이동 %s)', async (moved) => {
+  const { input, router } = show('/tcs?project=QA')
+  await input.click(await screen.findByRole('link', { name: loginCase.name }))
+  await screen.findByRole('heading', { name: loginCase.name, level: 1 })
+  const hold = holdResponse()
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/test-cases`), async () => {
+      await hold.pending
+      return HttpResponse.json([logoutCase])
+    }),
+  )
+  act(() => router.history.back())
+  const restored = await screen.findByRole('link', { name: loginCase.name })
+  await waitFor(() => expect(restored).toHaveFocus())
+  const other = screen.getByRole('link', { name: logoutCase.name })
+  if (moved) other.focus()
+  hold.release()
+  await waitFor(() => expect(restored).not.toBeInTheDocument())
+  expect(moved ? other : screen.getByLabelText('이름 · 키 검색')).toHaveFocus()
 })

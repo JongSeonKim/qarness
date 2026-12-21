@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -117,9 +118,15 @@ async def _validate_case(db: AsyncSession, command: submission.Submission) -> tu
     except test_cases.ToolReferenceMissingError:
         raise ContractFailureError('NOT_FOUND') from None
     if command.target_id is None:
-        return replacement, None
+        content = await test_cases.resolve_category(db, command.project_id, content)
+        return replacement | {'category': content.category}, None
     current = await test_cases.read_case(db, command.project_id, command.target_id)
     current = _require_current(current, command.base_revision)
+    if 'category' in replacement:
+        content = await test_cases.resolve_category(db, command.project_id, content)
+    else:
+        content = replace(content, category=current.content.category)
+    replacement['category'] = content.category
     known = {step.step_no for step in current.content.steps}
     supplied = [step.step_no for step in content.steps if step.step_no is not None]
     if content == current.content or len(supplied) != len(set(supplied)) or not known.issuperset(supplied):

@@ -59,6 +59,7 @@ async def case_detail(db: AsyncSession, view: test_cases.CaseView | None) -> Cas
         raise ContractFailureError('NOT_FOUND')
     content = view.content
     return CaseDetail(
+        category=content.category,
         id=view.id,
         key=view.key,
         saved_by_email=await _saved_by_email(db, view.created_by),
@@ -74,6 +75,7 @@ async def case_detail(db: AsyncSession, view: test_cases.CaseView | None) -> Cas
 
 def case_list_item(item: test_cases.CaseListItem) -> CatalogItem:
     return CatalogItem(
+        category=item.category,
         id=item.id,
         key=item.key,
         name=item.name,

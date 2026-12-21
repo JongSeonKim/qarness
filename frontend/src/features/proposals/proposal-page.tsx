@@ -9,6 +9,7 @@ import { tools } from '@/api/catalog'
 import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { categoryLabel } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -167,6 +168,9 @@ function CaseCreationCard({ row, userId }: { row: Proposal; userId: string }) {
     <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
       <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
+      <p className="text-sm leading-5 [overflow-wrap:anywhere]">
+        <strong>분류</strong> · {categoryLabel(typeof data.category === 'string' ? data.category : null)}
+      </p>
       {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">단독 실행 · 예</p>}
       {toolNames.length > 0 && (
         <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">참조 Tool · {toolNames.join(', ')}</p>

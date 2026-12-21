@@ -276,6 +276,10 @@ def upgrade() -> None:
         sa.Column('revision', sa.Integer(), nullable=False),
         sa.Column('name', sa.Text(), nullable=False),
         sa.Column('outline_markdown', sa.Text(), nullable=False),
+        sa.Column('category', sa.Text(), nullable=True),
+        sa.CheckConstraint(
+            'category IS NULL OR char_length(category) BETWEEN 1 AND 50', name='ck_tc_revision_category'
+        ),
         sa.Column('exclusive_run', sa.Boolean(), nullable=False),
         sa.Column('created_by', sa.Uuid(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),

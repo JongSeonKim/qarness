@@ -30,6 +30,7 @@
   "testCases": [
     {
       "name": "첫 화면 열기",
+      "category": "화면",
       "outlineMarkdown": "공개 주소로 처음 방문한 사람이 첫 화면을 읽을 수 있는지 확인한다.",
       "exclusiveRun": false,
       "steps": [
@@ -42,6 +43,7 @@
     },
     {
       "name": "공개 주소 응답 확인",
+      "category": "통신",
       "outlineMarkdown": "공개 주소가 HTML 문서를 반환하는지 확인한다.",
       "exclusiveRun": false,
       "steps": [
