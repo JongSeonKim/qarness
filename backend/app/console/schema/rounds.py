@@ -103,6 +103,7 @@ class RoundView(WireOutput):
     last_activity_at: UtcOutput
     phase: Literal['in_progress', 'finalized']
     version: int
+    assignee_replacement: Literal['access_lost', 'account_disabled'] | SkipJsonSchema[None] = None
     cases: list[RoundCaseItem] | None = None
 
 
@@ -110,3 +111,44 @@ class ExecutionView(WireOutput):
     can_write_rounds: bool
     screen: Literal['S4', 'S6']
     rounds: list[RoundView]
+
+
+def unique_ids(ids: list[UUID]) -> list[UUID]:
+    if len(ids) != len(set(ids)):
+        raise ValueError('Duplicate selection')
+    return ids
+
+
+Selection = Annotated[
+    list[UUID], Field(min_length=1, json_schema_extra={'uniqueItems': True}), AfterValidator(unique_ids)
+]
+
+
+class AddCases(WireModel):
+    tc_ids: Selection
+
+
+class ReplaceAssignees(WireModel):
+    assignee_ids: Selection
+    expected_assignee_version: int = Field(ge=1, strict=True)
+
+
+class CasesAdded(WireOutput):
+    added: list[UUID]
+    existing: list[UUID]
+
+
+class StoredTeam(WireOutput):
+    assignee_ids: list[UUID]
+    assignee_version: int
+    version: int
+
+
+class RoundAssignees(WireOutput):
+    round_id: UUID
+    assignees: list[Assignee]
+    assignee_version: int
+    version: int
+
+
+RequestResult = RoundCreated | CasesAdded | RoundAssignees

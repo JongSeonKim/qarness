@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { createRound, options, roundKey } from '@/api/rounds'
+import { createRound, options, roundKey, uncertain } from '@/api/rounds'
 import type { RoundCreate, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { LeaveGuard } from '@/domain/leave-guard'
@@ -167,7 +167,10 @@ function RoundForm({
       })
     } catch (error) {
       if (!active.current || tabUser() !== user) return
-      if (!(error instanceof AccountError) || error.status < 400 || error.status >= 500 || error.status === 408) {
+      if (retryWrite && error instanceof AccountError && [401, 403, 429].includes(error.status)) {
+        setRetryWrite(request)
+        if (error.status === 403) await refresh()
+      } else if (!(error instanceof AccountError) || uncertain(error)) {
         setRetryWrite(request)
       } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
         setMessage(
@@ -177,6 +180,7 @@ function RoundForm({
         )
         await refresh()
       } else if (error.status === 403) {
+        setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
         await refresh()
       } else if (error.code === 'INVALID_PAYLOAD') {
         setMessage('입력한 SUT와 버전, 담당자를 확인하세요.')
@@ -279,6 +283,7 @@ function RoundForm({
               value={defaults ? 'defaults' : 'custom'}
               onValueChange={(value) => {
                 edit()
+                if (value === 'custom') setCustomTargets(targets)
                 setDefaults(value === 'defaults')
               }}
             >

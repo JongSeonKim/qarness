@@ -182,8 +182,7 @@ async def read_account_emails(db: AsyncSession, account_ids: list[UUID]) -> dict
     return {account_id: email for account_id, email in rows if email is not None}
 
 
-async def eligible_readers(db: AsyncSession, project_id: UUID) -> dict[UUID, str]:
-    code = 'console.qa.read'
+async def eligible_readers(db: AsyncSession, project_id: UUID, code: str = 'console.qa.read') -> dict[UUID, str]:
     inherited = (
         select(RolePermission.code).where(RolePermission.role == AccountRole.role, RolePermission.code == code).exists()
     )

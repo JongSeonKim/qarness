@@ -1,10 +1,16 @@
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects, test_cases
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.schema.rounds import (
+    AddCases,
     Assignee,
+    CasesAdded,
     ExecutionView,
+    ReplaceAssignees,
+    RequestResult,
+    RoundAssignees,
     RoundCaseItem,
     RoundCreate,
     RoundCreated,
@@ -13,6 +19,7 @@ from backend.app.console.schema.rounds import (
     RoundQuery,
     RoundView,
     StoredCreation,
+    StoredTeam,
 )
 from backend.app.console.service import project_access
 from backend.app.execution.service import rounds
@@ -22,7 +29,6 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import SessionFactory, request_transaction
 
 if TYPE_CHECKING:
-    from datetime import datetime
     from uuid import UUID
 
     from backend.database import AsyncSession
@@ -78,6 +84,9 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         for row in rows
     ]
     if query.round_id:
+        reason = await audit.replacement(db, project_id, query.round_id, items[0].assignee_version)
+        if reason in ('access_lost', 'account_disabled'):
+            items[0].assignee_replacement = reason
         ids = await rounds.case_ids(db, project_id, query.round_id)
         items[0].cases = [
             RoundCaseItem(tc_id=tc, tc_key=key, name=name)
@@ -97,16 +106,26 @@ def _created(round_id: UUID, result: StoredCreation, emails: dict[UUID, str]) ->
 
 async def _restore(
     db: AsyncSession, actor: sessions.Principal, previous: replay.RoundResult, request: replay.Request | None = None
-) -> RoundCreated:
+) -> RequestResult:
     project = await rounds.project_for_replay(db, previous.round_id, await sessions.project_scope(db, actor))
     await project_access.project_for(db, actor, project)
     if request and previous.request != request:
         raise ContractFailureError('REQUEST_CHANGED')
+    if 'added' in previous.result:
+        return CasesAdded.model_validate(previous.result)
+    if 'version' in previous.result:
+        team = StoredTeam.model_validate(previous.result)
+        return RoundAssignees(
+            round_id=previous.round_id,
+            assignees=_team(await accounts.account_emails(db, team.assignee_ids), team.assignee_ids),
+            assignee_version=team.assignee_version,
+            version=team.version,
+        )
     result = StoredCreation.model_validate(previous.result)
     return _created(previous.round_id, result, await accounts.account_emails(db, result.assignee_ids))
 
 
-async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) -> RoundCreated:
+async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) -> RequestResult:
     await _authorize(db, actor, write=True, lookup=True)
     previous = await replay.find_round(db, actor.account.id, await replay.round_key(db, key))
     if previous is None:
@@ -137,7 +156,9 @@ async def create(
         )
         previous = await replay.find_round(db, owner, digest)
         if previous:
-            return await _restore(db, actor, previous, request)
+            restored = await _restore(db, actor, previous, request)
+            assert isinstance(restored, RoundCreated)
+            return restored
         project = await project_access.project_for(db, actor, project_id, lock=True)
         candidates = await accounts.eligible_readers(db, project_id)
         if not set(users) <= candidates.keys():
@@ -165,7 +186,7 @@ async def create(
             cases=body.tc_ids,
             now=now,
         )
-        audit.record_round_creation(
+        audit.record_round_team(
             db,
             actor_id=owner,
             actor_role=actor.role,
@@ -174,9 +195,88 @@ async def create(
             round_id=round_id,
             request_id=request_id,
             users=users,
+            before=[],
+            reason='created',
+            version=1,
             now=now,
         )
-        await changes_crud.record_creation(db, project_id, round_id, users, now)
+        await changes_crud.record_changes(db, [(project_id, round_id, 1)], set(users), now)
         result = StoredCreation(round_no=no, assignee_ids=users, assignee_version=1)
         replay.save(db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True))
         return _created(round_id, result, candidates)
+
+
+async def modify(
+    factory: SessionFactory,
+    identity: sessions.SessionIdentity,
+    round_id: UUID,
+    body: AddCases | ReplaceAssignees,
+    key: str,
+    request_id: UUID,
+    *,
+    operation: str,
+) -> RequestResult:
+    owner = identity.account_id
+    users = sorted(body.assignee_ids) if isinstance(body, ReplaceAssignees) else []
+    async with request_transaction(factory) as db:
+        await accounts.lock_accounts(db, [owner, *users])
+        actor = await sessions.recheck_session(db, identity, lock=False)
+        await _authorize(db, actor, write=True)
+        digest = await replay.round_key(db, key)
+        request = replay.round_request(owner, operation, digest, body.model_dump(mode='json', by_alias=True))
+        previous = await replay.find_round(db, owner, digest)
+        if previous:
+            return await _restore(db, actor, previous, request)
+        project = await rounds.project_for_replay(db, round_id, await sessions.project_scope(db, actor))
+        row = await rounds.lock_open(db, project, round_id)
+        info = await project_access.project_for(db, actor, project)
+        await _authorize(db, actor, write=True)
+        now = datetime.now(UTC)
+        if isinstance(body, AddCases):
+            ids = set(body.tc_ids)
+            if len(await test_cases.case_labels(db, project, ids)) != len(ids):
+                raise ContractFailureError('NOT_FOUND')
+            current = await rounds.case_ids(db, project, round_id)
+            result = CasesAdded(
+                added=[i for i in body.tc_ids if i not in current], existing=[i for i in body.tc_ids if i in current]
+            )
+            if result.added:
+                await rounds.update_round(db, project, row, owner, now, cases=result.added)
+                await changes_crud.record_changes(db, [(project, round_id, row.version + 1)], set(), now)
+            replay.save(db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True))
+            return result
+        if row.assignee_version != body.expected_assignee_version:
+            raise ContractFailureError('ASSIGNEES_CHANGED')
+        candidates = await accounts.eligible_readers(db, project)
+        if not set(users) <= candidates.keys():
+            raise ContractFailureError('NOT_FOUND')
+        changed = users != row.assignee_ids
+        team = StoredTeam(
+            assignee_ids=users, assignee_version=row.assignee_version + changed, version=row.version + changed
+        )
+        if changed:
+            await rounds.update_round(db, project, row, owner, now, team=users)
+            audit.record_round_team(
+                db,
+                actor_id=owner,
+                actor_role=actor.role,
+                project_id=project,
+                project_name=info.name,
+                round_id=round_id,
+                request_id=request_id,
+                users=users,
+                before=row.assignee_ids,
+                reason='manual',
+                version=team.assignee_version,
+                now=now,
+            )
+            await changes_crud.record_changes(
+                db, [(project, round_id, team.version)], set(users) ^ set(row.assignee_ids), now
+            )
+        replay.save(db, request, round_id=round_id, result=team.model_dump(mode='json', by_alias=True))
+        return RoundAssignees(
+            round_id=round_id,
+            assignees=_team(candidates, users),
+            assignee_version=team.assignee_version,
+            version=team.version,
+        )

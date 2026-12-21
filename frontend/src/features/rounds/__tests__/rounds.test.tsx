@@ -477,6 +477,9 @@ test('직접 입력은 최신 기본 주소로 시작하고 수정한 주소는 
   await input.click(select)
   await input.click(await screen.findByRole('option', { name: '직접 입력' }))
   expect(address()).toHaveValue(changedDefaults.sutUrls.web)
+  options = data
+  await refresh()
+  expect(address()).toHaveValue(changedDefaults.sutUrls.web)
   await input.type(address(), '/custom')
   await input.click(select)
   await input.click(await screen.findByRole('option', { name: '프로젝트 기본값' }))
@@ -581,4 +584,125 @@ test('본인이 후보에 없으면 직접 지정해야 하고 생성 후 기존
     hold.release()
   }
   await screen.findByText(user.email + ' (나)')
+})
+
+test('TC 추가는 등록한 항목을 뒤에 두고 검색을 바꿔도 같은 선택과 키로 재시도한다', async () => {
+  const requests: unknown[] = []
+  let saved = false
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+    http.get(path + '/execution-view', ({ request }) =>
+      HttpResponse.json<ExecutionView>({
+        screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
+        canWriteRounds: true,
+        rounds: [{ ...row, tcCount: saved ? 2 : 1, cases: saved ? [tc, data.cases[1]!] : [tc] }],
+      }),
+    ),
+    http.post(endpoint('/rounds/' + row.roundId + '/cases'), async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(user.id)
+      const body = await request.json()
+      expect(body).toEqual({ tcIds: [projectB.id] })
+      requests.push([request.headers.get('Idempotency-Key'), body])
+      if (requests.length === 1) return HttpResponse.error()
+      if (requests.length === 2) return failure(403, 'SCOPE_DENIED')
+      saved = true
+      return HttpResponse.json({ added: [], existing: [projectB.id] })
+    }),
+  )
+  const { input } = show('/rounds/12')
+  const trigger = await screen.findByRole('button', { name: 'TC 추가' })
+  await input.click(trigger)
+  const dialog = within(await screen.findByRole('dialog'))
+  const search = await dialog.findByRole('searchbox')
+  expect(search).toHaveFocus()
+  const boxes = dialog.getAllByRole('checkbox')
+  expect(boxes[1]).toBeDisabled()
+  await input.click(boxes[0]!)
+  await input.type(search, tc.tcKey + '{Enter}')
+  expect(requests).toHaveLength(0)
+  await input.click(dialog.getByRole('button', { name: '모든 조건 해제' }))
+  expect(search).toHaveFocus()
+  expect(dialog.getAllByRole('checkbox')[0]).toBeChecked()
+  await input.click(dialog.getByRole('button', { name: 'TC 추가' }))
+  await input.click(await dialog.findByRole('button', { name: '다시 시도' }))
+  await dialog.findByText(/요청이 거절/)
+  await input.click(dialog.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByText(/이미 추가된 TC 1개/)).toBeVisible()
+  expect(await screen.findByText('로그아웃')).toBeVisible()
+  expect(requests).toEqual(Array(3).fill(requests[0]))
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반영한다', async () => {
+  const next = { userId: projectB.id, email: 'next@example.org' }
+  const bodies: unknown[] = []
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json({ ...data, assigneeCandidates: [...team, next] })),
+    http.get(path + '/execution-view', ({ request }) =>
+      HttpResponse.json<ExecutionView>({
+        screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
+        canWriteRounds: true,
+        rounds: [
+          { ...row, cases: [], assignees: bodies.length ? [next] : team, assigneeVersion: bodies.length ? 2 : 1 },
+        ],
+      }),
+    ),
+    http.put(endpoint('/rounds/' + row.roundId + '/assignees'), async ({ request }) => {
+      bodies.push(await request.json())
+      if (bodies.length === 1) return failure(409, 'ASSIGNEES_CHANGED')
+      return HttpResponse.json({ roundId: row.roundId, assignees: [next], assigneeVersion: 2, version: 2 })
+    }),
+  )
+  const { input } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: '담당자 변경' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await input.click(await dialog.findByRole('checkbox', { name: next.email }))
+  await input.click(dialog.getByRole('button', { name: '저장' }))
+  await dialog.findByText(/최신 명단을 다시 확인/)
+  expect(bodies).toHaveLength(1)
+  expect(dialog.getByRole('checkbox', { name: user.email })).not.toBeChecked()
+  expect(dialog.getByRole('checkbox', { name: next.email })).toBeChecked()
+  await input.click(dialog.getByRole('button', { name: '저장' }))
+  await screen.findByText('담당자 명단을 저장했습니다.')
+  expect(bodies[1]).toEqual({ expectedAssigneeVersion: 2, assigneeIds: [next.userId] })
+})
+
+test('확정된 회차는 쓰기 권한보다 확정 사유를 먼저 설명한다', async () => {
+  server.use(
+    http.get(path + '/execution-view', () =>
+      HttpResponse.json<ExecutionView>({
+        screen: 'S6',
+        canWriteRounds: false,
+        rounds: [
+          { ...row, phase: 'finalized', cases: [], assigneeReplacement: 'account_disabled', assigneeVersion: 2 },
+        ],
+      }),
+    ),
+  )
+  show('/rounds/12')
+  await screen.findByText(/비활성화되어/)
+  for (const name of ['TC 추가', '담당자 변경']) {
+    const button = screen.getByRole('button', { name })
+    expect(button).toBeDisabled()
+    expect(button).toHaveAccessibleDescription(/확정/)
+  }
+})
+
+test.each([401, 403, 429])('생성 결과가 불확실하면 재시도 거절(%i) 뒤에도 최초 요청을 유지한다', async (status) => {
+  const sent: unknown[] = []
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(sent.length ? changedDefaults : data)),
+    http.post(path + '/rounds', async ({ request }) => {
+      sent.push([request.headers.get('Idempotency-Key'), await request.json()])
+      return sent.length === 2
+        ? failure(status, status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED')
+        : HttpResponse.error()
+    }),
+  )
+  const { input } = show('/rounds/new')
+  await input.type(await screen.findByLabelText('SUT 버전'), 'v1{Enter}')
+  await input.click(await retryButton())
+  await input.click(await retryButton())
+  await waitFor(() => expect(sent).toHaveLength(3))
+  expect(sent[2]).toEqual(sent[0])
 })

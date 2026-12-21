@@ -135,3 +135,17 @@ async def change_human_role(db: AsyncSession, target: AccountSummary, role: str)
 
 async def eligible_readers(db: AsyncSession, project_id: UUID) -> dict[UUID, str]:
     return await accounts_crud.eligible_readers(db, project_id)
+
+
+async def managers(db: AsyncSession, project: UUID) -> set[UUID]:
+    return set(await accounts_crud.eligible_readers(db, project, 'console.project.manage'))
+
+
+async def disable(db: AsyncSession, target: AccountSummary) -> None:
+    if (
+        target.status == 'active'
+        and await accounts_crud.has_admin_role(db, target.id)
+        and await count_active_admins(db) == 1
+    ):
+        raise LastAdminRequiredError
+    (await accounts_crud.read_account(db, target.id)).status = 'disabled'

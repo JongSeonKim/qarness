@@ -17,7 +17,7 @@ from backend.app.console.schema.catalog import (
     ToolInput,
 )
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
-from backend.app.console.schema.rounds import RoundCreate
+from backend.app.console.schema.rounds import AddCases, ReplaceAssignees, RoundCreate
 from backend.app.user.security.session import AuthorizedWrite, authorize_write
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
@@ -170,3 +170,33 @@ async def _create_round(
 
 
 RoundWrite = Annotated[AuthorizedWrite[tuple[RoundCreate, str]], Depends(_create_round)]
+
+
+async def _add_cases(
+    request: Request,
+    factory: CurrentSessionFactory,
+    round_id: UUID,
+    body: AddCases,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[AddCases, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+AddCasesWrite = Annotated[AuthorizedWrite[tuple[AddCases, str]], Depends(_add_cases)]
+
+
+async def _replace_assignees(
+    request: Request,
+    factory: CurrentSessionFactory,
+    round_id: UUID,
+    body: ReplaceAssignees,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[ReplaceAssignees, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+ReplaceAssigneesWrite = Annotated[AuthorizedWrite[tuple[ReplaceAssignees, str]], Depends(_replace_assignees)]
