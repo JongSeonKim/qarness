@@ -41,6 +41,7 @@ from backend.app.user.domain.daemon import PreparedPairing as PreparedPairing
 from backend.app.user.domain.daemon import Refusal as Refusal
 from backend.app.user.domain.daemon import Replaces as Replaces
 from backend.app.user.domain.daemon import TokenRefused as TokenRefused
+from backend.app.user.domain.daemon import device_subject_id as device_subject_id
 
 _PREPARE_MARKER = 'daemon.prepare'
 _AUTH_MARKER = 'daemon.auth'
@@ -203,11 +204,19 @@ async def _accessible_pairing(
     except ValueError:
         return daemon_domain.Refusal('not_found')
     pairing = await daemon_crud.find_pairing(db, parsed_id)
-    if pairing is None:
-        return daemon_domain.Refusal('not_found')
-    if pairing.owner_id is not None and pairing.owner_id != actor_id:
+    if pairing is None or not _web_accessible(pairing, actor_id):
         return daemon_domain.Refusal('not_found')
     return pairing
+
+
+def _web_accessible(pairing: DaemonPairing, actor_id: UUID) -> bool:
+    if pairing.login_method == 'browser':
+        if pairing.redirect_uri is None or pairing.state_value is None or pairing.code_challenge is None:
+            return False
+        return pairing.owner_id is None or pairing.owner_id == actor_id
+    if pairing.login_method == 'device_code':
+        return pairing.owner_id == actor_id
+    return False
 
 
 async def _replacement_details(
@@ -358,9 +367,7 @@ async def _lock_writer(db: AsyncSession, *, actor_id: UUID, pairing_id: str) -> 
     except ValueError:
         return daemon_domain.Refusal('not_found')
     pairing = await daemon_crud.find_pairing(db, parsed_id, lock=True)
-    if pairing is None:
-        return daemon_domain.Refusal('not_found')
-    if pairing.owner_id is not None and pairing.owner_id != actor_id:
+    if pairing is None or not _web_accessible(pairing, actor_id):
         return daemon_domain.Refusal('not_found')
     return pairing
 
@@ -368,6 +375,9 @@ async def _lock_writer(db: AsyncSession, *, actor_id: UUID, pairing_id: str) -> 
 async def approve(
     db: AsyncSession, *, actor_id: UUID, pairing_id: str, expected_generation: int
 ) -> daemon_domain.ApprovalOutcome | daemon_domain.Refusal:
+    accessible = await _accessible_pairing(db, pairing_id, actor_id)
+    if isinstance(accessible, daemon_domain.Refusal):
+        return accessible
     await _purge_expired(db, now_utc())
     found = await _lock_writer(db, actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(found, daemon_domain.Refusal):
@@ -406,6 +416,9 @@ async def approve(
 async def cancel(
     db: AsyncSession, *, actor_id: UUID, pairing_id: str
 ) -> daemon_domain.ApprovalOutcome | daemon_domain.Refusal:
+    accessible = await _accessible_pairing(db, pairing_id, actor_id)
+    if isinstance(accessible, daemon_domain.Refusal):
+        return accessible
     await _purge_expired(db, now_utc())
     found = await _lock_writer(db, actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(found, daemon_domain.Refusal):

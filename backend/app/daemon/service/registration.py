@@ -89,7 +89,7 @@ async def exchange(
                 event=audit.AuditEvent.DAEMON_REPLACED if outcome.replaced else audit.AuditEvent.DAEMON_APPROVED,
                 actor_id=outcome.owner_id,
                 actor_role=outcome.actor_role,
-                subject_id=outcome.pairing_id,
+                subject_id=user_daemon.device_subject_id(outcome.owner_id, outcome.device_id),
                 request_id=request_id,
                 at=outcome.exchanged_at,
             )

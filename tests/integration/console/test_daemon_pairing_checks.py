@@ -3,7 +3,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import pytest
 
@@ -170,6 +170,103 @@ async def test_same_device_replacement_retires_the_previous_generation(
         assert owner.last_epoch == 2
         events = list(await db.scalars(select(Audit.event).order_by(Audit.at)))
         assert events == ['daemon_approved', 'daemon_replaced']
+        subjects = list(await db.scalars(select(Audit.subject_id).order_by(Audit.at)))
+        assert subjects == [uuid5(administrator, 'D2'), uuid5(administrator, 'D2')]
+
+
+async def test_prepare_only_browser_request_is_not_found_for_all_web_actions(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+) -> None:
+    """Hide a browser request that has not passed authorize, even after its expiry."""
+    async with client_for_console() as client:
+        prepared = await prepare(client, clock, device_id='D-prepare-only')
+        assert prepared.status_code == 201
+        request_id = prepared.json()['registration_request_id']
+        headers = await issue_session_headers(isolated_db, administrator)
+        clock[0] = START + timedelta(seconds=301)
+        read = await client.get(f'{API}/daemon/pairings/{request_id}', headers=read_cookie(headers))
+        assert_contract_error(read, 404, 'NOT_FOUND')
+        approve = await _approve(client, headers, request_id, 0)
+        assert_contract_error(approve, 404, 'NOT_FOUND')
+        cancel = await client.post(f'{API}/daemon/pairings/{request_id}/cancel', headers=headers)
+        assert_contract_error(cancel, 404, 'NOT_FOUND')
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(request_id))
+        assert pairing.state == 'prepared'
+        assert pairing.owner_id is None
+        assert pairing.redirect_uri is None
+        assert pairing.state_value is None
+        assert pairing.code_challenge is None
+        assert pairing.approved_at is None
+        assert pairing.fail_reason is None
+        assert pairing.expires_at == START + timedelta(seconds=300)
+
+
+@pytest.mark.parametrize('phase', ['approved', 'cancelled'])
+async def test_other_account_cannot_access_a_browser_request_after_owner_action(
+    phase: str,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+) -> None:
+    """Hide an already approved or cancelled browser request from every other account."""
+    async with isolated_db.begin() as db:
+        member_id = await add_human(db, email=f'hidden-{phase}@example.org', hashed_password='fixture', role='user')
+    async with client_for_console() as client:
+        started = await start_authorized_request(client, clock, device_id='D-hidden')
+        owner_headers = await issue_session_headers(isolated_db, administrator)
+        other_headers = await issue_session_headers(isolated_db, member_id)
+        clock[0] = START + timedelta(seconds=20)
+        if phase == 'approved':
+            action = await _approve(client, owner_headers, started.request_id, 0)
+        else:
+            action = await client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=owner_headers)
+        assert action.status_code == 200
+        read = await client.get(f'{API}/daemon/pairings/{started.request_id}', headers=read_cookie(other_headers))
+        assert_contract_error(read, 404, 'NOT_FOUND')
+        approve = await _approve(client, other_headers, started.request_id, 0)
+        assert_contract_error(approve, 404, 'NOT_FOUND')
+        cancel = await client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=other_headers)
+        assert_contract_error(cancel, 404, 'NOT_FOUND')
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
+        assert pairing.state == ('approved' if phase == 'approved' else 'canceled')
+        assert pairing.owner_id == administrator
+
+
+@pytest.mark.parametrize(
+    ('field', 'value', 'accepted'),
+    [
+        ('device_name', ' ', False),
+        ('os', ' ', False),
+        ('arch', '\t', False),
+        ('os', '', False),
+        ('arch', 'aarch64', True),
+        ('os', 'macOS 27', True),
+        ('device_id', 'D2', True),
+        ('device_id', '', False),
+    ],
+)
+async def test_prepare_text_vectors(
+    field: str,
+    value: str,
+    accepted: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    administrator: UUID,
+    clock: list[datetime],
+) -> None:
+    """Accept one-to-64-character prepare text and reject empty or whitespace-only values."""
+    async with client_for_console() as client:
+        payload = prepare_payload(observed_at=clock[0])
+        payload[field] = value
+        response = await client.post('/v1/registrations/prepare', json=payload)
+        if accepted:
+            assert response.status_code == 201, response.text
+        else:
+            assert response.status_code == 400
+            assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+            assert response.headers['cache-control'] == 'no-store'
 
 
 async def test_conflict_and_cancel_block_reuse_and_hide_the_request(
@@ -932,6 +1029,9 @@ async def test_web_pairing_routes_enforce_session_origin_and_payload(
         unbound = await prepare(client, clock, device_id='D7')
         assert unbound.status_code == 201
         request_id = unbound.json()['registration_request_id']
-        cancelled = await client.post(f'{API}/daemon/pairings/{request_id}/cancel', headers=headers)
-        assert cancelled.status_code == 200
-        assert cancelled.json() == {'phase': 'cancelled', 'callback': None}
+        unopened = await client.post(f'{API}/daemon/pairings/{request_id}/cancel', headers=headers)
+        assert_contract_error(unopened, 404, 'NOT_FOUND')
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(request_id))
+        assert pairing.state == 'prepared'
+        assert pairing.owner_id is None

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 
@@ -175,3 +176,22 @@ def test_exchange_checks_follow_the_contract_order() -> None:
     ]
     for facts, expected in cases:
         assert daemon.decide_exchange(facts) == expected
+
+
+@pytest.mark.parametrize(
+    ('owner_id', 'device_id', 'expected'),
+    [
+        ('11111111-1111-4111-8111-111111111111', 'D2', '57cd43f9-a212-5f11-bebc-e8a0e95da1cb'),
+        (
+            '11111111-1111-4111-8111-111111111111',
+            '6f1c2a9e-0d5b-4c7e-9a43-2f0b8e7d1c55',
+            '6b5cd79b-8e34-51a1-ba8f-b37cb057b17a',
+        ),
+        ('22222222-2222-4222-8222-222222222222', 'D2', '939852a8-5dd5-5536-bb6c-630ff1215744'),
+    ],
+)
+def test_device_audit_subject_uses_the_owner_namespace_and_stored_device_id(
+    owner_id: str, device_id: str, expected: str
+) -> None:
+    """Derive the stable device audit subject from the owner UUID and the PC's stored ID."""
+    assert daemon.device_subject_id(UUID(owner_id), device_id) == UUID(expected)

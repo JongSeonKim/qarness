@@ -4,7 +4,7 @@
   "stories": [
     "2.4"
   ],
-  "contract_version": "1.3.0",
+  "contract_version": "1.4.0",
   "samples": {
     "account_ref": "U1",
     "session_id": "S1"

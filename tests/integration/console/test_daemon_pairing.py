@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import pytest
 
@@ -214,7 +214,8 @@ async def test_browser_registration_follows_the_contract_example(
         audit = audits[0]
         assert audit.source == 'web'
         assert audit.subject_type == 'device'
-        assert audit.subject_id == UUID(request_id)
+        assert audit.subject_id == uuid5(administrator, 'D2')
+        assert audit.subject_id != UUID(request_id)
         assert audit.actor_id == administrator
         assert audit.at == datetime(2026, 12, 23, 1, 0, 21, tzinfo=UTC)
         assert raw_code not in str(audit.__dict__)

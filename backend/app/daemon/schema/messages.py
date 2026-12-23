@@ -48,7 +48,7 @@ def _no_nul(value: str) -> str:
 
 Token = Annotated[str, StringConstraints(min_length=1, max_length=256), AfterValidator(_no_nul)]
 DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S'), AfterValidator(_no_nul)]
-HostString = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+HostString = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S')]
 Reason = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 RedirectUri = Annotated[str, StringConstraints(pattern=_REDIRECT_URI_PATTERN)]
 CodeVerifier = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9._~-]{43,128}$')]

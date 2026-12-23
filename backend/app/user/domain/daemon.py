@@ -5,7 +5,7 @@ from hashlib import sha256
 from hmac import compare_digest
 from secrets import token_urlsafe
 from typing import Literal
-from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+from uuid import UUID, uuid5
 
 from backend.common.daemon_contract import (
     AUTHORIZATION_CODE_TTL_SECONDS,
@@ -162,6 +162,10 @@ def secret_digest(raw: str) -> bytes:
 
 def new_secret() -> str:
     return token_urlsafe(32)
+
+
+def device_subject_id(owner_id: UUID, device_id: str) -> UUID:
+    return uuid5(owner_id, device_id)
 
 
 def pkce_challenge(verifier: str) -> str:
