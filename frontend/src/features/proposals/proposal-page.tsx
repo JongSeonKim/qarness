@@ -197,7 +197,7 @@ function CaseCreationCard({ row, userId, categories }: { row: Proposal; userId: 
     <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
       <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
-      <CategoryBadges categories={categories.current} deletedIds={new Set(categories.deleted.map((item) => item.id))} />
+      <CategoryBadges categories={categories.current} />
       <RenamedCategories categories={categories} />
       {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">단독 실행 · 예</p>}
       {toolNames.length > 0 && (

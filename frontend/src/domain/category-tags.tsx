@@ -1,23 +1,39 @@
 import { cn } from 'cn'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentProps, useLayoutEffect, useRef, useState } from 'react'
 
 import { categoryLabel, sortCategories } from '@/domain/category'
 import { Badge } from '@/ui/badge'
+import { Button } from '@/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 
 const GAP = 4
 /** 한 줄 밖을 자르면서도 3px 초점 테두리는 남기는 여백. 같은 크기의 음수 여백으로 자리는 그대로 둔다. */
 const RING = 3
+/** 목록·선택 표·상세의 분류 태그. 공용 Badge 기본값과 달리 투명 바탕과 22px 높이를 쓴다. */
+const TAG =
+  'h-[22px] min-w-0 max-w-full shrink border-border bg-transparent px-2 py-0.5 text-xs leading-4 font-medium text-foreground'
+/** +N은 24px 높이의 ghost 버튼이고 좌우 여백만 5px로 둔다. */
+const MORE = 'px-[5px]'
+
+function CategoryTag({
+  name,
+  className,
+  ...props
+}: { name: string; className?: string } & Omit<ComponentProps<typeof Badge>, 'children'>) {
+  return (
+    <Badge variant="outline" className={cn(TAG, className)} {...props}>
+      <span className="min-w-0 truncate">{name}</span>
+    </Badge>
+  )
+}
 
 function Tag({ name, truncated }: { name: string; truncated: boolean }) {
   const badge = (
-    <Badge
-      variant="outline"
+    <CategoryTag
+      name={name}
       tabIndex={truncated ? 0 : undefined}
-      className="focus-visible:ring-ring/50 min-w-0 shrink outline-none focus-visible:ring-3"
-    >
-      <span className="min-w-0 truncate">{name}</span>
-    </Badge>
+      className="focus-visible:ring-ring/50 outline-none focus-visible:ring-3"
+    />
   )
   if (!truncated) return badge
   return (
@@ -74,11 +90,11 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
       <div ref={line} className="relative -m-[3px] flex min-w-0 items-center gap-1 overflow-hidden p-[3px]">
         <div ref={sizes} aria-hidden="true" className="invisible absolute top-[3px] left-[3px] flex w-max">
           {names.map((item) => (
-            <Badge key={item.id} variant="outline">
-              {item.name}
-            </Badge>
+            <CategoryTag key={item.id} name={item.name} />
           ))}
-          <Badge variant="outline">+{names.length}</Badge>
+          <Button type="button" variant="ghost" size="xs" tabIndex={-1} className={MORE}>
+            +{names.length}
+          </Button>
         </div>
         {names.slice(0, names.length - hidden).map((item) => (
           <Tag key={item.id} name={item.name} truncated={fit.truncated} />
@@ -86,13 +102,15 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
         {hidden > 0 && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
                 aria-label={`분류 ${hidden}개 더 보기. 전체 분류: ${all}`}
-                className="focus-visible:ring-ring/50 shrink-0 rounded-full outline-none focus-visible:ring-3"
+                className={MORE}
               >
-                <Badge variant="outline">+{hidden}</Badge>
-              </button>
+                +{hidden}
+              </Button>
             </TooltipTrigger>
             <TooltipContent className="[overflow-wrap:anywhere]">{all}</TooltipContent>
           </Tooltip>
@@ -103,13 +121,7 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
 }
 
 /** 상세처럼 모든 분류를 줄바꿈해 보이는 자리. */
-export function CategoryBadges({
-  categories,
-  deletedIds,
-}: {
-  categories: readonly { id: string; name: string }[]
-  deletedIds?: ReadonlySet<string>
-}) {
+export function CategoryBadges({ categories }: { categories: readonly { id: string; name: string }[] }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <p className="text-sm leading-5 font-bold">분류</p>
@@ -117,22 +129,16 @@ export function CategoryBadges({
         <p className="text-muted-foreground text-sm leading-5">분류 없음</p>
       ) : (
         <ul aria-label="분류" className="flex min-w-0 flex-wrap gap-1">
-          {sortCategories(categories).map((item) => {
-            const deleted = deletedIds?.has(item.id)
-            return (
-              <li key={item.id} className="max-w-full min-w-0">
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    'h-auto min-h-5 max-w-full [overflow-wrap:anywhere] whitespace-normal',
-                    deleted && 'border-destructive/40 text-destructive',
-                  )}
-                >
-                  {categoryLabel(item.name) + (deleted ? ' (삭제됨)' : '')}
-                </Badge>
-              </li>
-            )
-          })}
+          {sortCategories(categories).map((item) => (
+            <li key={item.id} className="max-w-full min-w-0">
+              <Badge
+                variant="outline"
+                className={cn(TAG, 'h-auto min-h-[22px] shrink [overflow-wrap:anywhere] whitespace-normal')}
+              >
+                {categoryLabel(item.name)}
+              </Badge>
+            </li>
+          ))}
         </ul>
       )}
     </div>
