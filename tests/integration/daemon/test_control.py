@@ -729,3 +729,47 @@ async def test_pairing_progress_requires_update_without_exec_capability(
         headers = await issue_session_headers(isolated_db, administrator)
         response = await client.get(f'{API}/daemon/pairings/{pairing_id}', headers={'Cookie': headers['Cookie']})
         assert response.json()['phase'] == 'update_required'
+
+
+@pytest.mark.parametrize('transport', ['https', 'wss'])
+async def test_invalid_session_id_surrogate_returns_invalid_request_without_echo(
+    transport: Literal['https', 'wss'],
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    worker_console_app: WorkerConsoleApp,
+    clock: list[datetime],
+) -> None:
+    """Reject a surrogate session_id with invalid_request and omit it from the response."""
+    await _seed_registration(isolated_db, administrator)
+    clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
+    beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')['request']
+    payload = dict(beat)
+    payload['request_id'] = 'surrogate-session'
+    payload['session_id'] = '\ud800'
+    payload['device_id'] = 'D2'
+    payload['device_epoch'] = 8
+    text = json.dumps(payload, ensure_ascii=True, separators=(',', ':'))
+    with worker_console_app.borrow() as app:
+        if transport == 'https':
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+                response = await client.post(
+                    '/v1/control',
+                    content=text.encode('utf-8'),
+                    headers={'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'},
+                )
+                assert response.status_code == 200
+                data = response.json()
+        else:
+            ws = await WebSocketClient.connect(app, headers={'Authorization': f'Bearer {_TOKEN}'})
+            assert isinstance(ws, WebSocketClient)
+            async with ws:
+                message = await ws.send_raw(text)
+                assert message['type'] == 'websocket.send'
+                message['text'].encode('utf-8')
+                data = json.loads(message['text'])
+    assert data['protocol_version'] == 1
+    assert data['op'] == 'session.heartbeat'
+    assert data['request_id'] == 'surrogate-session'
+    assert data['ok'] is False
+    assert data['error'] == {'code': 'invalid_request', 'retryable': False}
+    assert 'session_id' not in data

@@ -204,6 +204,7 @@ class RequestConcurrencyLimitMiddleware:
         self._external_io_paths = _PathSet(external_io_paths)
         self._uncapped_paths = _PathSet(uncapped_paths)
         self._last_report = time.monotonic()
+        self._websocket_last_report = time.monotonic()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
@@ -220,7 +221,7 @@ class RequestConcurrencyLimitMiddleware:
                 await self.app(scope, receive, send)
                 return
             if not await websocket.enter():
-                self._maybe_report((websocket,))
+                self._maybe_report((websocket,), websocket=True)
                 await self._refuse_websocket(send, scope, v1=uses_v1_contract(scope))
                 return
             started = time.monotonic()
@@ -228,7 +229,7 @@ class RequestConcurrencyLimitMiddleware:
                 await self.app(scope, receive, send)
             finally:
                 websocket.leave(time.monotonic() - started)
-                self._maybe_report((websocket,))
+                self._maybe_report((websocket,), websocket=True)
             return
 
         classes = self._classes
@@ -249,12 +250,18 @@ class RequestConcurrencyLimitMiddleware:
             request_class.leave(time.monotonic() - started)
             self._maybe_report(classes)
 
-    def _maybe_report(self, classes: tuple[_ConcurrencyClass, ...]) -> None:
+    def _maybe_report(self, classes: tuple[_ConcurrencyClass, ...], *, websocket: bool = False) -> None:
         now = time.monotonic()
-        elapsed = now - self._last_report
-        if elapsed < _REPORT_INTERVAL_SECONDS:
-            return
-        self._last_report = now
+        if websocket:
+            elapsed = now - self._websocket_last_report
+            if elapsed < _REPORT_INTERVAL_SECONDS:
+                return
+            self._websocket_last_report = now
+        else:
+            elapsed = now - self._last_report
+            if elapsed < _REPORT_INTERVAL_SECONDS:
+                return
+            self._last_report = now
         for request_class in classes:
             request_class.report(elapsed)
 

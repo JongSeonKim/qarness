@@ -10,6 +10,7 @@ from backend.app.daemon.schema.control import (
     HelloBody,
     ParsedControlRequest,
     RawControlEnvelope,
+    _is_token,
     control_body_hash,
     parse_control_envelope,
     protocol_version_supported,
@@ -62,7 +63,7 @@ def _echo_session_id(envelope: RawControlEnvelope) -> str | None:
     if envelope.op == 'session.hello':
         return None
     value = envelope.raw.get('session_id')
-    if isinstance(value, str) and 1 <= len(value) <= 256 and '\x00' not in value:
+    if isinstance(value, str) and _is_token(value):
         return value
     return None
 

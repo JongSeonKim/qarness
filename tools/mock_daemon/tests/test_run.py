@@ -12,6 +12,7 @@ import websockets.sync.server
 
 from fake_controller import FakeController, control_response, load_fixture
 from qarness_mock_daemon import constants
+from qarness_mock_daemon import run as run_module
 from qarness_mock_daemon.errors import MockDaemonError
 from qarness_mock_daemon.run import run
 from qarness_mock_daemon.state import load_state, profile_paths, write_scene, write_state
@@ -204,11 +205,12 @@ class RunTest(unittest.TestCase):
         return control_response(payload)
 
     def test_stale_session_sends_a_new_hello_and_continues(self) -> None:
-        """Renegotiate on the same connection after a stale session refusal."""
+        """Reconnect and renegotiate after a stale session refusal."""
         stop = threading.Event()
         with (
             FakeController() as controller,
             patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
         ):
             self._stale_sent = False
             controller.control_handler = lambda payload: (200, self._stale_session_handler(payload))
@@ -357,6 +359,7 @@ class RunTest(unittest.TestCase):
         with (
             FakeController() as controller,
             patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
         ):
             controller.control_handler = handler
             self._write_profile(controller.origin)
@@ -371,6 +374,67 @@ class RunTest(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertFalse(thread.is_alive())
             self.assertGreaterEqual(state['hellos'], 2)
+
+    @staticmethod
+    def _stale_reconcile_response(payload: dict[str, Any]) -> dict[str, Any]:
+        response: dict[str, Any] = {
+            'protocol_version': 1,
+            'op': payload['op'],
+            'request_id': payload['request_id'],
+            'device_id': payload['device_id'],
+            'device_epoch': payload['device_epoch'],
+            'ok': False,
+            'error': {'code': 'stale_session', 'retryable': False},
+        }
+        if 'session_id' in payload:
+            response['session_id'] = payload['session_id']
+        return response
+
+    def _assert_stale_reconcile_delays(self, transport: str) -> None:
+        stop = threading.Event()
+        delays: list[float] = []
+
+        def fake_wait(seconds: float, stop_event: threading.Event | None) -> None:
+            delays.append(seconds)
+            if len(delays) >= 3:
+                stop.set()
+
+        def response(payload: dict[str, Any]) -> dict[str, Any]:
+            if payload['op'] == 'tasks.reconcile':
+                return self._stale_reconcile_response(payload)
+            return control_response(payload)
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            return 200, response(payload)
+
+        with (
+            patch.object(run_module, '_wait', fake_wait),
+            patch.object(run_module.random, 'uniform', return_value=1.0),
+        ):
+            if transport == 'https':
+                with FakeController() as controller:
+                    controller.control_handler = handler
+                    self._write_profile(controller.origin)
+                    thread, errors = self._run_in_thread(stop, transport='https')
+                    thread.join(timeout=5.0)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(errors, [])
+            else:
+                with _FakeWebSocketServer(response) as server:
+                    self._write_profile(server.http_origin)
+                    thread, errors = self._run_in_thread(stop, transport='wss')
+                    thread.join(timeout=5.0)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(errors, [])
+        self.assertEqual(delays, [1.0, 2.0, 4.0])
+
+    def test_stale_reconcile_grows_reconnect_delays_https(self) -> None:
+        """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over HTTPS."""
+        self._assert_stale_reconcile_delays('https')
+
+    def test_stale_reconcile_grows_reconnect_delays_wss(self) -> None:
+        """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over WSS."""
+        self._assert_stale_reconcile_delays('wss')
 
 
 if __name__ == '__main__':
