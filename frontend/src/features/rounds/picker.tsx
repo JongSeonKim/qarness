@@ -129,7 +129,7 @@ export function Picker({
                       data-state={!included?.has(tc.tcId) && selected.includes(tc.tcId) ? 'selected' : undefined}
                     >
                       <TableCell className="border-b">
-                        <div className="flex size-6 items-center justify-center">
+                        <div className="flex size-6 items-center justify-start">
                           <Checkbox
                             className="relative before:absolute before:-inset-1 before:content-['']"
                             onKeyDown={toggleOnEnter}

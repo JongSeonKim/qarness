@@ -135,6 +135,8 @@ test('회차 만들기의 TC 고르기 행은 TC 키와 이름을 한 줄에 둔
   const name = within(row).getByText('로그인 검사')
   expect(key.parentElement).toBe(name.parentElement)
   expect(row).not.toHaveTextContent('추가됨')
+  await input.click(within(row).getByRole('checkbox'))
+  expect(row).toHaveAttribute('data-state', 'selected')
 })
 
 test('TC 추가 창의 추가됨 행은 TC 키와 이름 다음 줄에 추가됨을 둔다', async () => {

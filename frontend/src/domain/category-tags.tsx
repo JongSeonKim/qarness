@@ -13,7 +13,7 @@ const RING = 3
 const TAG =
   'h-[22px] min-w-0 max-w-full shrink border-border bg-transparent px-2 py-0.5 text-xs leading-4 font-medium text-foreground'
 /** +N은 24px 높이의 ghost 버튼이고 좌우 여백만 5px로 둔다. */
-const MORE = 'px-[5px]'
+const MORE = 'px-[5px] tabular-nums'
 
 function CategoryTag({
   name,
@@ -57,15 +57,22 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
     if (!container) return
     function measure() {
       const width = Math.max(0, (container?.clientWidth ?? 0) - RING * 2)
-      const items = [...(sizes.current?.children ?? [])].map((child) => child.getBoundingClientRect().width)
-      const more = items.pop() ?? 0
+      const copies = [...(sizes.current?.children ?? [])]
+      const more = copies.pop()
+      const items = copies.map((child) => child.getBoundingClientRect().width)
       // 폭을 잴 수 없는 곳에서는 모두 보인다.
-      if (!width || !items.length) return
+      if (!width || !items.length || !more) return
       let used = 0
       let shown = 0
       for (const [index, item] of items.entries()) {
         const next = used + (index ? GAP : 0) + item
-        const rest = index < items.length - 1 ? GAP + more : 0
+        const hidden = items.length - index - 1
+        let rest = 0
+        if (hidden) {
+          // 숫자마다 폭이 달라, 이 자리에서 실제로 보일 +N을 적어 잰다.
+          more.textContent = `+${hidden}`
+          rest = GAP + more.getBoundingClientRect().width
+        }
         if (next + rest > width) break
         used = next
         shown += 1
@@ -92,9 +99,8 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
           {names.map((item) => (
             <CategoryTag key={item.id} name={item.name} />
           ))}
-          <Button type="button" variant="ghost" size="xs" tabIndex={-1} className={MORE}>
-            +{names.length}
-          </Button>
+          {/* 글자는 잴 때 적는다. */}
+          <Button type="button" variant="ghost" size="xs" tabIndex={-1} className={MORE} />
         </div>
         {names.slice(0, names.length - hidden).map((item) => (
           <Tag key={item.id} name={item.name} truncated={fit.truncated} />
@@ -133,7 +139,7 @@ export function CategoryBadges({ categories }: { categories: readonly { id: stri
             <li key={item.id} className="max-w-full min-w-0">
               <Badge
                 variant="outline"
-                className={cn(TAG, 'h-auto min-h-[22px] shrink [overflow-wrap:anywhere] whitespace-normal')}
+                className={cn(TAG, 'h-auto min-h-[22px] [overflow-wrap:anywhere] whitespace-normal')}
               >
                 {categoryLabel(item.name)}
               </Badge>

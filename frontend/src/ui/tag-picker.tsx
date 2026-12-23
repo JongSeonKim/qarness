@@ -16,6 +16,9 @@ import {
 import { Button } from '@/ui/button'
 import { mainScrollSelector, revealErrorInMain, scrollPaddingTopOf } from '@/ui/main-scroll'
 
+/** 태그의 ×와 화살표. 잠긴 동안에는 누를 수 있다는 바탕과 커서를 보이지 않는다. */
+const lockable = 'cursor-pointer aria-disabled:cursor-default aria-disabled:hover:bg-transparent'
+
 export interface TagOption {
   id: string
   label: string
@@ -309,7 +312,7 @@ export function TagPicker({
                 <span
                   key={tag.id}
                   className={cn(
-                    'border-border bg-background inline-flex min-h-7 max-w-full min-w-0 items-center rounded-md border pr-0.5 pl-2.5 text-[0.8rem] leading-4 font-medium',
+                    'border-border bg-background inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-md border pr-0.5 pl-2.5 text-[0.8rem] leading-4 font-medium',
                     tag.note && 'border-danger-border text-danger-foreground',
                   )}
                 >
@@ -321,7 +324,7 @@ export function TagPicker({
                     data-tag-remove=""
                     aria-label={`${text} 빼기`}
                     aria-disabled={locked || undefined}
-                    className="cursor-pointer"
+                    className={lockable}
                     onClick={() => {
                       if (locked) return
                       removedAt.current = index
@@ -374,7 +377,7 @@ export function TagPicker({
             tabIndex={-1}
             aria-label={`${label} 목록 ${open ? '접기' : '펼치기'}`}
             aria-disabled={locked || undefined}
-            className="cursor-pointer"
+            className={lockable}
             onClick={() => {
               if (locked) return
               input.current?.focus({ preventScroll: true })
