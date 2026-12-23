@@ -127,6 +127,97 @@
               <dd>표시된 안내를 따라도 갱신을 마칠 수 없으면 운영자에게 버전과 실패 메시지를 알려 주세요.</dd>
             </dl>
           </article>
+          <article
+            class="help-symptom"
+            id="reconnect-device"
+            data-symptom
+            data-category="연결"
+            data-search="다시 연결 필요 PC의 신호가 없습니다"
+          >
+            <h3>PC에서 다시 로그인해야 합니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>다시 로그인 필요</div>
+                <div>사용할 PC에서 다시 로그인하세요.</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>PC의 로그인 기한(30일)이 지났거나, 로그인 뒤 첫 연결을 마치지 못했습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>기기 기록에서 사용할 PC와 연결 상태를 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>사용할 PC에서 다시 로그인을 시작하세요.</div>
+                <div>브라우저에서 같은 계정으로 「다시 로그인」을 누르세요.</div>
+                <div>해제한 연결은 PC에서 새로 연결하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>진행 중이던 작업은 같은 PC에서 다시 로그인하면 그대로 이어집니다.</dd>
+            </dl>
+          </article>
+          <article
+            class="help-symptom"
+            id="connect-failed"
+            data-symptom
+            data-category="연결"
+            data-search="연결 요청을 불러오지 못했습니다. 서버 상태를 확인할 수 없습니다. 요청을 완료하지 못했습니다. 다시 시도하세요. NOT_FOUND PAIRING_EXPIRED PAIRING_USED WRONG_OWNER REGISTRATION_CONFLICT STALE_GENERATION UNAVAILABLE"
+          >
+            <h3>PC를 연결할 수 없습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>연결 요청을 찾을 수 없습니다</div>
+                <div>연결 요청의 기한이 지났습니다</div>
+                <div>다른 PC가 이미 등록돼 있습니다</div>
+                <div>다른 계정의 PC입니다</div>
+                <div>연결하지 못했습니다</div>
+                <div>입력 횟수를 넘었습니다</div>
+                <div>이 PC의 연결은 끝났습니다</div>
+                <div>다시 로그인할 연결이 없습니다</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>연결 요청은 5분 동안, 시작한 계정과 PC에서만 씁니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>연결 화면의 안내와 로그인한 계정을 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>기한이 지났으면 PC에서 연결을 다시 시작하세요.</div>
+                <div>다른 PC가 등록돼 있으면 PC에서 「PC 바꾸기」로 연결하세요.</div>
+                <div>다시 로그인은 그 PC를 처음 연결한 계정으로 하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>
+                「연결」을 누른 뒤 브라우저에 연결 오류가 보이면 뒤로 가서 상태를 확인하고, PC에서 다시 시작하세요. 계속
+                그러면 기기 코드로 연결하세요.
+              </dd>
+            </dl>
+          </article>
+          <article
+            class="help-symptom"
+            id="update-required"
+            data-symptom
+            data-category="업데이트"
+            data-search="PC를 업데이트하세요"
+          >
+            <h3>업데이트해야 새 실행을 시작할 수 있습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>업데이트 필요</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>PC의 실행 환경이 서버가 지원하는 버전이나 기능과 맞지 않습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd><a href="/environment">실행 환경</a>에서 안내 문구를 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>PC에서 실행 환경을 새 버전으로 바꾸세요.</div>
+                <div>다시 켠 뒤 「연결됨」으로 바뀌는지 확인하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>업데이트 뒤에도 같으면 <a href="#s-install">설치 안내</a>를 확인하세요.</dd>
+            </dl>
+          </article>
         </section>
         <section id="s-install" data-help-topic>
           <h2>설치와 업데이트</h2>

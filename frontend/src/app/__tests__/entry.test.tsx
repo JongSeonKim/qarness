@@ -14,6 +14,7 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
+import { tabUser } from '@/api/accounts'
 import type { ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { holdResponse } from '@/test/hold-response'
@@ -46,11 +47,12 @@ afterAll(() => {
   server.close()
 })
 
-test('세션 조회 실패에서 다시 시도하면 한 번만 조회하고 성공하면 로그인으로 간다', async () => {
+test('세션 조회 실패에서 다시 시도하면 한 번만 조회하고 성공하면 홈으로 간다', async () => {
   let requests = 0
   let succeed = false
   const response = holdResponse()
   server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
     http.get(endpoint('/me'), async () => {
       requests += 1
       if (!succeed) {
@@ -87,7 +89,8 @@ test('세션 조회 실패에서 다시 시도하면 한 번만 조회하고 성
   await input.click(retry)
   expect(requests).toBe(before + 1)
   response.release()
-  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(tabUser()).toBe(admin.id)
 })
 
 test('세션을 성공한 뒤 재조회가 실패하면 다시 시도를 두 번 눌러도 요청은 한 번만 늘어난다', async () => {
@@ -95,6 +98,7 @@ test('세션을 성공한 뒤 재조회가 실패하면 다시 시도를 두 번
   let phase: 'success' | 'fail' | 'pending' = 'success'
   const response = holdResponse()
   server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
     http.get(endpoint('/me'), async () => {
       requests += 1
       if (phase === 'fail') {
@@ -117,7 +121,7 @@ test('세션을 성공한 뒤 재조회가 실패하면 다시 시도를 두 번
       </QueryClientProvider>
     </StrictMode>,
   )
-  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
   phase = 'fail'
   await act(async () => {
     await client.refetchQueries()
@@ -132,7 +136,8 @@ test('세션을 성공한 뒤 재조회가 실패하면 다시 시도를 두 번
   await input.click(retry)
   expect(requests).toBe(before + 1)
   response.release()
-  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(tabUser()).toBe(admin.id)
 })
 
 function loadStaticPage(file: string) {

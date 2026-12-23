@@ -15,6 +15,7 @@ import type {
 
 const tabUserKey = 'qarness-web:tab-user'
 const knownSessionKey = 'qarness-web:session-reviewed'
+let clearedInPage = false
 
 export function mayRestoreSession() {
   return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
@@ -29,9 +30,19 @@ export function tabUser() {
   return sessionStorage.getItem(tabUserKey)
 }
 
-function clearTabUser() {
+export function resetTabUserPage() {
+  clearedInPage = false
+}
+
+function forgetTabUser(markCleared: boolean) {
   sessionStorage.removeItem(tabUserKey)
+  if (markCleared) clearedInPage = true
   noteSession(false)
+}
+
+function adoptTabUser(userId: string) {
+  if (tabUser() !== null || clearedInPage) return
+  sessionStorage.setItem(tabUserKey, userId)
 }
 
 export class AccountError extends Error {
@@ -81,7 +92,9 @@ export async function consoleRequest<T>(
   })
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ContractError | null
-    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) clearTabUser()
+    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) {
+      forgetTabUser(user !== null)
+    }
     throw new AccountError(
       error?.code ?? 'UNAVAILABLE',
       Number(response.headers.get('Retry-After')) || 0,
@@ -95,18 +108,22 @@ export async function consoleRequest<T>(
 export async function login(input: Login) {
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
   sessionStorage.setItem(tabUserKey, result.userId)
+  clearedInPage = false
   return result
 }
 
 export async function logout() {
   await consoleRequest<void>('/session', 'DELETE')
-  clearTabUser()
+  forgetTabUser(true)
 }
 
 export async function me(signal: AbortSignal) {
   try {
     const current = await consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
-    if (!signal.aborted) noteSession(true)
+    if (!signal.aborted) {
+      adoptTabUser(current.id)
+      noteSession(true)
+    }
     return current
   } catch (error) {
     if (!signal.aborted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED') {
