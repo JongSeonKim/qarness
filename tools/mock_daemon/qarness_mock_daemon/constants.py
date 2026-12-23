@@ -3,6 +3,16 @@
 CLI_VERSION = 'mock'
 REQUEST_TTL_SECONDS = 300
 RESPONSE_TIMEOUT_SECONDS = 10
+SUPPORTED_PROTOCOL_VERSION = 1
+OLD_PROTOCOL_VERSION = 0
+DAEMON_VERSION = '0.1.0+mock'
+CLIENT_CAPABILITIES = ('exec', 'review', 'artifacts')
+HEARTBEAT_INTERVAL_SECONDS = 15
+RECONCILE_INTERVAL_SECONDS = 30
+HTTPS_POLL_SECONDS = 5
+WS_RECONNECT_SECONDS = (1, 2, 4, 8, 16, 30)
+SLOTS_PER_OS_USER = 2
+SLOTS_PER_PROVIDER = 1
 CALLBACK_MAX_BODY_BYTES = 8192
 CALLBACK_PATH = '/callback'
 CALLBACK_REFUSED_TEXT = '이 연결 요청을 처리할 수 없습니다. PC에서 연결을 다시 시작하세요.'
@@ -11,7 +21,7 @@ CALLBACK_HEADERS = {
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
 }
-SCENES = ('normal', 'not-ready')
+SCENES = ('normal', 'not-ready', 'old-protocol')
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'
 DEVICE_NAME_PREFIX = '모의 · '

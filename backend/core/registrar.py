@@ -20,6 +20,7 @@ from backend.app.system.service import install_guide
 from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
+from backend.common.recent_requests import RecentRequests
 from backend.common.response.response_schema import RequestValidationErrorResponse
 from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
@@ -131,6 +132,7 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
         settings.INSTANCE_ID, signing_key.get_secret_value().encode() if signing_key is not None else None
     )
     app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)
+    app.state.daemon_recent_requests = RecentRequests()
     app.state.run_system_checks = partial(
         system_checks.run_checks,
         checks,
@@ -181,6 +183,7 @@ def register_middleware(app: FastAPI) -> None:
         RequestConcurrencyLimitMiddleware,
         limit=settings.REQUEST_CONCURRENCY_LIMIT,
         external_io_limit=settings.REQUEST_CONCURRENCY_IO_LIMIT,
+        websocket_limit=settings.REQUEST_CONCURRENCY_WEBSOCKET_LIMIT,
         queue_limit=settings.REQUEST_CONCURRENCY_QUEUE_LIMIT,
         queue_timeout=settings.REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS,
         external_io_paths=external_io_paths,

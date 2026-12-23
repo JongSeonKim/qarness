@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select
 
-from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration, LoginFailure
+from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration, DaemonSession, LoginFailure
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -69,8 +69,24 @@ async def read_registration(
     return await db.scalar(_lock(query) if lock else query)
 
 
+async def find_registration_by_credential_hash(
+    db: AsyncSession, credential_hash: bytes, *, lock: bool = False
+) -> DaemonRegistration | None:
+    query = select(DaemonRegistration).where(DaemonRegistration.credential_hash == credential_hash)
+    return await db.scalar(_lock(query) if lock else query)
+
+
 def insert_registration(db: AsyncSession, registration: DaemonRegistration) -> None:
     db.add(registration)
+
+
+async def read_session(db: AsyncSession, owner_id: UUID, epoch: int, *, lock: bool = False) -> DaemonSession | None:
+    query = select(DaemonSession).where(DaemonSession.owner_id == owner_id, DaemonSession.epoch == epoch)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+def insert_session(db: AsyncSession, session: DaemonSession) -> None:
+    db.add(session)
 
 
 async def lock_rate_key(db: AsyncSession, key: int) -> None:

@@ -27,8 +27,10 @@ if TYPE_CHECKING:
 
 from backend.app.user.domain.daemon import ApprovalOutcome as ApprovalOutcome
 from backend.app.user.domain.daemon import AuthorizationRedirect as AuthorizationRedirect
+from backend.app.user.domain.daemon import ControlCredential as ControlCredential
 from backend.app.user.domain.daemon import DeviceSummary as DeviceSummary
 from backend.app.user.domain.daemon import IssuedToken as IssuedToken
+from backend.app.user.domain.daemon import LockedControlCredential as LockedControlCredential
 from backend.app.user.domain.daemon import PairingCallback as PairingCallback
 from backend.app.user.domain.daemon import PairingCancelled as PairingCancelled
 from backend.app.user.domain.daemon import PairingConflict as PairingConflict
@@ -40,6 +42,7 @@ from backend.app.user.domain.daemon import PairingView as PairingView
 from backend.app.user.domain.daemon import PreparedPairing as PreparedPairing
 from backend.app.user.domain.daemon import Refusal as Refusal
 from backend.app.user.domain.daemon import Replaces as Replaces
+from backend.app.user.domain.daemon import SessionSnapshot as SessionSnapshot
 from backend.app.user.domain.daemon import TokenRefused as TokenRefused
 from backend.app.user.domain.daemon import device_subject_id as device_subject_id
 
@@ -318,12 +321,15 @@ async def read_pairing(
     if pairing.state == 'completed':
         assert pairing.epoch is not None and pairing.owner_id is not None and pairing.exchanged_at is not None
         registration = await daemon_crud.read_registration(db, pairing.owner_id, pairing.epoch)
+        session = await daemon_crud.read_session(db, pairing.owner_id, pairing.epoch)
         kind = daemon_domain.pairing_kind(pairing.intent, pairing.approved_epoch or 0)
         replaces, previous_name = await _replacement_details(db, pairing, kind)
         phase = daemon_domain.after_exchange_phase(
             registration_retired=registration is None or registration.retired_at is not None,
             update_reason=registration.update_reason if registration is not None else None,
-            hello_accepted_since_exchange=False,
+            hello_accepted_since_exchange=(
+                session is not None and session.compatible and session.started_at >= pairing.exchanged_at
+            ),
             seconds_since_exchange=(now - pairing.exchanged_at).total_seconds(),
         )
         return daemon_domain.PairingProgress(
@@ -542,4 +548,125 @@ async def exchange_authorization_code(
         replaced=replaced,
         owner_id=owner_id,
         actor_role='admin' if role == 'admin' else 'user',
+    )
+
+
+def new_session_secret() -> str:
+    """Create an unpredictable control session identifier."""
+    return daemon_domain.new_secret()
+
+
+def _credential_digest(token: object) -> bytes | None:
+    if not isinstance(token, str) or not 1 <= len(token) <= 256 or '\x00' in token:
+        return None
+    return daemon_domain.secret_digest(token)
+
+
+def _credential_snapshot(registration: DaemonRegistration) -> daemon_domain.ControlCredential:
+    return daemon_domain.ControlCredential(
+        owner_id=registration.owner_id,
+        epoch=registration.epoch,
+        device_id=registration.device_id,
+        credential_expires_at=registration.credential_expires_at,
+        retired_at=registration.retired_at,
+    )
+
+
+async def resolve_control_credential(db: AsyncSession, token: object) -> daemon_domain.ControlCredential | None:
+    digest = _credential_digest(token)
+    if digest is None:
+        return None
+    registration = await daemon_crud.find_registration_by_credential_hash(db, digest)
+    if registration is None:
+        return None
+    return _credential_snapshot(registration)
+
+
+async def lock_control_credential(
+    db: AsyncSession,
+    *,
+    token: object,
+    device_id: str,
+    device_epoch: int,
+) -> daemon_domain.LockedControlCredential | daemon_domain.Refusal | None:
+    digest = _credential_digest(token)
+    if digest is None:
+        return None
+    found = await daemon_crud.find_registration_by_credential_hash(db, digest)
+    if found is None:
+        return None
+    await accounts_service.lock_accounts(db, [found.owner_id])
+    owner = await daemon_crud.read_owner(db, found.owner_id, lock=True)
+    registration = await daemon_crud.find_registration_by_credential_hash(db, digest, lock=True)
+    if owner is None or registration is None:
+        return None
+    now = now_utc()
+    if now >= registration.credential_expires_at:
+        return daemon_domain.Refusal('auth_expired')
+    if registration.retired_at is not None:
+        return daemon_domain.Refusal('stale_epoch')
+    if registration.device_id != device_id or registration.epoch != device_epoch:
+        return daemon_domain.Refusal('stale_epoch')
+    return daemon_domain.LockedControlCredential(
+        owner_id=registration.owner_id,
+        epoch=registration.epoch,
+        now=now,
+    )
+
+
+async def mark_protocol_update_required(db: AsyncSession, credential: daemon_domain.LockedControlCredential) -> None:
+    registration = await daemon_crud.read_registration(db, credential.owner_id, credential.epoch, lock=True)
+    if registration is not None:
+        registration.update_reason = 'protocol'
+        await db.flush()
+
+
+async def start_control_session(
+    db: AsyncSession,
+    credential: daemon_domain.LockedControlCredential,
+    *,
+    session_id: str,
+    daemon_version: str,
+    capabilities: list[str],
+    compatible: bool,
+    now: datetime,
+) -> None:
+    registration = await daemon_crud.read_registration(db, credential.owner_id, credential.epoch, lock=True)
+    if registration is None:
+        raise ContractFailureError('INTERNAL')
+    registration.update_reason = None if compatible else 'capability'
+    if compatible and registration.first_hello_at is None:
+        registration.first_hello_at = now
+    row = await daemon_crud.read_session(db, credential.owner_id, credential.epoch, lock=True)
+    if row is None:
+        row = user_model.DaemonSession(
+            owner_id=credential.owner_id,
+            epoch=credential.epoch,
+            session_id=session_id,
+            daemon_version=daemon_version,
+            capabilities=list(capabilities),
+            compatible=compatible,
+            started_at=now,
+            closed_at=None,
+        )
+        daemon_crud.insert_session(db, row)
+    else:
+        row.session_id = session_id
+        row.daemon_version = daemon_version
+        row.capabilities = list(capabilities)
+        row.compatible = compatible
+        row.started_at = now
+        row.closed_at = None
+    await db.flush()
+
+
+async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> daemon_domain.SessionSnapshot | None:
+    row = await daemon_crud.read_session(db, owner_id, epoch)
+    if row is None:
+        return None
+    return daemon_domain.SessionSnapshot(
+        session_id=row.session_id,
+        capabilities=tuple(row.capabilities),
+        compatible=row.compatible,
+        closed_at=row.closed_at,
     )

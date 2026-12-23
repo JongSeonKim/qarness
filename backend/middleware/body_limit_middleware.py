@@ -74,6 +74,13 @@ class RequestBodyLimitMiddleware:
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:  # ruff:ignore[complex-structure]
+        if scope['type'] == 'websocket':
+            limit = self._path_limit(scope.get('path', ''))
+            if limit is not None:
+                await self._limit_websocket(scope, receive, send, limit)
+                return
+            await self.app(scope, receive, send)
+            return
         limit = self._path_limit(scope.get('path', '')) if scope['type'] == 'http' else None
         if limit is None:
             await self.app(scope, receive, send)
@@ -119,6 +126,22 @@ class RequestBodyLimitMiddleware:
             return
         if overflowed and not response_started:
             await self._refuse(scope, send)
+
+    async def _limit_websocket(self, scope: Scope, receive: Receive, send: Send, limit: int) -> None:
+        """Close a WebSocket carrying a frame larger than the route's byte limit."""
+
+        async def limited_receive() -> Message:
+            message = await receive()
+            if message['type'] == 'websocket.receive':
+                payload = message.get('bytes') or b''
+                text = message.get('text')
+                size = max(len(payload), len(text.encode('utf-8')) if text is not None else 0)
+                if size > limit:
+                    await send({'type': 'websocket.close', 'code': 1009})
+                    return {'type': 'websocket.disconnect', 'code': 1009}
+            return message
+
+        await self.app(scope, limited_receive, send)
 
     def _path_limit(self, path: str) -> int | None:
         """Resolve a configured limit for a concrete path or route template."""

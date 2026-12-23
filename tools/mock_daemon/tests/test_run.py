@@ -1,0 +1,441 @@
+import json
+import tempfile
+import threading
+import time
+import unittest
+
+from pathlib import Path
+from typing import Any, Self
+from unittest.mock import patch
+
+import websockets.sync.server
+
+from fake_controller import FakeController, control_response, load_fixture
+from qarness_mock_daemon import constants
+from qarness_mock_daemon import run as run_module
+from qarness_mock_daemon.errors import MockDaemonError
+from qarness_mock_daemon.run import run
+from qarness_mock_daemon.state import load_state, profile_paths, write_scene, write_state
+
+_TOKEN = 'secret-device-token'
+_HELLO_SAMPLES = load_fixture('registration-browser.json')['samples']
+
+
+def _registration(origin: str) -> dict[str, Any]:
+    return {
+        'controller_id': _HELLO_SAMPLES['controller_id'],
+        'account_ref': _HELLO_SAMPLES['account_ref'],
+        'device_id': 'D2',
+        'device_epoch': 8,
+        'access_token': _TOKEN,
+        'token_type': 'Bearer',
+        'expires_at': '2027-01-22T01:00:21.000Z',
+    }
+
+
+class _FakeWebSocketServer:
+    def __init__(self, handler: Any | None = None) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.authorizations: list[str | None] = []
+        self.handler = handler
+        self._lock = threading.Lock()
+        self.server = websockets.sync.server.serve(
+            self._handle,
+            '127.0.0.1',
+            0,
+            compression=None,
+        )
+        self.port = self.server.socket.getsockname()[1]
+        self.origin = f'ws://127.0.0.1:{self.port}'.replace('ws://', 'http://')
+        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def _handle(self, connection: Any) -> None:
+        authorization = connection.request.headers.get('Authorization')
+        try:
+            for message in connection:
+                payload = json.loads(message)
+                with self._lock:
+                    self.requests.append(payload)
+                    self.authorizations.append(authorization)
+                response = self.handler(payload) if self.handler is not None else control_response(payload)
+                connection.send(json.dumps(response))
+        except websockets.exceptions.ConnectionClosed:
+            return
+
+    @property
+    def http_origin(self) -> str:
+        return self.origin
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self._thread.join(timeout=2.0)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc_info: object) -> None:
+        self.close()
+
+    def wait_for(self, predicate: Any, timeout: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                snapshot = list(self.requests)
+            if predicate(snapshot):
+                return True
+            time.sleep(0.01)
+        return False
+
+
+class RunTest(unittest.TestCase):
+    """Exercise the run command against fake HTTP and WebSocket controllers."""
+
+    def setUp(self) -> None:
+        self._home = tempfile.TemporaryDirectory()
+        self.home = Path(self._home.name)
+        self.paths = profile_paths('run', home=self.home)
+
+    def tearDown(self) -> None:
+        self._home.cleanup()
+
+    def _write_profile(self, origin: str, *, scene: str = 'normal') -> None:
+        write_state(
+            self.paths,
+            {
+                'server_origin': origin,
+                'device_id': 'D2',
+                'registration': _registration(origin),
+            },
+        )
+        write_scene(self.paths, scene)
+
+    def _run_in_thread(
+        self, stop_event: threading.Event, *, transport: str = 'https'
+    ) -> tuple[threading.Thread, list[BaseException]]:
+        errors: list[BaseException] = []
+
+        def target() -> None:
+            try:
+                run(profile='run', transport=transport, home=self.home, stop_event=stop_event)
+            except BaseException as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=target, daemon=True)
+        thread.start()
+        return thread, errors
+
+    def test_accepted_false_keeps_the_connection_and_sends_more_heartbeats_https(self) -> None:
+        """Keep sending heartbeats and headers after an accepted false HTTP response."""
+        stop = threading.Event()
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.2),
+        ):
+            self._write_profile(controller.origin)
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    heartbeats = [p for p in controller.control_requests if p['op'] == 'session.heartbeat']
+                if len(heartbeats) >= 2:
+                    break
+                time.sleep(0.02)
+            self.assertFalse(thread.is_alive() and errors)
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            self.assertGreaterEqual(len([p for p in controller.control_requests if p['op'] == 'session.heartbeat']), 2)
+            with controller._lock:
+                requests_copy = list(controller.control_requests)
+                headers_copy = list(controller.control_headers)
+            self.assertEqual([p['op'] for p in requests_copy[:3]], ['session.hello', 'tasks.reconcile', 'tasks.claim'])
+            self.assertTrue(all(h == {'Authorization': f'Bearer {_TOKEN}'} for h in headers_copy))
+            self.assertNotIn(_TOKEN, json.dumps(requests_copy))
+            hello = requests_copy[0]
+            self.assertEqual(hello['device_id'], 'D2')
+            self.assertEqual(hello['device_epoch'], 8)
+            self.assertNotIn('session_id', hello)
+            self.assertEqual(hello['body']['capabilities'], ['exec', 'review', 'artifacts'])
+            self.assertEqual(hello['body']['daemon_version'], '0.1.0+mock')
+
+    def test_accepted_false_keeps_the_connection_and_sends_more_heartbeats_wss(self) -> None:
+        """Keep sending heartbeats and headers after an accepted false WSS response."""
+        stop = threading.Event()
+        with (
+            _FakeWebSocketServer() as server,
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.2),
+        ):
+            self._write_profile(server.http_origin)
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: len([p for p in requests if p['op'] == 'session.heartbeat']) >= 2,
+                    timeout=5.0,
+                )
+            )
+            self.assertEqual(errors, [])
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            with server._lock:
+                requests_copy = list(server.requests)
+                authorizations = list(server.authorizations)
+            self.assertEqual([p['op'] for p in requests_copy[:3]], ['session.hello', 'tasks.reconcile', 'tasks.claim'])
+            self.assertTrue(all(a == f'Bearer {_TOKEN}' for a in authorizations))
+            self.assertNotIn(_TOKEN, json.dumps(requests_copy))
+
+    def _stale_session_handler(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if payload['op'] == 'session.heartbeat' and not getattr(self, '_stale_sent', False):
+            self._stale_sent = True
+            return {
+                'protocol_version': 1,
+                'op': payload['op'],
+                'request_id': payload['request_id'],
+                'device_id': payload['device_id'],
+                'device_epoch': payload['device_epoch'],
+                'session_id': payload['session_id'],
+                'ok': False,
+                'error': {'code': 'stale_session', 'retryable': False},
+            }
+        return control_response(payload)
+
+    def test_stale_session_sends_a_new_hello_and_continues(self) -> None:
+        """Reconnect and renegotiate after a stale session refusal."""
+        stop = threading.Event()
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+        ):
+            self._stale_sent = False
+            controller.control_handler = lambda payload: (200, self._stale_session_handler(payload))
+            self._write_profile(controller.origin)
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    ops = [p['op'] for p in controller.control_requests]
+                if len([op for op in ops if op == 'session.hello']) >= 2:
+                    break
+                time.sleep(0.02)
+            stop.set()
+            thread.join(timeout=3.0)
+            with controller._lock:
+                ops = [p['op'] for p in controller.control_requests]
+            self.assertGreaterEqual(ops.count('session.hello'), 2)
+            self.assertEqual(errors, [])
+
+    def test_auth_expired_stops_and_keeps_the_profile(self) -> None:
+        """Stop permanently on auth_expired without erasing the registration."""
+        with FakeController() as controller, patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05):
+            controller.control_handler = lambda payload: (
+                (
+                    200,
+                    {
+                        'protocol_version': 1,
+                        'op': payload['op'],
+                        'request_id': payload['request_id'],
+                        'device_id': payload['device_id'],
+                        'device_epoch': payload['device_epoch'],
+                        **({'session_id': payload['session_id']} if 'session_id' in payload else {}),
+                        'ok': False,
+                        'error': {'code': 'auth_expired', 'retryable': False},
+                    },
+                )
+                if payload['op'] == 'session.heartbeat'
+                else (200, control_response(payload))
+            )
+            self._write_profile(controller.origin)
+            with self.assertRaises(MockDaemonError) as raised:
+                run(profile='run', transport='https', home=self.home)
+            self.assertIn('auth_expired', str(raised.exception))
+            state = load_state(self.paths)
+            self.assertIn('registration', state)
+
+    def test_old_protocol_scene_fails_with_incompatible_version(self) -> None:
+        """Stop permanently when the old-protocol scene is refused."""
+        with FakeController() as controller:
+            self._write_profile(controller.origin, scene='old-protocol')
+            with self.assertRaises(MockDaemonError) as raised:
+                run(profile='run', transport='https', home=self.home)
+            self.assertIn('incompatible_version', str(raised.exception))
+            with controller._lock:
+                hello = controller.control_requests[0]
+            self.assertEqual(hello['op'], 'session.hello')
+            self.assertEqual(hello['protocol_version'], 0)
+
+    def test_stale_epoch_clears_the_stored_registration(self) -> None:
+        """Clear the stored registration when the controller refuses a stale epoch."""
+        with FakeController() as controller:
+            controller.control_handler = lambda payload: (
+                200,
+                {
+                    'protocol_version': 1,
+                    'op': payload['op'],
+                    'request_id': payload['request_id'],
+                    'device_id': payload['device_id'],
+                    'device_epoch': payload['device_epoch'],
+                    'ok': False,
+                    'error': {'code': 'stale_epoch', 'retryable': False},
+                },
+            )
+            self._write_profile(controller.origin)
+            with self.assertRaises(MockDaemonError) as raised:
+                run(profile='run', transport='https', home=self.home)
+            self.assertIn('stale_epoch', str(raised.exception))
+            state = load_state(self.paths)
+            self.assertNotIn('registration', state)
+
+    def test_run_requires_a_stored_registration(self) -> None:
+        """Refuse to run when the profile has no stored registration."""
+        with self.assertRaises(MockDaemonError):
+            run(profile='run', transport='https', home=self.home)
+
+    def test_server_5xx_responses_reconnect_until_success(self) -> None:
+        """Reconnect after 500 and 502 responses instead of stopping permanently."""
+        stop = threading.Event()
+        attempts = {'hello': 0}
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if payload['op'] == 'session.hello':
+                attempts['hello'] += 1
+                if attempts['hello'] == 1:
+                    return 500, {'error': {'code': 'internal', 'retryable': False}}
+                if attempts['hello'] == 2:
+                    return 502, {'error': {'code': 'internal', 'retryable': False}}
+            return 200, control_response(payload)
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+        ):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    count = len(controller.control_requests)
+                if count >= 4:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(thread.is_alive())
+            self.assertEqual(errors, [])
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            self.assertGreaterEqual(attempts['hello'], 3)
+
+    def test_reconcile_stale_session_renegotiates_without_crashing(self) -> None:
+        """Renegotiate when the first reconcile after hello reports stale_session."""
+        stop = threading.Event()
+        state = {'stale_reconcile': False, 'hellos': 0}
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if payload['op'] == 'session.hello':
+                state['hellos'] += 1
+                return 200, control_response(payload)
+            if payload['op'] == 'tasks.reconcile' and not state['stale_reconcile']:
+                state['stale_reconcile'] = True
+                return 200, {
+                    'protocol_version': 1,
+                    'op': payload['op'],
+                    'request_id': payload['request_id'],
+                    'device_id': payload['device_id'],
+                    'device_epoch': payload['device_epoch'],
+                    'session_id': payload['session_id'],
+                    'ok': False,
+                    'error': {'code': 'stale_session', 'retryable': False},
+                }
+            return 200, control_response(payload)
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+        ):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if state['hellos'] >= 2:
+                    break
+                time.sleep(0.02)
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+            self.assertFalse(thread.is_alive())
+            self.assertGreaterEqual(state['hellos'], 2)
+
+    @staticmethod
+    def _stale_reconcile_response(payload: dict[str, Any]) -> dict[str, Any]:
+        response: dict[str, Any] = {
+            'protocol_version': 1,
+            'op': payload['op'],
+            'request_id': payload['request_id'],
+            'device_id': payload['device_id'],
+            'device_epoch': payload['device_epoch'],
+            'ok': False,
+            'error': {'code': 'stale_session', 'retryable': False},
+        }
+        if 'session_id' in payload:
+            response['session_id'] = payload['session_id']
+        return response
+
+    def _assert_stale_reconcile_delays(self, transport: str) -> None:
+        stop = threading.Event()
+        delays: list[float] = []
+
+        def fake_wait(seconds: float, stop_event: threading.Event | None) -> None:
+            delays.append(seconds)
+            if len(delays) >= 3:
+                stop.set()
+
+        def response(payload: dict[str, Any]) -> dict[str, Any]:
+            if payload['op'] == 'tasks.reconcile':
+                return self._stale_reconcile_response(payload)
+            return control_response(payload)
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            return 200, response(payload)
+
+        with (
+            patch.object(run_module, '_wait', fake_wait),
+            patch.object(run_module.random, 'uniform', return_value=1.0),
+        ):
+            if transport == 'https':
+                with FakeController() as controller:
+                    controller.control_handler = handler
+                    self._write_profile(controller.origin)
+                    thread, errors = self._run_in_thread(stop, transport='https')
+                    thread.join(timeout=5.0)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(errors, [])
+            else:
+                with _FakeWebSocketServer(response) as server:
+                    self._write_profile(server.http_origin)
+                    thread, errors = self._run_in_thread(stop, transport='wss')
+                    thread.join(timeout=5.0)
+                    self.assertFalse(thread.is_alive())
+                    self.assertEqual(errors, [])
+        self.assertEqual(delays, [1.0, 2.0, 4.0])
+
+    def test_stale_reconcile_grows_reconnect_delays_https(self) -> None:
+        """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over HTTPS."""
+        self._assert_stale_reconcile_delays('https')
+
+    def test_stale_reconcile_grows_reconnect_delays_wss(self) -> None:
+        """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over WSS."""
+        self._assert_stale_reconcile_delays('wss')
+
+
+if __name__ == '__main__':
+    unittest.main()

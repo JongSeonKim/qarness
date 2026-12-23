@@ -55,6 +55,30 @@ class IssuedToken:
 
 
 @dataclass(frozen=True, slots=True)
+class ControlCredential:
+    owner_id: UUID
+    epoch: int
+    device_id: str
+    credential_expires_at: datetime
+    retired_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class LockedControlCredential:
+    owner_id: UUID
+    epoch: int
+    now: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSnapshot:
+    session_id: str
+    capabilities: tuple[str, ...]
+    compatible: bool
+    closed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class TokenRefused:
     error: str
 

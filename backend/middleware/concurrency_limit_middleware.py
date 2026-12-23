@@ -10,8 +10,9 @@ send again.
 
 Routes that hold their slot while waiting on an external service (object storage)
 declare ``ExternalIoRoute`` and get a class of their own, so a slow
-dependency fills only that class. Lifespan, WebSocket, the health probes, and
-routes declaring ``UncappedRoute`` are never counted.
+dependency fills only that class. WebSocket connections have a separate cap of
+their own for the life of the connection, so they never take HTTP request slots.
+Lifespan, the health probes, and routes declaring ``UncappedRoute`` are never counted.
 """
 
 from __future__ import annotations
@@ -185,9 +186,10 @@ class RequestConcurrencyLimitMiddleware:
         queue_timeout: float,
         external_io_paths: Collection[str],
         uncapped_paths: Collection[str],
+        websocket_limit: int = 64,
     ) -> None:
         self.app = app
-        # (default, external I/O); None when the cap is off.
+        # (default, external I/O); None when the HTTP cap is off.
         self._classes: tuple[_ConcurrencyClass, _ConcurrencyClass] | None = None
         if limit > 0:
             self._classes = (
@@ -196,18 +198,42 @@ class RequestConcurrencyLimitMiddleware:
                     'external_io', limit=external_io_limit, queue_limit=queue_limit, queue_timeout=queue_timeout
                 ),
             )
+        self._websocket: _ConcurrencyClass | None = None
+        if websocket_limit > 0:
+            self._websocket = _ConcurrencyClass('websocket', limit=websocket_limit, queue_limit=0, queue_timeout=0)
         self._external_io_paths = _PathSet(external_io_paths)
         self._uncapped_paths = _PathSet(uncapped_paths)
         self._last_report = time.monotonic()
+        self._websocket_last_report = time.monotonic()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        classes = self._classes
         if (
-            classes is None
-            or scope['type'] != 'http'
+            scope['type'] not in ('http', 'websocket')
             or scope['path'] in PROBE_REQUEST_PATHS
             or scope['path'] in self._uncapped_paths
         ):
+            await self.app(scope, receive, send)
+            return
+
+        if scope['type'] == 'websocket':
+            websocket = self._websocket
+            if websocket is None:
+                await self.app(scope, receive, send)
+                return
+            if not await websocket.enter():
+                self._maybe_report((websocket,), websocket=True)
+                await self._refuse_websocket(send, scope, v1=uses_v1_contract(scope))
+                return
+            started = time.monotonic()
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                websocket.leave(time.monotonic() - started)
+                self._maybe_report((websocket,), websocket=True)
+            return
+
+        classes = self._classes
+        if classes is None:
             await self.app(scope, receive, send)
             return
 
@@ -224,12 +250,18 @@ class RequestConcurrencyLimitMiddleware:
             request_class.leave(time.monotonic() - started)
             self._maybe_report(classes)
 
-    def _maybe_report(self, classes: tuple[_ConcurrencyClass, ...]) -> None:
+    def _maybe_report(self, classes: tuple[_ConcurrencyClass, ...], *, websocket: bool = False) -> None:
         now = time.monotonic()
-        elapsed = now - self._last_report
-        if elapsed < _REPORT_INTERVAL_SECONDS:
-            return
-        self._last_report = now
+        if websocket:
+            elapsed = now - self._websocket_last_report
+            if elapsed < _REPORT_INTERVAL_SECONDS:
+                return
+            self._websocket_last_report = now
+        else:
+            elapsed = now - self._last_report
+            if elapsed < _REPORT_INTERVAL_SECONDS:
+                return
+            self._last_report = now
         for request_class in classes:
             request_class.report(elapsed)
 
@@ -259,3 +291,29 @@ class RequestConcurrencyLimitMiddleware:
             ],
         })
         await send({'type': 'http.response.body', 'body': body})
+
+    @staticmethod
+    async def _refuse_websocket(send: Send, scope: Scope, *, v1: bool = False) -> None:
+        """Refuse a WebSocket upgrade when the request class has no free slot."""
+        if v1:
+            payload: dict[str, object] = {'error': {'code': 'unavailable', 'retryable': True}}
+        else:
+            payload = error_envelope(
+                code=StandardResponseCode.HTTP_503,
+                msg='The server is busy and did not process the request. Please try again shortly',
+            )
+        body = json.encode(payload)
+        if 'websocket.http.response' in scope.get('extensions', {}):
+            await send({
+                'type': 'websocket.http.response.start',
+                'status': StandardResponseCode.HTTP_503,
+                'headers': [
+                    (b'content-type', b'application/json'),
+                    (b'content-length', str(len(body)).encode()),
+                    (b'cache-control', b'no-store'),
+                    (b'retry-after', str(_RETRY_AFTER_SECONDS).encode()),
+                ],
+            })
+            await send({'type': 'websocket.http.response.body', 'body': body})
+            return
+        await send({'type': 'websocket.close', 'code': 1008})
