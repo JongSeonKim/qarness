@@ -5,7 +5,15 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from backend.app.user.domain.errors import AccountEmailInUseError, AccountLockBusyError
-from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, AgentProfile, RolePermission
+from backend.app.user.model import (
+    Account,
+    AccountPermission,
+    AccountProject,
+    AccountRole,
+    AgentProfile,
+    DaemonOwner,
+    RolePermission,
+)
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -26,7 +34,13 @@ async def has_active_admin(db: AsyncSession) -> bool:
     return bool(await db.scalar(select(admins.exists())))
 
 
-async def insert_human(db: AsyncSession, account: Account, role: AccountRole, profiles: list[AgentProfile]) -> None:
+async def insert_human(
+    db: AsyncSession,
+    account: Account,
+    role: AccountRole,
+    profiles: list[AgentProfile],
+    daemon_owner: DaemonOwner,
+) -> None:
     db.add(account)
     try:
         await db.flush()
@@ -37,6 +51,8 @@ async def insert_human(db: AsyncSession, account: Account, role: AccountRole, pr
         raise AccountEmailInUseError from None
     db.add(role)
     db.add_all(profiles)
+    db.add(daemon_owner)
+    await db.flush()
 
 
 async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> Account | None:

@@ -83,6 +83,7 @@ class CatalogSetup:
             'ToolChange': _TOOL | {'expectedRevision': 1},
             'CaseInput': _CASE,
             'CaseChange': _CASE | {'expectedRevision': 1, 'steps': [_STEP | {'stepNo': 1}]},
+            'Approval': {'expectedGeneration': 0},
         }.get(input_schema)
         return method, API + path.format(projectId=self.project_id, id=item_id), body
 
@@ -707,7 +708,7 @@ async def test_project_reader_hides_unassigned_project_before_use_case(
     use_case.assert_not_awaited()
 
 
-_WRITE_PATHS = [
+_UUID_WRITE_PATHS = [
     (row[0], row[2]) for row in CASES['catalog_routes'] if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
 ] + [
     ('POST C/users/{id}/temporary-password', None),
@@ -717,6 +718,11 @@ _WRITE_PATHS = [
     ('POST C/rounds/{id}/cases', 'AddCases'),
     ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees'),
 ]
+_OPAQUE_WRITE_PATHS = [
+    ('POST C/daemon/pairings/{id}/approve', 'Approval'),
+    ('POST C/daemon/pairings/{id}/cancel', None),
+]
+_WRITE_PATHS = [*_UUID_WRITE_PATHS, *_OPAQUE_WRITE_PATHS]
 
 
 def test_write_path_validation_vectors_cover_registered_routes() -> None:
@@ -737,7 +743,7 @@ def test_write_path_validation_vectors_cover_registered_routes() -> None:
     assert vectors == paths
 
 
-@pytest.mark.parametrize(('operation', 'input_schema'), _WRITE_PATHS)
+@pytest.mark.parametrize(('operation', 'input_schema'), _UUID_WRITE_PATHS)
 async def test_write_path_validation_before_session_authentication(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
@@ -761,3 +767,17 @@ async def test_write_path_validation_before_session_authentication(
                 malformed = '/'.join([*parts[:index], 'not-a-uuid', *parts[index + 1 :]])
                 result = await client.request(method, malformed, headers=headers, json=body)
                 assert_contract_error(result, 422, 'INVALID_PAYLOAD')
+
+
+@pytest.mark.parametrize(('operation', 'input_schema'), _OPAQUE_WRITE_PATHS)
+async def test_opaque_write_path_defers_id_validation_until_authentication(
+    setup: CatalogSetup, operation: str, input_schema: str | None
+) -> None:
+    """Pairing request IDs are opaque strings, so an unauthenticated call reports the missing session first."""
+    method, url, body = setup.request(operation, input_schema)
+    async with client_for_console() as client:
+        assert_contract_error(
+            await client.request(method, url, headers=ORIGIN_HEADER, json=body),
+            401,
+            'SESSION_EXPIRED',
+        )

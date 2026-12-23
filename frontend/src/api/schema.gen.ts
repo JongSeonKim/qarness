@@ -197,6 +197,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/daemon/pairings/{pairing_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Daemon Pairing */
+        get: operations["read_daemon_pairing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/daemon/pairings/{pairing_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Daemon Pairing */
+        post: operations["approve_daemon_pairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/daemon/pairings/{pairing_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Daemon Pairing */
+        post: operations["cancel_daemon_pairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/audit-events": {
         parameters: {
             query?: never;
@@ -646,6 +697,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/registrations/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare Registration */
+        post: operations["prepare_registration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Authorize Browser Login */
+        post: operations["authorize_browser_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange Authorization Code */
+        post: operations["exchange_authorization_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Device Code Login */
+        post: operations["start_device_code_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -684,6 +803,149 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** Approval */
+        Approval: {
+            /** Expectedgeneration */
+            expectedGeneration: number;
+        };
+        /** ApprovalCallback */
+        ApprovalCallback: {
+            /** Action */
+            action: string;
+            fields: components["schemas"]["CallbackFields"];
+        };
+        /** ApprovalCancelled */
+        ApprovalCancelled: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            phase: "cancelled";
+            /** Name */
+            name: string;
+        };
+        /** ApprovalConflict */
+        ApprovalConflict: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            phase: "registration_conflict";
+            /** Name */
+            name: string;
+            /** Os */
+            os: string;
+            /** Arch */
+            arch: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            currentDevice: components["schemas"]["PreviousDevice"];
+        };
+        /** ApprovalProgress */
+        ApprovalProgress: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            phase: "activated" | "approved" | "connecting" | "disconnected" | "failed" | "reconnect_required" | "update_required";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "initial" | "replacement" | "resume";
+            /** Name */
+            name: string;
+            /** Replaces */
+            replaces: ("other_device" | "same_device" | "disconnected") | null;
+            /** Previousname */
+            previousName: string | null;
+            /** Expiresat */
+            expiresAt: string | null;
+            /** Generation */
+            generation: number | null;
+            /** Reason */
+            reason: ("expired" | "changed") | null;
+        };
+        /** ApprovalPrompt */
+        ApprovalPrompt: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            phase: "awaiting_approval";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "initial" | "replacement" | "resume";
+            /** Name */
+            name: string;
+            /** Os */
+            os: string;
+            /** Arch */
+            arch: string;
+            /**
+             * Checkedat
+             * Format: date-time
+             */
+            checkedAt: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /** Generation */
+            generation: number;
+            previousDevice: components["schemas"]["PreviousDevice"] | null;
+            /** Replaces */
+            replaces: ("other_device" | "same_device" | "disconnected") | null;
+            /** Running */
+            running: number;
+            /** Waiting */
+            waiting: number;
+            /** Reviewing */
+            reviewing: number;
+            /** Waitingreview */
+            waitingReview: number;
+        };
+        /** ApprovalResult */
+        ApprovalResult: {
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "approved" | "cancelled";
+            callback: components["schemas"]["ApprovalCallback"] | null;
+        };
+        /** ApprovalUnavailable */
+        ApprovalUnavailable: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            phase: "resume_unavailable";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "not_registered" | "revoked";
+            /** Name */
+            name: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+        };
+        ApprovalView: components["schemas"]["ApprovalPrompt"] | components["schemas"]["ApprovalConflict"] | components["schemas"]["ApprovalUnavailable"] | components["schemas"]["ApprovalProgress"] | components["schemas"]["ApprovalCancelled"];
         /** ApproveProposal */
         ApproveProposal: {
             /**
@@ -691,6 +953,13 @@ export interface components {
              * @enum {string}
              */
             decision: "approve";
+        };
+        /** ApprovedCallbackFields */
+        ApprovedCallbackFields: {
+            /** State */
+            state: string;
+            /** Code */
+            code: string;
         };
         /** Assignee */
         Assignee: {
@@ -709,7 +978,7 @@ export interface components {
          * AuditEvent
          * @enum {string}
          */
-        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "tc_category_created" | "tc_category_renamed" | "tc_category_deleted" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "session_conflict" | "defaults_saved" | "defaults_applied" | "install_guide_url_changed" | "round_assignees_changed" | "proposal_approved" | "proposal_rejected";
+        AuditEvent: "first_admin_created" | "user_created" | "password_reset_admin" | "password_reset_cli" | "login" | "password_changed" | "account_disabled" | "account_enabled" | "role_changed" | "project_access_changed" | "project_created" | "project_updated" | "project_delete_rejected" | "tc_category_created" | "tc_category_renamed" | "tc_category_deleted" | "author_key_issued" | "author_key_rotated" | "author_key_revoked" | "daemon_approved" | "daemon_replaced" | "daemon_revoked" | "defaults_saved" | "install_guide_url_changed" | "round_assignees_changed" | "proposal_approved" | "proposal_rejected";
         /** AuditItem */
         AuditItem: {
             /**
@@ -778,6 +1047,18 @@ export interface components {
              * @constant
              */
             reason: "not_connected";
+        };
+        CallbackFields: components["schemas"]["ApprovedCallbackFields"] | components["schemas"]["CancelledCallbackFields"];
+        /** CancelledCallbackFields */
+        CancelledCallbackFields: {
+            /** State */
+            state: string;
+            /**
+             * Error
+             * @default access_denied
+             * @constant
+             */
+            error: "access_denied";
         };
         /** CaseChange */
         CaseChange: {
@@ -1213,6 +1494,11 @@ export interface components {
             /** Body */
             body: string;
         };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
         /**
          * HealthData
          * @description Public liveness response defined by the E05 contract.
@@ -1325,6 +1611,39 @@ export interface components {
              * @constant
              */
             state: "pending";
+        };
+        /** PrepareResponse */
+        PrepareResponse: {
+            /** Controller Id */
+            controller_id: string;
+            /** Registration Request Id */
+            registration_request_id: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Check Expires At
+             * Format: date-time
+             */
+            check_expires_at: string;
+        };
+        /** PreviousDevice */
+        PreviousDevice: {
+            /** Deviceid */
+            deviceId: string;
+            /** Name */
+            name: string;
+            /** Os */
+            os: string;
+            /** Arch */
+            arch: string;
+            /**
+             * Connection
+             * @enum {string}
+             */
+            connection: "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
         };
         /** ProjectAssignments */
         ProjectAssignments: {
@@ -1841,6 +2160,30 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** TokenResponse */
+        TokenResponse: {
+            /** Controller Id */
+            controller_id: string;
+            /** Account Ref */
+            account_ref: string;
+            /** Device Id */
+            device_id: string;
+            /** Device Epoch */
+            device_epoch: number;
+            /** Access Token */
+            access_token: string;
+            /**
+             * Token Type
+             * @default Bearer
+             * @constant
+             */
+            token_type: "Bearer";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** ToolChange */
         ToolChange: {
             /** Name */
@@ -2077,6 +2420,19 @@ export interface components {
             /** Projectids */
             projectIds: string[];
         };
+        /** ValidationError */
+        ValidationError: {
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
+            /** Input */
+            input?: unknown;
+            /** Context */
+            ctx?: Record<string, never>;
+        };
     };
     responses: never;
     parameters: never;
@@ -2088,13 +2444,25 @@ export type AccessibleProject = components['schemas']['AccessibleProject'];
 export type AddCases = components['schemas']['AddCases'];
 export type AdminCounts = components['schemas']['AdminCounts'];
 export type AppliedRevision = components['schemas']['AppliedRevision'];
+export type Approval = components['schemas']['Approval'];
+export type ApprovalCallback = components['schemas']['ApprovalCallback'];
+export type ApprovalCancelled = components['schemas']['ApprovalCancelled'];
+export type ApprovalConflict = components['schemas']['ApprovalConflict'];
+export type ApprovalProgress = components['schemas']['ApprovalProgress'];
+export type ApprovalPrompt = components['schemas']['ApprovalPrompt'];
+export type ApprovalResult = components['schemas']['ApprovalResult'];
+export type ApprovalUnavailable = components['schemas']['ApprovalUnavailable'];
+export type ApprovalView = components['schemas']['ApprovalView'];
 export type ApproveProposal = components['schemas']['ApproveProposal'];
+export type ApprovedCallbackFields = components['schemas']['ApprovedCallbackFields'];
 export type Assignee = components['schemas']['Assignee'];
 export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
 export type AuditPage = components['schemas']['AuditPage'];
 export type BlockedExecution = components['schemas']['BlockedExecution'];
+export type CallbackFields = components['schemas']['CallbackFields'];
+export type CancelledCallbackFields = components['schemas']['CancelledCallbackFields'];
 export type CaseChange = components['schemas']['CaseChange'];
 export type CaseDetail = components['schemas']['CaseDetail'];
 export type CaseInput = components['schemas']['CaseInput'];
@@ -2127,6 +2495,7 @@ export type EnvironmentView = components['schemas']['EnvironmentView'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
 export type ExecutionView = components['schemas']['ExecutionView'];
 export type Guide = components['schemas']['Guide'];
+export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
 export type InstallOption = components['schemas']['InstallOption'];
 export type Issued = components['schemas']['Issued'];
@@ -2135,6 +2504,8 @@ export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
 export type Pending = components['schemas']['Pending'];
+export type PrepareResponse = components['schemas']['PrepareResponse'];
+export type PreviousDevice = components['schemas']['PreviousDevice'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
 export type ProjectDetail = components['schemas']['ProjectDetail'];
 export type ProjectMember = components['schemas']['ProjectMember'];
@@ -2168,6 +2539,7 @@ export type TargetList = components['schemas']['TargetList'];
 export type TargetListChange = components['schemas']['TargetListChange'];
 export type TargetView = components['schemas']['TargetView'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
+export type TokenResponse = components['schemas']['TokenResponse'];
 export type ToolChange = components['schemas']['ToolChange'];
 export type ToolDetail = components['schemas']['ToolDetail'];
 export type ToolInput = components['schemas']['ToolInput'];
@@ -2180,6 +2552,7 @@ export type UpdateProblem = components['schemas']['UpdateProblem'];
 export type UpdateStatus = components['schemas']['UpdateStatus'];
 export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
+export type ValidationError = components['schemas']['ValidationError'];
 export type $defs = Record<string, never>;
 export interface operations {
     check_health: {
@@ -3118,6 +3491,238 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_daemon_pairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pairing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalView"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    approve_daemon_pairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pairing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Approval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalResult"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    cancel_daemon_pairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pairing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalResult"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -5705,6 +6310,239 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    prepare_registration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepareResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    authorize_browser_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    exchange_authorization_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    start_device_code_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Content Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

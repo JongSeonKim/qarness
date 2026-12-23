@@ -206,6 +206,134 @@ def upgrade() -> None:
     op.create_index('ix_login_failure_email_at', 'login_failure', ['email_key', 'at'])
     op.create_index('ix_login_failure_ip_at', 'login_failure', ['ip_key', 'at'])
     op.create_table(
+        'daemon_owner',
+        sa.Column('owner_id', sa.Uuid(), nullable=False),
+        sa.Column('last_epoch', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('view_version', sa.Integer(), server_default='1', nullable=False),
+        sa.Column('setup_completed_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint('last_epoch >= 0', name='ck_daemon_owner_last_epoch'),
+        sa.CheckConstraint('view_version >= 1', name='ck_daemon_owner_view_version'),
+        sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('owner_id'),
+    )
+    op.create_table(
+        'daemon_pairing',
+        sa.Column('id', sa.Uuid(), nullable=False),
+        sa.Column('intent', sa.Text(), nullable=False),
+        sa.Column('login_method', sa.Text(), nullable=False),
+        sa.Column('device_id', sa.Text(), nullable=False),
+        sa.Column('device_name', sa.Text(), nullable=False),
+        sa.Column('os', sa.Text(), nullable=False),
+        sa.Column('arch', sa.Text(), nullable=False),
+        sa.Column('checked_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('expires_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('owner_id', sa.Uuid(), nullable=True),
+        sa.Column('state', sa.Text(), nullable=False),
+        sa.Column('approved_epoch', sa.Integer(), nullable=True),
+        sa.Column('approved_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('exchanged_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('fail_reason', sa.Text(), nullable=True),
+        sa.Column('epoch', sa.Integer(), nullable=True),
+        sa.Column('resume_of', sa.Uuid(), nullable=True),
+        sa.Column('redirect_uri', sa.Text(), nullable=True),
+        sa.Column('state_value', sa.Text(), nullable=True),
+        sa.Column('code_challenge', sa.Text(), nullable=True),
+        sa.Column('code_hash', sa.LargeBinary(32), nullable=True),
+        sa.Column('code_expires_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('device_code_hash', sa.LargeBinary(32), nullable=True),
+        sa.Column('user_code_hash', sa.LargeBinary(32), nullable=True),
+        sa.Column('last_poll_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('poll_interval', sa.Integer(), server_default='5', nullable=False),
+        sa.CheckConstraint("intent IN ('register', 'replace', 'resume')", name='ck_daemon_pairing_intent'),
+        sa.CheckConstraint("login_method IN ('browser', 'device_code')", name='ck_daemon_pairing_login_method'),
+        sa.CheckConstraint(
+            "state IN ('prepared', 'bound', 'approved', 'completed', 'canceled', 'failed')",
+            name='ck_daemon_pairing_state',
+        ),
+        sa.CheckConstraint(
+            "(state = 'failed' AND fail_reason IN ('expired', 'changed'))"
+            " OR (state <> 'failed' AND fail_reason IS NULL)",
+            name='ck_daemon_pairing_fail_reason',
+        ),
+        sa.CheckConstraint('approved_epoch IS NULL OR approved_epoch >= 0', name='ck_daemon_pairing_approved_epoch'),
+        sa.CheckConstraint('epoch IS NULL OR epoch >= 1', name='ck_daemon_pairing_epoch'),
+        sa.CheckConstraint('poll_interval >= 5', name='ck_daemon_pairing_poll_interval'),
+        sa.CheckConstraint(
+            'code_hash IS NULL OR octet_length(code_hash) = 32', name='ck_daemon_pairing_code_hash_length'
+        ),
+        sa.CheckConstraint(
+            'device_code_hash IS NULL OR octet_length(device_code_hash) = 32',
+            name='ck_daemon_pairing_device_code_hash_length',
+        ),
+        sa.CheckConstraint(
+            'user_code_hash IS NULL OR octet_length(user_code_hash) = 32',
+            name='ck_daemon_pairing_user_code_hash_length',
+        ),
+        sa.ForeignKeyConstraint(['owner_id'], ['account.id']),
+        sa.ForeignKeyConstraint(['resume_of'], ['daemon_pairing.id']),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    op.create_index(
+        'uq_daemon_pairing_code_hash',
+        'daemon_pairing',
+        ['code_hash'],
+        unique=True,
+        postgresql_where=sa.text('code_hash IS NOT NULL'),
+    )
+    op.create_index('ix_daemon_pairing_expires_at', 'daemon_pairing', ['expires_at'])
+    op.create_table(
+        'daemon_registration',
+        sa.Column('owner_id', sa.Uuid(), nullable=False),
+        sa.Column('epoch', sa.Integer(), nullable=False),
+        sa.Column('device_id', sa.Text(), nullable=False),
+        sa.Column('device_name', sa.Text(), nullable=False),
+        sa.Column('os', sa.Text(), nullable=False),
+        sa.Column('arch', sa.Text(), nullable=False),
+        sa.Column('approved_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('credential_hash', sa.LargeBinary(32), nullable=False),
+        sa.Column('credential_expires_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('first_hello_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('update_reason', sa.Text(), nullable=True),
+        sa.Column('retired_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('retire_reason', sa.Text(), nullable=True),
+        sa.CheckConstraint('epoch >= 1', name='ck_daemon_registration_epoch'),
+        sa.CheckConstraint(
+            "update_reason IS NULL OR update_reason IN ('protocol', 'capability')",
+            name='ck_daemon_registration_update_reason',
+        ),
+        sa.CheckConstraint('octet_length(credential_hash) = 32', name='ck_daemon_registration_credential_hash_length'),
+        sa.CheckConstraint(
+            '(retired_at IS NULL AND retire_reason IS NULL) OR (retired_at IS NOT NULL AND retire_reason IS NOT NULL)',
+            name='ck_daemon_registration_retire',
+        ),
+        sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('owner_id', 'epoch'),
+        sa.UniqueConstraint('credential_hash'),
+    )
+    op.create_index(
+        'uq_daemon_registration_active_owner',
+        'daemon_registration',
+        ['owner_id'],
+        unique=True,
+        postgresql_where=sa.text('retired_at IS NULL'),
+    )
+    op.create_table(
+        'daemon_session',
+        sa.Column('owner_id', sa.Uuid(), nullable=False),
+        sa.Column('epoch', sa.Integer(), nullable=False),
+        sa.Column('session_id', sa.Text(), nullable=False),
+        sa.Column('daemon_version', sa.Text(), nullable=False),
+        sa.Column('capabilities', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column('compatible', sa.Boolean(), nullable=False),
+        sa.Column('started_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('closed_at', sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(
+            ['owner_id', 'epoch'], ['daemon_registration.owner_id', 'daemon_registration.epoch'], ondelete='CASCADE'
+        ),
+        sa.PrimaryKeyConstraint('owner_id', 'epoch'),
+        sa.UniqueConstraint('session_id'),
+    )
+    op.create_table(
         'project_deletion',
         sa.Column('project_id', sa.Uuid(), nullable=False),
         sa.Column('project_key', sa.Text(), nullable=False),
@@ -556,6 +684,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    for table in ('daemon_session', 'daemon_registration', 'daemon_pairing', 'daemon_owner'):
+        op.drop_table(table)
     op.drop_table('request_replay')
     for table in ('change', 'stream_head', 'round_assignee', 'round_case', 'qa_round'):
         op.drop_table(table)

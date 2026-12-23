@@ -18,7 +18,7 @@ from starlette.routing import compile_path
 from backend.common.response.contract_error import ContractError
 from backend.common.response.response_code import StandardResponseCode
 from backend.common.response.response_schema import error_envelope
-from backend.middleware.contract_cache_middleware import uses_console_contract
+from backend.middleware.contract_cache_middleware import uses_console_contract, uses_v1_contract
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -147,6 +147,21 @@ class RequestBodyLimitMiddleware:
         Executes before route matching, context initialization, and locale negotiation,
         using default locale formatting and omitting trace context.
         """
+        if uses_v1_contract(scope):
+            payload = {'error': {'code': 'invalid_request', 'retryable': False}}
+            body = json.encode(payload)
+            headers = [
+                (b'content-type', b'application/json'),
+                (b'content-length', str(len(body)).encode()),
+                (b'cache-control', b'no-store'),
+            ]
+            await send({
+                'type': 'http.response.start',
+                'status': StandardResponseCode.HTTP_413,
+                'headers': headers,
+            })
+            await send({'type': 'http.response.body', 'body': body})
+            return
         contract = uses_console_contract(scope, self.contract_prefixes)
         if contract:
             payload = ContractError(

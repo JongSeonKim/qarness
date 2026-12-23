@@ -1,0 +1,380 @@
+{
+  "id": "registration-resume",
+  "title": "토큰 응답 유실과 자격 만료 뒤 같은 등록을 같은 세대로 되찾는다",
+  "stories": [
+    "1.1"
+  ],
+  "contract_version": "1.4.0",
+  "samples": {
+    "controller_id": "C1",
+    "registration_request_id": "P1",
+    "account_ref": "U1",
+    "redirect_uri": "http://127.0.0.1:49152/callback",
+    "state": "example-state",
+    "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    "code": "example-code",
+    "access_token": "example-device-token",
+    "resume_request_id": "P3",
+    "resume_code": "example-resume-code",
+    "resumed_token": "example-resumed-token",
+    "expired_request_id": "P4",
+    "resume_redirect_uri": "http://127.0.0.1:49153/callback",
+    "resume_state": "example-resume-state",
+    "resume_code_verifier": "M25iVXpKU3puUjFaYWg3T1NDTDQtcW1ROUY5YXlwalNoc0hhakxifmZHag",
+    "resume_code_challenge": "qjrzSW9gMiUgpUvqgEPE4_-8swvyCtfOVvg55o5S_es",
+    "unknown_request_id": "P5",
+    "controller_origin": "https://qarness.example"
+  },
+  "steps": [
+    {
+      "id": "prepare",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:00:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${registration_request_id}",
+          "expires_at": "2026-12-23T01:05:00.000Z",
+          "check_expires_at": "2026-12-23T01:05:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "authorize",
+      "at": "2026-12-23T01:00:01.000Z",
+      "from": "browser",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/authorize",
+        "form": {
+          "registration_request_id": "${registration_request_id}",
+          "response_type": "code",
+          "client_id": "agent-daemon",
+          "redirect_uri": "${redirect_uri}",
+          "response_mode": "form_post",
+          "state": "${state}",
+          "code_challenge": "${code_challenge}",
+          "code_challenge_method": "S256"
+        }
+      },
+      "response": {
+        "status": 303
+      }
+    },
+    {
+      "id": "approve",
+      "at": "2026-12-23T01:00:20.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "approve",
+      "note": "연결을 누른다"
+    },
+    {
+      "id": "callback",
+      "at": "2026-12-23T01:00:20.000Z",
+      "from": "browser",
+      "channel": "callback",
+      "request": {
+        "method": "POST",
+        "url": "${redirect_uri}",
+        "form": {
+          "code": "${code}",
+          "state": "${state}"
+        }
+      },
+      "response": {
+        "status": 303,
+        "location": "${controller_origin}/daemon/connect?request=${registration_request_id}"
+      }
+    },
+    {
+      "id": "token-lost",
+      "at": "2026-12-23T01:00:21.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "authorization_code",
+          "client_id": "agent-daemon",
+          "code": "${code}",
+          "redirect_uri": "${redirect_uri}",
+          "code_verifier": "${code_verifier}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "controller_id": "${controller_id}",
+          "account_ref": "${account_ref}",
+          "device_id": "D2",
+          "device_epoch": 8,
+          "access_token": "${access_token}",
+          "token_type": "Bearer",
+          "expires_at": "2027-01-22T01:00:21.000Z"
+        }
+      },
+      "lost": "response"
+    },
+    {
+      "id": "resume-lost",
+      "at": "2026-12-23T01:01:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "resume",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:01:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "previous_request_id": "${registration_request_id}"
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${resume_request_id}",
+          "expires_at": "2026-12-23T01:06:00.000Z",
+          "check_expires_at": "2026-12-23T01:06:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "resume-authorize",
+      "at": "2026-12-23T01:01:01.000Z",
+      "from": "browser",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/authorize",
+        "form": {
+          "registration_request_id": "${resume_request_id}",
+          "response_type": "code",
+          "client_id": "agent-daemon",
+          "redirect_uri": "${resume_redirect_uri}",
+          "response_mode": "form_post",
+          "state": "${resume_state}",
+          "code_challenge": "${resume_code_challenge}",
+          "code_challenge_method": "S256"
+        }
+      },
+      "response": {
+        "status": 303
+      }
+    },
+    {
+      "id": "resume-approve",
+      "at": "2026-12-23T01:01:10.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "approve",
+      "note": "같은 PC의 다시 로그인을 확인한다"
+    },
+    {
+      "id": "resume-callback",
+      "at": "2026-12-23T01:01:10.000Z",
+      "from": "browser",
+      "channel": "callback",
+      "request": {
+        "method": "POST",
+        "url": "${resume_redirect_uri}",
+        "form": {
+          "code": "${resume_code}",
+          "state": "${resume_state}"
+        }
+      },
+      "response": {
+        "status": 303,
+        "location": "${controller_origin}/daemon/connect?request=${resume_request_id}"
+      }
+    },
+    {
+      "id": "resume-token",
+      "at": "2026-12-23T01:01:11.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "authorization_code",
+          "client_id": "agent-daemon",
+          "code": "${resume_code}",
+          "redirect_uri": "${resume_redirect_uri}",
+          "code_verifier": "${resume_code_verifier}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "controller_id": "${controller_id}",
+          "account_ref": "${account_ref}",
+          "device_id": "D2",
+          "device_epoch": 8,
+          "access_token": "${resumed_token}",
+          "token_type": "Bearer",
+          "expires_at": "2027-01-22T01:01:11.000Z"
+        }
+      }
+    },
+    {
+      "id": "resume-expired",
+      "at": "2026-12-23T01:03:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "resume",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:03:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "known_registration": {
+            "controller_id": "${controller_id}",
+            "account_ref": "${account_ref}",
+            "device_epoch": 8
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${expired_request_id}",
+          "expires_at": "2026-12-23T01:08:00.000Z",
+          "check_expires_at": "2026-12-23T01:08:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "resume-unknown",
+      "at": "2026-12-23T01:03:02.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "resume",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:03:02.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "known_registration": {
+            "controller_id": "${controller_id}",
+            "account_ref": "${account_ref}",
+            "device_epoch": 99
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${unknown_request_id}",
+          "expires_at": "2026-12-23T01:08:02.000Z",
+          "check_expires_at": "2026-12-23T01:08:02.000Z"
+        }
+      }
+    },
+    {
+      "id": "resume-unknown-authorize",
+      "at": "2026-12-23T01:03:03.000Z",
+      "from": "browser",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/authorize",
+        "form": {
+          "registration_request_id": "${unknown_request_id}",
+          "response_type": "code",
+          "client_id": "agent-daemon",
+          "redirect_uri": "${resume_redirect_uri}",
+          "response_mode": "form_post",
+          "state": "${resume_state}",
+          "code_challenge": "${resume_code_challenge}",
+          "code_challenge_method": "S256"
+        }
+      },
+      "response": {
+        "status": 303
+      }
+    },
+    {
+      "id": "resume-unknown-closed",
+      "at": "2026-12-23T01:03:10.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "cancel",
+      "note": "로그인한 본인에게 등록이 없다고 알리고 새로 연결하도록 안내한다"
+    },
+    {
+      "id": "resume-unknown-callback",
+      "at": "2026-12-23T01:03:10.000Z",
+      "from": "browser",
+      "channel": "callback",
+      "request": {
+        "method": "POST",
+        "url": "${resume_redirect_uri}",
+        "form": {
+          "error": "access_denied",
+          "state": "${resume_state}"
+        }
+      },
+      "response": {
+        "status": 303,
+        "location": "${controller_origin}/daemon/connect?request=${unknown_request_id}"
+      }
+    }
+  ]
+}

@@ -1,0 +1,500 @@
+{
+  "id": "task-conflict",
+  "title": "다른 지문, 이전 배정, 같은 순번의 다른 진행, 두 번째 종료, 결과에 없는 파일을 거절한다",
+  "stories": [
+    "2.3",
+    "2.4"
+  ],
+  "contract_version": "1.4.0",
+  "samples": {
+    "account_ref": "U1",
+    "session_id": "S1"
+  },
+  "steps": [
+    {
+      "id": "claim",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.claim",
+        "request_id": "claim",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "limit": 1,
+          "held_task_ids": [],
+          "held": []
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.claim",
+        "request_id": "claim",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "assignments": [
+            {
+              "task_id": "T1",
+              "attempt_id": "A1",
+              "dispatch_gen": 2,
+              "job_spec": {
+                "requester_ref": "${account_ref}",
+                "role": "exec",
+                "input": {
+                  "format": "qarness.exec/1",
+                  "case_key": "LOGIN-1",
+                  "title": "로그인 화면을 연다",
+                  "sut": {
+                    "targets": {
+                      "web": "https://sut.example"
+                    },
+                    "version": "1.4.0"
+                  },
+                  "steps": [
+                    {
+                      "step_id": "ST1",
+                      "action": "로그인 화면을 연다",
+                      "expected": "이메일과 암호 입력칸이 보인다",
+                      "artifact_ids": [
+                        "s1-1",
+                        "s1-2",
+                        "s1-t"
+                      ]
+                    },
+                    {
+                      "step_id": "ST2",
+                      "action": "빈 값으로 로그인을 누른다",
+                      "expected": "입력 안내가 보인다",
+                      "artifact_ids": [
+                        "s2-1",
+                        "s2-2",
+                        "s2-t"
+                      ]
+                    }
+                  ]
+                },
+                "provider": "claude_code",
+                "requested_model": "mock-exec",
+                "effort": "medium",
+                "config_version": "PF1:3",
+                "artifacts": [
+                  {
+                    "artifact_id": "s1-1",
+                    "path": "out/s1-1.png"
+                  },
+                  {
+                    "artifact_id": "s1-2",
+                    "path": "out/s1-2.png"
+                  },
+                  {
+                    "artifact_id": "s1-t",
+                    "path": "out/s1-t.txt"
+                  },
+                  {
+                    "artifact_id": "s2-1",
+                    "path": "out/s2-1.png"
+                  },
+                  {
+                    "artifact_id": "s2-2",
+                    "path": "out/s2-2.png"
+                  },
+                  {
+                    "artifact_id": "s2-t",
+                    "path": "out/s2-t.txt"
+                  }
+                ]
+              }
+            }
+          ],
+          "missing": []
+        }
+      }
+    },
+    {
+      "id": "wrong-spec",
+      "at": "2026-12-23T01:00:01.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.start",
+        "request_id": "wrong-spec",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "spec_fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.start",
+        "request_id": "wrong-spec",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "spec_conflict",
+          "retryable": false
+        }
+      },
+      "only": "server"
+    },
+    {
+      "id": "start",
+      "at": "2026-12-23T01:00:02.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.start",
+        "request_id": "start",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "spec_fingerprint": "02d468203584796da0a0a49206d227fef3b84bf9c8555a865edd13471b5c4a82"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.start",
+        "request_id": "start",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "granted": true
+        }
+      }
+    },
+    {
+      "id": "second-grant",
+      "at": "2026-12-23T01:00:03.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.start",
+        "request_id": "second-grant",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "spec_fingerprint": "02d468203584796da0a0a49206d227fef3b84bf9c8555a865edd13471b5c4a82"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.start",
+        "request_id": "second-grant",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "granted": false,
+          "reason": "already_granted"
+        }
+      },
+      "only": "server"
+    },
+    {
+      "id": "running",
+      "at": "2026-12-23T01:00:04.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.progress",
+        "request_id": "running",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "seq": 3,
+          "state": "running",
+          "stage": "execute",
+          "producer": "daemon",
+          "observed_at": "2026-12-23T01:00:04.000Z",
+          "started_at": "2026-12-23T01:00:04.000Z",
+          "applied_config_version": "PF1:3"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.progress",
+        "request_id": "running",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "seq": 3
+        }
+      }
+    },
+    {
+      "id": "same-seq-other-body",
+      "at": "2026-12-23T01:00:04.500Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.progress",
+        "request_id": "same-seq-other-body",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "seq": 3,
+          "state": "running",
+          "stage": "execute",
+          "producer": "daemon",
+          "observed_at": "2026-12-23T01:00:04.500Z",
+          "started_at": "2026-12-23T01:00:04.000Z",
+          "applied_config_version": "PF1:3"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.progress",
+        "request_id": "same-seq-other-body",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "conflict",
+          "retryable": false
+        }
+      },
+      "only": "server"
+    },
+    {
+      "id": "old-dispatch",
+      "at": "2026-12-23T01:00:05.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.progress",
+        "request_id": "old-dispatch",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 1,
+          "seq": 4,
+          "state": "running",
+          "stage": "execute",
+          "producer": "daemon",
+          "observed_at": "2026-12-23T01:00:05.000Z",
+          "started_at": "2026-12-23T01:00:04.000Z",
+          "applied_config_version": "PF1:3"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.progress",
+        "request_id": "old-dispatch",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "stale_dispatch",
+          "retryable": false
+        }
+      },
+      "only": "server"
+    },
+    {
+      "id": "result",
+      "at": "2026-12-23T01:00:20.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.result",
+        "request_id": "result",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "seq": 5,
+          "state": "succeeded",
+          "stage": "execute",
+          "producer": "claude_code",
+          "observed_at": "2026-12-23T01:00:20.000Z",
+          "role": "exec",
+          "started_at": "2026-12-23T01:00:04.000Z",
+          "termination": "confirmed",
+          "reason": null,
+          "requested_model": "mock-exec",
+          "observed_model": "mock-exec",
+          "model_source": "provider_event",
+          "applied_config_version": "PF1:3",
+          "output": {
+            "format": "qarness.exec-result/1",
+            "verdict": "PASS",
+            "summary": "[모의] 두 단계가 기대와 같다",
+            "steps": [
+              {
+                "step_id": "ST1",
+                "status": "passed",
+                "observed": "[모의] 입력칸 두 개가 보인다",
+                "evidence_kinds": [
+                  "screenshot"
+                ],
+                "artifact_ids": [
+                  "s1-1"
+                ]
+              },
+              {
+                "step_id": "ST2",
+                "status": "passed",
+                "observed": "[모의] 입력 안내가 보인다",
+                "evidence_kinds": [
+                  "screenshot"
+                ],
+                "artifact_ids": [
+                  "s2-1"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.result",
+        "request_id": "result",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "seq": 5
+        }
+      }
+    },
+    {
+      "id": "other-result",
+      "at": "2026-12-23T01:00:21.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "tasks.result",
+        "request_id": "other-result",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "seq": 6,
+          "state": "failed",
+          "stage": "execute",
+          "producer": "claude_code",
+          "observed_at": "2026-12-23T01:00:21.000Z",
+          "role": "exec",
+          "started_at": "2026-12-23T01:00:04.000Z",
+          "termination": "confirmed",
+          "reason": "output_invalid",
+          "requested_model": "mock-exec",
+          "observed_model": "mock-exec",
+          "model_source": "provider_event",
+          "applied_config_version": "PF1:3",
+          "output": {}
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "tasks.result",
+        "request_id": "other-result",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "result_conflict",
+          "retryable": false
+        }
+      },
+      "only": "server"
+    },
+    {
+      "id": "begin-unused",
+      "at": "2026-12-23T01:00:22.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "artifacts.begin",
+        "request_id": "begin-unused",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "task_id": "T1",
+          "attempt_id": "A1",
+          "dispatch_gen": 2,
+          "artifact_id": "s1-2",
+          "upload_id": "UP9",
+          "size_bytes": 8
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "artifacts.begin",
+        "request_id": "begin-unused",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "conflict",
+          "retryable": false
+        }
+      },
+      "only": "server"
+    }
+  ]
+}

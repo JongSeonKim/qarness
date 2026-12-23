@@ -71,5 +71,6 @@ async def add_human(
             user_model.AgentProfile(id=uuid4(), owner_id=account_id, kind='tc_default', name='실행 기본'),
             user_model.AgentProfile(id=uuid4(), owner_id=account_id, kind='review_default', name='검토 기본'),
         ],
+        user_model.DaemonOwner(owner_id=account_id),
     )
     return account_id

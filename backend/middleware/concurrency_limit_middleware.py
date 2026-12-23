@@ -30,6 +30,7 @@ from backend.common.log import log
 from backend.common.response.response_code import StandardResponseCode
 from backend.common.response.response_schema import error_envelope
 from backend.core.path_conf import PROBE_REQUEST_PATHS
+from backend.middleware.contract_cache_middleware import uses_v1_contract
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -214,7 +215,7 @@ class RequestConcurrencyLimitMiddleware:
         request_class = external_io if scope['path'] in self._external_io_paths else default
         if not await request_class.enter():
             self._maybe_report(classes)
-            await self._refuse(send)
+            await self._refuse(send, v1=uses_v1_contract(scope))
             return
         started = time.monotonic()
         try:
@@ -233,18 +234,20 @@ class RequestConcurrencyLimitMiddleware:
             request_class.report(elapsed)
 
     @staticmethod
-    async def _refuse(send: Send) -> None:
+    async def _refuse(send: Send, *, v1: bool = False) -> None:
         """Send the 503 refusal of a request that never reached the application.
 
         Executes before context initialization and locale negotiation, using default
         locale formatting and omitting trace context.
         """
-        body = json.encode(
-            error_envelope(
+        if v1:
+            payload: dict[str, object] = {'error': {'code': 'unavailable', 'retryable': True}}
+        else:
+            payload = error_envelope(
                 code=StandardResponseCode.HTTP_503,
                 msg='The server is busy and did not process the request. Please try again shortly',
             )
-        )
+        body = json.encode(payload)
         await send({
             'type': 'http.response.start',
             'status': StandardResponseCode.HTTP_503,

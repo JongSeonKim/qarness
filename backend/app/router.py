@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.author.api import router as author
 from backend.app.console.api import router as console
+from backend.app.daemon.api import router as daemon
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -19,3 +20,4 @@ def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
     """
     console.include_routers(app, responses=responses)
     author.include_routers(app, responses=responses)
+    daemon.include_routers(app, responses=responses)

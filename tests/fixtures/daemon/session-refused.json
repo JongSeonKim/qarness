@@ -1,0 +1,599 @@
+{
+  "id": "session-refused",
+  "title": "자격 만료와 지난 세션의 요청을 거절한다. 자격이 만료되면 새 기동과 전송을 멈춘다",
+  "stories": [
+    "1.1",
+    "1.2"
+  ],
+  "contract_version": "1.4.0",
+  "samples": {
+    "session_id": "S1",
+    "next_session_id": "S2"
+  },
+  "steps": [
+    {
+      "id": "hello",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "body": {
+          "daemon_version": "0.1.0+mock",
+          "capabilities": [
+            "exec",
+            "review",
+            "artifacts"
+          ],
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "observed_at": "2026-12-23T01:00:00.000Z"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "ok": true,
+        "body": {
+          "protocol_version": 1,
+          "compatible": true,
+          "reason": null,
+          "session_id": "${session_id}",
+          "server_time": "2026-12-23T01:00:00.200Z",
+          "capabilities": [
+            "exec"
+          ]
+        }
+      }
+    },
+    {
+      "id": "hello-again",
+      "at": "2026-12-23T01:00:30.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello-again",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "body": {
+          "daemon_version": "0.1.0+mock",
+          "capabilities": [
+            "exec",
+            "review",
+            "artifacts"
+          ],
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:30.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:30.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "observed_at": "2026-12-23T01:00:30.000Z"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello-again",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "ok": true,
+        "body": {
+          "protocol_version": 1,
+          "compatible": true,
+          "reason": null,
+          "session_id": "${next_session_id}",
+          "server_time": "2026-12-23T01:00:30.200Z",
+          "capabilities": [
+            "exec"
+          ]
+        }
+      }
+    },
+    {
+      "id": "old-session",
+      "at": "2026-12-23T01:00:31.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "old-session",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 1,
+          "observed_at": "2026-12-23T01:00:31.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:00:31.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:31.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:31.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "old-session",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "stale_session",
+          "retryable": false
+        }
+      }
+    },
+    {
+      "id": "expire",
+      "at": "2026-12-23T01:03:59.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "expire_credential",
+      "note": "서버 시험은 자격의 만료 시각을 지난 시각으로 바꾼다"
+    },
+    {
+      "id": "expired",
+      "at": "2026-12-23T01:04:00.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "expired",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${next_session_id}",
+        "body": {
+          "heartbeat_seq": 1,
+          "observed_at": "2026-12-23T01:04:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:04:00.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:04:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:04:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "expired",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${next_session_id}",
+        "ok": false,
+        "error": {
+          "code": "auth_expired",
+          "retryable": false
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,437 @@
+{
+  "id": "registration-replaced",
+  "title": "새 세대로 교체한 뒤 이전 세대의 신호와 다시 로그인을 거절한다",
+  "stories": [
+    "1.3"
+  ],
+  "contract_version": "1.4.0",
+  "samples": {
+    "controller_id": "C1",
+    "registration_request_id": "P1",
+    "account_ref": "U1",
+    "session_id": "S1",
+    "redirect_uri": "http://127.0.0.1:49152/callback",
+    "state": "example-state",
+    "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    "replace_request_id": "P2",
+    "controller_origin": "https://qarness.example"
+  },
+  "steps": [
+    {
+      "id": "hello",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "body": {
+          "daemon_version": "0.1.0+mock",
+          "capabilities": [
+            "exec",
+            "review",
+            "artifacts"
+          ],
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "observed_at": "2026-12-23T01:00:00.000Z"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "ok": true,
+        "body": {
+          "protocol_version": 1,
+          "compatible": true,
+          "reason": null,
+          "session_id": "${session_id}",
+          "server_time": "2026-12-23T01:00:00.200Z",
+          "capabilities": [
+            "exec"
+          ]
+        }
+      }
+    },
+    {
+      "id": "replace",
+      "at": "2026-12-23T01:00:30.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "replace_with_other_device",
+      "note": "다른 PC의 교체 요청을 승인하고 그 PC가 토큰을 받는다. 새 세대는 9다"
+    },
+    {
+      "id": "old-beat",
+      "at": "2026-12-23T01:00:45.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "old-beat",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 1,
+          "observed_at": "2026-12-23T01:00:45.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:00:45.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:45.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:00:45.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "old-beat",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": false,
+        "error": {
+          "code": "stale_epoch",
+          "retryable": false
+        }
+      }
+    },
+    {
+      "id": "old-resume",
+      "at": "2026-12-23T01:01:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "resume",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:01:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "known_registration": {
+            "controller_id": "${controller_id}",
+            "account_ref": "${account_ref}",
+            "device_epoch": 8
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${registration_request_id}",
+          "expires_at": "2026-12-23T01:06:00.000Z",
+          "check_expires_at": "2026-12-23T01:06:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "old-resume-authorize",
+      "at": "2026-12-23T01:01:01.000Z",
+      "from": "browser",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/authorize",
+        "form": {
+          "registration_request_id": "${registration_request_id}",
+          "response_type": "code",
+          "client_id": "agent-daemon",
+          "redirect_uri": "${redirect_uri}",
+          "response_mode": "form_post",
+          "state": "${state}",
+          "code_challenge": "${code_challenge}",
+          "code_challenge_method": "S256"
+        }
+      },
+      "response": {
+        "status": 303
+      }
+    },
+    {
+      "id": "old-resume-closed",
+      "at": "2026-12-23T01:01:10.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "cancel",
+      "note": "로그인한 본인에게만 이 PC의 등록이 폐기됐다고 알린다. 닫으면 취소로 끝난다"
+    },
+    {
+      "id": "old-resume-callback",
+      "at": "2026-12-23T01:01:10.000Z",
+      "from": "browser",
+      "channel": "callback",
+      "request": {
+        "method": "POST",
+        "url": "${redirect_uri}",
+        "form": {
+          "error": "access_denied",
+          "state": "${state}"
+        }
+      },
+      "response": {
+        "status": 303,
+        "location": "${controller_origin}/daemon/connect?request=${registration_request_id}"
+      }
+    },
+    {
+      "id": "return-as-replace",
+      "at": "2026-12-23T01:02:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "replace",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:02:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${replace_request_id}",
+          "expires_at": "2026-12-23T01:07:00.000Z",
+          "check_expires_at": "2026-12-23T01:07:00.000Z"
+        }
+      }
+    }
+  ]
+}

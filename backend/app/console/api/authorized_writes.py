@@ -19,6 +19,7 @@ from backend.app.console.schema.catalog import (
     ToolChange,
     ToolInput,
 )
+from backend.app.console.schema.daemon_pairing import Approval
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
 from backend.app.console.schema.rounds import AddCases, ReplaceAssignees, RoundCreate
 from backend.app.user.security.session import AuthorizedWrite, authorize_write
@@ -224,3 +225,19 @@ async def _replace_assignees(
 
 
 ReplaceAssigneesWrite = Annotated[AuthorizedWrite[tuple[ReplaceAssignees, str]], Depends(_replace_assignees)]
+
+
+async def _approve_pairing(
+    request: Request, db_sessions: CurrentSessionFactory, pairing_id: str, body: Approval
+) -> AuthorizedWrite[Approval]:
+    return await authorize_write(request, db_sessions, body, human_only=True)
+
+
+async def _cancel_pairing(
+    request: Request, db_sessions: CurrentSessionFactory, pairing_id: str
+) -> AuthorizedWrite[None]:
+    return await authorize_write(request, db_sessions, None, human_only=True)
+
+
+PairingApproveWrite = Annotated[AuthorizedWrite[Approval], Depends(_approve_pairing)]
+PairingCancelWrite = Annotated[AuthorizedWrite[None], Depends(_cancel_pairing)]

@@ -1,0 +1,69 @@
+"""Command line entry point for the standalone mock daemon."""
+
+import argparse
+import sys
+
+from collections.abc import Sequence
+
+from qarness_mock_daemon.connect import connect
+from qarness_mock_daemon.constants import CLI_VERSION, SCENES
+from qarness_mock_daemon.errors import MockDaemonError
+from qarness_mock_daemon.state import (
+    ProfileLock,
+    profile_paths,
+    read_scene,
+    reset_profile,
+    write_scene,
+)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='qarness-mock-daemon',
+        description='Browser-login mock daemon for the qarness PC control contract',
+    )
+    parser.add_argument('--version', action='version', version=CLI_VERSION)
+    commands = parser.add_subparsers(dest='command', required=True)
+    connect_command = commands.add_parser('connect', help='register this PC through the browser login flow')
+    connect_command.add_argument('--server', required=True, help='controller origin')
+    connect_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    scene_command = commands.add_parser('scene', help='read or select the mock scene')
+    scene_command.add_argument('name', nargs='?', choices=SCENES)
+    scene_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    reset_command = commands.add_parser('reset', help='remove local state and scene files')
+    reset_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'connect':
+            result = connect(server=args.server, profile=args.profile)
+            print(result.outcome)
+            return 0
+        if args.command == 'scene':
+            paths = profile_paths(args.profile)
+            if args.name is None:
+                current = read_scene(paths)
+                print('\n'.join(SCENES))
+                print(f'current: {current}')
+                return 0
+            write_scene(paths, args.name)
+            print(f'current: {args.name}')
+            return 0
+        if args.command == 'reset':
+            paths = profile_paths(args.profile)
+            with ProfileLock(paths):
+                reset_profile(paths)
+            print('reset')
+            return 0
+    except MockDaemonError as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        return 1
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

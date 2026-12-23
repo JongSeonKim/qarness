@@ -1,0 +1,1002 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: qarness PC 제어 계약
+description: qarness 서버가 agent-daemon과 모의 대몬에서 받는 등록·인증·제어 메시지의 규격이다. 웹 API는 contract.yaml이 맡는다.
+x-contract-version: 1.4.0
+x-source:
+  repository: agent-daemon-bmad
+  commit: d754668
+  document: Project/initiative-agent-daemon-phase1/arch-spine-agent-daemon-phase1/arch-spine-agent-daemon-phase1.md
+  document_version: 1.1.0
+  protocol_version: 1
+
+# 항목마다 basis를 적는다.
+x-basis:
+  daemon: agent-daemon 설계 v1.1.0에 적힌 값과 규칙. 바꾸려면 양쪽이 합의한다.
+  qarness: 대몬 설계가 컨트롤러에 맡겼거나 qarness 안에서만 쓰는 값. qarness가 바꿀 수 있다.
+  open: 상대편에서 확정하지 않았거나 형식이 적혀 있지 않은 값. 여기 적힌 값은 임시안이며 x-open에서만 고친다.
+
+# 아직 확정되지 않은 값은 모두 여기에 둔다. 서버와 모의 대몬은 이 이름으로 설정 상수를 한 번만 정의한다.
+x-open:
+  values:
+    request_ttl_seconds: {value: 300, ref: 로그인과 연결 1}
+    preflight_max_age_seconds: {value: 60, ref: 로그인과 연결 1, bound: exclusive, note: prepare를 받는 순간의 관측에만 쓴다}
+    preflight_accepted_seconds: {value: 300, ref: 로그인과 연결 1, note: 합의된 변경 예정. 받은 점검은 등록 요청과 함께 끝난다. d754668에는 60초로 적혀 있다}
+    authorization_code_ttl_seconds: {value: 60, ref: 로그인과 연결 2, note: 점검 기한과 별개다}
+    device_code_interval_seconds: {value: 5, ref: 로그인과 연결 2, slow_down_adds: 5}
+    heartbeat_interval_seconds: {value: 15, ref: OQ-4}
+    stale_after_seconds: {value: 45, ref: OQ-4, bound: inclusive}
+    offline_after_seconds: {value: 90, ref: OQ-4, bound: inclusive}
+    readiness_check_interval_seconds: {value: 30, ref: OQ-4}
+    readiness_max_age_seconds: {value: 60, ref: OQ-4, bound: exclusive}
+    clock_skew_seconds: {value: 5, ref: OQ-4, bound: inclusive}
+    response_timeout_seconds: {value: 10, ref: OQ-4}
+    ws_reconnect_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4, jitter: subtract_0_to_20_percent}
+    ws_poll_seconds: {value: 30, ref: OQ-4}
+    https_poll_seconds: {value: 5, ref: OQ-4}
+    reconcile_interval_seconds: {value: 30, ref: OQ-4}
+    slots_per_os_user: {value: 2, ref: OQ-4}
+    slots_per_provider: {value: 1, ref: OQ-4}
+    waiting_per_profile: {value: 4, ref: OQ-4}
+    claim_limit: {value: 1, ref: OQ-4}
+    stop_grace_seconds: {value: 5, ref: OQ-4}
+    stop_confirm_seconds: {value: 5, ref: OQ-4}
+    chunk_bytes: {value: 131072, ref: OQ-4}
+    upload_rounds: {value: 2, ref: OQ-4, note: 최초 한 번과 전체 재전송 한 번}
+    result_retry_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4}
+    artifact_max_bytes: {value: 10485760, ref: 보류한 결정 · E03, note: qarness 임시 상한}
+  formats:
+    start_denied:
+      interim: "ok=true와 body {granted: false, reason}"
+      why: 거절도 기록한 결정이다. 같은 request_id를 다시 보내면 같은 거절을 돌려준다.
+    missing_item:
+      interim: "tasks.claim은 미허가 배정을 assignments로 다시 보내고 허가한 배정만 missing에 K와 start_decision으로 싣는다. tasks.reconcile의 missing은 두 경우를 모두 싣고 명세는 넣지 않는다."
+      why: 명세 복원 경로를 claim 한 곳으로 둔다.
+    unknown_key:
+      interim: 서버가 모르는 보유 키는 decisions에서 뺀다. 대몬은 대답 없는 키의 기동을 막는다.
+    stale_session:
+      interim: "지난 session_id의 요청은 stale_session으로 거절한다. 대몬은 session.hello부터 다시 보낸다."
+    incapable:
+      interim: "프로토콜은 맞고 exec 기능이 없으면 ok=true, compatible=false, reason=capability_missing이다. 세션은 대조에만 쓴다."
+    http_status:
+      interim: "봉투의 op·request_id·device_id·device_epoch을 읽었으면 200과 Response로 답한다. 그 전에 끝나면 PlainError다. 자격이 없거나 모르는 값이면 401, JSON이 아니거나 봉투가 틀리면 400, 큰 본문은 413, 서버 준비 전이나 과부하는 503이다. WebSocket 승격 거절도 PlainError다."
+    version_mismatch:
+      interim: "protocol_version이 1이 아니면 나머지 형식을 보지 않고 ok=false, incompatible_version으로 답한다. 응답의 protocol_version은 서버가 지원하는 1이다."
+    ws_bad_frame:
+      interim: request_id를 읽을 수 없는 프레임은 1008, 큰 프레임은 1009로 연결을 닫는다. 읽을 수 있으면 invalid_request로 답한다.
+    registration_refusal:
+      interim: "prepare는 등록의 존재·폐기·충돌을 알리지 않는다. 로그인한 본인에게 S12가 알리고, 승인 뒤에 바뀌었으면 token이 not_registered·revoked·registration_conflict로 답한다. S12에서 닫으면 access_denied다."
+    login_method_mismatch:
+      interim: 요청의 login_method와 다른 경로로 오면 invalid_request다.
+    loopback_redirect:
+      interim: "http://127.0.0.1:{포트}/callback만 받는다. [::1]과 다른 경로가 필요하면 합의한다."
+    authorize_error:
+      interim: 브라우저가 여는 /v1/auth/authorize의 400도 PlainError다. 안내 화면은 대몬의 로컬 페이지가 맡는다.
+    names:
+      interim: "client_id agent-daemon, StartResult.reason, PlainError의 모양은 qarness가 먼저 정한 값이다."
+    read_size:
+      interim: ReadResult.size_bytes는 조각이 아니라 파일 전체 크기다.
+    closed_assignment:
+      interim: "닫힌 배정의 요청은 x-closed-assignments로 처리한다. resolved를 받은 뒤에도 대몬이 실제 종료를 확인하면 termination_updates를 한 번 보낸다."
+    isolation_reasons:
+      interim: [work_dir_unavailable, ledger_unavailable, process_control_unavailable]
+      why: 확정 목록이 없다. 모르는 코드는 웹에서 undetermined로 바꾼다. ledger_unavailable만 대몬 설계에 나온다.
+    wait_detail:
+      interim: "waiting 진행 보고에 wait_reason과 used·limit을 싣는다. 없어도 받는다."
+    no_effort_model:
+      interim: 네 단계 강도를 하나도 보고하지 않은 모델은 선택 후보에서 뺀다.
+      why: JobSpec.effort가 필수 문자열이고 강도 없는 모델의 표현이 정해지지 않았다.
+    os_arch:
+      interim: 보고한 문자열을 그대로 보존한다. 공백뿐인 값은 device_name과 같이 invalid_request로 거절한다.
+  support_matrix: {ref: OQ-2, interim: 서버는 버전 하한을 두지 않는다. 대몬이 보고한 역할·모델·강도만 믿는다.}
+
+x-qarness-values:
+  device_credential_ttl_days: 30
+  user_code: {alphabet: BCDFGHJKLMNPQRSTVWXZ, length: 8, display: XXXX-XXXX, attempts_per_account_per_minute: 5}
+  prepare_per_ip_per_minute: 10
+  auth_per_ip_per_minute: 60
+  first_hello_seconds: 60
+  control_body_max_bytes: 262144
+  account_ref: account.id
+  controller_id: instance.instance_id
+  recent_requests_per_session: 32
+  upload_temp: {max_concurrent: 4, max_total_bytes: 41943040}
+  step_artifact_slots: {png: 2, txt: 1}
+
+# 웹 이름과 제어 이름의 대응. 서버의 변환 함수 한 곳에서만 쓴다.
+x-mapping:
+  basis: qarness
+  provider: {claude: claude_code, codex: codex}
+  ignored_providers: [agy]
+  role: {tc: exec, review: review}
+  login: {authenticated: authenticated, expired: login_required, signed_out: login_required, unknown: unknown}
+  effort_levels: [low, medium, high, xhigh]
+  effort_null: 접수 때 해당 모델의 default_effort로 바꿔 고정한다. 없으면 접수하지 않는다.
+  config_version: '{profile_id}:{revision}'
+  task_id: job.id
+  attempt_id: {exec: run.id, review: review_attempt.id}
+  upload_state: {declared: pending, uploading: uploading, registered: complete, quarantined: complete, missing: failed}
+  connection: {online: connected, stale: unconfirmed, unknown: unconfirmed, offline: offline}
+
+x-server-capabilities:
+  basis: qarness
+  by_story: {'1.1': [exec], '2.4': [exec, artifacts], E03: [exec, review, artifacts]}
+  not_offered: [deadline_at, mcp_bridge]
+  # 꺼져 있으면 review를 협상하지 않고 검토를 배정·허가하지 않는다. 모의 여부는 보지 않는다.
+  review_setting: {env: REVIEW_DISPATCH_ENABLED, default: false, when_off: not_offered}
+
+x-http:
+  POST /v1/registrations/prepare:
+    {story: '1.1', basis: daemon, auth: none, json: PrepareRequest, responses: {201: PrepareResponse, 400: PlainError, 422: PlainError, 429: PlainError},
+     errors: {400: [invalid_request], 422: [preflight_stale, preflight_not_ready], 429: [rate_limited]},
+     rule: '형식과 점검만 본다. 관측은 60초 미만이고 서버보다 5초 넘게 앞서지 않아야 한다. 계정을 모르므로 등록 상태를 조회하거나 알리지 않는다. 요청 ID는 추측할 수 없는 난수다.'}
+  POST /v1/auth/authorize:
+    {story: '1.1', basis: daemon, auth: none, form: AuthorizeForm, responses: {303: SeeOther, 400: PlainError, 429: PlainError},
+     errors: {400: [invalid_request], 429: [rate_limited]},
+     rule: 'login_method=browser인 요청만 받는다. PKCE 값과 콜백을 요청에 한 번만 묶고 S12로 보낸다. 같은 값의 재전송은 같은 이동을 돌려준다. 쿠키를 읽지 않고 Origin 검사에서 뺀다.'}
+  POST /v1/auth/device:
+    {story: '1.1', basis: daemon, auth: none, form: DeviceForm, responses: {200: DeviceResponse, 400: OAuthError, 429: PlainError},
+     errors: {400: [invalid_request, expired_token], 429: [rate_limited]},
+     rule: login_method=device_code인 요청만 받고 요청마다 한 번 발급한다. expires_in은 요청의 남은 시간을 넘지 않는다.}
+  POST /v1/auth/token:
+    {story: '1.1', basis: daemon, auth: none, form: TokenForm, responses: {200: TokenResponse, 400: OAuthError, 429: PlainError},
+     errors: {400: [invalid_grant, authorization_pending, slow_down, access_denied, expired_token, invalid_request, not_registered, revoked, registration_conflict], 429: [rate_limited]},
+     rule: 'contract.yaml의 exchange_checks 순서로 확인하고 코드 소비, 이전 등록 폐기, 작업 정리, 새 등록, 자격 발급을 한 번에 커밋한다. 하나라도 틀리면 기존 등록과 작업을 바꾸지 않는다. 응답을 잃으면 resume으로 다시 받는다.'}
+  POST /v1/control:
+    {story: '1.1', basis: daemon, auth: bearer, json: Request, responses: {200: Response, 400: PlainError, 401: PlainError, 413: PlainError, 503: PlainError},
+     errors: {400: [invalid_request], 401: [auth_expired], 413: [invalid_request], 503: [unavailable]},
+     rule: 'WSS와 같은 처리기를 쓴다. 등록에 묶인 자격이 만료·폐기됐으면 200과 Response의 auth_expired·stale_epoch다.'}
+  GET /v1/control:
+    {story: '1.1', basis: daemon, auth: bearer, upgrade: websocket, responses: {101: Request, 401: PlainError, 503: PlainError},
+     errors: {401: [auth_expired, stale_epoch], 503: [unavailable]},
+     rule: 텍스트 프레임 하나에 요청 또는 응답 하나를 담는다.}
+  POST /v1/bridge/token:
+    {story: null, basis: daemon, auth: bearer, responses: {}, errors: {},
+     rule: 첫 출시에서는 mcp_bridge를 협상하지 않으므로 구현하지 않는다.}
+
+# 위에 없는 /v1 경로나 메서드로 온 요청. 대몬은 404와 405를 구분하지 않고 다시 보내지 않는다.
+x-http-unmatched: {basis: qarness, story: '1.1', status: [404, 405], body: PlainError, error: invalid_request}
+
+x-http-rules:
+  - {basis: daemon, rule: '코드·검증자·토큰·사용자 코드·기기 코드는 URL, 명령 인자, 로그에 넣지 않는다.'}
+  - {basis: open, rule: 'redirect_uri는 http://127.0.0.1:{포트}/callback만 받는다. 형식이 다르면 어디로도 보내지 않는다.'}
+  - {basis: daemon, rule: '승인하면 콜백에 code와 state를, 취소하면 error=access_denied와 state를 form_post로 보낸다.'}
+  - {basis: daemon, rule: '동일 등록의 재인증은 device_epoch를 유지한다. 교체와 다시 등록은 계정별 세대를 1 올린다.'}
+  - {basis: qarness, rule: '모든 응답에 Cache-Control: no-store를 붙인다.'}
+  - {basis: qarness, rule: '승인은 의사와 예상 세대만 저장하고 토큰 교환이 등록·교체·자격을 확정한다. 자격과 코드는 SHA-256만 저장한다.'}
+  - {basis: qarness, rule: '/v1/*은 정적 웹의 대체 화면보다 먼저 처리한다. 첫 관리자 전이나 격리 검사 실패에서는 503 unavailable이다.'}
+
+# 브라우저 로그인의 마지막 단계에서 대몬의 로컬 수신기가 지킬 규칙이다. 결과 화면은 컨트롤러의 S12가 맡는다.
+x-loopback-callback:
+  basis: open
+  accept: {method: POST, path: /callback, host: '127.0.0.1:{포트}', media: application/x-www-form-urlencoded, form: CallbackForm, max_body_bytes: 8192}
+  # HTTPS 화면이 HTTP 루프백으로 보내는 폼에 Chrome은 Origin을 null로 싣고 WebKit은 컨트롤러 원점을 싣는다.
+  origin: [controller_origin, 'null', absent]
+  state: 이 대몬이 만든 값과 같아야 한다
+  success: {status: 303, location: '{controller_origin}/daemon/connect?request={registration_request_id}', on: [code, access_denied], then: [close_listener, exchange_code_if_present]}
+  location_source: 로그인을 시작할 때 쓴 컨트롤러 원점과 prepare가 준 요청 ID. 콜백의 값은 쓰지 않는다
+  repeated_before_close: 같은 303으로 답하고 코드는 처음 것만 쓴다
+  refused: {status: 400, media: text/plain; charset=utf-8, body: 이 연결 요청을 처리할 수 없습니다. PC에서 연결을 다시 시작하세요., listener: kept, exchange: none}
+  other_path: 404
+  headers: {Cache-Control: no-store, Referrer-Policy: no-referrer, X-Content-Type-Options: nosniff}
+  close_listener_on: [success, request_expired]
+  never: [307, 308, code_in_url, echo_input]
+
+x-operations:
+  session.hello:
+    {from: daemon, story: '1.1', basis: daemon, body: HelloBody, result: HelloResult, errors: [incompatible_version, invalid_request],
+     replay: 새 협상으로 처리한다,
+     rule: 'session_id 없이 보낸다. 성공하면 같은 등록의 이전 세션을 무효로 한다.'}
+  session.heartbeat:
+    {from: daemon, story: '1.2', basis: daemon, body: HeartbeatBody, result: HeartbeatResult, errors: [invalid_request],
+     replay: heartbeat_seq,
+     rule: '현재 세션에서 순번이 커지고 관측이 stale_after_seconds보다 새로울 때만 채택한다. 거절한 표본은 생존 시각과 준비 상태를 바꾸지 않는다. 저장된 순번과 같은 순번은 재전송으로 보고 값을 바꾸지 않은 채 accepted=true로 답한다. 더 작은 순번은 accepted=false다. 1.1부터 1.2 전까지는 공통 검사를 통과한 신호에 저장 없이 accepted=false로 답한다. 연결은 유지한다.'}
+  tasks.claim:
+    {from: daemon, story: '2.3', basis: daemon, body: ClaimBody, result: ClaimResult, errors: [invalid_request],
+     replay: 현재 상태로 다시 계산,
+     rule: '기존 배정을 먼저 대조한다. limit=0이면 새 배정을 만들지 않는다. 1.1부터 2.3 전까지는 빈 목록으로 답한다.'}
+  tasks.start:
+    {from: daemon, story: '2.3', basis: daemon, body: StartBody, result: StartResult, errors: [stale_dispatch, spec_conflict, conflict],
+     replay: 배정별 결정 한 건,
+     rule: '등록·배정·지문·기능·취소·기존 허가·요청자 권한을 한 트랜잭션에서 검사하고 배정마다 한 번만 허가한다. 같은 요청 ID에 같은 결정을 돌려주는 것은 허가 뒤 진행이나 종료 보고가 없는 열린 배정뿐이다. 대몬은 응답을 잃은 허가로 기동하지 않는다.'}
+  tasks.reconcile:
+    {from: daemon, story: '2.3', basis: daemon, body: ReconcileBody, result: ReconcileResult, errors: [invalid_request, conflict],
+     replay: 현재 상태로 다시 계산,
+     rule: '허가를 새로 내주지 않는다. 1.1부터 2.3 전까지는 빈 목록으로 답한다. termination_updates와 resolved는 2.5에서 더한다.'}
+  tasks.cancel:
+    {from: server, story: '2.5', basis: daemon, body: TaskKey, result: CancelResult, errors: [stale_dispatch],
+     replay: request_id,
+     rule: '취소 의사를 먼저 저장하고 열린 WS로만 알린다. 응답은 수신 확인이며 종료 확인이 아니다.'}
+  tasks.progress:
+    {from: daemon, story: '2.4', basis: daemon, body: ProgressBody, result: Accepted, errors: [stale_dispatch, conflict, invalid_request],
+     replay: seq,
+     rule: '순번과 본문 해시를 배정에 저장한다. 허가 전 보고도 같다. 더 큰 순번만 반영한다. 같은 순번의 같은 본문은 같은 수락, 다른 본문은 conflict다. 더 작은 순번과 종료를 수락한 뒤의 진행은 반영하지 않고 같은 형식으로 수락한다.'}
+  tasks.result:
+    {from: daemon, story: '2.3', basis: daemon, body: ResultBody, result: Accepted, errors: [stale_dispatch, result_conflict, invalid_request],
+     replay: 배정별 종료 한 건,
+     rule: '2.3은 기동 없이 끝난 종료(termination=not_started)만 받는다. 실행 결과는 2.4, 종료 미확인은 2.5부터다. 배정마다 한 건을 저장한다. 허가 전 종료도 같다. 같은 결과에는 같은 수락 응답을, 다른 결과에는 result_conflict를 준다. 종료 보고와 업무 판정을 나눠 저장한다. output 형식이 틀려도 종료 사실은 수락하고 업무 결과만 무효로 둔다.'}
+  artifacts.begin:
+    {from: daemon, story: '2.4', basis: daemon, body: BeginBody, result: UploadState, errors: [stale_dispatch, artifact_not_declared, conflict, capability_missing, invalid_request, unavailable],
+     replay: upload_id,
+     rule: '종료 결과를 수락한 열린 배정에서 결과에 적힌 자리만 받는다. 나머지는 x-artifact-slots를 따른다. 임시 공간이 차면 unavailable이다. 새 upload_id는 끝나지 않은 이전 회차를 버린다.'}
+  artifacts.chunk:
+    {from: daemon, story: '2.4', basis: open, body: ChunkBody, result: ChunkResult, errors: [stale_dispatch, conflict, invalid_request],
+     replay: 없음,
+     rule: '0부터 순서대로 받는다. 순서가 다르거나 중복된 조각은 conflict이며 이어 붙이지 않는다. 임시 파일을 잃은 회차도 conflict다. 같은 요청 ID의 재전송도 예외가 아니다. 조각의 응답을 잃은 대몬은 status를 확인하고 새 upload_id로 처음부터 보낸다.'}
+  artifacts.finish:
+    {from: daemon, story: '2.4', basis: daemon, body: FinishBody, result: UploadState, errors: [stale_dispatch, conflict],
+     replay: upload_id,
+     rule: '전체 바이트 수를 확인하고 원본 SHA-256을 서버가 계산한다. 비밀 검사와 격리는 완료 뒤 서버가 맡는다.'}
+  artifacts.status:
+    {from: daemon, story: '2.4', basis: daemon, body: ArtifactKey, result: UploadState, errors: [stale_dispatch, artifact_not_declared],
+     replay: 조회,
+     rule: 단절 뒤 완료 여부부터 확인한다.}
+  artifacts.fail:
+    {from: daemon, story: '2.4', basis: daemon, body: FailBody, result: UploadState, errors: [stale_dispatch, artifact_not_declared, conflict],
+     replay: 파일별 한 건,
+     rule: 완료한 파일은 실패로 바꾸지 않는다. 결과에 적히지 않은 자리는 x-artifact-slots를 따른다.}
+  artifacts.read:
+    {from: daemon, story: E03, basis: daemon, body: ReadBody, result: ReadResult, errors: [stale_dispatch, evidence_unavailable, capability_missing, invalid_request],
+     replay: 조회,
+     rule: '매 요청에서 검토 배정, 원 실행, 승인한 참조, 요청자의 현재 권한을 다시 확인한다.'}
+
+# 서버가 모든 제어 요청에 이 순서로 적용한다. 앞 단계에서 끝나면 상태를 바꾸지 않는다.
+# 1.1부터 모든 연산에 적용한다. 처리가 뒤 스토리에 있는 연산도 만료된 자격은 auth_expired, 지난 세션은 stale_session이다.
+x-processing-order:
+  - {basis: daemon, check: Bearer 자격과 만료, error: auth_expired}
+  - {basis: daemon, check: 자격에 묶인 device_id·device_epoch와 현재 등록, error: stale_epoch}
+  - {basis: daemon, check: protocol_version이 1인지, error: incompatible_version, only: [session.hello]}
+  - {basis: daemon, check: 본문 형식과 중복 키, error: invalid_request}
+  - {basis: open, check: 현재 session_id, error: stale_session, except: [session.hello]}
+  - {basis: daemon, check: 연산에 필요한 협상 기능, error: capability_missing, only: [artifacts.begin, artifacts.chunk, artifacts.finish, artifacts.status, artifacts.fail, artifacts.read]}
+  - {basis: daemon, check: 열린 배정 K. 닫힌 배정은 x-closed-assignments를 따른다, error: stale_dispatch}
+  - {basis: daemon, check: 같은 요청 ID의 본문 일치와 연산별 replay, error: conflict}
+
+# 작업의 역할에 필요한 기능은 배정을 읽어야 안다. tasks.start가 granted=false, reason=capability_missing으로 거절한다.
+# 닫힌 배정은 두 가지다.
+# 결과로 닫힘: 종료 결과를 받고 업무 판정이나 종결과 결과에 적힌 파일의 정리를 마쳤다. 허가 전 취소의 종료를 받은 것도 여기에 든다.
+# 서버가 닫음: 결과를 기다리지 않고 정리 기록, 재배정, 검토 보류, 회차 확정으로 끝냈다.
+x-closed-assignments:
+  basis: qarness
+  tasks.start: stale_dispatch. 저장된 허가도 돌려주지 않는다
+  tasks.progress: stale_dispatch. 결과로 닫힌 배정이면 반영하지 않고 수락한다
+  tasks.result: 이미 수락한 것과 같은 결과면 같은 수락 응답, 그 밖에는 stale_dispatch
+  artifacts: stale_dispatch. 완료 직전에도 다시 확인한다. 결과로 닫힌 배정은 x-artifact-slots를 따른다
+  tasks.reconcile: 서버가 닫은 배정은 resolved=true로 답한다
+  termination_updates: 실제 종료 확인만 한 번 저장하고 termination_update_accepted와 resolved로 답한다. Run과 점유는 바꾸지 않는다
+  canceled_before_grant: 취소하면 Run은 바로 끝난다. 배정은 cancel_requested를 알리고 tasks.result(canceled, not_started) 한 건을 받은 뒤 닫는다. 그사이 tasks.start는 granted=false, reason=canceled다
+
+# JobSpec.artifacts는 쓸 수 있는 자리다. 서버는 그중 종료 결과에 적힌 자리만 기다린다.
+# 표의 값은 응답의 UploadState.state 또는 오류 코드다. stored는 저장된 상태, process는 연산별 규칙이다.
+x-artifact-slots:
+  basis: qarness
+  used_when: {termination: confirmed, output: valid_exec_output, listed_in: steps.artifact_ids}
+  seal_waits_for: used
+  settled: [registered, quarantined, missing]
+  before_result: {artifacts.begin: conflict, artifacts.chunk: conflict, artifacts.finish: conflict, artifacts.status: pending, artifacts.fail: conflict}
+  used:
+    open: {artifacts.begin: process, artifacts.chunk: process, artifacts.finish: process, artifacts.status: stored, artifacts.fail: process}
+    closed_by_result: {artifacts.begin: conflict, artifacts.chunk: conflict, artifacts.finish: stored, artifacts.status: stored, artifacts.fail: process}
+  # 결과에 없는 자리는 배정이 열려 있든 결과로 닫혔든 같다. 행을 만들지 않고 누락으로 세지 않는다.
+  unused: {artifacts.begin: conflict, artifacts.chunk: conflict, artifacts.finish: conflict, artifacts.status: failed, artifacts.fail: failed}
+
+x-errors:
+  invalid_request: {basis: daemon, retryable: false}
+  conflict: {basis: daemon, retryable: false}
+  stale_epoch: {basis: daemon, retryable: false, daemon_action: 자격을 지우고 대기 기록을 격리한다}
+  stale_dispatch: {basis: daemon, retryable: false, daemon_action: 해당 기록을 격리한다}
+  spec_conflict: {basis: daemon, retryable: false}
+  result_conflict: {basis: daemon, retryable: false}
+  auth_expired: {basis: daemon, retryable: false, daemon_action: 새 기동과 전송을 멈추고 재인증을 안내한다}
+  incompatible_version: {basis: daemon, retryable: false}
+  capability_missing: {basis: daemon, retryable: false}
+  artifact_not_declared: {basis: daemon, retryable: false}
+  evidence_unavailable: {basis: daemon, retryable: false}
+  preflight_stale: {basis: daemon, retryable: false}
+  preflight_not_ready: {basis: daemon, retryable: false}
+  not_registered: {basis: daemon, retryable: false}
+  revoked: {basis: daemon, retryable: false}
+  registration_conflict: {basis: daemon, retryable: false}
+  invalid_grant: {basis: daemon, retryable: false}
+  authorization_pending: {basis: daemon, retryable: true}
+  slow_down: {basis: daemon, retryable: true}
+  access_denied: {basis: daemon, retryable: false}
+  expired_token: {basis: daemon, retryable: false}
+  stale_session: {basis: open, retryable: false}
+  unavailable: {basis: qarness, retryable: true}
+  rate_limited: {basis: qarness, retryable: true}
+
+# 대몬이 보고한 상태를 서버 작업과 Run에 반영하는 규칙.
+x-task-states:
+  basis: daemon
+  server: [queued, assigned, start_granted, running, terminal]
+  progress: [waiting, start_pending, starting, running, stopping]
+  terminal: [rejected, canceled, expired, failed, timed_out, succeeded, start_unknown, outcome_unknown]
+  not_started_reasons: {canceled: [cancel], expired: [deadline], failed: [grant_lost, config_mismatch, spawn_failed]}
+  needs_review: [start_unknown, outcome_unknown]
+  redispatch: 허가 전에만 dispatch_gen을 올려 같은 시도를 다시 배정한다
+x-run-effects:
+  basis: qarness
+  start_granted: {run: running, occupancy: hold}
+  succeeded_confirmed: {run: 업무 결과와 파일 대조 뒤 recorded, occupancy: release}
+  not_started: {run: aborted, occupancy: release, note: 기동 0회로 끝난 시도도 자동으로 다시 넣지 않는다}
+  stopped_confirmed: {run: 파일 대조 뒤 aborted, occupancy: release}
+  failed_confirmed: {run: 파일 대조 뒤 aborted, occupancy: release}
+  unconfirmed: {run: 종료 미확인 유지, occupancy: hold}
+
+# daemon-examples/*.json을 실행할 때의 비교 규칙. 나머지 값은 그대로 비교한다.
+x-example-compare:
+  basis: qarness
+  format_only: [observed_at, isolation_observed_at, started_at, server_time, expires_at, check_expires_at, expires_in]
+  bind: [request_id, device_id, upload_id, 예시의 이름표 값]
+  increasing: [seq, heartbeat_seq]
+  daemon_own: [device_name, os, arch, daemon_version, capabilities, isolation, providers, capacity, producer, observed_model, model_source, output, size_bytes, data_base64]
+
+$defs:
+  Token: {type: string, minLength: 1, maxLength: 256}
+  RequestId: {$ref: '#/$defs/Token'}
+  Counter: {type: integer, minimum: 1, maximum: 9007199254740991}
+  Bytes: {type: integer, minimum: 0}
+  Time: {type: string, format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'}
+  Fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+  Role: {enum: [exec, review]}
+  Provider: {enum: [claude_code, codex, agy]}
+  Effort: {type: string, minLength: 1}
+  Reason: {type: [string, 'null'], minLength: 1, maxLength: 128}
+  Capability: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}
+  Error:
+    type: object
+    additionalProperties: false
+    required: [code, retryable]
+    properties:
+      code: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}
+      retryable: {type: boolean}
+  PlainError:
+    description: 등록 요청과, 제어 봉투를 읽기 전에 끝난 요청의 오류다.
+    type: object
+    additionalProperties: false
+    required: [error]
+    properties: {error: {$ref: '#/$defs/Error'}}
+  OAuthError:
+    type: object
+    additionalProperties: false
+    required: [error]
+    properties: {error: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}}
+  SeeOther: {description: 본문 없이 Location으로 S12를 연다., type: 'null'}
+
+  Isolation:
+    type: object
+    additionalProperties: false
+    required: [mode, ready, reason]
+    properties:
+      mode: {const: process}
+      ready: {type: boolean}
+      reason: {$ref: '#/$defs/Reason'}
+    if: {properties: {ready: {const: true}}}
+    then: {properties: {reason: {type: 'null'}}}
+    else: {properties: {reason: {type: string}}}
+  PrepareRequest:
+    type: object
+    additionalProperties: false
+    required: [intent, login_method, device_id, device_name, os, arch, observed_at, isolation]
+    properties:
+      intent: {enum: [register, replace, resume]}
+      login_method: {enum: [browser, device_code]}
+      device_id: {$ref: '#/$defs/Token'}
+      device_name: {type: string, minLength: 1, maxLength: 64, pattern: '\S'}
+      os: {type: string, minLength: 1, maxLength: 64, pattern: '\S'}
+      arch: {type: string, minLength: 1, maxLength: 64, pattern: '\S'}
+      observed_at: {$ref: '#/$defs/Time'}
+      isolation: {$ref: '#/$defs/Isolation'}
+      known_registration:
+        type: object
+        additionalProperties: false
+        required: [controller_id, account_ref, device_epoch]
+        properties:
+          controller_id: {$ref: '#/$defs/Token'}
+          account_ref: {$ref: '#/$defs/Token'}
+          device_epoch: {$ref: '#/$defs/Counter'}
+      previous_request_id: {$ref: '#/$defs/Token'}
+    if: {properties: {intent: {const: resume}}}
+    then: {oneOf: [{required: [known_registration]}, {required: [previous_request_id]}]}
+    else: {not: {anyOf: [{required: [known_registration]}, {required: [previous_request_id]}]}}
+  PrepareResponse:
+    type: object
+    additionalProperties: false
+    required: [controller_id, registration_request_id, expires_at, check_expires_at]
+    properties:
+      controller_id: {$ref: '#/$defs/Token'}
+      registration_request_id: {$ref: '#/$defs/Token'}
+      expires_at: {$ref: '#/$defs/Time'}
+      check_expires_at: {$ref: '#/$defs/Time'}
+  AuthorizeForm:
+    type: object
+    additionalProperties: false
+    required: [registration_request_id, response_type, client_id, redirect_uri, response_mode, state, code_challenge, code_challenge_method]
+    properties:
+      registration_request_id: {$ref: '#/$defs/Token'}
+      response_type: {const: code}
+      client_id: {const: agent-daemon}
+      redirect_uri: {$ref: '#/$defs/RedirectUri'}
+      response_mode: {const: form_post}
+      state: {$ref: '#/$defs/Token'}
+      code_challenge: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      code_challenge_method: {const: S256}
+  RedirectUri: {type: string, pattern: '^http://127\.0\.0\.1:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/callback$'}
+  CallbackForm:
+    description: 서버가 승인 또는 취소 뒤 브라우저를 통해 루프백 주소로 보내는 폼이다. 대몬의 응답은 x-loopback-callback이다.
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [code, state]
+        properties: {code: {$ref: '#/$defs/Token'}, state: {$ref: '#/$defs/Token'}}
+      - type: object
+        additionalProperties: false
+        required: [error, state]
+        properties: {error: {const: access_denied}, state: {$ref: '#/$defs/Token'}}
+  DeviceForm:
+    type: object
+    additionalProperties: false
+    required: [client_id, registration_request_id]
+    properties:
+      client_id: {const: agent-daemon}
+      registration_request_id: {$ref: '#/$defs/Token'}
+  DeviceResponse:
+    type: object
+    additionalProperties: false
+    required: [device_code, user_code, verification_uri, expires_in]
+    properties:
+      device_code: {$ref: '#/$defs/Token'}
+      user_code: {type: string, pattern: '^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$'}
+      verification_uri: {type: string, format: uri, pattern: '^https?://[^?#]+$'}
+      expires_in: {type: integer, minimum: 1}
+      interval: {type: integer, minimum: 1}
+  TokenForm:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [grant_type, client_id, code, redirect_uri, code_verifier]
+        properties:
+          grant_type: {const: authorization_code}
+          client_id: {const: agent-daemon}
+          code: {$ref: '#/$defs/Token'}
+          redirect_uri: {$ref: '#/$defs/RedirectUri'}
+          code_verifier: {type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$'}
+      - type: object
+        additionalProperties: false
+        required: [grant_type, client_id, device_code]
+        properties:
+          grant_type: {const: 'urn:ietf:params:oauth:grant-type:device_code'}
+          client_id: {const: agent-daemon}
+          device_code: {$ref: '#/$defs/Token'}
+  TokenResponse:
+    type: object
+    additionalProperties: false
+    required: [controller_id, account_ref, device_id, device_epoch, access_token, token_type, expires_at]
+    properties:
+      controller_id: {$ref: '#/$defs/Token'}
+      account_ref: {$ref: '#/$defs/Token'}
+      device_id: {$ref: '#/$defs/Token'}
+      device_epoch: {$ref: '#/$defs/Counter'}
+      access_token: {$ref: '#/$defs/Token'}
+      token_type: {const: Bearer}
+      expires_at: {$ref: '#/$defs/Time'}
+
+  Request:
+    type: object
+    additionalProperties: false
+    required: [protocol_version, op, request_id, device_id, device_epoch, body]
+    properties:
+      protocol_version: {const: 1}
+      op: {enum: [session.hello, session.heartbeat, tasks.claim, tasks.start, tasks.reconcile, tasks.cancel, tasks.progress, tasks.result, artifacts.begin, artifacts.chunk, artifacts.finish, artifacts.status, artifacts.fail, artifacts.read]}
+      request_id: {$ref: '#/$defs/RequestId'}
+      device_id: {$ref: '#/$defs/Token'}
+      device_epoch: {$ref: '#/$defs/Counter'}
+      session_id: {$ref: '#/$defs/Token'}
+      body: {type: object}
+    if: {properties: {op: {const: session.hello}}}
+    then: {not: {required: [session_id]}}
+    else: {required: [session_id]}
+  Response:
+    type: object
+    additionalProperties: false
+    required: [protocol_version, op, request_id, device_id, device_epoch, ok]
+    properties:
+      protocol_version: {const: 1}
+      op: {type: string}
+      request_id: {$ref: '#/$defs/RequestId'}
+      device_id: {$ref: '#/$defs/Token'}
+      device_epoch: {$ref: '#/$defs/Counter'}
+      session_id: {$ref: '#/$defs/Token'}
+      ok: {type: boolean}
+      body: {type: object}
+      error: {$ref: '#/$defs/Error'}
+    if: {properties: {ok: {const: true}}}
+    then: {required: [body], not: {required: [error]}}
+    else: {required: [error], not: {required: [body]}}
+
+  RoleReady:
+    type: object
+    additionalProperties: false
+    required: [role, ready, reason]
+    properties:
+      role: {$ref: '#/$defs/Role'}
+      ready: {type: boolean}
+      reason: {$ref: '#/$defs/Reason'}
+    if: {properties: {ready: {const: true}}}
+    then: {properties: {reason: {type: 'null'}}}
+    else: {properties: {reason: {type: string}}}
+  ModelReport:
+    type: object
+    additionalProperties: false
+    required: [id, roles, efforts]
+    properties:
+      id: {type: string, minLength: 1, maxLength: 128}
+      roles: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Role'}}
+      efforts: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Effort'}}
+      default_effort: {$ref: '#/$defs/Effort', description: 실측으로 확인한 efforts 원소일 때만 보낸다.}
+  ProviderReport:
+    type: object
+    additionalProperties: false
+    required: [provider, installed, version, login, observed_at, reason, models, roles]
+    properties:
+      provider: {$ref: '#/$defs/Provider'}
+      installed: {type: boolean}
+      version: {type: [string, 'null'], minLength: 1, maxLength: 80}
+      login: {enum: [authenticated, expired, signed_out, unknown]}
+      observed_at: {$ref: '#/$defs/Time'}
+      reason: {$ref: '#/$defs/Reason'}
+      models: {type: array, maxItems: 100, items: {$ref: '#/$defs/ModelReport'}}
+      roles: {type: array, maxItems: 2, items: {$ref: '#/$defs/RoleReady'}}
+    allOf:
+      - if: {properties: {installed: {const: false}}}
+        then: {properties: {version: {type: 'null'}, models: {maxItems: 0}}}
+      - if: {properties: {installed: {const: true}, login: {const: unknown}}}
+        then: {properties: {reason: {const: login_unknown}}}
+  HelloBody:
+    type: object
+    additionalProperties: false
+    required: [daemon_version, capabilities, isolation, providers, observed_at]
+    properties:
+      daemon_version: {type: string, minLength: 1, maxLength: 80}
+      capabilities: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Capability'}}
+      isolation: {$ref: '#/$defs/Isolation'}
+      providers: {type: array, maxItems: 3, items: {$ref: '#/$defs/ProviderReport'}}
+      observed_at: {$ref: '#/$defs/Time'}
+  HelloResult:
+    type: object
+    additionalProperties: false
+    required: [protocol_version, compatible, reason, session_id, server_time, capabilities]
+    properties:
+      protocol_version: {const: 1}
+      compatible: {type: boolean}
+      reason: {$ref: '#/$defs/Reason'}
+      session_id: {$ref: '#/$defs/Token'}
+      server_time: {$ref: '#/$defs/Time'}
+      capabilities: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Capability'}}
+    if: {properties: {compatible: {const: true}}}
+    then: {properties: {reason: {type: 'null'}}}
+    else: {properties: {reason: {type: string}}}
+  Usage:
+    type: object
+    additionalProperties: false
+    required: [used, limit]
+    properties: {used: {$ref: '#/$defs/Bytes'}, limit: {$ref: '#/$defs/Bytes'}}
+  HeartbeatBody:
+    type: object
+    additionalProperties: false
+    required: [heartbeat_seq, observed_at, isolation, isolation_observed_at, providers, capacity]
+    properties:
+      heartbeat_seq: {$ref: '#/$defs/Counter'}
+      observed_at: {$ref: '#/$defs/Time'}
+      isolation: {$ref: '#/$defs/Isolation'}
+      isolation_observed_at: {$ref: '#/$defs/Time'}
+      providers: {$ref: '#/$defs/HelloBody/properties/providers'}
+      capacity:
+        type: object
+        additionalProperties: false
+        required: [pc, providers]
+        properties:
+          pc: {$ref: '#/$defs/Usage'}
+          providers:
+            type: array
+            maxItems: 3
+            items:
+              type: object
+              additionalProperties: false
+              required: [provider, used, limit]
+              properties: {provider: {$ref: '#/$defs/Provider'}, used: {$ref: '#/$defs/Bytes'}, limit: {$ref: '#/$defs/Bytes'}}
+  HeartbeatResult:
+    type: object
+    additionalProperties: false
+    required: [heartbeat_seq, accepted, server_time]
+    properties:
+      heartbeat_seq: {$ref: '#/$defs/Counter'}
+      accepted: {type: boolean}
+      server_time: {$ref: '#/$defs/Time'}
+
+  TaskKey:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen]
+    properties: &key
+      task_id: {$ref: '#/$defs/Token'}
+      attempt_id: {$ref: '#/$defs/Token'}
+      dispatch_gen: {$ref: '#/$defs/Counter'}
+  JobSpec:
+    type: object
+    additionalProperties: false
+    required: [requester_ref, input, provider, requested_model, effort, config_version]
+    properties:
+      requester_ref: {$ref: '#/$defs/Token'}
+      role: {$ref: '#/$defs/Role', description: 생략하면 exec다. 지문은 exec를 채운 뒤 계산한다. qarness는 항상 명시한다.}
+      input: {type: object, description: 대몬은 해석하지 않는다. qarness 형식은 ExecInput과 ReviewInput이다.}
+      provider: {$ref: '#/$defs/Provider'}
+      requested_model: {type: string, minLength: 1, maxLength: 128}
+      effort: {$ref: '#/$defs/Effort'}
+      config_version: {$ref: '#/$defs/Token'}
+      source_attempt: {$ref: '#/$defs/TaskKey'}
+      evidence_refs: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}}
+      deadline_at: {$ref: '#/$defs/Time'}
+      mcp_bridge:
+        type: object
+        additionalProperties: false
+        required: [service_ref, tools]
+        properties: {service_ref: {$ref: '#/$defs/Token'}, tools: {type: array, uniqueItems: true, items: {type: string}}}
+      artifacts:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [artifact_id, path]
+          properties:
+            artifact_id: {$ref: '#/$defs/Token'}
+            path: {type: string, pattern: '^(?!/)(?!.*(^|/)\.\.(/|$))[^\\]+$'}
+    if: {required: [role], properties: {role: {const: review}}}
+    then: {required: [source_attempt, evidence_refs]}
+    else: {not: {anyOf: [{required: [source_attempt]}, {required: [evidence_refs]}]}}
+  HeldTask:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, state, seq, spec_fingerprint]
+    properties:
+      <<: *key
+      state: {$ref: '#/$defs/DaemonState'}
+      seq: {$ref: '#/$defs/Counter'}
+      spec_fingerprint: {$ref: '#/$defs/Fingerprint'}
+  DaemonState: {enum: [waiting, start_pending, starting, running, stopping, rejected, canceled, expired, failed, timed_out, succeeded, start_unknown, outcome_unknown]}
+  HeldIds: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}}
+  StartDecision: {enum: [not_seen, granted, denied]}
+  MissingTask:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, start_decision]
+    properties:
+      <<: *key
+      start_decision: {$ref: '#/$defs/StartDecision'}
+  ClaimBody:
+    type: object
+    additionalProperties: false
+    required: [limit, held_task_ids, held]
+    properties:
+      limit: {type: integer, minimum: 0, maximum: 1}
+      held_task_ids: {$ref: '#/$defs/HeldIds'}
+      held: {type: array, items: {$ref: '#/$defs/HeldTask'}}
+  ClaimResult:
+    type: object
+    additionalProperties: false
+    required: [assignments, missing]
+    properties:
+      assignments:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [task_id, attempt_id, dispatch_gen, job_spec]
+          properties:
+            <<: *key
+            job_spec: {$ref: '#/$defs/JobSpec'}
+      missing: {type: array, items: {$ref: '#/$defs/MissingTask'}}
+  StartBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, spec_fingerprint]
+    properties:
+      <<: *key
+      spec_fingerprint: {$ref: '#/$defs/Fingerprint'}
+  StartResult:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [granted]
+        properties: {granted: {const: true}}
+      - type: object
+        additionalProperties: false
+        required: [granted, reason]
+        properties:
+          granted: {const: false}
+          reason: {enum: [canceled, already_granted, capability_missing, not_permitted]}
+  TerminationUpdate:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, result_seq, termination, observed_at]
+    properties:
+      <<: *key
+      result_seq: {$ref: '#/$defs/Counter'}
+      termination: {const: confirmed}
+      observed_at: {$ref: '#/$defs/Time'}
+  ReconcileBody:
+    type: object
+    additionalProperties: false
+    required: [held_task_ids, held]
+    properties:
+      held_task_ids: {$ref: '#/$defs/HeldIds'}
+      held: {type: array, items: {$ref: '#/$defs/HeldTask'}}
+      termination_updates: {type: array, minItems: 1, items: {$ref: '#/$defs/TerminationUpdate'}}
+  Decision:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, start_request_id, start_decision, cancel_requested, accepted_result_seq]
+    properties:
+      <<: *key
+      start_request_id: {oneOf: [{$ref: '#/$defs/RequestId'}, {type: 'null'}]}
+      start_decision: {$ref: '#/$defs/StartDecision'}
+      cancel_requested: {type: boolean}
+      accepted_result_seq: {oneOf: [{$ref: '#/$defs/Counter'}, {type: 'null'}]}
+      termination_update_accepted: {const: true}
+      resolved: {const: true}
+    if: {properties: {start_decision: {const: not_seen}}}
+    then: {properties: {start_request_id: {type: 'null'}}}
+    else: {properties: {start_request_id: {type: string}}}
+  ReconcileResult:
+    type: object
+    additionalProperties: false
+    required: [decisions, missing]
+    properties:
+      decisions: {type: array, items: {$ref: '#/$defs/Decision'}}
+      missing: {type: array, items: {$ref: '#/$defs/MissingTask'}}
+  CancelResult:
+    type: object
+    additionalProperties: false
+    required: [received]
+    properties: {received: {const: true}, status: {const: already_terminal}}
+
+  Stage: {enum: [prepare, execute, review, stop, report]}
+  Producer: {enum: [daemon, claude_code, codex, agy]}
+  ProgressBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, seq, state, stage, producer, observed_at]
+    properties:
+      <<: *key
+      seq: {$ref: '#/$defs/Counter'}
+      state: {enum: [waiting, start_pending, starting, running, stopping]}
+      stage: {$ref: '#/$defs/Stage'}
+      producer: {$ref: '#/$defs/Producer'}
+      observed_at: {$ref: '#/$defs/Time'}
+      started_at: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]}
+      reason: {$ref: '#/$defs/Reason'}
+      wait_reason: {enum: [pc_full, provider_full]}
+      used: {$ref: '#/$defs/Bytes'}
+      limit: {$ref: '#/$defs/Bytes'}
+      applied_config_version: {oneOf: [{$ref: '#/$defs/Token'}, {type: 'null'}]}
+    if: {properties: {state: {const: running}}}
+    then: {required: [started_at, applied_config_version], properties: {started_at: {type: string}, applied_config_version: {type: string}}}
+  EvidenceAccess:
+    type: object
+    additionalProperties: false
+    required: [evidence_ref, status, source]
+    properties:
+      evidence_ref: {$ref: '#/$defs/Token'}
+      status: {enum: [read, unconfirmed]}
+      source: {enum: [provider_event, tool_result, null]}
+    if: {properties: {status: {const: read}}}
+    then: {properties: {source: {type: string}}}
+    else: {properties: {source: {type: 'null'}}}
+  ResultBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, seq, state, stage, producer, observed_at, role, started_at, termination, reason, requested_model, observed_model, model_source, applied_config_version, output]
+    properties:
+      <<: *key
+      seq: {$ref: '#/$defs/Counter'}
+      state: {enum: [rejected, canceled, expired, failed, timed_out, succeeded, start_unknown, outcome_unknown]}
+      stage: {$ref: '#/$defs/Stage'}
+      producer: {$ref: '#/$defs/Producer'}
+      observed_at: {$ref: '#/$defs/Time'}
+      role: {$ref: '#/$defs/Role'}
+      started_at: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]}
+      termination: {enum: [not_started, confirmed, unconfirmed]}
+      reason: {$ref: '#/$defs/Reason'}
+      requested_model: {type: string, minLength: 1, maxLength: 128}
+      observed_model: {type: [string, 'null'], minLength: 1, maxLength: 128}
+      model_source: {enum: [provider_event, unconfirmed]}
+      applied_config_version: {oneOf: [{$ref: '#/$defs/Token'}, {type: 'null'}]}
+      output: {type: object}
+      evidence_access: {type: array, items: {$ref: '#/$defs/EvidenceAccess'}}
+    allOf:
+      - if: {properties: {termination: {const: not_started}}}
+        then:
+          properties:
+            state: {enum: [rejected, canceled, expired, failed]}
+            started_at: {type: 'null'}
+            applied_config_version: {type: 'null'}
+            observed_model: {type: 'null'}
+            model_source: {const: unconfirmed}
+      - if: {properties: {state: {enum: [rejected, expired]}}}
+        then: {properties: {termination: {const: not_started}, reason: {type: string}}}
+      - if: {properties: {state: {enum: [start_unknown, outcome_unknown]}}}
+        then: {properties: {termination: {const: unconfirmed}}}
+      - if: {properties: {state: {const: succeeded}}}
+        then: {properties: {termination: {const: confirmed}, reason: {type: 'null'}, applied_config_version: {type: string}, started_at: {type: string}}}
+      - if: {properties: {model_source: {const: unconfirmed}}}
+        then: {properties: {observed_model: {type: 'null'}}}
+        else: {properties: {observed_model: {type: string}}}
+      - if: {properties: {role: {const: exec}}}
+        then: {not: {required: [evidence_access]}}
+  Accepted:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, seq]
+    properties:
+      <<: *key
+      seq: {$ref: '#/$defs/Counter'}
+
+  ArtifactKey:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, artifact_id]
+    properties: &artifact
+      <<: *key
+      artifact_id: {$ref: '#/$defs/Token'}
+  BeginBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, artifact_id, upload_id, size_bytes]
+    properties:
+      <<: *artifact
+      upload_id: {$ref: '#/$defs/Token'}
+      size_bytes: {type: integer, minimum: 0, maximum: 10485760}
+  ChunkBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, artifact_id, upload_id, index, data_base64]
+    properties:
+      <<: *artifact
+      upload_id: {$ref: '#/$defs/Token'}
+      index: {$ref: '#/$defs/Bytes'}
+      data_base64: {type: string, contentEncoding: base64, maxLength: 174764}
+  ChunkResult:
+    type: object
+    additionalProperties: false
+    required: [artifact_id, upload_id, index]
+    properties: {artifact_id: {$ref: '#/$defs/Token'}, upload_id: {$ref: '#/$defs/Token'}, index: {$ref: '#/$defs/Bytes'}}
+  FinishBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, artifact_id, upload_id]
+    properties:
+      <<: *artifact
+      upload_id: {$ref: '#/$defs/Token'}
+  FailBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, artifact_id, reason]
+    properties:
+      <<: *artifact
+      upload_id: {$ref: '#/$defs/Token', description: 발급한 회차가 있을 때만 보낸다.}
+      reason: {type: string, minLength: 1, maxLength: 128}
+  UploadState:
+    type: object
+    additionalProperties: false
+    required: [artifact_id, upload_id, state]
+    properties:
+      artifact_id: {$ref: '#/$defs/Token'}
+      upload_id: {oneOf: [{$ref: '#/$defs/Token'}, {type: 'null'}]}
+      state: {enum: [pending, uploading, complete, failed]}
+  ReadBody:
+    type: object
+    additionalProperties: false
+    required: [task_id, attempt_id, dispatch_gen, source_attempt, evidence_ref, index]
+    properties:
+      <<: *key
+      source_attempt: {$ref: '#/$defs/TaskKey'}
+      evidence_ref: {$ref: '#/$defs/Token'}
+      index: {$ref: '#/$defs/Bytes'}
+  ReadResult:
+    type: object
+    additionalProperties: false
+    required: [evidence_ref, index, size_bytes, data_base64, last]
+    properties:
+      evidence_ref: {$ref: '#/$defs/Token'}
+      index: {$ref: '#/$defs/Bytes'}
+      size_bytes: {$ref: '#/$defs/Bytes', description: 파일 전체 크기}
+      data_base64: {type: string, contentEncoding: base64, maxLength: 174764}
+      last: {type: boolean}
+
+  # 아래 네 자료형은 qarness가 정한다. 대몬은 내용을 해석하지 않고 실행기가 읽고 쓴다.
+  # 2.2와 E03은 필드를 더할 수 있다. 이미 있는 필드의 이름과 뜻은 유지한다.
+  ExecInput:
+    type: object
+    required: [format, case_key, title, sut, steps]
+    properties:
+      format: {const: qarness.exec/1}
+      case_key: {type: string, minLength: 1}
+      title: {type: string, minLength: 1}
+      overview: {type: string, description: TC 개요. 있으면 보낸다.}
+      instructions: {type: string, minLength: 1, description: 실행 규칙과 결과 형식을 적은 지침이다. 서버는 항상 채운다. 통신 예시는 생략한다.}
+      tools: {type: array, items: {type: object, required: [name, purpose, needs_browser, body], properties: {name: {type: string}, purpose: {type: string}, needs_browser: {type: boolean}, body: {type: string}}}, description: 고정한 Tool 사본이다. TC가 참조한 것만 보낸다.}
+      sut:
+        type: object
+        required: [targets, version]
+        properties:
+          targets: {type: object, additionalProperties: {type: string, format: uri}}
+          version: {type: string, minLength: 1}
+      steps:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          required: [step_id, action, expected, artifact_ids]
+          properties:
+            step_id: {$ref: '#/$defs/Token'}
+            action: {type: string}
+            expected: {type: string}
+            artifact_ids: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}, description: 이 단계에 쓸 수 있는 파일 자리다. JobSpec.artifacts에 모두 선언한다.}
+  ExecOutput:
+    type: object
+    additionalProperties: false
+    required: [format, verdict, summary, steps]
+    properties:
+      format: {const: qarness.exec-result/1}
+      verdict: {enum: [PASS, FAIL, BLOCKED, INCONCLUSIVE]}
+      summary: {type: string, minLength: 1}
+      steps:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          required: [step_id, status, observed, evidence_kinds, artifact_ids]
+          properties:
+            step_id: {$ref: '#/$defs/Token'}
+            status: {enum: [passed, failed, blocked, not_run]}
+            observed: {type: string}
+            evidence_kinds: {type: array, uniqueItems: true, items: {type: string}}
+            artifact_ids: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}, description: 실제로 만든 파일이다. 여기 없는 자리의 artifacts.fail은 증거 누락이 아니다.}
+      evidence_issues: {type: array, items: {type: string, minLength: 1}}
+  ReviewInput:
+    type: object
+    required: [format, verdict, steps]
+    properties:
+      format: {const: qarness.review/1}
+      instructions: {type: string, minLength: 1, description: 검토 규칙과 결과 형식을 적은 지침이다. 서버는 항상 채운다. 통신 예시는 생략한다.}
+      verdict: {$ref: '#/$defs/ExecOutput/properties/verdict'}
+      steps:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          required: [step_id, expected, status, observed, evidence_refs]
+          properties:
+            step_id: {$ref: '#/$defs/Token'}
+            expected: {type: string}
+            status: {$ref: '#/$defs/ExecOutput/properties/steps/items/properties/status'}
+            observed: {type: string}
+            evidence_refs: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}}
+  ReviewOutput:
+    description: result와 cause_suggestion의 값은 E03 설계를 따른다.
+    type: object
+    required: [format, result, summary, cause_suggestion]
+    properties:
+      format: {const: qarness.review-result/1}
+      result: {enum: [confirmed, insufficient_evidence, verdict_mismatch, missing_procedure]}
+      summary: {type: string, minLength: 1}
+      cause_suggestion:
+        oneOf:
+          - type: 'null'
+          - type: object
+            additionalProperties: false
+            required: [cause, rationale]
+            properties:
+              cause: {enum: [tc_defect, tool_env, agent_run]}
+              rationale: {type: string, pattern: '\S', not: {pattern: '[\r\n]'}}

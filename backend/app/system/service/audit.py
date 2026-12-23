@@ -222,6 +222,33 @@ def record_author_key(
     )
 
 
+def record_daemon_connection(
+    db: AsyncSession,
+    *,
+    event: AuditEvent,
+    actor_id: UUID,
+    actor_role: ActorRole,
+    subject_id: UUID,
+    request_id: UUID,
+    at: datetime,
+) -> None:
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            at=at,
+            event=event,
+            source='web',
+            subject_type='device',
+            subject_id=subject_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+            details=_metadata(actor_role=actor_role),
+        ),
+    )
+
+
 def record_proposal_decision(
     db: AsyncSession,
     *,

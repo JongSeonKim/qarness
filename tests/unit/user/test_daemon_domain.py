@@ -1,0 +1,197 @@
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+
+from backend.app.user.domain import daemon
+
+pytestmark = pytest.mark.unit
+
+_NOW = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
+_VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+_CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+
+
+def test_pkce_challenge_matches_the_rfc_example() -> None:
+    """Derive the S256 challenge from the verifier and reject another verifier."""
+    assert daemon.pkce_challenge(_VERIFIER) == _CHALLENGE
+    assert daemon.verifier_matches(_VERIFIER, _CHALLENGE)
+    assert not daemon.verifier_matches('x' * 43, _CHALLENGE)
+
+
+@pytest.mark.parametrize(
+    ('age_seconds', 'ready', 'expected'),
+    [
+        (0, True, None),
+        (-5, True, None),
+        (-5.001, True, 'preflight_stale'),
+        (59.999, True, None),
+        (60, True, 'preflight_stale'),
+        (0, False, 'preflight_not_ready'),
+        (60, False, 'preflight_stale'),
+        (-5.001, False, 'preflight_stale'),
+    ],
+)
+def test_preflight_age_and_readiness_are_checked_in_order(
+    age_seconds: float,
+    ready: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    expected: str | None,
+) -> None:
+    """Treat a five-second skew as fresh and a stale check as stale before readiness."""
+    observed_at = _NOW - timedelta(seconds=age_seconds)
+    assert daemon.preflight_error(observed_at, _NOW, ready=ready) == expected
+
+
+def test_approved_deadline_uses_the_earlier_of_code_and_request_expiry() -> None:
+    """Cap the approval deadline at one minute after approval and at request expiry."""
+    expires_at = _NOW + timedelta(minutes=5)
+    assert daemon.approved_deadline(_NOW, expires_at) == _NOW + timedelta(seconds=60)
+    assert daemon.approved_deadline(expires_at - timedelta(seconds=10), expires_at) == expires_at
+
+
+def test_code_expires_at_the_earlier_bound() -> None:
+    """Expire authorization codes at the code deadline or the request deadline."""
+    request_expiry = _NOW + timedelta(minutes=5)
+    code_expiry = _NOW + timedelta(seconds=60)
+    assert not daemon.code_expired(
+        code_expires_at=code_expiry, expires_at=request_expiry, now=_NOW + timedelta(seconds=59)
+    )
+    assert daemon.code_expired(code_expires_at=code_expiry, expires_at=request_expiry, now=_NOW + timedelta(seconds=60))
+    assert daemon.code_expired(
+        code_expires_at=code_expiry,
+        expires_at=_NOW + timedelta(seconds=30),
+        now=_NOW + timedelta(seconds=30),
+    )
+    assert daemon.code_expired(code_expires_at=None, expires_at=request_expiry, now=_NOW)
+
+
+def test_pairing_kind_and_replacement_reason() -> None:
+    """Classify requests from intent and approved generation, then map replacement reasons."""
+    assert daemon.pairing_kind('register', 0) == 'initial'
+    assert daemon.pairing_kind('register', 3) == 'replacement'
+    assert daemon.pairing_kind('resume', 3) == 'resume'
+    assert daemon.replaces_for(previous_retired_before_approval=True, same_device=False) == 'disconnected'
+    assert daemon.replaces_for(previous_retired_before_approval=False, same_device=True) == 'same_device'
+    assert daemon.replaces_for(previous_retired_before_approval=False, same_device=False) == 'other_device'
+
+
+@pytest.mark.parametrize(
+    ('seconds', 'hello', 'update', 'retired', 'expected'),
+    [
+        (0, True, 'capability', True, 'disconnected'),
+        (0, True, 'capability', False, 'update_required'),
+        (0, True, None, False, 'activated'),
+        (59.999, False, None, False, 'connecting'),
+        (60, False, None, False, 'reconnect_required'),
+    ],
+)
+def test_after_exchange_phase_prefers_contract_conditions_in_order(
+    seconds: float,
+    hello: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    update: str | None,
+    retired: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    expected: str,
+) -> None:
+    """Choose the first matching completed phase after token exchange."""
+    assert (
+        daemon.after_exchange_phase(
+            registration_retired=retired,
+            update_reason=update,
+            hello_accepted_since_exchange=hello,
+            seconds_since_exchange=seconds,
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ('retired_at', 'update_reason', 'expired', 'hello', 'age_seconds', 'expected'),
+    [
+        (_NOW, 'capability', True, True, 100, 'disconnected'),
+        (None, 'capability', True, True, 100, 'update_required'),
+        (None, None, True, True, 100, 'reconnect_required'),
+        (None, None, False, True, 100, 'connected'),
+        (None, None, False, False, 59.999, 'unconfirmed'),
+        (None, None, False, False, 60, 'reconnect_required'),
+    ],
+)
+def test_registration_connection_reports_the_first_matching_state(
+    retired_at: datetime | None,
+    update_reason: str | None,
+    expired: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    hello: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    age_seconds: float,
+    expected: str,
+) -> None:
+    """Describe an approved device registration for approval and conflict views."""
+    approved_at = _NOW - timedelta(seconds=age_seconds)
+    assert (
+        daemon.registration_connection(
+            retired_at=retired_at,
+            update_reason=update_reason,
+            credential_expires_at=_NOW - timedelta(days=1) if expired else _NOW + timedelta(days=30),
+            approved_at=approved_at,
+            first_hello_at=_NOW if hello else None,
+            now=_NOW,
+        )
+        == expected
+    )
+
+
+def test_exchange_checks_follow_the_contract_order() -> None:
+    """Return the first failing exchange check and whether it closes the request."""
+    cases = [
+        (
+            daemon.ExchangeFacts(True, True, True, True, True, True, True),
+            daemon.ExchangeDecision('invalid_grant'),
+        ),
+        (
+            daemon.ExchangeFacts(False, True, True, True, True, True, True),
+            daemon.ExchangeDecision('invalid_grant'),
+        ),
+        (
+            daemon.ExchangeFacts(False, False, True, True, True, True, True),
+            daemon.ExchangeDecision('invalid_grant', 'expired'),
+        ),
+        (
+            daemon.ExchangeFacts(False, False, False, True, True, True, True),
+            daemon.ExchangeDecision('access_denied', 'changed'),
+        ),
+        (
+            daemon.ExchangeFacts(False, False, False, False, True, True, True),
+            daemon.ExchangeDecision('registration_conflict', 'changed'),
+        ),
+        (
+            daemon.ExchangeFacts(False, False, False, False, False, True, True),
+            daemon.ExchangeDecision('invalid_grant'),
+        ),
+        (
+            daemon.ExchangeFacts(False, False, False, False, False, False, True),
+            daemon.ExchangeDecision('invalid_grant', 'changed'),
+        ),
+        (
+            daemon.ExchangeFacts(False, False, False, False, False, False, False),
+            daemon.ExchangeDecision(),
+        ),
+    ]
+    for facts, expected in cases:
+        assert daemon.decide_exchange(facts) == expected
+
+
+@pytest.mark.parametrize(
+    ('owner_id', 'device_id', 'expected'),
+    [
+        ('11111111-1111-4111-8111-111111111111', 'D2', '57cd43f9-a212-5f11-bebc-e8a0e95da1cb'),
+        (
+            '11111111-1111-4111-8111-111111111111',
+            '6f1c2a9e-0d5b-4c7e-9a43-2f0b8e7d1c55',
+            '6b5cd79b-8e34-51a1-ba8f-b37cb057b17a',
+        ),
+        ('22222222-2222-4222-8222-222222222222', 'D2', '939852a8-5dd5-5536-bb6c-630ff1215744'),
+    ],
+)
+def test_device_audit_subject_uses_the_owner_namespace_and_stored_device_id(
+    owner_id: str, device_id: str, expected: str
+) -> None:
+    """Derive the stable device audit subject from the owner UUID and the PC's stored ID."""
+    assert daemon.device_subject_id(UUID(owner_id), device_id) == UUID(expected)

@@ -138,7 +138,7 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),
     )
-    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author')
+    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author', '/v1')
 
 
 def register_logger() -> None:
@@ -249,11 +249,27 @@ def register_console_navigation(app: FastAPI) -> None:
     if not index.is_relative_to(dist) or not index.is_file():
         return
 
+    def missing_v1_route(_request: Request) -> Response:
+        raise HTTPException(status_code=404)
+
+    methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+    app.add_route('/v1', missing_v1_route, methods=methods, include_in_schema=False, name='missing_v1_root')
+    app.add_route(
+        '/v1/{path:path}',
+        missing_v1_route,
+        methods=methods,
+        include_in_schema=False,
+        name='missing_v1_path',
+    )
+
     def navigate(request: Request) -> Response:
         path = request.path_params['path']
         if path in ('api', 'assets') or path.startswith(('api/', 'assets/')) or Path(path).suffix:
             return Response(status_code=404)
-        return FileResponse(index, headers={'Cache-Control': 'no-store'})
+        headers = {'Cache-Control': 'no-store'}
+        if path == 'daemon/connect':
+            headers['Content-Security-Policy'] = "form-action 'self' http://127.0.0.1:*"
+        return FileResponse(index, headers=headers)
 
     app.add_route('/{path:path}', navigate, methods=['GET', 'HEAD'], name='console_navigation')
 

@@ -1,0 +1,1041 @@
+{
+  "id": "session-heartbeat",
+  "title": "준비와 용량을 갱신한다. 검토만 미지원인 CLI, 늦은 표본, 지난 순번을 구별한다",
+  "stories": [
+    "1.2"
+  ],
+  "contract_version": "1.4.0",
+  "samples": {
+    "session_id": "S1"
+  },
+  "steps": [
+    {
+      "id": "hello",
+      "at": "2026-12-23T01:01:00.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "body": {
+          "daemon_version": "0.1.0+mock",
+          "capabilities": [
+            "exec",
+            "review",
+            "artifacts"
+          ],
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "observed_at": "2026-12-23T01:01:00.000Z"
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.hello",
+        "request_id": "hello",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "ok": true,
+        "body": {
+          "protocol_version": 1,
+          "compatible": true,
+          "reason": null,
+          "session_id": "${session_id}",
+          "server_time": "2026-12-23T01:01:00.200Z",
+          "capabilities": [
+            "exec"
+          ]
+        }
+      }
+    },
+    {
+      "id": "beat-1",
+      "at": "2026-12-23T01:01:15.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-1",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 1,
+          "observed_at": "2026-12-23T01:01:15.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:01:15.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:15.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:15.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 1,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 1,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-1",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "heartbeat_seq": 1,
+          "accepted": true,
+          "server_time": "2026-12-23T01:01:15.200Z"
+        }
+      }
+    },
+    {
+      "id": "beat-review-unavailable",
+      "at": "2026-12-23T01:01:30.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-review-unavailable",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 2,
+          "observed_at": "2026-12-23T01:01:30.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:01:30.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:30.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:30.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": false,
+                  "reason": "review_unavailable"
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-review-unavailable",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "heartbeat_seq": 2,
+          "accepted": true,
+          "server_time": "2026-12-23T01:01:30.200Z"
+        }
+      }
+    },
+    {
+      "id": "beat-login-expired",
+      "at": "2026-12-23T01:01:45.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-login-expired",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 3,
+          "observed_at": "2026-12-23T01:01:45.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:01:45.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:45.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "expired",
+              "observed_at": "2026-12-23T01:01:45.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": false,
+                  "reason": "login_required"
+                },
+                {
+                  "role": "review",
+                  "ready": false,
+                  "reason": "login_required"
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-login-expired",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "heartbeat_seq": 3,
+          "accepted": true,
+          "server_time": "2026-12-23T01:01:45.200Z"
+        }
+      },
+      "lost": "response"
+    },
+    {
+      "id": "beat-login-expired-replayed",
+      "at": "2026-12-23T01:01:56.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-login-expired",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 3,
+          "observed_at": "2026-12-23T01:01:45.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:01:45.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:01:45.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "expired",
+              "observed_at": "2026-12-23T01:01:45.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": false,
+                  "reason": "login_required"
+                },
+                {
+                  "role": "review",
+                  "ready": false,
+                  "reason": "login_required"
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-login-expired",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "heartbeat_seq": 3,
+          "accepted": true,
+          "server_time": "2026-12-23T01:01:56.200Z"
+        }
+      }
+    },
+    {
+      "id": "beat-late",
+      "at": "2026-12-23T01:03:00.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-late",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 4,
+          "observed_at": "2026-12-23T01:02:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:02:00.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:02:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:02:00.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-late",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "heartbeat_seq": 4,
+          "accepted": false,
+          "server_time": "2026-12-23T01:03:00.200Z"
+        }
+      }
+    },
+    {
+      "id": "beat-old-seq",
+      "at": "2026-12-23T01:03:05.000Z",
+      "from": "daemon",
+      "channel": "control",
+      "request": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-old-seq",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "body": {
+          "heartbeat_seq": 2,
+          "observed_at": "2026-12-23T01:03:05.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          },
+          "isolation_observed_at": "2026-12-23T01:03:05.000Z",
+          "providers": [
+            {
+              "provider": "claude_code",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:03:05.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            },
+            {
+              "provider": "codex",
+              "installed": true,
+              "version": "mock",
+              "login": "authenticated",
+              "observed_at": "2026-12-23T01:03:05.000Z",
+              "reason": null,
+              "models": [
+                {
+                  "id": "mock-exec",
+                  "roles": [
+                    "exec"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                },
+                {
+                  "id": "mock-review",
+                  "roles": [
+                    "review"
+                  ],
+                  "efforts": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "default_effort": "medium"
+                }
+              ],
+              "roles": [
+                {
+                  "role": "exec",
+                  "ready": true,
+                  "reason": null
+                },
+                {
+                  "role": "review",
+                  "ready": true,
+                  "reason": null
+                }
+              ]
+            }
+          ],
+          "capacity": {
+            "pc": {
+              "used": 0,
+              "limit": 2
+            },
+            "providers": [
+              {
+                "provider": "claude_code",
+                "used": 0,
+                "limit": 1
+              },
+              {
+                "provider": "codex",
+                "used": 0,
+                "limit": 1
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "protocol_version": 1,
+        "op": "session.heartbeat",
+        "request_id": "beat-old-seq",
+        "device_id": "D2",
+        "device_epoch": 8,
+        "session_id": "${session_id}",
+        "ok": true,
+        "body": {
+          "heartbeat_seq": 2,
+          "accepted": false,
+          "server_time": "2026-12-23T01:03:05.200Z"
+        }
+      }
+    }
+  ]
+}
