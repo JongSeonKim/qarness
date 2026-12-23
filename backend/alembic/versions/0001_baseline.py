@@ -235,6 +235,8 @@ def upgrade() -> None:
         sa.Column('fail_reason', sa.Text(), nullable=True),
         sa.Column('epoch', sa.Integer(), nullable=True),
         sa.Column('resume_of', sa.Uuid(), nullable=True),
+        sa.Column('resume_owner_id', sa.Uuid(), nullable=True),
+        sa.Column('resume_epoch', sa.Integer(), nullable=True),
         sa.Column('redirect_uri', sa.Text(), nullable=True),
         sa.Column('state_value', sa.Text(), nullable=True),
         sa.Column('code_challenge', sa.Text(), nullable=True),
@@ -257,6 +259,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint('approved_epoch IS NULL OR approved_epoch >= 0', name='ck_daemon_pairing_approved_epoch'),
         sa.CheckConstraint('epoch IS NULL OR epoch >= 1', name='ck_daemon_pairing_epoch'),
+        sa.CheckConstraint('resume_epoch IS NULL OR resume_epoch >= 1', name='ck_daemon_pairing_resume_epoch'),
         sa.CheckConstraint('poll_interval >= 5', name='ck_daemon_pairing_poll_interval'),
         sa.CheckConstraint(
             'code_hash IS NULL OR octet_length(code_hash) = 32', name='ck_daemon_pairing_code_hash_length'
@@ -270,6 +273,7 @@ def upgrade() -> None:
             name='ck_daemon_pairing_user_code_hash_length',
         ),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id']),
+        sa.ForeignKeyConstraint(['resume_owner_id'], ['account.id']),
         sa.ForeignKeyConstraint(['resume_of'], ['daemon_pairing.id']),
         sa.PrimaryKeyConstraint('id'),
     )

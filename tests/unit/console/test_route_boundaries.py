@@ -66,6 +66,7 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.EditToolWrite',
     'backend.app.console.api.authorized_writes.PairingApproveWrite',
     'backend.app.console.api.authorized_writes.PairingCancelWrite',
+    'backend.app.console.api.authorized_writes.DeviceCodeWrite',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',

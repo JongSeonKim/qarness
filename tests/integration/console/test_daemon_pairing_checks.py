@@ -930,16 +930,21 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
         assert bad_json.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
         assert bad_json.headers['cache-control'] == 'no-store'
 
-        resume_payload = prepare_payload(observed_at=START, intent='resume')
-        resume_payload['known_registration'] = {
+        resume_with_both = prepare_payload(observed_at=START, intent='resume')
+        resume_with_both['previous_request_id'] = '00000000-0000-0000-0000-000000000000'
+        resume_with_both['known_registration'] = {
             'controller_id': 'C1',
             'account_ref': 'U1',
             'device_epoch': 1,
         }
+        resume_with_none = prepare_payload(observed_at=START, intent='resume')
+        resume_with_none['previous_request_id'] = None
         for payload in (
-            resume_payload,
+            prepare_payload(observed_at=START, intent='resume'),
+            resume_with_both,
+            resume_with_none,
             prepare_payload(observed_at=START, intent='replace'),
-            prepare_payload(observed_at=START, login_method='device_code'),
+            prepare_payload(observed_at=START) | {'known_registration': {'controller_id': 'C1'}},
         ):
             refused = await client.post('/v1/registrations/prepare', json=payload)
             assert refused.status_code == 400
@@ -966,6 +971,9 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
         assert device.status_code == 400
         assert device.json() == {'error': 'invalid_request'}
         assert device.headers['cache-control'] == 'no-store'
+        bad_device = await client.post('/v1/auth/device', data={'client_id': 'other'})
+        assert bad_device.status_code == 400
+        assert bad_device.json() == {'error': 'invalid_request'}
 
         oversized = await client.post(
             '/v1/registrations/prepare',

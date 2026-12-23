@@ -21,13 +21,15 @@ from qarness_mock_daemon.state import (
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='qarness-mock-daemon',
-        description='Browser-login mock daemon for the qarness PC control contract',
+        description='Mock daemon for the qarness PC control contract',
     )
     parser.add_argument('--version', action='version', version=CLI_VERSION)
     commands = parser.add_subparsers(dest='command', required=True)
-    connect_command = commands.add_parser('connect', help='register this PC through the browser login flow')
+    connect_command = commands.add_parser('connect', help='register this PC through browser or device-code login')
     connect_command.add_argument('--server', required=True, help='controller origin')
     connect_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    connect_command.add_argument('--device-code', action='store_true', help='use device-code login')
+    connect_command.add_argument('--resume', action='store_true', help='re-authenticate an existing registration')
     run_command = commands.add_parser('run', help='negotiate and keep sending control requests')
     run_command.add_argument('--profile', default='default', help='profile name (default: default)')
     run_command.add_argument('--transport', choices=('wss', 'https'), default='wss', help='control transport')
@@ -44,7 +46,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == 'connect':
-            result = connect(server=args.server, profile=args.profile)
+            result = connect(
+                server=args.server,
+                profile=args.profile,
+                device_code=args.device_code,
+                resume=args.resume,
+            )
             print(result.outcome)
             return 0
         if args.command == 'run':

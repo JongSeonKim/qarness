@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import parse_qsl, urlsplit
 
+from qarness_mock_daemon.constants import (
+    DEVICE_CODE_INTERVAL_SECONDS,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -21,6 +25,7 @@ def load_fixture(name: str) -> dict[str, Any]:
 
 
 SAMPLES = load_fixture('registration-browser.json')['samples']
+DEVICE_SAMPLES = load_fixture('registration-device-code.json')['samples']
 
 
 def _format_time(value: datetime) -> str:
@@ -80,11 +85,19 @@ class FakeController:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.prepare_requests: list[dict[str, Any]] = []
+        self.device_requests: list[dict[str, str]] = []
         self.token_requests: list[dict[str, str]] = []
+        self.token_responses: list[tuple[int, dict[str, Any] | Callable[[Any], dict[str, Any]]]] = []
         self.control_requests: list[dict[str, Any]] = []
         self.control_headers: list[dict[str, str]] = []
         self.control_handler: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]] | None = None
         self.prepare_error: tuple[int, dict[str, Any]] | None = None
+        self.device_error: tuple[int, dict[str, Any]] | None = None
+        self.device_interval = DEVICE_CODE_INTERVAL_SECONDS
+        self.device_expires_in = 299
+        self.device_value = DEVICE_SAMPLES['device_code']
+        self.user_code_value = DEVICE_SAMPLES['user_code']
+        self.verification_uri_value = DEVICE_SAMPLES['verification_uri']
         self._server = ThreadingHTTPServer(('127.0.0.1', 0), _Handler)
         self._server.controller = self
         self._server.daemon_threads = True
@@ -120,6 +133,10 @@ class FakeController:
         with self._lock:
             self.token_requests.append(form)
 
+    def record_device(self, form: dict[str, str]) -> None:
+        with self._lock:
+            self.device_requests.append(form)
+
     def record_control(self, payload: dict[str, Any], authorization: str | None) -> None:
         with self._lock:
             self.control_requests.append(payload)
@@ -137,6 +154,15 @@ class FakeController:
             'registration_request_id': SAMPLES['registration_request_id'],
             'expires_at': expires_at,
             'check_expires_at': expires_at,
+        }
+
+    def device_response(self) -> dict[str, Any]:
+        return {
+            'device_code': self.device_value,
+            'user_code': self.user_code_value,
+            'verification_uri': self.verification_uri_value,
+            'expires_in': self.device_expires_in,
+            'interval': self.device_interval,
         }
 
     def token_response(self) -> dict[str, Any]:
@@ -177,7 +203,22 @@ class _Handler(BaseHTTPRequestHandler):
         if path == '/v1/auth/token':
             form = dict(parse_qsl(body.decode('utf-8'), keep_blank_values=True, strict_parsing=True))
             controller.record_token(form)
-            self._respond(200, controller.token_response())
+            with controller._lock:
+                queued = controller.token_responses.pop(0) if controller.token_responses else None
+            if queued is not None:
+                status, payload = queued
+                self._respond(status, payload(controller) if callable(payload) else payload)
+            else:
+                self._respond(200, controller.token_response())
+            return
+        if path == '/v1/auth/device':
+            form = dict(parse_qsl(body.decode('utf-8'), keep_blank_values=True, strict_parsing=True))
+            controller.record_device(form)
+            error = controller.device_error
+            if error is not None:
+                self._respond(*error)
+            else:
+                self._respond(200, controller.device_response())
             return
         if path == '/v1/control':
             payload = json.loads(body.decode('utf-8'))

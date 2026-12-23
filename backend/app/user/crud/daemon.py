@@ -33,6 +33,20 @@ async def find_pairing_by_code_hash(db: AsyncSession, code_hash: bytes, *, lock:
     return await db.scalar(_lock(query) if lock else query)
 
 
+async def find_pairing_by_device_code_hash(
+    db: AsyncSession, device_code_hash: bytes, *, lock: bool = False
+) -> DaemonPairing | None:
+    query = select(DaemonPairing).where(DaemonPairing.device_code_hash == device_code_hash)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+async def find_pairing_by_user_code_hash(
+    db: AsyncSession, user_code_hash: bytes, *, lock: bool = False
+) -> DaemonPairing | None:
+    query = select(DaemonPairing).where(DaemonPairing.user_code_hash == user_code_hash)
+    return await db.scalar(_lock(query) if lock else query)
+
+
 def insert_pairing(db: AsyncSession, pairing: DaemonPairing) -> None:
     db.add(pairing)
 

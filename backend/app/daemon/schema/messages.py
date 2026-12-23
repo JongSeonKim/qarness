@@ -1,7 +1,7 @@
 import re
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl
 
 import msgspec
@@ -44,6 +44,26 @@ def _no_nul(value: str) -> str:
     if '\x00' in value:
         raise ValueError('NUL characters are not allowed')
     return value
+
+
+def has_invalid_string(value: str) -> bool:
+    return '\x00' in value or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+
+
+def reject_invalid_strings(value: object) -> None:
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if has_invalid_string(item):
+                raise ValueError('Strings cannot contain NUL or unpaired surrogates')
+        elif isinstance(item, dict):
+            for key, nested in item.items():
+                if isinstance(key, str) and has_invalid_string(key):
+                    raise ValueError('Strings cannot contain NUL or unpaired surrogates')
+                stack.append(nested)
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
 
 
 Token = Annotated[str, StringConstraints(min_length=1, max_length=256), AfterValidator(_no_nul)]
@@ -94,6 +114,12 @@ class PrepareRequest(DaemonMessage):
 
     @model_validator(mode='before')
     @classmethod
+    def validate_strings(cls, data: object) -> object:
+        reject_invalid_strings(data)
+        return data
+
+    @model_validator(mode='before')
+    @classmethod
     def reject_null_resume_fields(cls, data: object) -> object:
         if isinstance(data, dict):
             for field in ('known_registration', 'previous_request_id'):
@@ -131,6 +157,17 @@ class AuthorizationCodeTokenForm(DaemonMessage):
     code_verifier: CodeVerifier
 
 
+class DeviceCodeTokenForm(DaemonMessage):
+    grant_type: Literal['urn:ietf:params:oauth:grant-type:device_code']
+    client_id: Literal['agent-daemon']
+    device_code: Token
+
+
+class DeviceForm(DaemonMessage):
+    client_id: Literal['agent-daemon']
+    registration_request_id: Token
+
+
 class PrepareResponse(DaemonMessage):
     controller_id: Token
     registration_request_id: Token
@@ -148,10 +185,20 @@ class TokenResponse(DaemonMessage):
     expires_at: OutputTime
 
 
+class DeviceResponse(DaemonMessage):
+    device_code: Token = Field(repr=False)
+    user_code: Annotated[str, StringConstraints(pattern=r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$')]
+    verification_uri: Annotated[str, StringConstraints(pattern=r'^https?://[^?#]+$')]
+    expires_in: Annotated[int, Field(ge=1)]
+    interval: Annotated[int, Field(ge=1)]
+
+
 def parse_prepare(raw: bytes) -> PrepareRequest:
     try:
-        return PrepareRequest.model_validate(msgspec.json.decode(raw))
-    except msgspec.DecodeError, ValidationError, TypeError, ValueError:
+        decoded: Any = msgspec.json.decode(raw)
+        reject_invalid_strings(decoded)
+        return PrepareRequest.model_validate(decoded)
+    except msgspec.DecodeError, ValidationError, TypeError, ValueError, RecursionError:
         raise InvalidMessageError from None
 
 
@@ -179,12 +226,25 @@ def parse_authorize(raw: bytes, content_type: str) -> AuthorizeForm:
         raise InvalidMessageError from None
 
 
-def parse_authorization_code_token(raw: bytes, content_type: str) -> AuthorizationCodeTokenForm:
+def parse_device(raw: bytes, content_type: str) -> DeviceForm:
+    try:
+        return DeviceForm.model_validate(parse_form(raw, content_type))
+    except ValidationError, TypeError, ValueError:
+        raise InvalidMessageError from None
+
+
+type TokenForm = AuthorizationCodeTokenForm | DeviceCodeTokenForm
+
+
+def parse_token(raw: bytes, content_type: str) -> TokenForm:
     try:
         values = parse_form(raw, content_type)
-        if values.get('grant_type') != 'authorization_code':
-            raise ValueError('Only the authorization code grant is supported')
-        return AuthorizationCodeTokenForm.model_validate(values)
+        grant_type = values.get('grant_type')
+        if grant_type == 'authorization_code':
+            return AuthorizationCodeTokenForm.model_validate(values)
+        if grant_type == 'urn:ietf:params:oauth:grant-type:device_code':
+            return DeviceCodeTokenForm.model_validate(values)
+        raise ValueError('The token grant is not supported')
     except ValidationError, TypeError, ValueError:
         raise InvalidMessageError from None
 
@@ -193,11 +253,18 @@ __all__ = [
     'AuthorizationCodeTokenForm',
     'AuthorizeForm',
     'DaemonMessage',
+    'DeviceCodeTokenForm',
+    'DeviceForm',
+    'DeviceResponse',
     'PrepareRequest',
     'PrepareResponse',
+    'TokenForm',
     'TokenResponse',
-    'parse_authorization_code_token',
+    'has_invalid_string',
     'parse_authorize',
+    'parse_device',
     'parse_form',
     'parse_prepare',
+    'parse_token',
+    'reject_invalid_strings',
 ]

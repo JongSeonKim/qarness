@@ -83,6 +83,31 @@ async def test_pairing_state_and_failure_reason_constraints(
             )
 
 
+async def test_pairing_resume_reference_requires_a_positive_epoch(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Accept a resume owner and generation and reject a non-positive resume epoch."""
+    now = datetime.now(UTC)
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+    base = {
+        'intent': 'resume',
+        'login_method': 'browser',
+        'device_id': 'D-resume',
+        'device_name': '모의 · Resume',
+        'os': 'macos',
+        'arch': 'arm64',
+        'checked_at': now,
+        'expires_at': now,
+        'resume_owner_id': owner_id,
+    }
+    async with isolated_db.begin() as db:
+        db.add(DaemonPairing(id=uuid4(), state='prepared', resume_epoch=1, **base))
+    with pytest.raises(IntegrityError):
+        async with isolated_db.begin() as db:
+            db.add(DaemonPairing(id=uuid4(), state='prepared', resume_epoch=0, **base))
+
+
 async def test_active_registration_is_unique_per_owner(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:

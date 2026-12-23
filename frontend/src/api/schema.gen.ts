@@ -197,6 +197,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/daemon/device-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enter Daemon Device Code */
+        post: operations["enter_daemon_device_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/daemon/pairings/{pairing_id}": {
         parameters: {
             query?: never;
@@ -1423,6 +1440,24 @@ export interface components {
         };
         /** @enum {string} */
         DeploymentChannel: "test" | "production";
+        /** DeviceCode */
+        DeviceCode: {
+            /** Usercode */
+            userCode: string;
+        };
+        /** DeviceResponse */
+        DeviceResponse: {
+            /** Device Code */
+            device_code: string;
+            /** User Code */
+            user_code: string;
+            /** Verification Uri */
+            verification_uri: string;
+            /** Expires In */
+            expires_in: number;
+            /** Interval */
+            interval: number;
+        };
         /**
          * EntryState
          * @enum {string}
@@ -1614,6 +1649,14 @@ export interface components {
             defaultSutUrls: {
                 [key: string]: string;
             } | null;
+        };
+        /** PairingRef */
+        PairingRef: {
+            /**
+             * Pairingid
+             * Format: uuid
+             */
+            pairingId: string;
         };
         /** Pending */
         Pending: {
@@ -2507,6 +2550,8 @@ export type DatabaseStatus = components['schemas']['DatabaseStatus'];
 export type DecisionResult = components['schemas']['DecisionResult'];
 export type Definition = components['schemas']['Definition'];
 export type DeploymentChannel = components['schemas']['DeploymentChannel'];
+export type DeviceCode = components['schemas']['DeviceCode'];
+export type DeviceResponse = components['schemas']['DeviceResponse'];
 export type EntryState = components['schemas']['EntryState'];
 export type EnvironmentView = components['schemas']['EnvironmentView'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
@@ -2520,6 +2565,7 @@ export type KeyStatus = components['schemas']['KeyStatus'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
+export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
 export type PreviousDevice = components['schemas']['PreviousDevice'];
@@ -3503,6 +3549,93 @@ export interface operations {
             };
             /** @description 콘솔 요청 오류 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    enter_daemon_device_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceCode"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingRef"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6537,7 +6670,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DeviceResponse"];
                 };
             };
             /** @description Bad Request */

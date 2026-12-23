@@ -48,6 +48,7 @@ class DaemonPairing(Base):
         ),
         CheckConstraint('approved_epoch IS NULL OR approved_epoch >= 0', name='ck_daemon_pairing_approved_epoch'),
         CheckConstraint('epoch IS NULL OR epoch >= 1', name='ck_daemon_pairing_epoch'),
+        CheckConstraint('resume_epoch IS NULL OR resume_epoch >= 1', name='ck_daemon_pairing_resume_epoch'),
         CheckConstraint('poll_interval >= 5', name='ck_daemon_pairing_poll_interval'),
         CheckConstraint('code_hash IS NULL OR octet_length(code_hash) = 32', name='ck_daemon_pairing_code_hash_length'),
         CheckConstraint(
@@ -84,6 +85,8 @@ class DaemonPairing(Base):
     fail_reason: Mapped[str | None] = mapped_column(Text)
     epoch: Mapped[int | None] = mapped_column(Integer)
     resume_of: Mapped[UUID | None] = mapped_column(ForeignKey('daemon_pairing.id'))
+    resume_owner_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
+    resume_epoch: Mapped[int | None] = mapped_column(Integer)
     redirect_uri: Mapped[str | None] = mapped_column(Text)
     state_value: Mapped[str | None] = mapped_column(Text)
     code_challenge: Mapped[str | None] = mapped_column(Text)
