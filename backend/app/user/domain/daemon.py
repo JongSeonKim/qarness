@@ -51,7 +51,6 @@ class IssuedToken:
     exchanged_at: datetime
     replaced: bool
     owner_id: UUID
-    pairing_id: UUID
     actor_role: Literal['admin', 'user']
 
 

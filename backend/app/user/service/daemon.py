@@ -141,20 +141,20 @@ async def prepare(
 async def authorize_browser(
     db: AsyncSession,
     *,
-    now: datetime,
     pairing_id: str,
     redirect_uri: str,
     state: str,
     code_challenge: str,
     ip: str,
 ) -> daemon_domain.AuthorizationRedirect | daemon_domain.Refusal:
-    if refusal := await _rate_limit(db, marker=_AUTH_MARKER, ip=ip, limit=AUTH_RATE_LIMIT_PER_IP, now=now):
+    if refusal := await _rate_limit(db, marker=_AUTH_MARKER, ip=ip, limit=AUTH_RATE_LIMIT_PER_IP, now=now_utc()):
         return refusal
     try:
         parsed_id = UUID(pairing_id)
     except ValueError:
         return daemon_domain.Refusal('invalid_request')
     pairing = await daemon_crud.find_pairing(db, parsed_id, lock=True)
+    now = now_utc()
     if pairing is None or pairing.login_method != 'browser' or pairing.intent != 'register':
         return daemon_domain.Refusal('invalid_request')
     if pairing.state != 'prepared' or now >= pairing.expires_at:
@@ -541,6 +541,5 @@ async def exchange_authorization_code(
         exchanged_at=now,
         replaced=replaced,
         owner_id=owner_id,
-        pairing_id=pairing.id,
         actor_role='admin' if role == 'admin' else 'user',
     )

@@ -53,11 +53,9 @@ async def prepare(factory: SessionFactory, request: PrepareRequest, ip: str) -> 
 
 
 async def authorize(factory: SessionFactory, form: AuthorizeForm, ip: str) -> AuthorizationRedirect | Refusal:
-    now = user_daemon.now_utc()
     async with request_transaction(factory) as db:
         return await user_daemon.authorize_browser(
             db,
-            now=now,
             pairing_id=form.registration_request_id,
             redirect_uri=form.redirect_uri,
             state=form.state,

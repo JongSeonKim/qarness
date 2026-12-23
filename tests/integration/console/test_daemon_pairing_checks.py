@@ -664,6 +664,46 @@ async def test_concurrent_token_exchange_issues_one_credential(
         assert await db.scalar(select(func.count()).select_from(Audit)) == 1
 
 
+async def test_authorize_checks_expiry_after_waiting_for_locks(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refuse authorize when the request deadline passes while the pairing lock is held."""
+    async with client_for_console() as setup_client:
+        prepared = await prepare(setup_client, clock, device_id='D-authorize-lock')
+        assert prepared.status_code == 201
+        request_id = prepared.json()['registration_request_id']
+
+    entered = asyncio.Event()
+    original_find_pairing = user_daemon.daemon_crud.find_pairing
+
+    async def observed_find_pairing(db: AsyncSession, pairing_id: UUID, *, lock: bool = False) -> DaemonPairing | None:
+        if lock:
+            entered.set()
+        return await original_find_pairing(db, pairing_id, lock=lock)
+
+    monkeypatch.setattr(user_daemon.daemon_crud, 'find_pairing', observed_find_pairing)
+    clock[0] = START + timedelta(seconds=299.5)
+    async with client_for_console() as client, isolated_db.begin() as lock_db:
+        await lock_db.scalar(select(DaemonPairing).where(DaemonPairing.id == UUID(request_id)).with_for_update())
+        authorization = asyncio.create_task(client.post('/v1/auth/authorize', data=authorization_form(request_id)))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        clock[0] = START + timedelta(seconds=303)
+    response = await asyncio.wait_for(authorization, timeout=5)
+
+    assert response.status_code == 400
+    assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+    assert response.headers['cache-control'] == 'no-store'
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(request_id))
+        assert pairing.state == 'prepared'
+        assert pairing.redirect_uri is None
+        assert pairing.state_value is None
+        assert pairing.code_challenge is None
+
+
 async def test_token_exchange_checks_expiry_after_waiting_for_locks(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
@@ -943,6 +983,8 @@ async def test_validation_rejects_nul_fields_and_non_boolean_ready(administrator
         for payload in (
             prepare_payload(observed_at=clock[0], device_id='D\x002'),
             prepare_payload(observed_at=clock[0], device_name='모의 · Desk\x002'),
+            prepare_payload(observed_at=clock[0], os='macos\x00'),
+            prepare_payload(observed_at=clock[0], arch='arm64\x00'),
         ):
             response = await client.post('/v1/registrations/prepare', json=payload)
             assert response.status_code == 400, response.text
