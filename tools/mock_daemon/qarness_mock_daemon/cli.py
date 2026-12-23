@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from qarness_mock_daemon.connect import connect
 from qarness_mock_daemon.constants import CLI_VERSION, SCENES
 from qarness_mock_daemon.errors import MockDaemonError
+from qarness_mock_daemon.run import run
 from qarness_mock_daemon.state import (
     ProfileLock,
     profile_paths,
@@ -27,6 +28,9 @@ def _parser() -> argparse.ArgumentParser:
     connect_command = commands.add_parser('connect', help='register this PC through the browser login flow')
     connect_command.add_argument('--server', required=True, help='controller origin')
     connect_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    run_command = commands.add_parser('run', help='negotiate and keep sending control requests')
+    run_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    run_command.add_argument('--transport', choices=('wss', 'https'), default='wss', help='control transport')
     scene_command = commands.add_parser('scene', help='read or select the mock scene')
     scene_command.add_argument('name', nargs='?', choices=SCENES)
     scene_command.add_argument('--profile', default='default', help='profile name (default: default)')
@@ -42,6 +46,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == 'connect':
             result = connect(server=args.server, profile=args.profile)
             print(result.outcome)
+            return 0
+        if args.command == 'run':
+            try:
+                run(profile=args.profile, transport=args.transport)
+            except KeyboardInterrupt:
+                return 0
             return 0
         if args.command == 'scene':
             paths = profile_paths(args.profile)

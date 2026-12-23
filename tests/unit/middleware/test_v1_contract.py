@@ -199,3 +199,120 @@ async def test_concurrency_refusal_uses_the_plain_error_for_v1() -> None:
     finally:
         app.release.set()
         await holder
+
+
+async def test_body_limit_closes_an_oversized_v1_websocket_frame_with_1009() -> None:
+    """Apply the control body byte limit to WebSocket text frames as well."""
+    from backend.middleware.body_limit_middleware import RequestBodyLimitMiddleware
+
+    class FrameApp:
+        def __init__(self) -> None:
+            self.seen: list[Message] = []
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            while True:
+                message = await receive()
+                self.seen.append(message)
+                if message['type'] == 'websocket.disconnect':
+                    return
+
+    app = FrameApp()
+    middleware = RequestBodyLimitMiddleware(
+        app,
+        path_limits={'/v1/control': 8},
+        contract_prefixes=('/api/v1/console', '/v1'),
+    )
+    incoming = [
+        {'type': 'websocket.connect'},
+        {'type': 'websocket.receive', 'text': 'x' * 9},
+    ]
+    sent: list[Message] = []
+
+    async def receive() -> Message:  # ruff:ignore[unused-async]
+        return incoming.pop(0)
+
+    async def send(message: Message) -> None:  # ruff:ignore[unused-async]
+        sent.append(message)
+
+    await middleware(
+        {
+            'type': 'websocket',
+            'path': '/v1/control',
+            'headers': [],
+            'extensions': {'websocket.http.response': {}},
+        },
+        receive,
+        send,
+    )
+
+    assert sent == [{'type': 'websocket.close', 'code': 1009}]
+    assert app.seen[-1] == {'type': 'websocket.disconnect', 'code': 1009}
+    assert all(message['type'] != 'websocket.receive' for message in app.seen)
+
+
+async def test_concurrency_refusal_counts_a_websocket_connection() -> None:
+    """Count an open PC control WebSocket in the request class and refuse further upgrades."""
+    from backend.middleware.concurrency_limit_middleware import RequestConcurrencyLimitMiddleware
+
+    class WebSocketApp:
+        def __init__(self) -> None:
+            self.release = asyncio.Event()
+            self.entered = asyncio.Event()
+            self.calls = 0
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            self.calls += 1
+            self.entered.set()
+            await self.release.wait()
+            if scope['type'] == 'websocket':
+                await send({'type': 'websocket.accept'})
+                await send({'type': 'websocket.close', 'code': 1000})
+            else:
+                await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+                await send({'type': 'http.response.body', 'body': b'ok'})
+
+    app = WebSocketApp()
+    middleware = RequestConcurrencyLimitMiddleware(
+        app,
+        limit=1,
+        external_io_limit=1,
+        queue_limit=0,
+        queue_timeout=5,
+        external_io_paths=[],
+        uncapped_paths=[],
+    )
+
+    async def connect() -> list[Message]:
+        sent: list[Message] = []
+
+        async def receive() -> Message:  # ruff:ignore[unused-async]
+            return {'type': 'websocket.connect'}
+
+        async def send(message: Message) -> None:  # ruff:ignore[unused-async]
+            sent.append(message)
+
+        await middleware(
+            {
+                'type': 'websocket',
+                'path': '/v1/control',
+                'headers': [],
+                'extensions': {'websocket.http.response': {}},
+            },
+            receive,
+            send,
+        )
+        return sent
+
+    holder = asyncio.create_task(connect())
+    await asyncio.wait_for(app.entered.wait(), timeout=5)
+    try:
+        refused = await connect()
+        assert refused[0]['type'] == 'websocket.http.response.start'
+        assert refused[0]['status'] == 503
+        assert json.loads(refused[1]['body']) == {'error': {'code': 'unavailable', 'retryable': True}}
+        headers = dict(refused[0]['headers'])
+        assert headers[b'cache-control'] == b'no-store'
+        assert app.calls == 1
+    finally:
+        app.release.set()
+        await holder

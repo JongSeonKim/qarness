@@ -6,8 +6,11 @@ import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import parse_qsl, urlsplit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / 'tests' / 'fixtures' / 'daemon'
@@ -25,11 +28,62 @@ def _format_time(value: datetime) -> str:
     return f'{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z'
 
 
+def control_response(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build a contract response for one mock daemon control request."""
+    op = payload['op']
+    request_id = payload['request_id']
+    device_id = payload['device_id']
+    device_epoch = payload['device_epoch']
+    envelope: dict[str, Any] = {
+        'protocol_version': 1,
+        'op': op,
+        'request_id': request_id,
+        'device_id': device_id,
+        'device_epoch': device_epoch,
+    }
+    if op == 'session.hello' and payload.get('protocol_version') != 1:
+        envelope.update({'ok': False, 'error': {'code': 'incompatible_version', 'retryable': False}})
+        return envelope
+    if op == 'session.hello':
+        envelope.update({
+            'ok': True,
+            'body': {
+                'protocol_version': 1,
+                'compatible': True,
+                'reason': None,
+                'session_id': SAMPLES['session_id'],
+                'server_time': _format_time(datetime.now(UTC)),
+                'capabilities': ['exec'],
+            },
+        })
+        return envelope
+    envelope['session_id'] = payload.get('session_id')
+    if op == 'session.heartbeat':
+        envelope.update({
+            'ok': True,
+            'body': {
+                'heartbeat_seq': payload['body']['heartbeat_seq'],
+                'accepted': False,
+                'server_time': _format_time(datetime.now(UTC)),
+            },
+        })
+    elif op == 'tasks.reconcile':
+        envelope.update({'ok': True, 'body': {'decisions': [], 'missing': []}})
+    elif op == 'tasks.claim':
+        envelope.update({'ok': True, 'body': {'assignments': [], 'missing': []}})
+    else:
+        envelope.update({'ok': False, 'error': {'code': 'invalid_request', 'retryable': False}})
+    return envelope
+
+
 class FakeController:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.prepare_requests: list[dict[str, Any]] = []
         self.token_requests: list[dict[str, str]] = []
+        self.control_requests: list[dict[str, Any]] = []
+        self.control_headers: list[dict[str, str]] = []
+        self.control_handler: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]] | None = None
         self.prepare_error: tuple[int, dict[str, Any]] | None = None
         self._server = ThreadingHTTPServer(('127.0.0.1', 0), _Handler)
         self._server.controller = self
@@ -65,6 +119,16 @@ class FakeController:
     def record_token(self, form: dict[str, str]) -> None:
         with self._lock:
             self.token_requests.append(form)
+
+    def record_control(self, payload: dict[str, Any], authorization: str | None) -> None:
+        with self._lock:
+            self.control_requests.append(payload)
+            self.control_headers.append({} if authorization is None else {'Authorization': authorization})
+
+    def handle_control(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if self.control_handler is not None:
+            return self.control_handler(payload)
+        return 200, control_response(payload)
 
     def prepare_response(self) -> dict[str, Any]:
         expires_at = _format_time(datetime.now(UTC) + timedelta(seconds=300))
@@ -114,6 +178,12 @@ class _Handler(BaseHTTPRequestHandler):
             form = dict(parse_qsl(body.decode('utf-8'), keep_blank_values=True, strict_parsing=True))
             controller.record_token(form)
             self._respond(200, controller.token_response())
+            return
+        if path == '/v1/control':
+            payload = json.loads(body.decode('utf-8'))
+            controller.record_control(payload, self.headers.get('Authorization'))
+            status, response = controller.handle_control(payload)
+            self._respond(status, response)
             return
         self._respond(404, {'error': 'not_found'})
 

@@ -10,8 +10,9 @@ send again.
 
 Routes that hold their slot while waiting on an external service (object storage)
 declare ``ExternalIoRoute`` and get a class of their own, so a slow
-dependency fills only that class. Lifespan, WebSocket, the health probes, and
-routes declaring ``UncappedRoute`` are never counted.
+dependency fills only that class. Lifespan, the health probes, and routes
+declaring ``UncappedRoute`` are never counted. WebSocket connections hold their
+request class slot for the life of the connection.
 """
 
 from __future__ import annotations
@@ -204,7 +205,7 @@ class RequestConcurrencyLimitMiddleware:
         classes = self._classes
         if (
             classes is None
-            or scope['type'] != 'http'
+            or scope['type'] not in ('http', 'websocket')
             or scope['path'] in PROBE_REQUEST_PATHS
             or scope['path'] in self._uncapped_paths
         ):
@@ -215,7 +216,10 @@ class RequestConcurrencyLimitMiddleware:
         request_class = external_io if scope['path'] in self._external_io_paths else default
         if not await request_class.enter():
             self._maybe_report(classes)
-            await self._refuse(send, v1=uses_v1_contract(scope))
+            if scope['type'] == 'websocket':
+                await self._refuse_websocket(send, scope, v1=uses_v1_contract(scope))
+            else:
+                await self._refuse(send, v1=uses_v1_contract(scope))
             return
         started = time.monotonic()
         try:
@@ -259,3 +263,29 @@ class RequestConcurrencyLimitMiddleware:
             ],
         })
         await send({'type': 'http.response.body', 'body': body})
+
+    @staticmethod
+    async def _refuse_websocket(send: Send, scope: Scope, *, v1: bool = False) -> None:
+        """Refuse a WebSocket upgrade when the request class has no free slot."""
+        if v1:
+            payload: dict[str, object] = {'error': {'code': 'unavailable', 'retryable': True}}
+        else:
+            payload = error_envelope(
+                code=StandardResponseCode.HTTP_503,
+                msg='The server is busy and did not process the request. Please try again shortly',
+            )
+        body = json.encode(payload)
+        if 'websocket.http.response' in scope.get('extensions', {}):
+            await send({
+                'type': 'websocket.http.response.start',
+                'status': StandardResponseCode.HTTP_503,
+                'headers': [
+                    (b'content-type', b'application/json'),
+                    (b'content-length', str(len(body)).encode()),
+                    (b'cache-control', b'no-store'),
+                    (b'retry-after', str(_RETRY_AFTER_SECONDS).encode()),
+                ],
+            })
+            await send({'type': 'websocket.http.response.body', 'body': body})
+            return
+        await send({'type': 'websocket.close', 'code': 1008})
