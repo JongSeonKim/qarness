@@ -1,7 +1,7 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
-import { mayRestoreSession, tabUser } from '@/api/accounts'
+import { mayRestoreSession, resetTabUserPage, tabUser } from '@/api/accounts'
 import { HelpPage, HelpProvider } from '@/app/help'
 import { useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
@@ -13,9 +13,10 @@ import { EntryCard } from '@/ui/entry-card'
 
 export function Root() {
   const path = useRouterState({ select: (state) => state.location.pathname })
-  const [servedPublicHelp] = useState(() =>
-    Boolean(document.getElementById('help-fallback')?.querySelector('#public-help')),
-  )
+  const [servedPublicHelp] = useState(() => {
+    resetTabUserPage()
+    return Boolean(document.getElementById('help-fallback')?.querySelector('#public-help'))
+  })
   const help = path === '/settings/help'
   const skipSession = help && servedPublicHelp && !mayRestoreSession()
   const { query: session, refresh, expire, signOut } = useSession(!skipSession)
@@ -43,13 +44,15 @@ export function Root() {
   }, [sessionState])
 
   useEffect(() => {
-    if (!help || skipSession) return
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) void refresh()
+      if (!event.persisted) return
+      const displayedAccountId = session.data?.state === 'full' ? session.data.user.id : null
+      if (displayedAccountId === null || tabUser() === displayedAccountId) return
+      void refresh()
     }
     window.addEventListener('pageshow', restore)
     return () => window.removeEventListener('pageshow', restore)
-  }, [help, refresh, skipSession])
+  }, [refresh, session.data])
 
   if (help) {
     if (!session.isPending && !session.isError && session.data.state === 'full') {

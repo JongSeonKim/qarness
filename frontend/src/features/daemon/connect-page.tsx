@@ -198,6 +198,10 @@ export function ConnectPage({
         await refresh()
         return
       }
+      if (caught instanceof AccountError && caught.code === 'FORBIDDEN') {
+        await refresh()
+        return
+      }
       if (caught instanceof AccountError && caught.code === 'STALE_GENERATION') {
         await refetch()
         setChanged(true)

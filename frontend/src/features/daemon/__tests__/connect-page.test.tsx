@@ -253,6 +253,32 @@ test('다른 계정의 ID가 있는 탭에서는 연결 화면에 같은 주소�
   expect(reads).toBe(1)
 })
 
+test('연결 화면의 로그인 화면을 둔 채 다른 탭에서 로그인하면 돌아왔을 때 다시 로그인하지 않고 확인 화면을 보인다', async () => {
+  let signedIn = false
+  let meCalls = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      if (!signedIn) {
+        return HttpResponse.json<ContractError>(
+          { code: 'SESSION_EXPIRED', reason: 'Session expired', retryable: false },
+          { status: 401 },
+        )
+      }
+      return HttpResponse.json(user)
+    }),
+    http.get(pairingPath, () => HttpResponse.json(prompt())),
+  )
+  showRoute(`/daemon/connect?request=${requestId}`, { tabUserSeed: false })
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(tabUser()).toBeNull()
+  signedIn = true
+  visibilityRefetch()
+  await waitFor(() => expect(meCalls).toBe(2))
+  expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+  expect(tabUser()).toBe(user.id)
+})
+
 test('요청 ID가 없는 주소는 조회하지 않고 찾을 수 없음과 PC에서 다시 시작하라는 안내만 보인다', async () => {
   let reads = 0
   server.use(
@@ -595,6 +621,72 @@ test('연결 요청 조회 중 세션이 만료되면 로그인으로 돌아가�
   expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
   expect(pairingCalls).toBe(2)
   expect(new URLSearchParams(router.state.location.searchStr).get('request')).toBe(requestId)
+})
+
+test('승인과 취소가 FORBIDDEN이면 세션을 다시 읽고 계정이 바뀌었으면 같은 주소 로그인 화면으로 바꾼다', async () => {
+  const otherUser: CurrentUser = {
+    ...user,
+    id: '8cb48973-03fd-46ba-a072-37c76f67d5cb',
+    email: 'other@example.org',
+    role: 'user',
+    isAdmin: false,
+    allProjectsAccess: false,
+    adminCounts: null,
+  }
+  for (const kind of ['approve', 'cancel'] as const) {
+    cleanup()
+    sessionStorage.clear()
+    let sessionUser = user
+    let meCalls = 0
+    let pairingCalls = 0
+    server.use(
+      http.get(endpoint('/me'), () => {
+        meCalls += 1
+        return HttpResponse.json(sessionUser)
+      }),
+      http.get(pairingPath, () => {
+        pairingCalls += 1
+        return HttpResponse.json(prompt())
+      }),
+      http.post(`${pairingPath}/${kind}`, () =>
+        HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 }),
+      ),
+    )
+    const { router } = showRoute(`/daemon/connect?request=${requestId}`)
+    const button = await screen.findByRole('button', { name: kind === 'approve' ? '연결' : '취소' })
+    sessionUser = otherUser
+    fireEvent.click(button)
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+    expect(meCalls).toBeGreaterThan(1)
+    expect(pairingCalls).toBe(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/daemon/connect')
+    expect(new URLSearchParams(router.state.location.searchStr).get('request')).toBe(requestId)
+  }
+})
+
+test('승인이 FORBIDDEN이어도 세션 계정이 그대로면 다시 읽은 연결 화면을 보인다', async () => {
+  let meCalls = 0
+  let pairingCalls = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meCalls += 1
+      return HttpResponse.json(user)
+    }),
+    http.get(pairingPath, () => {
+      pairingCalls += 1
+      return HttpResponse.json(prompt())
+    }),
+    http.post(`${pairingPath}/approve`, () =>
+      HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 }),
+    ),
+  )
+  showRoute(`/daemon/connect?request=${requestId}`)
+  fireEvent.click(await screen.findByRole('button', { name: '연결' }))
+  await waitFor(() => expect(pairingCalls).toBe(2))
+  expect(meCalls).toBeGreaterThan(1)
+  expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
 test('승인이 다른 PC 등록 충돌로 거절되면 실패로 보이지 않고 다시 읽은 다른 PC 안내를 보인다', async () => {
