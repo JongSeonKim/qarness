@@ -26,6 +26,7 @@ FORBIDDEN_TOOL_IMPORTS = {
     'qarness_mcp',
     'qarness_author_mcp',
 }
+MOCK_IDENTIFIERS = ('mock', '모의', 'qarness-mock-daemon')
 PRODUCT = ('backend/', 'tools/author_mcp/qarness_author_mcp/')
 SIBLING_PATH = re.compile(
     r'\.\./qarness(?:-web|-legacy)?/|qarness-web/(?:backend|frontend)/|tools/qarness_mcp/'  # boundary: allow
@@ -46,12 +47,11 @@ def absolute_imports(tree: ast.AST) -> Iterator[tuple[str, int]]:
                 yield f'{node.module}.{alias.name}', node.lineno
 
 
-def python_violations(path: str, source: bytes) -> Iterator[str]:
-    tree = ast.parse(source, filename=path)
+def _tool_import_violations(path: str, tree: ast.AST) -> Iterator[str]:
     if (
         path.startswith(('.github/scripts/', 'tools/'))
         and '/tests/' not in path
-        and not path.startswith('tools/author_mcp/')
+        and not path.startswith(('tools/author_mcp/', 'tools/mock_daemon/'))
     ):
         for module, line in absolute_imports(tree):
             if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS:
@@ -60,6 +60,15 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
         for module, line in absolute_imports(tree):
             if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS - {'qarness_author_mcp'}:
                 yield f'{path}:{line}: forbidden author package import {module}'
+    if path.startswith('tools/mock_daemon/'):
+        for module, line in absolute_imports(tree):
+            if module.partition('.')[0] in FORBIDDEN_TOOL_IMPORTS:
+                yield f'{path}:{line}: forbidden mock daemon import {module}'
+
+
+def python_violations(path: str, source: bytes) -> Iterator[str]:
+    tree = ast.parse(source, filename=path)
+    yield from _tool_import_violations(path, tree)
     if path.startswith(PRODUCT):
         yield from _dynamic_violations(path, tree)
 
@@ -312,11 +321,25 @@ def _project_violations(root: Path, path: Path) -> Iterator[str]:
                 yield f'{relative}: declared dependency points outside the repository'
 
 
+def _mock_text_violations(relative: str, text: str) -> Iterator[str]:
+    lowered = text.lower()
+    if relative.startswith('backend/app/'):
+        for identifier in MOCK_IDENTIFIERS:
+            if identifier.lower() in lowered:
+                yield f'{relative}: backend app contains mock identifier {identifier}'
+    if relative.startswith(('deploy/', '.github/workflows/')):
+        for identifier in ('mock_daemon', 'qarness-mock-daemon', 'qarness_mock_daemon'):
+            if identifier in lowered:
+                yield f'{relative}: deploy or release references mock daemon'
+
+
 def _text_violations(relative: str, content: bytes) -> Iterator[str]:
     if relative.endswith('.py'):
         yield from python_violations(relative, content)
     if b'\0' not in content:
-        for number, line in enumerate(content.decode(errors='surrogateescape').splitlines(), 1):
+        text = content.decode(errors='surrogateescape')
+        yield from _mock_text_violations(relative, text)
+        for number, line in enumerate(text.splitlines(), 1):
             if SIBLING_PATH.search(line) and 'boundary: allow' not in line:
                 yield f'{relative}:{number}: forbidden sibling repository path'
 

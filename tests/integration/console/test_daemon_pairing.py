@@ -1,6 +1,6 @@
 import json
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -219,3 +219,58 @@ async def test_browser_registration_follows_the_contract_example(
         assert audit.at == datetime(2026, 12, 23, 1, 0, 21, tzinfo=UTC)
         assert raw_code not in str(audit.__dict__)
         assert access_token not in str(audit.__dict__)
+
+
+async def test_denied_example_cancels_and_rejects_unready_or_stale_checks(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+) -> None:
+    """Follow the denied example through authorize, cancel and preflight refusals."""
+    example = _fixture('registration-denied.json')
+    samples = example['samples']
+
+    def substitute(value: str, request_id: str) -> str:
+        value = value.replace('${registration_request_id}', request_id)
+        for name, sample in samples.items():
+            value = value.replace(f'${{{name}}}', str(sample))
+        return value
+
+    async with client_for_console() as client:
+        prepare_step = _step('registration-denied.json', 'prepare')
+        prepared = await client.post('/v1/registrations/prepare', json=prepare_step['request']['json'])
+        assert prepared.status_code == 201
+        request_id = prepared.json()['registration_request_id']
+        clock[0] = _START + timedelta(seconds=1)
+        authorize_step = _step('registration-denied.json', 'authorize')
+        form = {key: substitute(value, request_id) for key, value in authorize_step['request']['form'].items()}
+        authorized = await client.post('/v1/auth/authorize', data=form)
+        assert authorized.status_code == 303
+
+        clock[0] = _START + timedelta(seconds=10)
+        headers = await issue_session_headers(isolated_db, administrator)
+        cancelled = await client.post(f'{API}/daemon/pairings/{request_id}/cancel', headers=headers)
+        assert cancelled.status_code == 200
+        assert cancelled.json() == {
+            'phase': 'cancelled',
+            'callback': {
+                'action': samples['redirect_uri'],
+                'fields': {'state': samples['state'], 'error': 'access_denied'},
+            },
+        }
+        cookie = {'Cookie': headers['Cookie']}
+        view = await client.get(f'{API}/daemon/pairings/{request_id}', headers=cookie)
+        assert view.status_code == 200
+        assert view.json() == {'phase': 'cancelled', 'name': prepare_step['request']['json']['device_name']}
+
+        clock[0] = datetime(2026, 12, 23, 1, 2, 0, tzinfo=UTC)
+        stale_step = _step('registration-denied.json', 'stale-check')
+        stale = await client.post('/v1/registrations/prepare', json=stale_step['request']['json'])
+        assert stale.status_code == 422
+        assert stale.json() == {'error': {'code': 'preflight_stale', 'retryable': False}}
+
+        clock[0] = datetime(2026, 12, 23, 1, 2, 1, tzinfo=UTC)
+        not_ready_step = _step('registration-denied.json', 'not-ready')
+        not_ready = await client.post('/v1/registrations/prepare', json=not_ready_step['request']['json'])
+        assert not_ready.status_code == 422
+        assert not_ready.json() == {'error': {'code': 'preflight_not_ready', 'retryable': False}}

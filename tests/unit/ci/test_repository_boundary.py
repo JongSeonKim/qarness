@@ -192,3 +192,37 @@ def test_author_wheel_is_independent_of_controller_code() -> None:
     source = b'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from backend.app.user import service\n'
     (violation,) = python_violations('tools/author_mcp/qarness_author_mcp/client.py', source)
     assert 'forbidden author package import backend.app.user.service' in violation
+
+
+@pytest.mark.parametrize(
+    'path',
+    ['tools/mock_daemon/qarness_mock_daemon/client.py', 'tools/mock_daemon/tests/test_client.py'],
+)
+def test_mock_daemon_is_independent_of_controller_code(path: str) -> None:
+    """Keep the mock daemon and its tests from importing the controller."""
+    source = b'from backend.app.user import service\n'
+    (violation,) = python_violations(path, source)
+    assert 'forbidden mock daemon import backend.app.user.service' in violation
+
+
+def test_backend_does_not_identify_the_mock_daemon() -> None:
+    """Keep mock recognition out of server code and strings."""
+    root = Path(__file__).resolve().parents[3]
+    markers = ('mock', '모의', 'qarness-mock-daemon')
+    for path in sorted((root / 'backend/app').rglob('*.py')):
+        lowered = path.read_text(encoding='utf-8').lower()
+        assert not any(marker.lower() in lowered for marker in markers), path
+
+
+def test_mock_daemon_is_not_in_deploy_or_release_sources() -> None:
+    """Keep the development mock out of the controller image and release jobs."""
+    root = Path(__file__).resolve().parents[3]
+    candidates = [
+        *(p for p in (root / 'deploy').rglob('*') if p.is_file() and '__pycache__' not in p.parts),
+        *(p for p in (root / '.github/workflows').rglob('*.yml')),
+    ]
+    for path in candidates:
+        lowered = path.read_text(encoding='utf-8', errors='ignore').lower()
+        assert not any(marker in lowered for marker in ('mock_daemon', 'qarness-mock-daemon', 'qarness_mock_daemon')), (
+            path
+        )
