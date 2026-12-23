@@ -17,6 +17,7 @@ import { Route as AdminAuditRouteImport } from './routes/admin/audit'
 import { Route as AdminPermissionsRouteImport } from './routes/admin/permissions'
 import { Route as AdminSystemRouteImport } from './routes/admin/system'
 import { Route as AdminUsersRouteImport } from './routes/admin/users'
+import { Route as DaemonConnectRouteImport } from './routes/daemon/connect'
 import { Route as EnvironmentIndexRouteImport } from './routes/environment/index'
 import { Route as EnvironmentProfilesRouteImport } from './routes/environment/profiles'
 import { Route as EnvironmentProvidersRouteImport } from './routes/environment/providers'
@@ -76,6 +77,11 @@ const AdminSystemRoute = AdminSystemRouteImport.update({
 const AdminUsersRoute = AdminUsersRouteImport.update({
   id: '/admin/users',
   path: '/admin/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DaemonConnectRoute = DaemonConnectRouteImport.update({
+  id: '/daemon/connect',
+  path: '/daemon/connect',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EnvironmentIndexRoute = EnvironmentIndexRouteImport.update({
@@ -188,6 +194,7 @@ export interface FileRoutesByFullPath {
   '/admin/permissions': typeof AdminPermissionsRoute
   '/admin/system': typeof AdminSystemRoute
   '/admin/users': typeof AdminUsersRoute
+  '/daemon/connect': typeof DaemonConnectRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
   '/proposals/$proposalId': typeof ProposalsProposalIdRoute
@@ -218,6 +225,7 @@ export interface FileRoutesByTo {
   '/admin/permissions': typeof AdminPermissionsRoute
   '/admin/system': typeof AdminSystemRoute
   '/admin/users': typeof AdminUsersRoute
+  '/daemon/connect': typeof DaemonConnectRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
   '/proposals/$proposalId': typeof ProposalsProposalIdRoute
@@ -249,6 +257,7 @@ export interface FileRoutesById {
   '/admin/permissions': typeof AdminPermissionsRoute
   '/admin/system': typeof AdminSystemRoute
   '/admin/users': typeof AdminUsersRoute
+  '/daemon/connect': typeof DaemonConnectRoute
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
   '/proposals/$proposalId': typeof ProposalsProposalIdRoute
@@ -281,6 +290,7 @@ export interface FileRouteTypes {
     | '/admin/permissions'
     | '/admin/system'
     | '/admin/users'
+    | '/daemon/connect'
     | '/environment/profiles'
     | '/environment/providers'
     | '/proposals/$proposalId'
@@ -311,6 +321,7 @@ export interface FileRouteTypes {
     | '/admin/permissions'
     | '/admin/system'
     | '/admin/users'
+    | '/daemon/connect'
     | '/environment/profiles'
     | '/environment/providers'
     | '/proposals/$proposalId'
@@ -341,6 +352,7 @@ export interface FileRouteTypes {
     | '/admin/permissions'
     | '/admin/system'
     | '/admin/users'
+    | '/daemon/connect'
     | '/environment/profiles'
     | '/environment/providers'
     | '/proposals/$proposalId'
@@ -372,6 +384,7 @@ export interface RootRouteChildren {
   AdminPermissionsRoute: typeof AdminPermissionsRoute
   AdminSystemRoute: typeof AdminSystemRoute
   AdminUsersRoute: typeof AdminUsersRoute
+  DaemonConnectRoute: typeof DaemonConnectRoute
   EnvironmentProfilesRoute: typeof EnvironmentProfilesRoute
   EnvironmentProvidersRoute: typeof EnvironmentProvidersRoute
   ProposalsProposalIdRoute: typeof ProposalsProposalIdRoute
@@ -450,6 +463,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/users'
       fullPath: '/admin/users'
       preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/daemon/connect': {
+      id: '/daemon/connect'
+      path: '/daemon/connect'
+      fullPath: '/daemon/connect'
+      preLoaderRoute: typeof DaemonConnectRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/environment/': {
@@ -604,6 +624,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminPermissionsRoute: AdminPermissionsRoute,
   AdminSystemRoute: AdminSystemRoute,
   AdminUsersRoute: AdminUsersRoute,
+  DaemonConnectRoute: DaemonConnectRoute,
   EnvironmentProfilesRoute: EnvironmentProfilesRoute,
   EnvironmentProvidersRoute: EnvironmentProvidersRoute,
   ProposalsProposalIdRoute: ProposalsProposalIdRoute,

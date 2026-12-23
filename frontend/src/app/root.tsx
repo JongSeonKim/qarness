@@ -1,4 +1,4 @@
-import { useRouterState } from '@tanstack/react-router'
+import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
 import { mayRestoreSession, tabUser } from '@/api/accounts'
@@ -120,6 +120,7 @@ export function Root() {
 
   const { user } = session.data
   if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
+  if (path === '/daemon/connect' || path === '/daemon/connect/') return <Outlet />
 
   return <Shell user={user} pathname={path} />
 }
