@@ -67,17 +67,14 @@ class ControlCredential:
 class LockedControlCredential:
     owner_id: UUID
     epoch: int
-    device_id: str
     now: datetime
 
 
 @dataclass(frozen=True, slots=True)
 class SessionSnapshot:
     session_id: str
-    daemon_version: str
     capabilities: tuple[str, ...]
     compatible: bool
-    started_at: datetime
     closed_at: datetime | None
 
 

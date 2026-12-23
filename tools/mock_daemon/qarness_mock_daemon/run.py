@@ -224,52 +224,59 @@ def _negotiate(
     request: Callable[[dict[str, object]], dict[str, object]],
     registration: _Registration,
     paths: ProfilePaths,
+    stop_event: threading.Event | None = None,
 ) -> str:
-    scene = read_scene(paths)
-    protocol_version = (
-        constants.OLD_PROTOCOL_VERSION if scene == 'old-protocol' else constants.SUPPORTED_PROTOCOL_VERSION
-    )
-    observed_at = _now_text()
-    hello_payload = _request_payload(
-        op='session.hello',
-        body=_hello_body(scene, observed_at),
-        registration=registration,
-        session_id=None,
-        protocol_version=protocol_version,
-    )
-    hello_body = _perform(request, hello_payload)
-    compatible = hello_body.get('compatible')
-    if not isinstance(compatible, bool):
-        raise _PermanentError('invalid_response', 'the controller hello response has no compatible flag')
-    if not compatible:
-        reason = hello_body.get('reason')
-        if not isinstance(reason, str) or not reason:
-            reason = 'capability_missing'
-        raise _PermanentError(reason, f'update_required: {reason}')
-    session_id = hello_body.get('session_id')
-    if not isinstance(session_id, str) or not session_id:
-        raise _PermanentError('invalid_response', 'the controller hello response has no session_id')
-    _perform(
-        request,
-        _request_payload(
-            op='tasks.reconcile',
-            body={'held_task_ids': [], 'held': []},
+    while True:
+        if _stopping(stop_event):
+            raise _TransientError('stopped')
+        scene = read_scene(paths)
+        protocol_version = (
+            constants.OLD_PROTOCOL_VERSION if scene == 'old-protocol' else constants.SUPPORTED_PROTOCOL_VERSION
+        )
+        observed_at = _now_text()
+        hello_payload = _request_payload(
+            op='session.hello',
+            body=_hello_body(scene, observed_at),
             registration=registration,
-            session_id=session_id,
-            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-        ),
-    )
-    _perform(
-        request,
-        _request_payload(
-            op='tasks.claim',
-            body={'limit': 1, 'held_task_ids': [], 'held': []},
-            registration=registration,
-            session_id=session_id,
-            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-        ),
-    )
-    return session_id
+            session_id=None,
+            protocol_version=protocol_version,
+        )
+        hello_body = _perform(request, hello_payload)
+        compatible = hello_body.get('compatible')
+        if not isinstance(compatible, bool):
+            raise _PermanentError('invalid_response', 'the controller hello response has no compatible flag')
+        if not compatible:
+            reason = hello_body.get('reason')
+            if not isinstance(reason, str) or not reason:
+                reason = 'capability_missing'
+            raise _PermanentError(reason, f'update_required: {reason}')
+        session_id = hello_body.get('session_id')
+        if not isinstance(session_id, str) or not session_id:
+            raise _PermanentError('invalid_response', 'the controller hello response has no session_id')
+        try:
+            _perform(
+                request,
+                _request_payload(
+                    op='tasks.reconcile',
+                    body={'held_task_ids': [], 'held': []},
+                    registration=registration,
+                    session_id=session_id,
+                    protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+                ),
+            )
+            _perform(
+                request,
+                _request_payload(
+                    op='tasks.claim',
+                    body={'limit': 1, 'held_task_ids': [], 'held': []},
+                    registration=registration,
+                    session_id=session_id,
+                    protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+                ),
+            )
+        except _SessionStaleError:
+            continue
+        return session_id
 
 
 def _backoff_delay(attempt: int) -> float:
@@ -312,6 +319,8 @@ def _plain_error_from_http(response: httpx.Response) -> tuple[str, bool] | None:
 
 
 def _handle_http_error(status: int, code: str | None, *, retryable: bool | None) -> None:
+    if status >= 500:
+        raise _TransientError(code or 'unavailable')
     if code == 'stale_epoch':
         raise _PermanentError('stale_epoch', 'stale_epoch: the controller no longer accepts this registration')
     if code == 'auth_expired':
@@ -320,7 +329,7 @@ def _handle_http_error(status: int, code: str | None, *, retryable: bool | None)
         raise _PermanentError('incompatible_version', 'incompatible_version: update the daemon to continue')
     if status == 401:
         raise _PermanentError('auth_expired', 'auth_expired: sign in again to reconnect')
-    if status == 503 or retryable:
+    if retryable:
         raise _TransientError(code or 'unavailable')
     raise _PermanentError(code or 'invalid_request', f'{code or "invalid_request"}: the controller refused the request')
 
@@ -360,7 +369,7 @@ def _run_https_session(
     def request(payload: dict[str, object]) -> dict[str, object]:
         return _http_request(client, registration, payload)
 
-    session_id = _negotiate(request, registration, paths)
+    session_id = _negotiate(request, registration, paths, stop_event)
     on_ready()
     heartbeat_seq = 0
     next_heartbeat = time.monotonic()
@@ -379,7 +388,7 @@ def _run_https_session(
             try:
                 _perform(request, payload)
             except _SessionStaleError:
-                session_id = _negotiate(request, registration, paths)
+                session_id = _negotiate(request, registration, paths, stop_event)
                 next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
                 next_heartbeat = time.monotonic()
                 continue
@@ -407,7 +416,7 @@ def _run_https_session(
                     ),
                 )
             except _SessionStaleError:
-                session_id = _negotiate(request, registration, paths)
+                session_id = _negotiate(request, registration, paths, stop_event)
                 next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
                 next_heartbeat = time.monotonic()
                 continue
@@ -513,7 +522,7 @@ def _run_wss_session(
     def request(payload: dict[str, object]) -> dict[str, object]:
         return _ws_request(connection, payload)
 
-    session_id = _negotiate(request, registration, paths)
+    session_id = _negotiate(request, registration, paths, stop_event)
     on_ready()
     heartbeat_seq = 0
     next_heartbeat = time.monotonic()
@@ -532,7 +541,7 @@ def _run_wss_session(
             try:
                 _perform(request, payload)
             except _SessionStaleError:
-                session_id = _negotiate(request, registration, paths)
+                session_id = _negotiate(request, registration, paths, stop_event)
                 next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
                 next_heartbeat = time.monotonic()
                 continue
@@ -560,7 +569,7 @@ def _run_wss_session(
                     ),
                 )
             except _SessionStaleError:
-                session_id = _negotiate(request, registration, paths)
+                session_id = _negotiate(request, registration, paths, stop_event)
                 next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
                 next_heartbeat = time.monotonic()
                 continue

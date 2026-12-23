@@ -38,7 +38,7 @@ _FINGERPRINT_PATTERN = r'^[0-9a-f]{64}$'
 Counter = Annotated[int, Field(ge=1, le=9007199254740991)]
 Bytes = Annotated[int, Field(ge=0)]
 Capability = Annotated[str, StringConstraints(pattern=_CAPABILITY_PATTERN)]
-Effort = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+Effort = Annotated[str, StringConstraints(min_length=1)]
 ModelId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 DaemonVersion = Annotated[str, StringConstraints(min_length=1, max_length=80)]
 Fingerprint = Annotated[str, StringConstraints(pattern=_FINGERPRINT_PATTERN)]
@@ -63,8 +63,34 @@ DaemonState = Literal[
 ]
 
 
+def _has_invalid_string(value: str) -> bool:
+    return '\x00' in value or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
+
+
+def _reject_invalid_strings(value: object) -> None:
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _has_invalid_string(item):
+                raise ValueError('Strings cannot contain NUL or unpaired surrogates')
+        elif isinstance(item, dict):
+            for key, nested in item.items():
+                if isinstance(key, str) and _has_invalid_string(key):
+                    raise ValueError('Strings cannot contain NUL or unpaired surrogates')
+                stack.append(nested)
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+
+
 class ControlMessage(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
+
+    @model_validator(mode='before')
+    @classmethod
+    def validate_strings(cls, data: object) -> object:
+        _reject_invalid_strings(data)
+        return data
 
 
 class EnvelopeParseError(Exception):
@@ -75,7 +101,7 @@ class EnvelopeParseError(Exception):
 class RawControlEnvelope:
     raw: dict[str, Any]
     duplicate_keys: bool
-    protocol_version: int
+    protocol_version: object
     op: str
     request_id: str
     device_id: str
@@ -449,7 +475,7 @@ def _decode_json_object(raw: bytes) -> tuple[dict[str, Any], bool]:
     try:
         text = raw.decode('utf-8')
         value = json.loads(text, object_pairs_hook=pairs_hook, parse_constant=reject_constant)
-    except UnicodeDecodeError, ValueError, TypeError:
+    except UnicodeDecodeError, ValueError, TypeError, RecursionError:
         raise EnvelopeParseError from None
     if not isinstance(value, dict):
         raise EnvelopeParseError
@@ -457,23 +483,26 @@ def _decode_json_object(raw: bytes) -> tuple[dict[str, Any], bool]:
 
 
 def _is_token(value: object) -> bool:
-    return isinstance(value, str) and 1 <= len(value) <= 256 and '\x00' not in value
+    return isinstance(value, str) and 1 <= len(value) <= 256 and not _has_invalid_string(value)
 
 
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def protocol_version_supported(value: object) -> bool:
+    """Accept JSON number 1 (including 1.0), but never booleans or other values."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == _PROTOCOL_VERSION
+
+
 def parse_control_envelope(raw: bytes) -> RawControlEnvelope:
     data, duplicate_keys = _decode_json_object(raw)
-    protocol_version = data.get('protocol_version')
     op = data.get('op')
     request_id = data.get('request_id')
     device_id = data.get('device_id')
     device_epoch = data.get('device_epoch')
     if (
-        not _is_int(protocol_version)
-        or not _is_token(op)
+        not _is_token(op)
         or not _is_token(request_id)
         or not _is_token(device_id)
         or not _is_int(device_epoch)
@@ -481,14 +510,13 @@ def parse_control_envelope(raw: bytes) -> RawControlEnvelope:
         or not 1 <= device_epoch <= 9007199254740991
     ):
         raise EnvelopeParseError
-    assert isinstance(protocol_version, int)
     assert isinstance(op, str)
     assert isinstance(request_id, str)
     assert isinstance(device_id, str)
     return RawControlEnvelope(
         raw=data,
         duplicate_keys=duplicate_keys,
-        protocol_version=protocol_version,
+        protocol_version=data.get('protocol_version'),
         op=op,
         request_id=request_id,
         device_id=device_id,
@@ -500,7 +528,7 @@ def validate_control_request(envelope: RawControlEnvelope) -> ParsedControlReque
     try:
         if envelope.duplicate_keys or set(envelope.raw) - _ALLOWED_ENVELOPE_FIELDS:
             raise ValueError('The request envelope has duplicate or unexpected fields')
-        if envelope.protocol_version != _PROTOCOL_VERSION:
+        if not protocol_version_supported(envelope.protocol_version):
             raise ValueError('Unsupported protocol version')
         if envelope.op not in _BODY_MODELS:
             raise ValueError('Unknown operation')
@@ -516,10 +544,10 @@ def validate_control_request(envelope: RawControlEnvelope) -> ParsedControlReque
             if not _is_token(session_id):
                 raise ValueError('The request needs a session_id')
         body = _BODY_MODELS[envelope.op].model_validate(body_raw)
-    except ValidationError, ValueError, TypeError:
+    except ValidationError, ValueError, TypeError, RecursionError:
         raise InvalidMessageError from None
     return ParsedControlRequest(
-        protocol_version=envelope.protocol_version,
+        protocol_version=_PROTOCOL_VERSION,
         op=envelope.op,
         request_id=envelope.request_id,
         device_id=envelope.device_id,
@@ -555,5 +583,6 @@ __all__ = [
     'TaskKey',
     'control_body_hash',
     'parse_control_envelope',
+    'protocol_version_supported',
     'validate_control_request',
 ]

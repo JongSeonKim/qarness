@@ -328,10 +328,7 @@ async def read_pairing(
             registration_retired=registration is None or registration.retired_at is not None,
             update_reason=registration.update_reason if registration is not None else None,
             hello_accepted_since_exchange=(
-                session is not None
-                and session.compatible
-                and session.closed_at is None
-                and session.started_at >= pairing.exchanged_at
+                session is not None and session.compatible and session.started_at >= pairing.exchanged_at
             ),
             seconds_since_exchange=(now - pairing.exchanged_at).total_seconds(),
         )
@@ -613,7 +610,6 @@ async def lock_control_credential(
     return daemon_domain.LockedControlCredential(
         owner_id=registration.owner_id,
         epoch=registration.epoch,
-        device_id=registration.device_id,
         now=now,
     )
 
@@ -634,7 +630,7 @@ async def start_control_session(
     capabilities: list[str],
     compatible: bool,
     now: datetime,
-) -> daemon_domain.SessionSnapshot:
+) -> None:
     registration = await daemon_crud.read_registration(db, credential.owner_id, credential.epoch, lock=True)
     if registration is None:
         raise ContractFailureError('INTERNAL')
@@ -662,14 +658,6 @@ async def start_control_session(
         row.started_at = now
         row.closed_at = None
     await db.flush()
-    return daemon_domain.SessionSnapshot(
-        session_id=row.session_id,
-        daemon_version=row.daemon_version,
-        capabilities=tuple(row.capabilities),
-        compatible=row.compatible,
-        started_at=row.started_at,
-        closed_at=row.closed_at,
-    )
 
 
 async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> daemon_domain.SessionSnapshot | None:
@@ -678,9 +666,7 @@ async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> 
         return None
     return daemon_domain.SessionSnapshot(
         session_id=row.session_id,
-        daemon_version=row.daemon_version,
         capabilities=tuple(row.capabilities),
         compatible=row.compatible,
-        started_at=row.started_at,
         closed_at=row.closed_at,
     )

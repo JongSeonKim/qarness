@@ -12,6 +12,7 @@ from backend.app.daemon.schema.control import (
     RawControlEnvelope,
     control_body_hash,
     parse_control_envelope,
+    protocol_version_supported,
     validate_control_request,
 )
 from backend.app.user.service import daemon as user_daemon
@@ -149,6 +150,58 @@ async def authenticate_websocket(factory: SessionFactory, *, token: object) -> C
     return None
 
 
+async def _handle_http_message(
+    factory: SessionFactory,
+    *,
+    token: object,
+    raw: bytes,
+    memory: RecentRequests,
+    now: datetime,
+) -> ControlOutcome:
+    async with request_transaction(factory) as db:
+        credential = await user_daemon.resolve_control_credential(db, token)
+        if credential is None:
+            return ControlPlainError(401, 'auth_expired', False)
+        try:
+            envelope = parse_control_envelope(raw)
+        except EnvelopeParseError:
+            if now >= credential.credential_expires_at:
+                return ControlPlainError(401, 'auth_expired', False)
+            if credential.retired_at is not None:
+                return ControlPlainError(401, 'stale_epoch', False)
+            return ControlPlainError(400, 'invalid_request', False)
+        error = _check_credential(credential, envelope, now=now)
+        if error is not None:
+            return error
+        if envelope.op == 'session.hello':
+            return await _handle_hello(db, envelope=envelope, token=token, memory=memory)
+        return await _handle_operation(db, envelope=envelope, credential=credential, memory=memory)
+
+
+async def _handle_ws_message(
+    factory: SessionFactory,
+    *,
+    token: object,
+    raw: bytes,
+    memory: RecentRequests,
+    now: datetime,
+) -> ControlOutcome:
+    try:
+        envelope = parse_control_envelope(raw)
+    except EnvelopeParseError:
+        return _envelope_error('ws')
+    async with request_transaction(factory) as db:
+        credential = await user_daemon.resolve_control_credential(db, token)
+        if credential is None:
+            return _missing_credential('ws')
+        error = _check_credential(credential, envelope, now=now)
+        if error is not None:
+            return error
+        if envelope.op == 'session.hello':
+            return await _handle_hello(db, envelope=envelope, token=token, memory=memory)
+        return await _handle_operation(db, envelope=envelope, credential=credential, memory=memory)
+
+
 async def handle_message(
     factory: SessionFactory,
     *,
@@ -158,31 +211,10 @@ async def handle_message(
     transport: ControlTransport,
 ) -> ControlOutcome:
     """Apply the control processing order to one request frame or POST body."""
-    try:
-        envelope = parse_control_envelope(raw)
-    except EnvelopeParseError:
-        return _envelope_error(transport)
     now = user_daemon.now_utc()
-    async with request_transaction(factory) as db:
-        credential = await user_daemon.resolve_control_credential(db, token)
-        if credential is None:
-            return _missing_credential(transport)
-        error = _check_credential(credential, envelope, now=now)
-        if error is not None:
-            return error
-        if envelope.op == 'session.hello':
-            return await _handle_hello(
-                db,
-                envelope=envelope,
-                token=token,
-                memory=memory,
-            )
-        return await _handle_operation(
-            db,
-            envelope=envelope,
-            credential=credential,
-            memory=memory,
-        )
+    if transport == 'http':
+        return await _handle_http_message(factory, token=token, raw=raw, memory=memory, now=now)
+    return await _handle_ws_message(factory, token=token, raw=raw, memory=memory, now=now)
 
 
 async def _handle_hello(
@@ -202,7 +234,7 @@ async def _handle_hello(
         return ControlPlainError(401, 'auth_expired', False)
     if isinstance(locked, Refusal):
         return _error_reply(envelope, locked.code)
-    if envelope.protocol_version != SUPPORTED_PROTOCOL_VERSION:
+    if not protocol_version_supported(envelope.protocol_version):
         await user_daemon.mark_protocol_update_required(db, locked)
         return _error_reply(envelope, 'incompatible_version')
     request = _validated_request(envelope)

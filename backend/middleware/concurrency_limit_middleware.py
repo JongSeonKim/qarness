@@ -10,9 +10,9 @@ send again.
 
 Routes that hold their slot while waiting on an external service (object storage)
 declare ``ExternalIoRoute`` and get a class of their own, so a slow
-dependency fills only that class. Lifespan, the health probes, and routes
-declaring ``UncappedRoute`` are never counted. WebSocket connections hold their
-request class slot for the life of the connection.
+dependency fills only that class. WebSocket connections have a separate cap of
+their own for the life of the connection, so they never take HTTP request slots.
+Lifespan, the health probes, and routes declaring ``UncappedRoute`` are never counted.
 """
 
 from __future__ import annotations
@@ -186,9 +186,10 @@ class RequestConcurrencyLimitMiddleware:
         queue_timeout: float,
         external_io_paths: Collection[str],
         uncapped_paths: Collection[str],
+        websocket_limit: int = 64,
     ) -> None:
         self.app = app
-        # (default, external I/O); None when the cap is off.
+        # (default, external I/O); None when the HTTP cap is off.
         self._classes: tuple[_ConcurrencyClass, _ConcurrencyClass] | None = None
         if limit > 0:
             self._classes = (
@@ -197,18 +198,41 @@ class RequestConcurrencyLimitMiddleware:
                     'external_io', limit=external_io_limit, queue_limit=queue_limit, queue_timeout=queue_timeout
                 ),
             )
+        self._websocket: _ConcurrencyClass | None = None
+        if websocket_limit > 0:
+            self._websocket = _ConcurrencyClass('websocket', limit=websocket_limit, queue_limit=0, queue_timeout=0)
         self._external_io_paths = _PathSet(external_io_paths)
         self._uncapped_paths = _PathSet(uncapped_paths)
         self._last_report = time.monotonic()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        classes = self._classes
         if (
-            classes is None
-            or scope['type'] not in ('http', 'websocket')
+            scope['type'] not in ('http', 'websocket')
             or scope['path'] in PROBE_REQUEST_PATHS
             or scope['path'] in self._uncapped_paths
         ):
+            await self.app(scope, receive, send)
+            return
+
+        if scope['type'] == 'websocket':
+            websocket = self._websocket
+            if websocket is None:
+                await self.app(scope, receive, send)
+                return
+            if not await websocket.enter():
+                self._maybe_report((websocket,))
+                await self._refuse_websocket(send, scope, v1=uses_v1_contract(scope))
+                return
+            started = time.monotonic()
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                websocket.leave(time.monotonic() - started)
+                self._maybe_report((websocket,))
+            return
+
+        classes = self._classes
+        if classes is None:
             await self.app(scope, receive, send)
             return
 
@@ -216,10 +240,7 @@ class RequestConcurrencyLimitMiddleware:
         request_class = external_io if scope['path'] in self._external_io_paths else default
         if not await request_class.enter():
             self._maybe_report(classes)
-            if scope['type'] == 'websocket':
-                await self._refuse_websocket(send, scope, v1=uses_v1_contract(scope))
-            else:
-                await self._refuse(send, v1=uses_v1_contract(scope))
+            await self._refuse(send, v1=uses_v1_contract(scope))
             return
         started = time.monotonic()
         try:

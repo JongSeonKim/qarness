@@ -54,9 +54,10 @@ class Settings(BaseSettings):
     ]
     CORS_EXPOSE_HEADERS: list[str] = ['X-Request-ID', 'Retry-After']
 
-    # Per-worker request caps, including a separate class for external I/O.
+    # Per-worker request caps, including separate classes for external I/O and WebSockets.
     REQUEST_CONCURRENCY_LIMIT: int = Field(default=64, ge=0)
     REQUEST_CONCURRENCY_IO_LIMIT: int = Field(default=32, gt=0)
+    REQUEST_CONCURRENCY_WEBSOCKET_LIMIT: int = Field(default=64, ge=0)
     REQUEST_CONCURRENCY_QUEUE_LIMIT: int = Field(default=400, ge=0)
     REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS: PositiveFloat = 1.0
 

@@ -183,6 +183,7 @@ def register_middleware(app: FastAPI) -> None:
         RequestConcurrencyLimitMiddleware,
         limit=settings.REQUEST_CONCURRENCY_LIMIT,
         external_io_limit=settings.REQUEST_CONCURRENCY_IO_LIMIT,
+        websocket_limit=settings.REQUEST_CONCURRENCY_WEBSOCKET_LIMIT,
         queue_limit=settings.REQUEST_CONCURRENCY_QUEUE_LIMIT,
         queue_timeout=settings.REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS,
         external_io_paths=external_io_paths,

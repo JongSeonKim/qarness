@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from contextlib import asynccontextmanager
@@ -125,7 +126,7 @@ class _WsControl:
         return await self.ws.send_raw(text)
 
 
-def _hello_payload(example: str, step_id: str, *, session_id: str | None = None) -> dict[str, object]:
+def _hello_payload(example: str, step_id: str, *, session_id: str | None = None) -> dict[str, Any]:
     step = next(step for step in _fixture(example)['steps'] if step['id'] == step_id)
     payload = dict(step['request'])
     if session_id is not None:
@@ -454,3 +455,277 @@ async def test_control_limits_and_websocket_upgrade_rejections(
             closed = await ws.send_raw('x' * 262_145)
             assert closed['type'] == 'websocket.close'
             assert closed['code'] == 1009
+
+
+async def test_http_credential_precedes_envelope_and_ws_closes_unreadable_after_expiry(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    worker_console_app: WorkerConsoleApp,
+    clock: list[datetime],
+) -> None:
+    """Check the credential before an unreadable HTTPS envelope, and keep WSS unreadable frames at 1008."""
+    await _seed_registration(isolated_db, administrator)
+    clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
+    with worker_console_app.borrow() as app:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            active_headers = {'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'}
+            active = await client.post('/v1/control', content=b'{', headers=active_headers)
+            assert active.status_code == 400
+            assert active.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+            assert active.headers['cache-control'] == 'no-store'
+
+            missing = await client.post('/v1/control', content=b'{', headers={'Content-Type': 'application/json'})
+            assert missing.status_code == 401
+            assert missing.json() == {'error': {'code': 'auth_expired', 'retryable': False}}
+            assert missing.headers['cache-control'] == 'no-store'
+
+            unknown = await client.post(
+                '/v1/control',
+                content=b'{',
+                headers={'Authorization': 'Bearer unknown-token', 'Content-Type': 'application/json'},
+            )
+            assert unknown.status_code == 401
+            assert unknown.json() == {'error': {'code': 'auth_expired', 'retryable': False}}
+
+        ws = await WebSocketClient.connect(app, headers={'Authorization': f'Bearer {_TOKEN}'})
+        assert isinstance(ws, WebSocketClient)
+        async with ws:
+            async with isolated_db.begin() as db:
+                registration = await db.get_one(DaemonRegistration, (administrator, 8))
+                registration.credential_expires_at = datetime(2026, 12, 23, 0, 0, 0, tzinfo=UTC)
+            closed = await ws.send_raw('{')
+            assert closed['type'] == 'websocket.close'
+            assert closed['code'] == 1008
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            expired = await client.post(
+                '/v1/control',
+                content=b'{',
+                headers={'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'},
+            )
+            assert expired.status_code == 401
+            assert expired.json() == {'error': {'code': 'auth_expired', 'retryable': False}}
+
+
+async def test_hello_protocol_version_values_and_non_hello_rejection(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    worker_console_app: WorkerConsoleApp,
+    clock: list[datetime],
+) -> None:
+    """Treat any non-1 protocol version on hello as incompatible, with 1.0 equal to 1."""
+    await _seed_registration(isolated_db, administrator)
+    clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
+    async with _control(worker_console_app, 'https', _TOKEN) as control:
+        for index, value in enumerate(['missing', '2', None, True, 0]):
+            payload = _hello_payload('registration-browser.json', 'hello')
+            payload['request_id'] = f'hello-incompatible-{index}'
+            if value == 'missing':
+                payload.pop('protocol_version')
+            else:
+                payload['protocol_version'] = value
+            status, response = await control.send(payload)
+            assert status == 200
+            assert response['ok'] is False
+            assert response['error'] == {'code': 'incompatible_version', 'retryable': False}
+            assert response['protocol_version'] == 1
+            assert 'session_id' not in response
+        async with isolated_db() as db:
+            registration = await db.get_one(DaemonRegistration, (administrator, 8))
+            assert registration.update_reason == 'protocol'
+            assert list(await db.scalars(select(DaemonSession))) == []
+
+        accepted = _hello_payload('registration-browser.json', 'hello')
+        accepted['request_id'] = 'hello-float'
+        accepted['protocol_version'] = 1.0
+        _, response = await control.send(accepted)
+        assert response['ok'] is True
+        session_id = response['body']['session_id']
+        async with isolated_db() as db:
+            registration = await db.get_one(DaemonRegistration, (administrator, 8))
+            assert registration.update_reason is None
+
+        beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')['request']
+        for index, value in enumerate(['missing', '2', None, True, 0]):
+            payload = dict(beat)
+            payload['request_id'] = f'beat-invalid-{index}'
+            payload['session_id'] = session_id
+            if value == 'missing':
+                payload.pop('protocol_version')
+            else:
+                payload['protocol_version'] = value
+            status, response = await control.send(payload)
+            assert status == 200
+            assert response['ok'] is False
+            assert response['error'] == {'code': 'invalid_request', 'retryable': False}
+            assert response['session_id'] == session_id
+
+        float_beat = dict(beat)
+        float_beat['request_id'] = 'beat-float'
+        float_beat['session_id'] = session_id
+        float_beat['protocol_version'] = 1.0
+        _, float_response = await control.send(float_beat)
+        assert float_response['ok'] is True
+        assert float_response['body']['accepted'] is False
+
+        long_effort = _hello_payload('registration-browser.json', 'hello')
+        long_effort['request_id'] = 'hello-long-effort'
+        long_effort['body']['providers'][0]['models'][0]['efforts'][0] = 'x' * 129
+        _, long_response = await control.send(long_effort)
+        assert long_response['ok'] is True
+
+
+async def test_control_rejects_invalid_strings_and_deep_json(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    worker_console_app: WorkerConsoleApp,
+    clock: list[datetime],
+) -> None:
+    """Reject lone surrogates, deep JSON, and NUL or surrogate strings in stored fields."""
+    await _seed_registration(isolated_db, administrator)
+    clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
+    surrogate_envelope = (
+        b'{"protocol_version":1,"op":"session.hello","request_id":"\\ud800",'
+        b'"device_id":"D2","device_epoch":8,"body":{}}'
+    )
+    deep_json = b'[' * 1500 + b']' * 1500
+    with worker_console_app.borrow() as app:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            headers = {'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'}
+            for body in (surrogate_envelope, deep_json):
+                response = await client.post('/v1/control', content=body, headers=headers)
+                assert response.status_code == 400
+                assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+                assert response.headers['cache-control'] == 'no-store'
+                missing = await client.post('/v1/control', content=body, headers={'Content-Type': 'application/json'})
+                assert missing.status_code == 401
+                assert missing.json() == {'error': {'code': 'auth_expired', 'retryable': False}}
+
+        for raw in (surrogate_envelope.decode(), deep_json.decode()):
+            ws = await WebSocketClient.connect(app, headers={'Authorization': f'Bearer {_TOKEN}'})
+            assert isinstance(ws, WebSocketClient)
+            async with ws:
+                closed = await ws.send_raw(raw)
+                assert closed['type'] == 'websocket.close'
+                assert closed['code'] == 1008
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            headers = {'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'}
+            mutators = {
+                'daemon-version-nul': lambda body: body.__setitem__('daemon_version', 'bad\x00v'),
+                'daemon-version-surrogate': lambda body: body.__setitem__('daemon_version', 'bad\ud800v'),
+                'provider-version-nul': lambda body: body['providers'][0].__setitem__('version', 'bad\x00v'),
+                'provider-version-surrogate': lambda body: body['providers'][0].__setitem__('version', 'bad\ud800v'),
+                'isolation-reason-surrogate': lambda body: body.__setitem__(
+                    'isolation', {'mode': 'process', 'ready': False, 'reason': 'bad\ud800v'}
+                ),
+            }
+            for index, (name, mutate) in enumerate(mutators.items()):
+                payload = _hello_payload('registration-browser.json', 'hello')
+                payload['request_id'] = f'bad-string-{index}'
+                mutate(payload['body'])
+                response = await client.post(
+                    '/v1/control',
+                    content=json.dumps(payload, ensure_ascii=True, separators=(',', ':')).encode('utf-8'),
+                    headers=headers,
+                )
+                assert response.status_code == 200, name
+                data = response.json()
+                assert data['ok'] is False, name
+                assert data['error'] == {'code': 'invalid_request', 'retryable': False}, name
+
+    async with isolated_db() as db:
+        registration = await db.get_one(DaemonRegistration, (administrator, 8))
+        assert registration.update_reason is None
+        assert list(await db.scalars(select(DaemonSession))) == []
+
+
+async def test_concurrent_hellos_leave_one_valid_session(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    worker_console_app: WorkerConsoleApp,
+    clock: list[datetime],
+) -> None:
+    """Serialize concurrent hellos so the database and heartbeat accept only one session."""
+    await _seed_registration(isolated_db, administrator)
+    clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
+    with worker_console_app.borrow() as app:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            payloads = []
+            for index in range(2):
+                payload = _hello_payload('registration-browser.json', 'hello')
+                payload['request_id'] = f'hello-concurrent-{index}'
+                payloads.append(payload)
+            responses = await asyncio.gather(
+                *(
+                    client.post(
+                        '/v1/control',
+                        json=payload,
+                        headers={'Authorization': f'Bearer {_TOKEN}'},
+                    )
+                    for payload in payloads
+                )
+            )
+            assert [response.status_code for response in responses] == [200, 200]
+            bodies = [response.json() for response in responses]
+            assert all(body['ok'] is True for body in bodies)
+            session_ids = [body['body']['session_id'] for body in bodies]
+            assert len(set(session_ids)) == 2
+
+            async with isolated_db() as db:
+                rows = list(await db.scalars(select(DaemonSession)))
+                assert len(rows) == 1
+                assert rows[0].session_id in session_ids
+
+            beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')[
+                'request'
+            ]['body']
+            results = []
+            for index, session_id in enumerate(session_ids):
+                payload = request_payload(
+                    op='session.heartbeat',
+                    request_id=f'beat-concurrent-{index}',
+                    session_id=session_id,
+                    body=beat,
+                )
+                response = await client.post(
+                    '/v1/control',
+                    json=payload,
+                    headers={'Authorization': f'Bearer {_TOKEN}'},
+                )
+                results.append(response.json())
+            assert [result['ok'] for result in results].count(True) == 1
+            assert [result['error']['code'] for result in results if not result['ok']] == ['stale_session']
+
+
+async def test_pairing_progress_requires_update_without_exec_capability(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    worker_console_app: WorkerConsoleApp,
+    clock: list[datetime],
+) -> None:
+    """Report update_required on S12 when a hello does not negotiate exec."""
+    await _seed_registration(isolated_db, administrator)
+    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=_START)
+    clock[0] = datetime(2026, 12, 23, 1, 0, 10, tzinfo=UTC)
+    async with _control(worker_console_app, 'https', _TOKEN) as control:
+        payload = _hello_payload('registration-browser.json', 'hello')
+        payload['request_id'] = 'hello-no-exec'
+        payload['body']['capabilities'] = ['review']
+        _, response = await control.send(payload)
+        assert response['ok'] is True
+        assert response['body']['compatible'] is False
+        assert response['body']['reason'] == 'capability_missing'
+        assert response['body']['capabilities'] == ['exec']
+
+    async with isolated_db() as db:
+        registration = await db.get_one(DaemonRegistration, (administrator, 8))
+        assert registration.update_reason == 'capability'
+        assert registration.first_hello_at is None
+        session = await db.get_one(DaemonSession, (administrator, 8))
+        assert session.compatible is False
+        assert session.capabilities == []
+    async with client_for_console() as client:
+        headers = await issue_session_headers(isolated_db, administrator)
+        response = await client.get(f'{API}/daemon/pairings/{pairing_id}', headers={'Cookie': headers['Cookie']})
+        assert response.json()['phase'] == 'update_required'

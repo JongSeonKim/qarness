@@ -250,21 +250,21 @@ async def test_body_limit_closes_an_oversized_v1_websocket_frame_with_1009() -> 
     assert all(message['type'] != 'websocket.receive' for message in app.seen)
 
 
-async def test_concurrency_refusal_counts_a_websocket_connection() -> None:
-    """Count an open PC control WebSocket in the request class and refuse further upgrades."""
+async def test_websocket_limit_is_separate_from_http_requests() -> None:
+    """Cap open WebSockets separately without taking HTTP slots; closing frees a slot."""
     from backend.middleware.concurrency_limit_middleware import RequestConcurrencyLimitMiddleware
 
     class WebSocketApp:
         def __init__(self) -> None:
             self.release = asyncio.Event()
             self.entered = asyncio.Event()
-            self.calls = 0
+            self.calls: list[str] = []
 
         async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-            self.calls += 1
-            self.entered.set()
-            await self.release.wait()
+            self.calls.append(scope['type'])
             if scope['type'] == 'websocket':
+                self.entered.set()
+                await self.release.wait()
                 await send({'type': 'websocket.accept'})
                 await send({'type': 'websocket.close', 'code': 1000})
             else:
@@ -280,6 +280,7 @@ async def test_concurrency_refusal_counts_a_websocket_connection() -> None:
         queue_timeout=5,
         external_io_paths=[],
         uncapped_paths=[],
+        websocket_limit=1,
     )
 
     async def connect() -> list[Message]:
@@ -306,13 +307,23 @@ async def test_concurrency_refusal_counts_a_websocket_connection() -> None:
     holder = asyncio.create_task(connect())
     await asyncio.wait_for(app.entered.wait(), timeout=5)
     try:
+        http_sent = await _collect(middleware, {'type': 'http', 'method': 'GET', 'path': '/v1/control', 'headers': []})
+        status, body = _status_and_body(http_sent)
+        assert status == 200
+        assert body == b'ok'
+
         refused = await connect()
         assert refused[0]['type'] == 'websocket.http.response.start'
         assert refused[0]['status'] == 503
         assert json.loads(refused[1]['body']) == {'error': {'code': 'unavailable', 'retryable': True}}
         headers = dict(refused[0]['headers'])
         assert headers[b'cache-control'] == b'no-store'
-        assert app.calls == 1
+        assert app.calls == ['websocket', 'http']
     finally:
         app.release.set()
-        await holder
+        held = await holder
+    assert held[0]['type'] == 'websocket.accept'
+
+    reopened = await connect()
+    assert reopened[0]['type'] == 'websocket.accept'
+    assert app.calls == ['websocket', 'http', 'websocket']

@@ -294,6 +294,84 @@ class RunTest(unittest.TestCase):
         with self.assertRaises(MockDaemonError):
             run(profile='run', transport='https', home=self.home)
 
+    def test_server_5xx_responses_reconnect_until_success(self) -> None:
+        """Reconnect after 500 and 502 responses instead of stopping permanently."""
+        stop = threading.Event()
+        attempts = {'hello': 0}
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if payload['op'] == 'session.hello':
+                attempts['hello'] += 1
+                if attempts['hello'] == 1:
+                    return 500, {'error': {'code': 'internal', 'retryable': False}}
+                if attempts['hello'] == 2:
+                    return 502, {'error': {'code': 'internal', 'retryable': False}}
+            return 200, control_response(payload)
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+        ):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    count = len(controller.control_requests)
+                if count >= 4:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(thread.is_alive())
+            self.assertEqual(errors, [])
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            self.assertGreaterEqual(attempts['hello'], 3)
+
+    def test_reconcile_stale_session_renegotiates_without_crashing(self) -> None:
+        """Renegotiate when the first reconcile after hello reports stale_session."""
+        stop = threading.Event()
+        state = {'stale_reconcile': False, 'hellos': 0}
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if payload['op'] == 'session.hello':
+                state['hellos'] += 1
+                return 200, control_response(payload)
+            if payload['op'] == 'tasks.reconcile' and not state['stale_reconcile']:
+                state['stale_reconcile'] = True
+                return 200, {
+                    'protocol_version': 1,
+                    'op': payload['op'],
+                    'request_id': payload['request_id'],
+                    'device_id': payload['device_id'],
+                    'device_epoch': payload['device_epoch'],
+                    'session_id': payload['session_id'],
+                    'ok': False,
+                    'error': {'code': 'stale_session', 'retryable': False},
+                }
+            return 200, control_response(payload)
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+        ):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if state['hellos'] >= 2:
+                    break
+                time.sleep(0.02)
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+            self.assertFalse(thread.is_alive())
+            self.assertGreaterEqual(state['hellos'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()
