@@ -9,13 +9,15 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { ContractError, CurrentUser } from '@/api/schema.gen'
+import type { ApprovalProgress, ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
+const requestId = '00000000-0000-4000-8000-000000000012'
+const pairingPath = endpoint(`/daemon/pairings/${requestId}`)
 const firstAdminCommand = 'qarness users create --role admin --email admin@example.invalid'
 const passwordResetCommand = 'qarness users reset-password --email admin@example.invalid'
 const admin: CurrentUser = {
@@ -79,6 +81,19 @@ function renderAt(path: string) {
 
 function setClipboard(value: unknown) {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value })
+}
+
+function progress(phase: ApprovalProgress['phase']): ApprovalProgress {
+  return {
+    phase,
+    kind: 'initial',
+    name: '모의 · default',
+    replaces: null,
+    previousName: null,
+    expiresAt: null,
+    generation: 1,
+    reason: null,
+  }
 }
 
 function topicLinks() {
@@ -203,7 +218,7 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   const search = await screen.findByLabelText('증상 검색')
   expect(search).toHaveAttribute('type', 'search')
   expect(search).toHaveAttribute('placeholder', '증상 또는 오류 문구')
-  expect(screen.getByRole('status')).toHaveTextContent('8개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('11개 결과')
 
   await input.type(search, '격리 도구가 꺼져')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
@@ -229,6 +244,11 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   await input.type(search, 'isolation_not_ready')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
   expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()
+
+  await input.clear(search)
+  await input.type(search, '연결 요청의 기한이 지났습니다')
+  expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
+  expect(screen.getByRole('link', { name: 'PC를 연결할 수 없습니다' })).toBeVisible()
 })
 
 test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검색 입력에 초점을 준다', async () => {
@@ -241,7 +261,7 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
     within(listbox)
       .getAllByRole('option')
       .map((option) => option.textContent?.trim()),
-  ).toEqual(['모든 주제', '격리 공간', '실행 환경 업데이트'])
+  ).toEqual(['모든 주제', '격리 공간', '실행 환경 업데이트', '연결', '업데이트'])
   await input.click(within(listbox).getByRole('option', { name: '격리 공간' }))
   expect(screen.getByRole('status')).toHaveTextContent('7개 결과')
   expect(screen.queryByRole('link', { name: '실행 환경 갱신 실패' })).not.toBeInTheDocument()
@@ -258,7 +278,7 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
   expect(search).toHaveValue('')
   expect(search).toHaveFocus()
   expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('모든 주제')
-  expect(screen.getByRole('status')).toHaveTextContent('8개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('11개 결과')
 })
 
 test('행을 고르면 주소가 바뀌고 상세 제목에 초점을 주며 고른 증상만 보인다', async () => {
@@ -339,14 +359,50 @@ test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커�
   renderAt('/settings/help#troubleshooting')
   const search = await screen.findByLabelText('증상 검색')
   await waitFor(() => expect(search).toHaveFocus())
-  expect(screen.getByRole('status')).toHaveTextContent('8개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('11개 결과')
   cleanup()
 
   renderAt('/settings/help#missing-anchor')
-  expect(await screen.findByRole('status')).toHaveTextContent('8개 결과')
+  expect(await screen.findByRole('status')).toHaveTextContent('11개 결과')
   const notice = screen.getByText('항목을 찾을 수 없습니다.')
   expect(notice).toHaveFocus()
   expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()
+})
+
+test('연결 화면의 도움말 링크 세 개가 실제 증상 항목을 연다', async () => {
+  const scenarios = [
+    {
+      response: () =>
+        HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'not found', retryable: false }, { status: 404 }),
+      link: '연결이 안 될 때',
+      hash: 'connect-failed',
+      heading: 'PC를 연결할 수 없습니다',
+    },
+    {
+      response: () => HttpResponse.json(progress('reconnect_required')),
+      link: '도움말 보기',
+      hash: 'reconnect-device',
+      heading: 'PC에서 다시 로그인해야 합니다',
+    },
+    {
+      response: () => HttpResponse.json(progress('update_required')),
+      link: '도움말 보기',
+      hash: 'update-required',
+      heading: '업데이트해야 새 실행을 시작할 수 있습니다',
+    },
+  ]
+
+  for (const scenario of scenarios) {
+    server.use(http.get(pairingPath, scenario.response))
+    const { input, router } = renderAt(`/daemon/connect?request=${requestId}`)
+    const link = await screen.findByRole('link', { name: scenario.link })
+    expect(link).toHaveAttribute('href', `/settings/help#${scenario.hash}`)
+    await input.click(link)
+    expect(await screen.findByRole('heading', { level: 3, name: scenario.heading })).toHaveFocus()
+    expect(router.state.location.pathname).toBe('/settings/help')
+    expect(router.state.location.hash).toBe(scenario.hash)
+    cleanup()
+  }
 })
 
 test('두 관리자 주제에서 정확한 단일 명령을 복사하고 성공 안내를 보인다', async () => {
