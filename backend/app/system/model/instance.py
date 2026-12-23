@@ -1,4 +1,4 @@
-from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
+from datetime import UTC, datetime
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Text, func, text
@@ -43,5 +43,7 @@ class Audit(Base):
     request_id: Mapped[UUID]
     outcome: Mapped[str] = mapped_column(Text)
     reason_code: Mapped[str | None] = mapped_column(Text)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), server_default=func.now()
+    )
     details: Mapped[dict[str, object]] = mapped_column('metadata', JSONB, server_default='{}')
