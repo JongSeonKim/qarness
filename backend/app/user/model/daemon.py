@@ -65,6 +65,18 @@ class DaemonPairing(Base):
             unique=True,
             postgresql_where=text('code_hash IS NOT NULL'),
         ),
+        Index(
+            'uq_daemon_pairing_device_code_hash',
+            'device_code_hash',
+            unique=True,
+            postgresql_where=text('device_code_hash IS NOT NULL'),
+        ),
+        Index(
+            'uq_daemon_pairing_user_code_hash',
+            'user_code_hash',
+            unique=True,
+            postgresql_where=text('user_code_hash IS NOT NULL'),
+        ),
         Index('ix_daemon_pairing_expires_at', 'expires_at'),
     )
 
@@ -84,7 +96,6 @@ class DaemonPairing(Base):
     exchanged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fail_reason: Mapped[str | None] = mapped_column(Text)
     epoch: Mapped[int | None] = mapped_column(Integer)
-    resume_of: Mapped[UUID | None] = mapped_column(ForeignKey('daemon_pairing.id'))
     resume_owner_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
     resume_epoch: Mapped[int | None] = mapped_column(Integer)
     redirect_uri: Mapped[str | None] = mapped_column(Text)

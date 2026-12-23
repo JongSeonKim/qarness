@@ -234,7 +234,6 @@ def upgrade() -> None:
         sa.Column('exchanged_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('fail_reason', sa.Text(), nullable=True),
         sa.Column('epoch', sa.Integer(), nullable=True),
-        sa.Column('resume_of', sa.Uuid(), nullable=True),
         sa.Column('resume_owner_id', sa.Uuid(), nullable=True),
         sa.Column('resume_epoch', sa.Integer(), nullable=True),
         sa.Column('redirect_uri', sa.Text(), nullable=True),
@@ -274,7 +273,6 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id']),
         sa.ForeignKeyConstraint(['resume_owner_id'], ['account.id']),
-        sa.ForeignKeyConstraint(['resume_of'], ['daemon_pairing.id']),
         sa.PrimaryKeyConstraint('id'),
     )
     op.create_index(
@@ -283,6 +281,20 @@ def upgrade() -> None:
         ['code_hash'],
         unique=True,
         postgresql_where=sa.text('code_hash IS NOT NULL'),
+    )
+    op.create_index(
+        'uq_daemon_pairing_device_code_hash',
+        'daemon_pairing',
+        ['device_code_hash'],
+        unique=True,
+        postgresql_where=sa.text('device_code_hash IS NOT NULL'),
+    )
+    op.create_index(
+        'uq_daemon_pairing_user_code_hash',
+        'daemon_pairing',
+        ['user_code_hash'],
+        unique=True,
+        postgresql_where=sa.text('user_code_hash IS NOT NULL'),
     )
     op.create_index('ix_daemon_pairing_expires_at', 'daemon_pairing', ['expires_at'])
     op.create_table(

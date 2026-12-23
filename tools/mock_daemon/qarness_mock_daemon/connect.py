@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Never
 
 import httpx
 
@@ -134,6 +134,17 @@ def _error_code(response: httpx.Response) -> str | None:
     return None
 
 
+def _retry_after(response: httpx.Response) -> int | None:
+    raw = response.headers.get('retry-after')
+    if raw is None:
+        return None
+    try:
+        seconds = int(raw.strip())
+    except ValueError:
+        return None
+    return seconds if seconds >= 0 else None
+
+
 def _http_error(action: str, response: httpx.Response) -> MockDaemonError:
     code = _error_code(response)
     detail = f' ({code})' if code else ''
@@ -245,11 +256,17 @@ def _save_registration(
     write_state(paths, state)
 
 
-def _lose_token_response(paths: Any, state: dict[str, Any], request_id: str) -> None:
+def _lose_token_response(paths: Any, state: dict[str, Any], request_id: str) -> Never:
     state.pop('registration', None)
     state['previous_request_id'] = request_id
     write_state(paths, state)
     raise MockDaemonError('the token response was lost; run connect --resume')
+
+
+def _clear_revoked_registration(paths: Any, state: dict[str, Any]) -> None:
+    state.pop('registration', None)
+    state.pop('previous_request_id', None)
+    write_state(paths, state)
 
 
 def _resume_reference(state: dict[str, Any]) -> tuple[dict[str, object] | None, str | None]:
@@ -290,6 +307,7 @@ def _exchange_authorization_code(
     expires_at: str,
     scene: str,
     open_browser: bool,
+    resume: bool,
 ) -> ConnectResult:
     state_secret = _new_state()
     verifier = _new_verifier()
@@ -318,17 +336,22 @@ def _exchange_authorization_code(
         return ConnectResult(outcome='cancelled')
     if outcome.code is None:
         raise MockDaemonError('the callback did not contain a code')
-    token_response = client.post(
-        f'{controller_origin}/v1/auth/token',
-        data={
-            'grant_type': 'authorization_code',
-            'client_id': 'agent-daemon',
-            'code': outcome.code,
-            'redirect_uri': redirect_uri,
-            'code_verifier': verifier,
-        },
-    )
+    try:
+        token_response = client.post(
+            f'{controller_origin}/v1/auth/token',
+            data={
+                'grant_type': 'authorization_code',
+                'client_id': 'agent-daemon',
+                'code': outcome.code,
+                'redirect_uri': redirect_uri,
+                'code_verifier': verifier,
+            },
+        )
+    except httpx.HTTPError:
+        _lose_token_response(paths, state, request_id)
     if token_response.status_code != 200:
+        if resume and _error_code(token_response) == 'revoked':
+            _clear_revoked_registration(paths, state)
         raise _http_error('token exchange', token_response)
     if scene == 'token-lost':
         _lose_token_response(paths, state, request_id)
@@ -343,6 +366,48 @@ def _exchange_authorization_code(
     return ConnectResult(outcome='connected')
 
 
+def _handle_device_token_response(
+    response: httpx.Response,
+    *,
+    controller_origin: str,
+    device_id: str,
+    request_id: str,
+    paths: Any,
+    state: dict[str, Any],
+    scene: str,
+    resume: bool,
+) -> tuple[Literal['connected', 'continue', 'slow_down', 'cancelled', 'retry_after'], int | None]:
+    if response.status_code == 200:
+        if scene == 'token-lost':
+            _lose_token_response(paths, state, request_id)
+        registration = _parse_token_response(response)
+        _save_registration(
+            paths,
+            state,
+            controller_origin=controller_origin,
+            device_id=device_id,
+            registration=registration,
+        )
+        return 'connected', None
+    if response.status_code == 429:
+        retry_after = _retry_after(response)
+        if retry_after is None:
+            raise _http_error('token exchange', response)
+        return 'retry_after', retry_after
+    if response.status_code != 400:
+        raise _http_error('token exchange', response)
+    error = _error_code(response)
+    if error == 'authorization_pending':
+        return 'continue', None
+    if error == 'slow_down':
+        return 'slow_down', None
+    if error == 'access_denied':
+        return 'cancelled', None
+    if resume and error == 'revoked':
+        _clear_revoked_registration(paths, state)
+    raise _http_error('token exchange', response)
+
+
 def _exchange_device_code(
     paths: Any,
     state: dict[str, Any],
@@ -353,6 +418,7 @@ def _exchange_device_code(
     request_id: str,
     scene: str,
     sleep: Callable[[float], None],
+    resume: bool,
 ) -> ConnectResult:
     device_response = client.post(
         f'{controller_origin}/v1/auth/device',
@@ -370,37 +436,37 @@ def _exchange_device_code(
             raise MockDaemonError('the login request expired')
         sleep(float(interval))
         remaining -= interval
-        token_response = client.post(
-            f'{controller_origin}/v1/auth/token',
-            data={
-                'grant_type': DEVICE_CODE_GRANT_TYPE,
-                'client_id': 'agent-daemon',
-                'device_code': device.device_code,
-            },
-        )
-        if token_response.status_code == 200:
-            if scene == 'token-lost':
-                _lose_token_response(paths, state, request_id)
-            registration = _parse_token_response(token_response)
-            _save_registration(
-                paths,
-                state,
-                controller_origin=controller_origin,
-                device_id=device_id,
-                registration=registration,
+        try:
+            token_response = client.post(
+                f'{controller_origin}/v1/auth/token',
+                data={
+                    'grant_type': DEVICE_CODE_GRANT_TYPE,
+                    'client_id': 'agent-daemon',
+                    'device_code': device.device_code,
+                },
             )
+        except httpx.HTTPError:
+            _lose_token_response(paths, state, request_id)
+        action, retry_after = _handle_device_token_response(
+            token_response,
+            controller_origin=controller_origin,
+            device_id=device_id,
+            request_id=request_id,
+            paths=paths,
+            state=state,
+            scene=scene,
+            resume=resume,
+        )
+        if action == 'connected':
             return ConnectResult(outcome='connected')
-        if token_response.status_code != 400:
-            raise _http_error('token exchange', token_response)
-        error = _error_code(token_response)
-        if error == 'authorization_pending':
-            continue
-        if error == 'slow_down':
-            interval += DEVICE_CODE_SLOW_DOWN_ADD_SECONDS
-            continue
-        if error == 'access_denied':
+        if action == 'cancelled':
             return ConnectResult(outcome='cancelled')
-        raise _http_error('token exchange', token_response)
+        if action == 'slow_down':
+            interval += DEVICE_CODE_SLOW_DOWN_ADD_SECONDS
+        elif action == 'retry_after':
+            assert retry_after is not None
+            sleep(float(retry_after))
+            remaining -= retry_after
 
 
 def connect(
@@ -462,6 +528,7 @@ def connect(
                     request_id=request_id,
                     scene=scene,
                     sleep=sleep,
+                    resume=resume,
                 )
             return _exchange_authorization_code(
                 paths,
@@ -473,4 +540,5 @@ def connect(
                 expires_at=expires_at,
                 scene=scene,
                 open_browser=open_browser,
+                resume=resume,
             )

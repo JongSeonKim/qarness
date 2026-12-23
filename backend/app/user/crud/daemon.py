@@ -52,7 +52,8 @@ def insert_pairing(db: AsyncSession, pairing: DaemonPairing) -> None:
 
 
 async def purge_expired_pairings(db: AsyncSession, cutoff: datetime) -> None:
-    await db.execute(delete(DaemonPairing).where(DaemonPairing.expires_at < cutoff))
+    expired = select(DaemonPairing.id).where(DaemonPairing.expires_at < cutoff).with_for_update(skip_locked=True)
+    await db.execute(delete(DaemonPairing).where(DaemonPairing.id.in_(expired)))
 
 
 async def read_active_registration(

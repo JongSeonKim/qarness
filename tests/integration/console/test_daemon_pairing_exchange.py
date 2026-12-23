@@ -244,7 +244,6 @@ async def _seed_exchange_case(
             exchanged_at=_START + timedelta(seconds=15) if state == 'completed' else None,
             fail_reason=fail_reason,
             epoch=8 if state == 'completed' else None,
-            resume_of=None,
             resume_owner_id=owner_id if intent == 'resume' else None,
             resume_epoch=resume_epoch,
             redirect_uri=REDIRECT_URI if login_method == 'browser' else None,

@@ -108,6 +108,31 @@ async def test_pairing_resume_reference_requires_a_positive_epoch(
             db.add(DaemonPairing(id=uuid4(), state='prepared', resume_epoch=0, **base))
 
 
+async def test_pairing_code_hashes_are_unique_when_present(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Reject duplicate code, device-code and user-code hashes across pairings."""
+    now = datetime.now(UTC)
+    base = {
+        'intent': 'register',
+        'login_method': 'device_code',
+        'device_id': 'D-hash',
+        'device_name': '모의 · Hash',
+        'os': 'macos',
+        'arch': 'arm64',
+        'checked_at': now,
+        'expires_at': now,
+        'state': 'prepared',
+    }
+    for field in ('code_hash', 'device_code_hash', 'user_code_hash'):
+        digest = sha256(field.encode()).digest()
+        async with isolated_db.begin() as db:
+            db.add(DaemonPairing(id=uuid4(), **base, **{field: digest}))
+        with pytest.raises(IntegrityError):
+            async with isolated_db.begin() as db:
+                db.add(DaemonPairing(id=uuid4(), **base, **{field: digest}))
+
+
 async def test_active_registration_is_unique_per_owner(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:

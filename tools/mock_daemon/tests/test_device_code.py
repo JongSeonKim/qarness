@@ -231,6 +231,72 @@ class DeviceCodeConnectTest(unittest.TestCase):
             self.assertEqual(state['registration']['access_token'], SAMPLES['access_token'])
             self.assertEqual(stat.S_IMODE(paths.state.stat().st_mode), 0o600)
 
+    def test_token_transport_error_saves_previous_request_id_for_resume(self) -> None:
+        paths = profile_paths('transport-lost', home=self.home)
+        with FakeController() as controller:
+            controller.drop_token_response = True
+            with self.assertRaises(MockDaemonError) as raised:
+                self._connect(controller, 'transport-lost', device_code=True)
+            self.assertIn('token response was lost', str(raised.exception))
+            state = json.loads(paths.state.read_text(encoding='utf-8'))
+            self.assertEqual(state['previous_request_id'], SAMPLES['registration_request_id'])
+            self.assertNotIn('registration', state)
+
+            controller.drop_token_response = False
+            controller.token_responses = [(200, lambda c: c.token_response())]
+            outcome, _ = self._connect(controller, 'transport-lost', device_code=True, resume=True)
+            self.assertEqual(outcome, 'connected')
+            prepare = controller.prepare_requests[-1]
+            self.assertEqual(prepare['intent'], 'resume')
+            self.assertEqual(prepare['previous_request_id'], SAMPLES['registration_request_id'])
+            state = json.loads(paths.state.read_text(encoding='utf-8'))
+            self.assertNotIn('previous_request_id', state)
+            self.assertEqual(state['registration']['device_epoch'], 8)
+
+    def test_device_polling_waits_retry_after_and_continues(self) -> None:
+        sleeps: list[float] = []
+        with FakeController() as controller:
+            controller.token_responses = [
+                (429, {'error': 'rate_limited'}),
+                (400, {'error': 'authorization_pending'}),
+                (200, lambda c: c.token_response()),
+            ]
+            controller.token_headers = [{'Retry-After': '7'}]
+            outcome, _ = self._connect(controller, 'retry-after', device_code=True, sleeps=sleeps)
+            self.assertEqual(outcome, 'connected')
+            self.assertEqual(sleeps, [5, 7, 5, 5])
+            self.assertEqual(len(controller.token_requests), 3)
+
+    def test_resume_revoked_clears_the_stored_registration(self) -> None:
+        paths = profile_paths('revoked', home=self.home)
+        device_id = '33333333-3333-4333-8333-333333333333'
+        with FakeController() as controller:
+            write_state(
+                paths,
+                {
+                    'server_origin': controller.origin,
+                    'device_id': device_id,
+                    'registration': {
+                        'controller_id': SAMPLES['controller_id'],
+                        'account_ref': SAMPLES['account_ref'],
+                        'device_id': device_id,
+                        'device_epoch': 8,
+                        'access_token': 'old-token',
+                        'token_type': 'Bearer',
+                        'expires_at': '2027-01-22T01:00:21.000Z',
+                    },
+                },
+            )
+            controller.token_responses = [(400, {'error': 'revoked'})]
+            with self.assertRaises(MockDaemonError) as raised:
+                self._connect(controller, 'revoked', device_code=True, resume=True)
+            self.assertIn('revoked', str(raised.exception))
+            state_text = paths.state.read_text(encoding='utf-8')
+            state = json.loads(state_text)
+            self.assertNotIn('registration', state)
+            self.assertNotIn('previous_request_id', state)
+            self.assertNotIn('old-token', state_text)
+
     def test_cli_accepts_device_code_and_resume_flags(self) -> None:
         from qarness_mock_daemon.cli import main
 

@@ -410,7 +410,7 @@ async def test_other_account_cannot_operate_a_resume_request(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Reject every resume operation by another account with WRONG_OWNER without binding it."""
+    """Hide inaccessible resume requests and reject accessible ones with WRONG_OWNER."""
     member_id = await _member(isolated_db, 'resume-member@example.org')
     async with client_for_console() as client:
         admin_headers = await issue_session_headers(isolated_db, administrator)
@@ -440,6 +440,18 @@ async def test_other_account_cannot_operate_a_resume_request(
         browser_resume = await client.post('/v1/registrations/prepare', json=browser_resume_payload)
         assert browser_resume.status_code == 201
         browser_id = browser_resume.json()['registration_request_id']
+        for method, path, payload in (
+            ('get', f'{API}/daemon/pairings/{browser_id}', None),
+            ('post', f'{API}/daemon/pairings/{browser_id}/approve', {'expectedGeneration': 0}),
+            ('post', f'{API}/daemon/pairings/{browser_id}/cancel', None),
+        ):
+            unapproved = await client.request(
+                method.upper(),
+                path,
+                headers=read_cookie(member_headers) if method == 'get' else member_headers,
+                json=payload,
+            )
+            assert_contract_error(unapproved, 404, 'NOT_FOUND')
         await client.post(
             '/v1/auth/authorize',
             data={
@@ -464,6 +476,20 @@ async def test_other_account_cannot_operate_a_resume_request(
             pairing = await db.get_one(DaemonPairing, UUID(browser_id))
             assert pairing.state == 'prepared'
             assert pairing.owner_id is None
+        approved_browser = await _approve(client, admin_headers, browser_id, 1)
+        assert approved_browser.status_code == 200
+        for method, path, payload in (
+            ('get', f'{API}/daemon/pairings/{browser_id}', None),
+            ('post', f'{API}/daemon/pairings/{browser_id}/approve', {'expectedGeneration': 1}),
+            ('post', f'{API}/daemon/pairings/{browser_id}/cancel', None),
+        ):
+            approved_hidden = await client.request(
+                method.upper(),
+                path,
+                headers=read_cookie(member_headers) if method == 'get' else member_headers,
+                json=payload,
+            )
+            assert_contract_error(approved_hidden, 404, 'NOT_FOUND')
 
         device_resume_payload = browser_resume_payload | {'login_method': 'device_code'}
         device_resume = await client.post('/v1/registrations/prepare', json=device_resume_payload)
@@ -477,16 +503,28 @@ async def test_other_account_cannot_operate_a_resume_request(
             assert pairing.state == 'prepared'
             assert pairing.owner_id is None
         read = await client.get(f'{API}/daemon/pairings/{device_resume_id}', headers=read_cookie(member_headers))
-        assert_contract_error(read, 403, 'WRONG_OWNER')
+        assert_contract_error(read, 404, 'NOT_FOUND')
         approve = await _approve(client, member_headers, device_resume_id, 0)
-        assert_contract_error(approve, 403, 'WRONG_OWNER')
+        assert_contract_error(approve, 404, 'NOT_FOUND')
         cancel = await client.post(f'{API}/daemon/pairings/{device_resume_id}/cancel', headers=member_headers)
-        assert_contract_error(cancel, 403, 'WRONG_OWNER')
+        assert_contract_error(cancel, 404, 'NOT_FOUND')
         assert (await _enter_code(client, admin_headers, resume_code)).status_code == 200
         async with isolated_db() as db:
             pairing = await db.get_one(DaemonPairing, UUID(device_resume_id))
             assert pairing.owner_id == administrator
             assert pairing.state == 'bound'
+        for method, path, payload in (
+            ('get', f'{API}/daemon/pairings/{device_resume_id}', None),
+            ('post', f'{API}/daemon/pairings/{device_resume_id}/approve', {'expectedGeneration': 0}),
+            ('post', f'{API}/daemon/pairings/{device_resume_id}/cancel', None),
+        ):
+            hidden = await client.request(
+                method.upper(),
+                path,
+                headers=read_cookie(member_headers) if method == 'get' else member_headers,
+                json=payload,
+            )
+            assert_contract_error(hidden, 404, 'NOT_FOUND')
 
 
 async def test_resume_registration_follows_the_contract_example(
@@ -551,7 +589,6 @@ async def test_resume_registration_follows_the_contract_example(
         async with isolated_db() as db:
             pairing = await db.get_one(DaemonPairing, UUID(resumed_id))
             assert pairing.intent == 'resume'
-            assert pairing.resume_of == UUID(request_id)
             assert pairing.resume_owner_id == administrator
             assert pairing.resume_epoch == 8
 

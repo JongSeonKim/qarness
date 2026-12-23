@@ -88,6 +88,8 @@ class FakeController:
         self.device_requests: list[dict[str, str]] = []
         self.token_requests: list[dict[str, str]] = []
         self.token_responses: list[tuple[int, dict[str, Any] | Callable[[Any], dict[str, Any]]]] = []
+        self.token_headers: list[dict[str, str]] = []
+        self.drop_token_response = False
         self.control_requests: list[dict[str, Any]] = []
         self.control_headers: list[dict[str, str]] = []
         self.control_handler: Callable[[dict[str, Any]], tuple[int, dict[str, Any]]] | None = None
@@ -203,13 +205,17 @@ class _Handler(BaseHTTPRequestHandler):
         if path == '/v1/auth/token':
             form = dict(parse_qsl(body.decode('utf-8'), keep_blank_values=True, strict_parsing=True))
             controller.record_token(form)
+            if controller.drop_token_response:
+                self.close_connection = True
+                return
             with controller._lock:
                 queued = controller.token_responses.pop(0) if controller.token_responses else None
+                headers = controller.token_headers.pop(0) if controller.token_headers else None
             if queued is not None:
                 status, payload = queued
-                self._respond(status, payload(controller) if callable(payload) else payload)
+                self._respond(status, payload(controller) if callable(payload) else payload, headers=headers)
             else:
-                self._respond(200, controller.token_response())
+                self._respond(200, controller.token_response(), headers=headers)
             return
         if path == '/v1/auth/device':
             form = dict(parse_qsl(body.decode('utf-8'), keep_blank_values=True, strict_parsing=True))
@@ -228,11 +234,13 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._respond(404, {'error': 'not_found'})
 
-    def _respond(self, status: int, payload: dict[str, Any]) -> None:
+    def _respond(self, status: int, payload: dict[str, Any], *, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(payload).encode('utf-8')
         self.send_response(status)
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Type', 'application/json')
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Connection', 'close')
         self.end_headers()

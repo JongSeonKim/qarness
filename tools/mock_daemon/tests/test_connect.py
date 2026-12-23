@@ -512,6 +512,73 @@ class ConnectTest(unittest.TestCase):
             self.assertEqual(state['registration']['access_token'], 'resumed-token')
             self.assertEqual(state['registration']['device_epoch'], 8)
 
+    def test_browser_token_transport_loss_saves_previous_request_id_for_resume(self) -> None:
+        paths = profile_paths('browser-transport-lost', home=self.home)
+        with FakeController() as controller:
+            controller.drop_token_response = True
+            process = self._start_connect(controller.origin, 'browser-transport-lost')
+            try:
+                self._complete_browser_flow(controller, process)
+                code, _stdout, stderr = process.finish()
+                self.assertEqual(code, 1)
+                self.assertIn('token response was lost', stderr)
+            finally:
+                process.kill()
+            state = json.loads(paths.state.read_text(encoding='utf-8'))
+            self.assertEqual(state['previous_request_id'], SAMPLES['registration_request_id'])
+            self.assertNotIn('registration', state)
+
+            controller.drop_token_response = False
+            controller.token_responses = [(200, lambda c: c.token_response())]
+            process = self._start_connect(controller.origin, 'browser-transport-lost', '--resume')
+            try:
+                self._complete_browser_flow(controller, process)
+                code, stdout, stderr = process.finish()
+                self.assertEqual(code, 0, stderr)
+                self.assertIn('connected', stdout)
+            finally:
+                process.kill()
+            prepare = controller.prepare_requests[-1]
+            self.assertEqual(prepare['intent'], 'resume')
+            self.assertEqual(prepare['previous_request_id'], SAMPLES['registration_request_id'])
+            state = json.loads(paths.state.read_text(encoding='utf-8'))
+            self.assertNotIn('previous_request_id', state)
+            self.assertEqual(state['registration']['device_epoch'], 8)
+
+    def test_browser_resume_revoked_clears_the_stored_registration(self) -> None:
+        paths = profile_paths('browser-revoked', home=self.home)
+        device_id = '44444444-4444-4444-8444-444444444444'
+        with FakeController() as controller:
+            write_state(
+                paths,
+                {
+                    'server_origin': controller.origin,
+                    'device_id': device_id,
+                    'registration': {
+                        'controller_id': SAMPLES['controller_id'],
+                        'account_ref': SAMPLES['account_ref'],
+                        'device_id': device_id,
+                        'device_epoch': 8,
+                        'access_token': 'old-token',
+                        'token_type': 'Bearer',
+                        'expires_at': '2027-01-22T01:00:21.000Z',
+                    },
+                },
+            )
+            controller.token_responses = [(400, {'error': 'revoked'})]
+            process = self._start_connect(controller.origin, 'browser-revoked', '--resume')
+            try:
+                self._complete_browser_flow(controller, process)
+                code, _stdout, stderr = process.finish()
+                self.assertEqual(code, 1)
+                self.assertIn('revoked', stderr)
+            finally:
+                process.kill()
+            state_text = paths.state.read_text(encoding='utf-8')
+            state = json.loads(state_text)
+            self.assertNotIn('registration', state)
+            self.assertNotIn('old-token', state_text)
+
     def test_origin_rules(self) -> None:
         self.assertEqual(normalize_origin('https://qarness.example/'), 'https://qarness.example')
         self.assertEqual(normalize_origin('https://qarness.example:443/'), 'https://qarness.example')
