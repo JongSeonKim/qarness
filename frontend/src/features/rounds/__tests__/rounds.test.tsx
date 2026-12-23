@@ -123,6 +123,42 @@ test('분류와 검색으로 가린 선택을 유지하고 바뀐 기본 SUT를 
   )
 })
 
+test('회차 만들기의 TC 고르기 행은 TC 키와 이름을 한 줄에 둔다', async () => {
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+  )
+  const { input } = show('/rounds/new')
+  await input.type(await screen.findByLabelText('SUT 버전'), 'v1')
+  const row = (await screen.findByRole('checkbox', { name: 'QA-001 로그인 검사' })).closest('tr')!
+  const key = within(row).getByText('QA-001')
+  const name = within(row).getByText('로그인 검사')
+  expect(key.parentElement).toBe(name.parentElement)
+  expect(row).not.toHaveTextContent('추가됨')
+  await input.click(within(row).getByRole('checkbox'))
+  expect(row).toHaveAttribute('data-state', 'selected')
+})
+
+test('TC 추가 창의 추가됨 행은 TC 키와 이름 다음 줄에 추가됨을 둔다', async () => {
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+  )
+  const { input } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const box = await dialog.findByRole('checkbox', { name: 'QA-001 로그인 검사' })
+  expect(box).toBeDisabled()
+  expect(box).toBeChecked()
+  const row = box.closest('tr')!
+  const key = within(row).getByText('QA-001')
+  const name = within(row).getByText('로그인 검사')
+  const added = within(row).getByText('추가됨')
+  expect(key.parentElement).toBe(name.parentElement)
+  expect(added.parentElement).toBe(key.parentElement?.parentElement)
+  expect(added).not.toBe(key.parentElement)
+})
+
 test('응답을 잃으면 같은 키로 다시 보내고 입력을 바꾸면 새 키로 보낸다', async () => {
   const keys: (string | null)[] = []
   server.use(

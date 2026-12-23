@@ -1352,20 +1352,29 @@ test('새 TC는 만들 내용과 참조 Tool, 승인 안내를 보여 주고 거
 })
 
 test.each([
-  { state: '삭제', current: [], disabled: true, note: '삭제된 분류가 있어 승인할 수 없습니다. 판촉' },
+  {
+    state: '삭제',
+    current: [],
+    disabled: true,
+    note: '삭제된 분류가 있어 승인할 수 없습니다. 판촉',
+    tag: '판촉',
+  },
   {
     state: '이름 변경',
     current: [{ id: tcReplacement.categoryIds[0], name: '할인', tcCount: 0 }],
     disabled: false,
     note: '제출 당시 판촉 → 현재 할인',
+    tag: '할인',
   },
-])('제안한 분류의 $state 상태를 알리고 승인 가능 여부를 맞춘다', async ({ current, disabled, note }) => {
+])('제안한 분류의 $state 상태를 알리고 승인 가능 여부를 맞춘다', async ({ current, disabled, note, tag }) => {
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),
     http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.json(current)),
   )
   show(`/proposals/${proposalId}`)
   await waitFor(() => expect(document.body).toHaveTextContent(note))
+  const items = within(screen.getByRole('list', { name: '분류' })).getAllByRole('listitem')
+  expect(items.map((item) => item.textContent)).toEqual([tag])
   const approve = within(decisionCard()).getByRole('button', { name: '승인' })
   if (disabled) expect(approve).toBeDisabled()
   else expect(approve).toBeEnabled()

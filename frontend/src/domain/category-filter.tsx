@@ -76,7 +76,7 @@ export function CategoryFilter({
           align="start"
           collisionPadding={8}
           aria-label="분류 필터"
-          className="flex max-h-[min(360px,var(--radix-popover-content-available-height))] w-[min(300px,calc(100vw-32px))] flex-col gap-2 overflow-y-auto p-3"
+          className="flex max-h-[min(300px,var(--radix-popover-content-available-height))] w-max max-w-[min(300px,calc(100vw-32px))] min-w-[236px] flex-col gap-4 overflow-y-auto rounded-[14px] p-3"
           onKeyDown={leave}
         >
           <p className="text-muted-foreground text-xs leading-4">고른 분류를 모두 가진 TC가 나옵니다.</p>
@@ -89,8 +89,8 @@ export function CategoryFilter({
                     key={item.id}
                     type="button"
                     variant="outline"
-                    size="xs"
-                    className="h-auto min-h-6 max-w-full min-w-0 shrink whitespace-normal"
+                    size="sm"
+                    className="h-auto min-h-7 max-w-full min-w-0 shrink whitespace-normal"
                     aria-label={`${categoryLabel(item.name)} 조건 해제`}
                     onClick={(event) => {
                       const content = event.currentTarget.closest<HTMLElement>('[data-slot="popover-content"]')
@@ -99,17 +99,17 @@ export function CategoryFilter({
                     }}
                   >
                     <span className="min-w-0 [overflow-wrap:anywhere]">{categoryLabel(item.name)}</span>
-                    <XIcon aria-hidden="true" className="size-3 shrink-0" />
+                    <XIcon aria-hidden="true" data-icon="inline-end" className="size-3 shrink-0" />
                   </Button>
                 ))}
             </div>
           )}
-          <div role="group" aria-label="분류" className="flex min-w-0 flex-col">
+          <div role="group" aria-label="분류" className="flex min-w-0 flex-col gap-2">
             {boxes.map((box) => (
               <label
                 key={box.id}
                 htmlFor={`${id}-${box.id}`}
-                className="hover:bg-accent flex min-h-8 min-w-0 cursor-pointer items-start gap-2 rounded-md px-1 py-1.5 text-sm font-normal"
+                className="hover:bg-accent flex min-w-0 cursor-pointer items-start gap-2 rounded-md text-sm leading-5 font-normal"
               >
                 <Checkbox
                   id={`${id}-${box.id}`}

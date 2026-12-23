@@ -113,31 +113,45 @@ export function Picker({
               </div>
             )}
             {rows.length ? (
-              <Table flush aria-label="TC 고르기" className="table-fixed">
+              <Table flush aria-label="TC 고르기" className="table-fixed border-separate border-spacing-0">
                 <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-14">선택</TableHead>
-                    <TableHead>TC</TableHead>
-                    <TableHead className="w-1/3">분류</TableHead>
+                  <TableRow className="border-b-0">
+                    <TableHead className="w-16 border-b">선택</TableHead>
+                    <TableHead className="border-b">TC</TableHead>
+                    <TableHead className="w-[156px] border-b">분류</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="[&_tr:last-child>*]:border-b-0">
                   {[...available, ...existing].map((tc) => (
-                    <TableRow key={tc.tcId}>
-                      <TableCell>
-                        <Checkbox
-                          onKeyDown={toggleOnEnter}
-                          disabled={included?.has(tc.tcId)}
-                          aria-label={tc.key + ' ' + tc.name}
-                          checked={selected.includes(tc.tcId) || !!included?.has(tc.tcId)}
-                          onCheckedChange={() => change(toggle(selected, tc.tcId))}
-                        />
+                    <TableRow
+                      key={tc.tcId}
+                      className="border-b-0"
+                      data-state={!included?.has(tc.tcId) && selected.includes(tc.tcId) ? 'selected' : undefined}
+                    >
+                      <TableCell className="border-b">
+                        <div className="flex size-6 items-center justify-start">
+                          <Checkbox
+                            className="relative before:absolute before:-inset-1 before:content-['']"
+                            onKeyDown={toggleOnEnter}
+                            disabled={included?.has(tc.tcId)}
+                            aria-label={tc.key + ' ' + tc.name}
+                            checked={selected.includes(tc.tcId) || !!included?.has(tc.tcId)}
+                            onCheckedChange={() => change(toggle(selected, tc.tcId))}
+                          />
+                        </div>
                       </TableCell>
-                      <TableCell className="whitespace-normal">
-                        <div className="muted font-mono text-xs">{tc.key}</div>
-                        {tc.name} {included?.has(tc.tcId) && <span className="muted block">추가됨</span>}
+                      <TableCell className="border-b whitespace-normal">
+                        <div className="flex min-h-[26px] min-w-0 flex-col justify-center">
+                          <div className="min-w-0">
+                            <span className="muted mr-1 font-mono text-xs leading-4">{tc.key}</span>
+                            <span className="text-sm leading-5 font-medium">{tc.name}</span>
+                          </div>
+                          {included?.has(tc.tcId) && (
+                            <span className="muted block text-xs leading-4 font-medium">추가됨</span>
+                          )}
+                        </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="border-b">
                         <CategoryTags categories={tc.categoryIds.flatMap((id) => byId.get(id) ?? [])} />
                       </TableCell>
                     </TableRow>

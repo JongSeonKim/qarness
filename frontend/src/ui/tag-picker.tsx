@@ -13,7 +13,12 @@ import {
   useState,
 } from 'react'
 
+import { Button } from '@/ui/button'
 import { mainScrollSelector, revealErrorInMain, scrollPaddingTopOf } from '@/ui/main-scroll'
+
+/** 태그의 ×와 화살표. 잠긴 동안에는 누를 수 있다는 바탕, 커서, 눌림을 보이지 않는다. */
+const lockable =
+  'cursor-pointer aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:active:not-aria-[haspopup]:translate-y-0'
 
 export interface TagOption {
   id: string
@@ -291,7 +296,7 @@ export function TagPicker({
         <div
           ref={control}
           data-invalid={error ? true : undefined}
-          className="border-input focus-within:border-ring focus-within:ring-ring/50 data-invalid:border-destructive data-invalid:ring-destructive/20 flex min-h-8 min-w-0 cursor-text items-center gap-1 rounded-lg border py-[3px] pr-1.5 pl-2.5 focus-within:ring-3 data-invalid:ring-3"
+          className="border-input focus-within:border-ring focus-within:ring-ring/50 data-invalid:border-destructive data-invalid:ring-destructive/20 flex min-h-8 min-w-0 cursor-text items-center gap-1.5 rounded-lg border py-[3px] pr-1.5 pl-2.5 focus-within:ring-3 data-invalid:ring-3"
           onPointerDown={(event) => {
             if (event.target !== input.current) event.preventDefault()
           }}
@@ -308,17 +313,19 @@ export function TagPicker({
                 <span
                   key={tag.id}
                   className={cn(
-                    'ring-border bg-background inline-flex min-h-6 max-w-full min-w-0 items-center rounded-md pl-2 text-xs leading-4 font-medium ring-1 ring-inset',
-                    tag.note && 'text-destructive ring-destructive/40',
+                    'border-border bg-background inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-md border pr-0.5 pl-2.5 text-[0.8rem] leading-4 font-medium',
+                    tag.note && 'border-danger-border text-danger-foreground',
                   )}
                 >
                   <span className="min-w-0 py-0.5 [overflow-wrap:anywhere]">{text}</span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon-xs"
                     data-tag-remove=""
                     aria-label={`${text} 빼기`}
                     aria-disabled={locked || undefined}
-                    className="focus-visible:ring-ring/50 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none focus-visible:ring-3"
+                    className={lockable}
                     onClick={() => {
                       if (locked) return
                       removedAt.current = index
@@ -326,7 +333,7 @@ export function TagPicker({
                     }}
                   >
                     <XIcon aria-hidden="true" className="size-3" />
-                  </button>
+                  </Button>
                 </span>
               )
             })}
@@ -364,12 +371,14 @@ export function TagPicker({
               />
             </span>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             tabIndex={-1}
             aria-label={`${label} 목록 ${open ? '접기' : '펼치기'}`}
             aria-disabled={locked || undefined}
-            className="text-muted-foreground flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md"
+            className={lockable}
             onClick={() => {
               if (locked) return
               input.current?.focus({ preventScroll: true })
@@ -378,13 +387,13 @@ export function TagPicker({
             }}
           >
             <ChevronDownIcon aria-hidden="true" className="size-4" />
-          </button>
+          </Button>
         </div>
         {open && (
           <div
             ref={panel}
             className={cn(
-              'bg-popover text-popover-foreground absolute inset-x-0 z-30 rounded-[10px] border p-1.5 shadow-md',
+              'bg-popover text-popover-foreground absolute inset-x-0 z-30 rounded-[14px] border p-1.5 shadow-[0_8px_22px_0_rgba(24,24,27,0.09)]',
               place.up ? 'bottom-full mb-1' : 'top-full mt-1',
             )}
             onPointerDown={(event) => {
@@ -442,16 +451,16 @@ export function TagPicker({
               {moreBelow && (
                 <div
                   aria-hidden="true"
-                  className="from-popover pointer-events-none absolute inset-x-0 bottom-0 h-6 border-b bg-linear-to-t to-transparent"
+                  className="from-popover pointer-events-none absolute inset-x-0 bottom-0 h-3 border-b bg-linear-to-t to-transparent"
                 />
               )}
             </div>
-            {emptyText && <p className="text-muted-foreground px-2 py-1.5 text-sm leading-5">{emptyText}</p>}
+            {emptyText && <p className="text-muted-foreground m-1.5 text-xs leading-4">{emptyText}</p>}
             {note && (
               <p
                 id={noteId}
                 role={full ? 'status' : undefined}
-                className="text-muted-foreground px-2 py-1.5 text-xs leading-4"
+                className="text-muted-foreground m-1.5 text-xs leading-4"
               >
                 {note}
               </p>
