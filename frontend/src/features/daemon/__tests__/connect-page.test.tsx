@@ -665,29 +665,32 @@ test('승인과 취소가 FORBIDDEN이면 세션을 다시 읽고 계정이 바�
   }
 })
 
-test('승인이 FORBIDDEN이어도 세션 계정이 그대로면 다시 읽은 연결 화면을 보인다', async () => {
-  let meCalls = 0
-  let pairingCalls = 0
-  server.use(
-    http.get(endpoint('/me'), () => {
-      meCalls += 1
-      return HttpResponse.json(user)
-    }),
-    http.get(pairingPath, () => {
-      pairingCalls += 1
-      return HttpResponse.json(prompt())
-    }),
-    http.post(`${pairingPath}/approve`, () =>
-      HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 }),
-    ),
-  )
-  showRoute(`/daemon/connect?request=${requestId}`)
-  fireEvent.click(await screen.findByRole('button', { name: '연결' }))
-  await waitFor(() => expect(pairingCalls).toBe(2))
-  expect(meCalls).toBeGreaterThan(1)
-  expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-})
+test.each(['approve', 'cancel'] as const)(
+  '%s이 FORBIDDEN이어도 세션 계정이 그대로면 다시 읽은 연결 화면에 실패 안내를 보인다',
+  async (kind) => {
+    let meCalls = 0
+    let pairingCalls = 0
+    server.use(
+      http.get(endpoint('/me'), () => {
+        meCalls += 1
+        return HttpResponse.json(user)
+      }),
+      http.get(pairingPath, () => {
+        pairingCalls += 1
+        return HttpResponse.json(prompt())
+      }),
+      http.post(`${pairingPath}/${kind}`, () =>
+        HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 }),
+      ),
+    )
+    showRoute(`/daemon/connect?request=${requestId}`)
+    fireEvent.click(await screen.findByRole('button', { name: kind === 'approve' ? '연결' : '취소' }))
+    await waitFor(() => expect(pairingCalls).toBe(2))
+    expect(meCalls).toBeGreaterThan(1)
+    expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+  },
+)
 
 test('승인이 다른 PC 등록 충돌로 거절되면 실패로 보이지 않고 다시 읽은 다른 PC 안내를 보인다', async () => {
   let reads = 0
@@ -824,6 +827,89 @@ test('콜백 폼을 보낸 뒤 이동하지 못하면 승인 전 화면에 머�
   expect(forms.forms).toHaveLength(1)
   expect(screen.queryByRole('button', { name: '연결' })).not.toBeInTheDocument()
   forms.restore()
+})
+
+test.each([
+  {
+    kind: 'approve' as const,
+    button: '연결',
+    result: {
+      phase: 'approved',
+      callback: { action: callbackAction, fields: { state: 'late-state', code: 'late-code' } },
+    },
+    finalView: progress(),
+    finalTitle: 'PC가 연결을 마무리하고 있습니다',
+  },
+  {
+    kind: 'cancel' as const,
+    button: '취소',
+    result: {
+      phase: 'cancelled',
+      callback: { action: callbackAction, fields: { state: 'late-state', error: 'access_denied' } },
+    },
+    finalView: cancelled(),
+    finalTitle: '연결을 취소했습니다',
+  },
+])('콜백 폼을 보낸 $kind 뒤 즉시 조회가 취소·실패해도 2초마다 다시 읽어 서버 상태를 보인다', async (scenario) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const forms = captureForms()
+  let reads = 0
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      if (reads === 1) return HttpResponse.json(prompt())
+      if (reads === 2) return HttpResponse.error()
+      return HttpResponse.json(scenario.finalView)
+    }),
+    http.post(`${pairingPath}/${scenario.kind}`, () => HttpResponse.json(scenario.result)),
+  )
+  try {
+    showRoute(`/daemon/connect?request=${requestId}`)
+    expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: scenario.button }))
+    await waitFor(() => expect(forms.forms).toHaveLength(1))
+    await waitFor(() => expect(reads).toBe(2))
+    expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+    await act(() => vi.advanceTimersByTimeAsync(1999))
+    expect(reads).toBe(2)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    await waitFor(() => expect(reads).toBe(3))
+    expect(await screen.findByText(scenario.finalTitle)).toBeVisible()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  } finally {
+    forms.restore()
+    cleanup()
+    vi.useRealTimers()
+  }
+})
+
+test('콜백 폼을 보내지 않은 확인 화면은 승인 대기에서 주기적으로 다시 읽지 않는다', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  let reads = 0
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      return HttpResponse.json(prompt())
+    }),
+    http.post(`${pairingPath}/approve`, () =>
+      HttpResponse.json({
+        phase: 'approved',
+        callback: { action: 'https://elsewhere.example/callback', fields: { state: 'bad', code: 'bad' } },
+      }),
+    ),
+  )
+  try {
+    showRoute(`/daemon/connect?request=${requestId}`)
+    expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '연결' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
+    await waitFor(() => expect(reads).toBe(2))
+    await act(() => vi.advanceTimersByTimeAsync(6000))
+    expect(reads).toBe(2)
+  } finally {
+    cleanup()
+    vi.useRealTimers()
+  }
 })
 
 test('진행 중 조회가 한 번 일시적으로 실패해도 마지막 상태를 유지하고 계약의 간격으로 계속 읽는다', async () => {

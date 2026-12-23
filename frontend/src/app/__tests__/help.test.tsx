@@ -249,6 +249,16 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   await input.type(search, '연결 요청의 기한이 지났습니다')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
   expect(screen.getByRole('link', { name: 'PC를 연결할 수 없습니다' })).toBeVisible()
+
+  await input.clear(search)
+  await input.type(search, 'PC의 신호가 없습니다')
+  expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
+  expect(screen.getByRole('link', { name: 'PC에서 다시 로그인해야 합니다' })).toBeVisible()
+
+  await input.clear(search)
+  await input.type(search, 'PC를 업데이트하세요')
+  expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
+  expect(screen.getByRole('link', { name: '업데이트해야 새 실행을 시작할 수 있습니다' })).toBeVisible()
 })
 
 test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검색 입력에 초점을 준다', async () => {
@@ -581,6 +591,57 @@ test('공개 본문으로 열면 세션 흔적에 따라 세션을 조회하지 
   expect(meRequests).toBeGreaterThan(0)
   cleanup()
   traced.remove()
+})
+
+async function restorePage() {
+  await act(async () => {
+    const event = new Event('pageshow')
+    Object.defineProperty(event, 'persisted', { value: true })
+    window.dispatchEvent(event)
+    await Promise.resolve()
+  })
+}
+
+test('로그인한 도움말을 같은 계정으로 복원하면 세션을 다시 읽는다', async () => {
+  let meRequests = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meRequests += 1
+      return HttpResponse.json(admin)
+    }),
+  )
+  sessionStorage.setItem('qarness-web:tab-user', admin.id)
+  renderAt('/settings/help')
+  expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
+  const before = meRequests
+  await restorePage()
+  await waitFor(() => expect(meRequests).toBe(before + 1))
+  expect(screen.getByRole('navigation', { name: '사이드바' })).toBeVisible()
+})
+
+test('로그인한 도움말 복원 중 세션이 끝났으면 앱 틀을 걷고 공개 도움말을 보인다', async () => {
+  let meRequests = 0
+  let expired = false
+  server.use(
+    http.get(endpoint('/me'), () => {
+      meRequests += 1
+      if (!expired) return HttpResponse.json(admin)
+      return HttpResponse.json<ContractError>(
+        { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
+        { status: 401 },
+      )
+    }),
+  )
+  sessionStorage.setItem('qarness-web:tab-user', admin.id)
+  renderAt('/settings/help')
+  expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
+  const before = meRequests
+  expired = true
+  await restorePage()
+  await waitFor(() => expect(meRequests).toBe(before + 1))
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: '사이드바' })).not.toBeInTheDocument())
+  expect(await screen.findByRole('navigation', { name: '도움말 주제' })).toBeVisible()
+  expect(screen.getByRole('heading', { level: 1, name: '도움말' })).toBeVisible()
 })
 
 test('세션을 확인하는 동안 검색어를 입력하면 세션이 끝나도 검색 입력의 초점과 검색어가 남는다', async () => {

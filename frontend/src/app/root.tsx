@@ -46,13 +46,17 @@ export function Root() {
   useEffect(() => {
     const restore = (event: PageTransitionEvent) => {
       if (!event.persisted) return
+      if (help && !skipSession) {
+        void refresh()
+        return
+      }
       const displayedAccountId = session.data?.state === 'full' ? session.data.user.id : null
       if (displayedAccountId === null || tabUser() === displayedAccountId) return
       void refresh()
     }
     window.addEventListener('pageshow', restore)
     return () => window.removeEventListener('pageshow', restore)
-  }, [refresh, session.data])
+  }, [help, refresh, session.data, skipSession])
 
   if (help) {
     if (!session.isPending && !session.isError && session.data.state === 'full') {

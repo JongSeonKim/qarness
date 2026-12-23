@@ -1,6 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 
-import { useSession } from '@/app/session'
+import { currentSessionUserId, useSession } from '@/app/session'
 import { ConnectPage } from '@/features/daemon/connect-page'
 
 interface ConnectSearch {
@@ -12,7 +13,8 @@ export const Route = createFileRoute('/daemon/connect')({
     request: typeof search.request === 'string' && search.request.trim() !== '' ? search.request : undefined,
   }),
   component: function Screen() {
-    const { query, refresh } = useSession()
+    const client = useQueryClient()
+    const { query, refresh, reload } = useSession()
     const { request } = Route.useSearch()
     if (query.data?.state !== 'full') return null
     return (
@@ -21,6 +23,10 @@ export const Route = createFileRoute('/daemon/connect')({
         user={query.data.user}
         request={request}
         refresh={refresh}
+        reload={async () => {
+          await reload()
+          return currentSessionUserId(client)
+        }}
       />
     )
   },

@@ -136,14 +136,17 @@ export function ConnectPage({
   user,
   request,
   refresh,
+  reload,
 }: {
   user: CurrentUser
   request: string | undefined
   refresh: () => Promise<void>
+  reload: () => Promise<string | null>
 }) {
   const [busy, setBusy] = useState(false)
   const [changed, setChanged] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [formSent, setFormSent] = useState(false)
   const busyRef = useRef(false)
   const focusAfterAction = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -154,6 +157,7 @@ export function ConnectPage({
       const data = query.state.data
       if (!data) return false
       if (query.state.status === 'error' && !isTransientFailure(query.state.error)) return false
+      if (data.phase === 'awaiting_approval') return formSent ? 2000 : false
       return pollInterval(data.phase)
     },
   })
@@ -187,6 +191,8 @@ export function ConnectPage({
       if (result.callback) {
         if (!submitCallback(result.callback)) {
           setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
+        } else {
+          setFormSent(true)
         }
         // 폼을 보낸 뒤 이동하지 못한 경우(PC 꺼짐 등)에도 서버에 저장된 상태를 다시 읽는다.
         await refetch()
@@ -199,7 +205,10 @@ export function ConnectPage({
         return
       }
       if (caught instanceof AccountError && caught.code === 'FORBIDDEN') {
-        await refresh()
+        if ((await reload()) === user.id) {
+          setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
+          await refetch()
+        }
         return
       }
       if (caught instanceof AccountError && caught.code === 'STALE_GENERATION') {
