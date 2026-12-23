@@ -249,10 +249,21 @@ def register_console_navigation(app: FastAPI) -> None:
     if not index.is_relative_to(dist) or not index.is_file():
         return
 
+    def missing_v1_route(_request: Request) -> Response:
+        raise HTTPException(status_code=404)
+
+    methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+    app.add_route('/v1', missing_v1_route, methods=methods, include_in_schema=False, name='missing_v1_root')
+    app.add_route(
+        '/v1/{path:path}',
+        missing_v1_route,
+        methods=methods,
+        include_in_schema=False,
+        name='missing_v1_path',
+    )
+
     def navigate(request: Request) -> Response:
         path = request.path_params['path']
-        if path == 'v1' or path.startswith('v1/'):
-            raise HTTPException(status_code=404)
         if path in ('api', 'assets') or path.startswith(('api/', 'assets/')) or Path(path).suffix:
             return Response(status_code=404)
         headers = {'Cache-Control': 'no-store'}

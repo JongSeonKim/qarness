@@ -76,6 +76,7 @@ name = "Application dependencies point toward the guide"
 type = "layers"
 containers = ["backend.app"]
 layers = [
+  "daemon",
   "author",
   "console",
   "proposal",
@@ -122,6 +123,7 @@ ignore_imports = [
   "backend.alembic.env -> backend.app.*.model",
   "backend.alembic.env -> backend.app.*.model.**",
   "backend.app.author.** -> backend.app.author.**",
+  "backend.app.daemon.** -> backend.app.daemon.**",
   "backend.app.console.schema.catalog -> backend.app.catalog.schema.definitions",
   "backend.app.catalog -> backend.app.catalog.**",
   "backend.app.catalog.** -> backend.app.catalog.**",
@@ -158,6 +160,7 @@ type = "forbidden"
 source_modules = [
   "backend.app.author.service",
   "backend.app.console.service",
+  "backend.app.daemon.service",
   "backend.app.proposal.service"
 ]
 forbidden_modules = ["backend.app.user.security", "fastapi", "starlette"]

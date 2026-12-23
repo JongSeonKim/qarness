@@ -64,6 +64,8 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.DeleteCategoryWrite',
     'backend.app.console.api.authorized_writes.CreateToolWrite',
     'backend.app.console.api.authorized_writes.EditToolWrite',
+    'backend.app.console.api.authorized_writes.PairingApproveWrite',
+    'backend.app.console.api.authorized_writes.PairingCancelWrite',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',

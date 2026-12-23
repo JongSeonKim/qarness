@@ -1,0 +1,161 @@
+{
+  "id": "registration-device-code",
+  "title": "기기 코드로 로그인한다. 너무 자주 조회하면 간격을 늘린다",
+  "stories": [
+    "1.1"
+  ],
+  "contract_version": "1.3.0",
+  "samples": {
+    "controller_id": "C1",
+    "registration_request_id": "P1",
+    "account_ref": "U1",
+    "access_token": "example-device-token",
+    "device_code": "example-device-code",
+    "user_code": "BCDF-GHJK",
+    "verification_uri": "https://qarness.example/daemon/connect"
+  },
+  "steps": [
+    {
+      "id": "prepare",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "device_code",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:00:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${registration_request_id}",
+          "expires_at": "2026-12-23T01:05:00.000Z",
+          "check_expires_at": "2026-12-23T01:05:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "device",
+      "at": "2026-12-23T01:00:01.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/device",
+        "form": {
+          "client_id": "agent-daemon",
+          "registration_request_id": "${registration_request_id}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "device_code": "${device_code}",
+          "user_code": "${user_code}",
+          "verification_uri": "${verification_uri}",
+          "expires_in": 299,
+          "interval": 5
+        }
+      }
+    },
+    {
+      "id": "pending",
+      "at": "2026-12-23T01:00:06.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+          "client_id": "agent-daemon",
+          "device_code": "${device_code}"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "error": "authorization_pending"
+        }
+      }
+    },
+    {
+      "id": "too-fast",
+      "at": "2026-12-23T01:00:08.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+          "client_id": "agent-daemon",
+          "device_code": "${device_code}"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "error": "slow_down"
+        }
+      }
+    },
+    {
+      "id": "enter-code",
+      "at": "2026-12-23T01:00:10.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "enter_user_code",
+      "note": "검증 주소의 S12에서 로그인한 본인이 사용자 코드를 입력한다. 이 계정만 요청을 열고 승인할 수 있다"
+    },
+    {
+      "id": "approve",
+      "at": "2026-12-23T01:00:15.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "approve",
+      "note": "연결을 누른다"
+    },
+    {
+      "id": "token",
+      "at": "2026-12-23T01:00:18.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+          "client_id": "agent-daemon",
+          "device_code": "${device_code}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "controller_id": "${controller_id}",
+          "account_ref": "${account_ref}",
+          "device_id": "D2",
+          "device_epoch": 8,
+          "access_token": "${access_token}",
+          "token_type": "Bearer",
+          "expires_at": "2027-01-22T01:00:18.000Z"
+        }
+      }
+    }
+  ]
+}

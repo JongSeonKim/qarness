@@ -1,0 +1,237 @@
+{
+  "id": "registration-conflict",
+  "title": "등록된 PC가 없을 때 두 PC를 함께 승인하면 먼저 교환한 PC만 등록된다",
+  "stories": [
+    "1.1"
+  ],
+  "contract_version": "1.3.0",
+  "samples": {
+    "controller_id": "C1",
+    "registration_request_id": "P1",
+    "account_ref": "U1",
+    "access_token": "example-device-token",
+    "device_code": "example-device-code",
+    "user_code": "BCDF-GHJK",
+    "verification_uri": "https://qarness.example/daemon/connect",
+    "second_request_id": "P2",
+    "second_device_code": "example-second-device-code",
+    "second_user_code": "LMNP-QRST"
+  },
+  "steps": [
+    {
+      "id": "prepare",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "device_code",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:00:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${registration_request_id}",
+          "expires_at": "2026-12-23T01:05:00.000Z",
+          "check_expires_at": "2026-12-23T01:05:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "device",
+      "at": "2026-12-23T01:00:01.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/device",
+        "form": {
+          "client_id": "agent-daemon",
+          "registration_request_id": "${registration_request_id}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "device_code": "${device_code}",
+          "user_code": "${user_code}",
+          "verification_uri": "${verification_uri}",
+          "expires_in": 299,
+          "interval": 5
+        }
+      }
+    },
+    {
+      "id": "second-prepare",
+      "at": "2026-12-23T01:00:02.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "device_code",
+          "device_id": "D3",
+          "device_name": "모의 · Desk 3",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:00:02.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${second_request_id}",
+          "expires_at": "2026-12-23T01:05:02.000Z",
+          "check_expires_at": "2026-12-23T01:05:02.000Z"
+        }
+      }
+    },
+    {
+      "id": "second-device",
+      "at": "2026-12-23T01:00:03.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/device",
+        "form": {
+          "client_id": "agent-daemon",
+          "registration_request_id": "${second_request_id}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "device_code": "${second_device_code}",
+          "user_code": "${second_user_code}",
+          "verification_uri": "${verification_uri}",
+          "expires_in": 299,
+          "interval": 5
+        }
+      }
+    },
+    {
+      "id": "enter-code",
+      "at": "2026-12-23T01:00:10.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "enter_user_code",
+      "note": "첫 PC의 사용자 코드를 입력한다"
+    },
+    {
+      "id": "approve",
+      "at": "2026-12-23T01:00:12.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "approve",
+      "note": "첫 PC를 연결한다"
+    },
+    {
+      "id": "second-enter-code",
+      "at": "2026-12-23T01:00:14.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "enter_user_code",
+      "note": "둘째 PC의 사용자 코드를 같은 계정으로 입력한다"
+    },
+    {
+      "id": "second-approve",
+      "at": "2026-12-23T01:00:16.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "approve",
+      "note": "아직 등록된 PC가 없어 둘째 PC도 승인된다"
+    },
+    {
+      "id": "token",
+      "at": "2026-12-23T01:00:18.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+          "client_id": "agent-daemon",
+          "device_code": "${device_code}"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "controller_id": "${controller_id}",
+          "account_ref": "${account_ref}",
+          "device_id": "D2",
+          "device_epoch": 8,
+          "access_token": "${access_token}",
+          "token_type": "Bearer",
+          "expires_at": "2027-01-22T01:00:18.000Z"
+        }
+      }
+    },
+    {
+      "id": "second-token",
+      "at": "2026-12-23T01:00:20.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+          "client_id": "agent-daemon",
+          "device_code": "${second_device_code}"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "error": "registration_conflict"
+        }
+      }
+    },
+    {
+      "id": "second-token-again",
+      "at": "2026-12-23T01:00:26.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/token",
+        "form": {
+          "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+          "client_id": "agent-daemon",
+          "device_code": "${second_device_code}"
+        }
+      },
+      "response": {
+        "status": 400,
+        "json": {
+          "error": "registration_conflict"
+        }
+      }
+    }
+  ]
+}

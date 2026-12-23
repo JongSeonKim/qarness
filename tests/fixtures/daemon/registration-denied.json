@@ -1,0 +1,166 @@
+{
+  "id": "registration-denied",
+  "title": "취소, 오래된 점검과 미준비를 거절한다. 기존 등록은 그대로다",
+  "stories": [
+    "1.1"
+  ],
+  "contract_version": "1.3.0",
+  "samples": {
+    "controller_id": "C1",
+    "registration_request_id": "P1",
+    "redirect_uri": "http://127.0.0.1:49152/callback",
+    "state": "example-state",
+    "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    "controller_origin": "https://qarness.example"
+  },
+  "steps": [
+    {
+      "id": "prepare",
+      "at": "2026-12-23T01:00:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:00:00.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "controller_id": "${controller_id}",
+          "registration_request_id": "${registration_request_id}",
+          "expires_at": "2026-12-23T01:05:00.000Z",
+          "check_expires_at": "2026-12-23T01:05:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "authorize",
+      "at": "2026-12-23T01:00:01.000Z",
+      "from": "browser",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/authorize",
+        "form": {
+          "registration_request_id": "${registration_request_id}",
+          "response_type": "code",
+          "client_id": "agent-daemon",
+          "redirect_uri": "${redirect_uri}",
+          "response_mode": "form_post",
+          "state": "${state}",
+          "code_challenge": "${code_challenge}",
+          "code_challenge_method": "S256"
+        }
+      },
+      "response": {
+        "status": 303
+      }
+    },
+    {
+      "id": "cancel",
+      "at": "2026-12-23T01:00:10.000Z",
+      "from": "user",
+      "channel": "web",
+      "action": "cancel",
+      "note": "S12에서 취소를 누른다"
+    },
+    {
+      "id": "callback-denied",
+      "at": "2026-12-23T01:00:10.000Z",
+      "from": "browser",
+      "channel": "callback",
+      "request": {
+        "method": "POST",
+        "url": "${redirect_uri}",
+        "form": {
+          "error": "access_denied",
+          "state": "${state}"
+        }
+      },
+      "response": {
+        "status": 303,
+        "location": "${controller_origin}/daemon/connect?request=${registration_request_id}"
+      }
+    },
+    {
+      "id": "stale-check",
+      "at": "2026-12-23T01:02:00.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:00:59.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": true,
+            "reason": null
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "json": {
+          "error": {
+            "code": "preflight_stale",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "id": "not-ready",
+      "at": "2026-12-23T01:02:01.000Z",
+      "from": "daemon",
+      "channel": "http",
+      "request": {
+        "method": "POST",
+        "path": "/v1/registrations/prepare",
+        "json": {
+          "intent": "register",
+          "login_method": "browser",
+          "device_id": "D2",
+          "device_name": "모의 · Desk 2",
+          "os": "macos",
+          "arch": "arm64",
+          "observed_at": "2026-12-23T01:02:01.000Z",
+          "isolation": {
+            "mode": "process",
+            "ready": false,
+            "reason": "ledger_unavailable"
+          }
+        }
+      },
+      "response": {
+        "status": 422,
+        "json": {
+          "error": {
+            "code": "preflight_not_ready",
+            "retryable": false
+          }
+        }
+      }
+    }
+  ]
+}

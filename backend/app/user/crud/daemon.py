@@ -1,0 +1,93 @@
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from sqlalchemy import delete, func, select
+
+from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration, LoginFailure
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from uuid import UUID
+
+    from sqlalchemy import Select
+
+    from backend.database import AsyncSession
+
+
+def _lock[T](query: Select[T]) -> Select[T]:
+    return query.with_for_update().execution_options(populate_existing=True)
+
+
+async def read_owner(db: AsyncSession, owner_id: UUID, *, lock: bool = False) -> DaemonOwner | None:
+    query = select(DaemonOwner).where(DaemonOwner.owner_id == owner_id)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+async def find_pairing(db: AsyncSession, pairing_id: UUID, *, lock: bool = False) -> DaemonPairing | None:
+    query = select(DaemonPairing).where(DaemonPairing.id == pairing_id)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+async def find_pairing_by_code_hash(db: AsyncSession, code_hash: bytes, *, lock: bool = False) -> DaemonPairing | None:
+    query = select(DaemonPairing).where(DaemonPairing.code_hash == code_hash)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+def insert_pairing(db: AsyncSession, pairing: DaemonPairing) -> None:
+    db.add(pairing)
+
+
+async def purge_expired_pairings(db: AsyncSession, cutoff: datetime) -> None:
+    await db.execute(delete(DaemonPairing).where(DaemonPairing.expires_at < cutoff))
+
+
+async def read_active_registration(
+    db: AsyncSession, owner_id: UUID, *, lock: bool = False
+) -> DaemonRegistration | None:
+    query = select(DaemonRegistration).where(
+        DaemonRegistration.owner_id == owner_id, DaemonRegistration.retired_at.is_(None)
+    )
+    return await db.scalar(_lock(query) if lock else query)
+
+
+async def read_latest_registration(
+    db: AsyncSession, owner_id: UUID, *, lock: bool = False
+) -> DaemonRegistration | None:
+    query = (
+        select(DaemonRegistration)
+        .where(DaemonRegistration.owner_id == owner_id)
+        .order_by(DaemonRegistration.epoch.desc())
+        .limit(1)
+    )
+    return await db.scalar(_lock(query) if lock else query)
+
+
+async def read_registration(
+    db: AsyncSession, owner_id: UUID, epoch: int, *, lock: bool = False
+) -> DaemonRegistration | None:
+    query = select(DaemonRegistration).where(DaemonRegistration.owner_id == owner_id, DaemonRegistration.epoch == epoch)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+def insert_registration(db: AsyncSession, registration: DaemonRegistration) -> None:
+    db.add(registration)
+
+
+async def lock_rate_key(db: AsyncSession, key: int) -> None:
+    await db.execute(select(func.pg_advisory_xact_lock(key)))
+
+
+async def rate_window(db: AsyncSession, *, marker: str, ip_key: str, cutoff: datetime) -> tuple[int, datetime | None]:
+    condition = (
+        LoginFailure.email_key == marker,
+        LoginFailure.ip_key == ip_key,
+        LoginFailure.at > cutoff,
+    )
+    count = int(await db.scalar(select(func.count()).select_from(LoginFailure).where(*condition)) or 0)
+    oldest = await db.scalar(select(LoginFailure.at).where(*condition).order_by(LoginFailure.at).limit(1))
+    return count, oldest
+
+
+async def record_rate_event(db: AsyncSession, *, marker: str, ip_key: str, now: datetime, cutoff: datetime) -> None:
+    await db.execute(delete(LoginFailure).where(LoginFailure.email_key == marker, LoginFailure.at <= cutoff))
+    db.add(LoginFailure(id=uuid4(), email_key=marker, ip_key=ip_key, at=now))
