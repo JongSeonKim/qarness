@@ -18,13 +18,11 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm, AuthorizeForm, PrepareRequest
+    from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
 
-async def _instance_id(db: object) -> str:
-    from backend.database import AsyncSession
-
-    assert isinstance(db, AsyncSession)
+async def _instance_id(db: AsyncSession) -> str:
     instance_id = await instance_service.read_instance_id(db)
     if instance_id is None:
         raise ContractFailureError('UNAVAILABLE')
@@ -75,12 +73,10 @@ async def exchange(
     ip: str,
     request_id: UUID,
 ) -> IssuedToken | TokenRefused | Refusal:
-    now = user_daemon.now_utc()
     async with request_transaction(factory) as db:
         instance_id = await _instance_id(db)
         outcome = await user_daemon.exchange_authorization_code(
             db,
-            now=now,
             instance_id=instance_id,
             code=form.code,
             redirect_uri=form.redirect_uri,
@@ -95,7 +91,7 @@ async def exchange(
                 actor_role=outcome.actor_role,
                 subject_id=outcome.pairing_id,
                 request_id=request_id,
-                at=now,
+                at=outcome.exchanged_at,
             )
         return outcome
 

@@ -48,6 +48,7 @@ class IssuedToken:
     device_epoch: int
     access_token: str = field(repr=False)
     expires_at: datetime
+    exchanged_at: datetime
     replaced: bool
     owner_id: UUID
     pairing_id: UUID

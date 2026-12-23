@@ -6,7 +6,17 @@ from urllib.parse import parse_qsl
 
 import msgspec
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    ValidationError,
+    model_validator,
+)
 
 from backend.app.daemon.domain.errors import InvalidMessageError
 
@@ -28,8 +38,16 @@ ContractTime = Annotated[
     BeforeValidator(_contract_time, json_schema_input_type=str),
     Field(json_schema_extra={'format': 'date-time', 'pattern': _TIME_PATTERN}),
 ]
-Token = Annotated[str, StringConstraints(min_length=1, max_length=256)]
-DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S')]
+
+
+def _no_nul(value: str) -> str:
+    if '\x00' in value:
+        raise ValueError('NUL characters are not allowed')
+    return value
+
+
+Token = Annotated[str, StringConstraints(min_length=1, max_length=256), AfterValidator(_no_nul)]
+DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S'), AfterValidator(_no_nul)]
 HostString = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 Reason = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 RedirectUri = Annotated[str, StringConstraints(pattern=_REDIRECT_URI_PATTERN)]
@@ -44,7 +62,7 @@ class DaemonMessage(BaseModel):
 
 class Isolation(DaemonMessage):
     mode: Literal['process']
-    ready: bool
+    ready: StrictBool
     reason: Reason | None
 
     @model_validator(mode='after')

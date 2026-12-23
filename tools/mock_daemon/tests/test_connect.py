@@ -410,8 +410,12 @@ class ConnectTest(unittest.TestCase):
 
     def test_origin_rules(self) -> None:
         self.assertEqual(normalize_origin('https://qarness.example/'), 'https://qarness.example')
+        self.assertEqual(normalize_origin('https://qarness.example:443/'), 'https://qarness.example')
+        self.assertEqual(normalize_origin('https://qarness.example:443'), 'https://qarness.example')
         self.assertEqual(normalize_origin('http://127.0.0.1:8080'), 'http://127.0.0.1:8080')
+        self.assertEqual(normalize_origin('http://127.0.0.1:80'), 'http://127.0.0.1')
         self.assertEqual(normalize_origin('http://localhost:8080/'), 'http://localhost:8080')
+        self.assertEqual(normalize_origin('http://localhost:80/'), 'http://localhost')
         self.assertEqual(normalize_origin('http://[::1]:8080'), 'http://[::1]:8080')
         for rejected in (
             'http://example.com',

@@ -109,6 +109,13 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
     :return:
     """
     # Production masks only the message; the code stays the status the client receives.
+    if uses_v1_contract(request.scope) and exc.status_code in (404, 405):
+        return _plain_error(
+            'invalid_request',
+            retryable=False,
+            status_code=exc.status_code,
+            headers=dict(exc.headers) if exc.headers else None,
+        )
     status_code = _get_exception_code(exc.status_code)
     msg = CustomResponseCode.HTTP_400.msg
     return MsgSpecJSONResponse(

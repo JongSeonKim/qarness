@@ -24,6 +24,9 @@ def normalize_origin(value: str) -> str:
     host = parts.hostname.lower()
     if scheme == 'http' and not _is_loopback(host):
         raise MockDaemonError('plain http is accepted only for a loopback host')
+    default_port = 443 if scheme == 'https' else 80
+    if port == default_port:
+        port = None
     host_text = f'[{host}]' if ':' in host else host
     netloc = f'{host_text}:{port}' if port is not None else host_text
     return f'{scheme}://{netloc}'

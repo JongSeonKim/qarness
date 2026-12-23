@@ -206,11 +206,7 @@ async def _accessible_pairing(
     if pairing is None:
         return daemon_domain.Refusal('not_found')
     if pairing.owner_id is not None and pairing.owner_id != actor_id:
-        if pairing.intent == 'resume':
-            return daemon_domain.Refusal('wrong_owner')
         return daemon_domain.Refusal('not_found')
-    if pairing.intent == 'resume' and pairing.owner_id is None:
-        return daemon_domain.Refusal('wrong_owner')
     return pairing
 
 
@@ -241,24 +237,6 @@ async def _prompt_view(
 ) -> daemon_domain.PairingView:
     previous = await daemon_crud.read_latest_registration(db, owner_id)
     current_generation = previous.epoch if previous is not None else 0
-    if pairing.intent == 'resume':
-        if previous is None:
-            return daemon_domain.PairingUnavailable('not_registered', pairing.device_name, pairing.expires_at)
-        if previous.retired_at is not None:
-            return daemon_domain.PairingUnavailable('revoked', pairing.device_name, pairing.expires_at)
-        kind: daemon_domain.PairingKind = 'resume'
-        return daemon_domain.PairingPrompt(
-            kind=kind,
-            name=pairing.device_name,
-            os=pairing.os,
-            arch=pairing.arch,
-            checked_at=pairing.checked_at,
-            created_at=pairing.expires_at - timedelta(seconds=REQUEST_TTL_SECONDS),
-            expires_at=pairing.expires_at,
-            generation=current_generation,
-            previous_device=None,
-            replaces=None,
-        )
     if previous is not None and previous.retired_at is None and previous.device_id != pairing.device_id:
         return daemon_domain.PairingConflict(
             name=pairing.device_name,
@@ -383,25 +361,24 @@ async def _lock_writer(db: AsyncSession, *, actor_id: UUID, pairing_id: str) -> 
     if pairing is None:
         return daemon_domain.Refusal('not_found')
     if pairing.owner_id is not None and pairing.owner_id != actor_id:
-        if pairing.intent == 'resume':
-            return daemon_domain.Refusal('wrong_owner')
         return daemon_domain.Refusal('not_found')
     return pairing
 
 
 async def approve(
-    db: AsyncSession, *, now: datetime, actor_id: UUID, pairing_id: str, expected_generation: int
+    db: AsyncSession, *, actor_id: UUID, pairing_id: str, expected_generation: int
 ) -> daemon_domain.ApprovalOutcome | daemon_domain.Refusal:
-    await _purge_expired(db, now)
+    await _purge_expired(db, now_utc())
     found = await _lock_writer(db, actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(found, daemon_domain.Refusal):
         return found
     pairing = found
     if pairing.state not in ('prepared', 'bound'):
         return daemon_domain.Refusal('pairing_used')
+    latest = await daemon_crud.read_latest_registration(db, actor_id, lock=True)
+    now = now_utc()
     if now >= pairing.expires_at:
         return daemon_domain.Refusal('pairing_expired')
-    latest = await daemon_crud.read_latest_registration(db, actor_id, lock=True)
     current_generation = latest.epoch if latest is not None else 0
     if (
         pairing.intent == 'register'
@@ -427,15 +404,16 @@ async def approve(
 
 
 async def cancel(
-    db: AsyncSession, *, now: datetime, actor_id: UUID, pairing_id: str
+    db: AsyncSession, *, actor_id: UUID, pairing_id: str
 ) -> daemon_domain.ApprovalOutcome | daemon_domain.Refusal:
-    await _purge_expired(db, now)
+    await _purge_expired(db, now_utc())
     found = await _lock_writer(db, actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(found, daemon_domain.Refusal):
         return found
     pairing = found
     if pairing.state not in ('prepared', 'bound'):
         return daemon_domain.Refusal('pairing_used')
+    now = now_utc()
     if now >= pairing.expires_at:
         return daemon_domain.Refusal('pairing_expired')
     pairing.owner_id = actor_id
@@ -449,14 +427,13 @@ async def cancel(
 async def exchange_authorization_code(
     db: AsyncSession,
     *,
-    now: datetime,
     instance_id: str,
     code: str,
     redirect_uri: str,
     code_verifier: str,
     ip: str,
 ) -> daemon_domain.IssuedToken | daemon_domain.TokenRefused | daemon_domain.Refusal:
-    if refusal := await _rate_limit(db, marker=_AUTH_MARKER, ip=ip, limit=AUTH_RATE_LIMIT_PER_IP, now=now):
+    if refusal := await _rate_limit(db, marker=_AUTH_MARKER, ip=ip, limit=AUTH_RATE_LIMIT_PER_IP, now=now_utc()):
         return refusal
     code_hash = daemon_domain.secret_digest(code)
     initial = await daemon_crud.find_pairing_by_code_hash(db, code_hash)
@@ -480,6 +457,7 @@ async def exchange_authorization_code(
     pairing = await daemon_crud.find_pairing(db, initial.id, lock=True)
     if pairing is None:
         return daemon_domain.TokenRefused('invalid_grant')
+    now = now_utc()
     wrong_code_or_verifier = (
         pairing.code_hash != code_hash
         or pairing.login_method != 'browser'
@@ -547,6 +525,7 @@ async def exchange_authorization_code(
         device_epoch=new_epoch,
         access_token=access_token,
         expires_at=credential_expires_at,
+        exchanged_at=now,
         replaced=replaced,
         owner_id=owner_id,
         pairing_id=pairing.id,

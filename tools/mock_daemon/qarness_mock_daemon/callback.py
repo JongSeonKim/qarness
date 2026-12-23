@@ -101,7 +101,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             self._refuse()
             return
         code, error, state = parsed_form
-        if not compare_digest(state, self.server.expected_state):
+        if not compare_digest(state.encode('utf-8'), self.server.expected_state.encode('utf-8')):
             self._refuse()
             return
         first = False
@@ -109,9 +109,13 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             if self.server.outcome is None:
                 self.server.outcome = CallbackOutcome(code=code, error=error)
                 first = True
-        self._send(303, b'', location=self.server.location())
-        if first:
-            self.server.accepted.set()
+        try:
+            self._send(303, b'', location=self.server.location())
+        except OSError:
+            self.close_connection = True
+        finally:
+            if first:
+                self.server.accepted.set()
 
     def _valid_headers(self) -> bool:
         expected_host = f'127.0.0.1:{self.server.server_address[1]}'

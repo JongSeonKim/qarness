@@ -23,6 +23,7 @@ from tests.support.console_accounts import (
 from tests.support.daemon_pairing import (
     REDIRECT_URI,
     STATE,
+    authorization_form,
     authorize,
     contract_time,
     prepare,
@@ -566,6 +567,171 @@ async def test_concurrent_token_exchange_issues_one_credential(
         assert await db.scalar(select(func.count()).select_from(Audit)) == 1
 
 
+async def test_token_exchange_checks_expiry_after_waiting_for_locks(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refuse an authorization code whose deadline passes while the account lock is held."""
+    async with client_for_console() as setup_client:
+        started = await start_authorized_request(setup_client, clock, device_id='D2')
+        headers = await issue_session_headers(isolated_db, administrator)
+        clock[0] = START + timedelta(seconds=20)
+        approved = await _approve(setup_client, headers, started.request_id, 0)
+        assert approved.status_code == 200
+        code = approved.json()['callback']['fields']['code']
+
+    entered = asyncio.Event()
+    original_lock = user_daemon.accounts_service.lock_accounts
+
+    async def observed_lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = False) -> object:
+        entered.set()
+        return await original_lock(db, ids, nowait=nowait)
+
+    monkeypatch.setattr(user_daemon.accounts_service, 'lock_accounts', observed_lock_accounts)
+    clock[0] = START + timedelta(seconds=78.5)
+    async with client_for_console() as client, isolated_db.begin() as lock_db:
+        await lock_db.scalar(select(Account.id).where(Account.id == administrator).with_for_update())
+        exchange = asyncio.create_task(client.post('/v1/auth/token', data=started.token_data(code)))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        clock[0] = START + timedelta(seconds=81.5)
+    response = await asyncio.wait_for(exchange, timeout=5)
+
+    assert response.status_code == 400
+    assert response.json() == {'error': 'invalid_grant'}
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
+        assert pairing.state == 'failed'
+        assert pairing.fail_reason == 'expired'
+        assert pairing.exchanged_at is None
+        assert await db.scalar(select(func.count()).select_from(DaemonRegistration)) == 0
+        assert await db.scalar(select(func.count()).select_from(Audit)) == 0
+
+
+async def test_token_exchange_records_the_time_after_waiting_for_locks(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Record one post-lock timestamp on the exchange, registration credential and audit event."""
+    async with client_for_console() as setup_client:
+        started = await start_authorized_request(setup_client, clock, device_id='D2')
+        headers = await issue_session_headers(isolated_db, administrator)
+        clock[0] = START + timedelta(seconds=20)
+        approved = await _approve(setup_client, headers, started.request_id, 0)
+        assert approved.status_code == 200
+        code = approved.json()['callback']['fields']['code']
+
+    entered = asyncio.Event()
+    original_lock = user_daemon.accounts_service.lock_accounts
+
+    async def observed_lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = False) -> object:
+        entered.set()
+        return await original_lock(db, ids, nowait=nowait)
+
+    monkeypatch.setattr(user_daemon.accounts_service, 'lock_accounts', observed_lock_accounts)
+    clock[0] = START + timedelta(seconds=50)
+    async with client_for_console() as client, isolated_db.begin() as lock_db:
+        await lock_db.scalar(select(Account.id).where(Account.id == administrator).with_for_update())
+        exchange = asyncio.create_task(client.post('/v1/auth/token', data=started.token_data(code)))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        clock[0] = START + timedelta(seconds=53)
+    response = await asyncio.wait_for(exchange, timeout=5)
+
+    assert response.status_code == 200
+    expected = START + timedelta(seconds=53)
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
+        registration = await db.get_one(DaemonRegistration, (administrator, 1))
+        audit_row = await db.scalar(select(Audit))
+        assert pairing.exchanged_at == expected
+        assert registration.approved_at == expected
+        assert registration.credential_expires_at == expected + timedelta(days=30)
+        assert audit_row is not None
+        assert audit_row.at == expected
+
+
+@pytest.mark.parametrize('action', ['approve', 'cancel'])
+async def test_pairing_writes_check_expiry_after_waiting_for_locks(
+    action: str,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refuse approval and cancellation when the request expires while waiting for the owner lock."""
+    async with client_for_console() as setup_client:
+        started = await start_authorized_request(setup_client, clock, device_id='D2')
+    headers = await issue_session_headers(isolated_db, administrator)
+
+    entered = asyncio.Event()
+    original_read_owner = user_daemon.daemon_crud.read_owner
+
+    async def observed_read_owner(db: AsyncSession, owner_id: UUID, *, lock: bool = False) -> DaemonOwner | None:
+        if lock:
+            entered.set()
+        return await original_read_owner(db, owner_id, lock=lock)
+
+    monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+    clock[0] = START + timedelta(seconds=299.5)
+    async with client_for_console() as client, isolated_db.begin() as lock_db:
+        await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
+        if action == 'approve':
+            write = asyncio.create_task(_approve(client, headers, started.request_id, 0))
+        else:
+            write = asyncio.create_task(
+                client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=headers)
+            )
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        clock[0] = START + timedelta(seconds=303)
+    response = await asyncio.wait_for(write, timeout=5)
+
+    assert_contract_error(response, 409, 'PAIRING_EXPIRED')
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
+        assert pairing.state == 'prepared'
+        assert pairing.approved_at is None
+        assert pairing.code_hash is None
+
+
+async def test_approval_records_the_time_after_waiting_for_locks(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Record the post-lock approval time and code deadline."""
+    async with client_for_console() as setup_client:
+        started = await start_authorized_request(setup_client, clock, device_id='D2')
+    headers = await issue_session_headers(isolated_db, administrator)
+
+    entered = asyncio.Event()
+    original_read_owner = user_daemon.daemon_crud.read_owner
+
+    async def observed_read_owner(db: AsyncSession, owner_id: UUID, *, lock: bool = False) -> DaemonOwner | None:
+        if lock:
+            entered.set()
+        return await original_read_owner(db, owner_id, lock=lock)
+
+    monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+    clock[0] = START + timedelta(seconds=20)
+    async with client_for_console() as client, isolated_db.begin() as lock_db:
+        await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
+        approval = asyncio.create_task(_approve(client, headers, started.request_id, 0))
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        clock[0] = START + timedelta(seconds=23)
+    response = await asyncio.wait_for(approval, timeout=5)
+
+    assert response.status_code == 200
+    expected = START + timedelta(seconds=23)
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
+        assert pairing.approved_at == expected
+        assert pairing.code_expires_at == expected + timedelta(seconds=60)
+
+
 async def test_prepare_rate_limit_is_ten_per_ip_and_recovers_after_the_window(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
@@ -672,6 +838,38 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
         assert oversized.status_code == 413
         assert oversized.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
         assert oversized.headers['cache-control'] == 'no-store'
+
+
+async def test_validation_rejects_nul_fields_and_non_boolean_ready(administrator: UUID, clock: list[datetime]) -> None:
+    """Reject NUL-bearing text fields and non-boolean isolation flags before touching storage."""
+    async with client_for_console() as client:
+        for payload in (
+            prepare_payload(observed_at=clock[0], device_id='D\x002'),
+            prepare_payload(observed_at=clock[0], device_name='모의 · Desk\x002'),
+        ):
+            response = await client.post('/v1/registrations/prepare', json=payload)
+            assert response.status_code == 400, response.text
+            assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+            assert response.headers['cache-control'] == 'no-store'
+
+        for ready in ('true', 'false', 1, 0):
+            payload = prepare_payload(observed_at=clock[0])
+            payload['isolation']['ready'] = ready
+            response = await client.post('/v1/registrations/prepare', json=payload)
+            assert response.status_code == 400
+            assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+            assert response.headers['cache-control'] == 'no-store'
+
+        prepared = await prepare(client, clock, device_id='D-state')
+        assert prepared.status_code == 201
+        request_id = prepared.json()['registration_request_id']
+        bad_state = await client.post(
+            '/v1/auth/authorize',
+            data=authorization_form(request_id, state='state\x00'),
+        )
+        assert bad_state.status_code == 400
+        assert bad_state.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+        assert bad_state.headers['cache-control'] == 'no-store'
 
 
 async def test_web_pairing_routes_enforce_session_origin_and_payload(

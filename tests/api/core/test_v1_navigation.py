@@ -31,6 +31,7 @@ async def test_missing_v1_path_returns_a_json_404_instead_of_the_console_page(
     assert response.status_code == 404
     assert response.headers['cache-control'] == 'no-store'
     assert response.headers['content-type'].startswith('application/json')
+    assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
     assert '<h1>Console</h1>' not in response.text
 
 
@@ -79,4 +80,23 @@ async def test_unknown_v1_routes_never_fall_back_to_the_console_document(
     assert response.status_code == 404
     assert response.headers['cache-control'] == 'no-store'
     assert response.headers['content-type'].startswith('application/json')
+    assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
     assert '<h1>Console</h1>' not in response.text
+
+
+async def test_wrong_method_on_a_v1_route_returns_a_plain_405_error(
+    fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Answer an unsupported method on /v1 with the plain error envelope."""
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
+    app = fresh_http_app()
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        response = await client.get('/v1/registrations/prepare')
+
+    assert response.status_code == 405
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.headers['content-type'].startswith('application/json')
+    assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
+    assert response.headers['allow'] == 'POST'

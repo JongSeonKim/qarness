@@ -115,7 +115,6 @@ async def approve_pairing(
         actor = await user_sessions.recheck_session(db, identity, lock=True)
         outcome = await user_daemon.approve(
             db,
-            now=user_daemon.now_utc(),
             actor_id=actor.account.id,
             pairing_id=pairing_id,
             expected_generation=body.expected_generation,
@@ -141,7 +140,6 @@ async def cancel_pairing(
         actor = await user_sessions.recheck_session(db, identity, lock=True)
         outcome = await user_daemon.cancel(
             db,
-            now=user_daemon.now_utc(),
             actor_id=actor.account.id,
             pairing_id=pairing_id,
         )

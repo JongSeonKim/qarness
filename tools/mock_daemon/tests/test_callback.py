@@ -1,7 +1,10 @@
 import unittest
 
+from unittest.mock import patch
+
 import httpx
 
+from qarness_mock_daemon import callback as callback_module
 from qarness_mock_daemon.callback import CallbackListener, CallbackOutcome
 from qarness_mock_daemon.constants import CALLBACK_HEADERS, CALLBACK_REFUSED_TEXT
 
@@ -176,6 +179,38 @@ class CallbackListenerTest(unittest.TestCase):
             headers={'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8'},
         )
         self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.listener.wait(1.0), CallbackOutcome(code=_CODE))
+
+    def test_non_ascii_state_is_refused_and_a_later_callback_is_accepted(self) -> None:
+        refused = self.client.post(
+            self.callback_url,
+            data={'code': _CODE, 'state': '상태'},
+        )
+        self.assert_refused(refused)
+        self.assertIsNone(self.listener.wait(0.05))
+        valid = self.client.post(
+            self.callback_url,
+            data={'code': _CODE, 'state': _STATE},
+        )
+        self.assertEqual(valid.status_code, 303)
+        self.assertEqual(self.listener.wait(1.0), CallbackOutcome(code=_CODE))
+
+    def test_success_response_disconnect_still_accepts_the_code(self) -> None:
+        original_send = callback_module._CallbackHandler._send
+
+        def disconnect(_handler: object, status: int, body: bytes, *, location: str | None = None) -> None:
+            if status == 303:
+                raise BrokenPipeError
+            original_send(_handler, status, body, location=location)
+
+        with patch('qarness_mock_daemon.callback._CallbackHandler._send', disconnect):
+            try:
+                self.client.post(
+                    self.callback_url,
+                    data={'code': _CODE, 'state': _STATE},
+                )
+            except httpx.HTTPError:
+                pass
         self.assertEqual(self.listener.wait(1.0), CallbackOutcome(code=_CODE))
 
 
