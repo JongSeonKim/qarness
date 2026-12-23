@@ -27,6 +27,11 @@ function CategoryTag({
   )
 }
 
+/** 화면의 확대·축소 변환(창 열림)에 영향받지 않는 소수점 배치 폭. `getBoundingClientRect`는 변환한 값을 준다. */
+function layoutWidth(element: Element) {
+  return parseFloat(getComputedStyle(element).width) || 0
+}
+
 function Tag({ name, truncated }: { name: string; truncated: boolean }) {
   const badge = (
     <CategoryTag
@@ -51,28 +56,23 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
   const sizes = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState<{ shown: number; truncated: boolean }>({ shown: names.length, truncated: false })
   const signature = names.map((item) => item.name).join('\n')
+  // 측정용 +N은 가장 넓은 숫자 8을, 나올 수 있는 가장 긴 자릿수만큼 적는다.
+  const widestMore = '+' + '8'.repeat(String(names.length - 1).length)
 
   useLayoutEffect(() => {
     const container = line.current
     if (!container) return
     function measure() {
-      const width = Math.max(0, (container?.clientWidth ?? 0) - RING * 2)
-      const copies = [...(sizes.current?.children ?? [])]
-      const more = copies.pop()
-      const items = copies.map((child) => child.getBoundingClientRect().width)
+      const width = Math.max(0, (container ? layoutWidth(container) : 0) - RING * 2)
+      const items = [...(sizes.current?.children ?? [])].map(layoutWidth)
+      const more = items.pop() ?? 0
       // 폭을 잴 수 없는 곳에서는 모두 보인다.
-      if (!width || !items.length || !more) return
+      if (!width || !items.length) return
       let used = 0
       let shown = 0
       for (const [index, item] of items.entries()) {
         const next = used + (index ? GAP : 0) + item
-        const hidden = items.length - index - 1
-        let rest = 0
-        if (hidden) {
-          // 숫자마다 폭이 달라, 이 자리에서 실제로 보일 +N을 적어 잰다.
-          more.textContent = `+${hidden}`
-          rest = GAP + more.getBoundingClientRect().width
-        }
+        const rest = index < items.length - 1 ? GAP + more : 0
         if (next + rest > width) break
         used = next
         shown += 1
@@ -99,8 +99,9 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
           {names.map((item) => (
             <CategoryTag key={item.id} name={item.name} />
           ))}
-          {/* 글자는 잴 때 적는다. */}
-          <Button type="button" variant="ghost" size="xs" tabIndex={-1} className={MORE} />
+          <Button type="button" variant="ghost" size="xs" tabIndex={-1} className={MORE}>
+            {widestMore}
+          </Button>
         </div>
         {names.slice(0, names.length - hidden).map((item) => (
           <Tag key={item.id} name={item.name} truncated={fit.truncated} />

@@ -15,11 +15,18 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function stubLineWidth(width: number, widths: Record<string, number>) {
+/** 배치 폭을 정한다. `scale`은 창이 열리는 동안처럼 화면에 걸린 확대·축소 변환이다. */
+function stubLineWidth(width: number, widths: Record<string, number>, scale = 1) {
+  const isLine = (element: Element) => element.querySelector(':scope > [aria-hidden="true"]') !== null
+  const layoutWidth = (element: Element) => (isLine(element) ? width : (widths[element.textContent ?? ''] ?? 0))
+  const computedStyle = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+    Object.defineProperty(computedStyle(element, pseudo), 'width', { value: `${layoutWidth(element)}px` }),
+  )
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const text = this.textContent ?? ''
+    const scaled = layoutWidth(this) * scale
     return {
-      width: widths[text] ?? 0,
+      width: scaled,
       height: 0,
       top: 0,
       left: 0,
@@ -31,12 +38,12 @@ function stubLineWidth(width: number, widths: Record<string, number>) {
     }
   })
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.querySelector(':scope > [aria-hidden="true"]') ? width : 0
+    return isLine(this) ? width : 0
   })
 }
 
-test('보이는 태그 수와 +N은 새 태그와 +N의 실제 폭을 더해 계산한다', () => {
-  stubLineWidth(70, { 결제: 30, 배송: 30, 주문: 30, 회원: 30, '+3': 26 })
+test('보이는 태그 수와 +N은 태그 폭과 +N 폭을 더해 계산한다', () => {
+  stubLineWidth(70, { 결제: 30, 배송: 30, 주문: 30, 회원: 30, '+8': 26 })
   render(<CategoryTags categories={categories} />)
 
   const visible = (name: string) =>
@@ -48,7 +55,7 @@ test('보이는 태그 수와 +N은 새 태그와 +N의 실제 폭을 더해 계
 })
 
 test('한 태그도 칸에 들지 않으면 말줄임 태그 하나와 남은 수를 보인다', () => {
-  stubLineWidth(60, { '아주 긴 분류 이름': 80, 회원: 30, '+1': 26 })
+  stubLineWidth(60, { '아주 긴 분류 이름': 80, 회원: 30, '+8': 26 })
   render(
     <CategoryTags
       categories={[
@@ -66,17 +73,27 @@ test('한 태그도 칸에 들지 않으면 말줄임 태그 하나와 남은 �
   ).toHaveTextContent('+1')
 })
 
-// 실제 글꼴에서 「+10」은 「+8」보다 넓고, 「+11」은 「1」이 좁아 「+10」보다 좁다.
-const chipWidths = { 검색: 39, 결제: 39, '+8': 26, '+9': 26, '+10': 33, '+11': 30 }
+const chipWidths = { 검색: 39, 결제: 39, '+8': 26, '+88': 33 }
 
+// +N은 가장 넓은 한 자리(「+8」)로 잰다. 분류가 11개면 두 자리까지 나올 수 있어 「+88」로 잰다.
 test.each([
-  { count: 10, more: '+8' },
-  { count: 11, more: '+9' },
-])('분류가 $count개면 그 자리에 보일 +N의 폭으로 계산해 태그 둘을 보인다', ({ count, more }) => {
+  { count: 10, hidden: 8 },
+  { count: 11, hidden: 10 },
+])('분류 $count개는 가장 긴 +N이 들어가게 $hidden개를 접는다', ({ count, hidden }) => {
   const names = ['검색', '결제', ...Array.from({ length: count - 2 }, (_, index) => `회원${index}`)]
   // 116px 칸에 초점 테두리 여백 6px을 더한 폭이다.
   stubLineWidth(122, { ...chipWidths, ...Object.fromEntries(names.slice(2).map((name) => [name, 39])) })
   render(<CategoryTags categories={names.map((name, index) => ({ id: `cat-${index}`, name }))} />)
 
-  expect(screen.getByRole('button', { name: new RegExp(`^분류 ${count - 2}개 더 보기`) })).toHaveTextContent(more)
+  const more = screen.getByRole('button', { name: new RegExp(`^분류 ${hidden}개 더 보기`) })
+  expect(more).toHaveTextContent(`+${hidden}`)
+})
+
+test('확대·축소 변환이 걸린 채로 재도 보이는 태그 수가 같다', () => {
+  const names = ['검색', '결제', ...Array.from({ length: 8 }, (_, index) => `회원${index}`)]
+  // 고르기 표의 148px 칸이다. 0.95배로 줄어든 태그 폭을 그대로 더하면 셋이 들어가 보인다.
+  stubLineWidth(154, { ...chipWidths, ...Object.fromEntries(names.slice(2).map((name) => [name, 39])) }, 0.95)
+  render(<CategoryTags categories={names.map((name, index) => ({ id: `cat-${index}`, name }))} />)
+
+  expect(screen.getByRole('button', { name: /^분류 8개 더 보기/ })).toHaveTextContent('+8')
 })

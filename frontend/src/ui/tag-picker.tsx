@@ -16,8 +16,9 @@ import {
 import { Button } from '@/ui/button'
 import { mainScrollSelector, revealErrorInMain, scrollPaddingTopOf } from '@/ui/main-scroll'
 
-/** 태그의 ×와 화살표. 잠긴 동안에는 누를 수 있다는 바탕과 커서를 보이지 않는다. */
-const lockable = 'cursor-pointer aria-disabled:cursor-default aria-disabled:hover:bg-transparent'
+/** 태그의 ×와 화살표. 잠긴 동안에는 누를 수 있다는 바탕, 커서, 눌림을 보이지 않는다. */
+const lockable =
+  'cursor-pointer aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:active:not-aria-[haspopup]:translate-y-0'
 
 export interface TagOption {
   id: string
