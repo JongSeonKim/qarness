@@ -119,8 +119,9 @@ export function Root() {
   }
 
   const { user } = session.data
-  if (path === '/login' && tabUser() !== user.id) return <SignIn refresh={refresh} />
-  if (path === '/daemon/connect' || path === '/daemon/connect/') return <Outlet />
+  const connect = path === '/daemon/connect' || path === '/daemon/connect/'
+  if ((path === '/login' || connect) && tabUser() !== user.id) return <SignIn refresh={refresh} />
+  if (connect) return <Outlet />
 
   return <Shell user={user} pathname={path} />
 }

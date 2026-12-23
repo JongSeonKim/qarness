@@ -8,13 +8,14 @@ import type {
   PreviousDevice,
 } from '@/api/schema.gen'
 
-export type ConfirmationMode = 'none' | 'same_device' | 'disconnected'
+export type ConfirmationMode = 'none' | 'same_device' | 'disconnected' | 'unsupported'
 
 export function confirmationMode(prompt: ApprovalPrompt): ConfirmationMode {
-  if (prompt.kind !== 'replacement') return 'none'
+  if (prompt.kind === 'resume') return 'unsupported'
+  if (prompt.kind === 'initial') return prompt.replaces === null ? 'none' : 'unsupported'
   if (prompt.replaces === 'same_device') return 'same_device'
   if (prompt.replaces === 'disconnected') return 'disconnected'
-  return 'none'
+  return 'unsupported'
 }
 
 export function confirmationCopy(prompt: ApprovalPrompt) {

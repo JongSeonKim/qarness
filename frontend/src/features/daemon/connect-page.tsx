@@ -17,6 +17,7 @@ import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { EntryCard } from '@/ui/entry-card'
+import { lockedButtonClass } from '@/ui/form'
 
 import {
   cancelledCopy,
@@ -103,6 +104,10 @@ function isSessionFailure(error: unknown) {
   )
 }
 
+function isTransientFailure(error: unknown) {
+  return !(error instanceof AccountError) || error.status === 0 || error.status >= 500
+}
+
 function submitCallback(callback: ApprovalCallback) {
   if (!loopbackCallback.test(callback.action)) return false
   const form = document.createElement('form')
@@ -140,10 +145,17 @@ export function ConnectPage({
   const [changed, setChanged] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const busyRef = useRef(false)
+  const focusAfterAction = useRef(false)
+  const heading = useRef<HTMLHeadingElement>(null)
   const view = useQuery({
     ...pairingQuery(user.id, request ?? ''),
     enabled: Boolean(request),
-    refetchInterval: (query) => (query.state.status === 'error' ? false : pollInterval(query.state.data?.phase)),
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (!data) return false
+      if (query.state.status === 'error' && !isTransientFailure(query.state.error)) return false
+      return pollInterval(data.phase)
+    },
   })
   const { refetch } = view
   const sessionLost = isSessionFailure(view.error)
@@ -164,20 +176,20 @@ export function ConnectPage({
   async function handleAction(kind: 'approve' | 'cancel', generation?: number) {
     if (!request || busyRef.current) return
     busyRef.current = true
+    focusAfterAction.current = true
     setBusy(true)
     setActionError(null)
-    let submitted = false
     try {
       const result =
         kind === 'approve'
           ? await approvePairing(request, { expectedGeneration: generation ?? 0 })
           : await cancelPairing(request)
       if (result.callback) {
-        submitted = submitCallback(result.callback)
-        if (!submitted) {
+        if (!submitCallback(result.callback)) {
           setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
-          await refetch()
         }
+        // 폼을 보낸 뒤 이동하지 못한 경우(PC 꺼짐 등)에도 서버에 저장된 상태를 다시 읽는다.
+        await refetch()
         return
       }
       await refetch()
@@ -202,18 +214,25 @@ export function ConnectPage({
       setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
       await refetch()
     } finally {
-      if (!submitted) {
-        busyRef.current = false
-        setBusy(false)
-      }
+      busyRef.current = false
+      setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (busy || !focusAfterAction.current) return
+    focusAfterAction.current = false
+    const active = document.activeElement
+    if (active === null || active === document.body || active === document.documentElement) heading.current?.focus()
+  }, [busy, view.data, view.error, actionError, changed])
 
   function card(content: ReactNode) {
     return (
       <EntryCard wide>
         <div className="stack min-w-0">
-          <h1>PC 연결</h1>
+          <h1 ref={heading} tabIndex={-1} className="outline-none focus-visible:outline-none">
+            PC 연결
+          </h1>
           {content}
         </div>
       </EntryCard>
@@ -227,8 +246,11 @@ export function ConnectPage({
         <Button
           variant="outline"
           type="button"
-          disabled={view.isFetching}
-          onClick={() => void refetch({ cancelRefetch: false })}
+          aria-disabled={view.isFetching}
+          className={lockedButtonClass}
+          onClick={() => {
+            if (!view.isFetching) void refetch({ cancelRefetch: false })
+          }}
         >
           다시 시도
         </Button>
@@ -252,6 +274,7 @@ export function ConnectPage({
   if (sessionLost) return card(<p role="status">세션 확인 중</p>)
   if (view.isPending) return card(<p role="status">연결 요청을 확인하는 중</p>)
 
+  const data = view.data
   if (view.isError) {
     const code = view.error instanceof AccountError ? view.error.code : null
     if (code === 'NOT_FOUND') return notFoundCard()
@@ -279,11 +302,12 @@ export function ConnectPage({
         </>,
       )
     }
-    if (code === 'UNAVAILABLE') return retryCard('서버 상태를 확인할 수 없습니다')
-    return retryCard('연결 요청을 불러오지 못했습니다.')
+    if (!data || !isTransientFailure(view.error)) {
+      if (code === 'UNAVAILABLE') return retryCard('서버 상태를 확인할 수 없습니다')
+      return retryCard('연결 요청을 불러오지 못했습니다.')
+    }
   }
 
-  const data = view.data
   if (!data) return card(<p role="status">연결 요청을 확인하는 중</p>)
 
   if (data.phase === 'awaiting_approval') {
@@ -299,10 +323,14 @@ export function ConnectPage({
     )
   }
   if (data.phase === 'registration_conflict') {
-    return card(<ConflictView view={data} busy={busy} onCancel={() => void handleAction('cancel')} />)
+    return card(
+      <ConflictView view={data} busy={busy} actionError={actionError} onCancel={() => void handleAction('cancel')} />,
+    )
   }
   if (data.phase === 'resume_unavailable') {
-    return card(<UnavailableView view={data} busy={busy} onClose={() => void handleAction('cancel')} />)
+    return card(
+      <UnavailableView view={data} busy={busy} actionError={actionError} onClose={() => void handleAction('cancel')} />,
+    )
   }
   if (data.phase === 'cancelled') {
     return card(<CancelledView view={data} />)
@@ -327,19 +355,24 @@ function PromptView({
 }) {
   const copy = confirmationCopy(prompt)
   const mode = confirmationMode(prompt)
+  const unsupported = mode === 'unsupported'
   const ending = endingWork(prompt)
   const waiting = waitingWork(prompt)
   return (
     <>
       {changed && <Alert variant="warning">연결된 PC가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.</Alert>}
       {actionError && <Alert variant="danger">{actionError}</Alert>}
-      <p className="text-base leading-6 font-semibold">{copy.question}</p>
+      <p className="text-sm leading-5">
+        <strong className="font-bold">{copy.question}</strong>
+      </p>
       <Device name={prompt.name} os={prompt.os} arch={prompt.arch} />
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1">
-        <dt className="text-muted-foreground text-xs leading-4">로그인한 계정</dt>
-        <dd className="text-sm leading-5 [overflow-wrap:anywhere]">{user.email}</dd>
+      <dl className="grid grid-cols-2 gap-x-4">
+        <div className="min-w-0">
+          <dt className="text-muted-foreground text-xs leading-5">로그인한 계정</dt>
+          <dd className="text-sm leading-5 [overflow-wrap:anywhere]">{user.email}</dd>
+        </div>
       </dl>
-      {mode !== 'none' && (
+      {(mode === 'same_device' || mode === 'disconnected') && (
         <section className="flex min-w-0 flex-col gap-2">
           <h2 className="text-base leading-6 font-semibold">
             {mode === 'same_device' ? '등록된 PC' : `이전 PC ${previousDeviceName(prompt.previousDevice)}`}
@@ -369,10 +402,23 @@ function PromptView({
         ))}
       </ul>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" disabled={busy} onClick={() => void onAction('approve', prompt.generation)}>
-          {copy.approve}
-        </Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void onAction('cancel')}>
+        {!unsupported && (
+          <Button
+            type="button"
+            aria-disabled={busy}
+            className={lockedButtonClass}
+            onClick={() => void onAction('approve', prompt.generation)}
+          >
+            {copy.approve}
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          aria-disabled={busy}
+          className={lockedButtonClass}
+          onClick={() => void onAction('cancel')}
+        >
           취소
         </Button>
       </div>
@@ -380,14 +426,25 @@ function PromptView({
   )
 }
 
-function ConflictView({ view, busy, onCancel }: { view: ApprovalConflict; busy: boolean; onCancel: () => void }) {
+function ConflictView({
+  view,
+  busy,
+  actionError,
+  onCancel,
+}: {
+  view: ApprovalConflict
+  busy: boolean
+  actionError: string | null
+  onCancel: () => void
+}) {
   const copy = conflictCopy(view)
   return (
     <>
       <StatusTitle>{copy.title}</StatusTitle>
+      {actionError && <Alert variant="danger">{actionError}</Alert>}
       <p>{copy.body}</p>
       <LinkLine>
-        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+        <Button type="button" variant="outline" aria-disabled={busy} className={lockedButtonClass} onClick={onCancel}>
           취소
         </Button>
       </LinkLine>
@@ -399,14 +456,25 @@ function ConflictView({ view, busy, onCancel }: { view: ApprovalConflict; busy: 
   )
 }
 
-function UnavailableView({ view, busy, onClose }: { view: ApprovalUnavailable; busy: boolean; onClose: () => void }) {
+function UnavailableView({
+  view,
+  busy,
+  actionError,
+  onClose,
+}: {
+  view: ApprovalUnavailable
+  busy: boolean
+  actionError: string | null
+  onClose: () => void
+}) {
   const copy = unavailableCopy(view)
   return (
     <>
       <StatusTitle>{copy.title}</StatusTitle>
+      {actionError && <Alert variant="danger">{actionError}</Alert>}
       <p>{copy.body}</p>
       <LinkLine>
-        <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+        <Button type="button" variant="outline" aria-disabled={busy} className={lockedButtonClass} onClick={onClose}>
           {copy.action}
         </Button>
       </LinkLine>

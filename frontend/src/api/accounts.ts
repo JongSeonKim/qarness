@@ -14,7 +14,9 @@ import type {
 } from './schema.gen'
 
 const tabUserKey = 'qarness-web:tab-user'
+const suppressedTabUserKey = 'qarness-web:tab-user-suppressed'
 const knownSessionKey = 'qarness-web:session-reviewed'
+const pageToken = `${Date.now()}-${Math.random()}`
 
 export function mayRestoreSession() {
   return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
@@ -31,7 +33,14 @@ export function tabUser() {
 
 function clearTabUser() {
   sessionStorage.removeItem(tabUserKey)
+  sessionStorage.setItem(suppressedTabUserKey, pageToken)
   noteSession(false)
+}
+
+function adoptTabUser(userId: string) {
+  if (tabUser() !== null) return
+  if (sessionStorage.getItem(suppressedTabUserKey) === pageToken) return
+  sessionStorage.setItem(tabUserKey, userId)
 }
 
 export class AccountError extends Error {
@@ -95,6 +104,7 @@ export async function consoleRequest<T>(
 export async function login(input: Login) {
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
   sessionStorage.setItem(tabUserKey, result.userId)
+  sessionStorage.removeItem(suppressedTabUserKey)
   return result
 }
 
@@ -106,7 +116,10 @@ export async function logout() {
 export async function me(signal: AbortSignal) {
   try {
     const current = await consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
-    if (!signal.aborted) noteSession(true)
+    if (!signal.aborted) {
+      adoptTabUser(current.id)
+      noteSession(true)
+    }
     return current
   } catch (error) {
     if (!signal.aborted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED') {
