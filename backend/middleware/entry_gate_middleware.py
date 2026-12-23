@@ -1,10 +1,12 @@
 from typing import TYPE_CHECKING
 from urllib.parse import unquote_to_bytes, urlencode
 
+from msgspec import json as msgspec_json
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import get_route_path
 
 from backend.common.response.contract_error import ContractError
+from backend.middleware.contract_cache_middleware import is_v1_path, uses_v1_contract
 from backend.utils.serializers import MsgSpecJSONResponse
 
 if TYPE_CHECKING:
@@ -18,6 +20,10 @@ _PUBLIC = frozenset({'/health', '/ready', '/favicon.svg', '/favicon.ico'})
 
 def _is_api_path(path: str) -> bool:
     return path == '/api' or path.startswith('/api/')
+
+
+def _plain_error(code: str, *, retryable: bool) -> dict[str, object]:
+    return {'error': {'code': code, 'retryable': retryable}}
 
 
 def _help_location(raw_query: bytes) -> str:
@@ -50,6 +56,9 @@ class EntryGateMiddleware:
         self.help_page = help_page
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'websocket':
+            await self._handle_websocket(scope, receive, send)
+            return
         if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return
@@ -73,6 +82,27 @@ class EntryGateMiddleware:
             response.body = b''
         await response(scope, receive, send)
 
+    async def _handle_websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        state = await self.read_state()
+        if state == 'ready':
+            delegate = scope.get('entry_preflight_response', self.app)
+            await delegate(scope, receive, send)
+            return
+        if not uses_v1_contract(scope):
+            await send({'type': 'websocket.close', 'code': 1008})
+            return
+        body = msgspec_json.encode(_plain_error('unavailable', retryable=True))
+        headers = [
+            (b'content-type', b'application/json'),
+            (b'content-length', str(len(body)).encode()),
+            (b'cache-control', b'no-store'),
+        ]
+        if 'websocket.http.response' in scope.get('extensions', {}):
+            await send({'type': 'websocket.http.response.start', 'status': 503, 'headers': headers})
+            await send({'type': 'websocket.http.response.body', 'body': body})
+            return
+        await send({'type': 'websocket.close', 'code': 1008})
+
     def public_help(self, scope: Scope, path: str) -> Response | None:
         if path == '/settings/help':
             if self.help_page is None:
@@ -84,6 +114,8 @@ class EntryGateMiddleware:
         return None
 
     def blocked_response(self, path: str, *, is_read: bool, admin_required: bool) -> Response:
+        if is_v1_path(path):
+            return MsgSpecJSONResponse(_plain_error('unavailable', retryable=True), status_code=503, headers=_NO_STORE)
         status = 409 if admin_required else 503
         if _is_api_path(path):
             error = ContractError(

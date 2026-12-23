@@ -138,7 +138,7 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),
     )
-    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author')
+    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author', '/v1')
 
 
 def register_logger() -> None:
@@ -251,9 +251,14 @@ def register_console_navigation(app: FastAPI) -> None:
 
     def navigate(request: Request) -> Response:
         path = request.path_params['path']
+        if path == 'v1' or path.startswith('v1/'):
+            raise HTTPException(status_code=404)
         if path in ('api', 'assets') or path.startswith(('api/', 'assets/')) or Path(path).suffix:
             return Response(status_code=404)
-        return FileResponse(index, headers={'Cache-Control': 'no-store'})
+        headers = {'Cache-Control': 'no-store'}
+        if path == 'daemon/connect':
+            headers['Content-Security-Policy'] = "form-action 'self' http://127.0.0.1:*"
+        return FileResponse(index, headers=headers)
 
     app.add_route('/{path:path}', navigate, methods=['GET', 'HEAD'], name='console_navigation')
 

@@ -16,7 +16,7 @@ from backend.common.response.response_code import (
 from backend.common.response.response_schema import error_envelope
 from backend.core.conf import settings
 from backend.database.errors import DatabaseOperationError
-from backend.middleware.contract_cache_middleware import uses_console_contract
+from backend.middleware.contract_cache_middleware import is_v1_path, uses_console_contract, uses_v1_contract
 from backend.middleware.cors_middleware import cors_options, select_cors_policy
 from backend.utils.serializers import MsgSpecJSONResponse
 from backend.utils.trace_id import get_request_trace_id
@@ -39,11 +39,28 @@ def _contract_failure(exc: ContractFailureError) -> JSONResponse:
     return MsgSpecJSONResponse(error.model_dump(), status_code=exc.status, headers=headers)
 
 
+def _plain_error(
+    code: str, *, retryable: bool, status_code: int, headers: dict[str, str] | None = None
+) -> JSONResponse:
+    return MsgSpecJSONResponse(
+        {'error': {'code': code, 'retryable': retryable}},
+        status_code=status_code,
+        headers={'Cache-Control': 'no-store', **(headers or {})},
+    )
+
+
 async def contract_failure_handler(request: Request, exc: ContractFailureError) -> JSONResponse:
+    if uses_v1_contract(request.scope):
+        headers = {'Retry-After': str(exc.retry_after)} if exc.retry_after else None
+        return _plain_error(
+            exc.code.lower(), retryable=exc.status in (429, 503), status_code=exc.status, headers=headers
+        )
     return _contract_failure(exc)
 
 
 async def database_failure_handler(request: Request, exc: DatabaseOperationError) -> Response:
+    if uses_v1_contract(request.scope):
+        return _plain_error('unavailable', retryable=True, status_code=503)
     if uses_console_contract(request.scope, getattr(request.app.state, 'contract_prefixes', ())):
         return _contract_failure(ContractFailureError('UNAVAILABLE'))
     return await server_error_handler(request, exc)
@@ -112,6 +129,8 @@ async def fastapi_validation_exception_handler(
     :param exc: Validation exception
     :return:
     """
+    if uses_v1_contract(request.scope):
+        return _plain_error('invalid_request', retryable=False, status_code=400)
     if uses_console_contract(request.scope, getattr(request.app.state, 'contract_prefixes', ())):
         return _contract_failure(ContractFailureError('INVALID_PAYLOAD'))
     return _validation_exception_handler()
@@ -128,6 +147,8 @@ async def pydantic_validation_exception_handler(
     :param exc: Validation exception
     :return:
     """
+    if uses_v1_contract(request.scope):
+        return _plain_error('invalid_request', retryable=False, status_code=400)
     return _validation_exception_handler()
 
 
@@ -191,6 +212,8 @@ async def server_error_handler(request: Request, exc: Exception) -> Response:
         )
     if settings.MIDDLEWARE_CORS:
         _add_cors_headers(request, response)
+    if is_v1_path(request.scope.get('path', '')):
+        response.headers['Cache-Control'] = 'no-store'
     return response
 
 
