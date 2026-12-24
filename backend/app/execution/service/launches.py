@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.crud import launches as launches_crud
+from backend.app.execution.domain import evidence
 from backend.app.execution.domain import launch as rules
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
@@ -290,7 +291,13 @@ async def take_end(
         return 'stale_dispatch', Changes(), None
 
     await launches_crud.record_result(
-        db, found.job_id, found.no, seq=report.seq, digest=report.digest, result=report.body, at=now
+        db,
+        found.job_id,
+        found.no,
+        seq=report.seq,
+        digest=report.digest,
+        result=evidence.mask_body(report.body),
+        at=now,
     )
     await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
     if found.run_status not in ('waiting', 'running') or round_row.phase == 'finalized':
