@@ -2,7 +2,6 @@
 
 import asyncio
 
-from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -17,8 +16,7 @@ from jsonschema import Draft202012Validator
 from sqlalchemy import delete, func, select, text, update
 
 from backend.app.catalog.model.projects import SutTarget
-from backend.app.catalog.service import projects, test_cases, tools
-from backend.app.console.model.changes import Change
+from backend.app.catalog.service import test_cases, tools
 from backend.app.console.service import run_requests
 from backend.app.execution.domain import job_spec
 from backend.app.execution.model import runs as run_model
@@ -31,19 +29,21 @@ from backend.app.system.model import RequestReplay
 from backend.app.user.model import AccountProject, DaemonOwner, DaemonRegistration
 from backend.app.user.service import accounts, add_human
 from backend.app.user.service import daemon as user_daemon
-from tests.integration.console.test_daemon_replacement import Owner
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
+from tests.support.console_execution import PROFILES, SUT, World, build_world, save_again, set_builtin
+from tests.support.console_execution import app as app
+from tests.support.console_execution import project as project
+from tests.support.daemon_owner import Owner
 from tests.support.daemon_pairing import START
 from tests.support.daemon_person import Person, iso, login_expired, reported_provider, with_pc
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+    from collections.abc import AsyncGenerator, Awaitable, Callable
     from datetime import datetime
 
     from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from tests.fixtures.web import WorkerConsoleApp
     from tests.support.daemon_person import Edit
 
 pytestmark = pytest.mark.integration
@@ -53,93 +53,7 @@ _FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures'
 _TABLES = yaml.safe_load((_FIXTURES / 'contracts/run_requests.yaml').read_text(encoding='utf-8'))
 _SWITCHES = yaml.safe_load((_FIXTURES / 'contracts/environment.yaml').read_text(encoding='utf-8'))
 _CONTROL = yaml.safe_load((_FIXTURES / 'daemon/daemon-control.yaml').read_text(encoding='utf-8'))
-_SUT = {'web': 'https://sut.example'}
 _NEW_TOKEN = 'new-device-token'
-# The two built-in profiles (A, B) and the added ones.
-_PROFILES = {
-    'A': ('claude', 'mock-exec', None),
-    'B': ('codex', 'mock-review', 'high'),
-    'C': ('claude', 'mock-exec', 'low'),
-    'D': ('codex', 'mock-review', 'medium'),
-    'E': ('claude', 'mock-exec', 'high'),
-}
-
-
-@dataclass
-class World:
-    """A connected person with profiles, cases and one round that holds the cases."""
-
-    person: Person
-    project_id: UUID
-    round_id: str
-    cases: list[UUID]
-    profiles: dict[str, UUID]
-    tool_id: UUID
-    # What the person chose for the round, and the revision of each profile as their screen showed it.
-    chosen: dict[str, str]
-    revisions: dict[str, int]
-
-    def item(self, tc: int = 0, *, expected: int = 0) -> dict[str, Any]:
-        return {'tcId': str(self.cases[tc]), 'itemKey': str(uuid4()), 'expectedAttemptNo': expected}
-
-    def ref(self, letter: str, revision: int | None = None) -> dict[str, Any]:
-        return {'profileId': str(self.profiles[letter]), 'revision': revision or self.revisions[letter]}
-
-    def seen(self) -> dict[str, Any]:
-        """The profiles the confirmation shows; a built-in review without a model shows as null."""
-        seen: dict[str, Any] = {'tc': self.ref(self.chosen.get('tc', 'A'))}
-        review = self.chosen.get('review', 'B')
-        if review in self.profiles:
-            seen['review'] = self.ref(review) if review in self.revisions else None
-        return seen
-
-    async def send(
-        self, items: list[dict[str, Any]], *, key: str = 'batch', seen: dict[str, Any] | None = None
-    ) -> httpx.Response:
-        return await self.person.client.post(
-            f'{API}/rounds/{self.round_id}/runs',
-            json={'expectedProfiles': self.seen() if seen is None else seen, 'items': items},
-            headers=self.person.headers | {'Idempotency-Key': key},
-        )
-
-    async def choose(self, role: str, letter: str | None, *, key: str | None = None) -> None:
-        response = await self.person.client.put(
-            f'{API}/rounds/{self.round_id}/my-profiles/{role}',
-            json={'profileId': str(self.profiles[letter]) if letter else None},
-            headers=self.person.headers | {'Idempotency-Key': key or str(uuid4())},
-        )
-        assert response.status_code == 200, response.text
-
-    async def lookup(self, key: str = 'batch', headers: dict[str, str] | None = None) -> httpx.Response:
-        return await self.person.client.get(f'{API}/me/requests/{key}', headers=headers or self.person.headers)
-
-    async def runs(self) -> list[tuple[UUID, int, str]]:
-        async with self.person.sessions() as db:
-            query = select(run_model.Run).order_by(run_model.Run.attempt, run_model.Run.id)
-            return [(row.id, row.attempt, row.status) for row in await db.scalars(query)]
-
-    async def round_state(self) -> tuple[int, list[str]]:
-        """The round version and the project signals recorded so far."""
-        async with self.person.sessions() as db:
-            version = (await db.get_one(Round, UUID(self.round_id))).version
-            signals = select(Change.type).where(Change.scope == 'project').order_by(Change.seq)
-            return version, list(await db.scalars(signals))
-
-
-@pytest.fixture
-def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
-    """Serve both the console and the PC endpoints from one borrowed app."""
-    with worker_console_app.borrow() as borrowed:
-        yield borrowed
-
-
-@pytest.fixture
-async def project(isolated_db: Factory, administrator: UUID) -> UUID:
-    """A project whose target needs no test account."""
-    async with isolated_db.begin() as db:
-        project = await projects.create_project(db, key='QA', name='QA')
-        db.add(SutTarget(project_id=project.id, name='web', url=_SUT['web'], kind='none'))
-        return project.id
 
 
 @pytest.fixture
@@ -149,72 +63,6 @@ async def person(
     """The administrator with one registered PC that has not connected yet."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         yield await with_pc(client, isolated_db, administrator, clock)
-
-
-async def _set_builtin(db: AsyncSession, owner: UUID, kind: str, letter: str) -> UUID:
-    profile_id = next(item.profile_id for item in await accounts.list_profiles(db, owner) if item.kind == kind)
-    provider, model, effort = _PROFILES[letter]
-    await accounts.update_profile(db, owner, profile_id, provider=provider, model=model, effort=effort)
-    return profile_id
-
-
-async def _save_again(db: AsyncSession, owner: UUID, profile_id: UUID, letter: str, revision: int) -> None:
-    """Save the same value until the profile is at this revision."""
-    provider, model, effort = _PROFILES[letter]
-    profile = await accounts.find_profile(db, owner, profile_id)
-    assert profile is not None
-    for _ in range(profile.revision, revision):
-        await accounts.update_profile(db, owner, profile_id, provider=provider, model=model, effort=effort)
-
-
-async def _world(
-    person: Person,
-    project: UUID,
-    *,
-    case_count: int = 1,
-    chosen: dict[str, str] | None = None,
-    unset: tuple[str, ...] = (),
-    revisions: dict[str, int] | None = None,
-) -> World:
-    """Build a round whose creator chose C and D unless told otherwise. ``unset`` leaves a built-in without a model."""
-    owner = person.owner_id
-    chosen = {'tc': 'C', 'review': 'D'} if chosen is None else chosen
-    async with person.sessions.begin() as db:
-        builtins = {item.kind: item.profile_id for item in await accounts.list_profiles(db, owner)}
-        profiles = {'A': builtins['tc_default'], 'B': builtins['review_default']}
-        for letter, kind in [('A', 'tc_default'), ('B', 'review_default')]:
-            if letter not in unset:
-                await _set_builtin(db, owner, kind, letter)
-        for letter in 'CDE':
-            provider, model, effort = _PROFILES[letter]
-            profiles[letter] = await accounts.add_profile(
-                db, owner, name=letter, provider=provider, model=model, effort=effort, memo=''
-            )
-        shown = {letter: 1 for letter in profiles if letter not in unset} | (revisions or {})
-        for letter, revision in shown.items():
-            await _save_again(db, owner, profiles[letter], letter, revision)
-        tool = await tools.create_tool(
-            db, project, tools.ToolContent('mail', 'Read mail', True, 'Open the inbox.'), actor_id=owner
-        )
-        cases = []
-        for number in range(case_count):
-            content = test_cases.CaseContent(
-                f'Login {number}',
-                'Sign in',
-                False,
-                (test_cases.Step('Open', 'The form is shown.'), test_cases.Step('Leave', '')),
-                (tool.id,),
-            )
-            cases.append((await test_cases.create_case(db, project, content, actor_id=owner)).id)
-    world = World(person, project, '', cases, profiles, tool.id, chosen, shown)
-    body: dict[str, Any] = {'sutVersion': 'v1', 'sutUrls': _SUT, 'tcIds': [str(tc) for tc in cases]}
-    body['profiles'] = {role: str(profiles[letter]) for role, letter in chosen.items()}
-    created = await person.client.post(
-        f'{API}/projects/{project}/rounds', headers=person.headers | {'Idempotency-Key': 'round'}, json=body
-    )
-    assert created.status_code == 201, created.text
-    world.round_id = created.json()['roundId']
-    return world
 
 
 def _states(response: httpx.Response) -> list[str]:
@@ -274,7 +122,7 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
 ) -> None:
     """Freeze the first definition for the round, and each attempt's profile and evidence criteria for itself."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
     owner = person.owner_id
 
     response = await world.send([item := world.item()])
@@ -294,9 +142,9 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
             | {
                 'profileId': str(world.profiles[letter]),
                 'name': letter,
-                'provider': _PROFILES[letter][0],
-                'requestedModel': _PROFILES[letter][1],
-                'reasoningEffort': _PROFILES[letter][2],
+                'provider': PROFILES[letter][0],
+                'requestedModel': PROFILES[letter][1],
+                'reasoningEffort': PROFILES[letter][2],
             }
             for role, letter in [('tc', 'C'), ('review', 'D')]
         },
@@ -315,7 +163,7 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
     assert job.spec_fingerprint == job_spec.fingerprint(spec)
     assert (spec['requester_ref'], spec['provider'], spec['effort']) == (str(owner), 'claude_code', 'low')
     assert spec['config_version'] == f'{world.profiles["C"]}:1'
-    assert spec['input']['sut'] == {'targets': _SUT, 'version': 'v1'}
+    assert spec['input']['sut'] == {'targets': SUT, 'version': 'v1'}
     assert spec['input']['overview'] == 'Sign in'
     async with person.sessions() as db:
         _, criteria = await guides.evidence_rule(db)
@@ -406,7 +254,7 @@ async def _apply(world: World, change: dict[str, Any]) -> None:
     person, owner = world.person, world.person.owner_id
     async with person.sessions.begin() as db:
         for letter, revision in change.get('revision', {}).items():
-            await _save_again(db, owner, world.profiles[letter], letter, revision)
+            await save_again(db, owner, world.profiles[letter], letter, revision)
         for letter in change.get('archived', []):
             await accounts.archive_profile(db, owner, world.profiles[letter], now=START)
     for name, web, affected in [('tc_block', 'claude', 'tc'), ('review_block', 'codex', 'review')]:
@@ -443,7 +291,7 @@ async def test_profile_selection(
 ) -> None:
     """Run every TC with the round choice or the built-in, only if that is what the confirmation showed."""
     await person.connect()
-    world = await _world(
+    world = await build_world(
         person,
         project,
         chosen=own,
@@ -488,7 +336,7 @@ async def test_an_account_linked_round_queues_nothing(person: Person, project: U
     async with person.sessions.begin() as db:
         await db.execute(update(SutTarget).values(kind='account', test_account_ref=uuid4(), test_account_name='qa'))
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
 
     response = await world.send([world.item(0), world.item(1)])
 
@@ -504,7 +352,7 @@ async def test_batch_status(
 ) -> None:
     """A rejected item is one that names an attempt which does not exist."""
     await person.connect()
-    world = await _world(person, project, case_count=len(states))
+    world = await build_world(person, project, case_count=len(states))
     _fail_items(monkeypatch, {world.cases[i] for i, state in enumerate(states) if state == 'pending'})
 
     response = await world.send([world.item(i, expected=5 if s == 'rejected' else 0) for i, s in enumerate(states)])
@@ -525,7 +373,7 @@ async def test_only_accepted_items_change_the_round(
 ) -> None:
     """Count one version and one pair of signals for each accepted item."""
     await person.connect()
-    world = await _world(person, project, case_count=len(states))
+    world = await build_world(person, project, case_count=len(states))
     _fail_items(monkeypatch, {world.cases[i] for i, state in enumerate(states) if state == 'pending'})
     version, before = await world.round_state()
 
@@ -548,7 +396,7 @@ async def test_a_resend_settles_only_what_is_pending(
 ) -> None:
     """Use the copy recorded the first time, even after the round choice and the profiles changed."""
     await person.connect()
-    world = await _world(person, project, case_count=len(first))
+    world = await build_world(person, project, case_count=len(first))
     items = [world.item(i, expected=5 if state == 'rejected' else 0) for i, state in enumerate(then)]
     pending = {world.cases[i] for i, state in enumerate(first) if state == 'pending'}
     # An item that ends up rejected after being pending is refused because the PC went silent meanwhile.
@@ -581,7 +429,7 @@ async def test_a_resend_settles_only_what_is_pending(
 async def test_a_request_key_answers_only_its_owner_and_its_body(person: Person, project: UUID) -> None:
     """Replay the same body, refuse a different one and hide the key from others."""
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
     item = world.item()
     first = await world.send([item])
 
@@ -611,7 +459,7 @@ async def test_another_spelling_of_the_round_id_names_the_same_round(
 ) -> None:
     """An item key stays taken, and a resend stays a resend, however the path writes the ID."""
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
     item = world.item()
     first = await world.send([item])
     written, world.round_id = world.round_id, respell(world.round_id)
@@ -628,7 +476,7 @@ async def test_another_spelling_of_the_round_id_names_the_same_round(
 async def test_a_number_too_large_to_store_is_refused_like_any_other(person: Person, project: UUID) -> None:
     """The contract bounds neither a profile revision nor an expected attempt number."""
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
     huge = 2**31
 
     changed = await world.send([world.item()], seen={'tc': world.ref('C', huge)})
@@ -673,7 +521,7 @@ async def test_a_pending_item_is_judged_by_the_pc_in_force(
 ) -> None:
     """The table's generations 3 and 4 stand for the PC at the first request and the one that replaced it."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
     if saved is None:
         await _enter(person, 'none')
     items = [world.item()]
@@ -703,7 +551,7 @@ async def test_a_request_is_refused_whole_before_it_is_recorded(
 ) -> None:
     """A finalized round or a reused item key stores nothing, ahead of a profile that changed."""
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
     item = world.item()
     if key_used:
         assert (await world.send([item], key='earlier')).status_code == 202
@@ -749,7 +597,7 @@ async def test_an_item_is_refused_for_the_first_reason(
         async with person.sessions.begin() as db:
             await db.execute(update(SutTarget).values(kind='account', test_account_ref=uuid4(), test_account_name='qa'))
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
     item = world.item(expected=5 if 'attempt_changed' in faults else 0)
     with monkeypatch.context() as fault:
         _fail_items(fault, set(world.cases))
@@ -832,7 +680,7 @@ async def test_a_profile_change_in_progress_refuses_the_request(
 ) -> None:
     """Never run with a profile other than the one the person saw."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
 
     response = await _during(person.sessions, lambda db: change(db, world), lambda: world.send([world.item()]))
 
@@ -845,7 +693,7 @@ async def test_a_profile_change_in_progress_refuses_the_request(
 async def test_acceptance_waits_for_a_provider_being_switched_off(person: Person, project: UUID) -> None:
     """A switch that commits first refuses every item."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
 
     response = await _during(
         person.sessions, lambda db: _disable_provider(db, world), lambda: world.send([world.item()])
@@ -887,7 +735,7 @@ async def test_acceptance_waits_for_finalization_and_replacement(
 ) -> None:
     """Check the round and the PC again for each item under their locks."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
     item = world.item()
     if recorded:
         with monkeypatch.context() as fault:
@@ -904,7 +752,7 @@ async def test_acceptance_waits_for_finalization_and_replacement(
 async def test_a_resend_that_overlaps_the_first_request_adds_one_attempt(person: Person, project: UUID) -> None:
     """Settle each item once when the same request arrives twice at once."""
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
     items = [world.item(0), world.item(1)]
 
     async with asyncio.timeout(10):
@@ -920,7 +768,7 @@ async def _colleague(world: World, isolated_db: Factory) -> World:
     async with isolated_db.begin() as db:
         other = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=other, project_id=world.project_id))
-        builtin = await _set_builtin(db, other, 'tc_default', 'A')
+        builtin = await set_builtin(db, other, 'tc_default', 'A')
     person = await with_pc(world.person.client, isolated_db, other, world.person.clock, token='other-device-token')
     await person.connect()
     return World(person, world.project_id, world.round_id, world.cases, {'A': builtin}, world.tool_id, {}, {'A': 1})
@@ -931,7 +779,7 @@ async def test_two_people_asking_for_the_same_tc_get_one_attempt(
 ) -> None:
     """Their accounts and PCs differ, so only the round locks can order them."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
     theirs = await _colleague(world, isolated_db)
 
     async with asyncio.timeout(10):
@@ -985,7 +833,7 @@ async def test_a_provider_that_work_still_needs_stays_on(
         return
     other = 'codex' if provider == 'claude' else 'claude'
     held = set(references)
-    world = await _world(person, project, case_count=2, chosen={}, unset=('A', 'B'))
+    world = await build_world(person, project, case_count=2, chosen={}, unset=('A', 'B'))
     uses_it = held & {'batch_unresolved', 'waiting', 'assigned', 'running', 'archived_history', 'round_selection'}
     async with person.sessions.begin() as db:
         for letter, on, model in [
@@ -1053,7 +901,7 @@ async def test_a_pending_item_and_a_provider_being_switched_off(
     """A pending item holds no provider; whichever of the switch and the resend commits first decides the other."""
     monkeypatch.setattr(app.state, 'review_dispatch_enabled', not held)
     await person.connect()
-    world = await _world(person, project, unset=('A', 'B'))
+    world = await build_world(person, project, unset=('A', 'B'))
     items = await _left_pending(world, monkeypatch)
 
     def switch() -> Awaitable[httpx.Response]:
@@ -1079,7 +927,7 @@ async def test_a_pending_item_and_a_provider_being_switched_off(
 async def test_only_ones_own_work_holds_only_its_provider(person: Person, project: UUID, isolated_db: Factory) -> None:
     """A run of one's own holds the provider it uses; a colleague's run holds nothing of one's own."""
     await person.connect()
-    world = await _world(person, project, case_count=2)
+    world = await build_world(person, project, case_count=2)
     theirs = await _colleague(world, isolated_db)
     assert _states(await theirs.send([theirs.item(0)])) == ['accepted']
 
@@ -1102,7 +950,7 @@ async def test_accepting_and_switching_off_at_once_lets_only_one_through(
 ) -> None:
     """Either the run is queued and the provider stays on, or the provider is off and nothing is queued."""
     await person.connect()
-    world = await _world(person, project)
+    world = await build_world(person, project)
     items = await _left_pending(world, monkeypatch) if resend else [world.item()]
 
     async with asyncio.timeout(10):
@@ -1148,7 +996,7 @@ async def test_a_pc_replacement_counts_the_waiting_runs_and_keeps_them(
 ) -> None:
     """Queued work waits for the new PC as it was accepted; only one's own is counted."""
     await person.connect()
-    world = await _world(person, project, case_count=3)
+    world = await build_world(person, project, case_count=3)
     assert _states(await world.send([world.item(0), world.item(1)])) == ['accepted', 'accepted']
     theirs = await _colleague(world, isolated_db)
     assert _states(await theirs.send([theirs.item(2)])) == ['accepted']

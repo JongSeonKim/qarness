@@ -1,18 +1,13 @@
 """Which queued work is given next and what the rest waits for."""
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
-import yaml
 
 from backend.app.execution.domain import dispatch
-
-_TABLES = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/dispatch.yaml').read_text(encoding='utf-8')
-)
+from tests.support.contract_tables import DISPATCH
 
 
 @dataclass(frozen=True)
@@ -101,7 +96,7 @@ def test_one_person_holds_no_more_than_the_limit(held: int, chosen: str | None, 
     assert reasons['t2'] == reason
 
 
-@pytest.mark.parametrize(('queue', 'held', 'alone', 'chosen', 'reasons'), _TABLES['tc_order'])
+@pytest.mark.parametrize(('queue', 'held', 'alone', 'chosen', 'reasons'), DISPATCH['tc_order'])
 def test_tc_order(
     queue: list[list[Any]], held: int, chosen: str | None, reasons: dict[str, str | None], *, alone: bool
 ) -> None:
@@ -111,7 +106,7 @@ def test_tc_order(
     assert _plan(work, held=held, exclusive_held=alone) == (chosen, reasons)
 
 
-@pytest.mark.parametrize(('state', 'job_reason', 'offer_reason', 'connection', 'shown'), _TABLES['wait_display'])
+@pytest.mark.parametrize(('state', 'job_reason', 'offer_reason', 'connection', 'shown'), DISPATCH['wait_display'])
 def test_the_wait_reason_shown(
     state: str, job_reason: str | None, offer_reason: str | None, connection: str, shown: str | None
 ) -> None:
