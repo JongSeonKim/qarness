@@ -1,3 +1,8 @@
+import { configure } from '@testing-library/react'
+
+// 전체 시험을 함께 돌리면 화면 하나를 그리는 데 기본값 1초를 넘기기도 한다. 시험 제한 시간(5초)보다는 짧게 둔다.
+configure({ asyncUtilTimeout: 3000 })
+
 type MediaListener = (event: MediaQueryListEvent) => void
 
 interface QueryState {
