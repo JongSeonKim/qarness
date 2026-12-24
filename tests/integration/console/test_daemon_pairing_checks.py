@@ -181,6 +181,33 @@ async def test_prepare_only_browser_request_is_not_found_for_all_web_actions(
         assert pairing.expires_at == START + timedelta(seconds=300)
 
 
+async def test_other_account_cannot_access_an_approved_browser_request(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+) -> None:
+    """Hide an approved browser request from every other account."""
+    async with isolated_db.begin() as db:
+        member_id = await add_human(db, email='hidden@example.org', hashed_password='fixture', role='user')
+    async with client_for_console() as client:
+        started = await start_authorized_request(client, clock, device_id='D-hidden')
+        owner_headers = await issue_session_headers(isolated_db, administrator)
+        other_headers = await issue_session_headers(isolated_db, member_id)
+        clock[0] = START + timedelta(seconds=20)
+        approved = await approve(client, owner_headers, started.request_id, 0)
+        assert approved.status_code == 200
+        read = await client.get(f'{API}/daemon/pairings/{started.request_id}', headers=read_cookie(other_headers))
+        assert_contract_error(read, 404, 'NOT_FOUND')
+        approval = await approve(client, other_headers, started.request_id, 0)
+        assert_contract_error(approval, 404, 'NOT_FOUND')
+        cancel = await client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=other_headers)
+        assert_contract_error(cancel, 404, 'NOT_FOUND')
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
+        assert pairing.state == 'approved'
+        assert pairing.owner_id == administrator
+
+
 @pytest.mark.parametrize(
     ('field', 'value', 'accepted'),
     [
