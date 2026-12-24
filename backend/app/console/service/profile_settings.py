@@ -6,7 +6,7 @@ profile; the time is taken once the first two are held.
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from backend.app.console.domain import environment as judgement
 from backend.app.console.schema import profile_settings as schema
@@ -197,7 +197,7 @@ async def change_provider(
         raise ContractFailureError('NOT_FOUND')
 
     async def apply(db: AsyncSession, owner_id: UUID, now: datetime) -> dict[str, object]:
-        facts, _ = await _current_pc(db, owner_id, body, now=now)
+        await _current_pc(db, owner_id, body, now=now)
         setting = await user_daemon.lock_provider_setting(db, owner_id, provider)
         if setting.revision != body.expected_revision:
             raise ContractFailureError('STALE_REVISION')
@@ -211,10 +211,6 @@ async def change_provider(
             affected = {_ROLES[profile.kind][0] for profile in builtins if profile.provider == provider}
             if affected != set(body.acknowledged_defaults):
                 raise ContractFailureError('STALE_REVISION')
-        elif not setting.enabled:
-            await user_daemon.require_report_after(
-                db, owner_id, facts.last_epoch, judgement.WEB_PROVIDERS[cast('judgement.WebProvider', provider)], now
-            )
         await user_daemon.save_provider_setting(
             db, owner_id, user_daemon.ProviderSetting(provider, setting.revision + 1, body.enabled)
         )

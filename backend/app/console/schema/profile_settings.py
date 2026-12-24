@@ -36,7 +36,7 @@ class BuiltinSettings(WireModel):
 
 class ProfileInput(BuiltinSettings):
     name: ProfileName
-    memo: Memo
+    memo: Memo = Field(repr=False)
 
 
 class CurrentPc(WireModel):

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import unicodedata
 
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -12,13 +13,14 @@ import pytest
 import yaml
 
 from jsonschema import Draft202012Validator, FormatChecker
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from backend.app.console.model.changes import Change
 from backend.app.console.service import environment as console_environment
 from backend.app.execution.service import provider_use as run_provider_use
 from backend.app.review.service import provider_use as review_provider_use
-from backend.app.system.model import Audit
+from backend.app.system.model import Audit, RequestReplay
+from backend.app.system.service import replay
 from backend.app.user.model import Account, AgentProfile, DaemonOwner, DaemonRegistration, ProviderPolicy
 from backend.app.user.service import add_human
 from backend.app.user.service import daemon as user_daemon
@@ -90,17 +92,21 @@ class Person:
         owner_id: UUID,
         headers: dict[str, str],
         clock: list[datetime],
+        token: str = _TOKEN,
     ) -> None:
         self.client = client
         self.sessions = sessions
         self.owner_id = owner_id
         self.headers = headers
         self.clock = clock
+        self.token = token
         self.session_id = ''
         self.sequence = 0
 
     async def _control(self, payload: dict[str, Any]) -> dict[str, Any]:
-        response = await self.client.post('/v1/control', json=payload, headers={'Authorization': f'Bearer {_TOKEN}'})
+        response = await self.client.post(
+            '/v1/control', json=payload, headers={'Authorization': f'Bearer {self.token}'}
+        )
         assert response.status_code == 200, response.text
         assert response.json()['ok'] is True, response.text
         return response.json()['body']
@@ -175,14 +181,16 @@ class Person:
             audits = list(await db.scalars(select(Audit).where(Audit.event == 'defaults_saved')))
         return changes, len(audits)
 
-    async def stored(self) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    async def stored(self) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], int]:
         """Everything a settings write may change."""
         async with self.sessions() as db:
             profiles = await db.scalars(select(AgentProfile).order_by(AgentProfile.id))
             policies = await db.scalars(select(ProviderPolicy).order_by(ProviderPolicy.provider))
+            answers = await db.scalar(select(func.count()).select_from(RequestReplay)) or 0
             return (
                 [(row.id, row.revision, row.provider, row.model, row.name, row.archived_at) for row in profiles],
                 [(row.provider, row.revision, row.enabled) for row in policies],
+                answers,
             )
 
 
@@ -201,29 +209,44 @@ def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
         yield borrowed
 
 
-@pytest.fixture
-async def person(
-    app: FastAPI, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, clock: list[datetime]
-) -> AsyncGenerator[Person]:
-    """The administrator with one registered PC that has not connected yet."""
-    async with isolated_db.begin() as db:
-        (await db.get_one(DaemonOwner, administrator)).last_epoch = 8
+async def _with_pc(
+    client: httpx.AsyncClient,
+    sessions: async_sessionmaker[AsyncSession],
+    owner_id: UUID,
+    clock: list[datetime],
+    token: str = _TOKEN,
+) -> Person:
+    async with sessions.begin() as db:
+        (await db.get_one(DaemonOwner, owner_id)).last_epoch = 8
         db.add(
             DaemonRegistration(
-                owner_id=administrator,
+                owner_id=owner_id,
                 epoch=8,
                 device_id='D2',
                 device_name='모의 · Desk 2',
                 os='macos',
                 arch='arm64',
                 approved_at=_START,
-                credential_hash=sha256(_TOKEN.encode()).digest(),
+                credential_hash=sha256(token.encode()).digest(),
                 credential_expires_at=_START + timedelta(days=30),
             )
         )
-    headers = await issue_session_headers(isolated_db, administrator)
+    headers = await issue_session_headers(sessions, owner_id)
+    return Person(client, sessions, owner_id, headers, clock, token)
+
+
+@pytest.fixture
+async def person(
+    app: FastAPI, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, clock: list[datetime]
+) -> AsyncGenerator[Person]:
+    """The administrator with one registered PC that has not connected yet."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
-        yield Person(client, isolated_db, administrator, headers, clock)
+        yield await _with_pc(client, isolated_db, administrator, clock)
+
+
+async def _other_account(person: Person) -> UUID:
+    async with person.sessions.begin() as db:
+        return await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
 
 
 @pytest.fixture
@@ -342,7 +365,7 @@ async def test_an_added_profile_is_named_once_and_hidden_when_archived(person: P
     assert (shown['tcExecution'], shown['reviewReadiness']) == ({'state': 'ready', 'reason': None}, 'review_held')
     assert_contract_error(await person.create(_ADDED | {'name': '  SMOKE '}), 409, 'PROFILE_NAME_TAKEN')
     other_id = (await person.create(_ADDED | {'name': 'Ünit'})).json()['profileId']
-    decomposed = _ADDED | {'name': 'ü' + 'NIT'}
+    decomposed = _ADDED | {'name': 'u\u0308NIT'}
     assert_contract_error(await person.create(decomposed), 409, 'PROFILE_NAME_TAKEN')
     assert_contract_error(await person.save(other_id, 1, _ADDED), 409, 'PROFILE_NAME_TAKEN')
     assert (await person.save(profile_id, 1, _ADDED | {'name': 'Smoke'})).json()['revision'] == 2
@@ -355,6 +378,9 @@ async def test_an_added_profile_is_named_once_and_hidden_when_archived(person: P
     assert_contract_error(await person.save(profile_id, 2, _ADDED), 404, 'NOT_FOUND')
     assert_contract_error(await person.archive(profile_id, 2), 404, 'NOT_FOUND')
     assert (await person.create(_ADDED)).status_code == 201
+    assert (await person.create(_ADDED | {'name': '검수'})).status_code == 201
+    jamo = _ADDED | {'name': unicodedata.normalize('NFD', '검수')}
+    assert_contract_error(await person.create(jamo), 409, 'PROFILE_NAME_TAKEN')
 
 
 @pytest.mark.parametrize(('kind', 'stored', 'expected', 'outcome'), _TABLES['builtin_write'])
@@ -470,8 +496,7 @@ async def test_an_incompatible_pc_takes_no_writes(person: Person) -> None:
 async def test_only_the_person_changes_their_own_settings(person: Person) -> None:
     """Refuse other credentials, other people's profiles and requests without the write checks."""
     await person.connect()
-    async with person.sessions.begin() as db:
-        other = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
+    other = await _other_account(person)
     async with person.sessions() as db:
         foreign = await db.scalar(
             select(AgentProfile.id).where(AgentProfile.owner_id == other, AgentProfile.kind == 'tc_default')
@@ -608,38 +633,31 @@ async def test_a_switched_off_provider_keeps_the_saved_values(person: Person) ->
     assert (await person.save(profile_id, 1, _SETTINGS | {'provider': 'codex'})).status_code == 200
 
 
-async def test_a_provider_switched_back_on_needs_a_later_observation(person: Person) -> None:
-    """Keep the provider unknown until the PC has looked at it again after it was switched on."""
+async def test_a_provider_switched_back_on_is_judged_by_its_latest_report(person: Person) -> None:
+    """Use a report under 60 seconds old at once, even one made before the switch, and no older one."""
     await person.connect()
     assert (await person.save_default('tc_default', _SETTINGS)).status_code == 200
-    assert (await person.switch('claude', 0, enabled=False, acknowledgedDefaults=['tc'])).status_code == 204
-    person.clock[0] += timedelta(seconds=10)
-    await person.report()
-    observed_before = person.clock[0]
-    person.clock[0] += timedelta(seconds=1)
+    profile_id = (await person.profile('tc_default'))['profileId']
 
+    async def state() -> tuple[str, str]:
+        view = await person.view()
+        return view['providers']['claude']['installation'], view['tcExecution']['reason'] or 'ready'
+
+    assert (await person.switch('claude', 0, enabled=False, acknowledgedDefaults=['tc'])).status_code == 204
+    person.clock[0] += timedelta(seconds=1)
     assert (await person.switch('claude', 1, enabled=True)).status_code == 204
 
-    async def state() -> tuple[str, str | None, str]:
-        view = await person.view()
-        claude = view['providers']['claude']
-        return claude['installation'], claude['checkedAt'], view['tcExecution']['reason'] or 'ready'
+    assert await state() == ('installed', 'ready')
+    assert (await person.save(profile_id, 1, _SETTINGS)).status_code == 200
 
-    assert await state() == ('unknown', None, 'tc_unknown')
-    profile_id = (await person.profile('tc_default'))['profileId']
-    assert_contract_error(await person.save(profile_id, 1, _SETTINGS), 409, 'LOGIN_REQUIRED')
-    # A later heartbeat that repeats an observation made before the switch does not count, nor does one
-    # that leaves the provider out; negotiating again keeps the rule.
-    person.clock[0] += timedelta(seconds=1)
-    await person.report(observed_at=observed_before)
-    assert await state() == ('unknown', None, 'tc_unknown')
-    await person.hello()
-    await person.report(lambda body: body['providers'].remove(_provider(body, 'claude')))
-    await person.report(observed_at=observed_before)
-    assert await state() == ('unknown', None, 'tc_unknown')
-    person.clock[0] += timedelta(seconds=1)
-    await person.report()
-    assert (await state())[::2] == ('installed', 'ready')
+    assert (await person.switch('claude', 2, enabled=False, acknowledgedDefaults=['tc'])).status_code == 204
+    person.clock[0] += timedelta(seconds=59)
+    # The PC stays connected, but still repeats what it saw of this provider before.
+    await person.report(lambda body: _provider(body, 'claude').update(observed_at=_iso(_START)))
+    assert (await person.switch('claude', 3, enabled=True)).status_code == 204
+
+    assert await state() == ('unknown', 'tc_unknown')
+    assert_contract_error(await person.save(profile_id, 2, _SETTINGS), 409, 'LOGIN_REQUIRED')
 
 
 async def test_a_memo_stays_out_of_the_audit_and_replay_records(person: Person) -> None:
@@ -651,3 +669,255 @@ async def test_a_memo_stays_out_of_the_audit_and_replay_records(person: Person) 
         assert 'private memo' not in str([vars(row) for row in rows])
         stored = await db.execute(text('SELECT result::text FROM request_replay'))
         assert 'private memo' not in str(stored.all())
+
+
+_REFUSALS = {'WRONG_OWNER': 403, 'NOT_FOUND': 404, 'INVALID_PAYLOAD': 422, 'INVALID_MODEL': 422, 'INVALID_EFFORT': 422}
+
+
+async def _lose_support(person: Person, change: dict[str, Any], provider: str) -> None:
+    """Put the provider or the PC into the state the row describes, after anything it needed was saved."""
+    if change.get('enabled') is False:
+        assert (await person.switch(provider, 0, enabled=False)).status_code == 204
+    if change.get('installed') is False:
+        await person.report(lambda body: _provider(body, provider).update(installed=False, version=None, models=[]))
+    if change.get('login') is False:
+        await person.report(_login_expired(provider))
+    if change.get('probeFresh') is False:
+        old = _iso(_START - timedelta(seconds=60))
+        await person.report(lambda body: _provider(body, provider).update(observed_at=old))
+    if change.get('connected') is False:
+        person.clock[0] += timedelta(seconds=45)
+    async with person.sessions.begin() as db:
+        if change.get('compatible') is False:
+            (await db.get_one(DaemonRegistration, (person.owner_id, 8))).update_reason = 'capability'
+        # Another PC has been approved since the screen was read.
+        if change.get('wrong_generation'):
+            (await db.get_one(DaemonOwner, person.owner_id)).last_epoch = 9
+
+
+def _sent_value(change: dict[str, Any], kind: str, value: dict[str, Any]) -> dict[str, Any]:
+    if change.get('wrong_shape'):
+        return dict(_SETTINGS) if kind == 'custom' else value | {'name': 'x', 'memo': ''}
+    differences = (
+        ('name_taken', {'name': 'taken'}),
+        ('model', {'model': 'gone'}),
+        ('effort', {'reasoningEffort': 'xhigh'}),
+        ('changed', {'reasoningEffort': 'high'}),
+    )
+    for name, difference in differences:
+        if change.get(name) is (name in {'name_taken', 'changed'}):
+            value = value | difference
+    return value
+
+
+async def _foreign_profile(person: Person, kind: str) -> str:
+    other = await _other_account(person)
+    async with person.sessions() as db:
+        query = select(AgentProfile.id).where(AgentProfile.owner_id == other, AgentProfile.kind == kind)
+        return str(await db.scalar(query))
+
+
+async def _send(
+    person: Person,
+    change: dict[str, Any],
+    profile_id: str,
+    revision: int,
+    value: dict[str, Any],
+    *,
+    key: str | None,
+) -> httpx.Response:
+    operation = change.get('operation', 'update')
+    if operation == 'archive':
+        return await person.archive(profile_id, revision)
+    if operation == 'disable':
+        return await person.switch(value['provider'], 0, enabled=False)
+    if change.get('writer') not in {'daemon', 'author'}:
+        return await person.save(profile_id, revision, value, key=key)
+    token = person.token if change['writer'] == 'daemon' else 'author-key'
+    return await person.client.put(
+        f'{_PROFILES}/{profile_id}',
+        json={'deviceId': 'D2', 'generation': 8, 'expectedRevision': revision, 'value': value},
+        headers=ORIGIN_HEADER | {'Idempotency-Key': 'sent', 'Authorization': f'Bearer {token}'},
+    )
+
+
+def _assert_nothing_new(response: httpx.Response, outcome: str, first: httpx.Response | None) -> None:
+    if outcome != 'replay':
+        assert_contract_error(response, _REFUSALS.get(outcome, 409), outcome)
+        return
+    assert first is not None
+    assert (response.status_code, response.json()) == (200, first.json())
+
+
+@pytest.mark.parametrize(('change', 'outcome'), _TABLES['profile_write'])
+async def test_personal_settings_writes_follow_the_contract_table(
+    person: Person, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], outcome: str
+) -> None:
+    """Apply, repeat or refuse a write as the table says, keeping nothing of a refused one."""
+    operation = change.get('operation', 'update')
+    # Only an added profile has a name, and only an added profile can be archived.
+    kind = change.get('kind', 'custom' if change.get('name_taken') or operation == 'archive' else 'tc_default')
+    value: dict[str, Any] = {'tc_default': _SETTINGS, 'review_default': _REVIEW_SETTINGS, 'custom': _ADDED}[kind]
+    provider = value['provider']
+    await person.connect()
+    if kind == 'custom':
+        profile_id, revision = (await person.create(value)).json()['profileId'], 1
+    else:
+        profile_id, revision = (await person.profile(kind))['profileId'], 0
+
+    first = None
+    if change.get('replay'):
+        first = await person.save(profile_id, revision, value, key='sent')
+        assert first.status_code == 200, first.text
+    elif change.get('stale'):
+        revision += 1
+    if change.get('other_profile_saved'):
+        assert (await person.save_default('review_default', _REVIEW_SETTINGS)).status_code == 200
+    if change.get('name_taken'):
+        assert (await person.create(value | {'name': 'taken'})).status_code == 201
+    if change.get('writer') == 'admin_other':
+        profile_id = await _foreign_profile(person, kind)
+    if operation == 'disable' and change.get('pinned'):
+
+        async def in_use(db: AsyncSession, owner_id: UUID, name: str) -> bool:  # ruff:ignore[unused-async]
+            return True
+
+        monkeypatch.setattr(run_provider_use, 'provider_in_use', in_use)
+    await _lose_support(person, change, provider)
+    value = _sent_value(change, kind, value)
+    before = (await person.stored(), await person.recorded())
+
+    key = None if first is None else 'sent'
+    response = await _send(person, change, profile_id, revision, value, key=key)
+
+    if outcome in {'saved', 'archived', 'disabled'}:
+        assert response.status_code == (200 if outcome == 'saved' else 204), response.text
+        return
+    _assert_nothing_new(response, outcome, first)
+    assert (await person.stored(), await person.recorded()) == before
+
+
+@pytest.mark.parametrize(
+    ('owner', 'store', 'operation', 'target', 'key', 'body', 'outcome'), _TABLES['settings_replay']['next']
+)
+async def test_a_key_belongs_to_one_settings_request_of_one_account(
+    person: Person, owner: str, store: str, operation: str, target: str | None, key: str, body: str, outcome: str
+) -> None:
+    """Repeat only the same account's same request; other accounts and other kinds of work keep their own keys."""
+    assert _TABLES['settings_replay']['first'] == ['A', 'settings', 'update', 'P1', 'K1', 'b1']
+    await person.connect()
+    profiles = {
+        name: (await person.profile(kind))['profileId']
+        for name, kind in (('P1', 'tc_default'), ('P2', 'review_default'))
+    }
+    values = {'b1': _SETTINGS, 'b2': _SETTINGS | {'reasoningEffort': 'high'}}
+    first = await person.save(profiles['P1'], 0, values['b1'], key='K1')
+    assert first.status_code == 200, first.text
+
+    if store != 'settings':
+        async with person.sessions() as db:
+            if store == 'round':
+                assert await replay.find_round(db, person.owner_id, await replay.round_key(db, key)) is None
+            else:
+                sent = replay.Request.proposal(person.owner_id, operation, key, {})
+                assert await replay.find_proposal(db, sent) is None
+        return
+    writer = person
+    if owner == 'B':
+        writer = await _with_pc(
+            person.client, person.sessions, await _other_account(person), person.clock, 'other-token'
+        )
+        await writer.connect()
+        profiles['P1'] = (await writer.profile('tc_default'))['profileId']
+    before = (await writer.stored(), await writer.recorded())
+
+    if operation == 'create':
+        response = await writer.create(_ADDED, key=key)
+    elif operation == 'archive':
+        response = await writer.archive(profiles[str(target)], 0, key=key)
+    elif operation == 'switch_provider':
+        response = await writer.switch(str(target), 0, enabled=False, key=key)
+    else:
+        # A new key makes a new save, which has to name the revision the first one left.
+        expected = 1 if (owner, key) == ('A', 'K2') else 0
+        response = await writer.save(profiles[str(target)], expected, values[body], key=key)
+
+    if outcome == 'saved':
+        assert response.status_code == 200, response.text
+        assert (await writer.stored())[2] == before[0][2] + 1
+        return
+    if outcome == 'replay':
+        assert (response.status_code, response.json()) == (200, first.json())
+    else:
+        assert_contract_error(response, 409, outcome)
+    assert (await writer.stored(), await writer.recorded()) == before
+
+
+@pytest.mark.parametrize(('operation', 'result', 'event', 'subject'), _TABLES['settings_audit'])
+async def test_settings_writes_are_audited_as_the_contract_table_says(
+    person: Person, monkeypatch: pytest.MonkeyPatch, operation: str, result: str, event: str | None, subject: str | None
+) -> None:
+    """Record one event about the account for each applied write, and none for a repeat or a refusal."""
+    await person.connect()
+    profile_id = (await person.profile('tc_default'))['profileId']
+    added = (await person.create(_ADDED)).json()['profileId'] if operation == 'archive' else None
+    if result == 'replay':
+        assert (await person.save(profile_id, 0, _SETTINGS, key='sent')).status_code == 200
+    if result == 'PROVIDER_IN_USE':
+
+        async def in_use(db: AsyncSession, owner_id: UUID, name: str) -> bool:  # ruff:ignore[unused-async]
+            return True
+
+        monkeypatch.setattr(run_provider_use, 'provider_in_use', in_use)
+    async with person.sessions() as db:
+        earlier = set(await db.scalars(select(Audit.id)))
+
+    if operation == 'create':
+        response = await person.create(_ADDED)
+    elif added is not None:
+        response = await person.archive(added, 1)
+    elif operation == 'switch_provider':
+        response = await person.switch('claude', 0, enabled=False)
+    else:
+        expected = 1 if result == 'STALE_REVISION' else 0
+        response = await person.save(profile_id, expected, _SETTINGS, key='sent' if result == 'replay' else None)
+
+    assert response.is_success is (result in {'saved', 'replay'}), response.text
+    async with person.sessions() as db:
+        records = [row for row in await db.scalars(select(Audit)) if row.id not in earlier]
+    assert [(row.event, row.subject_type, row.subject_id) for row in records] == (
+        [] if event is None else [(event, subject, person.owner_id)]
+    )
+
+
+@pytest.mark.parametrize(('kind', 'tc', 'review', 'model_roles', 'outcome'), _TABLES['role_candidates'])
+async def test_a_role_the_provider_does_not_support_takes_no_candidates(
+    person: Person, kind: str, tc: str, review: str, model_roles: list[str], outcome: str
+) -> None:
+    """Save only a model for a role the provider can serve, and show what each model reports unchanged."""
+    daemon_roles = {'tc': 'exec', 'review': 'review'}
+
+    def edit(body: dict[str, Any]) -> None:
+        provider = _provider(body, 'claude')
+        # A role the CLI says nothing about is unknown; one it refuses while signed in is unsupported.
+        provider['roles'] = [
+            {'role': daemon_roles[role], 'ready': state == 'ready', 'reason': None if state == 'ready' else 'refused'}
+            for role, state in (('tc', tc), ('review', review))
+            if state != 'unknown'
+        ]
+        roles = [daemon_roles[role] for role in model_roles]
+        provider['models'] = [{'id': 'only', 'roles': roles, 'efforts': ['low'], 'default_effort': 'low'}]
+
+    await person.connect(edit)
+    value = {'provider': 'claude', 'model': 'only', 'reasoningEffort': None}
+
+    if kind == 'custom':
+        response = await person.create(value | {'name': 'smoke', 'memo': ''})
+    else:
+        response = await person.save_default(kind, value)
+
+    if outcome == 'saved':
+        assert response.is_success, response.text
+    else:
+        assert_contract_error(response, 422, outcome)
+    assert (await person.view())['providers']['claude']['models'][0]['roles'] == model_roles

@@ -45,7 +45,7 @@ class ProfileRecord:
     provider: str | None
     model: str | None
     effort: str | None
-    memo: str
+    memo: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)

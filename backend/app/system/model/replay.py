@@ -11,6 +11,13 @@ class RequestReplay(Base):
     __tablename__ = 'request_replay'
     __table_args__ = (
         Index('uq_round_replay', 'owner_id', 'key_digest', unique=True, postgresql_where=text('round_id IS NOT NULL')),
+        Index(
+            'uq_settings_replay',
+            'owner_id',
+            'key_digest',
+            unique=True,
+            postgresql_where=text('proposal_id IS NULL AND round_id IS NULL'),
+        ),
         CheckConstraint(
             '(proposal_id IS NOT NULL AND round_id IS NULL AND result IS NULL) OR '
             "(proposal_id IS NULL AND jsonb_typeof(result) = 'object' AND result IS NOT NULL)",

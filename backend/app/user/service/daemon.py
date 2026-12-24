@@ -76,7 +76,6 @@ from backend.app.user.domain.daemon import TokenRefused as TokenRefused
 from backend.app.user.domain.daemon import device_subject_id as device_subject_id
 from backend.app.user.service.accounts import ProfileRecord as ProfileRecord
 
-_REENABLED_AT = 'reenabled_at'
 _PREPARE_MARKER = 'daemon.prepare'
 _AUTH_MARKER = 'daemon.auth'
 _USER_CODE_MARKER = 'daemon.user_code'
@@ -1204,17 +1203,9 @@ def _store_report(row: DaemonObservation, report: HeartbeatReport, received_at: 
     row.observed_at = report.observed_at
     row.isolation = {'ready': report.isolation_ready, 'reason': report.isolation_reason}
     row.isolation_observed_at = report.isolation_observed_at
-    # When a provider was switched back on outlives the report it was noted on.
-    previous = [cast('dict[str, Any]', entry) for entry in row.providers or []]
-    reenabled = {entry['provider']: entry[_REENABLED_AT] for entry in previous if _REENABLED_AT in entry}
-    entries: list[dict[str, object]] = [
+    row.providers = [
         {**asdict(provider), 'observed_at': provider.observed_at.isoformat()} for provider in report.providers
     ]
-    for entry in entries:
-        if (since := reenabled.pop(cast('str', entry['provider']), None)) is not None:
-            entry[_REENABLED_AT] = since
-    entries.extend({'provider': provider, _REENABLED_AT: since} for provider, since in reenabled.items())
-    row.providers = entries
     row.capacity = asdict(report.capacity)
 
 
@@ -1239,13 +1230,6 @@ def _stored_provider(data: dict[str, Any]) -> ReportedProvider:
     )
 
 
-def _observed_since_reenabled(entry: dict[str, Any]) -> bool:
-    if 'observed_at' not in entry:
-        return False
-    since = entry.get(_REENABLED_AT)
-    return since is None or datetime.fromisoformat(entry['observed_at']) > datetime.fromisoformat(since)
-
-
 def _stored_report(row: DaemonObservation) -> HeartbeatReport:
     isolation = cast('dict[str, Any]', row.isolation)
     capacity = cast('dict[str, Any]', row.capacity)
@@ -1255,11 +1239,7 @@ def _stored_report(row: DaemonObservation) -> HeartbeatReport:
         isolation_ready=isolation['ready'],
         isolation_reason=isolation['reason'],
         isolation_observed_at=row.isolation_observed_at,
-        providers=tuple(
-            _stored_provider(data)
-            for data in (cast('dict[str, Any]', entry) for entry in row.providers)
-            if _observed_since_reenabled(data)
-        ),
+        providers=tuple(_stored_provider(cast('dict[str, Any]', data)) for data in row.providers),
         capacity=ReportedCapacity(
             pc=Usage(**capacity['pc']),
             providers=tuple(ProviderUsage(**usage) for usage in capacity['providers']),
@@ -1400,23 +1380,6 @@ async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemo
         daemon_crud.insert_provider_policy(db, row)
     row.revision = setting.revision
     row.enabled = setting.enabled
-    await db.flush()
-
-
-async def require_report_after(
-    db: AsyncSession, owner_id: UUID, epoch: int, daemon_provider: str, since: datetime
-) -> None:
-    """Trust this provider again only once the PC has observed it after ``since``."""
-    row = await daemon_crud.read_observation(db, owner_id, epoch, lock=True)
-    if row is None:
-        return
-    entries = [dict(cast('dict[str, Any]', entry)) for entry in row.providers]
-    reported = next((entry for entry in entries if entry['provider'] == daemon_provider), None)
-    if reported is None:
-        entries.append({'provider': daemon_provider, _REENABLED_AT: since.isoformat()})
-    else:
-        reported[_REENABLED_AT] = since.isoformat()
-    row.providers = entries
     await db.flush()
 
 

@@ -128,7 +128,7 @@ class ProfileValue(WireOutput):
     provider: ProviderName
     model: str
     reasoning_effort: ProfileEffort | None
-    memo: str
+    memo: str = Field(repr=False)
 
 
 class UnsetProfile(WireOutput):

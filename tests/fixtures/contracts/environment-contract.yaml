@@ -1,4 +1,4 @@
-# qarness-bmad b5951ae Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
+# qarness-bmad 2404ef4 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 title: E01 실행 환경·연결 승인·개인 프로필 웹 계약
 description: 웹이 소비하는 상태와 승인·편집 규칙이다. PC와 주고받는 메시지는 daemon-control.yaml이 맡는다.
@@ -213,7 +213,17 @@ x-request-validation:
   profiles:
     owner: authenticated_account
     identity: [owner_id, profile_id, revision]
-    write_check: [active_session, generation, idempotency_key, body_hash]
+    # 앞에서부터 확인한다. 이미 반영한 요청은 PC가 교체되거나 끊긴 뒤에도 처음 응답을 돌려준다.
+    write_check: [active_session, idempotency_key, body_hash, generation, compatible, connected]
+    # request_replay의 proposal_id와 round_id가 모두 null인 행이다. 연산은 메서드와 경로로 구분한다.
+    replay:
+      unique: [owner_id, key_digest]
+      index: uq_settings_replay
+      shared_by: [create, update, archive, switch_provider]
+      same: [operation, target, body]
+      changed: REQUEST_CHANGED
+      separate_from: [proposal, round]
+    audit: {event: defaults_saved, operations: [create, update, archive, switch_provider], outcomes: [saved], source: web, subject_type: user, subject_id: owner_id}
     revision_check: {create: server_allocates, update: saved, builtin_first_update: 0, archive: saved, provider: provider}
     save: synchronous_commit
     readiness_check: [saved_value, current_device, fresh_role_report]
@@ -247,6 +257,7 @@ x-request-validation:
     model_selection:
       input: fresh_provider_report
       role: builtin_role_or_any_role_for_custom
+      exclude_role_when: [unsupported]  # 프로바이더의 roles 값이다. unknown이면 모델의 roles만 본다. 응답의 models[].roles는 바꾸지 않는다.
       reject_outside_list: INVALID_MODEL
       loss: keep_revision_block_new_start
       restore: recheck_exact_model_and_effort
@@ -262,7 +273,7 @@ x-request-validation:
       ignore_unset: true
       keep: [profiles, credentials, history]
       allow_edit_to_enabled_provider: true
-      reenable: require_new_probe_before_use
+      reenable: use_fresh_report  # 60초 규칙만 적용한다. 다시 켠 시각은 보지 않는다.
     archive: {builtin: BUILTIN_PROFILE, reuse_id: false}
 x-events:
   daemon.profiles_changed: {scope: self, data: Invalidation}

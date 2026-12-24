@@ -8,8 +8,11 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from backend.app.catalog.model import Project
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.model.changes import Change
+from backend.app.proposal.model import Proposal
+from backend.app.system.model import RequestReplay
 from backend.app.user.model import (
     AgentProfile,
     DaemonObservation,
@@ -389,3 +392,44 @@ async def test_only_added_profiles_can_be_archived(isolated_db: async_sessionmak
             )
             assert builtin is not None
             builtin.archived_at = datetime.now(UTC)
+
+
+async def test_one_account_keeps_one_settings_answer_per_key(isolated_db: async_sessionmaker[AsyncSession]) -> None:
+    """Refuse a second settings answer under a key, whatever the operation, but not another owner's or a proposal's."""
+
+    def answer(owner_id: UUID, operation: str, proposal_id: UUID | None = None) -> RequestReplay:
+        return RequestReplay(
+            owner_id=owner_id,
+            operation=operation,
+            key_digest=b'k' * 32,
+            body_digest=b'b' * 32,
+            proposal_id=proposal_id,
+            result=None if proposal_id else {},
+        )
+
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+        other, _ = await _owner(db)
+        project = Project(id=uuid4(), project_key='QA', name='Replay fixture')
+        db.add(project)
+        await db.flush()
+        proposal = Proposal(
+            id=uuid4(),
+            project_id=project.id,
+            proposal_key='P-1',
+            author_id=owner_id,
+            submitter_kind='author_agent',
+            entity='tc',
+            operation='create',
+            replacement={},
+            reason='fixture',
+            submitted_at=datetime.now(UTC),
+            state='pending',
+        )
+        db.add(proposal)
+        await db.flush()
+        db.add_all([answer(owner_id, 'first'), answer(other, 'first'), answer(owner_id, 'proposal', proposal.id)])
+
+    with pytest.raises(IntegrityError, match='uq_settings_replay'):
+        async with isolated_db.begin() as db:
+            db.add(answer(owner_id, 'second'))

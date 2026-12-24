@@ -765,6 +765,13 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text('round_id IS NOT NULL'),
     )
+    op.create_index(
+        'uq_settings_replay',
+        'request_replay',
+        ['owner_id', 'key_digest'],
+        unique=True,
+        postgresql_where=sa.text('proposal_id IS NULL AND round_id IS NULL'),
+    )
     seed_instance()
 
 

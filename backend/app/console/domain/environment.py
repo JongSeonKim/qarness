@@ -285,9 +285,13 @@ def _model_block(provider: ProviderState, choice: SavedChoice, roles: Collection
 def candidate_fault(
     choice: SavedChoice, providers: Mapping[WebProvider, ProviderState], roles: Collection[WebRole]
 ) -> CandidateFault | None:
-    """Why this value is not among what the PC offers now for any of these roles."""
+    """Why this value is not among what the PC offers now for any of these roles.
+
+    A role the provider does not support has no candidates, whatever its models report.
+    """
     provider = providers[choice.provider]
-    return _provider_block(provider) or _model_block(provider, choice, roles)
+    offered = [role for role in roles if provider.roles[role] != 'unsupported']
+    return _provider_block(provider) or _model_block(provider, choice, offered)
 
 
 def _profile_block(

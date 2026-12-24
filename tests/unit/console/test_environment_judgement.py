@@ -373,8 +373,9 @@ def test_a_saved_effort_follows_the_contract_table(
 
 
 @pytest.mark.parametrize(
-    ('dispatch', 'connection', 'tc_saved', 'review_saved', 'tc_supported', 'review_supported', 'before', 'recorded'),
-    _TABLES['setup_completed'],
+    ('dispatch', 'connection', 'tc_saved', 'review_saved', 'tc_supported', 'review_supported', '_before', 'recorded'),
+    # A record made earlier stays whatever holds now; the database tests cover that.
+    [row for row in _TABLES['setup_completed'] if not row[6]],
 )
 def test_first_setup_follows_the_contract_table(
     dispatch: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
@@ -383,10 +384,10 @@ def test_first_setup_follows_the_contract_table(
     review_saved: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     tc_supported: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     review_supported: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
-    before: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    _before: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     recorded: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Complete once the PC is connected and supports what is saved; the record is never taken back."""
+    """Complete once the PC is connected and supports what is saved."""
 
     def choice(*, saved: bool, supported: bool) -> judgement.SavedChoice | None:
         return judgement.SavedChoice('codex', 'a' if supported else 'gone', None) if saved else None
@@ -397,4 +398,4 @@ def test_first_setup_follows_the_contract_table(
         review=choice(saved=review_saved, supported=review_supported),
         review_dispatch_enabled=dispatch,
     )
-    assert (before or reached) is recorded
+    assert reached is recorded
