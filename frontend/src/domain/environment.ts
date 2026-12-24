@@ -362,9 +362,13 @@ export function lastSeenLabel(view: EnvironmentView) {
   return view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue
 }
 
+/** PC의 운영체제와 구조다. 서버가 준 운영체제 값은 표시 이름으로 바꾼다. */
+export function hostLabel(os: string, arch: string) {
+  return `${osLabels[os] ?? os} · ${arch}`
+}
+
 export function platformLabel(view: EnvironmentView) {
-  if (!view.os || !view.arch) return unknownValue
-  return `${osLabels[view.os] ?? view.os} · ${view.arch}`
+  return view.os && view.arch ? hostLabel(view.os, view.arch) : unknownValue
 }
 
 export interface ChipContent {
