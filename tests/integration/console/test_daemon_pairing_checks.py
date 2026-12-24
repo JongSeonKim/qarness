@@ -943,7 +943,7 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
             prepare_payload(observed_at=START, intent='resume'),
             resume_with_both,
             resume_with_none,
-            prepare_payload(observed_at=START, intent='replace'),
+            prepare_payload(observed_at=START, intent='replace') | {'previous_request_id': str(uuid4())},
             prepare_payload(observed_at=START) | {'known_registration': {'controller_id': 'C1'}},
         ):
             refused = await client.post('/v1/registrations/prepare', json=payload)

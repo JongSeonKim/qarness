@@ -71,6 +71,7 @@ from backend.app.user.domain.daemon import PreparedPairing as PreparedPairing
 from backend.app.user.domain.daemon import ProviderSetting as ProviderSetting
 from backend.app.user.domain.daemon import Refusal as Refusal
 from backend.app.user.domain.daemon import Replaces as Replaces
+from backend.app.user.domain.daemon import RetiredDevice as RetiredDevice
 from backend.app.user.domain.daemon import SessionSnapshot as SessionSnapshot
 from backend.app.user.domain.daemon import TokenRefused as TokenRefused
 from backend.app.user.domain.daemon import device_subject_id as device_subject_id
@@ -172,7 +173,7 @@ async def prepare(
 ) -> daemon_domain.PreparedPairing | daemon_domain.Refusal:
     if refusal := await _rate_limit(db, marker=_PREPARE_MARKER, key=ip, limit=PREPARE_RATE_LIMIT_PER_IP, now=now):
         return refusal
-    if intent not in ('register', 'resume') or login_method not in ('browser', 'device_code'):
+    if login_method not in ('browser', 'device_code'):
         return daemon_domain.Refusal('invalid_request')
     if error := daemon_domain.preflight_error(observed_at, now, ready=isolation_ready):
         return daemon_domain.Refusal(error)
@@ -247,7 +248,7 @@ async def authorize_browser(
         return daemon_domain.Refusal('invalid_request')
     pairing = await daemon_crud.find_pairing(db, parsed_id, lock=True)
     now = now_utc()
-    if pairing is None or pairing.login_method != 'browser' or pairing.intent not in ('register', 'resume'):
+    if pairing is None or pairing.login_method != 'browser':
         return daemon_domain.Refusal('invalid_request')
     if pairing.state != 'prepared' or now >= pairing.expires_at:
         return daemon_domain.Refusal('invalid_request')
@@ -390,11 +391,9 @@ async def _replacement_details(
     previous = await daemon_crud.read_registration(db, owner_id, pairing.approved_epoch)
     if previous is None:
         return None, None
-    retired_before = (
-        previous.retired_at is not None
-        and pairing.approved_at is not None
-        and previous.retired_at <= pairing.approved_at
-    )
+    # Only the exchange of a later approval replaces a registration, and ending one any other way after this approval
+    # closes the request. So the reason tells whether it had already ended, whatever the clock read at each step.
+    retired_before = previous.retired_at is not None and previous.retire_reason != 'replaced'
     replaces = daemon_domain.replaces_for(
         previous_retired_before_approval=retired_before, same_device=previous.device_id == pairing.device_id
     )
@@ -406,7 +405,12 @@ async def _prompt_view(
 ) -> daemon_domain.PairingView:
     previous = await daemon_crud.read_latest_registration(db, owner_id)
     current_generation = previous.epoch if previous is not None else 0
-    if previous is not None and previous.retired_at is None and previous.device_id != pairing.device_id:
+    if (
+        pairing.intent == 'register'
+        and previous is not None
+        and previous.retired_at is None
+        and previous.device_id != pairing.device_id
+    ):
         return daemon_domain.PairingConflict(
             name=pairing.device_name,
             os=pairing.os,
@@ -616,7 +620,7 @@ async def start_device_code(
     if parsed_id is None:
         return daemon_domain.Refusal('invalid_request')
     pairing = await daemon_crud.find_pairing(db, parsed_id, lock=True)
-    if pairing is None or pairing.login_method != 'device_code' or pairing.intent not in ('register', 'resume'):
+    if pairing is None or pairing.login_method != 'device_code':
         return daemon_domain.Refusal('invalid_request')
     now = now_utc()
     if pairing.state == 'prepared' and now >= pairing.expires_at:
@@ -760,8 +764,7 @@ async def _finish_exchange(
         new_epoch = owner.last_epoch + 1
         owner.last_epoch = new_epoch
         if active is not None:
-            active.retired_at = now
-            active.retire_reason = 'replaced'
+            _retire(active, 'replaced', now)
         daemon_crud.insert_registration(
             db,
             user_model.DaemonRegistration(
@@ -904,7 +907,7 @@ async def exchange_authorization_code(
         return refusal
     code_hash = daemon_domain.secret_digest(code)
     initial = await daemon_crud.find_pairing_by_code_hash(db, code_hash)
-    if initial is None or initial.login_method != 'browser' or initial.intent not in ('register', 'resume'):
+    if initial is None or initial.login_method != 'browser':
         return daemon_domain.TokenRefused('invalid_grant')
     if (
         initial.redirect_uri != redirect_uri
@@ -923,7 +926,6 @@ async def exchange_authorization_code(
         return (
             pairing.code_hash != code_hash
             or pairing.login_method != 'browser'
-            or pairing.intent not in ('register', 'resume')
             or pairing.redirect_uri != redirect_uri
             or pairing.code_challenge is None
             or not daemon_domain.verifier_matches(code_verifier, pairing.code_challenge)
@@ -943,12 +945,7 @@ async def _exchange_unbound_device_code(
     db: AsyncSession, code_hash: bytes
 ) -> daemon_domain.TokenRefused | daemon_domain.Refusal:
     pairing = await daemon_crud.find_pairing_by_device_code_hash(db, code_hash, lock=True)
-    if (
-        pairing is None
-        or pairing.login_method != 'device_code'
-        or pairing.device_code_hash != code_hash
-        or pairing.intent not in ('register', 'resume')
-    ):
+    if pairing is None or pairing.login_method != 'device_code' or pairing.device_code_hash != code_hash:
         return daemon_domain.TokenRefused('invalid_grant')
     return await _device_unapproved_result(db, pairing, now_utc())
 
@@ -979,7 +976,7 @@ async def exchange_device_code(
         return refusal
     code_hash = daemon_domain.secret_digest(device_code)
     initial = await daemon_crud.find_pairing_by_device_code_hash(db, code_hash)
-    if initial is None or initial.login_method != 'device_code' or initial.intent not in ('register', 'resume'):
+    if initial is None or initial.login_method != 'device_code':
         return daemon_domain.TokenRefused('invalid_grant')
     owner_id = initial.owner_id
     if owner_id is None:
@@ -987,21 +984,12 @@ async def exchange_device_code(
 
     async def lock_pairing() -> DaemonPairing | None:
         pairing = await daemon_crud.find_pairing_by_device_code_hash(db, code_hash, lock=True)
-        if (
-            pairing is None
-            or pairing.device_code_hash != code_hash
-            or pairing.login_method != 'device_code'
-            or pairing.intent not in ('register', 'resume')
-        ):
+        if pairing is None or pairing.device_code_hash != code_hash or pairing.login_method != 'device_code':
             return None
         return pairing
 
     def wrong_code_or_verifier(pairing: DaemonPairing) -> bool:
-        return (
-            pairing.owner_id != owner_id
-            or pairing.login_method != 'device_code'
-            or pairing.intent not in ('register', 'resume')
-        )
+        return pairing.owner_id != owner_id or pairing.login_method != 'device_code'
 
     async def check_state(pairing: DaemonPairing, now: datetime) -> daemon_domain.TokenRefused | None:
         return await _device_approved_state_result(db, pairing, now)
@@ -1015,6 +1003,66 @@ async def exchange_device_code(
         wrong_code_or_verifier=wrong_code_or_verifier,
         check_state=check_state,
     )
+
+
+def _retire(registration: DaemonRegistration, reason: str, now: datetime) -> None:
+    registration.retired_at = now
+    registration.retire_reason = reason
+
+
+async def _close_requests(
+    db: AsyncSession, owner_id: UUID, *, states: tuple[str, ...], intents: tuple[str, ...], now: datetime
+) -> None:
+    """Fail the owner's requests that could still be exchanged; one past its deadline already reads as ended."""
+    for pairing in await daemon_crud.lock_owner_pairings(db, owner_id, states=states, intents=intents, now=now):
+        if pairing.state == 'approved':
+            assert pairing.approved_at is not None
+            if now >= daemon_domain.approved_deadline(
+                pairing.approved_at, pairing.expires_at, login_method=pairing.login_method
+            ):
+                continue
+        pairing.state = 'failed'
+        pairing.fail_reason = 'changed'
+
+
+async def revoke(
+    db: AsyncSession, owner_id: UUID, *, device_id: str, expected_generation: int
+) -> daemon_domain.RetiredDevice | daemon_domain.Refusal | None:
+    """Disconnect the owner's current PC, or return None when that generation is already disconnected.
+
+    The caller holds the account lock.
+    """
+    await lock_view(db, owner_id)
+    latest = await daemon_crud.read_latest_registration(db, owner_id, lock=True)
+    if latest is None or (latest.epoch, latest.device_id) != (expected_generation, device_id):
+        return daemon_domain.Refusal('stale_generation')
+    if latest.retired_at is not None:
+        return None
+    now = now_utc()
+    _retire(latest, 'revoked', now)
+    # A resume stays open so that its exchange tells the PC to drop the old credential.
+    await _close_requests(db, owner_id, states=('approved',), intents=('register', 'replace'), now=now)
+    await db.flush()
+    return daemon_domain.RetiredDevice(device_id=latest.device_id, retired_at=now)
+
+
+async def retire_for_disabled_account(db: AsyncSession, owner_id: UUID) -> daemon_domain.RetiredDevice | None:
+    """Close a disabled account's open requests and end its registration, if it has one.
+
+    The caller holds the account lock.
+    """
+    await lock_view(db, owner_id)
+    active = await daemon_crud.read_active_registration(db, owner_id, lock=True)
+    now = now_utc()
+    if active is not None:
+        _retire(active, 'account_disabled', now)
+    await _close_requests(
+        db, owner_id, states=('bound', 'approved'), intents=('register', 'replace', 'resume'), now=now
+    )
+    await db.flush()
+    if active is None:
+        return None
+    return daemon_domain.RetiredDevice(device_id=active.device_id, retired_at=now)
 
 
 def new_session_secret() -> str:

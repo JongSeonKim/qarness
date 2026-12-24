@@ -6,12 +6,13 @@ from backend.app.console.api.authorized_writes import (
     ArchiveProfileWrite,
     CreateProfileWrite,
     ProviderChangeWrite,
+    RevokeDeviceWrite,
     UpdateProfileWrite,
 )
 from backend.app.console.api.responses import console_errors
 from backend.app.console.schema.environment import EnvironmentView
 from backend.app.console.schema.profile_settings import ProfileSaved
-from backend.app.console.service import environment, profile_settings
+from backend.app.console.service import device, environment, profile_settings
 from backend.app.user.security.session import (
     AuthorizedWrite,
     CurrentActor,
@@ -47,6 +48,24 @@ def _settings_request[Body](
 async def read_initial_environment(request: Request, actor: CurrentActor, db: CurrentReadSession) -> EnvironmentView:
     return await environment.read_environment(
         db, actor.account.id, review_dispatch_enabled=request.app.state.review_dispatch_enabled
+    )
+
+
+@router.post(
+    '/me/daemon/revoke',
+    dependencies=_WRITE_DEPENDENCIES,
+    responses=console_errors(401, 403, 409, 422, 503),
+    status_code=204,
+)
+async def revoke_device(
+    request: Request, command: RevokeDeviceWrite, factory: CurrentSessionFactory, request_id: RequestId
+) -> None:
+    await device.revoke(
+        command.actor.identity,
+        factory,
+        command.body,
+        request_id,
+        review_dispatch_enabled=request.app.state.review_dispatch_enabled,
     )
 
 

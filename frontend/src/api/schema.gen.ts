@@ -197,6 +197,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/me/daemon/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Device */
+        post: operations["revoke_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/me/daemon/profiles": {
         parameters: {
             query?: never;
@@ -2203,6 +2220,13 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** Revoke */
+        Revoke: {
+            /** Deviceid */
+            deviceId: string;
+            /** Expectedgeneration */
+            expectedGeneration: number;
+        };
         /** RoundAssignees */
         RoundAssignees: {
             /**
@@ -2809,6 +2833,7 @@ export type ReplaceAssignees = components['schemas']['ReplaceAssignees'];
 export type ResultsCategoryResult = components['schemas']['Results_CategoryResult_'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
 export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
+export type Revoke = components['schemas']['Revoke'];
 export type RoundAssignees = components['schemas']['RoundAssignees'];
 export type RoundCaseItem = components['schemas']['RoundCaseItem'];
 export type RoundCreate = components['schemas']['RoundCreate'];
@@ -3773,6 +3798,73 @@ export interface operations {
             };
             /** @description 콘솔 요청 오류 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    revoke_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Revoke"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

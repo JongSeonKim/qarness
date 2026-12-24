@@ -20,6 +20,7 @@ from backend.app.console.schema.catalog import (
     ToolInput,
 )
 from backend.app.console.schema.daemon_pairing import Approval, DeviceCode
+from backend.app.console.schema.environment import Revoke
 from backend.app.console.schema.profile_settings import ArchiveProfile, CreateProfile, ProviderChange, UpdateProfile
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
 from backend.app.console.schema.rounds import AddCases, ReplaceAssignees, RoundCreate
@@ -302,3 +303,10 @@ CreateProfileWrite = Annotated[AuthorizedWrite[tuple[CreateProfile, str]], Depen
 UpdateProfileWrite = Annotated[AuthorizedWrite[tuple[UpdateProfile, str]], Depends(_update_profile)]
 ArchiveProfileWrite = Annotated[AuthorizedWrite[tuple[ArchiveProfile, str]], Depends(_archive_profile)]
 ProviderChangeWrite = Annotated[AuthorizedWrite[tuple[ProviderChange, str]], Depends(_change_provider)]
+
+
+async def _revoke_device(request: Request, factory: CurrentSessionFactory, body: Revoke) -> AuthorizedWrite[Revoke]:
+    return await authorize_write(request, factory, body)
+
+
+RevokeDeviceWrite = Annotated[AuthorizedWrite[Revoke], Depends(_revoke_device)]

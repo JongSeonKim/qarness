@@ -2,6 +2,8 @@ from typing import TYPE_CHECKING
 
 from backend.app.console.service import environment
 from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
+from backend.app.execution.service import device_work as execution_work
+from backend.app.review.service import device_work as review_work
 from backend.app.system.service import audit
 from backend.app.system.service import instance as instance_service
 from backend.app.user.service import daemon as user_daemon
@@ -109,6 +111,8 @@ async def exchange(
                 ip=ip,
             )
         if isinstance(outcome, IssuedToken):
+            if outcome.replaced:
+                await _end_previous_device_work(db, outcome)
             audit.record_daemon_connection(
                 db,
                 event=audit.AuditEvent.DAEMON_REPLACED if outcome.replaced else audit.AuditEvent.DAEMON_APPROVED,
@@ -122,6 +126,15 @@ async def exchange(
                 db, outcome.owner_id, now=outcome.exchanged_at, review_dispatch_enabled=review_dispatch_enabled
             )
         return outcome
+
+
+async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> None:
+    owner_id, generation, now = issued.owner_id, issued.device_epoch, issued.exchanged_at
+    await execution_work.stop_started(db, owner_id, generation=generation, now=now)
+    await execution_work.release_started_occupancy(db, owner_id, generation=generation, now=now)
+    await execution_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
+    await review_work.stop_started(db, owner_id, generation=generation, now=now)
+    await review_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
 
 
 async def start_device(

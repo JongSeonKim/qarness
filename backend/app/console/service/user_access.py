@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -8,10 +9,11 @@ from backend.app.console.schema.catalog import (
     ProjectAssignments,
     UserAccess,
 )
-from backend.app.console.service import write_access
+from backend.app.console.service import environment, write_access
 from backend.app.execution.service import rounds
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
+from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
@@ -58,8 +60,20 @@ async def write_user_role(
     await _write(identity, sessions, account_id, body, event_id)
 
 
-async def disable_user(identity: SessionIdentity, sessions: SessionFactory, account_id: UUID, event_id: UUID) -> None:
-    await _write(identity, sessions, account_id, None, event_id)
+async def disable_user(
+    identity: SessionIdentity,
+    sessions: SessionFactory,
+    account_id: UUID,
+    event_id: UUID,
+    *,
+    review_dispatch_enabled: bool,
+) -> None:
+    await _write(identity, sessions, account_id, _Disable(review_dispatch_enabled), event_id)
+
+
+@dataclass(frozen=True, slots=True)
+class _Disable:
+    review_dispatch_enabled: bool
 
 
 class _RetryLocksError(Exception):
@@ -70,7 +84,7 @@ async def _write(
     identity: SessionIdentity,
     sessions: SessionFactory,
     target: UUID,
-    body: ProjectAssignments | ChangeRole | None,
+    body: ProjectAssignments | ChangeRole | _Disable,
     event: UUID,
 ) -> None:
     while True:
@@ -83,7 +97,11 @@ async def _write(
 
 
 async def _apply(
-    db: AsyncSession, identity: SessionIdentity, target: UUID, body: ProjectAssignments | ChangeRole | None, event: UUID
+    db: AsyncSession,
+    identity: SessionIdentity,
+    target: UUID,
+    body: ProjectAssignments | ChangeRole | _Disable,
+    event: UUID,
 ) -> None:
     if not isinstance(body, ProjectAssignments) and await instance.read_instance_id(db, lock=True) is None:
         raise ContractFailureError('UNAVAILABLE')
@@ -98,24 +116,10 @@ async def _apply(
     if target not in locked or not await accounts.is_web_account(db, target):
         raise ContractFailureError('NOT_FOUND')
     now = datetime.now(UTC)
-    if not isinstance(body, ProjectAssignments):
-        try:
-            if body is None:
-                await accounts.disable(db, locked[target])
-                await user_sessions.end_sessions(db, target, now=now)
-            elif not await accounts.change_human_role(db, locked[target], body.role):
-                return
-        except accounts.LastAdminRequiredError:
-            raise ContractFailureError('LAST_ADMIN_REQUIRED') from None
-        audit.record_account_event(
-            db,
-            event='account_disabled' if body is None else 'role_changed',
-            source='s13',
-            actor_role=actor.role,
-            actor_id=actor.account.id,
-            subject_id=target,
-            request_id=event,
-        )
+    if isinstance(body, _Disable):
+        now = await _disable(db, actor, locked[target], event)
+    elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
+        return
     affected = await rounds.lock_affected(db, target)
     if isinstance(body, ProjectAssignments):
         await _update_assignments(
@@ -127,9 +131,67 @@ async def _apply(
             request_id=event,
         )
     await db.flush()
-    await _replace(
-        db, actor, target, affected, set(locked), event, now, 'account_disabled' if body is None else 'access_lost'
+    reason = 'account_disabled' if isinstance(body, _Disable) else 'access_lost'
+    await _replace(db, actor, target, affected, set(locked), event, now, reason)
+    if isinstance(body, _Disable):
+        # Takes the stream head, so nothing else is locked after it.
+        await environment.publish_view(db, target, now=now, review_dispatch_enabled=body.review_dispatch_enabled)
+
+
+async def _disable(
+    db: AsyncSession, actor: user_sessions.Principal, target: accounts.AccountSummary, event: UUID
+) -> datetime:
+    """End the account, its sessions and its PC connection, and return the time they all ended at."""
+    try:
+        await accounts.disable(db, target)
+    except accounts.LastAdminRequiredError:
+        raise ContractFailureError('LAST_ADMIN_REQUIRED') from None
+    # The owner and registration locks come before the round locks, and the time is read under them.
+    retired = await user_daemon.retire_for_disabled_account(db, target.id)
+    now = retired.retired_at if retired is not None else user_daemon.now_utc()
+    await user_sessions.end_sessions(db, target.id, now=now)
+    audit.record_account_event(
+        db,
+        event='account_disabled',
+        source='s13',
+        actor_role=actor.role,
+        actor_id=actor.account.id,
+        subject_id=target.id,
+        request_id=event,
+        at=now,
     )
+    if retired is not None:
+        audit.record_daemon_connection(
+            db,
+            event=audit.AuditEvent.DAEMON_REVOKED,
+            source='s13',
+            actor_id=actor.account.id,
+            actor_role=actor.role,
+            subject_id=user_daemon.device_subject_id(target.id, retired.device_id),
+            request_id=event,
+            at=now,
+        )
+    return now
+
+
+async def _change_role(
+    db: AsyncSession, actor: user_sessions.Principal, target: accounts.AccountSummary, role: str, event: UUID
+) -> bool:
+    try:
+        if not await accounts.change_human_role(db, target, role):
+            return False
+    except accounts.LastAdminRequiredError:
+        raise ContractFailureError('LAST_ADMIN_REQUIRED') from None
+    audit.record_account_event(
+        db,
+        event='role_changed',
+        source='s13',
+        actor_role=actor.role,
+        actor_id=actor.account.id,
+        subject_id=target.id,
+        request_id=event,
+    )
+    return True
 
 
 async def _replace(

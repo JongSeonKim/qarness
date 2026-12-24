@@ -1,6 +1,9 @@
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn
 
 from backend.app.console.schema import daemon_pairing as schema
+from backend.app.execution.service import device_work as execution_work
+from backend.app.review.service import device_work as review_work
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -43,7 +46,23 @@ def _device(device: user_daemon.DeviceSummary) -> schema.PreviousDevice:
     )
 
 
-def _view(view: user_daemon.PairingView) -> schema.ApprovalView:
+@dataclass(frozen=True, slots=True)
+class _Impact:
+    """Work a replacement would stop or hand over, as read with the screen."""
+
+    running: int = 0
+    waiting: int = 0
+    reviewing: int = 0
+    waiting_review: int = 0
+
+
+async def _impact(db: AsyncSession, owner_id: UUID) -> _Impact:
+    running, waiting = await execution_work.pending_work(db, owner_id)
+    reviewing, waiting_review = await review_work.pending_work(db, owner_id)
+    return _Impact(running=running, waiting=waiting, reviewing=reviewing, waiting_review=waiting_review)
+
+
+def _view(view: user_daemon.PairingView, impact: _Impact) -> schema.ApprovalView:
     if isinstance(view, user_daemon.PairingPrompt):
         return schema.ApprovalPrompt(
             kind=view.kind,
@@ -56,10 +75,10 @@ def _view(view: user_daemon.PairingView) -> schema.ApprovalView:
             generation=view.generation,
             previous_device=_device(view.previous_device) if view.previous_device is not None else None,
             replaces=view.replaces,
-            running=view.running,
-            waiting=view.waiting,
-            reviewing=view.reviewing,
-            waiting_review=view.waiting_review,
+            running=impact.running,
+            waiting=impact.waiting,
+            reviewing=impact.reviewing,
+            waiting_review=impact.waiting_review,
         )
     if isinstance(view, user_daemon.PairingConflict):
         return schema.ApprovalConflict(
@@ -101,7 +120,8 @@ async def read_pairing(db: AsyncSession, actor_id: UUID, pairing_id: str) -> sch
     view = await user_daemon.read_pairing(db, now=user_daemon.now_utc(), actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(view, user_daemon.Refusal):
         _raise_refusal(view)
-    return _view(view)
+    replacing = isinstance(view, user_daemon.PairingPrompt) and view.kind == 'replacement'
+    return _view(view, await _impact(db, actor_id) if replacing else _Impact())
 
 
 async def approve_pairing(

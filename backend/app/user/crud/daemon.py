@@ -59,6 +59,23 @@ def insert_pairing(db: AsyncSession, pairing: DaemonPairing) -> None:
     db.add(pairing)
 
 
+async def lock_owner_pairings(
+    db: AsyncSession, owner_id: UUID, *, states: tuple[str, ...], intents: tuple[str, ...], now: datetime
+) -> list[DaemonPairing]:
+    query = (
+        select(DaemonPairing)
+        .where(
+            DaemonPairing.owner_id == owner_id,
+            DaemonPairing.state.in_(states),
+            DaemonPairing.intent.in_(intents),
+            # A purge only locks rows past their deadline, so this never waits for one.
+            DaemonPairing.expires_at > now,
+        )
+        .order_by(DaemonPairing.id)
+    )
+    return list(await db.scalars(_lock(query)))
+
+
 async def purge_expired_pairings(db: AsyncSession, cutoff: datetime) -> None:
     expired = select(DaemonPairing.id).where(DaemonPairing.expires_at < cutoff).with_for_update(skip_locked=True)
     await db.execute(delete(DaemonPairing).where(DaemonPairing.id.in_(expired)))

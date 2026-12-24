@@ -424,6 +424,29 @@ class ConnectTest(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         return form, callback_url
 
+    def test_browser_replace_asks_to_replace_the_current_pc(self) -> None:
+        paths = profile_paths('second-pc', home=self.home)
+        with FakeController() as controller:
+            process = self._start_connect(controller.origin, 'second-pc', '--replace')
+            try:
+                self._complete_browser_flow(controller, process)
+                code, _stdout, stderr = process.finish()
+                self.assertEqual(code, 0, stderr)
+            finally:
+                process.kill()
+            prepare = controller.prepare_requests[-1]
+            self.assertEqual(prepare['intent'], 'replace')
+            self.assertNotIn('known_registration', prepare)
+            self.assertNotIn('previous_request_id', prepare)
+            state = json.loads(paths.state.read_text(encoding='utf-8'))
+            self.assertEqual(set(state), {'server_origin', 'device_id', 'registration'})
+
+    def test_replace_and_resume_cannot_be_combined(self) -> None:
+        with FakeController() as controller:
+            result = self._run_cli('connect', '--server', controller.origin, '--replace', '--resume')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(controller.prepare_requests, [])
+
     def test_browser_resume_after_token_lost_uses_previous_request_id(self) -> None:
         paths = profile_paths('browser-lost', home=self.home)
         with FakeController() as controller:

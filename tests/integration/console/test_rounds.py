@@ -438,7 +438,9 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
     if loss == 'disabled':
         await issue_session_headers(isolated_db, user)
         with pytest.raises(ContractFailureError, match=r'^LAST_ADMIN_REQUIRED$') as rejected:
-            await user_access.disable_user(SessionIdentity(administrator, sid), isolated_db, administrator, uuid4())
+            await user_access.disable_user(
+                SessionIdentity(administrator, sid), isolated_db, administrator, uuid4(), review_dispatch_enabled=True
+            )
         assert rejected.value.status == 409
     async with client_for_console() as client, asyncio.timeout(12):
         created = await client.post(
@@ -469,7 +471,9 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
                 await db.execute(update(Round).where(Round.id == key).values(status='finalized'))
             elif loss == 'disabled':
                 disable = asyncio.create_task(
-                    user_access.disable_user(SessionIdentity(administrator, sid), isolated_db, user, uuid4())
+                    user_access.disable_user(
+                        SessionIdentity(administrator, sid), isolated_db, user, uuid4(), review_dispatch_enabled=True
+                    )
                 )
             else:
                 change = asyncio.create_task(
