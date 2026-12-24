@@ -5,18 +5,19 @@ import { toast } from 'sonner'
 
 import { AccountError, tabUser } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
-import { requestResult, requestRuns, roundKey, uncertain } from '@/api/rounds'
+import { refusedResend, requestResult, requestRuns, roundKey, uncertain } from '@/api/rounds'
 import type { Batch, BatchResultItem } from '@/api/schema.gen'
 import type { EnvironmentLink } from '@/domain/environment'
+import { noChange } from '@/domain/round-messages'
 
 import {
   connectionBlock,
   environmentRefusals,
   frozenNotice,
   itemReason,
-  noChange,
   profileRefusals,
   type RejectedProfile,
+  type SeenProfile,
 } from './run-rules'
 
 export interface RunRequest {
@@ -79,6 +80,26 @@ export function useRunState(user: string, round: string) {
   }
 }
 
+/** 확인 창에서 본 프로필로 새 접수 요청을 만든다. 요청 키와 TC별 키는 여기서 한 번 정한다. */
+export function newRunRequest({
+  seen,
+  items,
+  ...request
+}: Pick<RunRequest, 'roundId' | 'projectId' | 'tcKeys' | 'accountTargets'> & {
+  seen: SeenProfile
+  items: { tcId: string; expectedAttemptNo: number }[]
+}): RunRequest {
+  return {
+    ...request,
+    key: crypto.randomUUID(),
+    body: {
+      expectedProfiles: { tc: seen.ref },
+      items: items.map(({ tcId, expectedAttemptNo }) => ({ tcId, itemKey: crypto.randomUUID(), expectedAttemptNo })),
+    },
+    profile: seen.rejected,
+  }
+}
+
 function settled(items: BatchResultItem[]) {
   return items.every((item) => item.state !== 'pending')
 }
@@ -112,8 +133,7 @@ export async function sendRun(
     outcome = settled(items) ? { kind: 'settled', items } : { kind: 'unknown' }
   } catch (error) {
     // 다시 보낸 요청이 로그인·권한·빈도로 거절되면 처음 요청이 어떻게 됐는지는 여전히 모른다.
-    const stillUnknown =
-      uncertain(error) || (resend && error instanceof AccountError && [401, 403, 429].includes(error.status))
+    const stillUnknown = uncertain(error) || (resend && refusedResend(error))
     if (stillUnknown) {
       const items = tabUser() === user ? await recorded(request.key) : null
       outcome = items ? { kind: 'settled', items } : { kind: 'unknown' }
@@ -184,7 +204,7 @@ export async function presentResult(client: QueryClient, user: string, request: 
 }
 
 /** 확인 창 없이 결과를 받은 요청의 거절이다. 회차는 그대로 두고 표 위에서 알린다. */
-export function presentRefusal(client: QueryClient, user: string, request: RunRequest, code: string) {
+function presentRefusal(client: QueryClient, user: string, request: RunRequest, code: string) {
   const title =
     code === 'PROFILE_CHANGED' || code === 'PROFILE_REQUIRED'
       ? '그사이 프로필이나 모델이 바뀌었습니다. 확인하고 다시 실행하세요.'

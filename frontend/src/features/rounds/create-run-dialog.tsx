@@ -1,6 +1,6 @@
 // S5 「만들고 실행」의 확인 창이다. 회차를 만들기 전에 창에 보인 프로필이 그대로인지 확인한다.
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { tabUser } from '@/api/accounts'
 import type { EnvironmentView, RoundOption } from '@/api/schema.gen'
@@ -11,6 +11,7 @@ import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
 import { Switch } from '@/ui/switch'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { ImpactTable, Reason } from './run-parts'
 import { freshEnvironment } from './run-request'
@@ -48,14 +49,8 @@ export function CreateRunDialog({
   const [changed, setChanged] = useState(false)
   const [checking, setChecking] = useState(false)
   const busy = useRef(false)
-  const active = useRef(false)
+  const activeRef = useMountedRef()
   const title = useRef<HTMLHeadingElement>(null)
-  useLayoutEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
 
   const read = useCallback(async () => {
     const view = await freshEnvironment(client, user)
@@ -63,10 +58,10 @@ export function CreateRunDialog({
   }, [client, user, choice])
   const load = useCallback(async () => {
     const next = await read()
-    if (!active.current) return
+    if (!activeRef.current) return
     setFailed(!next)
     if (next) setSnapshot(next)
-  }, [read])
+  }, [activeRef, read])
   const started = useRef(false)
   useEffect(() => {
     if (started.current) return
@@ -94,7 +89,7 @@ export function CreateRunDialog({
     setChecking(true)
     try {
       const latest = await read()
-      if (!active.current || tabUser() !== user) return
+      if (!activeRef.current || tabUser() !== user) return
       if (!latest) {
         setFailed(true)
         return
@@ -110,7 +105,7 @@ export function CreateRunDialog({
       confirm({ tcIds: included.map((tc) => tc.tcId), seen })
     } finally {
       busy.current = false
-      if (active.current) setChecking(false)
+      if (activeRef.current) setChecking(false)
     }
   }
 

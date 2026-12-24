@@ -1,9 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
 import { chooseRunProfile, type detail, uncertain } from '@/api/rounds'
 import { useEnvironment } from '@/domain/environment-context'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { rereadEnvironment } from './run-request'
 
@@ -14,13 +15,7 @@ export function useProfileSave(user: string, roundId: string, config: ReturnType
   const client = useQueryClient()
   const { reloadSession } = useEnvironment()
   const [state, setState] = useState<SaveState>({ status: 'idle' })
-  const active = useRef(false)
-  useLayoutEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
+  const active = useMountedRef()
 
   async function save(value: string | null) {
     if (state.status === 'saving' || tabUser() !== user) return

@@ -20,7 +20,6 @@ export type Profile = SavedProfile | UnsetProfile
 /** 「TC 실행 기본」을 고른 선택지의 값이다. 서버에는 null로 보낸다. */
 export const builtinValue = 'default'
 
-export const noChange = '회차를 변경할 권한이 없습니다.'
 export const frozenNotice = '그사이 회차가 확정되어 실행하지 않았습니다.'
 /** 다시 읽으면 새 프로필 값을 보게 되는 거절이다. */
 export const profileRefusals = new Set(['PROFILE_CHANGED', 'PROFILE_UNAVAILABLE', 'PROFILE_REQUIRED'])
@@ -56,7 +55,7 @@ export interface RunBlock {
   profile: boolean
 }
 
-export function profileName(profile: Profile) {
+function profileName(profile: Profile) {
   return profile.kind === 'custom' ? profile.value.name : builtinName
 }
 
@@ -165,7 +164,7 @@ export interface RejectedProfile {
   reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh' | null
 }
 
-export function rejectedProfile(profile: Profile & { value: NonNullable<Profile['value']> }): RejectedProfile {
+function rejectedProfile(profile: Profile & { value: NonNullable<Profile['value']> }): RejectedProfile {
   const { provider, model, reasoningEffort } = profile.value
   return { profileId: profile.profileId, name: profileName(profile), provider, model, reasoningEffort }
 }
@@ -232,7 +231,9 @@ export function runBlock(view: EnvironmentView, choice: string | null, accountTa
   return accountBlock(accountTargets) ?? connectionBlock(view) ?? profileBlock(view, choice)
 }
 
-/** 사유 뒤에 붙이는 다음 행동이다. 고를 수 있는 다른 프로필이 있어야 한다. */
+export const otherProfileHint = ' 「내 회차 프로필」에서 다른 프로필을 고르세요.'
+
+/** `otherProfileHint`를 붙일 수 있는지다. 고를 수 있는 다른 프로필이 있어야 한다. */
 export function hasOtherProfile(view: EnvironmentView, choice: string | null) {
   const current = chosenProfile(view, choice)?.profileId
   return runProfiles(view).some((profile) => profile.profileId !== current && usable(profile))

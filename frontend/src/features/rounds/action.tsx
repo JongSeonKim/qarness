@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { modifyRound, options, roundKey, uncertain } from '@/api/rounds'
-import type { AddCases, ReplaceAssignees, RoundView } from '@/api/schema.gen'
+import { modifyRound, options, refusedResend, type RoundDetailRow, roundKey, uncertain } from '@/api/rounds'
+import type { AddCases, ReplaceAssignees } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
@@ -14,24 +15,19 @@ import { Picker } from './picker'
 import { Loading, Refusal, type Scope } from './screen'
 import { toggle } from './search'
 
-type Row = RoundView & { canWriteRounds: boolean }
 type Props = Scope & {
   kind: 'cases' | 'team'
   frozen: boolean
   freeze: () => void
-  row: Row
-  refresh: () => Promise<{ data?: Row; isError: boolean }>
+  row: RoundDetailRow
+  refresh: () => Promise<{ data?: RoundDetailRow; isError: boolean }>
 }
 interface Retry {
   body: AddCases | ReplaceAssignees
   key: string
 }
-function reason(row: Row) {
-  return row.phase === 'finalized'
-    ? '확정된 회차는 변경할 수 없습니다.'
-    : !row.canWriteRounds
-      ? '회차를 변경할 권한이 없습니다.'
-      : ''
+function reason(row: RoundDetailRow) {
+  return row.phase === 'finalized' ? '확정된 회차는 변경할 수 없습니다.' : !row.canWriteRounds ? noChange : ''
 }
 export function RoundAction(props: Props) {
   const { row, kind } = props
@@ -118,7 +114,7 @@ function Editor({
   const busy = useRef(false)
   const guidance = useId()
   const title = useRef<HTMLHeadingElement>(null)
-  const lock = reason(row) || (query.data && !query.data.canWriteRounds ? '회차를 변경할 권한이 없습니다.' : '')
+  const lock = reason(row) || (query.data && !query.data.canWriteRounds ? noChange : '')
   const original = base.assignees.map((a) => a.userId)
   const added = ids.filter((id) => !original.includes(id)).length
   const removed = original.filter((id) => !ids.includes(id)).length
@@ -195,7 +191,7 @@ function Editor({
       )
     } catch (error) {
       if (!active.current || tabUser() !== user) return
-      if (uncertain(error) || (retry && error instanceof AccountError && [401, 403, 429].includes(error.status))) {
+      if (uncertain(error) || (retry && refusedResend(error))) {
         refreshOnCancel.current = true
         setRetry(request)
         if (error instanceof AccountError && error.status === 403) {
