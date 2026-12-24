@@ -186,17 +186,6 @@ test('새 탭의 암호 변경 안내는 명시적으로 로그아웃할 때만 
   expect(end).toHaveBeenCalledTimes(1)
 })
 
-test('탭 ID가 없는 새 탭이 일반 세션을 처음 읽으면 계정 ID를 탭에 저장한다', async () => {
-  sessionStorage.clear()
-  server.use(
-    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
-    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
-  )
-  showRoute('/admin/users')
-  expect(await screen.findByRole('table', { name: '사용자' })).toBeVisible()
-  expect(tabUser()).toBe(adminId)
-})
-
 test('만료로 탭 ID를 지운 뒤 다른 탭에서 다른 계정으로 로그인하면 이 페이지는 다시 저장하지 않는다', async () => {
   const otherUser: CurrentUser = { ...fullAdmin, id: memberId, email: 'other@example.org' }
   let meCalls = 0

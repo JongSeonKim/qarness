@@ -14,6 +14,7 @@ import { makeRouter } from '@/app/router'
 import { environmentHandler } from '@/test/environment'
 import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
+import { approvalProgress } from '@/test/pairing'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -85,17 +86,8 @@ function setClipboard(value: unknown) {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value })
 }
 
-function progress(phase: ApprovalProgress['phase']): ApprovalProgress {
-  return {
-    phase,
-    kind: 'initial',
-    name: '모의 · default',
-    replaces: null,
-    previousName: null,
-    expiresAt: null,
-    generation: 1,
-    reason: null,
-  }
+function progress(phase: ApprovalProgress['phase']) {
+  return approvalProgress({ phase, expiresAt: null, generation: 1 })
 }
 
 function topicLinks() {

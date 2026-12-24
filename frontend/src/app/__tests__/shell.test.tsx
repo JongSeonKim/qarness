@@ -9,8 +9,9 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 
-import type { ContractError, CurrentUser, EnvironmentView } from '@/api/schema.gen'
+import type { ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
 
@@ -35,41 +36,13 @@ const member: CurrentUser = {
   allProjectsAccess: false,
   adminCounts: null,
 }
-const provider: EnvironmentView['providers']['codex'] = {
-  cliVersion: null,
-  revision: 0,
-  enabled: true,
-  installation: 'unknown',
-  login: 'unknown',
-  quota: 'unknown',
-  roles: { tc: 'unknown', review: 'unknown' },
-  models: [],
-  checkedAt: null,
-}
-const environment: EnvironmentView = {
-  connection: 'none',
-  deviceId: null,
-  generation: 0,
-  lastSeenAt: null,
-  history: [],
-  version: 1,
-  updateReason: null,
-  reviewHeld: false,
-  pendingPairing: null,
-  setupCompletedAt: null,
-  slots: null,
-  tcExecution: { state: 'blocked', reason: 'not_connected' },
-  providers: { codex: provider, claude: provider },
-  profiles: [],
-}
-
 const server = setupServer(
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json([])),
   http.get(endpoint('/admin/projects'), () => HttpResponse.json([])),
-  http.get(endpoint('/me/daemon'), () => HttpResponse.json(environment)),
+  environmentHandler,
   http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
   http.get(endpoint('/users'), () => HttpResponse.json([])),
   http.get('*/settings/help', () => HttpResponse.html(helpHtml)),

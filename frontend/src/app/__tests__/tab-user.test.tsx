@@ -1,17 +1,16 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { AccountError, login, logout, me, resetTabUserPage, tabUser } from '@/api/accounts'
 import type { ContractError, CurrentUser, LoginResult } from '@/api/schema.gen'
-import { makeRouter } from '@/app/router'
+import { refusal } from '@/test/contract-error'
 import { environmentHandler } from '@/test/environment'
+import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const tabUserKey = 'qarness-web:tab-user'
@@ -165,14 +164,7 @@ test.each(restoredScenarios)(
     if (scenario.stored) sessionStorage.setItem(tabUserKey, ids[scenario.stored])
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     client.setQueryData(['console-session'], { state: 'full', user: users[scenario.displayed] })
-    const router = makeRouter(createMemoryHistory({ initialEntries: ['/'] }))
-    render(
-      <StrictMode>
-        <QueryClientProvider client={client}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </StrictMode>,
-    )
+    renderRoute('/', client)
     expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
     const firstProjectCalls = projectCalls
     await act(async () => {
@@ -200,10 +192,7 @@ test('새로 고친 페이지는 지웠음 표시를 풀고 다음 일반 세션
   server.use(
     http.get(endpoint('/me'), () => {
       if (!signedIn) {
-        return HttpResponse.json<ContractError>(
-          { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
-          { status: 401 },
-        )
+        return refusal('SESSION_EXPIRED', 401)
       }
       return HttpResponse.json(users.B)
     }),
@@ -211,17 +200,7 @@ test('새로 고친 페이지는 지웠음 표시를 풀고 다음 일반 세션
   )
   resetTabUserPage()
   sessionStorage.setItem(tabUserKey, ids.A)
-  function renderPage() {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const router = makeRouter(createMemoryHistory({ initialEntries: ['/'] }))
-    render(
-      <StrictMode>
-        <QueryClientProvider client={client}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </StrictMode>,
-    )
-  }
+  const renderPage = () => renderRoute('/', new QueryClient({ defaultOptions: { queries: { retry: false } } }))
   renderPage()
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(tabUser()).toBeNull()
