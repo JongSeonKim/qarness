@@ -1246,20 +1246,21 @@ test.each([
 
 const turnOff = '연결은 끊겼지만 실행하던 작업이 계속 돌 수 있습니다.'
 
+/** 다른 PC로 바꾸는 요청을 PC가 로그인까지 마친 상태다. */
+function replaced(phase: 'connecting' | 'activated' | 'reconnect_required') {
+  return progress({
+    phase,
+    kind: 'replacement',
+    replaces: 'other_device',
+    previousName: 'QA-MacBook',
+    expiresAt: null,
+    generation: 2,
+  })
+}
+
 test('다른 PC로 바꾼 뒤의 안내는 홈과 실행 환경에 닫을 때까지 남고 닫으면 제목으로 초점을 옮긴다', async () => {
   server.use(
-    http.get(pairingPath, () =>
-      HttpResponse.json(
-        progress({
-          phase: 'connecting',
-          kind: 'replacement',
-          replaces: 'other_device',
-          previousName: 'QA-MacBook',
-          expiresAt: null,
-          generation: 2,
-        }),
-      ),
-    ),
+    http.get(pairingPath, () => HttpResponse.json(replaced('connecting'))),
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
   )
   const first = showRoute(`/daemon/connect?request=${requestId}`)
@@ -1286,18 +1287,7 @@ test.each([
   '처리한 적 없는 브라우저에서 끝난 교체 요청(%s)을 열면 이전 PC 안내를 남기지 않는다',
   async (phase, path, title) => {
     server.use(
-      http.get(pairingPath, () =>
-        HttpResponse.json(
-          progress({
-            phase,
-            kind: 'replacement',
-            replaces: 'other_device',
-            previousName: 'QA-MacBook',
-            expiresAt: null,
-            generation: 2,
-          }),
-        ),
-      ),
+      http.get(pairingPath, () => HttpResponse.json(replaced(phase))),
       http.get(endpoint('/projects'), () => HttpResponse.json([])),
     )
     const { router } = showRoute(`/daemon/connect?request=${requestId}`)
@@ -1314,14 +1304,7 @@ test('승인한 탭은 실행 환경으로 떠날 때도 이전 PC 안내를 남
     http.get(pairingPath, () =>
       HttpResponse.json(
         approved
-          ? progress({
-              phase: 'reconnect_required',
-              kind: 'replacement',
-              replaces: 'other_device',
-              previousName: 'QA-MacBook',
-              expiresAt: null,
-              generation: 2,
-            })
+          ? replaced('reconnect_required')
           : prompt({ kind: 'replacement', replaces: 'other_device', previousDevice: previousDevice('QA-MacBook') }),
       ),
     ),
@@ -1438,14 +1421,7 @@ test('끝난 요청의 주소를 다시 열면 화면만 옮기고 연결 알림
     http.get(pairingPath, () =>
       HttpResponse.json(
         finished
-          ? progress({
-              phase: 'activated',
-              kind: 'replacement',
-              replaces: 'other_device',
-              previousName: 'QA-MacBook',
-              expiresAt: null,
-              generation: 2,
-            })
+          ? replaced('activated')
           : prompt({
               kind: 'replacement',
               replaces: 'other_device',
@@ -1457,10 +1433,10 @@ test('끝난 요청의 주소를 다시 열면 화면만 옮기고 연결 알림
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
     http.get(endpoint('/me/daemon'), () => HttpResponse.json(connectedEnvironment)),
   )
-  const forms = approvals(() => HttpResponse.json(approvedResult))
+  const bodies = approvals(() => HttpResponse.json(approvedResult))
   const approving = showRoute(`/daemon/connect?request=${requestId}`)
   await approving.input.click(await screen.findByRole('button', { name: '바꾸기' }))
-  await waitFor(() => expect(forms).toHaveLength(1))
+  await waitFor(() => expect(bodies).toHaveLength(1))
   approving.view.unmount()
 
   // 콜백에서 돌아온 새 문서가 곧바로 연결 완료를 읽는다.
