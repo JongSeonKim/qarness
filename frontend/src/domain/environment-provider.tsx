@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { isAccessBlockedQuery } from '@/api/access-blocked'
 import { AccountError, isSessionFailure, isUnreachable } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
+import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 import { EnvironmentContext } from './environment-context'
 
@@ -13,13 +14,28 @@ const refreshInterval = 15_000
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener)
 const isOnline = () => onlineManager.isOnline()
 
+interface Written {
+  profile: SavedProfile
+  /** 저장할 때 읽어 둔 값의 시각이다. */
+  readAt: number
+}
+
+function withWritten(view: EnvironmentView, written: Written[]): EnvironmentView {
+  if (written.length === 0) return view
+  const profiles = new Map(view.profiles.map((profile) => [profile.profileId, profile]))
+  for (const { profile } of written) profiles.set(profile.profileId, profile)
+  return { ...view, profiles: [...profiles.values()] }
+}
+
 export function EnvironmentProvider({
   userId,
   onSessionLost,
+  reloadSession,
   children,
 }: {
   userId: string
   onSessionLost: () => void
+  reloadSession: () => Promise<string | null>
   children: ReactNode
 }) {
   const client = useQueryClient()
@@ -85,6 +101,22 @@ export function EnvironmentProvider({
   const unavailable = error instanceof AccountError && error.code === 'UNAVAILABLE' && error.answered
   const hidden = unavailable || isAccessBlockedQuery(client, options.queryKey)
 
+  // 저장은 됐는데 다시 읽지 못했으면 읽어 둔 값이 저장 전 것이다. 그 뒤에 읽기에 성공하면 서버 값만 쓴다.
+  const [written, setWritten] = useState<Written[]>([])
+  function remember(profile: SavedProfile) {
+    const readAt = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
+    setWritten((current) => [
+      ...current.filter((item) => item.readAt === readAt && item.profile.profileId !== profile.profileId),
+      { profile, readAt },
+    ])
+  }
+  const view =
+    query.data &&
+    withWritten(
+      query.data,
+      written.filter((item) => item.readAt === query.dataUpdatedAt),
+    )
+
   async function retry() {
     if (retrying || answered) return
     setRetrying(true)
@@ -99,7 +131,7 @@ export function EnvironmentProvider({
     <EnvironmentContext
       value={{
         userId,
-        view: hidden ? undefined : query.data,
+        view: hidden ? undefined : view,
         error,
         pending: query.isPending && !rereading,
         disconnected,
@@ -107,6 +139,8 @@ export function EnvironmentProvider({
         reconnecting: answered || (disconnected && retrying),
         asOf: query.dataUpdatedAt,
         retry: () => void retry(),
+        reloadSession,
+        remember,
       }}
     >
       {children}

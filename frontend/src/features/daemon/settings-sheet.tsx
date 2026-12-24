@@ -4,6 +4,7 @@ import { type ReactNode, useRef } from 'react'
 
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { Button } from '@/ui/button'
+import { lockedButtonClass } from '@/ui/form'
 import { Sheet, SheetContent, SheetTitle } from '@/ui/sheet'
 
 import { sheetNoticeId } from './sheet-route'
@@ -38,9 +39,11 @@ export function SettingsSheet({
           const target = document.getElementById(returnFocusId) ?? document.getElementById(fallbackFocusId)
           target?.focus()
         }}
+        // Esc는 맨 위 창 하나만 닫는다. 확인 창이 위에 있으면 시트는 그대로 둔다.
         // 한글을 조합하는 중의 Esc는 조합을 거두는 키다.
         onEscapeKeyDown={(event) => {
-          if (event.isComposing) event.preventDefault()
+          if (event.isComposing || document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
+            event.preventDefault()
         }}
       >
         {children}
@@ -49,7 +52,21 @@ export function SettingsSheet({
   )
 }
 
-export function SheetHead({ icon: Icon, title, onClose }: { icon: LucideIcon; title: string; onClose: () => void }) {
+export function SheetHead({
+  icon: Icon,
+  title,
+  locked = false,
+  covered = false,
+  onClose,
+}: {
+  icon: LucideIcon
+  title: string
+  /** 저장 중이라 닫지 않는다. */
+  locked?: boolean
+  /** 위에 확인 창이 있다. 끊김은 그 창의 안내만 읽힌다. */
+  covered?: boolean
+  onClose: () => void
+}) {
   return (
     <>
       <header className="flex shrink-0 items-center justify-between gap-2 p-[15px]">
@@ -63,11 +80,19 @@ export function SheetHead({ icon: Icon, title, onClose }: { icon: LucideIcon; ti
             {title}
           </SheetTitle>
         </div>
-        <Button variant="ghost" size="icon-sm" type="button" aria-label="닫기" onClick={onClose}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          type="button"
+          aria-label="닫기"
+          aria-disabled={locked}
+          className={lockedButtonClass}
+          onClick={onClose}
+        >
           <XIcon aria-hidden="true" />
         </Button>
       </header>
-      <ConnectionNotice id={sheetNoticeId} className="mx-[19px] mt-0 mb-2" />
+      <ConnectionNotice id={sheetNoticeId} silent={covered} className="mx-[19px] mt-0 mb-2" />
     </>
   )
 }

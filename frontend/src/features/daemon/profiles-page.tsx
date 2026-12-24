@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { ChevronRightIcon, SlidersHorizontalIcon } from 'lucide-react'
-import { type MouseEvent, useState } from 'react'
+import { type MouseEvent, useRef, useState } from 'react'
 
 import type { EnvironmentView, SavedProfile, UnsetProfile } from '@/api/schema.gen'
 import { effortLabels, profileStatus, providerLabels } from '@/domain/environment'
@@ -159,11 +159,16 @@ function ProfileSheet({ view, selected }: { view: EnvironmentView; selected?: st
   // 저장 시각은 응답에 없어 이 화면에서 저장한 때를 적는다.
   const [savedAt, setSavedAt] = useState<Record<string, string>>({})
   const [created, setCreated] = useState<string | null>(null)
+  // 새로 만든 직후의 초점은 한 번만 옮긴다. 닫았다가 다시 열면 시트 제목에 둔다.
+  if (!selected && created !== null) setCreated(null)
+  const sending = useRef(false)
 
   return (
     <SettingsSheet
       open={!!selected}
-      onClose={() => route.close()}
+      onClose={() => {
+        if (!sending.current) route.close()
+      }}
       returnFocusId={shown === 'new' ? 'profile-new' : `profile-row-${shown}`}
       fallbackFocusId="profile-search"
     >
@@ -175,6 +180,9 @@ function ProfileSheet({ view, selected }: { view: EnvironmentView; selected?: st
           gone={shown !== 'new' && !found}
           savedAt={shown ? savedAt[shown] : undefined}
           focusStatus={created === shown}
+          onSending={(value) => {
+            sending.current = value
+          }}
           route={route}
           onSaved={(profileId) => {
             setSavedAt((current) => ({ ...current, [profileId]: new Date().toISOString() }))

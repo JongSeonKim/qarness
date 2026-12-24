@@ -28,7 +28,7 @@ import { Textarea } from '@/ui/textarea'
 
 import { profileLabel } from './profile-label'
 import { SheetBody, SheetFooter, SheetHead } from './settings-sheet'
-import { sheetNoticeId, type useSheetRoute } from './sheet-route'
+import { confirmNoticeId, sheetNoticeId, type useSheetRoute } from './sheet-route'
 import { refusalCode, unansweredWrite, useSettingsWrite, writeProblem } from './use-settings-write'
 
 interface Values {
@@ -96,6 +96,7 @@ export function ProfileEditor({
   savedAt,
   focusStatus,
   route,
+  onSending,
   onSaved,
 }: {
   view: EnvironmentView
@@ -104,15 +105,19 @@ export function ProfileEditor({
   gone: boolean
   savedAt: string | undefined
   focusStatus: boolean
+  /** 저장이나 삭제를 보내는 동안 시트를 닫지 않게 알린다. */
+  onSending: (sending: boolean) => void
   route: ReturnType<typeof useSheetRoute>
   onSaved: (profileId: string) => void
 }) {
-  const { disconnected } = useEnvironment()
+  const { disconnected, remember } = useEnvironment()
   const { send, reread, stale } = useSettingsWrite()
   const id = useId()
   const formId = `${id}-form`
   const reasonId = `${id}-reason`
   const nameErrorId = `${id}-name-error`
+  const reportId = `${id}-report`
+  const confirmReasonId = `${id}-confirm-reason`
   const effortNoteId = `${id}-effort-note`
   const kind = profile?.kind ?? 'custom'
   const custom = kind === 'custom'
@@ -213,7 +218,16 @@ export function ProfileEditor({
   }
   const reason = blockReason()
   const blocked = reason !== null
-  const handleKeyDown = useSaveShortcut(saving || blocked)
+  const handleKeyDown = useSaveShortcut(saving || blocked || gone)
+
+  function close() {
+    if (!sending.current) route.close()
+  }
+
+  function mark(value: boolean) {
+    sending.current = value
+    onSending(value)
+  }
 
   /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
   async function refuse(error: unknown, rebase: boolean) {
@@ -226,10 +240,12 @@ export function ProfileEditor({
       nameInput.current?.focus()
       return
     }
-    const conflict = code === 'STALE_REVISION'
+    const current = next?.profiles.find((item) => item.profileId === profile?.profileId)
+    // PC가 바뀐 사이 다른 곳에서 저장도 했으면 리비전 충돌처럼 최신 값을 보인다.
+    const overtaken = code === 'STALE_GENERATION' && (current?.revision ?? 0) > base.revision
+    const conflict = code === 'STALE_REVISION' || overtaken
     // 최신 값을 보인 뒤에 다시 누르면 지금 리비전과 PC를 보고 저장한다.
     if (rebase && next && (conflict || code === 'STALE_GENERATION')) {
-      const current = next.profiles.find((item) => item.profileId === profile?.profileId)
       setDraft({
         values,
         base: {
@@ -240,7 +256,10 @@ export function ProfileEditor({
         },
       })
     }
-    setFailure({ text: problemText(code), conflict })
+    const text = overtaken
+      ? '연결된 PC가 바뀌었고 다른 곳에서 먼저 저장했습니다. 입력은 그대로 있습니다. 최신 값을 확인한 뒤 다시 저장하세요.'
+      : problemText(code)
+    setFailure({ text, conflict })
   }
 
   function problemText(code: string | null) {
@@ -274,7 +293,7 @@ export function ProfileEditor({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (sending.current) return
+    if (sending.current || gone) return
     if (disconnected) {
       document.getElementById(sheetNoticeId)?.focus()
       return
@@ -289,7 +308,7 @@ export function ProfileEditor({
     const settings = { provider: values.provider, model: values.model, reasoningEffort: values.effort }
     const value = custom ? { ...settings, name, memo: values.memo } : settings
     const target = { deviceId: base.deviceId, generation: base.generation }
-    sending.current = true
+    mark(true)
     setSaving(true)
     setFailure(null)
     setNameError(null)
@@ -299,6 +318,13 @@ export function ProfileEditor({
           ? updateProfile(profile.profileId, { ...target, expectedRevision: base.revision, value }, key)
           : createProfile({ ...target, value: { ...settings, name, memo: values.memo } }, key),
       )
+      if (!stale())
+        remember({
+          profileId: saved.profileId,
+          kind,
+          revision: saved.revision,
+          value: { ...settings, name: custom ? name : (profile?.value?.name ?? ''), memo: custom ? values.memo : '' },
+        })
       const sent = custom ? { ...values, name } : values
       setDraft({ values: sent, base: { ...target, revision: saved.revision, values: sent } })
       await reread()
@@ -310,7 +336,7 @@ export function ProfileEditor({
     } catch (error) {
       await refuse(error, true)
     } finally {
-      sending.current = false
+      mark(false)
       if (open.current) setSaving(false)
     }
   }
@@ -318,7 +344,7 @@ export function ProfileEditor({
   async function remove() {
     if (sending.current || !deleting || !profile || !deleting.deviceId) return
     if (disconnected) {
-      document.getElementById(sheetNoticeId)?.focus()
+      document.getElementById(confirmNoticeId)?.focus()
       return
     }
     if (!connected) return
@@ -327,7 +353,7 @@ export function ProfileEditor({
       generation: deleting.generation,
       expectedRevision: deleting.revision,
     }
-    sending.current = true
+    mark(true)
     setSaving(true)
     try {
       await send(['archive', profile.profileId, body], (key) => archiveProfile(profile.profileId, body, key))
@@ -358,7 +384,7 @@ export function ProfileEditor({
         setFailure({ text: problemText(code) })
       }
     } finally {
-      sending.current = false
+      mark(false)
       if (open.current) setSaving(false)
     }
   }
@@ -381,7 +407,7 @@ export function ProfileEditor({
   }
 
   // 후보에 없는 저장값은 바꾸지 않고 이유를 붙여 남긴다. 확인할 수 없으면 아무 말도 붙이지 않는다.
-  const known = connected && provider !== null && provider.installation !== 'unknown'
+  const known = connected && provider !== null && provider.installation !== 'unknown' && provider.login !== 'unknown'
   const missingSuffix = !known
     ? ''
     : provider.login === 'login_required'
@@ -393,10 +419,17 @@ export function ProfileEditor({
   const efforts: (Effort | null)[] = chosen ? [...(chosen.defaultEffort ? [null] : []), ...chosen.efforts] : []
   const current = gone ? undefined : profile
   const savedValue = current?.value
+  const report = gone ? { text: '삭제됐거나 접근할 수 없는 프로필입니다.', conflict: false } : failure
 
   return (
     <>
-      <SheetHead icon={SlidersHorizontalIcon} title={title} onClose={() => route.close()} />
+      <SheetHead
+        icon={SlidersHorizontalIcon}
+        title={title}
+        locked={saving}
+        covered={deleting !== null}
+        onClose={close}
+      />
       <SheetBody>
         {profile && (
           <p ref={status} tabIndex={-1} role="status" className={note}>
@@ -408,11 +441,10 @@ export function ProfileEditor({
             AI 검토 보류 중입니다. 저장한 설정은 보류가 풀리면 씁니다. {helpLink('review-held', '도움말 보기')}
           </p>
         )}
-        {gone && <p role="alert">삭제됐거나 접근할 수 없는 프로필입니다.</p>}
-        {failure && (
-          <div ref={failureBox} role="alert" tabIndex={-1} className="flex flex-col items-start gap-2">
-            <p>{failure.text}</p>
-            {failure.conflict && savedValue && (
+        {report && (
+          <div ref={failureBox} id={reportId} role="alert" tabIndex={-1} className="flex flex-col items-start gap-2">
+            <p>{report.text}</p>
+            {report.conflict && savedValue && (
               <>
                 <p className="text-foreground [overflow-wrap:anywhere]">
                   최신 저장값:{' '}
@@ -525,13 +557,19 @@ export function ProfileEditor({
               text={!values.model || values.effort === undefined ? '' : effortName(values.effort)}
               locked={saving || !chosen}
               describedBy={effortUnsupported ? effortNoteId : undefined}
+              // 좁은 화면에서는 단계마다 설명까지 한 줄로 줄인다.
+              contentClassName="max-[641px]:w-(--radix-select-trigger-width)"
               onChange={(next) => edit({ effort: next === 'default' ? null : (next as Effort) })}
             >
               {chosen && (
                 <SelectGroup>
                   <SelectLabel className="max-w-80 truncate">모델 · {chosen.id}</SelectLabel>
                   {efforts.map((effort) => (
-                    <SelectItem key={effort ?? 'default'} value={effort ?? 'default'}>
+                    <SelectItem
+                      key={effort ?? 'default'}
+                      value={effort ?? 'default'}
+                      className="max-[641px]:*:[span]:last:truncate"
+                    >
                       <strong>{effortName(effort)}</strong>{' '}
                       <span className="text-muted-foreground text-xs">
                         {effort ? effortDescriptions[effort] : '모델의 기본 설정 사용'}
@@ -594,7 +632,7 @@ export function ProfileEditor({
         )}
       </SheetBody>
       <SheetFooter>
-        <Button variant="outline" type="button" onClick={() => route.close()}>
+        <Button variant="outline" type="button" className={lockedButtonClass} aria-disabled={saving} onClick={close}>
           취소
         </Button>
         <Button
@@ -602,13 +640,16 @@ export function ProfileEditor({
           form={formId}
           className={lockedButtonClass}
           aria-disabled={blocked || disconnected || saving || gone}
-          aria-describedby={disconnected ? sheetNoticeId : blocked ? reasonId : undefined}
+          aria-describedby={gone ? reportId : disconnected ? sheetNoticeId : blocked ? reasonId : undefined}
         >
           저장
         </Button>
       </SheetFooter>
       <LeaveGuard dirty={dirty} onStay={route.stay} />
-      <Dialog open={deleting !== null} onOpenChange={(next) => !next && !sending.current && setDeleting(null)}>
+      <Dialog
+        open={deleting !== null && current !== undefined}
+        onOpenChange={(next) => !next && !sending.current && setDeleting(null)}
+      >
         {deleting && current && (
           <DialogContent
             aria-describedby={undefined}
@@ -623,7 +664,8 @@ export function ProfileEditor({
               </DialogTitle>
             </DialogHeader>
             <DialogBody className="text-sm leading-5">
-              <ConnectionNotice id={sheetNoticeId} className="m-0" />
+              <ConnectionNotice id={confirmNoticeId} className="m-0" />
+              {!connected && <p id={confirmReasonId}>실행 환경 연결 필요</p>}
               {deleting.message && <p role="alert">{deleting.message}</p>}
               <p>삭제하면 새 요청에서 선택할 수 없습니다. 이미 접수된 작업과 결과는 남습니다.</p>
             </DialogBody>
@@ -636,7 +678,7 @@ export function ProfileEditor({
                 type="button"
                 className={lockedButtonClass}
                 aria-disabled={!connected || disconnected || saving}
-                aria-describedby={disconnected ? sheetNoticeId : undefined}
+                aria-describedby={disconnected ? confirmNoticeId : !connected ? confirmReasonId : undefined}
                 onClick={() => void remove()}
               >
                 삭제
@@ -656,6 +698,7 @@ function Choice({
   text,
   locked,
   describedBy,
+  contentClassName,
   onChange,
   children,
 }: {
@@ -665,6 +708,7 @@ function Choice({
   text: string
   locked: boolean
   describedBy?: string
+  contentClassName?: string
   onChange: (value: string) => void
   children: ReactNode
 }) {
@@ -691,7 +735,9 @@ function Choice({
         >
           <SelectValue placeholder={placeholder}>{text}</SelectValue>
         </SelectTrigger>
-        <SelectContent position="popper">{children}</SelectContent>
+        <SelectContent position="popper" className={contentClassName}>
+          {children}
+        </SelectContent>
       </Select>
     </div>
   )

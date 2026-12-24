@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-import type { EnvironmentView } from '@/api/schema.gen'
+import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 /** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
 export const connectionNoticeId = 'server-connection-notice'
@@ -18,6 +18,10 @@ export interface EnvironmentStore {
   /** 마지막으로 읽어 온 시각이다. 읽은 적이 없으면 0이다. */
   asOf: number
   retry: () => void
+  /** 다른 탭에서 계정이 바뀌었을 수 있다. 세션을 다시 읽어 지금 계정의 ID를 돌려준다. */
+  reloadSession: () => Promise<string | null>
+  /** 방금 저장한 프로필이다. 다음에 읽기에 성공할 때까지 `view`에 이 값을 보인다. */
+  remember: (profile: SavedProfile) => void
 }
 
 export const EnvironmentContext = createContext<EnvironmentStore | null>(null)

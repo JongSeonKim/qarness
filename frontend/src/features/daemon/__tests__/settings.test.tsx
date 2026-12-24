@@ -127,7 +127,7 @@ function show(path: string) {
       </QueryClientProvider>
     </StrictMode>,
   )
-  return { input: userEvent.setup(), router }
+  return { input: userEvent.setup(), router, client }
 }
 
 const refused = (code: string) =>
@@ -228,26 +228,35 @@ test('답을 잃으면 같은 키로 다시 보내고 내용을 바꾸면 새 �
   expect(sent[2]!.key).not.toBe(sent[0]!.key)
 })
 
-test('다른 곳에서 먼저 저장하면 입력을 두고 최신 값을 보인 뒤 다시 누를 때 그 리비전으로 저장한다', async () => {
-  const sent = saves(() => {
-    view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({ name: '다른 탭 이름' }, 2)] }
-    return refused('STALE_REVISION')
-  }, saved(3))
-  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
-  const panel = await sheet('결제 재현 편집')
-  const name = panel.getByRole('textbox', { name: '프로필 이름' })
-  await input.clear(name)
-  await input.type(name, '내 이름')
-  await input.click(panel.getByRole('button', { name: '저장' }))
+test.each([
+  { code: 'STALE_REVISION', generation: 2, told: [/먼저 저장/] },
+  { code: 'STALE_GENERATION', generation: 3, told: [/PC가 바뀌었/, /먼저 저장/] },
+])(
+  '다른 곳에서 먼저 저장하면 입력을 두고 최신 값을 보인 뒤 다시 누를 때 그 리비전으로 저장한다: $code',
+  async ({ code, generation, told }) => {
+    const sent = saves(() => {
+      const profiles = [...connected.profiles.slice(0, 2), custom({ name: '다른 탭 이름' }, 2)]
+      view = { ...connected, generation, profiles }
+      return refused(code)
+    }, saved(3))
+    const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+    const panel = await sheet('결제 재현 편집')
+    const name = panel.getByRole('textbox', { name: '프로필 이름' })
+    await input.clear(name)
+    await input.type(name, '내 이름')
+    await input.click(panel.getByRole('button', { name: '저장' }))
 
-  expect(await panel.findByText(/^최신 저장값: 다른 탭 이름/)).toBeVisible()
-  expect(name).toHaveValue('내 이름')
-  expect(sent).toHaveLength(1)
+    expect(await panel.findByText(/^최신 저장값: 다른 탭 이름/)).toBeVisible()
+    for (const reason of told) expect(panel.getByRole('alert')).toHaveTextContent(reason)
+    expect(panel.getByRole('button', { name: '최신 프로필 불러오기' })).toBeVisible()
+    expect(name).toHaveValue('내 이름')
+    expect(sent).toHaveLength(1)
 
-  await input.click(panel.getByRole('button', { name: '저장' }))
-  await waitFor(() => expect(sent).toHaveLength(2))
-  expect(sent[1]!.body).toMatchObject({ expectedRevision: 2, value: { name: '내 이름' } })
-})
+    await input.click(panel.getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.body).toMatchObject({ generation, expectedRevision: 2, value: { name: '내 이름' } })
+  },
+)
 
 test('이름이 겹치면 이름 칸에 붙인다', async () => {
   saves(() => refused('PROFILE_NAME_TAKEN'))
@@ -308,7 +317,12 @@ test('저장하지 않은 편집이 있으면 닫기 전에 확인하고 머무�
   await input.type(panel.getByRole('textbox', { name: /사용 시점/ }), ' 추가')
 
   await input.keyboard('{Escape}')
-  await input.click(await screen.findByRole('button', { name: '머무르기' }))
+  await screen.findByRole('button', { name: '머무르기' })
+  // 확인 창의 Esc는 「머무르기」와 같다. 뒤의 시트와 주소는 그대로다.
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('button', { name: '머무르기' })).not.toBeInTheDocument())
+  expect(screen.getByRole('dialog', { name: '결제 재현 편집' })).toBeVisible()
+  expect(router.state.location.search).toEqual({ profile: ids.custom })
   expect(panel.getByRole('textbox', { name: /사용 시점/ })).toHaveValue('결제 오류 추가')
 
   await input.click(panel.getByRole('button', { name: '취소' }))
@@ -329,6 +343,12 @@ test('삭제하면 확인한 리비전을 보내고 시트를 닫아 검색 칸�
   )
   const { input } = show(`/environment/profiles?profile=${ids.custom}`)
   const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  await sheet('결제 재현 프로필을 삭제할까요?')
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
+  expect(screen.getByRole('dialog', { name: '결제 재현 편집' })).toBeVisible()
+
   await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
   const confirm = await sheet('결제 재현 프로필을 삭제할까요?')
   await input.click(confirm.getByRole('button', { name: '삭제' }))
@@ -375,8 +395,14 @@ test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사
       return refused('STALE_REVISION')
     }),
   )
-  const { input } = show('/environment/providers')
-  await input.click(await screen.findByRole('switch', { name: 'Codex CLI 사용' }))
+  const { input } = show('/environment/providers?provider=codex')
+  const panel = await sheet('Codex CLI')
+  await input.click(panel.getByRole('switch', { name: 'Codex CLI 사용' }))
+  await sheet('Codex CLI 사용을 끌까요?')
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
+
+  await input.click(panel.getByRole('switch', { name: 'Codex CLI 사용' }))
   const confirm = await sheet('Codex CLI 사용을 끌까요?')
   expect(sent).toHaveLength(0)
   await input.click(confirm.getByRole('button', { name: '사용 끄기' }))
@@ -384,7 +410,7 @@ test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사
   expect(await confirm.findByText(/검토 기본입니다/)).toBeVisible()
   expect(sent).toHaveLength(1)
   await input.click(confirm.getByRole('button', { name: '사용 끄기' }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
 
   expect(sent).toEqual([
     { deviceId: 'device', generation: 2, expectedRevision: 0, enabled: false, acknowledgedDefaults: ['tc'] },
@@ -408,4 +434,87 @@ test('로그인이 필요한 프로바이더는 역할을 미지원으로 적지
   expect(panel.getByText('로그인한 뒤 확인할 수 있습니다.')).toBeVisible()
   expect(panel.queryByText(/미지원/)).not.toBeInTheDocument()
   expect(panel.getByRole('link', { name: '로그인 방법' })).toHaveAttribute('href', '/settings/help#login-required')
+})
+
+test('다른 탭에서 계정이 바뀐 뒤 저장하면 그 계정의 환경을 이 계정에 섞지 않는다', async () => {
+  const other = { ...user, id: '9d1f4f0a-1111-4111-8111-111111111111', email: 'second@example.org' }
+  saves(() => {
+    server.use(http.get(endpoint('/me'), () => HttpResponse.json<CurrentUser>(other)))
+    view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({ name: '남의 프로필' })] }
+    return HttpResponse.json<ContractError>(
+      { code: 'FORBIDDEN', reason: 'FORBIDDEN', retryable: false },
+      { status: 403 },
+    )
+  })
+  const { input, client } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+
+  await waitFor(() => expect(client.getQueryData(['daemon-environment', other.id])).toBeDefined())
+  expect(JSON.stringify(client.getQueryData(['daemon-environment', user.id]) ?? null)).not.toContain('남의 프로필')
+})
+
+test('저장한 뒤 다시 읽지 못해도 방금 저장한 값을 보이고 없는 프로필로 말하지 않는다', async () => {
+  const made = '04040404-0404-4404-8404-040404040404'
+  server.use(
+    http.post(endpoint('/me/daemon/profiles'), () => {
+      server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
+      return HttpResponse.json<ProfileSaved>({ profileId: made, revision: 1 })
+    }),
+  )
+  const { input } = show('/environment/profiles?profile=new')
+  const panel = await sheet('Agent 프로필 추가')
+  await input.type(panel.getByRole('textbox', { name: '프로필 이름' }), '읽기 실패')
+  await choose(input, panel, '프로바이더', 'Codex CLI')
+  await choose(input, panel, '모델', 'mock-exec')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+
+  const after = await sheet('읽기 실패 편집')
+  expect(await after.findByText(/^저장됨 · /)).toBeVisible()
+  expect(after.getByRole('combobox', { name: '모델' })).toHaveTextContent(/^mock-exec$/)
+  expect(after.queryByText(/찾을 수 없습니다|삭제됐거나/)).not.toBeInTheDocument()
+})
+
+test('다른 곳에서 삭제된 프로필은 저장 버튼과 단축키가 요청을 보내지 않고 입력을 남긴다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const sent = saves(saved(2))
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const memo = panel.getByRole('textbox', { name: /사용 시점/ })
+  await input.type(memo, ' 추가')
+
+  view = { ...connected, profiles: connected.profiles.slice(0, 2) }
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+
+  const save = panel.getByRole('button', { name: '저장' })
+  await waitFor(() => expect(save).toHaveAccessibleDescription(/삭제/))
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  await input.click(save)
+  await input.click(memo)
+  await input.keyboard('{Control>}{Enter}{/Control}{Meta>}{Enter}{/Meta}')
+  await act(() => vi.advanceTimersByTimeAsync(1_000))
+  expect(sent).toHaveLength(0)
+  expect(memo).toHaveValue('결제 오류 추가')
+})
+
+test('강도를 보고하지 않은 모델은 고를 수 없고 모델 수에도 넣지 않는다', async () => {
+  const silent = { id: 'mock-silent', roles: codex.models[0]!.roles, efforts: [], defaultEffort: null }
+  view = { ...connected, providers: { ...connected.providers, codex: { ...codex, models: [...codex.models, silent] } } }
+  const { input, router } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('combobox', { name: '모델' }))
+
+  expect(await screen.findByRole('option', { name: /mock-exec/ })).toBeVisible()
+  expect(screen.queryByRole('option', { name: /mock-silent/ })).not.toBeInTheDocument()
+  await input.keyboard('{Escape}')
+  await act(() => router.navigate({ to: '/environment/providers' }))
+  expect(await screen.findByText(/모델 1개/)).toBeVisible()
+})
+
+test('로그인 상태를 모르면 저장한 모델을 「현재 사용 불가」로 바꾸지 않는다', async () => {
+  view = { ...connected, providers: { ...connected.providers, codex: { ...codex, login: 'unknown', models: [] } } }
+  show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+
+  expect(panel.getByRole('combobox', { name: '모델' })).toHaveTextContent(/^mock-exec$/)
 })

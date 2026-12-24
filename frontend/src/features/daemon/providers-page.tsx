@@ -8,7 +8,7 @@ import type { EnvironmentView, ProviderView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { providerLabels, type ProviderName } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
-import type { Role } from '@/domain/model-options'
+import { modelOptions, type Role } from '@/domain/model-options'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
@@ -16,13 +16,14 @@ import { Switch } from '@/ui/switch'
 
 import { EnvironmentFrame } from './environment-frame'
 import { ProviderMark, ProviderSheet } from './provider-sheet'
-import { sheetNoticeId, sheetState } from './sheet-route'
+import { confirmNoticeId, sheetNoticeId, sheetState } from './sheet-route'
 import { refusalCode, useSettingsWrite, writeProblem } from './use-settings-write'
 
 const providerNames: ProviderName[] = ['claude', 'codex']
 
 const offlineId = 'providers-offline'
 const sheetOfflineId = 'provider-sheet-offline'
+const dialogOfflineId = 'provider-confirm-offline'
 const inUse = '참조 중인 작업이 있어 끌 수 없습니다. 작업이 끝난 뒤 다시 시도하세요.'
 const changed = '상태가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.'
 
@@ -63,7 +64,9 @@ function summary(provider: ProviderView) {
   if (provider.installation === 'unknown') return '확인할 수 없음'
   if (provider.login === 'login_required') return '로그인 필요'
   if (provider.login === 'unknown') return `${provider.cliVersion} · 로그인 확인할 수 없음`
-  return `${provider.cliVersion} · 모델 ${provider.models.length}개`
+  if (!provider.enabled) return `${provider.cliVersion} · 프로바이더가 꺼져 있습니다`
+  // 상세의 「사용 가능한 모델」과 같은, 고를 수 있는 모델의 수다.
+  return `${provider.cliVersion} · 모델 ${modelOptions(provider, ['tc', 'review']).length}개`
 }
 
 export function ProvidersPage({ selected }: { selected?: string }) {
@@ -105,6 +108,10 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
       const message = code === 'PROVIDER_IN_USE' ? inUse : code === 'STALE_REVISION' ? changed : writeProblem(code)
       if (code === 'PROVIDER_IN_USE') {
         setDialog({ ...target, message, refused: true })
+      } else if (latest?.providers[id].enabled === enabled) {
+        // 다른 곳에서 이미 바꿨다. 다시 누르면 거꾸로 바뀐다.
+        setDialog(null)
+        toast(`${providerLabels[id]} 사용이 이미 ${enabled ? '켜져' : '꺼져'} 있습니다.`)
       } else if (latest?.deviceId && !enabled && latest.providers[id].enabled) {
         // 끄려던 대상이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
         setDialog(confirmationOf(latest, id, message))
@@ -185,6 +192,8 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
         view={view}
         selected={selected}
         offlineId={sheetOfflineId}
+        saving={busy !== null}
+        covered={dialog !== null}
         renderSwitch={(id) => renderSwitch(id, true)}
       />
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && !sending.current && setDialog(null)}>
@@ -204,7 +213,8 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
               </DialogTitle>
             </DialogHeader>
             <DialogBody className="text-sm leading-5">
-              <ConnectionNotice id={sheetNoticeId} className="m-0" />
+              <ConnectionNotice id={confirmNoticeId} className="m-0" />
+              {!connected && !dialog.refused && <p id={dialogOfflineId}>실행 환경 연결 필요</p>}
               {dialog.message && <p role="alert">{dialog.message}</p>}
               {!dialog.refused && (
                 <>
@@ -227,9 +237,9 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
                   type="button"
                   className={lockedButtonClass}
                   aria-disabled={!connected || disconnected || busy !== null}
-                  aria-describedby={disconnected ? sheetNoticeId : undefined}
+                  aria-describedby={disconnected ? confirmNoticeId : !connected ? dialogOfflineId : undefined}
                   onClick={() => {
-                    if (disconnected) document.getElementById(sheetNoticeId)?.focus()
+                    if (disconnected) document.getElementById(confirmNoticeId)?.focus()
                     else if (connected) void apply(dialog.provider, dialog, false, true)
                   }}
                 >

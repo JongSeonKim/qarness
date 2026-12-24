@@ -7,6 +7,7 @@ import { effortLabels, providerLabels, type ProviderName } from '@/domain/enviro
 import { modelOptions } from '@/domain/model-options'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
+import { lockedButtonClass } from '@/ui/form'
 import { SectionCard } from '@/ui/section-card'
 
 import { profileLabel } from './profile-label'
@@ -164,11 +165,17 @@ export function ProviderSheet({
   view,
   selected,
   offlineId,
+  saving,
+  covered,
   renderSwitch,
 }: {
   view: EnvironmentView
   selected?: string
   offlineId: string
+  /** 켜고 끄기를 보내는 중이다. 그동안은 닫지 않는다. */
+  saving: boolean
+  /** 위에 확인 창이 있다. */
+  covered: boolean
   renderSwitch: (provider: ProviderName) => ReactNode
 }) {
   const route = useSheetRoute('/environment/providers')
@@ -176,17 +183,22 @@ export function ProviderSheet({
   const [shown, setShown] = useState(selected)
   if (selected && selected !== shown) setShown(selected)
   const id = shown === 'claude' || shown === 'codex' ? shown : null
+  const close = () => {
+    if (!saving) route.close()
+  }
   return (
     <SettingsSheet
       open={!!selected}
-      onClose={() => route.close()}
+      onClose={close}
       returnFocusId={`provider-detail-${shown}`}
       fallbackFocusId="provider-detail-claude"
     >
       <SheetHead
         icon={PlugIcon}
         title={id ? providerLabels[id] : '프로바이더를 찾을 수 없습니다'}
-        onClose={() => route.close()}
+        locked={saving}
+        covered={covered}
+        onClose={close}
       />
       <SheetBody>
         {id ? (
@@ -196,7 +208,7 @@ export function ProviderSheet({
         )}
       </SheetBody>
       <SheetFooter>
-        <Button variant="outline" type="button" onClick={() => route.close()}>
+        <Button variant="outline" type="button" className={lockedButtonClass} aria-disabled={saving} onClick={close}>
           닫기
         </Button>
       </SheetFooter>
