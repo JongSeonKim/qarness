@@ -51,6 +51,7 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.RequestRunsWrite',
     'backend.app.console.api.authorized_writes.CancelRunWrite',
     'backend.app.console.api.authorized_writes.StopRunWrite',
+    'backend.app.console.api.authorized_writes.CleanUpRunWrite',
     'backend.app.console.api.authorized_writes.RoundWrite',
     'backend.app.console.api.authorized_writes.AuthorKeyWrite',
     'backend.app.console.api.authorized_writes.ProposalDecisionWrite',

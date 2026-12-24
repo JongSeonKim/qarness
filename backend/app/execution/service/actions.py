@@ -1,4 +1,4 @@
-"""Apply a person's cancel or stop request, and record a PC's acknowledgement of a stop."""
+"""Apply a person's request to cancel, stop or clean up a run, and record a PC's acknowledgement of a stop."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -55,6 +55,15 @@ class StopResult:
     pending_evidence: int | None
     changes: Changes
     notice: CancelNotice | None
+
+
+@dataclass(frozen=True, slots=True)
+class CleanupResult:
+    run_id: UUID
+    recorded_at: datetime
+    preserved_count: int
+    exit_confirmed_at: datetime | None
+    changes: Changes
 
 
 def _notice(found: Any, assignment: Any) -> CancelNotice | None:
@@ -164,6 +173,69 @@ async def request_stop(
         pending_evidence=display.pending_evidence,
         changes=Changes(runs=[RunChange(found.project_id, run.id, version)]),
         notice=_notice(found, assignment),
+    )
+
+
+async def record_cleanup(
+    db: AsyncSession,
+    run_id: UUID,
+    *,
+    expected_attempt_no: int,
+    actor_id: UUID,
+    reason: str | None,
+    connection: str,
+    now: datetime,
+) -> CleanupResult:
+    """End a running attempt without its PC: release the server's slot and close the offer against later reports.
+
+    The PC's own slot is not touched. Evidence registered by now is what the run keeps.
+    """
+    initial = await actions_crud.target(db, run_id)
+    if initial is None:
+        raise ContractFailureError('NOT_FOUND')
+    await rounds.lock_for_request(db, initial.project_id, initial.round_id, changes_round=True)
+    found = await actions_crud.target(db, run_id)
+    if found is None:
+        raise ContractFailureError('NOT_FOUND')
+    run = await actions_crud.lock_run(db, run_id)
+    assert run is not None
+    job = await actions_crud.lock_job(db, found.job_id)
+    assert job is not None
+    assignment = await actions_crud.lock_open_assignment(db, found.job_id)
+    _, termination = await actions_crud.launch_state(db, job.id)
+    outcome = action_rules.judge_action(
+        'cleanup',
+        status=run.status,
+        attempt_matches=run.attempt == expected_attempt_no,
+        stop_requested=False,
+        cleanable=action_rules.cleanup_allowed(connection=connection, termination=termination),
+    )
+    if outcome != 'accept':
+        raise ContractFailureError(outcome)
+    if assignment is not None:
+        await dispatch_crud.release_occupancy(db, job.id, assignment.no, now)
+        await dispatch_crud.close_assignment(db, job.id, assignment.no, now, closed_by='server')
+    preserved = await artifacts_crud.count_evidence(db, run.id)
+    # Already over for the next attempt when the PC confirmed the exit or its registration ended.
+    over = termination == 'confirmed' or connection == 'disconnected'
+    version = await launches_crud.abort_run(
+        db,
+        run.id,
+        cause='cleanup',
+        now=now,
+        actor_id=actor_id,
+        reason=reason,
+        preserved_count=preserved,
+        retry_open_at=now if over else None,
+    )
+    await dispatch_crud.set_job(db, job.id, state='terminal', wait_reason=None)
+    round_changes = await bump_rounds(db, found.requester_id, [(found.round_id, found.project_id)], now)
+    return CleanupResult(
+        run_id=run.id,
+        recorded_at=now,
+        preserved_count=preserved,
+        exit_confirmed_at=await actions_crud.exit_confirmed_at(db, job.id),
+        changes=Changes(round_changes, [RunChange(found.project_id, run.id, version)]),
     )
 
 

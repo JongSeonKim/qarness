@@ -313,6 +313,12 @@ async def test_action_bodies_are_validated_before_they_change_anything(
             headers=person.headers | {'Idempotency-Key': 'nul-reason'},
             json={'expectedAttemptNo': 1, 'reason': 'bad\x00reason'},
         ),
+        # A JSON escape can name half of a surrogate pair, which no store can keep.
+        await person.client.post(
+            f'{API}/runs/{run_id}/stop',
+            headers=person.headers | {'Idempotency-Key': 'surrogate-reason', 'Content-Type': 'application/json'},
+            content=b'{"expectedAttemptNo": 1, "reason": "\\ud800"}',
+        ),
         await person.client.post(
             f'{API}/runs/{run_id}/stop',
             headers=person.headers | {'Idempotency-Key': 'zero-attempt'},

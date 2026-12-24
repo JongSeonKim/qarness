@@ -28,7 +28,7 @@ from backend.app.console.schema.rounds import (
     StoredTeam,
     WaitingCancelled,
 )
-from backend.app.console.schema.runs import StopView
+from backend.app.console.schema.runs import Cleanup, StopView
 from backend.app.console.service import project_access, run_requests, run_view
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
@@ -116,7 +116,9 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         if reason in ('access_lost', 'account_disabled'):
             items[0].assignee_replacement = reason
         ids = await rounds.case_ids(db, project_id, query.round_id)
-        attempts, detail = await run_view.read(db, found, emails, query.run_id, now=user_daemon.now_utc())
+        attempts, detail = await run_view.read(
+            db, found, emails, query.run_id, can_write=writable, now=user_daemon.now_utc()
+        )
         items[0].cases = [
             RoundViewCase(tc_id=tc, tc_key=key, name=name, attempts=attempts.get(tc, []))
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)
@@ -150,6 +152,8 @@ async def _restore(
         return WaitingCancelled.model_validate(previous.result)
     if 'phase' in previous.result and 'runId' in previous.result:
         return StopView.model_validate(previous.result)
+    if 'recordedBy' in previous.result:
+        return Cleanup.model_validate(previous.result)
     if 'generation' in previous.result:
         return await run_requests.restore(db, previous.request)
     if 'role' in previous.result:

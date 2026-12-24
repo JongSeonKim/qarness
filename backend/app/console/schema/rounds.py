@@ -8,7 +8,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
-from backend.app.console.schema.runs import Attempt, RunDetail, RunProfiles, StopView
+from backend.app.console.schema.runs import Attempt, Cleanup, RunDetail, RunProfiles, StopView
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.response.contract_error import ContractError
 from backend.common.schema import WireModel, WireOutput
@@ -132,8 +132,8 @@ class Reason(WireModel):
     def normalize_reason(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if '\x00' in value:
-            raise ValueError('NUL is not allowed')
+        if '\x00' in value or any('\ud800' <= character <= '\udfff' for character in value):
+            raise ValueError('NUL and unpaired surrogates are not allowed')
         return value if re.search(r'\S', value) else None
 
 
@@ -283,4 +283,6 @@ class RoundAssignees(WireOutput):
     version: int
 
 
-RequestResult = RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult | WaitingCancelled | StopView
+RequestResult = (
+    RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult | WaitingCancelled | StopView | Cleanup
+)

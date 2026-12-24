@@ -187,7 +187,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
         'lastSeenAt': None,
         'activeStepId': None,
         'cleanupAllowed': False,
-        'cleanupDeniedReason': '기록만 중단으로 바꾸기는 아직 사용할 수 없습니다.',
+        'cleanupDeniedReason': '아직 시작하지 않은 실행입니다.',
         'pendingEvidence': 0,
         'evidenceRecovery': 'idle',
     }
@@ -224,7 +224,11 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
 
     async with isolated_db() as db:
         launch = (await db.scalars(select(dispatch_model.Launch.id))).one()
-    assert granted == held | {'attempt': attempt | {'status': 'running', 'version': 3}, 'launchId': str(launch)}
+    assert granted == held | {
+        'attempt': attempt | {'status': 'running', 'version': 3},
+        'launchId': str(launch),
+        'cleanupDeniedReason': '멈추려면 「실행 중단」을 누르세요.',
+    }
 
 
 async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project: UUID, isolated_db: Factory) -> None:
@@ -324,7 +328,10 @@ async def test_each_cause_ends_a_run_the_same_way_on_both_screens(
         async with isolated_db.begin() as db:
             await db.execute(
                 update(run_model.Closure).values(
-                    cause=cause, actor_id=person.owner_id if by_person else None, reason=words
+                    cause=cause,
+                    actor_id=person.owner_id if by_person else None,
+                    reason=words,
+                    preserved_count=0 if cause == 'cleanup' else None,
                 )
             )
             if not_started:
