@@ -35,6 +35,11 @@ PAIRING_CLEANUP_GRACE_SECONDS = 86_400
 DAEMON_BODY_MAX_BYTES = 262_144
 
 
+def plain_error_body(code: str, *, retryable: bool) -> dict[str, object]:
+    """The error body of the PC control endpoints under ``/v1``."""
+    return {'error': {'code': code, 'retryable': retryable}}
+
+
 def format_contract_time(value: datetime) -> str:
     """Format a UTC timestamp exactly as the PC control contract writes Time."""
     utc = value.astimezone(UTC)

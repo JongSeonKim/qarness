@@ -28,15 +28,10 @@ class RecentRequests:
 
     def record(self, session_id: str, request_id: str, body_hash: bytes) -> None:
         """Record a request body and keep only the recent entries for the session."""
-        entries = self._entries.get(session_id)
-        if entries is None:
-            entries = OrderedDict()
-            self._entries[session_id] = entries
-            self._entries.move_to_end(session_id)
-            while len(self._entries) > self._sessions:
-                self._entries.popitem(last=False)
-        else:
-            self._entries.move_to_end(session_id)
+        entries = self._entries.setdefault(session_id, OrderedDict())
+        self._entries.move_to_end(session_id)
+        while len(self._entries) > self._sessions:
+            self._entries.popitem(last=False)
         entries[request_id] = body_hash
         entries.move_to_end(request_id)
         while len(entries) > self._per_session:
