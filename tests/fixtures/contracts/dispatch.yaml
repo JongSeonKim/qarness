@@ -1,4 +1,4 @@
-# qarness-bmad 5566953 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# qarness-bmad 6f441b5 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 # tasks.claim의 다시 보내기와 배정 되돌리기, 배정 순서, tasks.start의 대조, 종료 보고 재전송의 표.
 # 허가하지 않은 열린 배정이 있을 때의 tasks.claim. [PC가 가졌다고 적음, 요청자가 잃은 것, 결과]
 redelivery:
@@ -141,18 +141,19 @@ abort_causes:
   - [output_invalid, false, false]
   - [outcome_unknown, false, false]
   - [worker_error, false, false]
-# 저장한 종료 결과가 화면 값이 되는 규칙. [실행 상태, 받은 결과, 단계의 결과, 결과에 적힌 파일의 상태, {화면에 보내는 값}]
+# [실행 상태, 받은 결과, 단계의 결과, 단계마다 파일 자리의 상태, {화면에 보내는 값}]
 # 결과는 none(아직 없음), not_started(기동 없이 끝남), invalid(형식 오류), valid다. steps와 verdict는 값을 보내는지다.
+# unused는 결과에 적지 않은 자리다. quarantinedCount와 missingCount는 단계 순서의 건수다.
 result_views:
-  - [waiting, none, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, verdict: false}]
-  - [running, none, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, verdict: false}]
-  - [running, valid, [passed, failed, blocked, not_run], [declared, uploading, registered, quarantined, missing], {stepDone: 3, pendingEvidence: 2, observations: 1, steps: true, verdict: false}]
-  - [recorded, valid, [passed, blocked, not_run, not_run], [registered, quarantined, missing], {stepDone: 2, pendingEvidence: 0, observations: 1, steps: true, verdict: true}]
-  - [recorded, valid, [passed], [], {stepDone: 1, pendingEvidence: 0, observations: 1, steps: true, verdict: true}]
-  - [recorded, valid, [not_run], [], {stepDone: 0, pendingEvidence: 0, observations: 1, steps: true, verdict: true}]
-  - [aborted, valid, [passed, not_run], [registered], {stepDone: 1, pendingEvidence: 0, observations: 1, steps: true, verdict: false}]
-  - [aborted, invalid, [], [], {stepDone: 0, pendingEvidence: 0, observations: 1, steps: false, verdict: false}]
-  - [aborted, not_started, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, verdict: false}]
+  - [waiting, none, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, quarantinedCount: [], missingCount: [], verdict: false}]
+  - [running, none, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, quarantinedCount: [], missingCount: [], verdict: false}]
+  - [running, valid, [passed, failed, blocked, not_run], [[declared, uploading, registered], [quarantined, missing, unused], [missing], [unused, unused, unused]], {stepDone: 3, pendingEvidence: 2, observations: 1, steps: true, quarantinedCount: [0, 1, 0, 0], missingCount: [0, 1, 1, 0], verdict: false}]
+  - [recorded, valid, [passed, blocked, not_run, not_run], [[registered, missing, missing], [quarantined], [], []], {stepDone: 2, pendingEvidence: 0, observations: 1, steps: true, quarantinedCount: [0, 1, 0, 0], missingCount: [2, 0, 0, 0], verdict: true}]
+  - [recorded, valid, [passed], [[unused, unused, unused]], {stepDone: 1, pendingEvidence: 0, observations: 1, steps: true, quarantinedCount: [0], missingCount: [0], verdict: true}]
+  - [recorded, valid, [not_run], [[]], {stepDone: 0, pendingEvidence: 0, observations: 1, steps: true, quarantinedCount: [0], missingCount: [0], verdict: true}]
+  - [aborted, valid, [passed, not_run], [[registered, missing], []], {stepDone: 1, pendingEvidence: 0, observations: 1, steps: true, quarantinedCount: [0, 0], missingCount: [1, 0], verdict: false}]
+  - [aborted, invalid, [], [], {stepDone: 0, pendingEvidence: 0, observations: 1, steps: false, quarantinedCount: [], missingCount: [], verdict: false}]
+  - [aborted, not_started, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, quarantinedCount: [], missingCount: [], verdict: false}]
 # [PC가 보고한 status, observed, 화면에 보내는 관찰, 화면에 보내는 사유]. null은 생략이다.
 step_texts:
   - [passed, 재고가 1 늘었다., 재고가 1 늘었다., null]

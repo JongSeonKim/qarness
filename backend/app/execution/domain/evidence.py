@@ -15,6 +15,7 @@ type FileState = Literal['registered', 'missing', 'quarantined']
 
 MASK = '[가림]'
 MEDIA_TYPES: Mapping[FileForm, str] = {'png': 'image/png', 'txt': 'text/plain'}
+CONTENT_TYPES: Mapping[FileForm, str] = {'png': 'image/png', 'txt': 'text/plain; charset=utf-8'}
 QUARANTINED: tuple[str, ...] = (
     'private_key',
     'auth_header',

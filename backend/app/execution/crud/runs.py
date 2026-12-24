@@ -111,6 +111,7 @@ async def run_record(db: AsyncSession, run_id: UUID) -> Row:
                 Closure.actor_id,
                 Closure.reason,
                 Job.id.label('job_id'),
+                Job.spec,
                 Launch.id.label('launch_id'),
             )
             .select_from(Run)
@@ -175,16 +176,26 @@ async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles
 
 
 async def step_results(db: AsyncSession, run_id: UUID, job_id: UUID) -> Sequence[Row]:
-    """What is kept of each step of the run, with the number of its files held back."""
+    """What is kept of each step of the run, with the counts of its quarantined and missing files."""
     quarantined = (
         select(func.count())
         .select_from(Artifact)
         .where(Artifact.job_id == job_id, Artifact.step_id == RunStep.step_id, Artifact.state == 'quarantined')
         .scalar_subquery()
     )
-    query = select(RunStep.step_id, RunStep.result, RunStep.criteria_version, quarantined.label('quarantined')).where(
-        RunStep.run_id == run_id
+    missing = (
+        select(func.count())
+        .select_from(Artifact)
+        .where(Artifact.job_id == job_id, Artifact.step_id == RunStep.step_id, Artifact.state == 'missing')
+        .scalar_subquery()
     )
+    query = select(
+        RunStep.step_id,
+        RunStep.result,
+        RunStep.criteria_version,
+        quarantined.label('quarantined'),
+        missing.label('missing'),
+    ).where(RunStep.run_id == run_id)
     return (await db.execute(query)).all()
 
 

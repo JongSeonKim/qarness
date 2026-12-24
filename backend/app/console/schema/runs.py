@@ -143,6 +143,7 @@ class Step(WireOutput):
     evidence_kinds: list[str] | SkipJsonSchema[None] = None
     criteria_version: int | SkipJsonSchema[None] = None
     quarantined_count: int | SkipJsonSchema[None] = None
+    missing_count: int | SkipJsonSchema[None] = None
     evidence: list[Evidence]
 
 

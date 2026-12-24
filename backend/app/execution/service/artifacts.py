@@ -74,6 +74,19 @@ class FileOutcome:
     error: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceOriginal:
+    """A registered original file with where it is stored and what it must contain."""
+
+    project_id: UUID
+    object_key: str
+    size: int
+    sha256: builtins.bytes
+    name: str
+    media_type: str
+    content_type: str
+
+
 def _upload_state(artifact_id: str, upload_id: str | None, state: str) -> dict[str, object]:
     return {'artifact_id': artifact_id, 'upload_id': upload_id, 'state': rules.upload_state(state)}
 
@@ -582,3 +595,23 @@ async def finish_lookup(db: AsyncSession, plan: FinishPlan, file: FileOutcome) -
             cleanup_temp=True,
         )
     return Outcome(error='unavailable')
+
+
+async def evidence_original(db: AsyncSession, run_id: UUID, evidence_id: UUID) -> EvidenceOriginal | None:
+    """The stored original a run lists, or nothing when this run has no such registered file."""
+    row = await artifacts_crud.evidence_original(db, run_id, evidence_id)
+    if row is None:
+        return None
+    paths = _declared(cast('dict[str, object]', row.spec))
+    path = paths[str(row.artifact_id)]
+    name = path.rsplit('/', 1)[-1]
+    form = cast('evidence.FileForm', path.rsplit('.', 1)[-1])
+    return EvidenceOriginal(
+        project_id=row.project_id,
+        object_key=row.object_key,
+        size=row.bytes,
+        sha256=row.sha256,
+        name=name,
+        media_type=evidence.MEDIA_TYPES[form],
+        content_type=evidence.CONTENT_TYPES[form],
+    )

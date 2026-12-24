@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
 
 from backend.app.catalog.service import test_cases
+from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import runs as runs_crud
-from backend.app.execution.domain import job_spec, results
+from backend.app.execution.domain import evidence, job_spec, results
 from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.runs import Latest as Latest
 from backend.app.execution.domain.runs import next_attempt as next_attempt
@@ -79,6 +80,19 @@ class StepResult:
     evidence_kinds: tuple[str, ...]
     criteria_version: int
     quarantined_count: int
+    missing_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceItem:
+    """One registered original file as the run screen lists it."""
+
+    evidence_id: UUID
+    name: str
+    media_type: str
+    registered_at: datetime
+    bytes: int
+    sha256: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +121,8 @@ class Record:
     end_reason: str | None
     # By step ID; empty until an end report with a result in the agreed form is taken.
     step_results: dict[str, StepResult]
+    # Registered originals by step ID, in artifact ID order.
+    step_evidence: dict[str, tuple[EvidenceItem, ...]]
     observations: tuple[Observation, ...]
     # The listed files that are neither registered, quarantined nor missing.
     pending_evidence: int
@@ -274,6 +290,24 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
     """The record of a run the caller found in a round it may read."""
     row = await runs_crud.run_record(db, run_id)
     offer = await runs_crud.shown_offer(db, row.job_id)
+    paths = {
+        str(entry['artifact_id']): str(entry['path'])
+        for entry in cast('list[dict[str, object]]', cast('dict[str, object]', row.spec).get('artifacts', []))
+    }
+    evidence_by_step: dict[str, list[EvidenceItem]] = {}
+    for artifact_id, stored in sorted((await artifacts_crud.evidence_for_run(db, run_id)).items()):
+        path = paths[artifact_id]
+        form = cast('evidence.FileForm', path.rsplit('.', 1)[-1])
+        evidence_by_step.setdefault(stored.step_id, []).append(
+            EvidenceItem(
+                evidence_id=stored.id,
+                name=path.rsplit('/', 1)[-1],
+                media_type=evidence.MEDIA_TYPES[form],
+                registered_at=stored.registered_at,
+                bytes=stored.bytes,
+                sha256=stored.sha256.hex(),
+            )
+        )
     return Record(
         tc_revision=row.tc_revision,
         step_titles=tuple((cast('int', step['stepNo']), str(step['title'])) for step in row.steps),
@@ -305,10 +339,12 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
                 evidence_kinds=tuple(step.result['evidenceKinds']),
                 criteria_version=step.criteria_version,
                 quarantined_count=step.quarantined,
+                missing_count=step.missing,
             )
             for step in await runs_crud.step_results(db, run_id, row.job_id)
             if step.result is not None
         },
+        step_evidence={step_id: tuple(items) for step_id, items in evidence_by_step.items()},
         observations=tuple(
             Observation(
                 launch_id=seen.launch_id,
