@@ -34,11 +34,23 @@ def _require_tab_user(request: Request, account_id: UUID) -> None:
         raise ContractFailureError('FORBIDDEN')
 
 
+def _refuse_other_tab_user(request: Request, account_id: UUID) -> None:
+    """End a read from a tab that shows another account. Evidence links and EventSource send no header."""
+    values = request.headers.getlist(_USER_HEADER)
+    if values and values != [str(account_id)]:
+        raise ContractFailureError('SESSION_EXPIRED')
+
+
 RequireOrigin = Depends(_require_origin)
 
 
 async def _current_actor(request: Request, db: CurrentReadSession) -> Principal:
-    return await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
+    """Authenticate a console read. Every full-session read passes here before permission and target checks."""
+    actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
+    # The reserved console URLs also pass writes through this dependency.
+    if request.method in ('GET', 'HEAD'):
+        _refuse_other_tab_user(request, actor.account.id)
+    return actor
 
 
 CurrentActor = Annotated[Principal, Depends(_current_actor)]
