@@ -233,10 +233,12 @@ export function ConnectPage({
     view.data && 'previousName' in view.data && view.data.replaces === 'other_device' ? view.data.previousName : null
   useEffect(() => {
     if (!leaveTo) return
-    if (previousPc) rememberPreviousPc(user.id, request, previousPc)
-    // 이 탭이 승인했거나 「연결 중」을 본 요청만 처음 떠날 때 연결을 기다린다. 다시 연 주소는 옮기기만 한다.
+    // 이 탭이 승인했거나 「연결 중」을 읽은 요청을 처음 떠날 때만 연결 알림과 이전 PC 안내를 남긴다.
+    // 다시 연 주소와 처리한 적 없는 끝난 요청은 옮기기만 한다.
     const mark = readRequestMark(user.id, request)
-    if (leaveTo === '/' && mark !== 'left' && (mark === 'sent' || connecting)) noteAwaitingPc(user.id)
+    const first = mark !== 'left' && (mark === 'sent' || connecting)
+    if (first && previousPc) rememberPreviousPc(user.id, previousPc)
+    if (first && leaveTo === '/') noteAwaitingPc(user.id)
     markRequest(user.id, request, 'left')
     void navigate({ to: leaveTo, replace: true })
   }, [leaveTo, previousPc, connecting, user.id, request, navigate])

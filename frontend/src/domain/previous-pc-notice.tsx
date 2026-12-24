@@ -4,7 +4,7 @@ import { type RefObject, useState } from 'react'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 
-import { closePreviousPc, readPreviousPc } from './previous-pc'
+import { forgetPreviousPc, readPreviousPc } from './previous-pc'
 
 /** 이전 PC를 끄라는 안내다. 닫을 때까지 남고, 닫으면 초점을 화면 제목으로 옮긴다. */
 export function PreviousPcNotice({ userId, title }: { userId: string; title: RefObject<HTMLHeadingElement | null> }) {
@@ -12,7 +12,7 @@ export function PreviousPcNotice({ userId, title }: { userId: string; title: Ref
   if (!name) return null
 
   function close() {
-    closePreviousPc(userId)
+    forgetPreviousPc(userId)
     setName(null)
     title.current?.focus()
   }

@@ -1280,6 +1280,65 @@ test('다른 PC로 바꾼 뒤의 안내는 홈과 실행 환경에 닫을 때까
 })
 
 test.each([
+  ['activated', '/', '홈'],
+  ['reconnect_required', '/environment', '실행 환경'],
+] as const)(
+  '처리한 적 없는 브라우저에서 끝난 교체 요청(%s)을 열면 이전 PC 안내를 남기지 않는다',
+  async (phase, path, title) => {
+    server.use(
+      http.get(pairingPath, () =>
+        HttpResponse.json(
+          progress({
+            phase,
+            kind: 'replacement',
+            replaces: 'other_device',
+            previousName: 'QA-MacBook',
+            expiresAt: null,
+            generation: 2,
+          }),
+        ),
+      ),
+      http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    )
+    const { router } = showRoute(`/daemon/connect?request=${requestId}`)
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(path))
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '이전 PC 안내 닫기' })).not.toBeInTheDocument()
+  },
+)
+
+test('승인한 탭은 실행 환경으로 떠날 때도 이전 PC 안내를 남긴다', async () => {
+  let approved = false
+  server.use(
+    http.get(pairingPath, () =>
+      HttpResponse.json(
+        approved
+          ? progress({
+              phase: 'reconnect_required',
+              kind: 'replacement',
+              replaces: 'other_device',
+              previousName: 'QA-MacBook',
+              expiresAt: null,
+              generation: 2,
+            })
+          : prompt({ kind: 'replacement', replaces: 'other_device', previousDevice: previousDevice('QA-MacBook') }),
+      ),
+    ),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+  )
+  approvals(() => {
+    approved = true
+    return HttpResponse.json(approvedResult)
+  })
+  const { input, router } = showRoute(`/daemon/connect?request=${requestId}`)
+  await input.click(await screen.findByRole('button', { name: '바꾸기' }))
+
+  await waitFor(() => expect(router.state.location.pathname).toBe('/environment'))
+  expect(await screen.findByRole('button', { name: '이전 PC 안내 닫기' })).toBeVisible()
+})
+
+test.each([
   ['확인하고 연결한', prompt(), '연결', 'PC가 연결됐습니다.'],
   ['묻지 않고 다시 로그인한', unasked, null, '모의 · default에 다시 연결했습니다.'],
 ] as const)('%s PC는 연결을 기다리다 연결되면 한 번만 알린다', async (_, view, button, message) => {
