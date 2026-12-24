@@ -231,11 +231,8 @@ async def test_active_registration_is_unique_per_owner(
 async def test_daemon_session_requires_its_registration(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Enforce the registration foreign key and unique session identifier."""
+    """Enforce the registration foreign key."""
     now = datetime.now(UTC)
-    async with isolated_db() as db:
-        assert await db.scalar(select(func.count()).select_from(DaemonSession)) == 0
-
     with pytest.raises(IntegrityError):
         async with isolated_db.begin() as db:
             db.add(

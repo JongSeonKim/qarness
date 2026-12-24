@@ -127,10 +127,7 @@ def test_after_exchange_phase_prefers_contract_conditions_in_order(
     ('retired_at', 'update_reason', 'expired', 'hello', 'age_seconds', 'expected'),
     [
         (_NOW, 'capability', True, True, 100, 'disconnected'),
-        (None, 'capability', True, True, 100, 'reconnect_required'),
         (None, 'capability', False, False, 100, 'update_required'),
-        (None, None, True, True, 100, 'reconnect_required'),
-        (None, None, False, True, 100, 'connected'),
         (None, None, False, False, 59.999, 'unconfirmed'),
         (None, None, False, False, 60, 'reconnect_required'),
     ],

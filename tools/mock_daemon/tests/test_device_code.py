@@ -347,7 +347,7 @@ class DeviceCodeConnectTest(unittest.TestCase):
             self.assertNotIn('previous_request_id', state)
             self.assertNotIn('old-token', state_text)
 
-    def test_cli_accepts_device_code_and_resume_flags(self) -> None:
+    def test_cli_resume_without_a_stored_registration_sends_nothing(self) -> None:
         from qarness_mock_daemon.cli import main
 
         with FakeController() as controller:

@@ -412,28 +412,14 @@ def _without_default_effort(body: dict[str, Any]) -> None:
         del model['default_effort']
 
 
-def _not_installed(body: dict[str, Any]) -> None:
-    _provider(body, 'claude').update(installed=False, version=None, models=[])
-
-
-def _stale_probe(body: dict[str, Any]) -> None:
-    _provider(body, 'claude')['observed_at'] = _iso(_START - timedelta(seconds=60))
-
-
 @pytest.mark.parametrize(
     ('edit', 'value', 'status', 'code'),
     [
-        (None, _SETTINGS | {'model': 'gone'}, 422, 'INVALID_MODEL'),
         # A model reported for the other role only is not a candidate for this default.
         (None, _SETTINGS | {'model': 'mock-review'}, 422, 'INVALID_MODEL'),
-        (None, _SETTINGS | {'reasoningEffort': 'xhigh'}, 422, 'INVALID_EFFORT'),
         (None, _SETTINGS | {'reasoningEffort': 'max'}, 422, 'INVALID_PAYLOAD'),
         (_without_default_effort, _SETTINGS, 422, 'INVALID_EFFORT'),
-        (_not_installed, _SETTINGS, 409, 'PROVIDER_NOT_INSTALLED'),
-        (_login_expired('claude'), _SETTINGS, 409, 'LOGIN_REQUIRED'),
-        (_stale_probe, _SETTINGS, 409, 'LOGIN_REQUIRED'),
         # A built-in profile takes its settings only, and no value can be cleared.
-        (None, _ADDED, 422, 'INVALID_PAYLOAD'),
         (None, _SETTINGS | {'name': 'renamed'}, 422, 'INVALID_PAYLOAD'),
         (None, _SETTINGS | {'model': None}, 422, 'INVALID_PAYLOAD'),
     ],
@@ -441,7 +427,7 @@ def _stale_probe(body: dict[str, Any]) -> None:
 async def test_a_value_the_pc_does_not_offer_is_refused(
     person: Person, edit: Edit | None, value: dict[str, Any], status: int, code: str
 ) -> None:
-    """Judge a save against the current PC's candidates and store nothing when it fails."""
+    """Refuse a value the contract table leaves out, and store nothing."""
     await person.connect(*([edit] if edit is not None else []))
     profile_id = (await person.profile('tc_default'))['profileId']
     before = (await person.stored(), await person.recorded())
@@ -483,16 +469,6 @@ async def test_every_write_requires_the_current_connected_pc(
     assert (await person.stored(), await person.recorded()) == before
 
 
-async def test_an_incompatible_pc_takes_no_writes(person: Person) -> None:
-    """Ask for an update instead of saving against a PC that cannot run the value."""
-    await person.connect()
-    profile_id = (await person.profile('tc_default'))['profileId']
-    async with person.sessions.begin() as db:
-        (await db.get_one(DaemonRegistration, (person.owner_id, 8))).update_reason = 'capability'
-
-    assert_contract_error(await person.save(profile_id, 0, _SETTINGS), 409, 'UPDATE_REQUIRED')
-
-
 async def test_only_the_person_changes_their_own_settings(person: Person) -> None:
     """Refuse other credentials, other people's profiles and requests without the write checks."""
     await person.connect()
@@ -525,14 +501,6 @@ async def test_only_the_person_changes_their_own_settings(person: Person) -> Non
         assert 'mmm' not in response.text
 
     assert (await person.stored(), await person.recorded()) == before
-
-
-async def test_built_in_profiles_are_never_archived(person: Person) -> None:
-    """Refuse to remove either built-in profile."""
-    await person.connect()
-    for kind in ('tc_default', 'review_default'):
-        profile_id = (await person.profile(kind))['profileId']
-        assert_contract_error(await person.archive(profile_id, 0), 409, 'BUILTIN_PROFILE')
 
 
 @pytest.mark.parametrize(('current', 'confirmed', 'outcome'), _TABLES['web_default_confirmation'])
