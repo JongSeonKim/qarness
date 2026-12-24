@@ -92,6 +92,12 @@ def require_human_credential(request: Request) -> None:
         raise ContractFailureError('FORBIDDEN')
 
 
+def require_account_owner(request: Request) -> None:
+    """Refuse a PC's or an author's credential where only the person may change their own settings."""
+    if not request.cookies.get(COOKIE_NAME) and request.headers.get('authorization'):
+        raise ContractFailureError('WRONG_OWNER')
+
+
 async def authorize_write[Body](
     request: Request,
     db_sessions: SessionFactory,

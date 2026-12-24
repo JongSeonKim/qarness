@@ -1,4 +1,4 @@
-# qarness-bmad b5951ae Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# qarness-bmad 77f91e0 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
 # E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -32,12 +32,13 @@ fixtures:
     pendingPairing: null
     setupCompletedAt: null
     updateReason: null
+    reviewHeld: false
     slots: null
     tcExecution: {state: blocked, reason: offline}
     providers: *offlineProviders
     profiles: *builtins
   pending: &pending {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: pairing_pending}, generation: 2, history: [{<<: *current, generation: 2}], lastSeenAt: null, pendingPairing: *connecting}
-  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
+  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, reviewHeld: false, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
   prompt: &prompt {phase: awaiting_approval, kind: initial, name: test, os: macos, arch: arm64, checkedAt: *time, createdAt: *time, expiresAt: *deadline, generation: 0, previousDevice: null, replaces: null, running: 0, waiting: 0, reviewing: 0, waitingReview: 0}
   previous: &previous {deviceId: *id, name: old, os: linux, arch: x86_64, connection: connected}
   replacing: &replacing {<<: *prompt, kind: replacement, generation: 1, previousDevice: *previous, replaces: other_device}
@@ -221,6 +222,9 @@ cases:
   - [ConsoleView, false, {<<: *empty, deviceName: laptop}]
   - [ConsoleView, false, {<<: *empty, setupCompletedAt: *time}]
   - [ConsoleView, false, {<<: *empty, installations: []}]
+  - [ConsoleView, true, {<<: *empty, reviewHeld: true}]
+  - [ConsoleView, false, {<<: *empty, reviewHeld: null}]
+  - [ConsoleView, false, {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}]
   - [ConsoleView, true, *offline]
   - [ConsoleView, true, {<<: *offline, setupCompletedAt: *time}]
   - [ConsoleView, true, {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: unconfirmed}}]
@@ -267,6 +271,11 @@ cases:
   - [ConsoleView, true, {<<: *connected, providers: {codex: *webLogin, claude: *offlineLogin}}]
   - [ConsoleView, true, *runnable]
   - [ConsoleView, true, {<<: *runnable, setupCompletedAt: *time, profiles: [*tcCard, *reviewCard, *card]}]
+  - [ConsoleView, true, {<<: *runnable, reviewHeld: true}]  # 검토 기본이 비어 있다
+  - [ConsoleView, true, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, &heldReview {<<: *reviewCard, reviewReadiness: review_held}, &heldCard {<<: *card, reviewReadiness: review_held}]}]
+  - [ConsoleView, false, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, *reviewCard, *heldCard]}]
+  - [ConsoleView, false, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, *heldReview, *card]}]
+  - [ConsoleView, false, {<<: *runnable, profiles: [*tcCard, *heldReview, *card]}]
   - [ConsoleView, true, {<<: *runnable, slots: {<<: *slots, used: 2}, tcExecution: &slotWait {state: wait, reason: slot}, profiles: [{<<: *tcCard, tcExecution: *slotWait}, *reviewEmpty]}]
   - [ConsoleView, true, {<<: *runnable, profiles: [*tcEmpty, *reviewEmpty, *card], tcExecution: {state: blocked, reason: tc_unset}}]
   - [ConsoleView, false, {<<: *runnable, profiles: [*tcEmpty, *reviewEmpty, *card]}]
@@ -487,6 +496,7 @@ view_change:
   - [*negotiated, *connected, true]
   - [*connected, *offline, true]
   - [*connected, {<<: *connected, setupCompletedAt: *time}, true]
+  - [*connected, {<<: *connected, reviewHeld: true}, true]
 # [일어난 일, 남는 신호]. sweep은 5초 점검이고 time_passed는 커밋 없이 시간만 지나 화면 값이 바뀐 것이다.
 view_signals:
   - [[save_profile, sweep], [daemon.profiles_changed]]
@@ -598,6 +608,30 @@ provider_report:
   - [false, null, signed_out, false, false, [missing, unknown, unknown, unknown], provider_not_installed]
   - [true, null, authenticated, true, true, [unknown, unknown, unknown, unknown], tc_unknown]
 
+# [계정, 재전송 기록의 종류, 연산, 대상, 키, 본문]. first를 저장한 뒤 next를 보냈을 때의 결과다.
+settings_replay:
+  first: [A, settings, update, P1, K1, b1]
+  next:
+    - [A, settings, update, P1, K1, b1, replay]
+    - [A, settings, update, P1, K1, b2, REQUEST_CHANGED]
+    - [A, settings, update, P2, K1, b1, REQUEST_CHANGED]
+    - [A, settings, archive, P1, K1, b1, REQUEST_CHANGED]
+    - [A, settings, create, null, K1, b1, REQUEST_CHANGED]
+    - [A, settings, switch_provider, claude, K1, b1, REQUEST_CHANGED]
+    - [A, settings, update, P1, K2, b1, saved]
+    - [B, settings, update, P1, K1, b1, saved]
+    - [A, round, create, null, K1, b1, saved]
+    - [A, proposal, create, null, K1, b1, saved]
+# [연산, 결과, 감사 사건, 대상 종류]
+settings_audit:
+  - [create, saved, defaults_saved, user]
+  - [update, saved, defaults_saved, user]
+  - [archive, saved, defaults_saved, user]
+  - [switch_provider, saved, defaults_saved, user]
+  - [update, replay, null, null]
+  - [update, STALE_REVISION, null, null]
+  - [switch_provider, PROVIDER_IN_USE, null, null]
+
 # 웹에서 개인 설정을 변경할 때의 조건과 결과
 profile_write:
   - [{}, saved]
@@ -606,6 +640,10 @@ profile_write:
   - [{writer: author}, WRONG_OWNER]
   - [{wrong_generation: true}, STALE_GENERATION]
   - [{replay: true, stale: true}, replay]
+  - [{replay: true, wrong_generation: true}, replay]  # 이미 반영한 요청을 PC 교체 뒤 같은 키로 다시 보냄
+  - [{replay: true, connected: false}, replay]
+  - [{replay: true, changed: true, wrong_generation: true}, REQUEST_CHANGED]
+  - [{wrong_generation: true, stale: true}, STALE_GENERATION]
   - [{replay: true, changed: true}, REQUEST_CHANGED]
   - [{stale: true}, STALE_REVISION]
   - [{other_profile_saved: true}, saved]
@@ -662,6 +700,18 @@ web_builtin_impact:
   - [codex, codex, claude, [tc]]
   - [claude, claude, claude, [tc, review]]
   - [codex, claude, codex, [review]]
+# [프로필 종류, 프로바이더의 실행 역할, 검토 역할, 모델이 보고한 역할, 저장 결과]. 다른 조건은 맞다.
+role_candidates:
+  - [review_default, ready, ready, [tc, review], saved]
+  - [review_default, ready, unsupported, [tc, review], INVALID_MODEL]
+  - [review_default, ready, unknown, [tc, review], saved]
+  - [review_default, ready, unknown, [tc], INVALID_MODEL]
+  - [tc_default, ready, unsupported, [tc, review], saved]
+  - [tc_default, unsupported, ready, [tc, review], INVALID_MODEL]
+  - [custom, ready, unsupported, [tc, review], saved]
+  - [custom, ready, unsupported, [review], INVALID_MODEL]
+  - [custom, unknown, unsupported, [tc], saved]
+  - [custom, unsupported, unsupported, [tc, review], INVALID_MODEL]
 # [현재 후보, 저장한 모델, 판정]
 web_model_membership:
   - [[a, b], a, ready]

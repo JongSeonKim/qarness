@@ -249,6 +249,27 @@ def record_daemon_connection(
     )
 
 
+def record_defaults_saved(
+    db: AsyncSession, *, actor_id: UUID, actor_role: ActorRole, request_id: UUID, at: datetime
+) -> None:
+    """Record that a person saved their own profile or provider setting, without what was saved."""
+    audit_crud.insert_event(
+        db,
+        system_model.Audit(
+            id=uuid4(),
+            at=at,
+            event=AuditEvent.DEFAULTS_SAVED,
+            source='web',
+            subject_type='user',
+            subject_id=actor_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            outcome=AuditOutcome.SUCCESS,
+            details=_metadata(actor_role=actor_role),
+        ),
+    )
+
+
 def record_proposal_decision(
     db: AsyncSession,
     *,

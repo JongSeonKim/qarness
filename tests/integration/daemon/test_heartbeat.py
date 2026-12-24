@@ -12,11 +12,11 @@ import pytest
 import yaml
 
 from jsonschema import Draft202012Validator, FormatChecker
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from backend.app.console.model.changes import Change
 from backend.app.console.service import environment as console_environment
-from backend.app.user.model import DaemonObservation, DaemonOwner, DaemonRegistration
+from backend.app.user.model import DaemonObservation, DaemonOwner, DaemonRegistration, DaemonSession
 from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import API, ORIGIN, issue_session_headers
 from tests.support.daemon_control import WebSocketClient, request_payload
@@ -376,3 +376,75 @@ async def test_renegotiating_does_not_forgive_a_clock_running_ahead(
         await send(_request('hello') | {'request_id': 'again'})
     view = await _view(web, headers)
     assert (view['connection'], view['isolation']['state'], view['slots']) == ('connected', 'unknown', None)
+
+
+async def test_a_report_must_name_the_provider_version_even_when_unknown(
+    app: FastAPI,
+    web: httpx.AsyncClient,
+    registered: UUID,
+    clock: list[datetime],
+) -> None:
+    """Accept a null version and refuse a report that leaves the key out."""
+    async with _control(app, web, 'https') as send:
+        session_id = await _exchange(send, clock, 'hello')
+        _at(clock, 'beat-1')
+        request = _request('beat-1', session_id)
+        body = json.loads(json.dumps(request['body']))
+        del body['providers'][0]['version']
+        refused = await send(request | {'body': body})
+        assert refused['error']['code'] == 'invalid_request'
+        body['providers'][0]['version'] = None
+        accepted = await send(request | {'request_id': 'null-version', 'body': body})
+        assert accepted['ok'] is True
+
+
+@pytest.mark.parametrize('ended', ['retired', 'expired'])
+async def test_closing_does_not_touch_a_registration_that_ended_while_it_waited(
+    isolated_db: async_sessionmaker[AsyncSession],
+    registered: UUID,
+    clock: list[datetime],
+    ended: str,
+) -> None:
+    """Recheck the credential after the owner lock, so a login or replacement that won the lock is respected."""
+    async with isolated_db.begin() as db:
+        db.add(
+            DaemonSession(
+                owner_id=registered,
+                epoch=8,
+                session_id='served',
+                daemon_version='0.1.0',
+                capabilities=['exec'],
+                compatible=True,
+                started_at=_APPROVED,
+            )
+        )
+
+    async def close() -> UUID | None:
+        async with isolated_db.begin() as db:
+            return await user_daemon.close_control_session(db, token=_TOKEN, session_id='served')
+
+    async with isolated_db.begin() as holder:
+        await holder.get_one(DaemonOwner, registered, with_for_update=True)
+        closing = asyncio.create_task(close())
+        await _until_waiting_for_a_lock(isolated_db)
+        registration = await holder.get_one(DaemonRegistration, (registered, 8))
+        if ended == 'retired':
+            registration.retired_at = clock[0]
+            registration.retire_reason = 'replaced'
+        else:
+            registration.credential_expires_at = clock[0]
+    assert await asyncio.wait_for(closing, timeout=5) is None
+    async with isolated_db() as db:
+        assert (await db.get_one(DaemonSession, (registered, 8))).closed_at is None
+
+
+async def _until_waiting_for_a_lock(sessions: async_sessionmaker[AsyncSession]) -> None:
+    query = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    async with asyncio.timeout(5):
+        while True:
+            async with sessions() as db:
+                if await db.scalar(query):
+                    return
+            await asyncio.sleep(0.02)

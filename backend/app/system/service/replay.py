@@ -51,6 +51,21 @@ async def find_round(db: AsyncSession, owner: UUID, digest: bytes) -> RoundResul
     return RoundResult(Request(owner, row.operation, digest, row.body_digest), row.round_id, row.result)
 
 
+def settings_request(owner: UUID, operation: str, key: str, body: dict[str, object]) -> Request:
+    return Request(owner, operation, replay.key_digest(key), replay.body_digest(body))
+
+
+async def find_settings(db: AsyncSession, request: Request) -> dict[str, object] | None:
+    """The first answer to a settings write with this key, if the key was used for the same request."""
+    row = await replay_crud.keyed_result(db, request.owner_id, request.key_digest)
+    if row is None:
+        return None
+    if (row.operation, row.body_digest) != (request.operation, request.body_digest):
+        raise ContractFailureError('REQUEST_CHANGED')
+    assert row.result is not None
+    return row.result
+
+
 async def find_proposal(db: AsyncSession, request: Request) -> UUID | None:
     row = await replay_crud.proposal(db, request.owner_id, request.operation, request.key_digest)
     if row is None:

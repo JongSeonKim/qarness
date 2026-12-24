@@ -1252,15 +1252,22 @@ async def close_control_session(db: AsyncSession, *, token: object, session_id: 
     digest = _credential_digest(token)
     if digest is None:
         return None
-    registration = await daemon_crud.find_registration_by_credential_hash(db, digest)
-    if registration is None:
+    found = await daemon_crud.find_registration_by_credential_hash(db, digest)
+    if found is None:
         return None
-    if await daemon_crud.read_owner(db, registration.owner_id, lock=True) is None:
+    if await daemon_crud.read_owner(db, found.owner_id, lock=True) is None:
+        return None
+    # A login or a replacement that held the lock first may have ended this credential.
+    registration = await daemon_crud.find_registration_by_credential_hash(db, digest, lock=True)
+    if registration is None or registration.retired_at is not None:
         return None
     session = await daemon_crud.read_session(db, registration.owner_id, registration.epoch, lock=True)
     if session is None or session.session_id != session_id:
         return None
-    session.closed_at = now_utc()
+    now = now_utc()
+    if now >= registration.credential_expires_at:
+        return None
+    session.closed_at = now
     await db.flush()
     return registration.owner_id
 
@@ -1331,19 +1338,49 @@ async def view_unchanged(db: AsyncSession, owner_id: UUID, digest: bytes) -> boo
     return owner is None or owner.view_digest == digest
 
 
-async def advance_view(db: AsyncSession, owner_id: UUID, digest: bytes) -> tuple[int, int] | None:
+async def advance_view(
+    db: AsyncSession, owner_id: UUID, digest: bytes, *, setup_completed_at: datetime | None = None
+) -> tuple[int, int] | None:
     """Count a new version of the owner's view and return the generation and version to signal.
 
     The caller holds the daemon owner lock. Nothing changes while the view reads the same or no PC was ever
-    registered.
+    registered. ``setup_completed_at`` is written with the same update and never replaces an earlier one:
+    updating this row twice in one transaction would make PostgreSQL lock the account, which a heartbeat must
+    not wait for.
     """
     owner = await daemon_crud.read_owner(db, owner_id, lock=True)
     if owner is None or owner.last_epoch == 0 or owner.view_digest == digest:
         return None
+    if owner.setup_completed_at is None:
+        owner.setup_completed_at = setup_completed_at
     owner.view_digest = digest
     owner.view_version += 1
     await db.flush()
     return owner.last_epoch, owner.view_version
+
+
+async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
+    """Take the daemon owner lock, after the account's and before any provider or profile."""
+    if await daemon_crud.read_owner(db, owner_id, lock=True) is None:
+        raise ContractFailureError('UNAVAILABLE')
+
+
+async def lock_provider_setting(db: AsyncSession, owner_id: UUID, provider: str) -> daemon_domain.ProviderSetting:
+    """Lock the owner's switch for one provider; a provider never saved is on at revision 0."""
+    row = await daemon_crud.read_provider_policy(db, owner_id, provider, lock=True)
+    if row is None:
+        return daemon_domain.ProviderSetting(provider=provider, revision=0, enabled=True)
+    return daemon_domain.ProviderSetting(provider=provider, revision=row.revision, enabled=row.enabled)
+
+
+async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemon_domain.ProviderSetting) -> None:
+    row = await daemon_crud.read_provider_policy(db, owner_id, setting.provider, lock=True)
+    if row is None:
+        row = user_model.ProviderPolicy(owner_id=owner_id, provider=setting.provider)
+        daemon_crud.insert_provider_policy(db, row)
+    row.revision = setting.revision
+    row.enabled = setting.enabled
+    await db.flush()
 
 
 async def list_registered_owners(db: AsyncSession) -> list[UUID]:

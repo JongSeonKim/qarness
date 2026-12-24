@@ -168,6 +168,44 @@ async def list_live_profiles(db: AsyncSession, account_id: UUID) -> list[AgentPr
     )
 
 
+async def find_live_profile(
+    db: AsyncSession, account_id: UUID, profile_id: UUID, *, lock: bool = False
+) -> AgentProfile | None:
+    query = select(AgentProfile).where(
+        AgentProfile.id == profile_id, AgentProfile.owner_id == account_id, AgentProfile.archived_at.is_(None)
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return await db.scalar(query)
+
+
+async def lock_builtin_profiles(db: AsyncSession, account_id: UUID) -> list[AgentProfile]:
+    return list(
+        await db.scalars(
+            select(AgentProfile)
+            .where(AgentProfile.owner_id == account_id, AgentProfile.kind != 'custom')
+            .order_by(AgentProfile.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+async def custom_name_owner(db: AsyncSession, account_id: UUID, name_key: str) -> UUID | None:
+    return await db.scalar(
+        select(AgentProfile.id).where(
+            AgentProfile.owner_id == account_id,
+            AgentProfile.kind == 'custom',
+            AgentProfile.name_key == name_key,
+            AgentProfile.archived_at.is_(None),
+        )
+    )
+
+
+def insert_profile(db: AsyncSession, profile: AgentProfile) -> None:
+    db.add(profile)
+
+
 async def has_admin_role(db: AsyncSession, account_id: UUID) -> bool:
     return bool(
         await db.scalar(
