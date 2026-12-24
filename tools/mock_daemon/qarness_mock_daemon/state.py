@@ -138,6 +138,7 @@ class Assignments:
                 'spec_fingerprint': spec_fingerprint(task['job_spec']),
             }
             for task_id, task in self._tasks.items()
+            if not task.get('resolved')
         ]
 
     def ids(self) -> list[str]:

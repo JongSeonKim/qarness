@@ -23,7 +23,7 @@ from websockets.sync.client import connect as ws_connect
 from qarness_mock_daemon import constants
 from qarness_mock_daemon.connect import format_contract_time, isolation_report
 from qarness_mock_daemon.errors import MockDaemonError
-from qarness_mock_daemon.execute import execute
+from qarness_mock_daemon.execute import execute, restarted, stopped
 from qarness_mock_daemon.origin import normalize_origin
 from qarness_mock_daemon.state import (
     Assignments,
@@ -45,6 +45,17 @@ _FINAL_REFUSALS = {
     'incompatible_version': 'incompatible_version: update the daemon to continue',
 }
 
+_TERMINAL_STATES = frozenset({
+    'rejected',
+    'canceled',
+    'expired',
+    'failed',
+    'timed_out',
+    'succeeded',
+    'start_unknown',
+    'outcome_unknown',
+})
+
 
 @dataclass(frozen=True, slots=True)
 class _Registration:
@@ -64,6 +75,10 @@ class _TransientError(Exception):
 
 class _SilenceError(Exception):
     """The scene asks to drop the connection and stay away for a while."""
+
+
+class _RestartError(Exception):
+    """The crash scene asks to open a new session before reporting the unknown outcome."""
 
 
 class _PermanentError(Exception):
@@ -163,6 +178,22 @@ def _now_text() -> str:
     return format_contract_time(datetime.now(UTC))
 
 
+def _time_after(seconds: float) -> str:
+    return format_contract_time(datetime.now(UTC) + timedelta(seconds=seconds))
+
+
+def _due_at(value: object, now: datetime) -> bool:
+    if not isinstance(value, str):
+        return False
+    return datetime.fromisoformat(value) <= now
+
+
+def _seconds_until(value: object, now: datetime) -> float | None:
+    if not isinstance(value, str):
+        return None
+    return (datetime.fromisoformat(value) - now).total_seconds()
+
+
 def _sample_time(scene: str) -> str:
     age = timedelta(seconds=constants.LATE_SAMPLE_SECONDS if scene == 'late' else 0)
     return format_contract_time(datetime.now(UTC) - age)
@@ -254,12 +285,58 @@ class _Tasks:
     session_id: str
     paths: ProfilePaths
     assignments: Assignments
-    stop_event: threading.Event | None = None
+    stop_event: threading.Event | None
+    incoming: list[dict[str, object]]
+    respond: Callable[[dict[str, object]], None] | None
 
     def reconcile_and_claim(self) -> None:
+        self.handle_incoming()
         answer = self._send('tasks.reconcile', self._keys())
+        self.handle_incoming()
         self._follow(answer)
         self.claim_and_start()
+
+    def handle_incoming(self) -> None:
+        """Answer server requests that arrived on the open WebSocket while this session was busy."""
+        while self.incoming:
+            self._handle_cancel_request(self.incoming.pop(0))
+
+    def report_restart_pending(self) -> None:
+        """After a crash restart, report the unknown outcome on the new session."""
+        for task_id in list(self.assignments.ids()):
+            task = self.assignments.task(task_id)
+            if task.get('resolved') or not task.get('crash_pending'):
+                continue
+            if task['state'] != 'running':
+                self.assignments.update(task_id, crash_pending=False)
+                continue
+            spec = task['job_spec']
+            outcome = restarted(spec)
+            result = _named(task_id, task) | {
+                'seq': task['seq'] + 1,
+                'state': outcome.state,
+                'stage': 'report',
+                'producer': 'daemon',
+                'observed_at': _now_text(),
+                'role': 'exec',
+                'started_at': task['started_at'],
+                'termination': 'unconfirmed',
+                'reason': outcome.reason,
+                'requested_model': spec['requested_model'],
+                'observed_model': outcome.observed_model,
+                'model_source': outcome.model_source,
+                'applied_config_version': spec['config_version'],
+                'output': outcome.output,
+            }
+            self.assignments.update(
+                task_id,
+                state=outcome.state,
+                seq=result['seq'],
+                result=result,
+                result_accepted=False,
+                crash_pending=False,
+            )
+            self._report(task_id)
 
     def claim_and_start(self) -> None:
         """Take new work while a slot is free, and start what may be started."""
@@ -283,36 +360,127 @@ class _Tasks:
                     self.assignments.keep(assignment)
                     taken = True
             for task_id in self.assignments.ids():
-                if self.assignments.task(task_id)['state'] == 'waiting':
+                task = self.assignments.task(task_id)
+                if not task.get('resolved') and task['state'] == 'waiting':
                     self._start_when_free(task_id)
             if not taken:
                 return
 
     def finish_due(self) -> None:
         """Report the end of each task that has run its time, then take the next work."""
-        due = [task_id for task_id, left in self._time_left().items() if left <= 0]
-        for task_id in due:
-            self._finish(task_id)
-        if due:
+        now = datetime.now(UTC)
+        scene = read_scene(self.paths)
+        crashing = self._crashing_tasks(now, scene)
+        if crashing:
+            for task_id in crashing:
+                self.assignments.update(task_id, crash_pending=True)
+            raise _RestartError
+        due_finished = False
+        confirmed_ready = False
+        for task_id in list(self.assignments.ids()):
+            finished, confirmed = self._finish_one_due(task_id, now)
+            due_finished = due_finished or finished
+            confirmed_ready = confirmed_ready or confirmed
+        if confirmed_ready:
+            self.reconcile_and_claim()
+        elif due_finished:
             self.claim_and_start()
 
+    def _crashing_tasks(self, now: datetime, scene: str) -> list[str]:
+        if scene != 'crash':
+            return []
+        crashing: list[str] = []
+        for task_id in self.assignments.ids():
+            task = self.assignments.task(task_id)
+            if task.get('resolved') or task['state'] != 'running':
+                continue
+            started = datetime.fromisoformat(task['started_at'])
+            if started + timedelta(seconds=constants.CRASH_RESTART_SECONDS) <= now:
+                crashing.append(task_id)
+        return crashing
+
+    def _finish_one_due(self, task_id: str, now: datetime) -> tuple[bool, bool]:
+        if task_id not in self.assignments.ids():
+            return False, False
+        task = self.assignments.task(task_id)
+        if task.get('resolved'):
+            return False, self._confirm_if_due(task_id, now)
+        state = task['state']
+        finished = False
+        if state == 'running':
+            duration = float(task.get('execute_seconds', constants.EXECUTE_SECONDS))
+            started = datetime.fromisoformat(task['started_at'])
+            if started + timedelta(seconds=duration) <= now:
+                self._finish(task_id)
+                finished = True
+        elif state == 'stopping' and _due_at(task.get('stop_due_at'), now):
+            self._finish_stop(task_id)
+            finished = True
+        if task_id not in self.assignments.ids():
+            return finished, False
+        task = self.assignments.task(task_id)
+        if task.get('resolved'):
+            return finished, False
+        return finished, self._confirm_if_due(task_id, now)
+
+    def _confirm_if_due(self, task_id: str, now: datetime) -> bool:
+        task = self.assignments.task(task_id)
+        if task.get('confirmed_at') or not _due_at(task.get('confirm_due_at'), now):
+            return False
+        self.assignments.update(task_id, confirmed_at=_now_text())
+        return True
+
     def seconds_until_due(self) -> float | None:
-        return min(self._time_left().values(), default=None)
+        now = datetime.now(UTC)
+        scene = read_scene(self.paths)
+        deadlines: list[float] = []
+        for task_id in self.assignments.ids():
+            deadlines.extend(self._task_deadlines(self.assignments.task(task_id), now, scene))
+        return min(deadlines) if deadlines else None
+
+    @staticmethod
+    def _task_deadlines(task: dict[str, Any], now: datetime, scene: str) -> list[float]:
+        deadlines: list[float] = []
+        if task.get('resolved'):
+            if not task.get('confirmed_at'):
+                left = _seconds_until(task.get('confirm_due_at'), now)
+                if left is not None:
+                    deadlines.append(left)
+            return deadlines
+        if task['state'] == 'running':
+            started = datetime.fromisoformat(task['started_at'])
+            duration = float(task.get('execute_seconds', constants.EXECUTE_SECONDS))
+            deadlines.append((started + timedelta(seconds=duration) - now).total_seconds())
+            if scene == 'crash':
+                deadlines.append((started + timedelta(seconds=constants.CRASH_RESTART_SECONDS) - now).total_seconds())
+        elif task['state'] == 'stopping':
+            left = _seconds_until(task.get('stop_due_at'), now)
+            if left is not None:
+                deadlines.append(left)
+        if not task.get('confirmed_at'):
+            left = _seconds_until(task.get('confirm_due_at'), now)
+            if left is not None:
+                deadlines.append(left)
+        return deadlines
 
     def running(self) -> list[str]:
         """The provider of each task that holds a slot."""
         tasks = [self.assignments.task(task_id) for task_id in self.assignments.ids()]
-        return [task['job_spec']['provider'] for task in tasks if task['state'] in ('start_pending', 'running')]
+        return [task['job_spec']['provider'] for task in tasks if self._holds_slot(task)]
 
-    def _time_left(self) -> dict[str, float]:
-        now = datetime.now(UTC)
-        left: dict[str, float] = {}
-        for task_id in self.assignments.ids():
-            task = self.assignments.task(task_id)
-            if task['state'] == 'running':
-                ends = datetime.fromisoformat(task['started_at']) + timedelta(seconds=constants.EXECUTE_SECONDS)
-                left[task_id] = (ends - now).total_seconds()
-        return left
+    @staticmethod
+    def _holds_slot(task: dict[str, Any]) -> bool:
+        if task.get('resolved'):
+            return not task.get('confirmed_at')
+        state = task['state']
+        if state in ('start_pending', 'running', 'stopping'):
+            return True
+        if state == 'waiting':
+            return False
+        result = task.get('result')
+        if not isinstance(result, dict) or result.get('termination') != 'unconfirmed':
+            return False
+        return not task.get('confirmed_at')
 
     def _start_when_free(self, task_id: str) -> None:
         """Ask to start unless the PC or the provider is full, and say which while waiting."""
@@ -329,7 +497,7 @@ class _Tasks:
             self.assignments.update(task_id, seq=task['seq'] + 1, wait_reason=full)
             self._progress(task_id, stage='prepare', wait_reason=full)
 
-    def _progress(self, task_id: str, *, stage: str, **said: object) -> None:
+    def _progress(self, task_id: str, *, stage: str, **said: object) -> bool:
         task = self.assignments.task(task_id)
         body: dict[str, object] = (
             _named(task_id, task)
@@ -348,6 +516,8 @@ class _Tasks:
             if exc.code != 'stale_dispatch':
                 raise
             self.assignments.drop(task_id)
+            return False
+        return True
 
     def _finish(self, task_id: str) -> None:
         """Store the one end report of a task that ran, then send it."""
@@ -371,13 +541,54 @@ class _Tasks:
             'output': outcome.output,
         }
         files = {item.artifact_id: base64.b64encode(item.data).decode('ascii') for item in outcome.files}
-        changes: dict[str, object] = {'state': outcome.state, 'seq': result['seq'], 'result': result}
+        changes: dict[str, object] = {
+            'state': outcome.state,
+            'seq': result['seq'],
+            'result': result,
+            'result_accepted': False,
+        }
         if files:
             changes['files'] = files
             if read_scene(self.paths) == 'file-missing':
                 ordered = self._ordered_artifacts(result, files)
                 if ordered:
                     changes['missing_artifact'] = ordered[0]
+        self.assignments.update(task_id, **changes)
+        self._report(task_id)
+
+    def _finish_stop(self, task_id: str) -> None:
+        """Store and send the end report of a stopped task."""
+        task = self.assignments.task(task_id)
+        spec = task['job_spec']
+        confirmed = not bool(task.get('stop_unconfirmed'))
+        outcome = stopped(spec, confirmed=confirmed)
+        result = _named(task_id, task) | {
+            'seq': task['seq'] + 1,
+            'state': outcome.state,
+            'stage': 'stop',
+            'producer': 'daemon',
+            'observed_at': _now_text(),
+            'role': 'exec',
+            'started_at': task['started_at'],
+            'termination': 'confirmed' if confirmed else 'unconfirmed',
+            'reason': outcome.reason,
+            'requested_model': spec['requested_model'],
+            'observed_model': outcome.observed_model,
+            'model_source': outcome.model_source,
+            'applied_config_version': spec['config_version'],
+            'output': outcome.output,
+        }
+        files = {item.artifact_id: base64.b64encode(item.data).decode('ascii') for item in outcome.files}
+        changes: dict[str, object] = {
+            'state': outcome.state,
+            'seq': result['seq'],
+            'result': result,
+            'result_accepted': False,
+        }
+        if files:
+            changes['files'] = files
+        if not confirmed:
+            changes['confirm_due_at'] = _time_after(constants.STOP_UNCONFIRMED_SECONDS)
         self.assignments.update(task_id, **changes)
         self._report(task_id)
 
@@ -392,9 +603,35 @@ class _Tasks:
         )
         return _perform(self.request, payload)
 
+    def _termination_updates(self) -> list[dict[str, object]]:
+        updates: list[dict[str, object]] = []
+        for task_id in self.assignments.ids():
+            task = self.assignments.task(task_id)
+            if not task.get('confirmed_at'):
+                continue
+            if not task.get('resolved') and not task.get('result_accepted'):
+                continue
+            result = task.get('result')
+            result_seq = result.get('seq') if isinstance(result, dict) else None
+            if not isinstance(result_seq, int):
+                result_seq = task['seq']
+            updates.append(
+                _named(task_id, task)
+                | {
+                    'result_seq': result_seq,
+                    'termination': 'confirmed',
+                    'observed_at': task['confirmed_at'],
+                }
+            )
+        return updates
+
     def _keys(self) -> dict[str, object]:
         held = self.assignments.held()
-        return {'held_task_ids': [task['task_id'] for task in held], 'held': held}
+        body: dict[str, object] = {'held_task_ids': [task['task_id'] for task in held], 'held': held}
+        updates = self._termination_updates()
+        if updates:
+            body['termination_updates'] = updates
+        return body
 
     def _follow(self, answer: dict[str, object]) -> None:
         """Act on what the controller recorded about each task the daemon holds."""
@@ -405,23 +642,159 @@ class _Tasks:
         ):
             raise _PermanentError('invalid_response', 'the controller reconcile response has invalid decisions')
         recorded = {item['task_id']: item for item in decisions}
-        for task_id in self.assignments.ids():
+        held_ids = [task_id for task_id in self.assignments.ids() if not self.assignments.task(task_id).get('resolved')]
+        for task_id in held_ids:
+            if task_id not in self.assignments.ids():
+                continue
             decision = recorded.get(task_id)
-            task = self.assignments.task(task_id)
             if decision is None:
                 self.assignments.drop(task_id)
-            elif decision['accepted_result_seq'] is not None:
-                if not task.get('files') or self._upload_files(task_id):
-                    self.assignments.drop(task_id)
-            elif 'result' in task:
-                self._report(task_id)
-            elif task['state'] == 'start_pending':
-                if decision['start_decision'] == 'granted':
-                    # The grant never arrived, so nothing was started.
-                    self._end_unstarted(task_id, state='failed', reason='grant_lost')
-                else:
-                    # The same request is decided now if it was not seen, and gets the same reason if refused.
-                    self._ask_to_start(task_id)
+                continue
+            self._follow_decision(task_id, decision)
+        for task_id in list(self.assignments.ids()):
+            if task_id not in self.assignments.ids():
+                continue
+            task = self.assignments.task(task_id)
+            if not task.get('resolved'):
+                continue
+            decision = recorded.get(task_id)
+            if decision is not None and decision.get('termination_update_accepted') is True:
+                self.assignments.drop(task_id)
+
+    def _follow_decision(self, task_id: str, decision: dict[str, object]) -> None:
+        if decision.get('termination_update_accepted') is True:
+            self.assignments.drop(task_id)
+            return
+        if decision.get('resolved') is True:
+            self._resolve(task_id, decision)
+            return
+        task = self.assignments.task(task_id)
+        if self._follow_cancel(task_id, task, decision):
+            return
+        self._follow_result_or_start(task_id, task, decision)
+
+    def _follow_cancel(self, task_id: str, task: dict[str, Any], decision: dict[str, object]) -> bool:
+        state = task['state']
+        if decision.get('cancel_requested') is not True:
+            return False
+        if 'result' in task or state in ('stopping', *_TERMINAL_STATES):
+            return False
+        if state == 'start_pending' and decision['start_decision'] == 'denied':
+            self._ask_to_start(task_id)
+        else:
+            self._cancel_task(task_id)
+        return True
+
+    def _follow_result_or_start(self, task_id: str, task: dict[str, Any], decision: dict[str, object]) -> None:
+        state = task['state']
+        accepted = decision['accepted_result_seq'] is not None or task.get('result_accepted') is True
+        if accepted and 'result' in task:
+            self.assignments.update(task_id, result_accepted=True)
+            self._settle_result(task_id)
+            return
+        if 'result' in task:
+            self._report(task_id)
+            return
+        if state == 'stopping':
+            return
+        if state == 'start_pending':
+            if decision['start_decision'] == 'granted':
+                # The grant never arrived, so nothing was started.
+                self._end_unstarted(task_id, state='failed', reason='grant_lost')
+            else:
+                # The same request is decided now if it was not seen, and gets the same reason if refused.
+                self._ask_to_start(task_id)
+
+    def _resolve(self, task_id: str, decision: dict[str, object]) -> None:
+        task = self.assignments.task(task_id)
+        changes: dict[str, object] = {'resolved': True, 'crash_pending': False}
+        if not task.get('confirmed_at'):
+            changes['confirm_due_at'] = _time_after(constants.RESOLVED_CONFIRM_SECONDS)
+        if decision.get('accepted_result_seq') is not None:
+            changes['result_accepted'] = True
+        self.assignments.update(task_id, **changes)
+
+    def _cancel_task(self, task_id: str) -> None:
+        if task_id not in self.assignments.ids():
+            return
+        task = self.assignments.task(task_id)
+        if task.get('resolved') or 'result' in task:
+            return
+        state = task['state']
+        if state == 'stopping':
+            return
+        if state in ('waiting', 'start_pending'):
+            self._end_unstarted(task_id, state='canceled', reason='cancel')
+            return
+        if state != 'running':
+            return
+        unconfirmed = read_scene(self.paths) == 'stop-unconfirmed'
+        self.assignments.update(
+            task_id,
+            state='stopping',
+            seq=task['seq'] + 1,
+            stop_due_at=_time_after(constants.STOP_RESULT_SECONDS),
+            stop_unconfirmed=unconfirmed,
+        )
+        self._progress(
+            task_id,
+            stage='stop',
+            reason='cancel',
+            started_at=task['started_at'],
+            applied_config_version=task['job_spec']['config_version'],
+        )
+
+    def _handle_cancel_request(self, frame: dict[str, object]) -> None:
+        body = frame.get('body')
+        if not isinstance(body, dict):
+            self._reply_cancel(frame, error='invalid_request')
+            return
+        task_id = body.get('task_id')
+        attempt_id = body.get('attempt_id')
+        dispatch_gen = body.get('dispatch_gen')
+        if (
+            not isinstance(task_id, str)
+            or not isinstance(attempt_id, str)
+            or not isinstance(dispatch_gen, int)
+            or isinstance(dispatch_gen, bool)
+        ):
+            self._reply_cancel(frame, error='invalid_request')
+            return
+        if task_id not in self.assignments.ids():
+            self._reply_cancel(frame, error='stale_dispatch')
+            return
+        task = self.assignments.task(task_id)
+        if (task['attempt_id'], task['dispatch_gen']) != (attempt_id, dispatch_gen):
+            self._reply_cancel(frame, error='stale_dispatch')
+            return
+        terminal = bool(task.get('resolved')) or 'result' in task or task['state'] in _TERMINAL_STATES
+        reply: dict[str, object] = {'received': True}
+        if terminal:
+            reply['status'] = 'already_terminal'
+        self._reply_cancel(frame, body=reply)
+        if not terminal and task['state'] != 'stopping':
+            self._cancel_task(task_id)
+
+    def _reply_cancel(
+        self, frame: dict[str, object], *, body: dict[str, object] | None = None, error: str | None = None
+    ) -> None:
+        if self.respond is None:
+            return
+        reply: dict[str, object] = {
+            'protocol_version': constants.SUPPORTED_PROTOCOL_VERSION,
+            'op': 'tasks.cancel',
+            'request_id': frame.get('request_id'),
+            'device_id': frame.get('device_id', self.registration.device_id),
+            'device_epoch': frame.get('device_epoch', self.registration.device_epoch),
+        }
+        session_id = frame.get('session_id')
+        if isinstance(session_id, str):
+            reply['session_id'] = session_id
+        if error is not None:
+            reply.update({'ok': False, 'error': {'code': error, 'retryable': False}})
+        else:
+            reply.update({'ok': True, 'body': body})
+        self.respond(reply)
 
     def _ask_to_start(self, task_id: str) -> None:
         task = self.assignments.task(task_id)
@@ -445,8 +818,19 @@ class _Tasks:
         granted = answer.get('granted')
         reason = answer.get('reason')
         if granted is True:
+            scene = read_scene(self.paths)
+            duration = (
+                constants.SLOW_SECONDS if scene in ('slow', 'stop-unconfirmed', 'crash') else constants.EXECUTE_SECONDS
+            )
             started_at = _now_text()
-            self.assignments.update(task_id, state='running', seq=task['seq'] + 1, started_at=started_at)
+            self.assignments.update(
+                task_id,
+                state='running',
+                seq=task['seq'] + 1,
+                started_at=started_at,
+                execute_seconds=duration,
+                crash_pending=False,
+            )
             self._progress(
                 task_id,
                 stage='execute',
@@ -479,7 +863,7 @@ class _Tasks:
             'applied_config_version': None,
             'output': {},
         }
-        self.assignments.update(task_id, state=state, seq=result['seq'], result=result)
+        self.assignments.update(task_id, state=state, seq=result['seq'], result=result, result_accepted=False)
         self._report(task_id)
 
     def _report(self, task_id: str) -> None:
@@ -495,8 +879,25 @@ class _Tasks:
                 raise
             self.assignments.drop(task_id)
             return
-        if not self.assignments.task(task_id).get('files') or self._upload_files(task_id):
-            self.assignments.drop(task_id)
+        self.assignments.update(task_id, result_accepted=True)
+        self._settle_result(task_id)
+
+    def _settle_result(self, task_id: str) -> None:
+        if task_id not in self.assignments.ids():
+            return
+        task = self.assignments.task(task_id)
+        if task.get('resolved'):
+            return
+        if task.get('files'):
+            if not self._upload_files(task_id):
+                return
+            if task_id not in self.assignments.ids():
+                return
+            task = self.assignments.task(task_id)
+        result = task.get('result')
+        if isinstance(result, dict) and result.get('termination') == 'unconfirmed':
+            return
+        self.assignments.drop(task_id)
 
     def _ordered_artifacts(self, result: dict[str, object], files: dict[str, str]) -> list[str]:
         output = result.get('output')
@@ -749,10 +1150,12 @@ def _run_session(
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
     pause: Callable[[float], None],
+    incoming: list[dict[str, object]],
+    respond: Callable[[dict[str, object]], None] | None,
 ) -> None:
     session_id = _negotiate(request, registration, paths)
     heartbeat_seq = 0
-    tasks = _Tasks(request, registration, session_id, paths, assignments, stop_event)
+    tasks = _Tasks(request, registration, session_id, paths, assignments, stop_event, incoming, respond)
 
     def heartbeat() -> None:
         nonlocal heartbeat_seq
@@ -773,10 +1176,13 @@ def _run_session(
     # connection counts as working once all of them are answered.
     heartbeat()
     next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
+    tasks.handle_incoming()
+    tasks.report_restart_pending()
     tasks.reconcile_and_claim()
     next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
     on_acknowledged()
     while not _stopping(stop_event):
+        tasks.handle_incoming()
         if time.monotonic() >= next_heartbeat:
             heartbeat()
             on_acknowledged()
@@ -785,6 +1191,7 @@ def _run_session(
             tasks.reconcile_and_claim()
             next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
         tasks.finish_due()
+        tasks.handle_incoming()
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
         due = tasks.seconds_until_due()
         if due is not None:
@@ -808,7 +1215,7 @@ def _run_https_session(
     def pause(remaining: float) -> None:
         _wait(min(remaining, constants.HTTPS_POLL_SECONDS if stop_event is None else 0.2), stop_event)
 
-    _run_session(request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause)
+    _run_session(request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause, [], None)
 
 
 def _connection_error(exc: ConnectionClosed | OSError) -> Exception:
@@ -823,7 +1230,15 @@ def _ws_url(origin: str) -> str:
     return 'ws://' + origin.removeprefix('http://')
 
 
-def _ws_request(connection: ClientConnection, payload: dict[str, object]) -> dict[str, object]:
+def _is_server_request(data: dict[str, object]) -> bool:
+    return data.get('op') == 'tasks.cancel' and 'ok' not in data and isinstance(data.get('request_id'), str)
+
+
+def _ws_request(
+    connection: ClientConnection,
+    payload: dict[str, object],
+    on_frame: Callable[[dict[str, object]], None],
+) -> dict[str, object]:
     try:
         connection.send(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
         deadline = time.monotonic() + constants.RESPONSE_TIMEOUT_SECONDS
@@ -838,7 +1253,11 @@ def _ws_request(connection: ClientConnection, payload: dict[str, object]) -> dic
                 data = json.loads(raw)
             except ValueError as exc:
                 raise _PermanentError('invalid_response', 'the controller response is not valid JSON') from exc
-            if not isinstance(data, dict) or data.get('request_id') != payload.get('request_id'):
+            if not isinstance(data, dict):
+                continue
+            if data.get('request_id') != payload.get('request_id'):
+                if _is_server_request(data):
+                    on_frame(data)
                 continue
             return _validate_response(data, payload)
     except TimeoutError as exc:
@@ -847,13 +1266,21 @@ def _ws_request(connection: ClientConnection, payload: dict[str, object]) -> dic
         raise _connection_error(exc) from exc
 
 
-def _ws_wait(connection: ClientConnection, timeout: float) -> None:
+def _ws_wait(connection: ClientConnection, timeout: float, on_frame: Callable[[dict[str, object]], None]) -> None:
     try:
-        connection.recv(timeout=timeout)
+        raw = connection.recv(timeout=timeout)
     except TimeoutError:
         return
     except (ConnectionClosed, OSError) as exc:
         raise _connection_error(exc) from exc
+    if isinstance(raw, bytes):
+        return
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return
+    if isinstance(data, dict) and _is_server_request(data):
+        on_frame(data)
 
 
 @contextmanager
@@ -893,13 +1320,23 @@ def _run_wss_session(
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
 ) -> None:
+    incoming: list[dict[str, object]] = []
+
     def request(payload: dict[str, object]) -> dict[str, object]:
-        return _ws_request(connection, payload)
+        return _ws_request(connection, payload, incoming.append)
 
     def pause(remaining: float) -> None:
-        _ws_wait(connection, min(remaining, 0.2) if stop_event is not None else remaining)
+        _ws_wait(connection, min(remaining, 0.2) if stop_event is not None else remaining, incoming.append)
 
-    _run_session(request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause)
+    def respond(payload: dict[str, object]) -> None:
+        try:
+            connection.send(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+        except (ConnectionClosed, OSError) as exc:
+            raise _connection_error(exc) from exc
+
+    _run_session(
+        request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause, incoming, respond
+    )
 
 
 def _run_transport(
@@ -930,28 +1367,52 @@ def _run_transport(
     )
     try:
         while not _stopping(stop_event):
-            try:
-                if transport == 'wss':
-                    with _open_websocket(registration) as connection:
-                        try:
-                            _run_wss_session(
-                                connection, registration, paths, assignments, stop_event, acknowledged, falls_silent
-                            )
-                        except _SilenceError:
-                            # Vanish without a close frame, as a PC that lost its network does.
-                            connection.close_socket()
-                            raise
-                else:
-                    _run_https_session(client, registration, paths, assignments, stop_event, acknowledged, falls_silent)
-            except _SilenceError:
+            outcome = _run_transport_once(
+                registration, paths, assignments, transport, stop_event, client, acknowledged, falls_silent
+            )
+            if outcome == 'done':
+                return
+            if outcome == 'silence':
                 _wait(constants.SILENCE_SECONDS, stop_event)
-            except _TransientError:
+            elif outcome == 'restart':
+                continue
+            else:
                 _wait(_backoff_delay(attempt), stop_event)
                 attempt += 1
-            else:
-                return
     finally:
         client.close()
+
+
+def _run_transport_once(
+    registration: _Registration,
+    paths: ProfilePaths,
+    assignments: Assignments,
+    transport: Transport,
+    stop_event: threading.Event | None,
+    client: httpx.Client,
+    acknowledged: Callable[[], None],
+    falls_silent: Callable[[str], bool],
+) -> Literal['done', 'silence', 'restart', 'transient']:
+    try:
+        if transport == 'wss':
+            with _open_websocket(registration) as connection:
+                try:
+                    _run_wss_session(
+                        connection, registration, paths, assignments, stop_event, acknowledged, falls_silent
+                    )
+                except (_SilenceError, _RestartError):
+                    # Vanish without a close frame, as a PC that lost its network or crashed does.
+                    connection.close_socket()
+                    raise
+        else:
+            _run_https_session(client, registration, paths, assignments, stop_event, acknowledged, falls_silent)
+    except _SilenceError:
+        return 'silence'
+    except _RestartError:
+        return 'restart'
+    except _TransientError:
+        return 'transient'
+    return 'done'
 
 
 def clear_registration(paths: ProfilePaths, state: dict[str, Any]) -> None:

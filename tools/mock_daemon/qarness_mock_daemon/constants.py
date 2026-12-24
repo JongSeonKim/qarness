@@ -46,6 +46,9 @@ SCENES = (
     'file-secret',
     'upload-cut',
     'resend',
+    'slow',
+    'stop-unconfirmed',
+    'crash',
 )
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'
@@ -57,6 +60,11 @@ SILENCE_SECONDS = 100
 DEVICE_NAME_PREFIX = '모의 · '
 # How long a task stays running, long enough to be seen on the screens.
 EXECUTE_SECONDS = 3
+SLOW_SECONDS = 180
+STOP_RESULT_SECONDS = 2
+STOP_UNCONFIRMED_SECONDS = 60
+CRASH_RESTART_SECONDS = 10
+RESOLVED_CONFIRM_SECONDS = 60
 MOCK_PREFIX = '[모의]'
 CLI_ERROR_REASON = 'cli_error'
 MISMATCHED_MODEL = 'mock-other'

@@ -59,6 +59,28 @@ def _two_steps(task_id: str) -> dict[str, Any]:
     return assignment | {'task_id': task_id, 'attempt_id': f'{task_id}-A'}
 
 
+def _cancel_frame(
+    task_id: str,
+    *,
+    request_id: str = 'cancel-1',
+    attempt_id: str | None = None,
+    dispatch_gen: int = 1,
+) -> dict[str, Any]:
+    return {
+        'protocol_version': 1,
+        'op': 'tasks.cancel',
+        'request_id': request_id,
+        'device_id': 'D2',
+        'device_epoch': 8,
+        'session_id': _HELLO_SAMPLES['session_id'],
+        'body': {
+            'task_id': task_id,
+            'attempt_id': attempt_id or f'{task_id}-A',
+            'dispatch_gen': dispatch_gen,
+        },
+    }
+
+
 def _registration(origin: str) -> dict[str, Any]:
     return {
         'controller_id': _HELLO_SAMPLES['controller_id'],
@@ -75,6 +97,7 @@ class _FakeWebSocketServer:
     def __init__(self, handler: Any | None = None) -> None:
         self.requests: list[dict[str, Any]] = []
         self.authorizations: list[str | None] = []
+        self.cancel_replies: list[dict[str, Any]] = []
         self.close_codes: list[int | None] = []
         self.handler = handler
         self._lock = threading.Lock()
@@ -94,11 +117,21 @@ class _FakeWebSocketServer:
         try:
             for message in connection:
                 payload = json.loads(message)
+                if payload.get('op') == 'tasks.cancel' and 'ok' in payload:
+                    with self._lock:
+                        self.cancel_replies.append(payload)
+                    continue
                 with self._lock:
                     self.requests.append(payload)
                     self.authorizations.append(authorization)
-                response = self.handler(payload) if self.handler is not None else control_response(payload)
+                outcome = self.handler(payload) if self.handler is not None else control_response(payload)
+                if isinstance(outcome, tuple):
+                    response, pushed = outcome
+                else:
+                    response, pushed = outcome, []
                 connection.send(json.dumps(response))
+                for frame in pushed:
+                    connection.send(json.dumps(frame))
         except websockets.exceptions.ConnectionClosed:
             pass
         with self._lock:
@@ -945,6 +978,813 @@ class RunTest(unittest.TestCase):
             self.assertEqual(errors, [])
         self.assertEqual(len([p for p in finish_requests if p['body']['artifact_id'] == 's1-1']), 1)
         self.assertEqual(len(finish_requests), 6)
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_a_running_cancel_replies_acknowledges_stops_and_reports_confirmed(self) -> None:
+        """Answer tasks.cancel, report stopping, and send the first step's confirmed cancel result."""
+        assignment = _two_steps('T1')
+        offered = [assignment]
+
+        def handler(
+            payload: dict[str, Any],
+        ) -> tuple[int, dict[str, Any]] | tuple[dict[str, Any], list[dict[str, Any]]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+                return answer
+            if payload['op'] == 'tasks.progress' and payload['body'].get('state') == 'running':
+                return answer, [_cancel_frame('T1')]
+            return answer
+
+        with (
+            _FakeWebSocketServer(handler) as server,
+            patch.object(constants, 'SLOW_SECONDS', 5),
+            patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
+        ):
+            self._write_profile(server.http_origin, scene='slow')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: (
+                        len(server.cancel_replies) >= 1
+                        and any(p['op'] == 'tasks.progress' and p['body'].get('state') == 'stopping' for p in requests)
+                        and any(p['op'] == 'tasks.result' for p in requests)
+                        and len([p for p in requests if p['op'] == 'artifacts.finish']) >= 3
+                    )
+                )
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            with server._lock:
+                requests = list(server.requests)
+                cancel_replies = list(server.cancel_replies)
+
+        self.assertEqual(len(cancel_replies), 1)
+        reply = cancel_replies[0]
+        self.assertEqual(
+            (
+                reply['protocol_version'],
+                reply['op'],
+                reply['request_id'],
+                reply['device_id'],
+                reply['device_epoch'],
+                reply['session_id'],
+                reply['ok'],
+                reply['body'],
+            ),
+            (1, 'tasks.cancel', 'cancel-1', 'D2', 8, _HELLO_SAMPLES['session_id'], True, {'received': True}),
+        )
+        running = next(
+            p['body'] for p in requests if p['op'] == 'tasks.progress' and p['body'].get('state') == 'running'
+        )
+        stopping = [p['body'] for p in requests if p['op'] == 'tasks.progress' and p['body'].get('state') == 'stopping']
+        self.assertEqual(len(stopping), 1)
+        self.assertEqual(
+            (stopping[0]['seq'], stopping[0]['stage'], stopping[0]['reason'], stopping[0]['state']),
+            (4, 'stop', 'cancel', 'stopping'),
+        )
+        self.assertEqual(stopping[0]['started_at'], running['started_at'])
+        self.assertEqual(stopping[0]['applied_config_version'], 'PF1:3')
+        results = [p['body'] for p in requests if p['op'] == 'tasks.result']
+        self.assertEqual(len(results), 1)
+        result = results[0]
+        self.assertEqual(
+            (
+                result['seq'],
+                result['state'],
+                result['stage'],
+                result['producer'],
+                result['termination'],
+                result['reason'],
+                result['started_at'],
+                result['observed_model'],
+                result['model_source'],
+                result['applied_config_version'],
+            ),
+            (
+                5,
+                'canceled',
+                'stop',
+                'daemon',
+                'confirmed',
+                'cancel',
+                running['started_at'],
+                'mock-exec',
+                'provider_event',
+                'PF1:3',
+            ),
+        )
+        self.assertEqual([step['status'] for step in result['output']['steps']], ['passed', 'not_run'])
+        self.assertEqual(
+            [step['artifact_ids'] for step in result['output']['steps']],
+            [['s1-1', 's1-2', 's1-t'], []],
+        )
+        completed = sorted(p['body']['artifact_id'] for p in requests if p['op'] == 'artifacts.finish')
+        self.assertEqual(completed, ['s1-1', 's1-2', 's1-t'])
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_a_waiting_cancel_reports_canceled_not_started_without_stopping(self) -> None:
+        """Cancel a task that was not granted with canceled/not_started and no stopping progress."""
+        offered = [_two_steps('T1'), _two_steps('T2')]
+
+        def handler(
+            payload: dict[str, Any],
+        ) -> tuple[int, dict[str, Any]] | tuple[dict[str, Any], list[dict[str, Any]]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+                return answer
+            body = payload.get('body', {})
+            if payload['op'] == 'tasks.progress' and body.get('task_id') == 'T2' and body.get('state') == 'waiting':
+                return answer, [_cancel_frame('T2', request_id='cancel-waiting')]
+            return answer
+
+        with (
+            _FakeWebSocketServer(handler) as server,
+            patch.object(constants, 'SLOW_SECONDS', 5),
+        ):
+            self._write_profile(server.http_origin, scene='slow')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: (
+                        len(server.cancel_replies) >= 1
+                        and any(p['op'] == 'tasks.result' and p['body'].get('task_id') == 'T2' for p in requests)
+                    )
+                )
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            with server._lock:
+                requests = list(server.requests)
+                cancel_replies = list(server.cancel_replies)
+
+        self.assertEqual(cancel_replies[0]['body'], {'received': True})
+        waiting = next(p['body'] for p in requests if p['op'] == 'tasks.progress' and p['body'].get('task_id') == 'T2')
+        self.assertEqual((waiting['state'], waiting['wait_reason']), ('waiting', 'provider_full'))
+        self.assertFalse(
+            any(
+                p['op'] == 'tasks.progress'
+                and p['body'].get('task_id') == 'T2'
+                and p['body'].get('state') == 'stopping'
+                for p in requests
+            )
+        )
+        result = next(p['body'] for p in requests if p['op'] == 'tasks.result' and p['body'].get('task_id') == 'T2')
+        self.assertEqual(
+            (
+                result['seq'],
+                result['state'],
+                result['stage'],
+                result['termination'],
+                result['reason'],
+                result['started_at'],
+                result['observed_model'],
+                result['model_source'],
+                result['applied_config_version'],
+                result['output'],
+            ),
+            (waiting['seq'] + 1, 'canceled', 'prepare', 'not_started', 'cancel', None, None, 'unconfirmed', None, {}),
+        )
+
+    def test_stop_unconfirmed_handles_one_cancel_and_confirms_after_the_wait(self) -> None:
+        """Ignore a duplicate cancel, report canceled/unconfirmed, then send termination_updates after 60 seconds."""
+        assignment = _two_steps('T1')
+        offered = [assignment]
+        result_seq: list[int | None] = [None]
+        second_sent = [False]
+
+        def handler(
+            payload: dict[str, Any],
+        ) -> tuple[int, dict[str, Any]] | tuple[dict[str, Any], list[dict[str, Any]]]:
+            answer = control_response(payload)
+            op = payload['op']
+            body = payload.get('body', {})
+            if op == 'tasks.claim' and body.get('limit') and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            elif op == 'tasks.progress' and body.get('state') == 'running':
+                return answer, [_cancel_frame('T1', request_id='cancel-1')]
+            elif op == 'tasks.result':
+                result_seq[0] = body['seq']
+                if not second_sent[0]:
+                    second_sent[0] = True
+                    return answer, [_cancel_frame('T1', request_id='cancel-2')]
+            elif op == 'tasks.reconcile':
+                updates = body.get('termination_updates', [])
+                if updates:
+                    answer['body'] = {
+                        'decisions': [
+                            {
+                                'task_id': update['task_id'],
+                                'attempt_id': update['attempt_id'],
+                                'dispatch_gen': update['dispatch_gen'],
+                                'start_request_id': 'start',
+                                'start_decision': 'granted',
+                                'cancel_requested': True,
+                                'accepted_result_seq': update['result_seq'],
+                                'termination_update_accepted': True,
+                            }
+                            for update in updates
+                        ],
+                        'missing': [],
+                    }
+                elif result_seq[0] is not None:
+                    answer['body'] = {
+                        'decisions': [
+                            {
+                                'task_id': held['task_id'],
+                                'attempt_id': held['attempt_id'],
+                                'dispatch_gen': held['dispatch_gen'],
+                                'start_request_id': 'start',
+                                'start_decision': 'granted',
+                                'cancel_requested': True,
+                                'accepted_result_seq': result_seq[0],
+                            }
+                            for held in body.get('held', [])
+                        ],
+                        'missing': [],
+                    }
+            return answer
+
+        with (
+            _FakeWebSocketServer(handler) as server,
+            patch.object(constants, 'SLOW_SECONDS', 5),
+            patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
+            patch.object(constants, 'STOP_UNCONFIRMED_SECONDS', 0.05),
+        ):
+            self._write_profile(server.http_origin, scene='stop-unconfirmed')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: (
+                        len(server.cancel_replies) >= 2
+                        and any(p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body'] for p in requests)
+                    )
+                )
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            with server._lock:
+                requests = list(server.requests)
+                cancel_replies = list(server.cancel_replies)
+
+        self.assertEqual(len(cancel_replies), 2)
+        self.assertEqual(cancel_replies[0]['body'], {'received': True})
+        self.assertEqual(
+            (cancel_replies[1]['request_id'], cancel_replies[1]['body']),
+            ('cancel-2', {'received': True, 'status': 'already_terminal'}),
+        )
+        stopping = [p['body'] for p in requests if p['op'] == 'tasks.progress' and p['body'].get('state') == 'stopping']
+        results = [p['body'] for p in requests if p['op'] == 'tasks.result']
+        self.assertEqual((len(stopping), len(results)), (1, 1))
+        result = results[0]
+        self.assertEqual(
+            (
+                result['seq'],
+                result['state'],
+                result['termination'],
+                result['reason'],
+                result['producer'],
+                result['observed_model'],
+                result['model_source'],
+                result['applied_config_version'],
+                result['output'],
+            ),
+            (5, 'canceled', 'unconfirmed', 'cancel', 'daemon', 'mock-exec', 'provider_event', 'PF1:3', {}),
+        )
+        reconcile = next(
+            p['body'] for p in requests if p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body']
+        )
+        self.assertEqual(reconcile['held_task_ids'], ['T1'])
+        self.assertEqual(
+            reconcile['termination_updates'],
+            [
+                {
+                    'task_id': 'T1',
+                    'attempt_id': 'T1-A',
+                    'dispatch_gen': 1,
+                    'result_seq': 5,
+                    'termination': 'confirmed',
+                    'observed_at': reconcile['termination_updates'][0]['observed_at'],
+                }
+            ],
+        )
+        self.assertRegex(
+            reconcile['termination_updates'][0]['observed_at'], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
+        )
+        self.assertGreaterEqual(reconcile['termination_updates'][0]['observed_at'], result['observed_at'])
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_cancel_requested_in_reconcile_stops_a_running_task_over_https(self) -> None:
+        """Treat a missed cancel notice delivered by tasks.reconcile as the stop request."""
+        assignment = _two_steps('T1')
+        offered = [assignment]
+        running = [False]
+        result_seq: list[int | None] = [None]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            op = payload['op']
+            body = payload.get('body', {})
+            if op == 'tasks.claim' and body.get('limit') and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            elif op == 'tasks.progress' and body.get('state') == 'running':
+                running[0] = True
+            elif op == 'tasks.result':
+                result_seq[0] = body['seq']
+            elif op == 'tasks.reconcile':
+                decisions = []
+                for held in body.get('held', []):
+                    decision = {
+                        'task_id': held['task_id'],
+                        'attempt_id': held['attempt_id'],
+                        'dispatch_gen': held['dispatch_gen'],
+                        'start_request_id': 'start',
+                        'start_decision': 'granted',
+                        'cancel_requested': True,
+                        'accepted_result_seq': result_seq[0] if held['state'] == 'canceled' else None,
+                    }
+                    decisions.append(decision)
+                answer['body'] = {'decisions': decisions, 'missing': []}
+            return 200, answer
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'SLOW_SECONDS', 5),
+            patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
+            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.05),
+        ):
+            controller.control_handler = handler
+            self._write_profile(controller.origin, scene='slow')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    results = [p for p in controller.control_requests if p['op'] == 'tasks.result']
+                    finishes = [p for p in controller.control_requests if p['op'] == 'artifacts.finish']
+                if results and len(finishes) >= 3:
+                    break
+                time.sleep(0.01)
+            self.assertTrue(running[0])
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            with controller._lock:
+                requests = list(controller.control_requests)
+
+        stopping = [p['body'] for p in requests if p['op'] == 'tasks.progress' and p['body'].get('state') == 'stopping']
+        results = [p['body'] for p in requests if p['op'] == 'tasks.result']
+        self.assertEqual((len(stopping), len(results)), (1, 1))
+        self.assertEqual(
+            (stopping[0]['seq'], stopping[0]['stage'], stopping[0]['reason']),
+            (4, 'stop', 'cancel'),
+        )
+        result = results[0]
+        self.assertEqual(
+            (result['seq'], result['state'], result['termination'], result['reason']),
+            (5, 'canceled', 'confirmed', 'cancel'),
+        )
+        self.assertEqual([step['status'] for step in result['output']['steps']], ['passed', 'not_run'])
+        self.assertEqual(
+            sorted(p['body']['artifact_id'] for p in requests if p['op'] == 'artifacts.finish'),
+            ['s1-1', 's1-2', 's1-t'],
+        )
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_slow_continues_through_silent_and_stops_confirmed_on_reconcile(self) -> None:
+        """Keep a slow task running across a silent disconnect and stop it when reconcile asks."""
+        offered = [_two_steps('T1')]
+        sessions = [0]
+        running = [False]
+        result_seq: list[int | None] = [None]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            op = payload['op']
+            body = payload.get('body', {})
+            if op == 'session.hello':
+                sessions[0] += 1
+            elif op == 'tasks.claim' and body.get('limit') and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            elif op == 'tasks.progress' and body.get('state') == 'running':
+                running[0] = True
+            elif op == 'tasks.result':
+                result_seq[0] = body['seq']
+            elif op == 'tasks.reconcile' and sessions[0] >= 2 and running[0]:
+                answer['body'] = {
+                    'decisions': [
+                        {
+                            'task_id': held['task_id'],
+                            'attempt_id': held['attempt_id'],
+                            'dispatch_gen': held['dispatch_gen'],
+                            'start_request_id': 'start',
+                            'start_decision': 'granted',
+                            'cancel_requested': True,
+                            'accepted_result_seq': result_seq[0] if held['state'] == 'canceled' else None,
+                        }
+                        for held in body.get('held', [])
+                    ],
+                    'missing': [],
+                }
+            return answer
+
+        with (
+            _FakeWebSocketServer(handler) as server,
+            patch.object(constants, 'SLOW_SECONDS', 0.5),
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.02),
+            patch.object(constants, 'SILENCE_SECONDS', 0.05),
+            patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+        ):
+            self._write_profile(server.http_origin, scene='slow')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: any(
+                        p['op'] == 'tasks.progress' and p['body'].get('state') == 'running' for p in requests
+                    )
+                )
+            )
+            write_scene(self.paths, 'silent')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: (
+                        len([p for p in requests if p['op'] == 'session.hello']) >= 2
+                        and any(p['op'] == 'tasks.result' for p in requests)
+                        and len([p for p in requests if p['op'] == 'artifacts.finish']) >= 3
+                    )
+                )
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(server.wait_for(lambda _requests: len(server.close_codes) == 2))
+            self.assertEqual(errors, [])
+            with server._lock:
+                requests = list(server.requests)
+            close_codes = list(server.close_codes)
+
+        hellos = [index for index, p in enumerate(requests) if p['op'] == 'session.hello']
+        result_index = next(index for index, p in enumerate(requests) if p['op'] == 'tasks.result')
+        stopping_index = next(
+            index
+            for index, p in enumerate(requests)
+            if p['op'] == 'tasks.progress' and p['body'].get('state') == 'stopping'
+        )
+        self.assertEqual(len(hellos), 2)
+        self.assertLess(hellos[1], stopping_index)
+        self.assertLess(stopping_index, result_index)
+        self.assertEqual(close_codes, [1006, 1000])
+        result = requests[result_index]['body']
+        self.assertEqual(
+            (result['state'], result['termination'], result['reason'], result['seq']),
+            ('canceled', 'confirmed', 'cancel', 5),
+        )
+        self.assertEqual([step['status'] for step in result['output']['steps']], ['passed', 'not_run'])
+
+    def test_crash_opens_a_new_session_and_a_cleanup_ends_after_the_wait(self) -> None:
+        """Report outcome_unknown on a new session, then keep the slot after resolved until termination_updates."""
+        assignment = _two_steps('T1')
+        offered = [assignment]
+        cleanup = [False]
+        result_seq: list[int | None] = [None]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            op = payload['op']
+            body = payload.get('body', {})
+            if op == 'tasks.claim' and body.get('limit') and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            elif op == 'tasks.result':
+                result_seq[0] = body['seq']
+            elif op == 'tasks.reconcile':
+                updates = body.get('termination_updates', [])
+                if updates:
+                    answer['body'] = {
+                        'decisions': [
+                            {
+                                'task_id': update['task_id'],
+                                'attempt_id': update['attempt_id'],
+                                'dispatch_gen': update['dispatch_gen'],
+                                'start_request_id': 'start',
+                                'start_decision': 'granted',
+                                'cancel_requested': False,
+                                'accepted_result_seq': update['result_seq'],
+                                'resolved': True,
+                                'termination_update_accepted': True,
+                            }
+                            for update in updates
+                        ],
+                        'missing': [],
+                    }
+                else:
+                    decisions = []
+                    for held in body.get('held', []):
+                        decision = {
+                            'task_id': held['task_id'],
+                            'attempt_id': held['attempt_id'],
+                            'dispatch_gen': held['dispatch_gen'],
+                            'start_request_id': 'start',
+                            'start_decision': 'granted',
+                            'cancel_requested': False,
+                            'accepted_result_seq': result_seq[0],
+                        }
+                        if cleanup[0] and held['state'] == 'outcome_unknown':
+                            decision['resolved'] = True
+                        decisions.append(decision)
+                    answer['body'] = {'decisions': decisions, 'missing': []}
+            return answer
+
+        with (
+            _FakeWebSocketServer(handler) as server,
+            patch.object(constants, 'SLOW_SECONDS', 5),
+            patch.object(constants, 'CRASH_RESTART_SECONDS', 0.05),
+            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.02),
+            patch.object(constants, 'RESOLVED_CONFIRM_SECONDS', 0.1),
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.04),
+        ):
+            self._write_profile(server.http_origin, scene='crash')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: (
+                        len([p for p in requests if p['op'] == 'session.hello']) >= 2
+                        and any(p['op'] == 'tasks.result' for p in requests)
+                        and any(
+                            p['op'] == 'tasks.reconcile'
+                            and any(held.get('state') == 'outcome_unknown' for held in p['body'].get('held', []))
+                            for p in requests
+                        )
+                    )
+                )
+            )
+            cleanup[0] = True
+            self.assertTrue(
+                server.wait_for(
+                    lambda requests: any(
+                        'termination_updates' in p['body'] for p in requests if p['op'] == 'tasks.reconcile'
+                    )
+                )
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(server.wait_for(lambda _requests: len(server.close_codes) == 2))
+            self.assertEqual(errors, [])
+            with server._lock:
+                requests = list(server.requests)
+            close_codes = list(server.close_codes)
+
+        self.assertEqual(close_codes, [1006, 1000])
+        running = next(
+            p['body'] for p in requests if p['op'] == 'tasks.progress' and p['body'].get('state') == 'running'
+        )
+        result_index = next(index for index, p in enumerate(requests) if p['op'] == 'tasks.result')
+        result = requests[result_index]['body']
+        self.assertEqual(
+            (
+                result['seq'],
+                result['state'],
+                result['stage'],
+                result['producer'],
+                result['termination'],
+                result['reason'],
+                result['started_at'],
+                result['requested_model'],
+                result['observed_model'],
+                result['model_source'],
+                result['applied_config_version'],
+                result['output'],
+            ),
+            (
+                4,
+                'outcome_unknown',
+                'report',
+                'daemon',
+                'unconfirmed',
+                'restarted',
+                running['started_at'],
+                'mock-exec',
+                None,
+                'unconfirmed',
+                'PF1:3',
+                {},
+            ),
+        )
+        self.assertGreater(
+            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
+            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello'),
+        )
+        self.assertLess(
+            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
+            result_index,
+        )
+        held_after = next(
+            p['body'] for p in requests[result_index + 1 :] if p['op'] == 'tasks.reconcile' and p['body'].get('held')
+        )
+        self.assertEqual(
+            held_after['held'][0]['state'],
+            'outcome_unknown',
+        )
+        update_index = next(
+            index
+            for index, p in enumerate(requests)
+            if p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body']
+        )
+        self.assertTrue(
+            any(
+                p['op'] == 'tasks.reconcile' and p['body']['held'] == [] and 'termination_updates' not in p['body']
+                for p in requests[result_index + 1 : update_index]
+            )
+        )
+        update_body = requests[update_index]['body']
+        self.assertEqual((update_body['held_task_ids'], update_body['held']), ([], []))
+        self.assertEqual(
+            update_body['termination_updates'],
+            [
+                {
+                    'task_id': 'T1',
+                    'attempt_id': 'T1-A',
+                    'dispatch_gen': 1,
+                    'result_seq': 4,
+                    'termination': 'confirmed',
+                    'observed_at': update_body['termination_updates'][0]['observed_at'],
+                }
+            ],
+        )
+        self.assertRegex(
+            update_body['termination_updates'][0]['observed_at'], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
+        )
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_a_restart_keeps_the_unsent_result_and_termination_confirmation(  # ruff:ignore[complex-structure]
+        self,
+    ) -> None:
+        """Reload the held task, resend its unaccepted result, and finish its pending termination confirmation."""
+        assignment = _two_steps('T1')
+        offered = [assignment]
+        running = [False]
+        result_seq: list[int | None] = [None]
+
+        def first_handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            op = payload['op']
+            body = payload.get('body', {})
+            if op == 'tasks.claim' and body.get('limit') and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            elif op == 'tasks.progress' and body.get('state') == 'running':
+                running[0] = True
+            elif op == 'tasks.result':
+                result_seq[0] = body['seq']
+                return 500, {'error': {'code': 'internal', 'retryable': False}}
+            elif op == 'tasks.reconcile' and running[0]:
+                answer['body'] = {
+                    'decisions': [
+                        {
+                            'task_id': held['task_id'],
+                            'attempt_id': held['attempt_id'],
+                            'dispatch_gen': held['dispatch_gen'],
+                            'start_request_id': 'start',
+                            'start_decision': 'granted',
+                            'cancel_requested': True,
+                            'accepted_result_seq': None,
+                        }
+                        for held in body.get('held', [])
+                    ],
+                    'missing': [],
+                }
+            return 200, answer
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'SLOW_SECONDS', 5),
+            patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
+            patch.object(constants, 'STOP_UNCONFIRMED_SECONDS', 0.08),
+            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.02),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+        ):
+            controller.control_handler = first_handler
+            self._write_profile(controller.origin, scene='stop-unconfirmed')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    attempted = [p for p in controller.control_requests if p['op'] == 'tasks.result']
+                if attempted:
+                    break
+                time.sleep(0.005)
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            first_state = load_state(self.paths)
+            first_task = first_state['assignments']['tasks']['T1']
+            self.assertEqual(
+                (first_task['state'], first_task['result']['state'], first_task['result']['termination']),
+                ('canceled', 'canceled', 'unconfirmed'),
+            )
+            self.assertFalse(first_task.get('result_accepted'))
+            self.assertIn('confirm_due_at', first_task)
+            with controller._lock:
+                first_result = next(p['body'] for p in controller.control_requests if p['op'] == 'tasks.result')
+                controller.control_requests.clear()
+            second_accepted: list[int | None] = [None]
+
+            def second_handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+                answer = control_response(payload)
+                op = payload['op']
+                body = payload.get('body', {})
+                if op == 'tasks.result':
+                    second_accepted[0] = body['seq']
+                    answer = control_response(payload)
+                elif op == 'tasks.reconcile':
+                    updates = body.get('termination_updates', [])
+                    if updates:
+                        answer['body'] = {
+                            'decisions': [
+                                {
+                                    'task_id': update['task_id'],
+                                    'attempt_id': update['attempt_id'],
+                                    'dispatch_gen': update['dispatch_gen'],
+                                    'start_request_id': 'start',
+                                    'start_decision': 'granted',
+                                    'cancel_requested': True,
+                                    'accepted_result_seq': update['result_seq'],
+                                    'termination_update_accepted': True,
+                                }
+                                for update in updates
+                            ],
+                            'missing': [],
+                        }
+                    else:
+                        answer['body'] = {
+                            'decisions': [
+                                {
+                                    'task_id': held['task_id'],
+                                    'attempt_id': held['attempt_id'],
+                                    'dispatch_gen': held['dispatch_gen'],
+                                    'start_request_id': 'start',
+                                    'start_decision': 'granted',
+                                    'cancel_requested': True,
+                                    'accepted_result_seq': (
+                                        second_accepted[0] if held['state'] == 'canceled' else None
+                                    ),
+                                }
+                                for held in body.get('held', [])
+                            ],
+                            'missing': [],
+                        }
+                return 200, answer
+
+            controller.control_handler = second_handler
+            second_stop = threading.Event()
+            second_thread, second_errors = self._run_in_thread(second_stop, transport='https')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    finished = any(
+                        p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body']
+                        for p in controller.control_requests
+                    )
+                if finished:
+                    break
+                time.sleep(0.01)
+            second_stop.set()
+            second_thread.join(timeout=3.0)
+            self.assertFalse(second_thread.is_alive())
+            self.assertEqual(second_errors, [])
+            with controller._lock:
+                second_requests = list(controller.control_requests)
+
+        resent = [p['body'] for p in second_requests if p['op'] == 'tasks.result']
+        self.assertEqual(resent, [first_result])
+        self.assertIn(
+            'T1',
+            next(p['body']['held_task_ids'] for p in second_requests if p['op'] == 'tasks.reconcile'),
+        )
+        updates = [
+            p['body']['termination_updates'][0]
+            for p in second_requests
+            if p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body']
+        ]
+        self.assertEqual(
+            (updates[0]['task_id'], updates[0]['result_seq'], updates[0]['termination']),
+            ('T1', 5, 'confirmed'),
+        )
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
 
