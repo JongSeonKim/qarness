@@ -90,6 +90,7 @@ class AgentProfile(Base):
         CheckConstraint("provider IN ('claude', 'codex')", name='ck_agent_profile_provider'),
         CheckConstraint("effort IN ('low', 'medium', 'high', 'xhigh')", name='ck_agent_profile_effort'),
         CheckConstraint("kind <> 'custom' OR name_key IS NOT NULL", name='ck_agent_profile_name_key'),
+        CheckConstraint("kind = 'custom' OR archived_at IS NULL", name='ck_agent_profile_builtin_kept'),
         Index('uq_agent_profile_builtin', 'owner_id', 'kind', unique=True, postgresql_where=text("kind <> 'custom'")),
         Index(
             'uq_agent_profile_custom_name',

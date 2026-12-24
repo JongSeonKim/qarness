@@ -13,7 +13,7 @@ class RequestReplay(Base):
         Index('uq_round_replay', 'owner_id', 'key_digest', unique=True, postgresql_where=text('round_id IS NOT NULL')),
         CheckConstraint(
             '(proposal_id IS NOT NULL AND round_id IS NULL AND result IS NULL) OR '
-            "(proposal_id IS NULL AND round_id IS NOT NULL AND jsonb_typeof(result) = 'object' AND result IS NOT NULL)",
+            "(proposal_id IS NULL AND jsonb_typeof(result) = 'object' AND result IS NOT NULL)",
             name='ck_replay_result',
         ),
         CheckConstraint('octet_length(key_digest) = 32 AND octet_length(body_digest) = 32', name='ck_replay_digests'),

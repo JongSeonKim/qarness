@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal
 from backend.common.daemon_contract import CLOCK_SKEW_SECONDS, READINESS_MAX_AGE_SECONDS
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
     from datetime import datetime
 
     from backend.common.daemon_report import HeartbeatReport, ReportedModel, ReportedProvider
@@ -37,15 +37,10 @@ type ConnectionBlock = Literal[
     'offline',
     'unconfirmed',
 ]
-type ProfileFault = Literal[
-    'provider_disabled',
-    'provider_not_installed',
-    'tc_unknown',
-    'login_required',
-    'role_unsupported',
-    'model_unavailable',
-    'effort_unsupported',
-]
+type ProviderFault = Literal['provider_disabled', 'provider_not_installed', 'tc_unknown', 'login_required']
+type ModelFault = Literal['model_unavailable', 'effort_unsupported']
+type CandidateFault = ProviderFault | ModelFault
+type ProfileFault = CandidateFault | Literal['role_unsupported']
 type ExecutionState = Literal['ready', 'wait', 'blocked']
 type ReviewReadiness = Literal[
     'ready',
@@ -265,10 +260,7 @@ def _environment_block(surroundings: Surroundings) -> str | None:
     return None
 
 
-def _profile_block(
-    choice: SavedChoice, providers: Mapping[WebProvider, ProviderState], role: WebRole
-) -> ProfileFault | None:
-    provider = providers[choice.provider]
+def _provider_block(provider: ProviderState) -> ProviderFault | None:
     if not provider.enabled:
         return 'provider_disabled'
     if provider.installation == 'missing':
@@ -277,15 +269,59 @@ def _profile_block(
         return 'tc_unknown'
     if provider.login == 'login_required':
         return 'login_required'
-    if provider.roles[role] == 'unknown':
-        return 'tc_unknown'
-    if provider.roles[role] == 'unsupported':
-        return 'role_unsupported'
-    model = next((item for item in provider.models if item.id == choice.model and role in item.roles), None)
+    return None
+
+
+def _model_block(provider: ProviderState, choice: SavedChoice, roles: Collection[WebRole]) -> ModelFault | None:
+    model = next(
+        (item for item in provider.models if item.id == choice.model and not set(roles).isdisjoint(item.roles)), None
+    )
     if model is None:
         return 'model_unavailable'
     supported = model.default_effort is not None if choice.effort is None else choice.effort in model.efforts
     return None if supported else 'effort_unsupported'
+
+
+def candidate_fault(
+    choice: SavedChoice, providers: Mapping[WebProvider, ProviderState], roles: Collection[WebRole]
+) -> CandidateFault | None:
+    """Why this value is not among what the PC offers now for any of these roles."""
+    provider = providers[choice.provider]
+    return _provider_block(provider) or _model_block(provider, choice, roles)
+
+
+def _profile_block(
+    choice: SavedChoice, providers: Mapping[WebProvider, ProviderState], role: WebRole
+) -> ProfileFault | None:
+    provider = providers[choice.provider]
+    if block := _provider_block(provider):
+        return block
+    if provider.roles[role] == 'unknown':
+        return 'tc_unknown'
+    if provider.roles[role] == 'unsupported':
+        return 'role_unsupported'
+    return _model_block(provider, choice, (role,))
+
+
+def setup_reached(
+    surroundings: Surroundings,
+    *,
+    tc: SavedChoice | None,
+    review: SavedChoice | None,
+    review_dispatch_enabled: bool,
+) -> bool:
+    """Whether the first setup is complete: connected, with each default saved and supported for its role.
+
+    A deployment that holds AI review asks for the execution default only.
+    """
+    if surroundings.connection != 'connected':
+        return False
+    required: list[tuple[SavedChoice | None, WebRole]] = [(tc, 'tc')]
+    if review_dispatch_enabled:
+        required.append((review, 'review'))
+    return all(
+        choice is not None and _profile_block(choice, surroundings.providers, role) is None for choice, role in required
+    )
 
 
 def tc_execution(

@@ -154,6 +154,17 @@ async def list_provider_policies(db: AsyncSession, owner_id: UUID) -> list[Provi
     return list(await db.scalars(select(ProviderPolicy).where(ProviderPolicy.owner_id == owner_id)))
 
 
+async def read_provider_policy(
+    db: AsyncSession, owner_id: UUID, provider: str, *, lock: bool = False
+) -> ProviderPolicy | None:
+    query = select(ProviderPolicy).where(ProviderPolicy.owner_id == owner_id, ProviderPolicy.provider == provider)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+def insert_provider_policy(db: AsyncSession, policy: ProviderPolicy) -> None:
+    db.add(policy)
+
+
 async def list_registered_owners(db: AsyncSession) -> list[UUID]:
     return list(await db.scalars(select(DaemonRegistration.owner_id).where(DaemonRegistration.retired_at.is_(None))))
 

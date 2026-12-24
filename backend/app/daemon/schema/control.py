@@ -138,7 +138,7 @@ class RoleReady(ControlMessage):
 class ProviderReport(ControlMessage):
     provider: Provider
     installed: StrictBool
-    version: str | None = Field(default=None, max_length=80, min_length=1)
+    version: str | None = Field(max_length=80, min_length=1)
     login: Literal['authenticated', 'expired', 'signed_out', 'unknown']
     observed_at: ContractTime
     reason: Reason | None

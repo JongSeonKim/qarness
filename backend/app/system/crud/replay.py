@@ -22,5 +22,17 @@ async def round_result(db: AsyncSession, owner_id: UUID, digest: bytes) -> Reque
     )
 
 
+async def keyed_result(db: AsyncSession, owner_id: UUID, digest: bytes) -> RequestReplay | None:
+    """A stored answer that belongs to neither a proposal nor a round."""
+    return await db.scalar(
+        select(RequestReplay).where(
+            RequestReplay.owner_id == owner_id,
+            RequestReplay.key_digest == digest,
+            RequestReplay.proposal_id.is_(None),
+            RequestReplay.round_id.is_(None),
+        )
+    )
+
+
 def save(db: AsyncSession, row: RequestReplay) -> None:
     db.add(row)

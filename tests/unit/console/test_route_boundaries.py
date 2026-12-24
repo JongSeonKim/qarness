@@ -40,6 +40,7 @@ _SECURITY_DEPENDENCIES = {
     'session.UserManager',
     'session.authorize_project_read',
     'session.authorize_qa_read',
+    'session.require_account_owner',
     'session.require_human_credential',
 }
 _WRITE_DEPENDENCIES = {
@@ -67,6 +68,10 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.PairingApproveWrite',
     'backend.app.console.api.authorized_writes.PairingCancelWrite',
     'backend.app.console.api.authorized_writes.DeviceCodeWrite',
+    'backend.app.console.api.authorized_writes.CreateProfileWrite',
+    'backend.app.console.api.authorized_writes.UpdateProfileWrite',
+    'backend.app.console.api.authorized_writes.ArchiveProfileWrite',
+    'backend.app.console.api.authorized_writes.ProviderChangeWrite',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',

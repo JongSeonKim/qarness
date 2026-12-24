@@ -76,6 +76,7 @@ from backend.app.user.domain.daemon import TokenRefused as TokenRefused
 from backend.app.user.domain.daemon import device_subject_id as device_subject_id
 from backend.app.user.service.accounts import ProfileRecord as ProfileRecord
 
+_REENABLED_AT = 'reenabled_at'
 _PREPARE_MARKER = 'daemon.prepare'
 _AUTH_MARKER = 'daemon.auth'
 _USER_CODE_MARKER = 'daemon.user_code'
@@ -1203,9 +1204,17 @@ def _store_report(row: DaemonObservation, report: HeartbeatReport, received_at: 
     row.observed_at = report.observed_at
     row.isolation = {'ready': report.isolation_ready, 'reason': report.isolation_reason}
     row.isolation_observed_at = report.isolation_observed_at
-    row.providers = [
+    # When a provider was switched back on outlives the report it was noted on.
+    previous = [cast('dict[str, Any]', entry) for entry in row.providers or []]
+    reenabled = {entry['provider']: entry[_REENABLED_AT] for entry in previous if _REENABLED_AT in entry}
+    entries: list[dict[str, object]] = [
         {**asdict(provider), 'observed_at': provider.observed_at.isoformat()} for provider in report.providers
     ]
+    for entry in entries:
+        if (since := reenabled.pop(cast('str', entry['provider']), None)) is not None:
+            entry[_REENABLED_AT] = since
+    entries.extend({'provider': provider, _REENABLED_AT: since} for provider, since in reenabled.items())
+    row.providers = entries
     row.capacity = asdict(report.capacity)
 
 
@@ -1230,6 +1239,13 @@ def _stored_provider(data: dict[str, Any]) -> ReportedProvider:
     )
 
 
+def _observed_since_reenabled(entry: dict[str, Any]) -> bool:
+    if 'observed_at' not in entry:
+        return False
+    since = entry.get(_REENABLED_AT)
+    return since is None or datetime.fromisoformat(entry['observed_at']) > datetime.fromisoformat(since)
+
+
 def _stored_report(row: DaemonObservation) -> HeartbeatReport:
     isolation = cast('dict[str, Any]', row.isolation)
     capacity = cast('dict[str, Any]', row.capacity)
@@ -1239,7 +1255,11 @@ def _stored_report(row: DaemonObservation) -> HeartbeatReport:
         isolation_ready=isolation['ready'],
         isolation_reason=isolation['reason'],
         isolation_observed_at=row.isolation_observed_at,
-        providers=tuple(_stored_provider(cast('dict[str, Any]', data)) for data in row.providers),
+        providers=tuple(
+            _stored_provider(data)
+            for data in (cast('dict[str, Any]', entry) for entry in row.providers)
+            if _observed_since_reenabled(data)
+        ),
         capacity=ReportedCapacity(
             pc=Usage(**capacity['pc']),
             providers=tuple(ProviderUsage(**usage) for usage in capacity['providers']),
@@ -1252,15 +1272,22 @@ async def close_control_session(db: AsyncSession, *, token: object, session_id: 
     digest = _credential_digest(token)
     if digest is None:
         return None
-    registration = await daemon_crud.find_registration_by_credential_hash(db, digest)
-    if registration is None:
+    found = await daemon_crud.find_registration_by_credential_hash(db, digest)
+    if found is None:
         return None
-    if await daemon_crud.read_owner(db, registration.owner_id, lock=True) is None:
+    if await daemon_crud.read_owner(db, found.owner_id, lock=True) is None:
+        return None
+    # A login or a replacement that held the lock first may have ended this credential.
+    registration = await daemon_crud.find_registration_by_credential_hash(db, digest, lock=True)
+    if registration is None or registration.retired_at is not None:
         return None
     session = await daemon_crud.read_session(db, registration.owner_id, registration.epoch, lock=True)
     if session is None or session.session_id != session_id:
         return None
-    session.closed_at = now_utc()
+    now = now_utc()
+    if now >= registration.credential_expires_at:
+        return None
+    session.closed_at = now
     await db.flush()
     return registration.owner_id
 
@@ -1331,19 +1358,66 @@ async def view_unchanged(db: AsyncSession, owner_id: UUID, digest: bytes) -> boo
     return owner is None or owner.view_digest == digest
 
 
-async def advance_view(db: AsyncSession, owner_id: UUID, digest: bytes) -> tuple[int, int] | None:
+async def advance_view(
+    db: AsyncSession, owner_id: UUID, digest: bytes, *, setup_completed_at: datetime | None = None
+) -> tuple[int, int] | None:
     """Count a new version of the owner's view and return the generation and version to signal.
 
     The caller holds the daemon owner lock. Nothing changes while the view reads the same or no PC was ever
-    registered.
+    registered. ``setup_completed_at`` is written with the same update and never replaces an earlier one:
+    updating this row twice in one transaction would make PostgreSQL lock the account, which a heartbeat must
+    not wait for.
     """
     owner = await daemon_crud.read_owner(db, owner_id, lock=True)
     if owner is None or owner.last_epoch == 0 or owner.view_digest == digest:
         return None
+    if owner.setup_completed_at is None:
+        owner.setup_completed_at = setup_completed_at
     owner.view_digest = digest
     owner.view_version += 1
     await db.flush()
     return owner.last_epoch, owner.view_version
+
+
+async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
+    """Take the daemon owner lock, after the account's and before any provider or profile."""
+    if await daemon_crud.read_owner(db, owner_id, lock=True) is None:
+        raise ContractFailureError('UNAVAILABLE')
+
+
+async def lock_provider_setting(db: AsyncSession, owner_id: UUID, provider: str) -> daemon_domain.ProviderSetting:
+    """Lock the owner's switch for one provider; a provider never saved is on at revision 0."""
+    row = await daemon_crud.read_provider_policy(db, owner_id, provider, lock=True)
+    if row is None:
+        return daemon_domain.ProviderSetting(provider=provider, revision=0, enabled=True)
+    return daemon_domain.ProviderSetting(provider=provider, revision=row.revision, enabled=row.enabled)
+
+
+async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemon_domain.ProviderSetting) -> None:
+    row = await daemon_crud.read_provider_policy(db, owner_id, setting.provider, lock=True)
+    if row is None:
+        row = user_model.ProviderPolicy(owner_id=owner_id, provider=setting.provider)
+        daemon_crud.insert_provider_policy(db, row)
+    row.revision = setting.revision
+    row.enabled = setting.enabled
+    await db.flush()
+
+
+async def require_report_after(
+    db: AsyncSession, owner_id: UUID, epoch: int, daemon_provider: str, since: datetime
+) -> None:
+    """Trust this provider again only once the PC has observed it after ``since``."""
+    row = await daemon_crud.read_observation(db, owner_id, epoch, lock=True)
+    if row is None:
+        return
+    entries = [dict(cast('dict[str, Any]', entry)) for entry in row.providers]
+    reported = next((entry for entry in entries if entry['provider'] == daemon_provider), None)
+    if reported is None:
+        entries.append({'provider': daemon_provider, _REENABLED_AT: since.isoformat()})
+    else:
+        reported[_REENABLED_AT] = since.isoformat()
+    row.providers = entries
+    await db.flush()
 
 
 async def list_registered_owners(db: AsyncSession) -> list[UUID]:

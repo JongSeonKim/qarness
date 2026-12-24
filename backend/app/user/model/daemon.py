@@ -202,6 +202,7 @@ class ProviderPolicy(Base):
     __table_args__ = (
         CheckConstraint("provider IN ('claude', 'codex')", name='ck_provider_policy_provider'),
         CheckConstraint('revision >= 0', name='ck_provider_policy_revision'),
+        CheckConstraint('revision > 0 OR enabled', name='ck_provider_policy_unsaved_enabled'),
     )
 
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id', ondelete='CASCADE'), primary_key=True)

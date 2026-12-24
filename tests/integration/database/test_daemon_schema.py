@@ -283,7 +283,7 @@ async def test_provider_policy_uses_web_provider_names_and_counts_up(
     """Store a policy per web provider with a non-negative revision."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
-        db.add(ProviderPolicy(owner_id=owner_id, provider='claude', revision=0, enabled=False))
+        db.add(ProviderPolicy(owner_id=owner_id, provider='claude', revision=0, enabled=True))
 
     with pytest.raises(IntegrityError):
         async with isolated_db.begin() as db:
@@ -353,3 +353,39 @@ async def test_only_pc_changes_carry_a_generation(
                     at=now,
                 )
             )
+
+
+async def test_a_provider_never_saved_cannot_be_off(isolated_db: async_sessionmaker[AsyncSession]) -> None:
+    """Accept a switched-off provider from its first revision and refuse one at revision zero."""
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+        db.add(ProviderPolicy(owner_id=owner_id, provider='claude', revision=1, enabled=False))
+    with pytest.raises(IntegrityError, match='ck_provider_policy_unsaved_enabled'):
+        async with isolated_db.begin() as db:
+            db.add(ProviderPolicy(owner_id=owner_id, provider='codex', revision=0, enabled=False))
+
+
+async def test_only_added_profiles_can_be_archived(isolated_db: async_sessionmaker[AsyncSession]) -> None:
+    """Keep the two built-in profiles of an account from being archived."""
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+        db.add(
+            AgentProfile(
+                id=uuid4(),
+                owner_id=owner_id,
+                kind='custom',
+                name='removed',
+                name_key='removed',
+                revision=1,
+                provider='codex',
+                model='a',
+                archived_at=datetime.now(UTC),
+            )
+        )
+    with pytest.raises(IntegrityError, match='ck_agent_profile_builtin_kept'):
+        async with isolated_db.begin() as db:
+            builtin = await db.scalar(
+                select(AgentProfile).where(AgentProfile.owner_id == owner_id, AgentProfile.kind == 'tc_default')
+            )
+            assert builtin is not None
+            builtin.archived_at = datetime.now(UTC)

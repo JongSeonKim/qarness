@@ -1,4 +1,5 @@
 import string
+import unicodedata
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -64,6 +65,11 @@ QA_PERMISSIONS = frozenset({'console.qa.read', 'console.qa.write'})
 ADMIN_PERMISSIONS = QA_PERMISSIONS | {'console.project.manage', 'console.user.manage', 'console.system.read'}
 PASSWORD_MAX_LENGTH = 64
 BUILTIN_ROLES = frozenset({'admin', 'user', 'agent'})
+
+
+def profile_name_key(name: str) -> str:
+    """Compare added profile names without surrounding space or letter case."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFC', name.strip()).casefold())
 
 
 def normalize_email(value: str) -> str:

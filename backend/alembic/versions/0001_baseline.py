@@ -160,6 +160,7 @@ def upgrade() -> None:
         sa.CheckConstraint("provider IN ('claude', 'codex')", name='ck_agent_profile_provider'),
         sa.CheckConstraint("effort IN ('low', 'medium', 'high', 'xhigh')", name='ck_agent_profile_effort'),
         sa.CheckConstraint("kind <> 'custom' OR name_key IS NOT NULL", name='ck_agent_profile_name_key'),
+        sa.CheckConstraint("kind = 'custom' OR archived_at IS NULL", name='ck_agent_profile_builtin_kept'),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id'),
     )
@@ -185,6 +186,7 @@ def upgrade() -> None:
         sa.Column('enabled', sa.Boolean(), nullable=False),
         sa.CheckConstraint("provider IN ('claude', 'codex')", name='ck_provider_policy_provider'),
         sa.CheckConstraint('revision >= 0', name='ck_provider_policy_revision'),
+        sa.CheckConstraint('revision > 0 OR enabled', name='ck_provider_policy_unsaved_enabled'),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('owner_id', 'provider'),
     )
@@ -749,7 +751,7 @@ def upgrade() -> None:
         sa.Column('result', postgresql.JSONB(), nullable=True),
         sa.CheckConstraint(
             '(proposal_id IS NOT NULL AND round_id IS NULL AND result IS NULL) OR '
-            "(proposal_id IS NULL AND round_id IS NOT NULL AND jsonb_typeof(result) = 'object' AND result IS NOT NULL)",
+            "(proposal_id IS NULL AND jsonb_typeof(result) = 'object' AND result IS NOT NULL)",
             name='ck_replay_result',
         ),
         sa.CheckConstraint(
