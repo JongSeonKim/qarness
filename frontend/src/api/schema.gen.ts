@@ -1613,6 +1613,8 @@ export interface components {
             pendingPairing: components["schemas"]["AwaitingPairing"] | null;
             /** Setupcompletedat */
             setupCompletedAt: string | null;
+            /** Reviewheld */
+            reviewHeld: boolean;
             /** Isolation */
             isolation?: components["schemas"]["IsolationView"];
             slots: components["schemas"]["Slots"] | null;

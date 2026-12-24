@@ -126,6 +126,7 @@ def environment_view(
             else None
         ),
         setup_completed_at=facts.setup_completed_at,
+        review_held=not review_dispatch_enabled,
         slots=_slots(slots),
         tc_execution=_execution(judgement.tc_execution(surroundings, default_choice)),
         providers=schema.Providers(codex=_provider(providers['codex']), claude=_provider(providers['claude'])),

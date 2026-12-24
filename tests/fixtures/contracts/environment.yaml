@@ -1,4 +1,4 @@
-# qarness-bmad 2404ef4 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# qarness-bmad 77f91e0 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
 # E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -32,12 +32,13 @@ fixtures:
     pendingPairing: null
     setupCompletedAt: null
     updateReason: null
+    reviewHeld: false
     slots: null
     tcExecution: {state: blocked, reason: offline}
     providers: *offlineProviders
     profiles: *builtins
   pending: &pending {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: pairing_pending}, generation: 2, history: [{<<: *current, generation: 2}], lastSeenAt: null, pendingPairing: *connecting}
-  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
+  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, reviewHeld: false, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
   prompt: &prompt {phase: awaiting_approval, kind: initial, name: test, os: macos, arch: arm64, checkedAt: *time, createdAt: *time, expiresAt: *deadline, generation: 0, previousDevice: null, replaces: null, running: 0, waiting: 0, reviewing: 0, waitingReview: 0}
   previous: &previous {deviceId: *id, name: old, os: linux, arch: x86_64, connection: connected}
   replacing: &replacing {<<: *prompt, kind: replacement, generation: 1, previousDevice: *previous, replaces: other_device}
@@ -221,6 +222,9 @@ cases:
   - [ConsoleView, false, {<<: *empty, deviceName: laptop}]
   - [ConsoleView, false, {<<: *empty, setupCompletedAt: *time}]
   - [ConsoleView, false, {<<: *empty, installations: []}]
+  - [ConsoleView, true, {<<: *empty, reviewHeld: true}]
+  - [ConsoleView, false, {<<: *empty, reviewHeld: null}]
+  - [ConsoleView, false, {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}]
   - [ConsoleView, true, *offline]
   - [ConsoleView, true, {<<: *offline, setupCompletedAt: *time}]
   - [ConsoleView, true, {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: unconfirmed}}]
@@ -267,6 +271,11 @@ cases:
   - [ConsoleView, true, {<<: *connected, providers: {codex: *webLogin, claude: *offlineLogin}}]
   - [ConsoleView, true, *runnable]
   - [ConsoleView, true, {<<: *runnable, setupCompletedAt: *time, profiles: [*tcCard, *reviewCard, *card]}]
+  - [ConsoleView, true, {<<: *runnable, reviewHeld: true}]  # 검토 기본이 비어 있다
+  - [ConsoleView, true, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, &heldReview {<<: *reviewCard, reviewReadiness: review_held}, &heldCard {<<: *card, reviewReadiness: review_held}]}]
+  - [ConsoleView, false, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, *reviewCard, *heldCard]}]
+  - [ConsoleView, false, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, *heldReview, *card]}]
+  - [ConsoleView, false, {<<: *runnable, profiles: [*tcCard, *heldReview, *card]}]
   - [ConsoleView, true, {<<: *runnable, slots: {<<: *slots, used: 2}, tcExecution: &slotWait {state: wait, reason: slot}, profiles: [{<<: *tcCard, tcExecution: *slotWait}, *reviewEmpty]}]
   - [ConsoleView, true, {<<: *runnable, profiles: [*tcEmpty, *reviewEmpty, *card], tcExecution: {state: blocked, reason: tc_unset}}]
   - [ConsoleView, false, {<<: *runnable, profiles: [*tcEmpty, *reviewEmpty, *card]}]
@@ -487,6 +496,7 @@ view_change:
   - [*negotiated, *connected, true]
   - [*connected, *offline, true]
   - [*connected, {<<: *connected, setupCompletedAt: *time}, true]
+  - [*connected, {<<: *connected, reviewHeld: true}, true]
 # [일어난 일, 남는 신호]. sweep은 5초 점검이고 time_passed는 커밋 없이 시간만 지나 화면 값이 바뀐 것이다.
 view_signals:
   - [[save_profile, sweep], [daemon.profiles_changed]]

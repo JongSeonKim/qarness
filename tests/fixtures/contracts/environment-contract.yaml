@@ -1,4 +1,4 @@
-# qarness-bmad 2404ef4 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
+# qarness-bmad 77f91e0 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 title: E01 실행 환경·연결 승인·개인 프로필 웹 계약
 description: 웹이 소비하는 상태와 승인·편집 규칙이다. PC와 주고받는 메시지는 daemon-control.yaml이 맡는다.
@@ -184,7 +184,7 @@ x-console-daemon:
     slot_full_when_any: [pc, selected_profile_provider]
     slot_unknown: not_a_wait_reason
     review_readiness_blocks_tc: false
-    review_held: {when: review_dispatch_disabled, readiness: review_held, precedes: all}
+    review_held: {when: review_dispatch_disabled, view: ConsoleView.reviewHeld, readiness: review_held, precedes: all}
     client_override: block_on_stale_or_disconnected_web
     recheck: [request, assignment]
   model_options:
@@ -705,7 +705,7 @@ $defs:
   ConsoleView:
     type: object
     additionalProperties: false
-    required: [connection, deviceId, generation, lastSeenAt, history, version, pendingPairing, setupCompletedAt, updateReason, slots, tcExecution, providers, profiles]
+    required: [connection, deviceId, generation, lastSeenAt, history, version, pendingPairing, setupCompletedAt, updateReason, reviewHeld, slots, tcExecution, providers, profiles]
     properties:
       connection: {enum: [none, connected, unconfirmed, offline, update_required, reconnect_required, disconnected]}
       deviceId: {oneOf: [{$ref: '#/$defs/DeviceId'}, {type: 'null'}]}
@@ -724,6 +724,7 @@ $defs:
       setupCompletedAt:
         description: 초기 설정을 처음 마친 시각이다. AI 검토를 보류한 배포에서는 검토 조건을 뺀다. 이후 연결이나 준비 상태가 바뀌어도 지우지 않는다.
         oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]
+      reviewHeld: {type: boolean, description: AI 검토를 보류한 배포이면 true다. 연결과 프로필에 관계없이 배포 설정을 그대로 알린다.}
       isolation: {$ref: '#/$defs/IsolationReadiness'}
       slots: {oneOf: [{$ref: '#/$defs/Slots'}, {type: 'null'}]}
       tcExecution: {$ref: '#/$defs/TcExecution'}
@@ -745,6 +746,9 @@ $defs:
           - contains: {properties: {kind: {const: review_default}}}
             maxContains: 1
     allOf:
+      - if: {properties: {reviewHeld: {const: true}}}
+        then: {properties: {profiles: {items: {properties: {reviewReadiness: {const: review_held}}}}}}
+        else: {properties: {profiles: {items: {properties: {reviewReadiness: {not: {const: review_held}}}}}}}
       - if: {properties: {tcExecution: {properties: {state: {enum: [ready, wait]}}}}}
         then:
           properties:

@@ -921,3 +921,26 @@ async def test_a_role_the_provider_does_not_support_takes_no_candidates(
     else:
         assert_contract_error(response, 422, outcome)
     assert (await person.view())['providers']['claude']['models'][0]['roles'] == model_roles
+
+
+async def test_the_view_says_review_is_held_and_a_changed_setting_is_signalled_once(
+    person: Person, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report the deployment's setting with or without a PC, and signal a restart that changed it once."""
+    other = await _other_account(person)
+    without_pc = await issue_session_headers(person.sessions, other)
+    await person.connect()
+    assert (await person.view())['reviewHeld'] is True
+    signals, _ = await person.recorded()
+
+    monkeypatch.setattr(app.state, 'review_dispatch_enabled', True)
+    for _ in range(2):
+        await console_environment.sweep_views(person.sessions, review_dispatch_enabled=True)
+
+    assert (await person.recorded())[0] == [*signals, 'daemon.readiness_changed']
+    assert (await person.view())['reviewHeld'] is False
+    for held in (False, True):
+        monkeypatch.setattr(app.state, 'review_dispatch_enabled', not held)
+        response = await person.client.get(f'{API}/me/daemon', headers=without_pc)
+        _VIEW.validate(response.json())
+        assert (response.json()['connection'], response.json()['reviewHeld']) == ('none', held)
