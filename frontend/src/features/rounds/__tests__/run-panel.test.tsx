@@ -387,14 +387,16 @@ test.each([
   },
 )
 
-test('실행 상세가 회차보다 먼저 404를 받으면 실행 버튼과 막힌 이유를 숨기고 회차를 바로 다시 읽는다', async () => {
+test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거절 안내는 상세 자리에만 남긴다', async () => {
   let roundReads = 0
+  let runReads = 0
   server.use(
     http.get('*/api/v1/console/me/daemon', () => HttpResponse.json({ ...connectedEnvironment, profiles: [builtin] })),
     http.get(path + '/execution-view', ({ request }): Response => {
       const query = new URL(request.url).searchParams
       const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
       if (screenName === 'S7') {
+        runReads += 1
         return HttpResponse.json<ContractError>(
           { code: 'NOT_FOUND', reason: 'NOT_FOUND', retryable: false },
           { status: 404 },
@@ -409,11 +411,25 @@ test('실행 상세가 회차보다 먼저 404를 받으면 실행 버튼과 막
     }),
   )
   show(address)
-  expect(await within(await panel()).findByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible()
+  await waitFor(() => expect(roundReads).toBeGreaterThan(1))
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible(),
+  )
   expect(within(await panel()).getByText('중단')).toBeVisible()
   expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument()
   expect(document.getElementById('run-panel-block')).toBeNull()
-  await waitFor(() => expect(roundReads).toBeGreaterThan(1))
+
+  // 다시 읽기가 되풀이되지 않고, 상세가 또 거절돼도 회차를 다시 가리지 않는다.
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  await settle()
+  const link = name()
+  const [roundsRead, runsRead] = [roundReads, runReads]
+  await settle()
+  expect([roundReads, runReads]).toEqual([roundsRead, runsRead])
+  refocus()
+  await waitFor(() => expect(runReads).toBeGreaterThan(runsRead))
+  await settle()
+  expect(link).toBeInTheDocument()
 })
 
 test.each([
@@ -876,4 +892,32 @@ test('판정 아래 건수는 모든 단계의 격리와 누락을 합치고, �
   expect(within(region).getAllByText(/비밀값이 들어 있을 수 있어/)).toHaveLength(2)
   expect(within(region).getByText('서버가 PC에서 파일 3개를 받지 못했습니다.')).toBeVisible()
   expect(within(region).queryByText('저장된 증거가 없습니다.')).not.toBeInTheDocument()
+})
+
+test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회차의 값을 가리고, 읽으면 다시 보인다', async () => {
+  serve([recorded()], { verdictReason: '가려질 이유' })
+  show(address)
+  expect(await screen.findByText('가려질 이유')).toBeVisible()
+
+  let readable = false
+  let failed = 0
+  server.use(
+    http.get(path + '/execution-view', ({ request }) => {
+      if (new URL(request.url).searchParams.get('screen') === 'S7') return refused(403, 'FORBIDDEN')
+      if (readable) return undefined
+      failed += 1
+      return refused(503, 'UNAVAILABLE')
+    }),
+  )
+  refocus()
+  await waitFor(() => expect(screen.queryByText('가려질 이유')).not.toBeInTheDocument())
+  await waitFor(() => expect(failed).toBeGreaterThan(0))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(screen.getByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('link', { name: 'QA-001 로그인 검사' })).not.toBeInTheDocument()
+  expect(screen.queryByText(user.email, { exact: false, selector: 'td, span' })).not.toBeInTheDocument()
+
+  readable = true
+  refocus()
+  expect(await screen.findByRole('link', { name: 'QA-001 로그인 검사' })).toBeVisible()
 })

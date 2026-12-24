@@ -1,7 +1,7 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useSyncExternalStore } from 'react'
 
-import { isAccessBlockedQuery } from '@/api/access-blocked'
+import { blockedQueryError } from '@/api/access-blocked'
 import { isAccessDenied } from '@/api/accounts'
 
 interface AccessQuery {
@@ -15,7 +15,8 @@ export function useAccessBlocked(queryKey: QueryKey, query: AccessQuery) {
     (onStoreChange: () => void) => client.getQueryCache().subscribe(onStoreChange),
     [client],
   )
-  const getSnapshot = useCallback(() => isAccessBlockedQuery(client, queryKey), [client, queryKey])
+  const getSnapshot = useCallback(() => blockedQueryError(client, queryKey), [client, queryKey])
   const recorded = useSyncExternalStore(subscribe, getSnapshot)
-  return { denied, blocked: denied || recorded }
+  // 거절 안내는 `refusal`로 고른다. 다시 읽는 중이거나 다른 까닭으로 실패하면 `query.error`는 거절이 아니다.
+  return { denied, blocked: denied || recorded !== undefined, refusal: denied ? query.error : recorded }
 }

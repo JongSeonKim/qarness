@@ -1,9 +1,9 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { roundKey, runDetail } from '@/api/rounds'
+import { runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, hostLabel, osLabel, providerLabels } from '@/domain/environment'
@@ -66,13 +66,9 @@ export function RunPanel({
   blocked: ReactNode
 }) {
   const listed = tc.attempts.find((attempt) => attempt.attemptNo === attemptNo)!
-  const client = useQueryClient()
   const config = runDetail(user, project, roundId, listed.runId)
   const query = useQuery(config)
-  const { blocked } = useAccessBlocked(config.queryKey, query)
-  useEffect(() => {
-    if (blocked) void client.invalidateQueries({ queryKey: [...roundKey(user, project), 'detail'] })
-  }, [blocked, client, listed.runId, project, user])
+  const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
   const data = blocked ? undefined : query.data
   const detail = data?.detail
   // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
@@ -127,7 +123,7 @@ export function RunPanel({
       <div className="flex flex-col gap-4 px-4 py-3 text-sm [overflow-wrap:anywhere]">
         {notices}
         {blocked ? (
-          <Refusal error={query.error} />
+          <Refusal error={refusal} />
         ) : (
           <>
             {query.isError && (

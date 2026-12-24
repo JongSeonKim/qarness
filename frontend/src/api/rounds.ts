@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { withAccessBlocked } from './access-blocked'
+import { blockQueries, withAccessBlocked } from './access-blocked'
 import { AccountError, consoleFile, consoleRequest, isAccessDenied } from './accounts'
 import type {
   AddCases,
@@ -91,16 +91,32 @@ export function runDetail(user: string, project: string, round: string, run: str
     retry: false,
     refetchOnWindowFocus: 'always',
     refetchInterval: (query) => refetchEvery(query.state.data?.round, query.state.error),
-    queryFn: withAccessBlocked(async ({ signal }) => {
-      const data = await read<ExecutionView>(
-        project,
-        `execution-view?screen=S7&roundId=${encodeURIComponent(round)}&runId=${encodeURIComponent(run)}`,
-        signal,
-      )
-      const row = data.rounds[0]
-      if (!row || !data.detail) throw new AccountError('NOT_FOUND', 0)
-      return { round: row, detail: data.detail }
-    }),
+    queryFn: withAccessBlocked(
+      async ({ signal }) => {
+        const data = await read<ExecutionView>(
+          project,
+          `execution-view?screen=S7&roundId=${encodeURIComponent(round)}&runId=${encodeURIComponent(run)}`,
+          signal,
+        )
+        const row = data.rounds[0]
+        if (!row || !data.detail) throw new AccountError('NOT_FOUND', 0)
+        return { round: row, detail: data.detail }
+      },
+      // 실행 상세가 거절되면 회차의 값도 바로 가리고, 회차를 다시 읽는 데 성공해야 보인다.
+      // 새 거절에만 가려야 상세만 거절되는 동안 가리기와 다시 읽기가 되풀이되지 않는다.
+      (client, error) => {
+        const details = [...roundKey(user, project), 'detail']
+        blockQueries(
+          client,
+          {
+            queryKey: details,
+            predicate: (query) => (query.state.data as RoundDetailRow | undefined)?.roundId === round,
+          },
+          error,
+        )
+        void client.invalidateQueries({ queryKey: details })
+      },
+    ),
   })
 }
 
