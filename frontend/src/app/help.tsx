@@ -452,7 +452,15 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   )
 }
 
-function ClonedNodes({ nodes, className }: { nodes: Node[]; className?: string }) {
+function ClonedNodes({
+  nodes,
+  className,
+  onClick,
+}: {
+  nodes: Node[]
+  className?: string
+  onClick?: (event: MouseEvent<HTMLDivElement>) => void
+}) {
   const host = useRef<HTMLDivElement>(null)
   const { applyPendingFocus } = useHelp()
   useLayoutEffect(() => {
@@ -467,7 +475,7 @@ function ClonedNodes({ nodes, className }: { nodes: Node[]; className?: string }
   useEffect(() => {
     applyPendingFocus()
   }, [applyPendingFocus, nodes])
-  return <div ref={host} className={className} />
+  return <div ref={host} className={className} onClick={onClick} />
 }
 
 function TopicHeading({ topic, headingRef }: { topic: HelpTopic; headingRef: RefObject<HTMLHeadingElement | null> }) {
@@ -706,11 +714,15 @@ function TroubleshootingTopic({
 }
 
 function InstallTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'install' }> }) {
-  const { topicHeadingRef } = useHelp()
+  const { topicHeadingRef, onContentClick } = useHelp()
   return (
     <section id={topic.id} className="flex min-w-0 flex-col gap-4">
       <TopicHeading topic={topic} headingRef={topicHeadingRef} />
-      <ClonedNodes nodes={topic.body} className="help-content flex flex-col gap-4 text-sm leading-5" />
+      <ClonedNodes
+        nodes={topic.body}
+        className="help-content flex flex-col gap-4 text-sm leading-5"
+        onClick={onContentClick}
+      />
     </section>
   )
 }
