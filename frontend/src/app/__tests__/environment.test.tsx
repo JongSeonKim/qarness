@@ -287,7 +287,7 @@ test('AI 검토를 제공하면 설명 아이콘을 두지 않는다', async () 
 })
 
 test.each(['work_dir_unavailable', 'ledger_unavailable', 'process_control_unavailable', 'undetermined'] as const)(
-  '점검 사유 %s의 링크는 해당 도움말 항목을 연다',
+  '실행 환경 상태 사유 %s의 링크는 해당 도움말 항목을 연다',
   async (reason) => {
     const { helpHtml } = await import('@/test/help-html')
     server.use(http.get('*/settings/help', () => HttpResponse.html(helpHtml)))
@@ -297,7 +297,7 @@ test.each(['work_dir_unavailable', 'ledger_unavailable', 'process_control_unavai
       tcExecution: { state: 'blocked', reason: 'isolation_not_ready' },
     }
     const { input, router } = show('/environment')
-    await input.click(await screen.findByRole('link', { name: /^(해결|점검) 방법$/ }))
+    await input.click(await screen.findByRole('link', { name: '해결 방법' }))
     await waitFor(() => expect(router.state.location.hash).toBe(`isolation-${reason}`))
     expect(await screen.findByRole('heading', { level: 3 })).toHaveFocus()
   },
