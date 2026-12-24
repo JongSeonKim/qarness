@@ -9,12 +9,11 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { ApprovalProgress, ContractError, CurrentUser } from '@/api/schema.gen'
+import type { ContractError, CurrentUser, EnvironmentView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { environmentHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler } from '@/test/environment'
 import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
-import { approvalProgress } from '@/test/pairing'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -84,10 +83,6 @@ function renderAt(path: string) {
 
 function setClipboard(value: unknown) {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value })
-}
-
-function progress(phase: ApprovalProgress['phase']) {
-  return approvalProgress({ phase, expiresAt: null, generation: 1 })
 }
 
 function topicLinks() {
@@ -246,7 +241,7 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   await input.clear(search)
   await input.type(search, 'PC의 신호가 없습니다')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: 'PC에서 다시 로그인해야 합니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'PC 신호가 없거나 다시 로그인해야 합니다' })).toBeVisible()
 
   await input.clear(search)
   await input.type(search, 'PC를 업데이트하세요')
@@ -365,23 +360,38 @@ test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커�
   expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
 })
 
-test('연결 화면의 도움말 링크 세 개가 실제 증상 항목을 연다', async () => {
+test('연결 화면과 실행 환경의 도움말 링크가 실제 증상 항목을 연다', async () => {
+  const environment = (change: Partial<EnvironmentView>) =>
+    http.get(endpoint('/me/daemon'), () =>
+      HttpResponse.json<EnvironmentView>({ ...connectedEnvironment, isolation: undefined, ...change }),
+    )
   const scenarios = [
     {
-      response: () =>
+      path: `/daemon/connect?request=${requestId}`,
+      handler: http.get(pairingPath, () =>
         HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'not found', retryable: false }, { status: 404 }),
+      ),
       link: '연결이 안 될 때',
       hash: 'connect-failed',
       heading: 'PC를 연결할 수 없습니다',
     },
     {
-      response: () => HttpResponse.json(progress('reconnect_required')),
+      path: '/environment',
+      handler: environment({
+        connection: 'reconnect_required',
+        reconnectReason: 'no_first_hello',
+        tcExecution: { state: 'blocked', reason: 'reconnect_required' },
+      }),
       link: '도움말 보기',
       hash: 'reconnect-device',
-      heading: 'PC에서 다시 로그인해야 합니다',
+      heading: 'PC 신호가 없거나 다시 로그인해야 합니다',
     },
     {
-      response: () => HttpResponse.json(progress('update_required')),
+      path: '/environment',
+      handler: environment({
+        connection: 'update_required',
+        tcExecution: { state: 'blocked', reason: 'update_required' },
+      }),
       link: '도움말 보기',
       hash: 'update-required',
       heading: '업데이트해야 새 실행을 시작할 수 있습니다',
@@ -389,8 +399,8 @@ test('연결 화면의 도움말 링크 세 개가 실제 증상 항목을 연�
   ]
 
   for (const scenario of scenarios) {
-    server.use(http.get(pairingPath, scenario.response))
-    const { input, router } = renderAt(`/daemon/connect?request=${requestId}`)
+    server.use(scenario.handler)
+    const { input, router } = renderAt(scenario.path)
     const link = await screen.findByRole('link', { name: scenario.link })
     expect(link).toHaveAttribute('href', `/settings/help#${scenario.hash}`)
     await input.click(link)

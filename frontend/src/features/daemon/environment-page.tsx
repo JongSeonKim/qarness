@@ -157,7 +157,7 @@ export function EnvironmentPage() {
   // PC가 없는 계정으로 들어와도 표시를 지우도록 화면에서 읽는다.
   const interrupted = useInterruptedDisconnect(userId)
   return (
-    <EnvironmentFrame heading="실행 환경">
+    <EnvironmentFrame heading="실행 환경" previousPc>
       {(view) =>
         view.connection === 'none' ? (
           <NotConnected view={view} />

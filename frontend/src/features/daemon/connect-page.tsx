@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure } from '@/api/accounts'
 import { approvePairing, cancelPairing, pairingQuery } from '@/api/daemon'
 import type { ApprovalCallback, ApprovalProgress, ApprovalPrompt, CurrentUser } from '@/api/schema.gen'
 import { hostLabel } from '@/domain/environment'
+import { rememberPreviousPc } from '@/domain/previous-pc'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
@@ -19,11 +20,13 @@ import {
   conflictCopy,
   endingWork,
   failedCopy,
+  leaveTarget,
   pollInterval,
   previousDeviceName,
   unavailableCopy,
   waitingWork,
 } from './pairing-copy'
+import { markRequest, noteAutoSignIn, noteAwaitingPc, readRequestMark } from './pc-arrival-marks'
 
 const loopbackCallback =
   /^http:\/\/127\.0\.0\.1:(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\/callback$/
@@ -115,6 +118,12 @@ export function ConnectPage({
   const [changed, setChanged] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [formSent, setFormSent] = useState(false)
+  // 확인을 건너뛰는 승인은 요청마다 한 번이다. 콜백을 보내지 못했거나 새로 고친 화면에는 확인 화면을 보인다.
+  // 저장이 막힌 브라우저에서는 한 화면에 한 번이다.
+  const [sentBefore] = useState(() => readRequestMark(user.id, request) !== null)
+  const [unaskedFailed, setUnaskedFailed] = useState(sentBefore)
+  const unaskedTried = useRef(sentBefore)
+  const navigate = useNavigate()
   const busyRef = useRef(false)
   const focusAfterAction = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -143,21 +152,30 @@ export function ConnectPage({
     if (sessionLost) void refresh()
   }, [sessionLost, refresh])
 
-  async function handleAction(kind: 'approve' | 'cancel', generation?: number) {
+  async function handleAction(kind: 'approve' | 'cancel', generation?: number, unasked?: { name: string }) {
     if (busyRef.current) return
     busyRef.current = true
     focusAfterAction.current = true
     setBusy(true)
     setActionError(null)
     setChanged(false)
+    // 사람이 확인한 연결은 알림에 PC 이름을 적지 않는다.
+    noteAutoSignIn(user.id, unasked?.name ?? null)
+    if (kind === 'approve') markRequest(user.id, request, 'sent')
+    let sent = false
+    // 자동 승인의 실패에는 오류 문장을 더하지 않고 확인 화면만 보인다.
+    const fail = () => {
+      if (!unasked) setActionError(actionFailedMessage)
+    }
     try {
       const result =
         kind === 'approve'
-          ? await approvePairing(request, { expectedGeneration: generation ?? 0 })
+          ? await approvePairing(request, { expectedGeneration: generation ?? 0, ...(unasked && { automatic: true }) })
           : await cancelPairing(request)
       if (result.callback) {
-        if (submitCallback(result.callback)) setFormSent(true)
-        else setActionError(actionFailedMessage)
+        sent = submitCallback(result.callback)
+        if (sent) setFormSent(true)
+        else fail()
       }
       // 폼을 보낸 뒤 이동하지 못한 경우(PC 꺼짐 등)에도 서버에 저장된 상태를 다시 읽는다.
       await refetch()
@@ -168,7 +186,7 @@ export function ConnectPage({
       }
       if (caught instanceof AccountError && caught.code === 'FORBIDDEN') {
         if ((await reload()) === user.id) {
-          setActionError(actionFailedMessage)
+          fail()
           await refetch()
         }
         return
@@ -176,7 +194,7 @@ export function ConnectPage({
       if (caught instanceof AccountError && caught.code === 'STALE_GENERATION') {
         // 다시 읽은 내용 위에서만 바뀌었다고 알린다. 못 읽었으면 화면은 옛 PC의 것이다.
         if ((await refetch()).isSuccess) setChanged(true)
-        else setActionError(actionFailedMessage)
+        else fail()
         return
       }
       if (
@@ -187,13 +205,43 @@ export function ConnectPage({
         return
       }
       // 승인 응답을 받지 못했습니다. 성공으로 보이지 않고 요청 상태를 다시 읽습니다.
-      setActionError(actionFailedMessage)
+      fail()
       await refetch()
     } finally {
       busyRef.current = false
       setBusy(false)
+      if (unasked && !sent) setUnaskedFailed(true)
     }
   }
+
+  // 캐시에 남은 값이 아니라 이 화면이 방금 읽은 값으로만 묻지 않고 승인하거나 화면을 떠난다.
+  const justRead = view.isFetchedAfterMount && !view.isError
+  const unaskedPrompt = justRead && view.data?.phase === 'awaiting_approval' && view.data.autoApprove ? view.data : null
+  const approveUnasked = useEffectEvent((prompt: ApprovalPrompt) => {
+    if (unaskedTried.current) return
+    unaskedTried.current = true
+    void handleAction('approve', prompt.generation, { name: prompt.name })
+  })
+  useEffect(() => {
+    if (unaskedPrompt) approveUnasked(unaskedPrompt)
+  }, [unaskedPrompt])
+
+  const target = leaveTarget(view.data?.phase)
+  const leaveTo = justRead && !sessionLost ? target : null
+  const connecting = view.data?.phase === 'connecting'
+  const previousPc =
+    view.data && 'previousName' in view.data && view.data.replaces === 'other_device' ? view.data.previousName : null
+  useEffect(() => {
+    if (!leaveTo) return
+    // 이 탭이 승인했거나 「연결 중」을 읽은 요청을 처음 떠날 때만 연결 알림과 이전 PC 안내를 남긴다.
+    // 다시 연 주소와 처리한 적 없는 끝난 요청은 옮기기만 한다.
+    const mark = readRequestMark(user.id, request)
+    const first = mark !== 'left' && (mark === 'sent' || connecting)
+    if (first && previousPc) rememberPreviousPc(user.id, previousPc)
+    if (first && leaveTo === '/') noteAwaitingPc(user.id)
+    markRequest(user.id, request, 'left')
+    void navigate({ to: leaveTo, replace: true })
+  }, [leaveTo, previousPc, connecting, user.id, request, navigate])
 
   useEffect(() => {
     if (busy || !focusAfterAction.current) return
@@ -272,9 +320,18 @@ export function ConnectPage({
     }
   }
 
-  if (!data) return card(<p role="status">연결 요청을 확인하는 중</p>)
+  // 떠나는 상태는 그리지 않는다. 다시 읽은 뒤에 다음 화면으로 넘어간다.
+  if (!data || target) {
+    if (target && view.isError) return retryCard('연결 요청을 불러오지 못했습니다.')
+    return card(<p role="status">연결 요청을 확인하는 중</p>)
+  }
 
   if (data.phase === 'awaiting_approval') {
+    // 읽지 못했으면 아직 승인 전인지 알 수 없다. 버튼 없는 화면에 머물지 않는다.
+    if (data.autoApprove && view.isError && !formSent) return retryCard('연결 요청을 불러오지 못했습니다.')
+    if (data.autoApprove && !unaskedFailed) {
+      return card(<StatusTitle>{data.name}에서 다시 로그인하는 중입니다</StatusTitle>)
+    }
     return card(
       <PromptView
         prompt={data}
@@ -455,8 +512,6 @@ function CancelledView() {
 
 function ProgressView({ view }: { view: ApprovalProgress }) {
   const previous = view.replaces === 'other_device' ? view.previousName : null
-  const cut = previous && <p>이전 PC {previous}의 연결을 끊었습니다. 이전 PC를 끄세요.</p>
-  const ended = previous && <p>이전 PC {previous}의 연결은 끝났습니다.</p>
   if (view.phase === 'approved') {
     return (
       <>
@@ -469,58 +524,6 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
             까지 마치지 못하면 PC에서 다시 시작해야 합니다.
           </p>
         )}
-      </>
-    )
-  }
-  if (view.phase === 'connecting') {
-    return (
-      <>
-        <StatusTitle>연결 중</StatusTitle>
-        <p className="[overflow-wrap:anywhere]">{view.name}의 첫 신호를 기다리고 있습니다.</p>
-        {cut}
-        <LinkLine>
-          <EnvironmentLink />
-        </LinkLine>
-      </>
-    )
-  }
-  if (view.phase === 'activated') {
-    return (
-      <>
-        <StatusTitle>연결 완료</StatusTitle>
-        <p className="[overflow-wrap:anywhere]">{view.name}이 연결됐습니다.</p>
-        {cut}
-        <LinkLine>
-          <EnvironmentLink />
-        </LinkLine>
-      </>
-    )
-  }
-  if (view.phase === 'reconnect_required') {
-    return (
-      <>
-        <StatusTitle>PC의 신호가 없습니다</StatusTitle>
-        <p className="[overflow-wrap:anywhere]">{view.name}은 등록됐습니다. PC에서 다시 로그인하세요.</p>
-        {ended}
-        <LinkLine>
-          <EnvironmentLink />
-          <HelpLink hash="reconnect-device" />
-        </LinkLine>
-      </>
-    )
-  }
-  if (view.phase === 'update_required') {
-    return (
-      <>
-        <StatusTitle>PC를 업데이트하세요</StatusTitle>
-        <p className="[overflow-wrap:anywhere]">
-          {view.name}은 등록됐습니다. PC에서 업데이트해야 새 실행을 시작할 수 있습니다.
-        </p>
-        {ended}
-        <LinkLine>
-          <EnvironmentLink />
-          <HelpLink hash="update-required" />
-        </LinkLine>
       </>
     )
   }

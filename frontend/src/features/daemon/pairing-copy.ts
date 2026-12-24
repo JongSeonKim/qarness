@@ -63,7 +63,12 @@ export function unavailableCopy(view: ApprovalUnavailable) {
 export const cancelledCopy = { title: '연결을 취소했습니다', body: '기존 연결과 작업은 그대로입니다.' }
 
 export function pollInterval(phase: ApprovalView['phase'] | undefined) {
-  if (phase === 'approved' || phase === 'connecting') return 2000
-  if (phase === 'reconnect_required') return 15000
-  return false
+  return phase === 'approved' ? 2000 : false
+}
+
+/** PC가 로그인을 마쳤으면 연결 화면을 떠나 갈 곳이다. 나머지 상태는 연결 화면에 남는다. */
+export function leaveTarget(phase: ApprovalView['phase'] | undefined) {
+  if (phase === 'connecting' || phase === 'activated') return '/'
+  if (phase === 'reconnect_required' || phase === 'update_required') return '/environment'
+  return null
 }
