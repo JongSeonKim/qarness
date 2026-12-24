@@ -41,6 +41,7 @@ class Run(Base):
         CheckConstraint('attempt > 0 AND version > 0', name='ck_run_numbers'),
         CheckConstraint("run_tag ~ '^[a-z0-9]{8}$'", name='ck_run_tag'),
         CheckConstraint("status IN ('waiting','running','recorded','aborted')", name='ck_run_status'),
+        CheckConstraint("verdict IN ('PASS','FAIL','BLOCKED','INCONCLUSIVE')", name='ck_run_verdict'),
         Index('uq_run_open', 'case_id', unique=True, postgresql_where=text("status IN ('waiting','running')")),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -51,6 +52,7 @@ class Run(Base):
     requester_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
     status: Mapped[str] = mapped_column(Text)
     version: Mapped[int]
+    # Both are set when the run is recorded; the reason is the one given with the verdict.
     verdict: Mapped[str | None] = mapped_column(Text)
     reason: Mapped[str | None] = mapped_column(Text)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -41,3 +41,29 @@ class RecentRequests:
         """Start a fresh request memory for a newly negotiated session."""
         self._entries.pop(session_id, None)
         self.record(session_id, request_id, body_hash)
+
+
+class AdmittedRequests(RecentRequests):
+    """What one message adds to the request memory, kept only once its transaction has committed.
+
+    Conflicts are judged against the memory itself.
+    """
+
+    def __init__(self, memory: RecentRequests) -> None:
+        super().__init__()
+        self._memory = memory
+        self._admitted: list[tuple[bool, str, str, bytes]] = []
+
+    def conflict(self, session_id: str, request_id: str, body_hash: bytes) -> bool:
+        return self._memory.conflict(session_id, request_id, body_hash)
+
+    def record(self, session_id: str, request_id: str, body_hash: bytes) -> None:
+        self._admitted.append((False, session_id, request_id, body_hash))
+
+    def start_session(self, session_id: str, request_id: str, body_hash: bytes) -> None:
+        self._admitted.append((True, session_id, request_id, body_hash))
+
+    def keep(self) -> None:
+        for new_session, session_id, request_id, body_hash in self._admitted:
+            remember = self._memory.start_session if new_session else self._memory.record
+            remember(session_id, request_id, body_hash)

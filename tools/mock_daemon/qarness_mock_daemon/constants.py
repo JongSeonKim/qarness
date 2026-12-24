@@ -36,6 +36,12 @@ SCENES = (
     'silent',
     'claim-lost',
     'grant-lost',
+    'fail',
+    'blocked',
+    'cli-error',
+    'model-unconfirmed',
+    'model-mismatch',
+    'resend',
 )
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'
@@ -45,3 +51,8 @@ LOGIN_EXPIRED_PROVIDER = 'claude_code'
 LATE_SAMPLE_SECONDS = 60
 SILENCE_SECONDS = 100
 DEVICE_NAME_PREFIX = '모의 · '
+# How long a task stays running, long enough to be seen on the screens.
+EXECUTE_SECONDS = 3
+MOCK_PREFIX = '[모의]'
+CLI_ERROR_REASON = 'cli_error'
+MISMATCHED_MODEL = 'mock-other'

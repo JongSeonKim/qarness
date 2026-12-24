@@ -1,0 +1,88 @@
+"""What the end report of work that ran may say about its steps, and why a run without a verdict ended."""
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal
+
+from backend.app.execution.domain.job_spec import EVIDENCE_KINDS
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping, Sequence
+
+type Verdict = Literal['PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE']
+type StepStatus = Literal['passed', 'failed', 'blocked', 'not_run']
+
+# The steps a run counts as done, and the files that are still to come.
+STEPS_DONE: tuple[StepStatus, ...] = ('passed', 'failed', 'blocked')
+FILES_PENDING = ('declared', 'uploading')
+
+# The causes a PC may give for work that ran. Every other reason it gives is a worker error.
+_RAN_CAUSES = frozenset({'login_required', 'model_mismatch', 'timeout', 'output_invalid', 'outcome_unknown'})
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    step_id: str
+    status: StepStatus
+    observed: str
+    evidence_kinds: tuple[str, ...]
+    # The files the PC made for this step.
+    artifact_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Output:
+    """An execution result in the agreed form."""
+
+    verdict: Verdict
+    summary: str
+    steps: tuple[Step, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Expected:
+    """What the specification fixed for one step."""
+
+    criteria_version: int
+    slots: Collection[str]
+
+
+def check_steps(steps: Sequence[Step], expected: Mapping[str, Expected]) -> tuple[Step, ...] | None:
+    """The steps as they are stored, or nothing when they do not answer the specification.
+
+    Every step of the specification is answered once. Only a passed or failed step names evidence, from the names of
+    the criteria the specification carried, which also give their order. A step that was not run says why, and a file
+    goes in a place its step was given.
+    """
+    if len(steps) != len(expected) or {step.step_id for step in steps} != set(expected):
+        return None
+    checked: list[Step] = []
+    for step in steps:
+        fixed = expected[step.step_id]
+        kinds = EVIDENCE_KINDS[fixed.criteria_version]
+        allowed = set(kinds) if step.status in ('passed', 'failed') else set()
+        if (
+            not set(step.evidence_kinds) <= allowed
+            or (step.status == 'not_run' and not step.observed.strip())
+            or not set(step.artifact_ids) <= set(fixed.slots)
+        ):
+            return None
+        checked.append(replace(step, evidence_kinds=tuple(kind for kind in kinds if kind in step.evidence_kinds)))
+    return tuple(checked)
+
+
+def abort_cause(state: str, reason: str | None, *, foreign: bool, mismatched: bool, answered: bool) -> str | None:
+    """Why work that ran ends without a verdict, or nothing when its verdict stands.
+
+    ``state`` and ``reason`` are the PC's, ``foreign`` is whether another CLI than the assigned one made the report,
+    ``mismatched`` whether it saw another model than the one asked for, and ``answered`` whether its output is a valid
+    result.
+    """
+    if foreign:
+        return 'output_invalid'
+    if mismatched:
+        return 'model_mismatch'
+    if state == 'succeeded':
+        return None if answered else 'output_invalid'
+    if state == 'timed_out':
+        return 'timeout'
+    return reason if reason is not None and reason in _RAN_CAUSES else 'worker_error'

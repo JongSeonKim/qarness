@@ -1218,6 +1218,8 @@ export interface components {
             waitReason?: components["schemas"]["TcWaitReason"];
             /** Waitdevicename */
             waitDeviceName?: string;
+            /** Waitprovider */
+            waitProvider?: components["schemas"]["Provider"];
             /** Stop */
             stop?: components["schemas"]["StopView"];
             /** Reviewstate */
@@ -2873,11 +2875,9 @@ export interface components {
             /** Observation */
             observation?: string;
             /** Reason */
-            reason?: string | null;
+            reason?: string;
             /** Evidencekinds */
-            evidenceKinds?: string[] | null;
-            /** Evidenceissues */
-            evidenceIssues?: string[];
+            evidenceKinds?: string[];
             /** Criteriaversion */
             criteriaVersion?: number;
             /** Quarantinedcount */
