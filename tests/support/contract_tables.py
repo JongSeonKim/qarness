@@ -1,0 +1,17 @@
+"""Contract tables copied from qarness-bmad and read by server tests."""
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+_FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures'
+
+
+def _load(name: str) -> dict[str, Any]:
+    return yaml.safe_load((_FIXTURES / 'contracts' / f'{name}.yaml').read_text(encoding='utf-8'))
+
+
+DISPATCH = _load('dispatch')
+EVIDENCE = _load('evidence')
+DAEMON_CONTROL = yaml.safe_load((_FIXTURES / 'daemon/daemon-control.yaml').read_text(encoding='utf-8'))

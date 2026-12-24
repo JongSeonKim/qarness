@@ -16,16 +16,6 @@ type FileState = Literal['registered', 'missing', 'quarantined']
 MASK = '[가림]'
 MEDIA_TYPES: Mapping[FileForm, str] = {'png': 'image/png', 'txt': 'text/plain'}
 CONTENT_TYPES: Mapping[FileForm, str] = {'png': 'image/png', 'txt': 'text/plain; charset=utf-8'}
-QUARANTINED: tuple[str, ...] = (
-    'private_key',
-    'auth_header',
-    'cookie',
-    'url_password',
-    'known_token',
-    'jwt',
-    'named_secret',
-    'unchecked',
-)
 UPLOAD_ANSWERS: Mapping[FileState, str] = {
     'registered': 'complete',
     'quarantined': 'complete',
@@ -137,16 +127,6 @@ class _UncheckedError(Exception):
 
 def _matches(text: str) -> list[tuple[str, int, int]]:
     return [(kind, *match.span('value')) for kind, pattern in _COMPILED_RULES for match in pattern.finditer(text)]
-
-
-def _first_kind(texts: list[str]) -> str | None:
-    found = {kind for text in texts for kind, *_ in _matches(text)}
-    return next((kind for kind in _KINDS if kind in found), None)
-
-
-def secret_kind(text: str) -> str | None:
-    """The first kind of secret in the text in rule order, or nothing."""
-    return _first_kind([text])
 
 
 def mask_text(text: str) -> str:
@@ -292,7 +272,8 @@ def classify_file(form: FileForm, raw: bytes) -> FileVerdict:
         return FileVerdict('missing', 'not_text')
     if form == 'txt' and '\0' in texts[0]:
         return FileVerdict('missing', 'not_text')
-    reason = _first_kind(texts)
+    found = {kind for text in texts for kind, *_ in _matches(text)}
+    reason = next((kind for kind in _KINDS if kind in found), None)
     return FileVerdict('quarantined' if reason else 'registered', reason)
 
 

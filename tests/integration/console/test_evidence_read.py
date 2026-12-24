@@ -3,26 +3,34 @@
 import asyncio
 import threading
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
-import yaml
 
 from backend.app.user.service import add_human
 from backend.core import registrar, storage
 from backend.core.conf import settings
 from backend.database.db import async_engine
-from tests.integration.console.test_evidence_uploads import _data, _evidence_rows, _result_with, _upload
-from tests.integration.console.test_task_claims import _leave_project, _send
-from tests.integration.console.test_task_claims import app as app
-from tests.integration.console.test_task_claims import person as person
-from tests.integration.console.test_task_claims import project as project
-from tests.integration.console.test_task_results import _granted
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
+from tests.support.console_execution import (
+    app as app,
+)
+from tests.support.console_execution import (
+    leave_project,
+    send_control,
+)
+from tests.support.console_execution import (
+    person as person,
+)
+from tests.support.console_execution import (
+    project as project,
+)
+from tests.support.contract_tables import EVIDENCE
+from tests.support.evidence_uploads import evidence_rows, file_data, result_with, upload_file
+from tests.support.execution_reports import granted_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,10 +44,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
-
-_TABLES = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/evidence.yaml').read_text(encoding='utf-8')
-)
 
 
 class _BodyReader:
@@ -83,14 +87,14 @@ async def _served(
     person: Person, project: UUID, isolated_db: Factory
 ) -> tuple[Any, dict[str, Any], dict[str, Any], bytes]:
     """One recorded run with its text file registered."""
-    world, given = await _granted(person, project)
+    world, given = await granted_run(person, project)
     artifact_id = 's1-t'
-    assert (await _send(person, 'tasks.result', _result_with(given, [artifact_id])))['ok'] is True
-    data = _data(given, artifact_id)
-    uploaded = await _upload(person, given, artifact_id, data)
+    assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
+    data = file_data(given, artifact_id)
+    uploaded = await upload_file(person, given, artifact_id, data)
     assert uploaded['ok'] is True and uploaded['body']['state'] == 'complete', uploaded
     async with isolated_db() as db:
-        [evidence] = await _evidence_rows(db)
+        [evidence] = await evidence_rows(db)
     return world, given, evidence, data
 
 
@@ -100,7 +104,7 @@ async def _outsider_headers(isolated_db: Factory) -> dict[str, str]:
     return await issue_session_headers(isolated_db, member)
 
 
-@pytest.mark.parametrize(('case', 'status', 'code'), _TABLES['evidence_reads'])
+@pytest.mark.parametrize(('case', 'status', 'code'), EVIDENCE['evidence_reads'])
 async def test_a_registered_original_is_read_or_fails_as_the_table_says(  # ruff:ignore[complex-structure]
     person: Person,
     project: UUID,
@@ -166,7 +170,7 @@ async def test_a_registered_original_is_read_or_fails_as_the_table_says(  # ruff
         assert changed not in response.content
 
 
-@pytest.mark.parametrize(('path', 'media', 'disposition'), _TABLES['evidence_headers'])
+@pytest.mark.parametrize(('path', 'media', 'disposition'), EVIDENCE['evidence_headers'])
 async def test_original_headers_follow_the_contract(
     person: Person,
     project: UUID,
@@ -177,14 +181,14 @@ async def test_original_headers_follow_the_contract(
     disposition: str,
 ) -> None:
     """Send the registered file with its media type, attachment name and no-store headers."""
-    _, given = await _granted(person, project)
+    _, given = await granted_run(person, project)
     artifact_id = next(entry['artifact_id'] for entry in given['job_spec']['artifacts'] if entry['path'] == path)
-    assert (await _send(person, 'tasks.result', _result_with(given, [artifact_id])))['ok'] is True
-    data = _data(given, artifact_id)
-    uploaded = await _upload(person, given, artifact_id, data)
+    assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
+    data = file_data(given, artifact_id)
+    uploaded = await upload_file(person, given, artifact_id, data)
     assert uploaded['ok'] is True and uploaded['body']['state'] == 'complete', uploaded
     async with isolated_db() as db:
-        [evidence] = await _evidence_rows(db)
+        [evidence] = await evidence_rows(db)
 
     response = await person.client.get(_url(given['attempt_id'], evidence['id']), headers=person.headers)
 
@@ -204,7 +208,7 @@ async def test_losing_project_access_closes_the_same_address(
     url = _url(given['attempt_id'], evidence['id'])
     assert (await person.client.get(url, headers=person.headers)).content == data
 
-    await _leave_project(person)
+    await leave_project(person)
 
     response = await person.client.get(url, headers=person.headers)
     assert_contract_error(response, 404, 'NOT_FOUND')

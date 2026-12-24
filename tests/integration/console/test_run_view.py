@@ -20,16 +20,37 @@ from backend.app.execution.model import runs as run_model
 from backend.app.system.model import Instance
 from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
-from tests.integration.console.test_daemon_replacement import Owner, Pc
-from tests.integration.console.test_run_requests import World, _set_builtin, _world
-from tests.integration.console.test_task_claims import _TABLES, _claim, _disconnect, _queued_world
-from tests.integration.console.test_task_claims import app as app
-from tests.integration.console.test_task_claims import person as person
-from tests.integration.console.test_task_claims import project as project
-from tests.integration.console.test_task_results import _output, _progress, _ran, _step
-from tests.integration.console.test_task_starts import _ended, _given, _send, _start
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
+from tests.support.console_execution import (
+    World,
+    build_world,
+    claim_work,
+    disconnect_pc,
+    queued_world,
+    set_builtin,
+)
+from tests.support.console_execution import (
+    app as app,
+)
+from tests.support.console_execution import (
+    person as person,
+)
+from tests.support.console_execution import (
+    project as project,
+)
+from tests.support.contract_tables import DISPATCH
+from tests.support.daemon_owner import Owner, Pc
 from tests.support.daemon_person import with_pc
+from tests.support.execution_reports import (
+    ended_report,
+    given_offer,
+    output_body,
+    progress_report,
+    ran_report,
+    send_control,
+    start_task,
+    step_body,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -76,7 +97,7 @@ async def _runs(isolated_db: Factory) -> list[str]:
 
 async def _run_of(person: Person, project: UUID, isolated_db: Factory, steps: int) -> tuple[World, str]:
     """One queued run of a TC with this many steps."""
-    world = await _world(person, project)
+    world = await build_world(person, project)
     content = test_cases.CaseContent(
         'Shown', 'Sign in', False, tuple(test_cases.Step(f'Step {number}', '') for number in range(steps)), ()
     )
@@ -107,7 +128,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Name the PC once it is offered and the launch once it may start, and send no result before one is taken."""
-    world = await _queued_world(person, project)
+    world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
 
     waiting = await _detail(person, project, world, run_id)
@@ -164,7 +185,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
     }
     assert waiting == before
 
-    [given] = await _claim(person)
+    [given] = await claim_work(person)
     offered = await _detail(person, project, world, run_id)
 
     seen = datetime.fromisoformat(offered['lastSeenAt'])
@@ -190,7 +211,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
     }
     assert offered == held
 
-    assert (await _start(person, given))['body'] == {'granted': True}
+    assert (await start_task(person, given))['body'] == {'granted': True}
     granted = await _detail(person, project, world, run_id)
 
     async with isolated_db() as db:
@@ -200,7 +221,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
 
 async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project: UUID, isolated_db: Factory) -> None:
     """Show others the connection of the requester's PC and nothing else of it."""
-    world = await _queued_world(person, project)
+    world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
     viewer = await issue_session_headers(isolated_db, await _member(isolated_db, 'viewer@example.org', project))
 
@@ -231,7 +252,7 @@ async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project
     assert await shown() == ('connection', 'none', None)
 
     person.clock[0] -= timedelta(seconds=90)
-    await _claim(person)
+    await claim_work(person)
     assert await shown() == (None, 'connected', _PC_NAME)
     person.clock[0] += timedelta(seconds=45)
     assert await shown() == ('connection', 'unconfirmed', _PC_NAME)
@@ -243,11 +264,11 @@ async def test_an_offer_taken_back_names_no_pc(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
     """Queue the run again as if it had never been given out."""
-    world = await _queued_world(person, project)
+    world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
-    await _claim(person)
+    await claim_work(person)
 
-    await (await _disconnect(person, project, administrator))()
+    await (await disconnect_pc(person, project, administrator))()
     detail = await _detail(person, project, world, run_id)
 
     assert detail['attempt']['waitReason'] == 'connection'
@@ -259,9 +280,9 @@ async def test_a_new_sign_in_keeps_when_the_pc_was_last_heard(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """A PC that signed in again and has not spoken yet was still last heard before that."""
-    world, given = await _given(person, project)
+    world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
-    assert (await _start(person, given))['body'] == {'granted': True}
+    assert (await start_task(person, given))['body'] == {'granted': True}
     heard = (await _detail(person, project, world, run_id))['lastSeenAt']
     owner = Owner(person.client, isolated_db, person.owner_id, person.clock)
     owner.headers = person.headers
@@ -285,12 +306,12 @@ async def test_each_cause_ends_a_run_the_same_way_on_both_screens(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Name the person and their words only when a person ended it, and follow no PC afterwards."""
-    world, given = await _given(person, project)
+    world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
-    assert (await _start(person, given))['body'] == {'granted': True}
-    assert (await _send(person, 'tasks.result', _ended(given)))['ok'] is True
+    assert (await start_task(person, given))['body'] == {'granted': True}
+    assert (await send_control(person, 'tasks.result', ended_report(given)))['ok'] is True
     # Causes of work that may have started come first, while the launch is still there.
-    for cause, not_started, by_person in sorted(_TABLES['abort_causes'], key=operator.itemgetter(1)):
+    for cause, not_started, by_person in sorted(DISPATCH['abort_causes'], key=operator.itemgetter(1)):
         words = 'Stopped by hand' if cause in ('human_stop', 'cleanup') else None
         async with isolated_db.begin() as db:
             await db.execute(
@@ -313,11 +334,11 @@ async def test_each_cause_ends_a_run_the_same_way_on_both_screens(
 
 async def test_what_the_pc_said_and_was_sent_is_not_shown(person: Person, project: UUID, isolated_db: Factory) -> None:
     """Keep the PC's own words and the specification out of both screens."""
-    world, given = await _given(person, project)
+    world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
     secret = 'spawn failed with token=sk-live-4f9a'
-    assert (await _start(person, given))['body'] == {'granted': True}
-    assert (await _send(person, 'tasks.result', _ended(given, reason=secret)))['ok'] is True
+    assert (await start_task(person, given))['body'] == {'granted': True}
+    assert (await send_control(person, 'tasks.result', ended_report(given, reason=secret)))['ok'] is True
     async with isolated_db() as db:
         job = (await db.scalars(select(run_model.Job))).one()
 
@@ -338,7 +359,7 @@ async def test_only_a_run_of_this_round_in_a_project_the_reader_sees(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Answer any other run and any other reader as if there were nothing."""
-    world = await _queued_world(person, project)
+    world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
     other = await person.client.post(
         f'{API}/projects/{project}/rounds',
@@ -392,10 +413,10 @@ async def _more_cases(isolated_db: Factory, project: UUID, owner: UUID) -> list[
 async def test_more_attempts_take_no_more_queries(person: Person, project: UUID, isolated_db: Factory) -> None:
     """Read every attempt, its result and every requester's PC at once."""
     # One run with a result, and one still waiting for the requester's PC.
-    world = await _queued_world(person, project, 2)
-    [given] = await _claim(person)
-    await _start(person, given)
-    assert (await _send(person, 'tasks.result', _ran(given)))['ok'] is True
+    world = await queued_world(person, project, 2)
+    [given] = await claim_work(person)
+    await start_task(person, given)
+    assert (await send_control(person, 'tasks.result', ran_report(given)))['ok'] is True
     run_id = given['attempt_id']
 
     async def count() -> tuple[int, int]:
@@ -414,7 +435,7 @@ async def test_more_attempts_take_no_more_queries(person: Person, project: UUID,
     await other.connect()
     async with isolated_db.begin() as db:
         profiles = {
-            letter: await _set_builtin(db, member, kind, letter)
+            letter: await set_builtin(db, member, kind, letter)
             for letter, kind in (('A', 'tc_default'), ('B', 'review_default'))
         }
     added = await person.client.post(
@@ -438,7 +459,7 @@ async def test_more_attempts_take_no_more_queries(person: Person, project: UUID,
     ]
 
 
-@pytest.mark.parametrize(('status', 'observed', 'observation', 'reason'), _TABLES['step_texts'])
+@pytest.mark.parametrize(('status', 'observed', 'observation', 'reason'), DISPATCH['step_texts'])
 async def test_the_one_text_of_a_step_is_shown_on_one_side(
     person: Person,
     project: UUID,
@@ -449,11 +470,11 @@ async def test_the_one_text_of_a_step_is_shown_on_one_side(
     reason: str | None,
 ) -> None:
     """Say what was seen, or for a step that was not run why not, and never both."""
-    world, given = await _given(person, project)
+    world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
-    await _start(person, given)
-    output = _output(_step('1', status, observed=observed), _step('2'))
-    assert (await _send(person, 'tasks.result', _ran(given, output=output)))['ok'] is True
+    await start_task(person, given)
+    output = output_body(step_body('1', status, observed=observed), step_body('2'))
+    assert (await send_control(person, 'tasks.result', ran_report(given, output=output)))['ok'] is True
 
     step = (await _detail(person, project, world, run_id))['steps'][0]
 
@@ -462,7 +483,7 @@ async def test_the_one_text_of_a_step_is_shown_on_one_side(
     assert said == {name: text for name, text in expected.items() if text is not None}
 
 
-@pytest.mark.parametrize(('status', 'received', 'outcomes', 'files', 'expected'), _TABLES['result_views'])
+@pytest.mark.parametrize(('status', 'received', 'outcomes', 'files', 'expected'), DISPATCH['result_views'])
 async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[complex-structure]
     person: Person,
     project: UUID,
@@ -478,12 +499,12 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
     listed: dict[str, str] = {}
     step_ids: dict[str, str] = {}
     if status != 'waiting':
-        [given] = await _claim(person)
-        assert (await _start(person, given))['body'] == {'granted': True}
+        [given] = await claim_work(person)
+        assert (await start_task(person, given))['body'] == {'granted': True}
     if received == 'not_started':
-        assert (await _send(person, 'tasks.result', _ended(given)))['ok'] is True
+        assert (await send_control(person, 'tasks.result', ended_report(given)))['ok'] is True
     elif received == 'invalid':
-        assert (await _send(person, 'tasks.result', _ran(given, output={})))['ok'] is True
+        assert (await send_control(person, 'tasks.result', ran_report(given, output={})))['ok'] is True
     elif received == 'valid':
         spec_steps = given['job_spec']['input']['steps']
         steps = []
@@ -495,8 +516,8 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
                 listed[slot] = state
                 step_ids[slot] = step['step_id']
                 selected.append(slot)
-            steps.append(_step(step['step_id'], outcome, artifact_ids=selected))
-        assert (await _send(person, 'tasks.result', _ran(given, output=_output(*steps))))['ok'] is True
+            steps.append(step_body(step['step_id'], outcome, artifact_ids=selected))
+        assert (await send_control(person, 'tasks.result', ran_report(given, output=output_body(*steps))))['ok'] is True
         # Files are not received yet, so their states and the end that follows them are written as they will be.
         async with isolated_db.begin() as db:
             for artifact_id, state in listed.items():
@@ -578,24 +599,26 @@ async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Follow the PC's wait and start, then show what the agent wrote and none of its evidence complaints."""
-    world, given = await _given(person, project)
+    world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
-    await _send(person, 'tasks.progress', _progress(given, 2, state='waiting', wait_reason='provider_full'))
+    await send_control(
+        person, 'tasks.progress', progress_report(given, 2, state='waiting', wait_reason='provider_full')
+    )
     assert (await _detail(person, project, world, run_id))['attempt']['waitReason'] == 'slot'
 
-    await _start(person, given)
-    await _send(person, 'tasks.progress', _progress(given, 3))
+    await start_task(person, given)
+    await send_control(person, 'tasks.progress', progress_report(given, 3))
     running = await _detail(person, project, world, run_id)
     assert running['attempt']['startedAt'] == '2026-12-23T01:00:30Z'
     assert 'waitReason' not in running['attempt']
-    output = _output(
-        _step('1', evidence_kinds=['presence']),
-        _step('2', 'failed'),
+    output = output_body(
+        step_body('1', evidence_kinds=['presence']),
+        step_body('2', 'failed'),
         verdict='FAIL',
         summary='The second step differs.',
         evidence_issues=['the response was not kept'],
     )
-    await _send(person, 'tasks.result', _ran(given, output=output))
+    await send_control(person, 'tasks.result', ran_report(given, output=output))
 
     detail = await _detail(person, project, world, run_id)
 
