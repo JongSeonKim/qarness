@@ -91,6 +91,14 @@ class ControlCredential:
     credential_expires_at: datetime
     retired_at: datetime | None
 
+    def fault(self, now: datetime) -> Literal['auth_expired', 'stale_epoch'] | None:
+        """Why this credential no longer authorizes anything at ``now``."""
+        if now >= self.credential_expires_at:
+            return 'auth_expired'
+        if self.retired_at is not None:
+            return 'stale_epoch'
+        return None
+
 
 @dataclass(frozen=True, slots=True)
 class LockedControlCredential:
