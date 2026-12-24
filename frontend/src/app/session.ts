@@ -13,7 +13,7 @@ export function currentSessionUserId(client: QueryClient) {
   return session?.state === 'full' ? session.user.id : null
 }
 
-function clearAccountCaches(client: QueryClient) {
+export function clearAccountCaches(client: QueryClient) {
   // 호출한 쪽에서 세션 값을 교체하므로 구독 중인 세션 조회는 남겨 둔다.
   client.removeQueries({
     predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',

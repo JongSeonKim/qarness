@@ -258,25 +258,16 @@ test('다시 시도를 빠르게 두 번 눌러도 목록 요청은 한 번만 �
   await waitFor(() => expect(requests).toBe(3))
 })
 
-test.each([
-  {
-    code: 'FORBIDDEN',
-    status: 403,
-    title: '접근 권한이 없습니다.',
-    description: '접근이 필요하면 관리자에게 문의하세요.',
-  },
-  { code: 'SESSION_EXPIRED', status: 401, title: '로그인 세션이 만료되었습니다.', description: null },
-] as const)('$code 응답은 문의 안내만 보여 주고 다시 시도가 없다', async ({ code, status, title, description }) => {
+test('FORBIDDEN 응답은 문의 안내만 보여 주고 다시 시도가 없다', async () => {
   server.use(
     http.get(endpoint('/admin/projects'), () =>
-      HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status }),
+      HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'forbidden', retryable: false }, { status: 403 }),
     ),
   )
   show('/admin/projects')
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent(title)
-  if (description) expect(alert).toHaveTextContent(description)
-  else expect(alert).not.toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
+  expect(alert).toHaveTextContent('접근 권한이 없습니다.')
+  expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   const main = await loadedMain()
   expect(main.queryByRole('table')).not.toBeInTheDocument()
   expect(main.queryByRole('button')).not.toBeInTheDocument()

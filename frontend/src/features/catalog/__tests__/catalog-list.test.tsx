@@ -205,25 +205,6 @@ test.each([
   expect(main.queryByRole('button')).not.toBeInTheDocument()
 })
 
-test('세션이 만료되면 로그인 만료 안내만 보여 준다', async () => {
-  server.use(
-    http.get(endpoint(caseEditor.listPath), () =>
-      HttpResponse.json<ContractError>(
-        { code: 'SESSION_EXPIRED', reason: 'Session expired', retryable: false },
-        { status: 401 },
-      ),
-    ),
-  )
-  const { queryClient } = show('/tcs')
-  await waitForProjects(queryClient, user.id)
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('로그인 세션이 만료되었습니다.')
-  expect(alert).not.toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
-  const main = within(screen.getByRole('main'))
-  expect(main.queryByRole('table')).not.toBeInTheDocument()
-  expect(main.queryByRole('button')).not.toBeInTheDocument()
-})
-
 test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트의 상세 화면을 연다', async () => {
   const updatedAt = new Date(new Date().getFullYear(), 11, 14, 12, 0, 0)
   const rowItem: CatalogItem = {

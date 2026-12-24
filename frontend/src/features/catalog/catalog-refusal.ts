@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { InboxIcon, TriangleAlert } from 'lucide-react'
+import { InboxIcon } from 'lucide-react'
 
 import { AccountError } from '@/api/accounts'
 
@@ -28,8 +28,6 @@ export function refusalNotice(error: unknown): Refusal | null {
         title: '프로젝트 또는 항목을 찾을 수 없습니다.',
         description: '접근이 필요하면 관리자에게 문의하세요.',
       }
-    case 'SESSION_EXPIRED':
-      return { icon: TriangleAlert, title: '로그인 세션이 만료되었습니다.' }
   }
   return null
 }

@@ -33,17 +33,8 @@ interface Refusal {
 
 function refusalNotice(error: unknown): Refusal | null {
   if (!(error instanceof AccountError)) return null
-  switch (error.code) {
-    case 'FORBIDDEN':
-      return {
-        icon: InboxIcon,
-        title: '접근 권한이 없습니다.',
-        description: '접근이 필요하면 관리자에게 문의하세요.',
-      }
-    case 'SESSION_EXPIRED':
-      return { icon: TriangleAlert, title: '로그인 세션이 만료되었습니다.' }
-  }
-  return null
+  if (error.code !== 'FORBIDDEN') return null
+  return { icon: InboxIcon, title: '접근 권한이 없습니다.', description: '접근이 필요하면 관리자에게 문의하세요.' }
 }
 
 function RetryError({

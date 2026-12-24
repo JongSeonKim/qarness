@@ -2,7 +2,7 @@ import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { isAccessBlockedQuery } from '@/api/access-blocked'
-import { isServerUnavailable, isSessionFailure, isUnreachable } from '@/api/accounts'
+import { AccountError, isServerUnavailable, isUnreachable } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
@@ -93,14 +93,15 @@ export function EnvironmentProvider({
     }
   }, [answered, lostAt, client, scope])
 
-  const sessionLost = isSessionFailure(error)
+  // 만료로 거절된 조회는 요청을 보내는 자리에서 처리한다.
+  const passwordRequired = error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED'
   const lost = useRef(onSessionLost)
   useEffect(() => {
     lost.current = onSessionLost
   })
   useEffect(() => {
-    if (sessionLost) lost.current()
-  }, [sessionLost])
+    if (passwordRequired) lost.current()
+  }, [passwordRequired])
 
   const hidden = isServerUnavailable(error) || isAccessBlockedQuery(client, options.queryKey)
 

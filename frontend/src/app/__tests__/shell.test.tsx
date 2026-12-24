@@ -107,6 +107,7 @@ test('일반 사용자는 열 개 메뉴를 세 그룹으로 보고 관리자는
   await screen.findByRole('heading', { name: '받은 일' })
   first.view.unmount()
 
+  sessionStorage.clear()
   server.use(
     http.get(endpoint('/me'), () => HttpResponse.json(admin)),
     http.get(endpoint('/admin/projects'), () => HttpResponse.json([])),
@@ -374,7 +375,7 @@ test('다른 주소로 이동하면 본문이 맨 위로 가고 뒤로 가면 �
   await waitFor(() => expect(main!.scrollTop).toBe(120))
 })
 
-test('계정 메뉴를 키보드로 열어 로그아웃하고 탭 계정이 다르면 다시 로그인으로 연결한다', async () => {
+test('계정 메뉴를 키보드로 열어 로그아웃한다', async () => {
   sessionStorage.setItem('qarness-web:tab-user', adminId)
   let ended = false
   server.use(
@@ -403,16 +404,6 @@ test('계정 메뉴를 키보드로 열어 로그아웃하고 탭 계정이 다�
   await first.input.keyboard('{Enter}')
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(ended).toBe(true)
-  first.view.unmount()
-  cleanup()
-
-  sessionStorage.setItem('qarness-web:tab-user', memberId)
-  server.use(http.get(endpoint('/me'), () => HttpResponse.json(admin)))
-  const second = renderAt('/inbox')
-  await second.input.click(await screen.findByRole('button', { name: '계정 메뉴' }))
-  const relogin = await screen.findByRole('menuitem', { name: '다시 로그인' })
-  expect(relogin).toHaveAttribute('href', '/login')
-  second.view.unmount()
 })
 
 test('로그아웃에 실패하면 상단 막대 아래에 문구를 보인다', async () => {

@@ -81,7 +81,7 @@ export function AuthorKey({
   useEffect(() => {
     const error = status.error
     if (!(error instanceof AccountError)) return
-    if (error.code !== 'SESSION_EXPIRED' && error.code !== 'PASSWORD_CHANGE_REQUIRED') return
+    if (error.code !== 'PASSWORD_CHANGE_REQUIRED') return
     if (sessionErrorRef.current === error) return
     sessionErrorRef.current = error
     open(null)

@@ -3178,7 +3178,16 @@ test('작성 키 확인 창을 연 뒤 이 탭 사용자가 달라지면 창을 
   expect(puts).toBe(0)
 })
 
-for (const code of ['SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'] as const) {
+const refusedStatusScreens = [
+  { code: 'SESSION_EXPIRED', status: 401, shows: () => screen.findByRole('heading', { name: '로그인' }) },
+  {
+    code: 'PASSWORD_CHANGE_REQUIRED',
+    status: 403,
+    shows: () => screen.findByText('작성 키 상태를 불러오지 못했습니다.'),
+  },
+] as const
+
+for (const { code, status, shows } of refusedStatusScreens) {
   test(`작성 키 상태 조회가 ${code}를 알리면 결과 창과 원문을 버리고 /me만 다시 읽는다`, async () => {
     const issued: Issued = {
       keyId: '11111111-1111-4111-8111-111111111111',
@@ -3186,7 +3195,6 @@ for (const code of ['SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'] as const) {
       secret: 'qwa_status_session_expired_secret',
     }
     const keyPath = endpoint('/me/author-key')
-    const status = code === 'SESSION_EXPIRED' ? 401 : 403
     const errorGate = holdResponse()
     let getCalls = 0
     let meCalls = 0
@@ -3213,8 +3221,7 @@ for (const code of ['SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'] as const) {
     await waitFor(() => expect(getCalls).toBe(2))
     const meCallsBefore = meCalls
     errorGate.release()
-    expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
-    expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
+    expect(await shows()).toBeVisible()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.body.innerHTML).not.toContain(issued.secret)
     expect(
@@ -3231,54 +3238,9 @@ for (const code of ['SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'] as const) {
     })
     expect(getCalls).toBe(2)
     expect(meCalls).toBe(meCallsBefore + 1)
-    expect(within(panel).getByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
-    expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
+    expect(await shows()).toBeVisible()
   })
 }
-
-test('상태 조회가 계속 SESSION_EXPIRED여도 /me가 정상이면 조회가 반복되지 않고 다시 시도를 남긴다', async () => {
-  const keyPath = endpoint('/me/author-key')
-  let getCalls = 0
-  let meCalls = 0
-  accountFixtures()
-  server.use(
-    http.get(endpoint('/me'), () => {
-      meCalls += 1
-      return HttpResponse.json(fullAdmin)
-    }),
-    http.get(keyPath, () => {
-      getCalls += 1
-      return HttpResponse.json<ContractError>(
-        { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
-        { status: 401 },
-      )
-    }),
-  )
-  const input = showRoute('/account')
-  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
-  expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
-  expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 80))
-  })
-  const settledGets = getCalls
-  const settledMe = meCalls
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 80))
-  })
-  expect(getCalls).toBe(settledGets)
-  expect(meCalls).toBe(settledMe)
-  await input.click(within(panel).getByRole('button', { name: '다시 시도' }))
-  await waitFor(() => expect(getCalls).toBe(settledGets + 1))
-  await waitFor(() => expect(meCalls).toBe(settledMe + 1))
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 80))
-  })
-  expect(getCalls).toBe(settledGets + 1)
-  expect(meCalls).toBe(settledMe + 1)
-  expect(within(panel).getByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
-  expect(within(panel).getByRole('button', { name: '다시 시도' })).toBeVisible()
-})
 
 test('작성 키 쓰기 성공은 재조회를 기다리지 않고 상태 캐시를 바꾸며 원문을 캐시에 넣지 않는다', async () => {
   const issued: Issued = {
@@ -3728,9 +3690,8 @@ test('A의 요청 중 세션이 B로 바뀌면 늦은 발급 성공은 토스트
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
-  expect(await screen.findByText('other@example.org')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(tabUser()).toBe(adminId)
-  await waitFor(() => expect(client.getQueryState(['author-key-status', memberId])?.fetchStatus).toBe('idle'))
   const getsBefore = gets
   postGate.release()
   await act(async () => {
@@ -3738,11 +3699,11 @@ test('A의 요청 중 세션이 B로 바뀌면 늦은 발급 성공은 토스트
   })
   expect(gets).toBe(getsBefore)
   expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
-  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeUndefined()
   expect(document.body.innerHTML).not.toContain(issued.secret)
 })
 
-test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 B의 세션과 화면을 건드리지 않는다', async () => {
+test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 로그인 화면을 건드리지 않는다', async () => {
   const keyPath = endpoint('/me/author-key')
   const postGate = holdResponse()
   let signedIn: CurrentUser = fullAdmin
@@ -3784,18 +3745,17 @@ test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 B의 세�
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
     await Promise.resolve()
   })
-  expect(await screen.findByText('other@example.org')).toBeVisible()
-  await waitFor(() => expect(client.getQueryState(['author-key-status', memberId])?.fetchStatus).toBe('idle'))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   const meBefore = meCalls
   postGate.release()
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 80))
   })
-  expect(screen.getByText('other@example.org')).toBeVisible()
+  expect(screen.getByRole('heading', { name: '로그인' })).toBeVisible()
   expect(meCalls).toBe(meBefore)
   expect(screen.queryByText('작성 키 원문을 표시하지 못했습니다. 키를 교체해 새 원문을 받으세요.')).toBeNull()
   expect(screen.queryByText('작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.')).toBeNull()
-  expect(client.getQueryData(['author-key-status', adminId])).toBeNull()
+  expect(client.getQueryData(['author-key-status', adminId])).toBeUndefined()
 })
 
 test('떠난 뒤 늦게 온 발급 성공이 이미 폐기한 상태를 덮지 않는다', async () => {
