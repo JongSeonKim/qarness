@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure } from '@/api/accounts'
 import { enterDeviceCode } from '@/api/daemon'
@@ -6,6 +6,7 @@ import type { CurrentUser } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
 import { ConnectCard, HelpLink, SwitchAccountLink } from './connect-card'
@@ -67,16 +68,9 @@ export function CodeEntry({
   const input = useRef<HTMLInputElement>(null)
   const pendingRef = useRef(false)
   const composing = useRef(false)
-  const shown = useRef(false)
+  const mounted = useMountedRef()
   const waiting = notice?.kind === 'limited' && remaining > 0
   const invalid = notice?.kind === 'error' && notice.invalid
-
-  useEffect(() => {
-    shown.current = true
-    return () => {
-      shown.current = false
-    }
-  }, [])
 
   function show(next: Notice) {
     setNotice(next)
@@ -98,7 +92,7 @@ export function CodeEntry({
     try {
       const { pairingId } = await enterDeviceCode({ userCode })
       // 응답을 기다리는 사이 다른 화면으로 옮겼으면 끌어오지 않는다.
-      if (shown.current) await onOpen(pairingId)
+      if (mounted.current) await onOpen(pairingId)
     } catch (error) {
       if (isSessionFailure(error)) {
         await refresh()

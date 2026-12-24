@@ -15,7 +15,7 @@ import type {
 } from '@/api/schema.gen'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
-import { formatDateTime } from '@/ui/date-time'
+import { ClockTime } from '@/ui/clock-time'
 import { lockedButtonClass } from '@/ui/form'
 
 import { ConnectCard, HelpLink, SwitchAccountLink } from './connect-card'
@@ -40,24 +40,6 @@ const checks = [
   '연결하면 이 PC가 내 TC를 실행합니다.',
   '직접 시작하지 않았거나 다른 사람이 보낸 코드라면 취소하세요.',
 ]
-
-function two(value: number) {
-  return value.toString().padStart(2, '0')
-}
-
-function clock(value: string, withSeconds = false) {
-  const date = new Date(value)
-  const base = `${two(date.getHours())}:${two(date.getMinutes())}`
-  return withSeconds ? `${base}:${two(date.getSeconds())}` : base
-}
-
-function Clock({ value, seconds = false }: { value: string; seconds?: boolean }) {
-  return (
-    <time dateTime={value} title={formatDateTime(value)} aria-label={formatDateTime(value)}>
-      {clock(value, seconds)}
-    </time>
-  )
-}
 
 function StatusTitle({ children }: { children: ReactNode }) {
   return (
@@ -389,7 +371,7 @@ function PromptView({
         </section>
       )}
       <p className="text-muted-foreground text-xs leading-4">
-        <Clock value={prompt.expiresAt} />
+        <ClockTime value={prompt.expiresAt} />
         까지 승인할 수 있습니다.
       </p>
       <ul className="list-disc space-y-1 pl-[18px] text-sm leading-5">
@@ -507,7 +489,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
         )}
         {view.expiresAt && (
           <p className="text-muted-foreground text-xs leading-4">
-            <Clock value={view.expiresAt} seconds />
+            <ClockTime value={view.expiresAt} seconds />
             까지 마치지 못하면 PC에서 다시 시작해야 합니다.
           </p>
         )}

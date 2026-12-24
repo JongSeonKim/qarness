@@ -67,6 +67,11 @@ export function isUnreachable(error: unknown) {
   return !(error instanceof AccountError) || (!error.answered && error.status >= 500)
 }
 
+/** 서버가 상태를 알 수 없다고 답했다. */
+export function isServerUnavailable(error: unknown) {
+  return error instanceof AccountError && error.answered && error.code === 'UNAVAILABLE'
+}
+
 const accessDeniedCodes = new Set([
   'SCOPE_DENIED',
   'FORBIDDEN',

@@ -2,7 +2,7 @@ import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { isAccessBlockedQuery } from '@/api/access-blocked'
-import { AccountError, isSessionFailure, isUnreachable } from '@/api/accounts'
+import { isServerUnavailable, isSessionFailure, isUnreachable } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
@@ -102,8 +102,7 @@ export function EnvironmentProvider({
     if (sessionLost) lost.current()
   }, [sessionLost])
 
-  const unavailable = error instanceof AccountError && error.code === 'UNAVAILABLE' && error.answered
-  const hidden = unavailable || isAccessBlockedQuery(client, options.queryKey)
+  const hidden = isServerUnavailable(error) || isAccessBlockedQuery(client, options.queryKey)
 
   // 저장은 됐는데 다시 읽지 못했으면 읽어 둔 값이 저장 전 것일 수 있다.
   const [written, setWritten] = useState<Written[]>([])

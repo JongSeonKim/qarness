@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { changeProvider } from '@/api/daemon'
 import type { EnvironmentView, ProviderView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
-import { providerLabels, type ProviderName } from '@/domain/environment'
+import { providerIds, providerLabels, type ProviderName } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { modelOptions, type Role } from '@/domain/model-options'
 import { Button } from '@/ui/button'
@@ -18,8 +18,6 @@ import { EnvironmentFrame } from './environment-frame'
 import { ProviderMark, ProviderSheet } from './provider-sheet'
 import { confirmNoticeId, sheetNoticeId, sheetState } from './sheet-route'
 import { refusalCode, useSettingsWrite, writeProblem } from './use-settings-write'
-
-const providerNames: ProviderName[] = ['claude', 'codex']
 
 const offlineId = 'providers-offline'
 const sheetOfflineId = 'provider-sheet-offline'
@@ -163,7 +161,7 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
         </p>
       )}
       <ul aria-label="프로바이더" className="bg-card divide-y overflow-hidden rounded-[14px] border">
-        {providerNames.map((id) => (
+        {providerIds.map((id) => (
           <li key={id} className="flex min-h-16 items-center gap-2 px-3 py-2">
             <ProviderMark provider={id} />
             <div className="min-w-0 flex-auto">

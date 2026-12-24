@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { archiveProfile, createProfile, updateProfile } from '@/api/daemon'
 import type { EnvironmentView, ProfileValue, SavedProfile, UnsetProfile } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
-import { effortLabels, providerLabels, type ProviderName } from '@/domain/environment'
+import { effortName, providerIds, providerLabels, type ProviderName } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import {
@@ -25,7 +25,9 @@ import { Input } from '@/ui/input'
 import { useSaveShortcut } from '@/ui/save-shortcut'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/ui/select'
 import { Textarea } from '@/ui/textarea'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
+import { missingProfileSheet, missingProfileText } from './missing-profile'
 import { profileLabel } from './profile-label'
 import { SheetBody, SheetFooter, SheetHead } from './settings-sheet'
 import { confirmNoticeId, sheetNoticeId, type useSheetRoute } from './sheet-route'
@@ -49,7 +51,6 @@ interface Base {
 }
 
 const empty: Values = { name: '', provider: '', model: '', effort: null, memo: '' }
-const providerIds: ProviderName[] = ['claude', 'codex']
 const effortDescriptions = {
   low: '빠른 응답, 가벼운 추론',
   medium: '속도와 추론 깊이의 균형, 일상 작업',
@@ -72,8 +73,6 @@ function valuesOf(value: ProfileValue): Values {
 
 const same = (left: Values, right: Values) =>
   (Object.keys(empty) as (keyof Values)[]).every((key) => left[key] === right[key])
-
-const effortName = (effort: Effort | null) => (effort ? effortLabels[effort] : '기본')
 
 function helpLink(hash: string, label: string) {
   return (
@@ -151,13 +150,7 @@ export function ProfileEditor({
   const failureBox = useRef<HTMLDivElement>(null)
   const status = useRef<HTMLParagraphElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
-  const open = useRef(false)
-  useEffect(() => {
-    open.current = true
-    return () => {
-      open.current = false
-    }
-  }, [])
+  const mounted = useMountedRef()
   useEffect(() => {
     if (focusStatus) status.current?.focus()
   }, [focusStatus])
@@ -234,7 +227,7 @@ export function ProfileEditor({
     const code = refusalCode(error)
     const reload = code !== null && code !== 'PROFILE_NAME_TAKEN' && code !== 'WRONG_OWNER'
     const next = reload ? await reread() : undefined
-    if (!open.current || stale()) return
+    if (!mounted.current || stale()) return
     if (code === 'PROFILE_NAME_TAKEN') {
       setNameError('같은 이름의 프로필이 있습니다.')
       nameInput.current?.focus()
@@ -281,7 +274,7 @@ export function ProfileEditor({
       case 'INVALID_PAYLOAD':
         return '입력한 값을 확인한 뒤 다시 저장하세요.'
       case 'NOT_FOUND':
-        return '삭제됐거나 접근할 수 없는 프로필입니다.'
+        return missingProfileText
       case 'BUILTIN_PROFILE':
         return '기본 프로필은 삭제할 수 없습니다.'
       case null:
@@ -331,14 +324,14 @@ export function ProfileEditor({
       await reread()
       if (stale()) return
       toast('저장했습니다.')
-      if (!open.current) return
+      if (!mounted.current) return
       onSaved(saved.profileId)
       status.current?.focus()
     } catch (error) {
       await refuse(error, true)
     } finally {
       mark(false)
-      if (open.current) setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 
@@ -361,14 +354,14 @@ export function ProfileEditor({
       await reread()
       if (stale()) return
       toast('프로필을 삭제했습니다.')
-      if (!open.current) return
+      if (!mounted.current) return
       setDeleting(null)
       setDraft(null)
       route.close({ ignoreBlocker: true })
     } catch (error) {
       const code = refusalCode(error)
       const next = code === 'STALE_REVISION' || code === 'STALE_GENERATION' ? await reread() : undefined
-      if (!open.current || stale()) return
+      if (!mounted.current || stale()) return
       const current = next?.profiles.find((item) => item.profileId === profile.profileId)
       if (next && current) {
         // 확인하는 사이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
@@ -386,26 +379,12 @@ export function ProfileEditor({
       }
     } finally {
       mark(false)
-      if (open.current) setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 
   const title = profile ? `${profileLabel(profile)} 편집` : 'Agent 프로필 추가'
-  if (gone && !dirty && !saving) {
-    return (
-      <>
-        <SheetHead icon={SlidersHorizontalIcon} title="프로필을 찾을 수 없습니다" onClose={() => route.close()} />
-        <SheetBody>
-          <p>삭제됐거나 접근할 수 없는 프로필입니다.</p>
-        </SheetBody>
-        <SheetFooter>
-          <Button variant="outline" type="button" onClick={() => route.close()}>
-            닫기
-          </Button>
-        </SheetFooter>
-      </>
-    )
-  }
+  if (gone && !dirty && !saving) return missingProfileSheet(() => route.close())
 
   // 후보에 없는 저장값은 바꾸지 않고 이유를 붙여 남긴다. 확인할 수 없으면 아무 말도 붙이지 않는다.
   const known = connected && provider !== null && provider.installation !== 'unknown' && provider.login !== 'unknown'
@@ -421,7 +400,7 @@ export function ProfileEditor({
   const current = gone ? undefined : profile
   const confirming = deleting !== null && current !== undefined
   const savedValue = current?.value
-  const report = gone ? { text: '삭제됐거나 접근할 수 없는 프로필입니다.', conflict: false } : failure
+  const report = gone ? { text: missingProfileText, conflict: false } : failure
 
   return (
     <>

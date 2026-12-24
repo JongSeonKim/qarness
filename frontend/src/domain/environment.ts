@@ -1,8 +1,8 @@
 // 실행 환경 응답을 화면의 문구·점 색·링크로 바꾸는 순수 함수다. 현황, 상단 칩, 홈이 같이 쓴다.
 // 서버가 판정한 사유를 그대로 옮기며 시각이나 다른 값으로 다시 판정하지 않는다.
 import type { EnvironmentView, SavedProfile, UnsetProfile } from '@/api/schema.gen'
-import { effortSupported, modelOptions, profileRoles } from '@/domain/model-options'
-import { formatDateTime } from '@/ui/date-time'
+import { type Effort, effortSupported, modelOptions, profileRoles } from '@/domain/model-options'
+import { formatDateTime, formatTime } from '@/ui/date-time'
 
 export type EnvironmentTone = 'success' | 'warning' | 'danger' | 'neutral'
 
@@ -16,6 +16,13 @@ export interface EnvironmentState {
   tone: EnvironmentTone
 }
 
+export const toneDotClass: Record<EnvironmentTone, string> = {
+  success: 'bg-[var(--success-dot)]',
+  warning: 'bg-[var(--warning-dot)]',
+  danger: 'bg-[var(--danger-dot)]',
+  neutral: 'bg-[var(--neutral-dot)]',
+}
+
 export const unknownValue = '확인할 수 없음'
 export const reviewHeldLabel = 'AI 검토 보류'
 export const newRunBlocked = '새 실행 불가'
@@ -25,9 +32,11 @@ type ReviewReadiness = NonNullable<SavedProfile['reviewReadiness']>
 export type ProviderName = 'codex' | 'claude'
 type Profile = SavedProfile | UnsetProfile
 
+export const providerIds: ProviderName[] = ['claude', 'codex']
 export const providerLabels: Record<ProviderName, string> = { claude: 'Claude Code', codex: 'Codex CLI' }
 const roleObject = { 실행: '실행을', 검토: '검토를' }
 export const effortLabels = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' }
+export const effortName = (effort: Effort | null) => (effort ? effortLabels[effort] : '기본')
 const osLabels: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 
 export function connectionState(view: EnvironmentView): EnvironmentState {
@@ -230,7 +239,7 @@ const help = (hash: string, label = '도움말 보기'): EnvironmentLink => ({ t
 function effortMessage(view: EnvironmentView) {
   const value = defaultProfile(view, 'tc_default')?.value
   if (!value) return '실행 기본의 추론 강도를 지원하지 않습니다.'
-  const effort = value.reasoningEffort ? effortLabels[value.reasoningEffort] : '기본'
+  const effort = effortName(value.reasoningEffort)
   return `실행 기본의 ${effort} 단계를 ${value.model}에서 지원하지 않습니다.`
 }
 
@@ -358,13 +367,6 @@ export function platformLabel(view: EnvironmentView) {
   return `${osLabels[view.os] ?? view.os} · ${view.arch}`
 }
 
-const two = (value: number) => value.toString().padStart(2, '0')
-
-export function clockLabel(value: string | number) {
-  const date = new Date(value)
-  return `${two(date.getHours())}:${two(date.getMinutes())}`
-}
-
 export interface ChipContent {
   tone: EnvironmentTone
   /** 넓은 화면의 글자이자 낭독 이름이다. */
@@ -379,5 +381,5 @@ export function chipContent(view: EnvironmentView | undefined, disconnected: boo
   const { label, tone } = runState(view)
   if (label === '연결됨') return same(tone, view.slots ? `슬롯 ${view.slots.used}/${view.slots.total}` : '슬롯 미확인')
   const timed = (view.connection === 'offline' || label === '상태 미확인') && view.lastSeenAt
-  return { tone, long: timed ? `${label} · ${clockLabel(view.lastSeenAt!)}` : label, short: label }
+  return { tone, long: timed ? `${label} · ${formatTime(view.lastSeenAt!)}` : label, short: label }
 }

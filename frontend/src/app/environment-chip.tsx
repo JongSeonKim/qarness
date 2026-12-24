@@ -6,25 +6,18 @@ import type { EnvironmentView } from '@/api/schema.gen'
 import {
   chipContent,
   connectionState,
-  type EnvironmentTone,
   isolationIssue,
   lastSeenLabel,
   reviewRoleLabel,
   runState,
   runVerdict,
   tcRoleLabel,
+  toneDotClass,
   unknownValue,
 } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { Button } from '@/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
-
-const dotClass: Record<EnvironmentTone, string> = {
-  success: 'bg-[var(--success-dot)]',
-  warning: 'bg-[var(--warning-dot)]',
-  danger: 'bg-[var(--danger-dot)]',
-  neutral: 'bg-[var(--neutral-dot)]',
-}
 
 const noDevice = '연결된 실행 환경이 없습니다.'
 
@@ -90,7 +83,7 @@ function Chip() {
   const content = chipContent(view, disconnected)
   const inside = (
     <>
-      <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', dotClass[content.tone])} />
+      <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', toneDotClass[content.tone])} />
       {/* 640px 이하에서는 짧게 보이고 전체 문구는 낭독 이름에 둔다. */}
       <span aria-hidden="true" className="max-[641px]:hidden">
         {content.long}
