@@ -28,11 +28,6 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
-_ROLES: dict[str, tuple[judgement.WebRole, ...]] = {
-    'tc_default': ('tc',),
-    'review_default': ('review',),
-    'custom': ('tc', 'review'),
-}
 # A provider whose installation or login nobody currently knows cannot be shown as signed in.
 _FAULT_CODES: dict[judgement.CandidateFault, str] = {
     'provider_disabled': 'PROVIDER_DISABLED',
@@ -103,7 +98,7 @@ async def _current_pc(
 
 def _require_offered(surroundings: judgement.Surroundings, value: schema.BuiltinSettings, kind: str) -> None:
     choice = judgement.SavedChoice(value.provider, value.model, value.reasoning_effort)
-    if fault := judgement.candidate_fault(choice, surroundings.providers, _ROLES[kind]):
+    if fault := judgement.candidate_fault(choice, surroundings.providers, judgement.ROLES_BY_KIND[kind]):
         raise ContractFailureError(_FAULT_CODES[fault])
 
 
@@ -208,7 +203,9 @@ async def change_provider(
             ) or await review_provider_use.provider_in_use(db, owner_id, provider):
                 raise ContractFailureError('PROVIDER_IN_USE')
             # What the person confirmed must still be what switching off would affect.
-            affected = {_ROLES[profile.kind][0] for profile in builtins if profile.provider == provider}
+            affected = {
+                judgement.ROLES_BY_KIND[profile.kind][0] for profile in builtins if profile.provider == provider
+            }
             if affected != set(body.acknowledged_defaults):
                 raise ContractFailureError('STALE_REVISION')
         await user_daemon.save_provider_setting(

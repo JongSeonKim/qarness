@@ -740,6 +740,14 @@ def upgrade() -> None:
     CREATE CONSTRAINT TRIGGER remaining_assignee AFTER UPDATE OR DELETE ON round_assignee DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW EXECUTE FUNCTION require_assignee();
     """)
+    op.execute("""
+    CREATE TABLE round_profile (
+      round_id uuid REFERENCES qa_round(id), owner_id uuid REFERENCES account(id), role text,
+      profile_id uuid REFERENCES agent_profile(id), revision integer, PRIMARY KEY(round_id,owner_id,role),
+      CONSTRAINT ck_round_profile_role CHECK(role IN ('tc','review')),
+      CONSTRAINT ck_round_profile_ref CHECK((profile_id IS NULL) = (revision IS NULL) AND revision >= 1)
+    );
+    """)
     op.create_table(
         'request_replay',
         sa.Column('owner_id', sa.Uuid(), sa.ForeignKey('account.id'), primary_key=True),
@@ -786,7 +794,7 @@ def downgrade() -> None:
     ):
         op.drop_table(table)
     op.drop_table('request_replay')
-    for table in ('change', 'stream_head', 'round_assignee', 'round_case', 'qa_round'):
+    for table in ('change', 'stream_head', 'round_profile', 'round_assignee', 'round_case', 'qa_round'):
         op.drop_table(table)
     op.execute('DROP FUNCTION require_assignee()')
     op.execute('DROP FUNCTION preserve_round()')

@@ -1649,6 +1649,11 @@ export interface components {
             setupCompletedAt: string | null;
             /** Reviewheld */
             reviewHeld: boolean;
+            /**
+             * Activejobs
+             * @default 0
+             */
+            activeJobs: number;
             /** Isolation */
             isolation?: components["schemas"]["IsolationView"];
             slots: components["schemas"]["Slots"] | null;
@@ -1859,6 +1864,14 @@ export interface components {
              */
             connection: "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
         };
+        /**
+         * ProfileChoices
+         * @description Per role: leaving the key out takes the next level, and null asks for the built-in default.
+         */
+        ProfileChoices: {
+            tc?: components["schemas"]["ProfileRef"] | null;
+            review?: components["schemas"]["ProfileRef"] | null;
+        };
         /** ProfileInput */
         ProfileInput: {
             /**
@@ -1874,6 +1887,16 @@ export interface components {
             name: string;
             /** Memo */
             memo: string;
+        };
+        /** ProfileRef */
+        ProfileRef: {
+            /**
+             * Profileid
+             * Format: uuid
+             */
+            profileId: string;
+            /** Revision */
+            revision: number;
         };
         /** ProfileSaved */
         ProfileSaved: {
@@ -2258,20 +2281,25 @@ export interface components {
             /** Version */
             version: number;
         };
-        /** RoundCaseItem */
-        RoundCaseItem: {
+        /** RoundAttempt */
+        RoundAttempt: {
             /**
-             * Tcid
+             * Runid
              * Format: uuid
              */
-            tcId: string;
-            /** Tckey */
-            tcKey: string;
-            /** Name */
-            name: string;
+            runId: string;
+            /** Attemptno */
+            attemptNo: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "waiting" | "running" | "recorded" | "aborted";
         };
         /** RoundCreate */
         RoundCreate: {
+            /** Profiles */
+            profiles?: components["schemas"]["ProfileChoices"];
             /** Name */
             name?: string;
             /** Sutversion */
@@ -2289,6 +2317,7 @@ export interface components {
         };
         /** RoundCreated */
         RoundCreated: {
+            myProfiles: components["schemas"]["ProfileChoices"];
             /**
              * Roundid
              * Format: uuid
@@ -2322,6 +2351,8 @@ export interface components {
         RoundOptions: {
             /** Canwriterounds */
             canWriteRounds: boolean;
+            /** Accounttargets */
+            accountTargets: string[];
             /** Defaultsrevision */
             defaultsRevision: number;
             /** Suturls */
@@ -2386,7 +2417,25 @@ export interface components {
              */
             assigneeReplacement?: "access_lost" | "account_disabled";
             /** Cases */
-            cases?: components["schemas"]["RoundCaseItem"][] | null;
+            cases?: components["schemas"]["RoundViewCase"][] | null;
+            /** Myprofiles */
+            myProfiles?: components["schemas"]["ProfileChoices"];
+            /** Accounttargets */
+            accountTargets?: string[];
+        };
+        /** RoundViewCase */
+        RoundViewCase: {
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /** Tckey */
+            tcKey: string;
+            /** Name */
+            name: string;
+            /** Attempts */
+            attempts: components["schemas"]["RoundAttempt"][];
         };
         /** SavedProfile */
         SavedProfile: {
@@ -2825,7 +2874,9 @@ export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
 export type PreviousDevice = components['schemas']['PreviousDevice'];
+export type ProfileChoices = components['schemas']['ProfileChoices'];
 export type ProfileInput = components['schemas']['ProfileInput'];
+export type ProfileRef = components['schemas']['ProfileRef'];
 export type ProfileSaved = components['schemas']['ProfileSaved'];
 export type ProfileValue = components['schemas']['ProfileValue'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
@@ -2852,12 +2903,13 @@ export type ResultsDefinition = components['schemas']['Results_Definition_'];
 export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
 export type Revoke = components['schemas']['Revoke'];
 export type RoundAssignees = components['schemas']['RoundAssignees'];
-export type RoundCaseItem = components['schemas']['RoundCaseItem'];
+export type RoundAttempt = components['schemas']['RoundAttempt'];
 export type RoundCreate = components['schemas']['RoundCreate'];
 export type RoundCreated = components['schemas']['RoundCreated'];
 export type RoundOption = components['schemas']['RoundOption'];
 export type RoundOptions = components['schemas']['RoundOptions'];
 export type RoundView = components['schemas']['RoundView'];
+export type RoundViewCase = components['schemas']['RoundViewCase'];
 export type SavedProfile = components['schemas']['SavedProfile'];
 export type SlotCapacity = components['schemas']['SlotCapacity'];
 export type Slots = components['schemas']['Slots'];

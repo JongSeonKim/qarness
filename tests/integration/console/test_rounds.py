@@ -1,6 +1,8 @@
 import asyncio
 
 from dataclasses import replace
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,8 +17,11 @@ from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase
 from backend.app.execution.service import rounds
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.model.accounts import WebSession
-from backend.app.user.service import add_human
+from backend.app.user.service import accounts, add_human
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
+
+if TYPE_CHECKING:
+    import httpx
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
@@ -66,6 +71,7 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             {'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login', 'categoryIds': [str(category.id)]}
         ]
         assert 'private' not in options.text and str(ref) not in options.text
+        assert options.json()['accountTargets'] == ['web']
         assert {x['userId'] for x in options.json()['assigneeCandidates']} == {str(user), str(administrator)}
         for change in [{'tcIds': [str(tc.id), str(foreign.id)]}, {'assigneeIds': [str(user), str(uuid4())]}]:
             assert_contract_error(
@@ -76,7 +82,8 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             {'assigneeIds': None},
             {'name': None},
             {'sutUrls': None},
-            {'profiles': {}},
+            {'profiles': None},
+            {'profiles': {'tc': {'profileId': str(uuid4())}}},
             {'canWriteRounds': True},
             {'testAccountRef': 'secret'},
             {'sutUrls': {'web': 'http://user@host'}},
@@ -120,7 +127,8 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
         params = {'screen': 'S6', 'roundId': key}
         detail = await client.get(path + '/execution-view', params=params, headers=headers)
         assert detail.json()['canWriteRounds'] is True
-        assert detail.json()['rounds'] == [row | {'cases': [{'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login'}]}]
+        case = {'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login', 'attempts': []}
+        assert detail.json()['rounds'] == [row | {'cases': [case], 'myProfiles': {}, 'accountTargets': ['web']}]
         assert_contract_error(
             await client.get(f'{API}/projects/{other.id}/execution-view', params=params, headers=headers),
             404,
@@ -134,6 +142,92 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
         assert (await client.get(path + '/round-options', headers=headers)).json()['canWriteRounds'] is False
         empty = await client.get(path + '/execution-view?screen=S4&search=missing', headers=headers)
         assert empty.json() == {'screen': 'S4', 'rounds': [], 'canWriteRounds': False}
+
+
+async def test_profile_selection(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """Keep only usable references of the creator, without a PC, and show them to nobody else."""
+    async with isolated_db.begin() as db:
+        other = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=other, project_id=project))
+        builtins = {item.kind: item.profile_id for item in await accounts.list_profiles(db, administrator)}
+        await accounts.update_profile(
+            db, administrator, builtins['review_default'], provider='codex', model='alpha', effort=None
+        )
+        added = {}
+        for owner, name in [(administrator, 'mine'), (administrator, 'removed'), (other, 'theirs')]:
+            added[name] = await accounts.add_profile(
+                db, owner, name=name, provider='codex', model='alpha', effort=None, memo=''
+            )
+        await accounts.archive_profile(db, administrator, added['removed'], now=datetime.now(UTC))
+
+    def ref(profile: UUID, revision: int = 1) -> dict:
+        return {'profileId': str(profile), 'revision': revision}
+
+    path = f'{API}/projects/{project}'
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+
+        async def create(key: str, profiles: dict | None = None) -> httpx.Response:
+            body = BODY if profiles is None else BODY | {'profiles': profiles}
+            return await client.post(f'{path}/rounds', headers=headers | {'Idempotency-Key': key}, json=body)
+
+        review = builtins['review_default']
+        for code, profiles in [
+            ('PROFILE_UNAVAILABLE', {'tc': ref(uuid4())}),
+            ('PROFILE_UNAVAILABLE', {'tc': ref(added['removed'])}),
+            ('PROFILE_UNAVAILABLE', {'tc': ref(added['theirs'])}),
+            ('PROFILE_UNAVAILABLE', {'tc': ref(review)}),
+            ('PROFILE_CHANGED', {'review': ref(review, 2)}),
+            ('PROFILE_CHANGED', {'tc': ref(added['mine']), 'review': ref(added['mine'], 2)}),
+        ]:
+            assert_contract_error(await create('rejected', profiles), 409, code)
+        async with isolated_db() as db:
+            assert not await db.scalar(text('select count(*) from qa_round'))
+        for key, profiles in [
+            ('omitted', None),
+            ('null', {'tc': None}),
+            ('both', {'tc': ref(added['mine']), 'review': ref(added['mine'])}),
+            ('builtin', {'review': ref(review)}),
+        ]:
+            created = await create(key, profiles)
+            assert created.status_code == 201
+            assert created.json()['myProfiles'] == (profiles or {})
+            params = {'screen': 'S6', 'roundId': created.json()['roundId']}
+            for viewer, expected in [(administrator, profiles or {}), (other, {})]:
+                detail = await client.get(
+                    f'{path}/execution-view', params=params, headers=await issue_session_headers(isolated_db, viewer)
+                )
+                assert detail.json()['rounds'][0]['myProfiles'] == expected
+            replayed = await client.get(f'{API}/me/requests/{key}', headers=headers)
+            assert replayed.json() == created.json()
+        # Leaving a role out and sending null are different requests.
+        assert_contract_error(await create('omitted', {'tc': None}), 409, 'REQUEST_CHANGED')
+        listing = await client.get(f'{path}/execution-view', params={'screen': 'S4'}, headers=headers)
+        assert not any('myProfiles' in item for item in listing.json()['rounds'])
+
+
+@pytest.mark.fresh_db
+async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """A creation that waits for a profile write is judged against what that write committed."""
+    async with isolated_db.begin() as db:
+        profile = await accounts.add_profile(
+            db, administrator, name='mine', provider='codex', model='alpha', effort=None, memo=''
+        )
+    headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'edit'}
+    body = BODY | {'profiles': {'tc': {'profileId': str(profile), 'revision': 1}}}
+    async with client_for_console() as client, asyncio.timeout(10):
+        async with isolated_db.begin() as db:
+            await accounts.lock_accounts(db, [administrator])
+            await accounts.update_profile(db, administrator, profile, provider='codex', model='beta', effort=None)
+            pending = asyncio.create_task(client.post(f'{API}/projects/{project}/rounds', headers=headers, json=body))
+            waiting = (
+                "select count(*) from pg_stat_activity where datname=current_database() and wait_event_type='Lock'"
+            )
+            async with isolated_db() as watcher:
+                while not await watcher.scalar(text(waiting)):
+                    await asyncio.sleep(0.02)
+                    await watcher.rollback()
+        assert_contract_error(await pending, 409, 'PROFILE_CHANGED')
 
 
 async def test_concurrent_rounds(project: UUID, administrator: UUID, isolated_db: Factory) -> None:

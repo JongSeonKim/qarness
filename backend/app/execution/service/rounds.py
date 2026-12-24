@@ -27,6 +27,7 @@ class Summary:
     sut_urls: dict[str, str]
     phase: str
     version: int
+    account_targets: list[str]
 
 
 async def read(db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None) -> list[Summary]:
@@ -51,6 +52,7 @@ async def read(db: AsyncSession, project_id: UUID, search: str, round_id: UUID |
             r.sut_urls,
             r.status,
             r.version,
+            sorted(r.account_snapshot_ref),
         )
         for r, n in rows
     ]
@@ -79,6 +81,7 @@ async def create(
     users: list[UUID],
     cases: list[UUID],
     now: datetime,
+    profiles: dict[str, tuple[UUID, int] | None] | None = None,
 ) -> tuple[UUID, int]:
     row = round_model.Round(
         id=uuid4(),
@@ -96,7 +99,16 @@ async def create(
         status='in_progress',
     )
     await rounds_crud.insert(db, row, users, cases)
+    rounds_crud.insert_profiles(db, row.id, actor, profiles or {})
     return row.id, row.no
+
+
+async def profile_choices(db: AsyncSession, round_id: UUID, owner: UUID) -> dict[str, tuple[UUID, int] | None]:
+    """The owner's selection for this round; other people have none."""
+    return {
+        row.role: (row.profile_id, row.revision) if row.profile_id and row.revision else None
+        for row in await rounds_crud.profiles(db, round_id, owner)
+    }
 
 
 async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]:

@@ -36,6 +36,7 @@ async def read_environment(
         await _stopped_work(db, actor_id),
         now=now,
         review_dispatch_enabled=review_dispatch_enabled,
+        active_jobs=await _active_jobs(db, actor_id),
     )
 
 
@@ -52,6 +53,13 @@ async def _stopped_work(db: AsyncSession, owner_id: UUID) -> StoppedWork:
         tc=await execution_work.stopped_by_generation(db, owner_id),
         review=await review_work.stopped_by_generation(db, owner_id),
     )
+
+
+async def _active_jobs(db: AsyncSession, owner_id: UUID) -> int:
+    """Work the PC was allowed to start and has not finished: what a replacement would stop."""
+    running, _ = await execution_work.pending_work(db, owner_id)
+    reviewing, _ = await review_work.pending_work(db, owner_id)
+    return running + reviewing
 
 
 def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> judgement.Surroundings:
@@ -97,7 +105,12 @@ def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> ju
 
 
 def environment_view(
-    facts: user_daemon.EnvironmentFacts, stopped: StoppedWork, *, now: datetime, review_dispatch_enabled: bool
+    facts: user_daemon.EnvironmentFacts,
+    stopped: StoppedWork,
+    *,
+    now: datetime,
+    review_dispatch_enabled: bool,
+    active_jobs: int = 0,
 ) -> schema.EnvironmentView:
     device = facts.device
     surroundings = surroundings_of(facts, now=now)
@@ -150,6 +163,7 @@ def environment_view(
         ),
         setup_completed_at=facts.setup_completed_at,
         review_held=not review_dispatch_enabled,
+        active_jobs=active_jobs,
         slots=_slots(slots),
         tc_execution=_execution(judgement.tc_execution(surroundings, default_choice)),
         providers=schema.Providers(codex=_provider(providers['codex']), claude=_provider(providers['claude'])),
@@ -247,6 +261,8 @@ def view_digest(view: schema.EnvironmentView) -> bytes:
     """Fingerprint what the screens show, leaving out the version and how recent an observation is."""
     shown = view.model_dump(mode='json', by_alias=True, exclude_unset=True)
     del shown['version']
+    # Work starting and ending must not leave a PC state signal behind.
+    shown.pop('activeJobs', None)
     shown['lastSeenAt'] = shown['lastSeenAt'] is not None
     for provider in shown['providers'].values():
         provider['checkedAt'] = provider['checkedAt'] is not None

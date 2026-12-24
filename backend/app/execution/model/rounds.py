@@ -55,3 +55,18 @@ class RoundAssignee(Base):
     user_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'), primary_key=True)
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     assigned_by: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+
+
+class RoundProfile(Base):
+    """A person's own choice for a round; a null reference asks for the built-in default of that role."""
+
+    __tablename__ = 'round_profile'
+    __table_args__ = (
+        CheckConstraint("role IN ('tc','review')", name='ck_round_profile_role'),
+        CheckConstraint('(profile_id IS NULL) = (revision IS NULL) AND revision >= 1', name='ck_round_profile_ref'),
+    )
+    round_id: Mapped[UUID] = mapped_column(ForeignKey('qa_round.id'), primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'), primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    profile_id: Mapped[UUID | None] = mapped_column(ForeignKey('agent_profile.id'))
+    revision: Mapped[int | None]

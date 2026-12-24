@@ -169,6 +169,7 @@ class EnvironmentView(WireOutput):
     pending_pairing: AwaitingPairing | None
     setup_completed_at: UtcOutput | None
     review_held: bool
+    active_jobs: Count = 0
     isolation: IsolationView | SkipJsonSchema[None] = None
     slots: Slots | None
     tc_execution: TcExecution

@@ -55,6 +55,11 @@ type ReviewReadiness = Literal[
 ]
 
 WEB_PROVIDERS: Mapping[WebProvider, str] = {'codex': 'codex', 'claude': 'claude_code'}
+ROLES_BY_KIND: Mapping[str, tuple[WebRole, ...]] = {
+    'tc_default': ('tc',),
+    'review_default': ('review',),
+    'custom': ('tc', 'review'),
+}
 _DAEMON_ROLES: Mapping[WebRole, str] = {'tc': 'exec', 'review': 'review'}
 _EFFORTS: tuple[Effort, ...] = ('low', 'medium', 'high', 'xhigh')
 _ISOLATION_REASONS: Mapping[str, IsolationReason] = {
@@ -305,6 +310,19 @@ def _profile_block(
     if provider.roles[role] == 'unsupported':
         return 'role_unsupported'
     return _model_block(provider, choice, (role,))
+
+
+def reference_fault(
+    role: WebRole, *, kind: str | None, revision: int | None, requested: int
+) -> Literal['PROFILE_UNAVAILABLE', 'PROFILE_CHANGED'] | None:
+    """Why a named profile revision cannot be chosen for a role.
+
+    ``kind`` is None when the person has no such profile, or removed it. The other role's built-in profile is as
+    unavailable as one that does not exist.
+    """
+    if kind is None or role not in ROLES_BY_KIND[kind]:
+        return 'PROFILE_UNAVAILABLE'
+    return None if requested == revision else 'PROFILE_CHANGED'
 
 
 def setup_reached(
