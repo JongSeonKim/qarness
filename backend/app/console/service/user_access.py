@@ -10,6 +10,7 @@ from backend.app.console.schema.catalog import (
     UserAccess,
 )
 from backend.app.console.service import environment, write_access
+from backend.app.console.service.user_manager import Rejection, audit_rejection, recheck_user_manager
 from backend.app.execution.service import rounds
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
@@ -21,6 +22,7 @@ from backend.database.db import request_transaction
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from backend.app.console.schema import ReissuePassword
     from backend.app.user.service.sessions import SessionIdentity
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
@@ -64,16 +66,22 @@ async def disable_user(
     identity: SessionIdentity,
     sessions: SessionFactory,
     account_id: UUID,
+    body: ReissuePassword,
     event_id: UUID,
     *,
     review_dispatch_enabled: bool,
 ) -> None:
-    await _write(identity, sessions, account_id, _Disable(review_dispatch_enabled), event_id)
+    rejection = Rejection(event_id, identity.account_id, 'account_disabled', subject_id=account_id)
+    command = _Disable(body.expected_version, review_dispatch_enabled, rejection)
+    async with audit_rejection(sessions, rejection):
+        await _write(identity, sessions, account_id, command, event_id)
 
 
 @dataclass(frozen=True, slots=True)
 class _Disable:
+    expected_version: int
     review_dispatch_enabled: bool
+    rejection: Rejection
 
 
 class _RetryLocksError(Exception):
@@ -112,12 +120,12 @@ async def _apply(
     for project in {p for p, _, _ in participants}:
         ids.update(await accounts.managers(db, project))
     locked = await accounts.lock_accounts(db, sorted(ids))
-    actor = await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
+    actor = await _recheck_actor(db, identity, body)
     if target not in locked or not await accounts.is_web_account(db, target):
         raise ContractFailureError('NOT_FOUND')
     now = datetime.now(UTC)
     if isinstance(body, _Disable):
-        now = await _disable(db, actor, locked[target], event)
+        now = await _disable(db, actor, locked[target], body.expected_version, event)
     elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
         return
     affected = await rounds.lock_affected(db, target)
@@ -138,14 +146,29 @@ async def _apply(
         await environment.publish_view(db, target, now=now, review_dispatch_enabled=body.review_dispatch_enabled)
 
 
+async def _recheck_actor(
+    db: AsyncSession, identity: SessionIdentity, body: ProjectAssignments | ChangeRole | _Disable
+) -> user_sessions.Principal:
+    """Judge the administrator again under the account locks already held."""
+    if isinstance(body, _Disable):
+        return await recheck_user_manager(identity, db, body.rejection, lock=False)
+    return await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
+
+
 async def _disable(
-    db: AsyncSession, actor: user_sessions.Principal, target: accounts.AccountSummary, event: UUID
+    db: AsyncSession,
+    actor: user_sessions.Principal,
+    target: accounts.AccountSummary,
+    expected_version: int,
+    event: UUID,
 ) -> datetime:
     """End the account, its sessions and its PC connection, and return the time they all ended at."""
-    try:
-        await accounts.disable(db, target)
-    except accounts.LastAdminRequiredError:
-        raise ContractFailureError('LAST_ADMIN_REQUIRED') from None
+    # Refusing the actor's own account also keeps one active administrator.
+    if target.id == actor.account.id:
+        raise ContractFailureError('FORBIDDEN')
+    if target.status != 'active' or target.session_epoch != expected_version:
+        raise ContractFailureError('STALE_REVISION')
+    await accounts.disable(db, target.id)
     # The owner and registration locks come before the round locks, and the time is read under them.
     retired = await user_daemon.retire_for_disabled_account(db, target.id)
     now = retired.retired_at if retired is not None else user_daemon.now_utc()

@@ -232,11 +232,5 @@ async def managers(db: AsyncSession, project: UUID) -> set[UUID]:
     return set(await accounts_crud.eligible_readers(db, project, 'console.project.manage'))
 
 
-async def disable(db: AsyncSession, target: AccountSummary) -> None:
-    if (
-        target.status == 'active'
-        and await accounts_crud.has_admin_role(db, target.id)
-        and await count_active_admins(db) == 1
-    ):
-        raise LastAdminRequiredError
-    (await accounts_crud.read_account(db, target.id)).status = 'disabled'
+async def disable(db: AsyncSession, account_id: UUID) -> None:
+    (await accounts_crud.read_account(db, account_id)).status = 'disabled'

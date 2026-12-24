@@ -17,10 +17,13 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 
-from sqlalchemy import event, select, text
+from sqlalchemy import event, select, text, update
 from sqlalchemy.exc import OperationalError
 
+from backend.app.catalog.service import projects
 from backend.app.console.service import account_sessions, user_management
+from backend.app.execution.model.rounds import Round, RoundAssignee
+from backend.app.execution.service import rounds
 from backend.app.system.model import Audit
 from backend.app.user.model import (
     Account,
@@ -29,6 +32,8 @@ from backend.app.user.model import (
     AccountRole,
     AgentProfile,
     AuthorKey,
+    DaemonOwner,
+    DaemonRegistration,
     LoginFailure,
     WebSession,
 )
@@ -301,20 +306,22 @@ async def _access_state(db: AsyncSession, account_id: UUID) -> tuple[list[str], 
     return roles, projects, profiles
 
 
-async def _arrange_reactivate_fault(db: AsyncSession, condition: str | None) -> None:
+async def _arrange_account_fault(db: AsyncSession, condition: str | None, audit_event: str) -> None:
     if condition == 'author_keys':
         await db.execute(text('ALTER TABLE author_key ADD CONSTRAINT reject_reactivate_key CHECK (revoked_at IS NULL)'))
-    elif condition == 'success_audit':
+    elif condition == 'device_registration':
         await db.execute(
-            text("ALTER TABLE audit ADD CONSTRAINT reject_account_enabled CHECK (event <> 'account_enabled')")
+            text('ALTER TABLE daemon_registration ADD CONSTRAINT reject_retirement CHECK (retired_at IS NULL)')
         )
+    elif condition == 'success_audit':
+        await db.execute(text(f"ALTER TABLE audit ADD CONSTRAINT reject_success CHECK (event <> '{audit_event}')"))
     elif condition == 'commit':
         await db.execute(
             text(
-                """
-                CREATE FUNCTION reject_account_enabled_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                f"""
+                CREATE FUNCTION reject_success_commit() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
-                    IF NEW.event = 'account_enabled' THEN
+                    IF NEW.event = '{audit_event}' THEN
                         RAISE EXCEPTION 'synthetic commit failure';
                     END IF;
                     RETURN NEW;
@@ -326,10 +333,10 @@ async def _arrange_reactivate_fault(db: AsyncSession, condition: str | None) -> 
         await db.execute(
             text(
                 """
-                CREATE CONSTRAINT TRIGGER reject_account_enabled_commit
+                CREATE CONSTRAINT TRIGGER reject_success_commit
                 AFTER INSERT ON audit
                 DEFERRABLE INITIALLY DEFERRED
-                FOR EACH ROW EXECUTE FUNCTION reject_account_enabled_commit()
+                FOR EACH ROW EXECUTE FUNCTION reject_success_commit()
                 """
             )
         )
@@ -505,7 +512,7 @@ async def test_reactivate_vectors(
         actor_id = actor.id
         await db.flush()
         before_sessions = await _session_state(db, target_id)
-        await _arrange_reactivate_fault(db, failure_point)
+        await _arrange_account_fault(db, failure_point, 'account_enabled')
 
     async with client_for_console() as client:
         response = await client.post(
@@ -610,8 +617,35 @@ async def test_reactivate_flow_restores_access_and_invalidates_old_credentials(
                 select(WebSession.id).where(WebSession.account_id == user_id, WebSession.revoked_at.is_(None))
             )
             assert old_session_id is not None
-            target.status = 'disabled'
-            expected_version = target.session_epoch
+            version = target.session_epoch
+
+        disable = f'{API}/users/{user_id}/disable'
+        disabled = await admin.post(disable, headers=actor_headers(administrator), json={'expectedVersion': version})
+        assert disabled.status_code == 204, disabled.text
+        assert disabled.content == b''
+        assert disabled.headers['cache-control'] == 'no-store'
+        expected_version = version + 1
+        listed = (await admin.get(f'{API}/users')).json()
+        assert [(row['status'], row['version']) for row in listed if row['userId'] == str(user_id)] == [
+            ('disabled', expected_version)
+        ]
+        assert_contract_error(await member.get(f'{API}/me'), 401, 'SESSION_EXPIRED')
+        assert_contract_error(
+            await fresh.post('/api/v1/author/tools/guide_get', headers={'Authorization': f'Bearer {old_key}'}, json={}),
+            401,
+            'INVALID_CREDENTIALS',
+        )
+        assert_contract_error(await log_in(fresh, USER_EMAIL, NEW_PASSWORD), 401, 'INVALID_CREDENTIALS')
+        # A lost response is retried with the version the list showed before.
+        assert_contract_error(
+            await admin.post(disable, headers=actor_headers(administrator), json={'expectedVersion': version}),
+            409,
+            'STALE_REVISION',
+        )
+        async with isolated_db() as db:
+            assert (await db.get_one(Account, user_id)).session_epoch == expected_version
+            successes = select(Audit).where(Audit.event == 'account_disabled', Audit.outcome == 'success')
+            assert len((await db.scalars(successes)).all()) == 1
 
         response = await admin.post(
             f'{API}/users/{user_id}/reactivate',
@@ -822,9 +856,11 @@ async def test_user_management_requires_the_effective_permission(
             f'{API}/users/{target_id}/reactivate', headers=headers, json={'expectedVersion': 1}
         )
         assert_contract_error(response, 403, 'FORBIDDEN')
+        response = await client.post(f'{API}/users/{target_id}/disable', headers=headers, json={'expectedVersion': 1})
+        assert_contract_error(response, 403, 'FORBIDDEN')
 
 
-@pytest.mark.parametrize('suffix', ['temporary-password', 'reactivate'])
+@pytest.mark.parametrize('suffix', ['temporary-password', 'disable', 'reactivate'])
 @pytest.mark.parametrize('origin', [None, 'https://other.example.org'], ids=['missing', 'mismatched'])
 async def test_user_management_writes_require_origin(
     administrator: UUID,
@@ -832,12 +868,12 @@ async def test_user_management_writes_require_origin(
     suffix: str,
     origin: str | None,
 ) -> None:
-    """Apply the Origin check to both administrator account writes."""
+    """Apply the Origin check to the administrator's account writes."""
     async with isolated_db.begin() as db:
         target = await _account(
             db,
             role='user',
-            status='active' if suffix == 'temporary-password' else 'disabled',
+            status='disabled' if suffix == 'reactivate' else 'active',
             epoch=4,
         )
         assert target is not None
@@ -1148,6 +1184,256 @@ async def test_reset_race_vectors(
         else:
             response = await client.post(endpoint, headers=root_headers, json={'expectedVersion': 1})
         assert_contract_error(response, status, code)
+
+
+async def _seed_registration(db: AsyncSession, owner_id: UUID) -> None:
+    (await db.get_one(DaemonOwner, owner_id)).last_epoch = 1
+    db.add(
+        DaemonRegistration(
+            owner_id=owner_id,
+            epoch=1,
+            device_id='D2',
+            device_name='Desk',
+            os='macos',
+            arch='arm64',
+            approved_at=_NOW,
+            credential_hash=sha256(owner_id.bytes).digest(),
+            credential_expires_at=_NOW + timedelta(days=30),
+        )
+    )
+
+
+async def _seed_rounds(db: AsyncSession, state: str, *, administrator: UUID, target_id: UUID) -> list[UUID]:
+    """Put the target on an open round, with or without someone who can take its place."""
+    project = await projects.create_project(db, key='QA', name='QA')
+    # With no other assignee, the creator and then a project manager stand in.
+    creator = administrator
+    if state == 'no_candidate':
+        creator = target_id
+        db.add(AccountPermission(account_id=administrator, code='console.project.manage', effect='deny'))
+    created: list[UUID] = []
+    for _ in ('open', 'finalized'):
+        round_id, _number = await rounds.create(
+            db,
+            project.id,
+            actor=creator,
+            name=None,
+            urls={'web': 'https://example.org'},
+            version='v1',
+            refs={},
+            users=[target_id],
+            cases=[],
+            now=_NOW,
+        )
+        created.append(round_id)
+    await db.execute(update(Round).where(Round.id == created[1]).values(status='finalized'))
+    return created
+
+
+async def _wait_for_lock_waiters(sessions: async_sessionmaker[AsyncSession], count: int) -> None:
+    query = text(
+        "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+    )
+    while True:
+        async with sessions() as db:
+            if await db.scalar(query) >= count:
+                return
+        await asyncio.sleep(0.01)
+
+
+async def _deactivation_state(db: AsyncSession, target_id: UUID) -> tuple:
+    """Read everything a deactivation could change."""
+    return (
+        _fingerprint(await db.get(Account, target_id)),
+        await _session_state(db, target_id),
+        await _author_state(db, target_id),
+        list(
+            await db.scalars(select(DaemonRegistration.retire_reason).where(DaemonRegistration.owner_id == target_id))
+        ),
+        sorted(await db.execute(select(RoundAssignee.round_id, RoundAssignee.user_id))),
+        await db.scalar(text('select count(*) from change')),
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        'actor_role',
+        'target_role',
+        'self_disable',
+        'target_status',
+        'epoch',
+        'requested',
+        'assignees',
+        'failure_point',
+        'status',
+        'code',
+        'version',
+    ),
+    [pytest.param(*case, marks=pytest.mark.fresh_db) if case[7] is not None else case for case in _CASES['disable']],
+)
+async def test_disable_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    actor_role: str,
+    target_role: str,
+    *,
+    self_disable: bool,
+    target_status: str,
+    epoch: int,
+    requested: int,
+    assignees: str | None,
+    failure_point: str | None,
+    status: int,
+    code: str | None,
+    version: int,
+) -> None:
+    """Exercise deactivation authority, refusal order, assignee handover and rollback."""
+    async with isolated_db.begin() as db:
+        target = await _account(
+            db,
+            role=target_role,
+            status=target_status,
+            epoch=epoch,
+            existing=administrator if self_disable else None,
+        )
+        target_id = target.id if target is not None else uuid4()
+        if target_role in ('admin', 'user'):
+            assert target is not None
+            await _seed_personal_key(db, target_id)
+            await _seed_registration(db, target_id)
+            issue_session(db, target, now=_NOW)
+        actor = await db.get_one(Account, administrator)
+        if actor_role in ('restricted', 'user'):
+            actor = await _account(
+                db,
+                role='user' if actor_role == 'user' else 'admin',
+                password_state='consumed' if actor_role == 'restricted' else 'permanent',
+            )
+            assert actor is not None
+        if actor_role == 'user':
+            db.add(AccountPermission(account_id=actor.id, code='console.user.manage', effect='allow'))
+        issued = issue_session(db, actor, now=_NOW)
+        if actor_role == 'revoked':
+            await end_sessions(db, actor.id, now=_NOW)
+        actor_id = actor.id
+        round_ids = (
+            await _seed_rounds(db, assignees, administrator=administrator, target_id=target_id) if assignees else []
+        )
+        await db.flush()
+        before = await _deactivation_state(db, target_id)
+        await _arrange_account_fault(db, failure_point, 'account_disabled')
+
+    async with client_for_console() as client:
+        response = await client.post(
+            f'{API}/users/{target_id}/disable',
+            headers=actor_headers(actor_id) | session_cookie(issued.token),
+            json={'expectedVersion': requested},
+        )
+
+    async with isolated_db() as db:
+        recorded = {
+            (row.event, row.outcome): row
+            for row in await db.scalars(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+        }
+        if code is not None:
+            assert_contract_error(response, status, code)
+            assert await _deactivation_state(db, target_id) == before
+            assert (await db.get(Account, target_id) is None) == (target_role == 'missing')
+            assert not [outcome for _, outcome in recorded if outcome == 'success']
+            if status >= 500:
+                assert not recorded
+            elif actor_role == 'admin' and requested >= 1:
+                rejected = recorded['account_disabled', 'rejected']
+                assert (rejected.source, rejected.reason_code, rejected.details) == (
+                    's13',
+                    code,
+                    {'actorRole': 'admin'},
+                )
+                assert (rejected.actor_id, rejected.subject_id) == (actor_id, target_id)
+            return
+        assert response.status_code == status
+        current = await db.get_one(Account, target_id)
+        assert (current.status, current.session_epoch) == ('disabled', version)
+        # The password and the author key stay; the disabled account cannot use them.
+        assert current.password_hash == before[0][1]
+        assert await _author_state(db, target_id) == before[2]
+        assert all(row[1] is not None for row in await _session_state(db, target_id))
+        retired = select(DaemonRegistration.retire_reason).where(DaemonRegistration.owner_id == target_id)
+        assert list(await db.scalars(retired)) == ['account_disabled']
+        events = {('account_disabled', 'success'), ('daemon_revoked', 'success')}
+        if assignees:
+            open_round, finalized = round_ids
+            events.add(('round_assignees_changed', 'success'))
+            team = dict(list(await db.execute(select(RoundAssignee.round_id, RoundAssignee.user_id))))
+            assert team == {open_round: administrator, finalized: target_id}
+        assert set(recorded) == events
+        success = recorded['account_disabled', 'success']
+        assert (success.source, success.actor_id, success.subject_id) == ('s13', actor_id, target_id)
+
+
+@pytest.mark.parametrize(('first', 'status', 'code'), _CASES['disable_races'])
+async def test_disable_race_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    first: str,
+    status: int,
+    code: str,
+) -> None:
+    """Let another action commit after the request has been authorized but before it takes its locks."""
+    async with isolated_db.begin() as db:
+        root = await db.get_one(Account, administrator)
+        root_headers = actor_headers(administrator) | session_cookie(issue_session(db, root, now=_NOW).token)
+        root_version = root.session_epoch
+        target = await _account(db, role='admin', epoch=4)
+        assert target is not None
+        target_headers = actor_headers(target.id) | session_cookie(issue_session(db, target, now=_NOW).token)
+        target_id = target.id
+        other = await _account(db, role='admin')
+        assert other is not None
+        other_headers = actor_headers(other.id) | session_cookie(issue_session(db, other, now=_NOW).token)
+
+    reset_body = {'expectedVersion': 4}
+    change_body = {'currentPassword': PASSWORD, 'newPassword': NEW_PASSWORD}
+    winners = {
+        'other_admin_disables_target': ('POST', f'/users/{target_id}/disable', other_headers, reset_body),
+        'target_password_reset': ('POST', f'/users/{target_id}/temporary-password', other_headers, reset_body),
+        'target_changes_password': ('PUT', '/me/password', target_headers, change_body),
+        'target_disables_actor': (
+            'POST',
+            f'/users/{administrator}/disable',
+            target_headers,
+            {'expectedVersion': root_version},
+        ),
+        'target_demotes_actor': ('PUT', f'/users/{administrator}/role', target_headers, {'role': 'user'}),
+    }
+    method, path, headers, body = winners[first]
+    # Role changes and deactivations queue on the instance row too, so those go into the queue first.
+    queued = first not in ('target_password_reset', 'target_changes_password')
+
+    async with client_for_console() as client, asyncio.timeout(20):
+        send_winner = client.request(method, API + path, headers=headers, json=body)
+        winner = None
+        async with isolated_db.begin() as db:
+            await db.execute(text('select singleton from instance for update'))
+            if queued:
+                winner = asyncio.create_task(send_winner)
+                await _wait_for_lock_waiters(isolated_db, 1)
+            loser = asyncio.create_task(
+                client.post(f'{API}/users/{target_id}/disable', headers=root_headers, json={'expectedVersion': 4})
+            )
+            await _wait_for_lock_waiters(isolated_db, 1 + queued)
+            if winner is None:
+                assert (await send_winner).is_success
+        if winner is not None:
+            assert (await winner).is_success
+        response = await loser
+
+    assert_contract_error(response, status, code)
+    async with isolated_db() as db:
+        rejected = (
+            await db.scalars(select(Audit).where(Audit.request_id == UUID(response.headers['x-request-id'])))
+        ).one()
+        assert (rejected.event, rejected.outcome, rejected.reason_code) == ('account_disabled', 'rejected', code)
 
 
 def _length_password(length: int) -> str:
