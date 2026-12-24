@@ -34,6 +34,7 @@ SCENES = (
     'model-gone',
     'late',
     'silent',
+    'claim-lost',
 )
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'
