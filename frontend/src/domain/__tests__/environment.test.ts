@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 import { noEnvironment } from '@/test/environment'
+import { formatDateTime } from '@/ui/date-time'
 
 import {
   chipContent,
@@ -146,7 +147,7 @@ describe('역할 준비와 검토 보류', () => {
       connection: 'unconfirmed',
       pendingPairing: { kind: 'resume', phase: 'connecting' },
     }
-    expect(lastSeenLabel(view)).toBe(lastSeenLabel(connected))
+    expect(lastSeenLabel(view)).toBe(formatDateTime(connected.lastSeenAt!))
     expect(lastSeenLabel({ ...view, lastSeenAt: null })).toBe('확인할 수 없음')
   })
 })

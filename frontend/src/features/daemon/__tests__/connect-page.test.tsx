@@ -707,7 +707,7 @@ test('승인이 다른 PC 등록 충돌로 거절되면 실패로 보이지 않�
   const approve = await screen.findByRole('button', { name: '연결' })
   fireEvent.click(approve)
   expect(await screen.findByText('다른 PC가 이미 등록돼 있습니다')).toBeVisible()
-  expect(screen.queryByText('연결하지 못했습니다')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(reads).toBe(2)
 })
 
