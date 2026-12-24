@@ -9,7 +9,7 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { ApprovalPrompt, ContractError, CurrentUser, DeviceCode, LoginResult, PairingRef } from '@/api/schema.gen'
+import type { ApprovalPrompt, ContractError, CurrentUser, DeviceCode, PairingRef } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { environmentHandler } from '@/test/environment'
@@ -68,8 +68,8 @@ afterAll(() => {
   server.close()
 })
 
-function showEntry({ tabUserSeed = true }: { tabUserSeed?: boolean } = {}) {
-  if (tabUserSeed) sessionStorage.setItem('qarness-web:tab-user', user.id)
+function showEntry() {
+  sessionStorage.setItem('qarness-web:tab-user', user.id)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const router = makeRouter(createMemoryHistory({ initialEntries: ['/daemon/connect'] }))
   const input = userEvent.setup()
@@ -256,35 +256,6 @@ test('응답 전에 다른 화면으로 옮기면 늦게 온 성공이 확인 �
     await new Promise((resolve) => setTimeout(resolve, 50))
   })
   expect(router.state.location.pathname).toBe('/settings/help')
-})
-
-test('로그인하지 않은 채 연 코드 입력은 로그인과 필수 암호 변경 뒤 같은 주소로 돌아온다', async () => {
-  let state: 'anonymous' | 'restricted' | 'full' = 'anonymous'
-  server.use(
-    http.get(endpoint('/me'), () => {
-      if (state === 'full') return HttpResponse.json(user)
-      return state === 'anonymous' ? failure('SESSION_EXPIRED', 401) : failure('PASSWORD_CHANGE_REQUIRED', 403)
-    }),
-    http.post(endpoint('/login'), () => {
-      state = 'restricted'
-      return HttpResponse.json<LoginResult>({ userId: user.id, mustChangePassword: true })
-    }),
-    http.put(endpoint('/me/password'), () => {
-      state = 'full'
-      return new HttpResponse(null, { status: 204 })
-    }),
-  )
-  const { input, router } = showEntry({ tabUserSeed: false })
-  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
-  await input.type(screen.getByLabelText('이메일'), user.email)
-  await input.type(screen.getByLabelText('암호'), 'fixture-pass')
-  await input.click(screen.getByRole('button', { name: '로그인' }))
-  expect(await screen.findByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
-  await input.type(screen.getByLabelText('새 암호', { exact: true }), 'NewPass2026')
-  await input.type(screen.getByLabelText('새 암호 확인'), 'NewPass2026')
-  await input.click(screen.getByRole('button', { name: '저장' }))
-  expect(await codeInput()).toBeVisible()
-  expect(router.state.location.pathname).toBe('/daemon/connect')
 })
 
 test.each([

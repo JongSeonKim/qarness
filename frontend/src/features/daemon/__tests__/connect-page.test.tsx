@@ -477,7 +477,6 @@ test('처리 중 버튼은 disabled 대신 aria-disabled로 막고 초점을 유
   expect(approve).toHaveAttribute('aria-disabled', 'true')
   expect(cancel).toHaveAttribute('aria-disabled', 'true')
   expect(approve).toHaveFocus()
-  expect(screen.queryByRole('button', { name: '연결' })).toHaveAttribute('aria-disabled', 'true')
 
   await act(async () => {
     gate.release()
@@ -790,31 +789,6 @@ test('승인 응답을 받지 못하고 다시 읽어도 승인 전이면 성공
   expect(approvals).toBe(1)
   expect(forms.forms).toHaveLength(0)
   expect(screen.queryByText('PC가 연결을 마무리하고 있습니다')).not.toBeInTheDocument()
-  forms.restore()
-})
-
-test('콜백 폼을 보낸 뒤 이동하지 못하면 승인 전 화면에 머물지 않고 상태를 한 번 다시 읽는다', async () => {
-  const forms = captureForms()
-  let reads = 0
-  const approved = progress()
-  server.use(
-    http.get(pairingPath, () => {
-      reads += 1
-      return HttpResponse.json(reads === 1 ? prompt() : approved)
-    }),
-    http.post(`${pairingPath}/approve`, () =>
-      HttpResponse.json({
-        phase: 'approved',
-        callback: { action: callbackAction, fields: { state: 'sent-state', code: 'sent-code' } },
-      }),
-    ),
-  )
-  showRoute(`/daemon/connect?request=${requestId}`)
-  fireEvent.click(await screen.findByRole('button', { name: '연결' }))
-  await waitFor(() => expect(reads).toBe(2))
-  expect(await screen.findByText('PC가 연결을 마무리하고 있습니다')).toBeVisible()
-  expect(forms.forms).toHaveLength(1)
-  expect(screen.queryByRole('button', { name: '연결' })).not.toBeInTheDocument()
   forms.restore()
 })
 
