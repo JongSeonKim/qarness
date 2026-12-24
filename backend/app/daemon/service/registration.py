@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment
+from backend.app.console.service import environment, task_claims
 from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
@@ -127,9 +127,10 @@ async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> No
     owner_id, generation, now = issued.owner_id, issued.device_epoch, issued.exchanged_at
     await execution_work.stop_started(db, owner_id, generation=generation, now=now)
     await execution_work.release_started_occupancy(db, owner_id, generation=generation, now=now)
-    await execution_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
+    returned = await execution_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
     await review_work.stop_started(db, owner_id, generation=generation, now=now)
     await review_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
+    await task_claims.signal_runs(db, returned, now)
 
 
 async def start_device(

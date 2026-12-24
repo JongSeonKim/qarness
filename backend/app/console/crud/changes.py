@@ -49,6 +49,24 @@ async def record_run_added(
         db.add(Change(scope='project', id=project_id, seq=seq, type=kind, entity_id=entity, version=version, at=now))
 
 
+async def record_run_changes(db: AsyncSession, runs: list[tuple[UUID, UUID, int]], now: datetime) -> None:
+    """Signal runs whose screens read differently; ``runs`` holds each one's project, ID and new version."""
+    # Acquire stream rows in project order.
+    for project_id, run_id, version in sorted(runs):
+        seq = await _next_seq(db, 'project', project_id)
+        db.add(
+            Change(
+                scope='project',
+                id=project_id,
+                seq=seq,
+                type='run.changed',
+                entity_id=run_id,
+                version=version,
+                at=now,
+            )
+        )
+
+
 async def record_changes(
     db: AsyncSession, rounds: list[tuple[UUID, UUID, int]], users: set[UUID], now: datetime
 ) -> None:

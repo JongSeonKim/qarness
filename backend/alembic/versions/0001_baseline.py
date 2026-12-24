@@ -788,14 +788,46 @@ def upgrade() -> None:
     CREATE TABLE job (
       id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id), owner_id uuid NOT NULL REFERENCES account(id),
       role text NOT NULL, spec jsonb NOT NULL, spec_fingerprint text NOT NULL,
-      queue_no integer NOT NULL, queued_at timestamptz NOT NULL, state text NOT NULL,
+      queue_no integer NOT NULL, queued_at timestamptz NOT NULL, state text NOT NULL, wait_reason text,
       UNIQUE(run_id,role), UNIQUE(owner_id,queue_no),
       CONSTRAINT ck_job_role CHECK(role IN ('tc','review')),
-      CONSTRAINT ck_job_fingerprint CHECK(spec_fingerprint ~ '^[0-9a-f]{64}$')
+      CONSTRAINT ck_job_fingerprint CHECK(spec_fingerprint ~ '^[0-9a-f]{64}$'),
+      CONSTRAINT ck_job_wait_reason CHECK(wait_reason IN (
+        'person_limit','exclusive','slot','connection','login','cleanup','not_ready','isolation_not_ready',
+        'isolation_unknown','profile_required','provider_disabled','provider_not_installed','role_unsupported',
+        'model_unavailable','effort_unsupported'))
     );
     """)
     op.execute("""
     CREATE INDEX ix_job_owner ON job(owner_id,state,queue_no);
+    """)
+    op.execute("""
+    CREATE TABLE assignment (
+      job_id uuid REFERENCES job(id), no integer, device_id text NOT NULL, generation integer NOT NULL,
+      device_name text NOT NULL, os text NOT NULL, arch text NOT NULL, profile_id uuid NOT NULL,
+      revision integer NOT NULL, provider text NOT NULL, requested_model text NOT NULL, reasoning_effort text,
+      closed_at timestamptz, PRIMARY KEY(job_id,no),
+      CONSTRAINT ck_assignment_numbers CHECK(no > 0 AND generation > 0)
+    );
+    """)
+    op.execute("""
+    CREATE UNIQUE INDEX uq_assignment_open ON assignment(job_id) WHERE closed_at IS NULL;
+    """)
+    op.execute("""
+    CREATE TABLE occupancy (
+      job_id uuid, assignment_no integer, owner_id uuid NOT NULL REFERENCES account(id), exclusive boolean NOT NULL,
+      reserved_at timestamptz NOT NULL, released_at timestamptz, PRIMARY KEY(job_id,assignment_no),
+      FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no)
+    );
+    """)
+    op.execute("""
+    CREATE INDEX ix_occupancy_held ON occupancy(owner_id) WHERE released_at IS NULL;
+    """)
+    op.execute("""
+    CREATE TABLE dispatch_turn (
+      owner_id uuid PRIMARY KEY REFERENCES account(id), role text NOT NULL,
+      CONSTRAINT ck_dispatch_turn_role CHECK(role IN ('tc','review'))
+    );
     """)
     op.create_table(
         'request_replay',
@@ -857,7 +889,7 @@ def downgrade() -> None:
         op.drop_table(table)
     op.drop_table('request_item')
     op.drop_table('request_replay')
-    for table in ('job', 'run_profile', 'run_step', 'run', 'snapshot'):
+    for table in ('dispatch_turn', 'occupancy', 'assignment', 'job', 'run_profile', 'run_step', 'run', 'snapshot'):
         op.drop_table(table)
     for table in ('change', 'stream_head', 'round_profile', 'round_assignee', 'round_case', 'qa_round'):
         op.drop_table(table)

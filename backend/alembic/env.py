@@ -11,6 +11,7 @@ from sqlalchemy.pool import NullPool
 # These imports register the feature metadata for Alembic autogeneration.
 from backend.app.catalog import model as catalog_models  # ruff:ignore[unused-import]
 from backend.app.console.model import changes as change_models  # ruff:ignore[unused-import]
+from backend.app.execution.model import dispatch as dispatch_models  # ruff:ignore[unused-import]
 from backend.app.execution.model import rounds as round_models  # ruff:ignore[unused-import]
 from backend.app.execution.model import runs as run_models  # ruff:ignore[unused-import]
 from backend.app.guide import model as guide_models  # ruff:ignore[unused-import]
