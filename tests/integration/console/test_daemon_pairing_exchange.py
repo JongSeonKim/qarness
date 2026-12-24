@@ -1,6 +1,6 @@
 """Contract exchange check order and closing results."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -13,12 +13,12 @@ from backend.app.system.model import Audit
 from backend.app.user.domain import daemon as daemon_domain
 from backend.app.user.model import Account, DaemonOwner, DaemonPairing, DaemonRegistration
 from backend.app.user.service import add_human
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import (
     client_for_console,
 )
 from tests.support.daemon_pairing import (
     REDIRECT_URI,
+    START,
     STATE,
     VERIFIER,
     device_token_form,
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 
 # Every row of the contract exchange_order table.
 _EXCHANGE_CASES = [
@@ -179,11 +178,10 @@ _EXCHANGE_CASES = [
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Freeze the service clock at the exchange moment."""
-    now = [_START + timedelta(seconds=20)]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
+def clock(clock: list[datetime]) -> list[datetime]:
+    """Stand at the exchange moment."""
+    clock[0] = START + timedelta(seconds=20)
+    return clock
 
 
 async def _seed_exchange_case(
@@ -226,10 +224,10 @@ async def _seed_exchange_case(
                     device_name='기존 PC',
                     os='linux',
                     arch='x64',
-                    approved_at=_START,
+                    approved_at=START,
                     credential_hash=sha256(f'old-{uuid4()}'.encode()).digest(),
-                    credential_expires_at=_START + timedelta(days=30),
-                    retired_at=_START + timedelta(seconds=5) if retired else None,
+                    credential_expires_at=START + timedelta(days=30),
+                    retired_at=START + timedelta(seconds=5) if retired else None,
                     retire_reason='revoked' if retired else None,
                 )
             )
@@ -251,7 +249,7 @@ async def _seed_exchange_case(
             current = intent == 'replace' and 'generation_changed' not in conditions_set
             approved_epoch = owner.last_epoch if current else 0
             resume_epoch = None
-        expired = _START + timedelta(seconds=10) if 'code_expired' in conditions_set else None
+        expired = START + timedelta(seconds=10) if 'code_expired' in conditions_set else None
         pairing = DaemonPairing(
             id=uuid4(),
             intent=intent,
@@ -260,13 +258,13 @@ async def _seed_exchange_case(
             device_name='모의 · Desk 2',
             os='macos',
             arch='arm64',
-            checked_at=_START,
-            expires_at=expired or _START + timedelta(seconds=300),
+            checked_at=START,
+            expires_at=expired or START + timedelta(seconds=300),
             owner_id=owner_id,
             state=state,
             approved_epoch=approved_epoch,
-            approved_at=_START + timedelta(seconds=10),
-            exchanged_at=_START + timedelta(seconds=15) if state == 'completed' else None,
+            approved_at=START + timedelta(seconds=10),
+            exchanged_at=START + timedelta(seconds=15) if state == 'completed' else None,
             fail_reason=fail_reason,
             epoch=8 if state == 'completed' else None,
             resume_owner_id=owner_id if intent == 'resume' else None,
@@ -275,10 +273,10 @@ async def _seed_exchange_case(
             state_value=STATE if login_method == 'browser' else None,
             code_challenge=pkce_challenge(VERIFIER) if login_method == 'browser' else None,
             code_hash=daemon_domain.secret_digest(raw_code) if login_method == 'browser' else None,
-            code_expires_at=(expired or _START + timedelta(seconds=70)) if login_method == 'browser' else None,
+            code_expires_at=(expired or START + timedelta(seconds=70)) if login_method == 'browser' else None,
             device_code_hash=(daemon_domain.secret_digest(raw_device_code) if login_method == 'device_code' else None),
             poll_interval=5,
-            last_poll_at=_START + timedelta(seconds=1) if login_method == 'device_code' else None,
+            last_poll_at=START + timedelta(seconds=1) if login_method == 'device_code' else None,
         )
         db.add(pairing)
         return pairing.id, raw_code, raw_device_code

@@ -1,8 +1,5 @@
-import json
-
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
@@ -12,41 +9,17 @@ from sqlalchemy import select
 
 from backend.app.system.model import Audit
 from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import (
     API,
     client_for_console,
     issue_session_headers,
 )
+from tests.support.daemon_pairing import START, example_step, load_example, read_cookie
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
-
-_FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures/daemon'
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
-
-
-def _fixture(name: str) -> dict:
-    return json.loads((_FIXTURES / name).read_text(encoding='utf-8'))
-
-
-def _step(name: str, step_id: str) -> dict:
-    return next(step for step in _fixture(name)['steps'] if step['id'] == step_id)
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Freeze the service clock for contract timestamp assertions."""
-    now = [_START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
-
-
-async def _read_cookie(sessions: async_sessionmaker[AsyncSession], account_id: UUID) -> dict[str, str]:
-    headers = await issue_session_headers(sessions, account_id)
-    return {'Cookie': headers['Cookie']}
 
 
 async def test_browser_registration_follows_the_contract_example(
@@ -55,14 +28,14 @@ async def test_browser_registration_follows_the_contract_example(
     clock: list[datetime],
 ) -> None:
     """Complete prepare, authorize, approve and token exchange with the example payloads."""
-    example = _fixture('registration-browser.json')
+    example = load_example('registration-browser.json')
     samples = example['samples']
     async with isolated_db.begin() as db:
         owner = await db.get_one(DaemonOwner, administrator)
         owner.last_epoch = 7
 
     async with client_for_console() as client:
-        prepare_step = _step('registration-browser.json', 'prepare')
+        prepare_step = example_step('registration-browser.json', 'prepare')
         prepared = await client.post(
             '/v1/registrations/prepare',
             json=prepare_step['request']['json'],
@@ -82,7 +55,7 @@ async def test_browser_registration_follows_the_contract_example(
         request_id = prepared_body['registration_request_id']
         assert UUID(request_id)
 
-        authorize_step = _step('registration-browser.json', 'authorize')
+        authorize_step = example_step('registration-browser.json', 'authorize')
         form = {}
         for key, value in authorize_step['request']['form'].items():
             substituted = value.replace('${registration_request_id}', request_id)
@@ -96,7 +69,7 @@ async def test_browser_registration_follows_the_contract_example(
         assert authorized.headers['cache-control'] == 'no-store'
         assert authorized.content == b''
 
-        cookie = await _read_cookie(isolated_db, administrator)
+        cookie = read_cookie(await issue_session_headers(isolated_db, administrator))
         clock[0] = datetime(2026, 12, 23, 1, 0, 2, tzinfo=UTC)
         prompt = await client.get(f'{API}/daemon/pairings/{request_id}', headers=cookie)
         assert prompt.status_code == 200
@@ -145,7 +118,7 @@ async def test_browser_registration_follows_the_contract_example(
         assert progress.json()['expiresAt'] == '2026-12-23T01:01:20Z'
         assert progress.json()['generation'] is None
 
-        token_step = _step('registration-browser.json', 'token')
+        token_step = example_step('registration-browser.json', 'token')
         token_form = {
             key: (
                 value
@@ -228,7 +201,7 @@ async def test_denied_example_cancels_and_rejects_unready_or_stale_checks(
     clock: list[datetime],
 ) -> None:
     """Follow the denied example through authorize, cancel and preflight refusals."""
-    example = _fixture('registration-denied.json')
+    example = load_example('registration-denied.json')
     samples = example['samples']
 
     def substitute(value: str, request_id: str) -> str:
@@ -238,17 +211,17 @@ async def test_denied_example_cancels_and_rejects_unready_or_stale_checks(
         return value
 
     async with client_for_console() as client:
-        prepare_step = _step('registration-denied.json', 'prepare')
+        prepare_step = example_step('registration-denied.json', 'prepare')
         prepared = await client.post('/v1/registrations/prepare', json=prepare_step['request']['json'])
         assert prepared.status_code == 201
         request_id = prepared.json()['registration_request_id']
-        clock[0] = _START + timedelta(seconds=1)
-        authorize_step = _step('registration-denied.json', 'authorize')
+        clock[0] = START + timedelta(seconds=1)
+        authorize_step = example_step('registration-denied.json', 'authorize')
         form = {key: substitute(value, request_id) for key, value in authorize_step['request']['form'].items()}
         authorized = await client.post('/v1/auth/authorize', data=form)
         assert authorized.status_code == 303
 
-        clock[0] = _START + timedelta(seconds=10)
+        clock[0] = START + timedelta(seconds=10)
         headers = await issue_session_headers(isolated_db, administrator)
         cancelled = await client.post(f'{API}/daemon/pairings/{request_id}/cancel', headers=headers)
         assert cancelled.status_code == 200
@@ -265,13 +238,13 @@ async def test_denied_example_cancels_and_rejects_unready_or_stale_checks(
         assert view.json() == {'phase': 'cancelled', 'name': prepare_step['request']['json']['device_name']}
 
         clock[0] = datetime(2026, 12, 23, 1, 2, 0, tzinfo=UTC)
-        stale_step = _step('registration-denied.json', 'stale-check')
+        stale_step = example_step('registration-denied.json', 'stale-check')
         stale = await client.post('/v1/registrations/prepare', json=stale_step['request']['json'])
         assert stale.status_code == 422
         assert stale.json() == {'error': {'code': 'preflight_stale', 'retryable': False}}
 
         clock[0] = datetime(2026, 12, 23, 1, 2, 1, tzinfo=UTC)
-        not_ready_step = _step('registration-denied.json', 'not-ready')
+        not_ready_step = example_step('registration-denied.json', 'not-ready')
         not_ready = await client.post('/v1/registrations/prepare', json=not_ready_step['request']['json'])
         assert not_ready.status_code == 422
         assert not_ready.json() == {'error': {'code': 'preflight_not_ready', 'retryable': False}}

@@ -2,7 +2,7 @@ import asyncio
 import json
 import unicodedata
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,7 +23,6 @@ from backend.app.system.model import Audit, RequestReplay
 from backend.app.system.service import replay
 from backend.app.user.model import Account, AgentProfile, DaemonOwner, DaemonRegistration, ProviderPolicy
 from backend.app.user.service import add_human
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import (
     API,
     ORIGIN,
@@ -32,6 +31,7 @@ from tests.support.console_accounts import (
     issue_session_headers,
 )
 from tests.support.daemon_control import request_payload
+from tests.support.daemon_pairing import START
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Generator
@@ -52,7 +52,6 @@ _CONTRACT = yaml.safe_load((_FIXTURES / 'contracts/environment-contract.yaml').r
 _VIEW = Draft202012Validator(
     {'$defs': _CONTRACT['$defs'], '$ref': '#/$defs/ConsoleView'}, format_checker=FormatChecker()
 )
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 _TOKEN = 'example-device-token'
 _PROFILES = f'{API}/me/daemon/profiles'
 # The web's provider names and the ones the PC reports.
@@ -195,14 +194,6 @@ class Person:
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Patch the daemon service clock to a mutable test time."""
-    now = [_START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
-
-
-@pytest.fixture
 def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
     """Serve both the console and the PC endpoints from one borrowed app."""
     with worker_console_app.borrow() as borrowed:
@@ -226,9 +217,9 @@ async def _with_pc(
                 device_name='모의 · Desk 2',
                 os='macos',
                 arch='arm64',
-                approved_at=_START,
+                approved_at=START,
                 credential_hash=sha256(token.encode()).digest(),
-                credential_expires_at=_START + timedelta(days=30),
+                credential_expires_at=START + timedelta(days=30),
             )
         )
     headers = await issue_session_headers(sessions, owner_id)
@@ -621,7 +612,7 @@ async def test_a_provider_switched_back_on_is_judged_by_its_latest_report(person
     assert (await person.switch('claude', 2, enabled=False, acknowledgedDefaults=['tc'])).status_code == 204
     person.clock[0] += timedelta(seconds=59)
     # The PC stays connected, but still repeats what it saw of this provider before.
-    await person.report(lambda body: _provider(body, 'claude').update(observed_at=_iso(_START)))
+    await person.report(lambda body: _provider(body, 'claude').update(observed_at=_iso(START)))
     assert (await person.switch('claude', 3, enabled=True)).status_code == 204
 
     assert await state() == ('unknown', 'tc_unknown')
@@ -651,7 +642,7 @@ async def _lose_support(person: Person, change: dict[str, Any], provider: str) -
     if change.get('login') is False:
         await person.report(_login_expired(provider))
     if change.get('probeFresh') is False:
-        old = _iso(_START - timedelta(seconds=60))
+        old = _iso(START - timedelta(seconds=60))
         await person.report(lambda body: _provider(body, provider).update(observed_at=old))
     if change.get('connected') is False:
         person.clock[0] += timedelta(seconds=45)

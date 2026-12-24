@@ -45,14 +45,6 @@ _TOKEN = 'example-device-token'
 type Send = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Patch the daemon service clock to a mutable test time."""
-    now = [_APPROVED]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
-
-
 def _registration(owner_id: UUID, *, epoch: int, token: str, approved_at: datetime) -> DaemonRegistration:
     return DaemonRegistration(
         owner_id=owner_id,
