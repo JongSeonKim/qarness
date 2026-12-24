@@ -1,55 +1,29 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { QueryClient } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { ApprovalPrompt, ContractError, CurrentUser, DeviceCode, PairingRef } from '@/api/schema.gen'
-import { makeRouter } from '@/app/router'
+import type { DeviceCode, PairingRef } from '@/api/schema.gen'
+import { owner as user, signIn } from '@/test/account'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { refusal } from '@/test/contract-error'
 import { environmentHandler } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
+import { approvalPrompt } from '@/test/pairing'
+import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const codePath = endpoint('/daemon/device-code')
 const pairingId = '00000000-0000-4000-8000-000000000012'
-const user: CurrentUser = {
-  id: '2bfb72c0-e61f-434a-b00a-afc512a1c1c9',
-  email: 'owner@example.org',
-  role: 'admin',
-  isAdmin: true,
-  allProjectsAccess: true,
-  accessibleProjects: [],
-  adminCounts: { activeAdminCount: 1 },
-}
-const prompt: ApprovalPrompt = {
-  phase: 'awaiting_approval',
-  kind: 'initial',
-  name: '모의 · default',
-  os: 'macos',
-  arch: 'arm64',
-  checkedAt: '2026-12-24T13:55:00.000Z',
-  createdAt: '2026-12-24T13:55:00.000Z',
-  expiresAt: '2026-12-24T14:00:00.000Z',
-  generation: 0,
-  previousDevice: null,
-  replaces: null,
-  running: 0,
-  waiting: 0,
-  reviewing: 0,
-  waitingReview: 0,
-}
 const notFound = '연결 요청을 찾을 수 없습니다. 코드를 확인하거나 PC에서 다시 시작하세요.'
 
 const server = setupServer(
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
-  http.get(endpoint(`/daemon/pairings/${pairingId}`), () => HttpResponse.json(prompt)),
+  http.get(endpoint(`/daemon/pairings/${pairingId}`), () => HttpResponse.json(approvalPrompt())),
 )
 
 beforeAll(() => {
@@ -70,25 +44,11 @@ afterAll(() => {
 
 function showEntry() {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = makeRouter(createMemoryHistory({ initialEntries: ['/daemon/connect'] }))
-  const input = userEvent.setup()
-  render(
-    <StrictMode>
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    </StrictMode>,
-  )
-  return { client, input, router }
+  return renderRoute('/daemon/connect', new QueryClient({ defaultOptions: { queries: { retry: false } } }))
 }
 
 const codeInput = () => screen.findByRole('textbox', { name: '기기 코드' })
 const nextButton = () => screen.getByRole('button', { name: '다음' })
-
-function failure(code: string, status: number, headers?: Record<string, string>) {
-  return HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status, headers })
-}
 
 test('소문자·공백·하이픈 없는 코드를 정리해 보내고 같은 탭에서 확인 화면을 열며 코드는 남기지 않는다', async () => {
   const bodies: DeviceCode[] = []
@@ -162,7 +122,7 @@ test.each([
   { code: 'UNAVAILABLE', status: 503, message: '서버 상태를 확인할 수 없습니다', invalid: false },
   { code: null, status: 0, message: '요청을 완료하지 못했습니다. 다시 시도하세요.', invalid: false },
 ])('코드 입력의 $status 응답은 코드를 둔 채 안내하고 고치면 안내를 지운다', async (item) => {
-  server.use(http.post(codePath, () => (item.code ? failure(item.code, item.status) : HttpResponse.error())))
+  server.use(http.post(codePath, () => (item.code ? refusal(item.code, item.status) : HttpResponse.error())))
   const { input, router } = showEntry()
   const field = await codeInput()
   await input.type(field, 'bcdfghjk')
@@ -182,7 +142,7 @@ test('횟수를 넘으면 Retry-After 동안 다음을 끄고 남은 초만 화�
   server.use(
     http.post(codePath, () => {
       calls += 1
-      return failure('RATE_LIMITED', 429, { 'Retry-After': '3' })
+      return refusal('RATE_LIMITED', 429, { 'Retry-After': '3' })
     }),
   )
   showEntry()
@@ -267,12 +227,12 @@ test.each([
     http.get(endpoint('/me'), () => {
       if (!signedOut) return HttpResponse.json(user)
       return code === 'SESSION_EXPIRED'
-        ? failure(code, status)
+        ? refusal(code, status)
         : HttpResponse.json({ ...user, id: '8cb48973-03fd-46ba-a072-37c76f67d5cb' })
     }),
     http.post(codePath, () => {
       signedOut = true
-      return failure(code, status)
+      return refusal(code, status)
     }),
   )
   const { input, router } = showEntry()
@@ -319,7 +279,7 @@ test('조합 중인 Enter로는 보내지 않는다', async () => {
 })
 
 test('남은 시간이 없는 횟수 초과는 초를 세지 않고 알리며 다시 보낼 수 있다', async () => {
-  server.use(http.post(codePath, () => failure('RATE_LIMITED', 429)))
+  server.use(http.post(codePath, () => refusal('RATE_LIMITED', 429)))
   const { input } = showEntry()
   await input.type(await codeInput(), 'bcdfghjk')
   await input.click(nextButton())
@@ -332,8 +292,8 @@ test('남은 시간이 없는 횟수 초과는 초를 세지 않고 알리며 �
 test('다른 계정의 PC면 로그아웃하고 같은 주소에서 다시 로그인해 코드 입력으로 돌아온다', async () => {
   let signedIn = true
   server.use(
-    http.get(endpoint('/me'), () => (signedIn ? HttpResponse.json(user) : failure('SESSION_EXPIRED', 401))),
-    http.post(codePath, () => failure('WRONG_OWNER', 403)),
+    http.get(endpoint('/me'), () => (signedIn ? HttpResponse.json(user) : refusal('SESSION_EXPIRED', 401))),
+    http.post(codePath, () => refusal('WRONG_OWNER', 403)),
     http.delete(endpoint('/session'), () => {
       signedIn = false
       return new HttpResponse(null, { status: 204 })
@@ -350,9 +310,7 @@ test('다른 계정의 PC면 로그아웃하고 같은 주소에서 다시 로�
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(router.state.location.pathname).toBe('/daemon/connect')
 
-  await input.type(screen.getByLabelText('이메일'), user.email)
-  await input.type(screen.getByLabelText('암호'), 'fixture-pass')
-  await input.click(screen.getByRole('button', { name: '로그인' }))
+  await signIn(input)
   expect(await codeInput()).toHaveValue('')
 })
 
@@ -360,10 +318,10 @@ test('계정 바꾸기를 연달아 눌러도 로그아웃은 한 번이고, 실
   let signOuts = 0
   let refused = true
   server.use(
-    http.post(codePath, () => failure('WRONG_OWNER', 403)),
+    http.post(codePath, () => refusal('WRONG_OWNER', 403)),
     http.delete(endpoint('/session'), () => {
       signOuts += 1
-      return refused ? failure('UNAVAILABLE', 503) : new HttpResponse(null, { status: 204 })
+      return refused ? refusal('UNAVAILABLE', 503) : new HttpResponse(null, { status: 204 })
     }),
   )
   const { input } = showEntry()

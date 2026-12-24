@@ -1,36 +1,19 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { StrictMode } from 'react'
 import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
-import type {
-  ContractError,
-  CurrentUser,
-  EnvironmentView,
-  ProfileSaved,
-  ProviderView,
-  SavedProfile,
-} from '@/api/schema.gen'
-import { makeRouter } from '@/app/router'
-import { noEnvironment } from '@/test/environment'
+import type { CurrentUser, EnvironmentView, ProfileSaved, ProviderView, SavedProfile } from '@/api/schema.gen'
+import { owner as user } from '@/test/account'
+import { refusal } from '@/test/contract-error'
+import { connectedEnvironment } from '@/test/environment'
+import { renderRoute as show } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
-const user: CurrentUser = {
-  id: '2bfb72c0-e61f-434a-b00a-afc512a1c1c9',
-  email: 'owner@example.org',
-  role: 'admin',
-  isAdmin: true,
-  allProjectsAccess: true,
-  accessibleProjects: [],
-  adminCounts: { activeAdminCount: 1 },
-}
 const ids = {
   tc: '01010101-0101-4101-8101-010101010101',
   review: '02020202-0202-4202-8202-020202020202',
@@ -66,16 +49,7 @@ const custom = (change: Partial<SavedProfile['value']> = {}, revision = 1): Save
 })
 
 const connected: EnvironmentView = {
-  ...noEnvironment,
-  connection: 'connected',
-  deviceId: 'device',
-  deviceName: '모의 · dev',
-  os: 'macos',
-  arch: 'arm64',
-  environmentVersion: '0.1.0+mock',
-  generation: 2,
-  lastSeenAt: '2026-12-24T05:02:31Z',
-  isolation: { state: 'ready', reason: null },
+  ...connectedEnvironment,
   tcExecution: { state: 'blocked', reason: 'tc_unset' },
   providers: { codex, claude: { ...codex, login: 'login_required', models: [] } },
   profiles: [
@@ -117,26 +91,10 @@ afterAll(() => {
   server.close()
 })
 
-function show(path: string) {
-  const client = new QueryClient()
-  const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
-  render(
-    <StrictMode>
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    </StrictMode>,
-  )
-  return { input: userEvent.setup(), router, client }
-}
-
-const refused = (code: string) =>
-  HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status: 409 })
-
 const sheet = async (name: string) => within(await screen.findByRole('dialog', { name }))
 
 async function choose(
-  input: ReturnType<typeof userEvent.setup>,
+  input: UserEvent,
   panel: Awaited<ReturnType<typeof sheet>>,
   label: string,
   option: string | RegExp,
@@ -237,7 +195,7 @@ test.each([
     const sent = saves(() => {
       const profiles = [...connected.profiles.slice(0, 2), custom({ name: '다른 탭 이름' }, 2)]
       view = { ...connected, generation, profiles }
-      return refused(code)
+      return refusal(code, 409)
     }, saved(3))
     const { input } = show(`/environment/profiles?profile=${ids.custom}`)
     const panel = await sheet('결제 재현 편집')
@@ -259,7 +217,7 @@ test.each([
 )
 
 test('이름이 겹치면 이름 칸에 붙인다', async () => {
-  saves(() => refused('PROFILE_NAME_TAKEN'))
+  saves(() => refusal('PROFILE_NAME_TAKEN', 409))
   const { input } = show(`/environment/profiles?profile=${ids.custom}`)
   const panel = await sheet('결제 재현 편집')
   await input.click(panel.getByRole('button', { name: '저장' }))
@@ -392,7 +350,7 @@ test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사
           },
         ],
       }
-      return refused('STALE_REVISION')
+      return refusal('STALE_REVISION', 409)
     }),
   )
   const { input } = show('/environment/providers?provider=codex')
@@ -419,7 +377,7 @@ test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사
 })
 
 test('작업이 쓰는 프로바이더는 거절을 알리고 다시 누르지 못하게 한다', async () => {
-  server.use(http.put(endpoint('/me/daemon/providers/codex'), () => refused('PROVIDER_IN_USE')))
+  server.use(http.put(endpoint('/me/daemon/providers/codex'), () => refusal('PROVIDER_IN_USE', 409)))
   const { input } = show('/environment/providers')
   await input.click(await screen.findByRole('switch', { name: 'Codex CLI 사용' }))
 
@@ -441,10 +399,7 @@ test('다른 탭에서 계정이 바뀐 뒤 저장하면 그 계정의 환경을
   saves(() => {
     server.use(http.get(endpoint('/me'), () => HttpResponse.json<CurrentUser>(other)))
     view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({ name: '남의 프로필' })] }
-    return HttpResponse.json<ContractError>(
-      { code: 'FORBIDDEN', reason: 'FORBIDDEN', retryable: false },
-      { status: 403 },
-    )
+    return refusal('FORBIDDEN', 403)
   })
   const { input, client } = show(`/environment/profiles?profile=${ids.custom}`)
   const panel = await sheet('결제 재현 편집')
@@ -583,10 +538,7 @@ test('저장이 거절된 뒤 세션 확인에 답이 없으면 시간을 정해
   onTestFinished(() => short.mockRestore())
   saves(() => {
     server.use(http.get(endpoint('/me'), () => delay('infinite')))
-    return HttpResponse.json<ContractError>(
-      { code: 'FORBIDDEN', reason: 'FORBIDDEN', retryable: false },
-      { status: 403 },
-    )
+    return refusal('FORBIDDEN', 403)
   })
   const { input } = show(`/environment/profiles?profile=${ids.custom}`)
   const panel = await sheet('결제 재현 편집')

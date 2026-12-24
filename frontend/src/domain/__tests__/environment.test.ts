@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
-import { noEnvironment } from '@/test/environment'
+import { connectedEnvironment } from '@/test/environment'
 import { formatDateTime } from '@/ui/date-time'
 
 import {
@@ -23,20 +23,13 @@ const saved = (kind: 'tc_default' | 'review_default', extra: Partial<SavedProfil
 })
 
 const connected: EnvironmentView = {
-  ...noEnvironment,
-  connection: 'connected',
-  deviceId: 'device',
-  deviceName: '모의 · dev',
-  generation: 1,
-  lastSeenAt: '2026-12-24T05:02:31Z',
-  isolation: { state: 'ready', reason: null },
+  ...connectedEnvironment,
   slots: {
     used: 1,
     total: 2,
     byProvider: { codex: null, claude: null },
     observedAt: '2026-12-24T05:02:31Z',
   },
-  tcExecution: { state: 'ready', reason: null },
   profiles: [
     saved('tc_default', { tcExecution: { state: 'ready', reason: null } }),
     saved('review_default', { reviewReadiness: 'review_held' }),

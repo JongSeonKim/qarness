@@ -32,5 +32,20 @@ export const noEnvironment: EnvironmentView = {
   profiles: [],
 }
 
+/** 점검까지 마치고 연결된 PC다. 슬롯, 기기 기록, 프로바이더, 프로필은 시험이 정한다. */
+export const connectedEnvironment: EnvironmentView = {
+  ...noEnvironment,
+  connection: 'connected',
+  deviceId: 'device',
+  deviceName: '모의 · dev',
+  os: 'macos',
+  arch: 'arm64',
+  environmentVersion: '0.1.0+mock',
+  generation: 2,
+  lastSeenAt: '2026-12-24T05:02:31Z',
+  isolation: { state: 'ready', reason: null },
+  tcExecution: { state: 'ready', reason: null },
+}
+
 // 상단 칩이 모든 화면에서 읽으므로 화면을 그리는 시험은 이 응답을 둔다.
 export const environmentHandler = http.get('*/api/v1/console/me/daemon', () => HttpResponse.json(noEnvironment))

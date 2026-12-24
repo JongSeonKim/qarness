@@ -1,43 +1,23 @@
 import '@testing-library/jest-dom/vitest'
 
-import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { focusManager, onlineManager } from '@tanstack/react-query'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
-import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 
-import type { ContractError, CurrentUser, EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.gen'
-import { makeRouter } from '@/app/router'
-import { noEnvironment } from '@/test/environment'
+import type { EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.gen'
+import { owner as user, signIn } from '@/test/account'
+import { refusal } from '@/test/contract-error'
+import { connectedEnvironment, noEnvironment } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { renderRoute as show } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
-const user: CurrentUser = {
-  id: '2bfb72c0-e61f-434a-b00a-afc512a1c1c9',
-  email: 'owner@example.org',
-  role: 'admin',
-  isAdmin: true,
-  allProjectsAccess: true,
-  accessibleProjects: [],
-  adminCounts: { activeAdminCount: 1 },
-}
 const project: ProjectView = { id: '11111111-1111-4111-8111-111111111111', key: 'QA', name: '웹 검사', tcCount: 1 }
 const connected: EnvironmentView = {
-  ...noEnvironment,
-  connection: 'connected',
-  deviceId: 'device',
-  deviceName: '모의 · dev',
-  os: 'macos',
-  arch: 'arm64',
-  environmentVersion: '0.1.0+mock',
-  generation: 2,
-  lastSeenAt: '2026-12-24T05:02:31Z',
-  isolation: { state: 'ready', reason: null },
+  ...connectedEnvironment,
   slots: { used: 0, total: 2, byProvider: { codex: null, claude: null }, observedAt: '2026-12-24T05:02:31Z' },
-  tcExecution: { state: 'ready', reason: null },
   history: [
     {
       deviceId: 'device',
@@ -97,19 +77,6 @@ afterAll(() => {
   vi.unstubAllGlobals()
   server.close()
 })
-
-function show(path: string) {
-  const client = new QueryClient()
-  const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
-  render(
-    <StrictMode>
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    </StrictMode>,
-  )
-  return { input: userEvent.setup(), router }
-}
 
 const chip = (name: string | RegExp) => screen.findByRole('button', { name })
 const lost = () => screen.queryByText(/^서버 연결 끊김/)
@@ -217,11 +184,7 @@ test.each([
   show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 
-  server.use(
-    http.get(endpoint('/me/daemon'), () =>
-      HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status }),
-    ),
-  )
+  server.use(http.get(endpoint('/me/daemon'), () => refusal(code, status)))
   await act(() => vi.advanceTimersByTimeAsync(15_000))
   expect(await screen.findByText(message)).toBeVisible()
   expect(await chip('실행 환경 · 확인할 수 없음')).toBeVisible()
@@ -501,8 +464,7 @@ test('상태를 읽다가 세션이 끝난 것을 알면 로그인 화면으로 
   show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 
-  const expired = () =>
-    HttpResponse.json({ code: 'SESSION_EXPIRED', reason: 'expired', retryable: false }, { status: 401 })
+  const expired = () => refusal('SESSION_EXPIRED', 401)
   server.use(http.get(endpoint('/me'), expired), http.get(endpoint('/me/daemon'), expired))
   await act(() => vi.advanceTimersByTimeAsync(15_000))
 
@@ -515,8 +477,7 @@ test('계정을 바꾸면 앞 계정의 PC를 보이지 않는다', async () => 
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 
   const other = { ...user, id: '3c0e9b5a-2f0e-4a53-9a43-5d2f6f7c8a10', email: 'other@example.org' }
-  const expired = () =>
-    HttpResponse.json({ code: 'SESSION_EXPIRED', reason: 'expired', retryable: false }, { status: 401 })
+  const expired = () => refusal('SESSION_EXPIRED', 401)
   const held = holdResponse()
   server.use(
     http.delete(endpoint('/session'), () => {
@@ -536,9 +497,7 @@ test('계정을 바꾸면 앞 계정의 PC를 보이지 않는다', async () => 
   )
   await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
   await input.click(await screen.findByRole('menuitem', { name: '로그아웃' }))
-  await input.type(await screen.findByLabelText('이메일'), other.email)
-  await input.type(screen.getByLabelText('암호'), 'Synthetic-Other-1!')
-  await input.click(screen.getByRole('button', { name: '로그인' }))
+  await signIn(input, other.email, 'Synthetic-Other-1!')
 
   expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
   expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()

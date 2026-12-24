@@ -9,9 +9,9 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { ContractError, CurrentUser, EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.gen'
+import type { ContractError, CurrentUser, ExecutionView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { environmentHandler } from '@/test/environment'
+import { environmentHandler, noEnvironment } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -39,33 +39,6 @@ const secondProject: ProjectView = {
   key: 'QB',
   name: '모바일 검사',
   tcCount: 0,
-}
-const provider: EnvironmentView['providers']['codex'] = {
-  cliVersion: null,
-  revision: 0,
-  enabled: true,
-  installation: 'unknown',
-  login: 'unknown',
-  quota: 'unknown',
-  roles: { tc: 'unknown', review: 'unknown' },
-  models: [],
-  checkedAt: null,
-}
-const none: EnvironmentView = {
-  connection: 'none',
-  deviceId: null,
-  generation: 0,
-  lastSeenAt: null,
-  history: [],
-  version: 1,
-  updateReason: null,
-  reviewHeld: false,
-  pendingPairing: null,
-  setupCompletedAt: null,
-  slots: null,
-  tcExecution: { state: 'blocked', reason: 'not_connected' },
-  providers: { codex: provider, claude: provider },
-  profiles: [],
 }
 const server = setupServer(
   environmentHandler,
@@ -378,7 +351,7 @@ test('미할당 사용자의 시작 화면에는 프로젝트 이름이나 관�
 })
 
 test('연결되지 않은 실행 환경은 연결 상태 카드와 설치 도움말을 보여 준다', async () => {
-  server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.json(none)))
+  server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.json(noEnvironment)))
   show('/environment')
   const card = (await screen.findByRole('heading', { level: 2, name: '연결 상태' })).closest<HTMLElement>('section')
   expect(card).not.toBeNull()
@@ -389,7 +362,7 @@ test('연결되지 않은 실행 환경은 연결 상태 카드와 설치 도움
 
 test('실행 환경 도움말 링크는 같은 화면에서 열고 다시 들어와도 제목에 초점을 준다', async () => {
   server.use(
-    http.get(endpoint('/me/daemon'), () => HttpResponse.json(none)),
+    http.get(endpoint('/me/daemon'), () => HttpResponse.json(noEnvironment)),
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
     http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
