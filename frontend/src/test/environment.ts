@@ -26,6 +26,7 @@ export const noEnvironment: EnvironmentView = {
   pendingPairing: null,
   setupCompletedAt: null,
   reviewHeld: true,
+  activeJobs: 0,
   slots: null,
   tcExecution: { state: 'blocked', reason: 'not_connected' },
   providers: { codex: provider, claude: provider },

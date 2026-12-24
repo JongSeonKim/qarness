@@ -3,22 +3,24 @@ from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import categories, projects, test_cases
 from backend.app.console.crud import changes as changes_crud
+from backend.app.console.domain import environment as judgement
 from backend.app.console.schema.catalog import CategoryRef
 from backend.app.console.schema.rounds import (
     AddCases,
     Assignee,
     CasesAdded,
     ExecutionView,
+    ProfileChoices,
     ReplaceAssignees,
     RequestResult,
     RoundAssignees,
-    RoundCaseItem,
     RoundCreate,
     RoundCreated,
     RoundOption,
     RoundOptions,
     RoundQuery,
     RoundView,
+    RoundViewCase,
     StoredCreation,
     StoredTeam,
 )
@@ -42,6 +44,27 @@ async def _authorize(db: AsyncSession, actor: sessions.Principal, *, write: bool
     return 'console.qa.write' in permissions
 
 
+async def _require_usable(db: AsyncSession, owner: UUID, choices: ProfileChoices) -> None:
+    """The caller holds the owner's account lock, which every profile write takes first."""
+    for role, ref in choices.chosen().items():
+        if ref is None:
+            continue
+        profile = await accounts.find_profile(db, owner, ref.profile_id)
+        if fault := judgement.reference_fault(
+            role,
+            kind=profile.kind if profile else None,
+            revision=profile.revision if profile else None,
+            requested=ref.revision,
+        ):
+            raise ContractFailureError(fault)
+
+
+def _choices(stored: dict[str, tuple[UUID, int] | None]) -> ProfileChoices:
+    return ProfileChoices.model_validate({
+        role: {'profileId': ref[0], 'revision': ref[1]} if ref else None for role, ref in stored.items()
+    })
+
+
 def _team(emails: dict[UUID, str], ids: list[UUID]) -> list[Assignee]:
     return [Assignee(user_id=user, email=emails[user]) for user in ids]
 
@@ -55,6 +78,7 @@ async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID)
     selected = await test_cases.head_category_ids(db, project_id)
     return RoundOptions(
         can_write_rounds=writable,
+        account_targets=[t.name for t in targets if t.test_account_version],
         defaults_revision=project.sut_targets_version,
         sut_urls={t.name: t.url for t in targets} or None,
         assignee_candidates=_team(candidates, list(candidates)),
@@ -96,14 +120,17 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
             items[0].assignee_replacement = reason
         ids = await rounds.case_ids(db, project_id, query.round_id)
         items[0].cases = [
-            RoundCaseItem(tc_id=tc, tc_key=key, name=name)
+            RoundViewCase(tc_id=tc, tc_key=key, name=name, attempts=[])
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)
         ]
+        items[0].my_profiles = _choices(await rounds.profile_choices(db, query.round_id, actor.account.id))
+        items[0].account_targets = rows[0].account_targets
     return ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
 
 
 def _created(round_id: UUID, result: StoredCreation, emails: dict[UUID, str]) -> RoundCreated:
     return RoundCreated(
+        my_profiles=result.profiles,
         round_id=round_id,
         round_no=result.round_no,
         assignees=_team(emails, result.assignee_ids),
@@ -159,7 +186,7 @@ async def create(
         await _authorize(db, actor, write=True)
         digest = await replay.round_key(db, key)
         request = replay.round_request(
-            owner, operation, digest, body.model_dump(mode='json', by_alias=True, exclude_none=True)
+            owner, operation, digest, body.model_dump(mode='json', by_alias=True, exclude_unset=True)
         )
         previous = await replay.find_round(db, owner, digest)
         if previous:
@@ -172,6 +199,8 @@ async def create(
             raise ContractFailureError('NOT_FOUND')
         if len(await test_cases.case_labels(db, project_id, set(body.tc_ids))) != len(body.tc_ids):
             raise ContractFailureError('NOT_FOUND')
+        choices = body.profiles or ProfileChoices()
+        await _require_usable(db, owner, choices)
         if body.defaults_revision is not None and project.sut_targets_version != body.defaults_revision:
             raise ContractFailureError('DEFAULTS_CHANGED')
         targets = await projects.list_targets(db, project_id)
@@ -191,6 +220,7 @@ async def create(
             refs=refs,
             users=users,
             cases=body.tc_ids,
+            profiles={role: (ref.profile_id, ref.revision) if ref else None for role, ref in choices.chosen().items()},
             now=now,
         )
         audit.record_round_team(
@@ -208,8 +238,11 @@ async def create(
             now=now,
         )
         await changes_crud.record_changes(db, [(project_id, round_id, 1)], set(users), now)
-        result = StoredCreation(round_no=no, assignee_ids=users, assignee_version=1)
-        replay.save(db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True))
+        result = StoredCreation(profiles=choices, round_no=no, assignee_ids=users, assignee_version=1)
+        # Unset roles stay absent, so that a replay tells them apart from an explicit null.
+        replay.save(
+            db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True, exclude_unset=True)
+        )
         return _created(round_id, result, candidates)
 
 

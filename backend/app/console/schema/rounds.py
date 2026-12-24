@@ -14,7 +14,24 @@ Address = Annotated[str, StringConstraints(pattern=r'^https?://[^/?#@\s]+(?:[/?#
 Targets = Annotated[dict[Target, Address], Field(min_length=1)]
 
 
+class ProfileRef(WireModel):
+    profile_id: UUID
+    revision: int = Field(ge=1, strict=True)
+
+
+class ProfileChoices(WireModel):
+    """Per role: leaving the key out takes the next level, and null asks for the built-in default."""
+
+    tc: ProfileRef | None = None
+    review: ProfileRef | None = None
+
+    def chosen(self) -> dict[Literal['tc', 'review'], ProfileRef | None]:
+        roles: tuple[Literal['tc', 'review'], ...] = ('tc', 'review')
+        return {role: getattr(self, role) for role in roles if role in self.model_fields_set}
+
+
 class RoundCreate(WireModel):
+    profiles: ProfileChoices | SkipJsonSchema[None] = None
     name: Annotated[str, Field(min_length=1, max_length=100)] | SkipJsonSchema[None] = None
     sut_version: str = Field(pattern=r'\S')
     tc_ids: list[UUID] = Field(json_schema_extra={'uniqueItems': True})
@@ -48,12 +65,23 @@ class RoundCaseItem(WireOutput):
     name: str
 
 
+class RoundAttempt(WireOutput):
+    run_id: UUID
+    attempt_no: int
+    status: Literal['waiting', 'running', 'recorded', 'aborted']
+
+
+class RoundViewCase(RoundCaseItem):
+    attempts: list[RoundAttempt]
+
+
 class RoundOption(RoundCaseItem):
     category_ids: CategoryIds
 
 
 class RoundOptions(WireOutput):
     can_write_rounds: bool
+    account_targets: list[Target]
     defaults_revision: int
     sut_urls: Targets | None
     cases: list[RoundOption]
@@ -69,6 +97,7 @@ class RoundOptions(WireOutput):
 
 
 class RoundCreated(WireOutput):
+    my_profiles: ProfileChoices
     round_id: UUID
     round_no: int
     assignees: list[Assignee]
@@ -76,6 +105,7 @@ class RoundCreated(WireOutput):
 
 
 class StoredCreation(WireOutput):
+    profiles: ProfileChoices
     round_no: int
     assignee_ids: list[UUID]
     assignee_version: Literal[1]
@@ -112,7 +142,9 @@ class RoundView(WireOutput):
     phase: Literal['in_progress', 'finalized']
     version: int
     assignee_replacement: Literal['access_lost', 'account_disabled'] | SkipJsonSchema[None] = None
-    cases: list[RoundCaseItem] | None = None
+    cases: list[RoundViewCase] | None = None
+    my_profiles: ProfileChoices | SkipJsonSchema[None] = None
+    account_targets: list[Target] | SkipJsonSchema[None] = None
 
 
 class ExecutionView(WireOutput):

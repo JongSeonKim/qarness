@@ -14,10 +14,12 @@ const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
 const team = [{ userId: user.id, email: user.email }]
 const tc = { tcId: item.id, tcKey: item.key, name: item.name }
+const detailCase = { ...tc, attempts: [] }
 const login = { id: '5d0b7f3e-2a4c-4f7e-9b1d-0c6a8e2f4b17', name: '로그인' }
 const data: RoundOptions = {
   categories: [login],
   canWriteRounds: true,
+  accountTargets: [],
   assigneeCandidates: team,
   cases: [
     { ...tc, categoryIds: [login.id] },
@@ -26,7 +28,7 @@ const data: RoundOptions = {
   defaultsRevision: 1,
   sutUrls: { web: 'https://example.org' },
 }
-const created: RoundCreated = { roundNo: 12, roundId: project.id, assignees: team, assigneeVersion: 1 }
+const created: RoundCreated = { roundNo: 12, roundId: project.id, assignees: team, assigneeVersion: 1, myProfiles: {} }
 const row: RoundView = {
   ...created,
   createdByEmail: user.email,
@@ -43,7 +45,11 @@ function views() {
   return http.get(path + '/execution-view', ({ request }) => {
     const params = new URL(request.url).searchParams
     if (params.get('screen') === 'S6')
-      return HttpResponse.json<ExecutionView>({ canWriteRounds: true, screen: 'S6', rounds: [{ ...row, cases: [tc] }] })
+      return HttpResponse.json<ExecutionView>({
+        canWriteRounds: true,
+        screen: 'S6',
+        rounds: [{ ...row, cases: [detailCase] }],
+      })
     return HttpResponse.json<ExecutionView>({
       canWriteRounds: true,
       screen: 'S4',
@@ -604,7 +610,7 @@ test('본인이 후보에 없으면 직접 지정해야 하고 생성 후 기존
       return HttpResponse.json<ExecutionView>({
         canWriteRounds: true,
         screen: detail ? 'S6' : 'S4',
-        rounds: detail ? [{ ...row, cases: [tc] }] : saved ? [row] : [],
+        rounds: detail ? [{ ...row, cases: [detailCase] }] : saved ? [row] : [],
       })
     }),
     http.post(path + '/rounds', () => {
@@ -649,7 +655,13 @@ test.each([401, 403, 429])(
         HttpResponse.json<ExecutionView>({
           screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
           canWriteRounds: true,
-          rounds: [{ ...row, tcCount: saved ? 2 : 1, cases: saved ? [tc, data.cases[1]!] : [tc] }],
+          rounds: [
+            {
+              ...row,
+              tcCount: saved ? 2 : 1,
+              cases: saved ? [detailCase, { ...data.cases[1]!, attempts: [] }] : [detailCase],
+            },
+          ],
         }),
       ),
       http.post(endpoint('/rounds/' + row.roundId + '/cases'), async ({ request }) => {
@@ -816,7 +828,11 @@ test('사라진 TC는 선택에서 빼고 결과를 모르는 요청을 닫을 �
     http.get(path + '/execution-view', ({ request }) => {
       const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
       reads.push(screen)
-      return HttpResponse.json<ExecutionView>({ screen, canWriteRounds: true, rounds: [{ ...row, cases: [tc] }] })
+      return HttpResponse.json<ExecutionView>({
+        screen,
+        canWriteRounds: true,
+        rounds: [{ ...row, cases: [detailCase] }],
+      })
     }),
     http.post(endpoint('/rounds/' + row.roundId + '/cases'), async ({ request }) => {
       requests.push([request.headers.get('Idempotency-Key'), await request.json()])
@@ -864,7 +880,7 @@ test('결과를 모르는 요청 후 선택을 바꾸고 닫아도 상세와 돌
     http.get(path + '/execution-view', ({ request }) => {
       const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
       if (screen === 'S4') listReads++
-      const cases = saved ? data.cases : [tc]
+      const cases = saved ? data.cases.map((entry) => ({ ...entry, attempts: [] })) : [detailCase]
       return HttpResponse.json<ExecutionView>({
         screen,
         canWriteRounds: true,

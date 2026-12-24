@@ -42,12 +42,17 @@ async def execution_view(
     return await rounds.view(db, actor, project_id, query)
 
 
-@router.get('/me/requests/{key}')
+@router.get('/me/requests/{key}', response_model_exclude_unset=True)
 async def request_result(actor: CurrentActor, db: CurrentReadSession, key: str) -> RequestResult:
     return await rounds.request_result(db, actor, key)
 
 
-@router.post('/projects/{project_id}/rounds', dependencies=[RequireOrigin], status_code=201)
+@router.post(
+    '/projects/{project_id}/rounds',
+    dependencies=[RequireOrigin],
+    status_code=201,
+    response_model_exclude_unset=True,
+)
 async def create_round(
     request: Request,
     project_id: UUID,
