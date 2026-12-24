@@ -33,12 +33,27 @@ async def find_pairing_by_code_hash(db: AsyncSession, code_hash: bytes, *, lock:
     return await db.scalar(_lock(query) if lock else query)
 
 
+async def find_pairing_by_device_code_hash(
+    db: AsyncSession, device_code_hash: bytes, *, lock: bool = False
+) -> DaemonPairing | None:
+    query = select(DaemonPairing).where(DaemonPairing.device_code_hash == device_code_hash)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+async def find_pairing_by_user_code_hash(
+    db: AsyncSession, user_code_hash: bytes, *, lock: bool = False
+) -> DaemonPairing | None:
+    query = select(DaemonPairing).where(DaemonPairing.user_code_hash == user_code_hash)
+    return await db.scalar(_lock(query) if lock else query)
+
+
 def insert_pairing(db: AsyncSession, pairing: DaemonPairing) -> None:
     db.add(pairing)
 
 
 async def purge_expired_pairings(db: AsyncSession, cutoff: datetime) -> None:
-    await db.execute(delete(DaemonPairing).where(DaemonPairing.expires_at < cutoff))
+    expired = select(DaemonPairing.id).where(DaemonPairing.expires_at < cutoff).with_for_update(skip_locked=True)
+    await db.execute(delete(DaemonPairing).where(DaemonPairing.id.in_(expired)))
 
 
 async def read_active_registration(

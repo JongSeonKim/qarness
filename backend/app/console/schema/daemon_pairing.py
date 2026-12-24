@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 from pydantic import Field, StringConstraints, model_validator
 
@@ -22,6 +23,17 @@ Count = Annotated[int, Field(ge=0)]
 
 class Approval(WireModel):
     expected_generation: Count
+
+
+class DeviceCode(WireModel):
+    user_code: Annotated[
+        str,
+        StringConstraints(pattern=r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$'),
+    ]
+
+
+class PairingRef(WireOutput):
+    pairing_id: UUID
 
 
 class PreviousDevice(WireOutput):

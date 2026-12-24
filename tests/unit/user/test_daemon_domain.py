@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 import pytest
@@ -47,6 +48,7 @@ def test_approved_deadline_uses_the_earlier_of_code_and_request_expiry() -> None
     expires_at = _NOW + timedelta(minutes=5)
     assert daemon.approved_deadline(_NOW, expires_at) == _NOW + timedelta(seconds=60)
     assert daemon.approved_deadline(expires_at - timedelta(seconds=10), expires_at) == expires_at
+    assert daemon.approved_deadline(_NOW, expires_at, login_method='device_code') == expires_at
 
 
 def test_code_expires_at_the_earlier_bound() -> None:
@@ -63,6 +65,18 @@ def test_code_expires_at_the_earlier_bound() -> None:
         now=_NOW + timedelta(seconds=30),
     )
     assert daemon.code_expired(code_expires_at=None, expires_at=request_expiry, now=_NOW)
+    assert not daemon.code_expired(
+        code_expires_at=None,
+        expires_at=request_expiry,
+        now=request_expiry - timedelta(seconds=1),
+        login_method='device_code',
+    )
+    assert daemon.code_expired(
+        code_expires_at=None,
+        expires_at=request_expiry,
+        now=request_expiry,
+        login_method='device_code',
+    )
 
 
 def test_pairing_kind_and_replacement_reason() -> None:
@@ -140,42 +154,134 @@ def test_registration_connection_reports_the_first_matching_state(
 
 def test_exchange_checks_follow_the_contract_order() -> None:
     """Return the first failing exchange check and whether it closes the request."""
+
+    def facts(
+        *,
+        login_method: Literal['browser', 'device_code'] = 'browser',
+        intent: Literal['register', 'replace', 'resume'] = 'register',
+        wrong_code_or_verifier: bool = False,
+        code_used: bool = False,
+        code_expired: bool = False,
+        owner_disabled: bool = False,
+        other_device_registered: bool = False,
+        registration_missing: bool = False,
+        registration_retired: bool = False,
+        request_closed: bool = False,
+        generation_changed: bool = False,
+    ) -> daemon.ExchangeFacts:
+        return daemon.ExchangeFacts(
+            login_method=login_method,
+            intent=intent,
+            wrong_code_or_verifier=wrong_code_or_verifier,
+            code_used=code_used,
+            code_expired=code_expired,
+            owner_disabled=owner_disabled,
+            other_device_registered=other_device_registered,
+            registration_missing=registration_missing,
+            registration_retired=registration_retired,
+            request_closed=request_closed,
+            generation_changed=generation_changed,
+        )
+
     cases = [
         (
-            daemon.ExchangeFacts(True, True, True, True, True, True, True),
+            facts(
+                wrong_code_or_verifier=True,
+                code_used=True,
+                code_expired=True,
+                owner_disabled=True,
+                other_device_registered=True,
+                registration_missing=True,
+                registration_retired=True,
+                request_closed=True,
+                generation_changed=True,
+            ),
             daemon.ExchangeDecision('invalid_grant'),
         ),
         (
-            daemon.ExchangeFacts(False, True, True, True, True, True, True),
+            facts(
+                code_used=True,
+                code_expired=True,
+                owner_disabled=True,
+                other_device_registered=True,
+                registration_missing=True,
+                registration_retired=True,
+                request_closed=True,
+                generation_changed=True,
+            ),
             daemon.ExchangeDecision('invalid_grant'),
         ),
         (
-            daemon.ExchangeFacts(False, False, True, True, True, True, True),
+            facts(
+                code_expired=True,
+                owner_disabled=True,
+                other_device_registered=True,
+                registration_missing=True,
+                registration_retired=True,
+                request_closed=True,
+                generation_changed=True,
+            ),
             daemon.ExchangeDecision('invalid_grant', 'expired'),
         ),
         (
-            daemon.ExchangeFacts(False, False, False, True, True, True, True),
+            facts(
+                owner_disabled=True,
+                other_device_registered=True,
+                registration_missing=True,
+                registration_retired=True,
+                request_closed=True,
+                generation_changed=True,
+            ),
             daemon.ExchangeDecision('access_denied', 'changed'),
         ),
         (
-            daemon.ExchangeFacts(False, False, False, False, True, True, True),
+            facts(
+                other_device_registered=True,
+                registration_missing=True,
+                registration_retired=True,
+                request_closed=True,
+                generation_changed=True,
+            ),
             daemon.ExchangeDecision('registration_conflict', 'changed'),
         ),
         (
-            daemon.ExchangeFacts(False, False, False, False, False, True, True),
-            daemon.ExchangeDecision('invalid_grant'),
-        ),
-        (
-            daemon.ExchangeFacts(False, False, False, False, False, False, True),
+            facts(
+                registration_missing=True,
+                registration_retired=True,
+                request_closed=True,
+                generation_changed=True,
+            ),
             daemon.ExchangeDecision('invalid_grant', 'changed'),
         ),
         (
-            daemon.ExchangeFacts(False, False, False, False, False, False, False),
+            facts(request_closed=True, generation_changed=True),
+            daemon.ExchangeDecision('invalid_grant', 'changed'),
+        ),
+        (facts(generation_changed=True), daemon.ExchangeDecision('invalid_grant', 'changed')),
+        (facts(), daemon.ExchangeDecision()),
+        (
+            facts(login_method='device_code', code_expired=True, request_closed=True),
+            daemon.ExchangeDecision('expired_token', 'expired'),
+        ),
+        (
+            facts(intent='resume', registration_missing=True, registration_retired=True),
+            daemon.ExchangeDecision('not_registered', 'changed'),
+        ),
+        (
+            facts(intent='resume', registration_retired=True, request_closed=True),
+            daemon.ExchangeDecision('revoked', 'changed'),
+        ),
+        (
+            facts(intent='resume', generation_changed=True, request_closed=True),
+            daemon.ExchangeDecision('invalid_grant', 'changed'),
+        ),
+        (
+            facts(intent='resume', generation_changed=True),
             daemon.ExchangeDecision(),
         ),
     ]
-    for facts, expected in cases:
-        assert daemon.decide_exchange(facts) == expected
+    for built, expected in cases:
+        assert daemon.decide_exchange(built) == expected
 
 
 @pytest.mark.parametrize(

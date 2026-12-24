@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
-from secrets import token_urlsafe
+from secrets import choice, token_urlsafe
 from typing import Literal
 from uuid import UUID, uuid5
 
@@ -12,6 +12,8 @@ from backend.common.daemon_contract import (
     CLOCK_SKEW_SECONDS,
     FIRST_HELLO_SECONDS,
     PREFLIGHT_MAX_AGE_SECONDS,
+    USER_CODE_ALPHABET,
+    USER_CODE_LENGTH,
 )
 
 type PairingKind = Literal['initial', 'replacement', 'resume']
@@ -38,6 +40,20 @@ class PreparedPairing:
 @dataclass(frozen=True, slots=True)
 class AuthorizationRedirect:
     location: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceAuthorization:
+    device_code: str = field(repr=False)
+    user_code: str
+    verification_uri: str
+    expires_in: int
+    interval: int
+
+
+@dataclass(frozen=True, slots=True)
+class PairingReference:
+    pairing_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,11 +180,15 @@ type PairingView = PairingPrompt | PairingConflict | PairingUnavailable | Pairin
 
 @dataclass(frozen=True, slots=True)
 class ExchangeFacts:
+    login_method: Literal['browser', 'device_code']
+    intent: Literal['register', 'replace', 'resume']
     wrong_code_or_verifier: bool
     code_used: bool
     code_expired: bool
     owner_disabled: bool
     other_device_registered: bool
+    registration_missing: bool
+    registration_retired: bool
     request_closed: bool
     generation_changed: bool
 
@@ -185,6 +205,11 @@ def secret_digest(raw: str) -> bytes:
 
 def new_secret() -> str:
     return token_urlsafe(32)
+
+
+def new_user_code() -> str:
+    raw = ''.join(choice(USER_CODE_ALPHABET) for _ in range(USER_CODE_LENGTH))
+    return f'{raw[:4]}-{raw[4:]}'
 
 
 def device_subject_id(owner_id: UUID, device_id: str) -> UUID:
@@ -208,11 +233,19 @@ def preflight_error(observed_at: datetime, now: datetime, *, ready: bool) -> str
     return None
 
 
-def approved_deadline(approved_at: datetime, request_expires_at: datetime) -> datetime:
+def approved_deadline(
+    approved_at: datetime, request_expires_at: datetime, *, login_method: str = 'browser'
+) -> datetime:
+    if login_method == 'device_code':
+        return request_expires_at
     return min(approved_at + timedelta(seconds=AUTHORIZATION_CODE_TTL_SECONDS), request_expires_at)
 
 
-def code_expired(*, code_expires_at: datetime | None, expires_at: datetime, now: datetime) -> bool:
+def code_expired(
+    *, code_expires_at: datetime | None, expires_at: datetime, now: datetime, login_method: str = 'browser'
+) -> bool:
+    if login_method == 'device_code':
+        return now >= expires_at
     return code_expires_at is None or now >= min(code_expires_at, expires_at)
 
 
@@ -271,19 +304,23 @@ def registration_connection(
 
 
 def decide_exchange(facts: ExchangeFacts) -> ExchangeDecision:
-    """Apply the register exchange checks in their contract order."""
-    if facts.wrong_code_or_verifier:
-        return ExchangeDecision('invalid_grant')
-    if facts.code_used:
+    """Apply the token exchange checks in their contract order."""
+    if facts.wrong_code_or_verifier or facts.code_used:
         return ExchangeDecision('invalid_grant')
     if facts.code_expired:
-        return ExchangeDecision('invalid_grant', 'expired')
+        error = 'expired_token' if facts.login_method == 'device_code' else 'invalid_grant'
+        return ExchangeDecision(error, 'expired')
     if facts.owner_disabled:
         return ExchangeDecision('access_denied', 'changed')
-    if facts.other_device_registered:
+    if facts.intent == 'register' and facts.other_device_registered:
         return ExchangeDecision('registration_conflict', 'changed')
+    if facts.intent == 'resume':
+        if facts.registration_missing:
+            return ExchangeDecision('not_registered', 'changed')
+        if facts.registration_retired:
+            return ExchangeDecision('revoked', 'changed')
     if facts.request_closed:
-        return ExchangeDecision('invalid_grant')
-    if facts.generation_changed:
+        return ExchangeDecision('invalid_grant', 'changed')
+    if facts.intent in ('register', 'replace') and facts.generation_changed:
         return ExchangeDecision('invalid_grant', 'changed')
     return ExchangeDecision()

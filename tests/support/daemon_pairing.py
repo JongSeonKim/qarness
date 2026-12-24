@@ -135,6 +135,34 @@ async def authorize(
     )
 
 
+def device_form(request_id: str) -> dict[str, str]:
+    """Build the device login form for a prepared request."""
+    return {'client_id': 'agent-daemon', 'registration_request_id': request_id}
+
+
+def device_token_form(device_code: str) -> dict[str, str]:
+    """Build the device-code token exchange form."""
+    return {
+        'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+        'client_id': 'agent-daemon',
+        'device_code': device_code,
+    }
+
+
+def substitute(value: object, bindings: dict[str, object]) -> object:
+    """Replace ``${name}`` placeholders in an example payload with test values."""
+    if isinstance(value, str):
+        result = value
+        for name, replacement in bindings.items():
+            result = result.replace(f'${{{name}}}', str(replacement))
+        return result
+    if isinstance(value, list):
+        return [substitute(item, bindings) for item in value]
+    if isinstance(value, dict):
+        return {key: substitute(item, bindings) for key, item in value.items()}
+    return value
+
+
 def pkce_challenge(verifier: str) -> str:
     """Derive the S256 challenge from a PKCE verifier."""
     digest = sha256(verifier.encode()).digest()

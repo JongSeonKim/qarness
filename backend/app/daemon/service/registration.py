@@ -1,10 +1,12 @@
 from typing import TYPE_CHECKING
 
+from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
 from backend.app.system.service import audit
 from backend.app.system.service import instance as instance_service
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.daemon import (
     AuthorizationRedirect,
+    DeviceAuthorization,
     IssuedToken,
     PreparedPairing,
     Refusal,
@@ -17,7 +19,12 @@ from backend.database.db import request_transaction
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm, AuthorizeForm, PrepareRequest
+    from backend.app.daemon.schema.messages import (
+        AuthorizeForm,
+        DeviceForm,
+        PrepareRequest,
+        TokenForm,
+    )
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
@@ -46,6 +53,16 @@ async def prepare(factory: SessionFactory, request: PrepareRequest, ip: str) -> 
             observed_at=request.observed_at,
             isolation_ready=request.isolation.ready,
             ip=ip,
+            previous_request_id=request.previous_request_id,
+            known_controller_id=(
+                request.known_registration.controller_id if request.known_registration is not None else None
+            ),
+            known_account_ref=(
+                request.known_registration.account_ref if request.known_registration is not None else None
+            ),
+            known_device_epoch=(
+                request.known_registration.device_epoch if request.known_registration is not None else None
+            ),
         )
         if not isinstance(outcome, Refusal):
             await db.flush()
@@ -67,20 +84,28 @@ async def authorize(factory: SessionFactory, form: AuthorizeForm, ip: str) -> Au
 async def exchange(
     factory: SessionFactory,
     *,
-    form: AuthorizationCodeTokenForm,
+    form: TokenForm,
     ip: str,
     request_id: UUID,
 ) -> IssuedToken | TokenRefused | Refusal:
     async with request_transaction(factory) as db:
         instance_id = await _instance_id(db)
-        outcome = await user_daemon.exchange_authorization_code(
-            db,
-            instance_id=instance_id,
-            code=form.code,
-            redirect_uri=form.redirect_uri,
-            code_verifier=form.code_verifier,
-            ip=ip,
-        )
+        if isinstance(form, AuthorizationCodeTokenForm):
+            outcome = await user_daemon.exchange_authorization_code(
+                db,
+                instance_id=instance_id,
+                code=form.code,
+                redirect_uri=form.redirect_uri,
+                code_verifier=form.code_verifier,
+                ip=ip,
+            )
+        else:
+            outcome = await user_daemon.exchange_device_code(
+                db,
+                instance_id=instance_id,
+                device_code=form.device_code,
+                ip=ip,
+            )
         if isinstance(outcome, IssuedToken):
             audit.record_daemon_connection(
                 db,
@@ -92,6 +117,22 @@ async def exchange(
                 at=outcome.exchanged_at,
             )
         return outcome
+
+
+async def start_device(
+    factory: SessionFactory,
+    *,
+    form: DeviceForm,
+    ip: str,
+    verification_uri: str,
+) -> DeviceAuthorization | Refusal:
+    async with request_transaction(factory) as db:
+        refusal = await user_daemon.check_auth_rate_limit(db, now=user_daemon.now_utc(), ip=ip)
+        if refusal is not None:
+            return refusal
+        return await user_daemon.start_device_code(
+            db, pairing_id=form.registration_request_id, verification_uri=verification_uri
+        )
 
 
 async def reject_device(factory: SessionFactory, *, ip: str) -> Refusal:
@@ -121,4 +162,14 @@ def token_response(outcome: IssuedToken) -> dict[str, object]:
         'access_token': outcome.access_token,
         'token_type': 'Bearer',
         'expires_at': format_contract_time(outcome.expires_at),
+    }
+
+
+def device_response(outcome: DeviceAuthorization) -> dict[str, object]:
+    return {
+        'device_code': outcome.device_code,
+        'user_code': outcome.user_code,
+        'verification_uri': outcome.verification_uri,
+        'expires_in': outcome.expires_in,
+        'interval': outcome.interval,
     }

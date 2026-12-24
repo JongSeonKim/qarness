@@ -22,6 +22,7 @@ _WEB_CODES = {
     'stale_generation': 'STALE_GENERATION',
     'registration_conflict': 'REGISTRATION_CONFLICT',
     'invalid_request': 'INVALID_PAYLOAD',
+    'rate_limited': 'RATE_LIMITED',
 }
 
 
@@ -147,6 +148,26 @@ async def cancel_pairing(
             refusal = outcome
         else:
             result = _result(outcome)
+    if refusal is not None:
+        _raise_refusal(refusal)
+    assert result is not None
+    return result
+
+
+async def enter_device_code(
+    identity: SessionIdentity,
+    body: schema.DeviceCode,
+    sessions: SessionFactory,
+) -> schema.PairingRef:
+    refusal: user_daemon.Refusal | None = None
+    result: schema.PairingRef | None = None
+    async with request_transaction(sessions) as db:
+        actor = await user_sessions.recheck_session(db, identity, lock=True)
+        outcome = await user_daemon.enter_user_code(db, actor_id=actor.account.id, user_code=body.user_code)
+        if isinstance(outcome, user_daemon.Refusal):
+            refusal = outcome
+        else:
+            result = schema.PairingRef(pairing_id=outcome.pairing_id)
     if refusal is not None:
         _raise_refusal(refusal)
     assert result is not None

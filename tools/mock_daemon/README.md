@@ -1,12 +1,13 @@
 # qarness mock daemon
 
 qarness PC 제어 계약의 상대편을 맡는 독립 개발 도구입니다. 브라우저 로그인
-`connect`, 제어 연결 `run`, 장면 선택, 상태 저장과 초기화를 제공합니다.
+과 기기 코드 로그인 `connect`, 같은 PC의 재인증 `--resume`, 제어 연결 `run`,
+장면 선택, 상태 저장과 초기화를 제공합니다.
 
 ```sh
-qarness-mock-daemon connect --server URL [--profile NAME]
+qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--resume]
 qarness-mock-daemon run [--profile NAME] [--transport wss|https]
-qarness-mock-daemon scene [normal|not-ready|old-protocol] [--profile NAME]
+qarness-mock-daemon scene [normal|token-lost|not-ready|old-protocol] [--profile NAME]
 qarness-mock-daemon reset [--profile NAME]
 qarness-mock-daemon --version
 ```
@@ -14,6 +15,14 @@ qarness-mock-daemon --version
 - `connect`는 로컬 시작 페이지를 열어 컨트롤러의 승인을 기다리고, 콜백을 받으면
   `303`으로 S12에 돌려보낸 뒤 토큰을 교환해 등록을 저장합니다. 취소 콜백은 토큰을
   교환하지 않고 끝납니다.
+- `--device-code`는 `/v1/auth/device`에서 받은 검증 주소와 사용자 코드를 터미널에
+  보이고, 기기 코드 원문으로 토큰을 폴링합니다. 폴링 간격은 응답의 `interval`에서
+  시작해 `slow_down`마다 5초 늘립니다. `--resume`은 저장한 등록을
+  `known_registration`으로 다시 인증하고, 새 연결의 토큰 응답을 잃은 뒤에는 저장한
+  요청 ID를 `previous_request_id`로 보냅니다.
+- `token-lost` 장면은 토큰 응답을 받은 것처럼 요청을 보내되 응답을 버립니다. 새
+  연결이면 등록 정보를 지우고 요청 ID를 남기며, `--resume`이면 저장한 값을 그대로
+  둡니다. 이어서 `connect --resume`으로 같은 등록을 다시 인증합니다.
 - `run`은 저장한 자격으로 `session.hello`를 보내고 빈 대조·배정 요청과
   `session.heartbeat` 신호를 이어 보냅니다. 자격은 요청 헤더로만 보내며,
   `accepted: false` 응답에도 연결을 유지합니다. 끊기면 물러섰다 다시 연결하고
@@ -23,7 +32,8 @@ qarness-mock-daemon --version
 - `old-protocol` 장면은 지원하지 않는 프로토콜 버전으로 협상합니다.
 - `--version`은 `mock`을 출력합니다. 프로필 기본값은 `default`이고 PC 이름은 항상
   `모의 · {profile}`입니다.
-- 자격 증명과 로그인 코드는 표준 출력·오류·주소에 쓰지 않습니다.
+- 자격 증명과 콜백 코드·state는 표준 출력·오류·주소에 쓰지 않습니다.
+- 사용자 코드와 검증 주소는 표준 출력에 쓰지만 기기 코드 원문은 출력하지 않습니다.
 
 자체 시험은 표준 라이브러리 `unittest`로 실행합니다.
 

@@ -20,7 +20,14 @@ from pydantic import (
 )
 
 from backend.app.daemon.domain.errors import InvalidMessageError
-from backend.app.daemon.schema.messages import ContractTime, Isolation, Reason, Token
+from backend.app.daemon.schema.messages import (
+    ContractTime,
+    Isolation,
+    Reason,
+    Token,
+    has_invalid_string,
+    reject_invalid_strings,
+)
 
 _PROTOCOL_VERSION = 1
 _ALLOWED_ENVELOPE_FIELDS = frozenset({
@@ -63,33 +70,13 @@ DaemonState = Literal[
 ]
 
 
-def _has_invalid_string(value: str) -> bool:
-    return '\x00' in value or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
-
-
-def _reject_invalid_strings(value: object) -> None:
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            if _has_invalid_string(item):
-                raise ValueError('Strings cannot contain NUL or unpaired surrogates')
-        elif isinstance(item, dict):
-            for key, nested in item.items():
-                if isinstance(key, str) and _has_invalid_string(key):
-                    raise ValueError('Strings cannot contain NUL or unpaired surrogates')
-                stack.append(nested)
-        elif isinstance(item, (list, tuple)):
-            stack.extend(item)
-
-
 class ControlMessage(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
     @model_validator(mode='before')
     @classmethod
     def validate_strings(cls, data: object) -> object:
-        _reject_invalid_strings(data)
+        reject_invalid_strings(data)
         return data
 
 
@@ -482,8 +469,8 @@ def _decode_json_object(raw: bytes) -> tuple[dict[str, Any], bool]:
     return value, duplicate_keys
 
 
-def _is_token(value: object) -> bool:
-    return isinstance(value, str) and 1 <= len(value) <= 256 and not _has_invalid_string(value)
+def is_token(value: object) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= 256 and not has_invalid_string(value)
 
 
 def _is_int(value: object) -> bool:
@@ -502,9 +489,9 @@ def parse_control_envelope(raw: bytes) -> RawControlEnvelope:
     device_id = data.get('device_id')
     device_epoch = data.get('device_epoch')
     if (
-        not _is_token(op)
-        or not _is_token(request_id)
-        or not _is_token(device_id)
+        not is_token(op)
+        or not is_token(request_id)
+        or not is_token(device_id)
         or not _is_int(device_epoch)
         or not isinstance(device_epoch, int)
         or not 1 <= device_epoch <= 9007199254740991
@@ -541,7 +528,7 @@ def validate_control_request(envelope: RawControlEnvelope) -> ParsedControlReque
             session_id = None
         else:
             session_id = envelope.raw.get('session_id')
-            if not _is_token(session_id):
+            if not is_token(session_id):
                 raise ValueError('The request needs a session_id')
         body = _BODY_MODELS[envelope.op].model_validate(body_raw)
     except ValidationError, ValueError, TypeError, RecursionError:
@@ -582,6 +569,7 @@ __all__ = [
     'StartBody',
     'TaskKey',
     'control_body_hash',
+    'is_token',
     'parse_control_envelope',
     'protocol_version_supported',
     'validate_control_request',

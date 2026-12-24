@@ -48,6 +48,12 @@ class DaemonPairing(Base):
         ),
         CheckConstraint('approved_epoch IS NULL OR approved_epoch >= 0', name='ck_daemon_pairing_approved_epoch'),
         CheckConstraint('epoch IS NULL OR epoch >= 1', name='ck_daemon_pairing_epoch'),
+        CheckConstraint('resume_epoch IS NULL OR resume_epoch >= 1', name='ck_daemon_pairing_resume_epoch'),
+        CheckConstraint(
+            '(resume_owner_id IS NULL AND resume_epoch IS NULL)'
+            " OR (intent = 'resume' AND resume_owner_id IS NOT NULL AND resume_epoch IS NOT NULL)",
+            name='ck_daemon_pairing_resume_reference',
+        ),
         CheckConstraint('poll_interval >= 5', name='ck_daemon_pairing_poll_interval'),
         CheckConstraint('code_hash IS NULL OR octet_length(code_hash) = 32', name='ck_daemon_pairing_code_hash_length'),
         CheckConstraint(
@@ -63,6 +69,18 @@ class DaemonPairing(Base):
             'code_hash',
             unique=True,
             postgresql_where=text('code_hash IS NOT NULL'),
+        ),
+        Index(
+            'uq_daemon_pairing_device_code_hash',
+            'device_code_hash',
+            unique=True,
+            postgresql_where=text('device_code_hash IS NOT NULL'),
+        ),
+        Index(
+            'uq_daemon_pairing_user_code_hash',
+            'user_code_hash',
+            unique=True,
+            postgresql_where=text('user_code_hash IS NOT NULL'),
         ),
         Index('ix_daemon_pairing_expires_at', 'expires_at'),
     )
@@ -83,7 +101,8 @@ class DaemonPairing(Base):
     exchanged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fail_reason: Mapped[str | None] = mapped_column(Text)
     epoch: Mapped[int | None] = mapped_column(Integer)
-    resume_of: Mapped[UUID | None] = mapped_column(ForeignKey('daemon_pairing.id'))
+    resume_owner_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
+    resume_epoch: Mapped[int | None] = mapped_column(Integer)
     redirect_uri: Mapped[str | None] = mapped_column(Text)
     state_value: Mapped[str | None] = mapped_column(Text)
     code_challenge: Mapped[str | None] = mapped_column(Text)
