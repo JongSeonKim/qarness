@@ -11,6 +11,7 @@ import type {
   Batch,
   BatchResult,
   CancelWaiting,
+  Cleanup,
   ContractError,
   ExecutionView,
   Observation,
@@ -1268,6 +1269,104 @@ test('같은 TC의 새 시도는 이전 PC를 알리며 기다리고, 남이 봐
     '/settings/help#exit-unconfirmed',
   )
   expect(within(region).getByRole('button', { name: '실행 취소' })).toBeEnabled()
+})
+
+const cleanupUrl = '*/api/v1/console/runs/:runId/cleanup'
+const startedAt = '2026-12-24T05:03:00Z'
+const cutRun = attempt({ status: 'running', startedAt, exitUnconfirmed: true })
+const cutDetail: Partial<RunDetail> = {
+  exitUnconfirmed: true,
+  daemonConnection: 'offline',
+  deviceName: '모의 · dev',
+  cleanupAllowed: true,
+}
+const cleanupButton = () => screen.findByRole('button', { name: '기록만 중단으로 바꾸기' })
+
+test('기록만 중단으로 바꾸면 확인 창을 거쳐 남긴 증거를 알리고, 종료가 확인되면 경고를 거둔다', async () => {
+  const state = serve([cutRun], cutDetail)
+  const sent: Reason[] = []
+  const cleaned = {
+    runId: cutRun.runId,
+    status: 'aborted' as const,
+    recordedBy: user.id,
+    recordedAt: '2026-12-24T05:20:00Z',
+    reason: null,
+    preservedCount: 0,
+    exitConfirmedAt: null,
+  }
+  server.use(
+    http.post(cleanupUrl, async ({ request }) => {
+      sent.push((await request.json()) as Reason)
+      state.attempts = [aborted('cleanup', { startedAt })]
+      state.details = {
+        deviceName: '모의 · dev',
+        abortActor: user.email,
+        abortReason: null,
+        endedAt: '2026-12-24T05:20:00Z',
+        cleanup: cleaned,
+      }
+      return HttpResponse.json<Cleanup>(cleaned)
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await cleanupButton())
+  const dialog = await screen.findByRole('alertdialog', { name: '기록만 중단으로 바꿀까요?' })
+  expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveFocus()
+  await page.input.click(within(dialog).getByRole('button', { name: '기록만 중단으로 바꾸기' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  expect(sent).toEqual([{ expectedAttemptNo: 1 }])
+  await waitFor(() => expect(title()).toHaveFocus())
+
+  const region = await panel()
+  const box = (await within(region).findByText('기록만 중단으로 바꿨습니다')).closest('[data-slot="alert"]')!
+  expect(box).toHaveClass('bg-warning')
+  expect(box).toHaveTextContent('저장된 증거가 없습니다.')
+  expect(box).not.toHaveTextContent('사유')
+  expect(within(region).getByText('기록 없음')).toBeVisible()
+
+  state.details = { ...state.details, cleanup: { ...cleaned, exitConfirmedAt: '2026-12-24T05:30:00Z' } }
+  refocus()
+  await waitFor(() => expect(box).toHaveClass('bg-muted'))
+  expect(box).toHaveTextContent('종료를 확인했습니다.')
+  expect(box).not.toHaveTextContent('아직 돌고 있을 수 있습니다')
+})
+
+test('쓰기 권한이 없으면 누르라는 문장 없이 버튼을 끄고 사유를 둔다', async () => {
+  serve(
+    [cutRun],
+    { ...cutDetail, cleanupAllowed: false, cleanupDeniedReason: '회차를 변경할 권한이 없습니다.' },
+    { canWrite: false },
+  )
+  show(address)
+  const button = await cleanupButton()
+  expect(button).toBeDisabled()
+  expect(button).toHaveAccessibleDescription('회차를 변경할 권한이 없습니다.')
+  expect(screen.queryByText(/아래 버튼을 누르세요/)).not.toBeInTheDocument()
+})
+
+test.each([
+  ['중단 요청 전', undefined, /멈추려면 「실행 중단」을 누르세요/],
+  [
+    '중단 요청 뒤',
+    { runId: cutRun.runId, phase: 'terminating' as const, exitUnconfirmed: false, pendingEvidence: null },
+    /이미 요청한 중단을 PC에서 진행합니다/,
+  ],
+])('창을 연 사이 PC가 다시 연결되면 거절을 안내한다: %s', async (_, stop, expected) => {
+  const state = serve([cutRun], cutDetail)
+  server.use(
+    http.post(cleanupUrl, () => {
+      state.attempts = [attempt({ status: 'running', startedAt, stop })]
+      state.details = { daemonConnection: 'connected' }
+      return refusal('USE_STOP', 409)
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await cleanupButton())
+  const dialog = await screen.findByRole('alertdialog')
+  await page.input.click(within(dialog).getByRole('button', { name: '기록만 중단으로 바꾸기' }))
+  const notice = await screen.findByText(expected)
+  await waitFor(() => expect(notice.closest('[data-slot="alert"]')).toHaveFocus())
+  expect(screen.queryByRole('button', { name: '기록만 중단으로 바꾸기' })).not.toBeInTheDocument()
 })
 
 describe('증거 창', () => {

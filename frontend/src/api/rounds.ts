@@ -10,6 +10,7 @@ import type {
   CasesAdded,
   ChooseProfile,
   ChosenProfile,
+  Cleanup,
   ExecutionView,
   Reason,
   ReplaceAssignees,
@@ -174,6 +175,16 @@ export function cancelRun(run: string, body: CancelWaiting, key: string) {
 export function stopRun(run: string, body: Reason, key: string) {
   return consoleRequest<StopView>(
     `/runs/${encodeURIComponent(run)}/stop`,
+    'POST',
+    body,
+    AbortSignal.timeout(writeTimeout),
+    key,
+  )
+}
+
+export function cleanUpRun(run: string, body: Reason, key: string) {
+  return consoleRequest<Cleanup>(
+    `/runs/${encodeURIComponent(run)}/cleanup`,
     'POST',
     body,
     AbortSignal.timeout(writeTimeout),

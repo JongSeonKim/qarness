@@ -31,7 +31,7 @@ import {
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
-import { ExitBox } from './run-exit'
+import { CleanedBox, cleanupWhyId, ExitBox } from './run-exit'
 import { HaltDialog } from './run-halt'
 import { type HaltKind, haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { Reason } from './run-parts'
@@ -117,7 +117,12 @@ export function RunPanel({
   }, [attempt.runId, halt])
 
   const freshNotice = haltNotice?.runId === attempt.runId && query.dataUpdatedAt > haltNotice.since ? haltNotice : null
-  const refused = freshNotice ? haltRefusal(freshNotice.kind, freshNotice.code, detail?.attempt.verdict != null) : null
+  const refused = freshNotice
+    ? haltRefusal(freshNotice.kind, freshNotice.code, {
+        judged: detail?.attempt.verdict != null,
+        stopRequested: detail?.attempt.stop != null,
+      })
+    : null
   const noticeShown = !!refused
 
   useEffect(() => {
@@ -167,6 +172,20 @@ export function RunPanel({
       },
     })
   }
+  const cleanupButton = detail && (
+    <ExecuteSlot fallback={title} className="justify-self-start">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disconnected || !detail.cleanupAllowed}
+        aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : disconnected ? connectionNoticeId : undefined}
+        onClick={(event) => openHalt('cleanup', event.currentTarget)}
+      >
+        기록만 중단으로 바꾸기
+      </Button>
+    </ExecuteSlot>
+  )
   const noticeBox = refused && (
     <Alert ref={haltNoticeRef} id="run-halt-notice" tabIndex={-1} variant={refused.tone} className="outline-none">
       <p className="font-medium">{refused.text}</p>
@@ -275,6 +294,7 @@ export function RunPanel({
                 title={title}
                 reread={() => void query.refetch()}
                 haltNotice={noticeBox}
+                cleanupButton={cleanupButton}
               />
             )}
           </>
@@ -324,8 +344,16 @@ function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElemen
   )
 }
 
-/** 머리 상태 줄의 동작 버튼이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
-function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
+/** 머리 상태 줄과 안내 상자의 동작 버튼이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
+function ExecuteSlot({
+  fallback,
+  className = 'ml-auto',
+  children,
+}: {
+  fallback: RefObject<HTMLElement | null>
+  className?: string
+  children: ReactNode
+}) {
   const slot = useRef<HTMLDivElement>(null)
   // Safari에서 버튼이 꺼지며 초점이 먼저 문서로 빠질 수 있어 직전에 초점을 둔 요소를 기억한다.
   const focused = useRef<Element>(null)
@@ -354,7 +382,7 @@ function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement |
   return (
     <div
       ref={slot}
-      className="ml-auto"
+      className={className}
       onFocus={(event) => {
         focused.current = event.target
       }}
@@ -488,6 +516,7 @@ function Body({
   title,
   reread,
   haltNotice,
+  cleanupButton,
 }: {
   detail: RunDetail
   mine: boolean
@@ -496,6 +525,7 @@ function Body({
   title: RefObject<HTMLHeadingElement | null>
   reread: () => void
   haltNotice: ReactNode
+  cleanupButton: ReactNode
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   /** 증거 창에 연 파일이다. 창의 값은 지금 상세에서 읽는다. */
@@ -512,7 +542,7 @@ function Body({
   return (
     <>
       {haltNotice}
-      <Notice detail={detail} mine={mine} />
+      <Notice detail={detail} mine={mine} cleanupButton={cleanupButton} />
       <Verdict detail={detail} />
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
         <TabsList aria-label="실행 상세 보기">
@@ -550,7 +580,7 @@ function Body({
   )
 }
 
-function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
+function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: boolean; cleanupButton: ReactNode }) {
   const { attempt } = detail
   if (attempt.status === 'waiting') {
     const notice = waitNotice(detail, mine)
@@ -565,7 +595,10 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
   if (attempt.status === 'running') {
     const stop = attempt.stop
     const exit = exitNotice(detail, mine)
-    if (exit) return <ExitBox notice={exit} />
+    if (exit) {
+      const denied = detail.cleanupAllowed ? null : detail.cleanupDeniedReason
+      return <ExitBox notice={exit} deniedReason={denied} action={cleanupButton} />
+    }
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
       return (
         <Alert variant="warning">
@@ -612,6 +645,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
     )
   }
   if (attempt.status !== 'aborted') return null
+  if (detail.cleanup) return <CleanedBox detail={detail} record={detail.cleanup} />
   const notice = endNotice(detail, mine)
   return (
     <Alert variant={notice.tone ?? 'danger'}>

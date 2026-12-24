@@ -1,11 +1,12 @@
-// 실행 취소·중단 확인 창이다. 사유와 대상을 확인해 한 번만 요청하고, 거절은 실행 상세가 안내한다.
+// 실행 취소·중단·기록만 바꾸기 확인 창이다. 사유와 대상을 확인해 한 번만 요청하고, 거절은 실행 상세가 안내한다.
 import { useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
-import { cancelRun, stopRun } from '@/api/rounds'
+import { cancelRun, cleanUpRun, stopRun } from '@/api/rounds'
 import type { CancelWaiting, Reason } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
+import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
@@ -13,9 +14,28 @@ import { Textarea } from '@/ui/textarea'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { type HaltKind, haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
+import { deviceParticle } from './run-rules'
 
 const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
 const failedMessage = '요청하지 못했습니다. 다시 시도하세요.'
+
+const copy: Record<HaltKind, { title: string; submit: string; body: string }> = {
+  cancel: {
+    title: '대기 중인 실행을 취소할까요?',
+    submit: '실행 취소',
+    body: '아직 시작하지 않아 단계 기록과 증거가 남지 않습니다. 이 시도는 「취소」로 남습니다.',
+  },
+  stop: {
+    title: '실행을 중단할까요?',
+    submit: '실행 중단',
+    body: 'PC에 중단을 요청합니다. 이미 실행한 내용은 되돌리지 않습니다. 저장한 증거는 남고, 판정 없이 「중단」이 됩니다.',
+  },
+  cleanup: {
+    title: '기록만 중단으로 바꿀까요?',
+    submit: '기록만 중단으로 바꾸기',
+    body: '지금까지 저장한 증거만 남고, PC가 나중에 보내는 결과는 받지 않습니다. 같은 TC의 새 실행은 이전 실행이 끝난 것을 확인한 뒤 시작합니다.',
+  },
+}
 
 export function HaltDialog({
   kind,
@@ -42,6 +62,7 @@ export function HaltDialog({
   /** 같은 요청을 다시 보내면 같은 키를 쓴다. */
   const request = useRef<{ fingerprint: string; key: string } | null>(null)
   const other = target.requesterId !== user
+  const pc = target.deviceName ?? 'PC'
 
   async function submit() {
     if (busy.current) return
@@ -69,7 +90,8 @@ export function HaltDialog({
     setProblem('')
     try {
       if (kind === 'cancel') await cancelRun(target.runId, body, key)
-      else await stopRun(target.runId, body, key)
+      else if (kind === 'stop') await stopRun(target.runId, body, key)
+      else await cleanUpRun(target.runId, body, key)
       if (!active.current || tabUser() !== user) return
       accepted()
     } catch (error) {
@@ -100,11 +122,7 @@ export function HaltDialog({
     }
   }
 
-  const title = kind === 'cancel' ? '대기 중인 실행을 취소할까요?' : '실행을 중단할까요?'
-  const body =
-    kind === 'cancel'
-      ? '아직 시작하지 않아 단계 기록과 증거가 남지 않습니다. 이 시도는 「취소」로 남습니다.'
-      : 'PC에 중단을 요청합니다. 이미 실행한 내용은 되돌리지 않습니다. 저장한 증거는 남고, 판정 없이 「중단」이 됩니다.'
+  const { title, submit: label, body } = copy[kind]
 
   return (
     <Dialog
@@ -117,7 +135,7 @@ export function HaltDialog({
         role="alertdialog"
         aria-describedby={undefined}
         className={
-          kind === 'stop'
+          kind !== 'cancel'
             ? 'max-w-[min(440px,calc(100vw_-_2rem))] [overflow-wrap:anywhere]'
             : '[overflow-wrap:anywhere]'
         }
@@ -141,8 +159,17 @@ export function HaltDialog({
             {target.deviceName ? ` · ${target.deviceName}` : ''}
           </p>
           {other && <p className="text-sm leading-5 font-semibold">{target.requesterName} 님이 실행한 TC입니다.</p>}
+          {kind === 'cleanup' && (
+            <Alert variant="warning" role={undefined}>
+              <p>
+                <strong>프로그램이 PC에서 아직 돌고 있을 수 있습니다.</strong> 이 버튼은 프로그램을 끝내지 않습니다.
+                PC를 쓸 수 있으면 {pc}
+                {deviceParticle(pc)} 다시 시작해 끝내세요. 그 PC의 다른 실행도 멈춥니다.
+              </p>
+            </Alert>
+          )}
           <p className="text-sm leading-5">{body}</p>
-          {kind === 'stop' && (
+          {kind !== 'cancel' && (
             <label>
               사유(선택)
               <Textarea value={reason} readOnly={submitting} onChange={(event) => setReason(event.target.value)} />
@@ -175,7 +202,7 @@ export function HaltDialog({
             className={lockedButtonClass}
             onClick={() => void submit()}
           >
-            {submitting ? '요청 중' : kind === 'cancel' ? '실행 취소' : '실행 중단'}
+            {submitting ? '요청 중' : label}
           </Button>
         </DialogFooter>
       </DialogContent>
