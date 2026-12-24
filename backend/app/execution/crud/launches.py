@@ -4,7 +4,7 @@ from sqlalchemy import false, func, select, update
 
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.rounds import Round, RoundCase
-from backend.app.execution.model.runs import Closure, Job, Run
+from backend.app.execution.model.runs import Closure, Job, Run, Stop
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -35,6 +35,8 @@ def offer_query(
         .join(Run, Run.id == Job.run_id)
         .join(RoundCase, RoundCase.id == Run.case_id)
         .join(Round, Round.id == RoundCase.round_id)
+        .outerjoin(Stop, Stop.run_id == Run.id)
+        .outerjoin(Closure, Closure.run_id == Run.id)
         .where(
             Job.owner_id == owner_id,
             Job.id == job_id,
@@ -56,6 +58,8 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         Job.spec_fingerprint,
         Assignment.no,
         Assignment.profile_id,
+        Assignment.device_id,
+        Assignment.generation,
         Assignment.provider,
         Assignment.requested_model,
         Assignment.start_request_id,
@@ -67,7 +71,9 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         Assignment.wait_reason,
         Assignment.result_seq,
         Assignment.result_hash,
+        Assignment.result,
         Assignment.closed_at,
+        Assignment.closed_by,
         Launch.id.label('launch_id'),
         Launch.started_at,
         Launch.cli_version,
@@ -75,6 +81,11 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         Run.requester_id,
         Round.id.label('round_id'),
         Round.project_id,
+        Stop.run_id.label('stop_run_id'),
+        Stop.actor_id.label('stop_actor_id'),
+        Stop.reason.label('stop_reason'),
+        Stop.received_at.label('stop_received_at'),
+        Closure.cause.label('run_cause'),
         owner_id=owner_id,
         generation=generation,
         job_id=job_id,
@@ -144,7 +155,15 @@ async def start_run(db: AsyncSession, run_id: UUID) -> int:
     return version
 
 
-async def abort_run(db: AsyncSession, run_id: UUID, *, cause: str, now: datetime) -> int:
+async def abort_run(
+    db: AsyncSession,
+    run_id: UUID,
+    *,
+    cause: str,
+    now: datetime,
+    actor_id: UUID | None = None,
+    reason: str | None = None,
+) -> int:
     """End the run without a verdict, record why, and return its new version."""
     version = await db.scalar(
         update(Run)
@@ -153,7 +172,7 @@ async def abort_run(db: AsyncSession, run_id: UUID, *, cause: str, now: datetime
         .returning(Run.version)
     )
     assert version is not None
-    db.add(Closure(run_id=run_id, at=now, cause=cause))
+    db.add(Closure(run_id=run_id, at=now, cause=cause, actor_id=actor_id, reason=reason))
     await db.flush()
     return version
 

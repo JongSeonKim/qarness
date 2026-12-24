@@ -82,6 +82,8 @@ def abort_cause(state: str, reason: str | None, *, foreign: bool, mismatched: bo
         return 'output_invalid'
     if mismatched:
         return 'model_mismatch'
+    if state in ('start_unknown', 'outcome_unknown'):
+        return 'outcome_unknown'
     if state == 'succeeded':
         return None if answered else 'output_invalid'
     if state == 'timed_out':
@@ -126,7 +128,18 @@ def judge(
     usable = usable_output(producer=producer, assigned_provider=assigned_provider, valid_output=valid_output)
     if stop_requested:
         return Judgment(cause='human_stop')
-    cause = abort_cause(state, reason, foreign=foreign, mismatched=other_model, answered=usable)
-    if cause is not None:
-        return Judgment(cause=cause)
-    return Judgment(verdict=verdict, verdict_reason=summary)
+    if foreign:
+        return Judgment(cause='output_invalid')
+    if other_model:
+        return Judgment(cause='model_mismatch')
+    if state in ('start_unknown', 'outcome_unknown'):
+        return Judgment(cause='outcome_unknown')
+    if state == 'succeeded':
+        if not usable:
+            return Judgment(cause='output_invalid')
+        return Judgment(verdict=verdict, verdict_reason=summary)
+    if state == 'timed_out':
+        return Judgment(cause='timeout')
+    if reason is not None and reason in _RAN_CAUSES:
+        return Judgment(cause=reason)
+    return Judgment(cause='worker_error')

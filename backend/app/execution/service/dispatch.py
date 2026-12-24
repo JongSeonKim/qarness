@@ -243,7 +243,7 @@ async def return_unstarted(
     await dispatch_crud.lock_rounds(db, sorted({row.round_id for row in found}))
     changes: list[RunChange] = []
     for row in await dispatch_crud.open_offers(db, owner_id, before=before, job_id=job_id):
-        await dispatch_crud.close_assignment(db, row.id, row.no, now)
+        await dispatch_crud.close_assignment(db, row.id, row.no, now, closed_by='server')
         if row.role == 'tc' and row.status != 'waiting':
             continue
         await dispatch_crud.set_job(db, row.id, state='queued', wait_reason=None)

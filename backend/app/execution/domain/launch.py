@@ -27,8 +27,8 @@ class StartRequest:
     # The PC named the offer that is open now, under this registration.
     current: bool
     same_specification: bool
-    # The run is over although the offer is still open.
-    run_ended: bool
+    # A stop was requested or the run ended by cancelling it before it started.
+    cancel_requested: bool
     previous: Decision | None
     # The PC has since reported on the started work, so it has the answer it would ask for again.
     reported: bool
@@ -51,9 +51,11 @@ def judge_start(request: StartRequest) -> StartOutcome:
     if previous is not None:
         if previous.denial is not None:
             return previous.denial
+        if request.cancel_requested:
+            return 'canceled'
         repeated = previous.request_id == request.request_id and not request.reported
         return 'granted' if repeated else 'already_granted'
-    if request.run_ended:
+    if request.cancel_requested:
         return 'canceled'
     if not request.capable:
         return 'capability_missing'

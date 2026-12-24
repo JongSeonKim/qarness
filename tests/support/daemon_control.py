@@ -154,6 +154,24 @@ class WebSocketClient:
             return WebSocketClosed(message['code'])
         return WebSocketClosed(1006)
 
+    async def receive(self, timeout: float = 5.0) -> dict[str, object]:
+        """Read the next server-initiated control frame."""
+        message = await self._next(timeout=timeout)
+        if message['type'] == 'websocket.send':
+            return json.loads(message['text'])
+        if message['type'] == 'websocket.close':
+            self._closed = True
+            await self._finish()
+            return {'closed': message['code']}
+        raise AssertionError(f'unexpected WebSocket event {message["type"]}')
+
+    def reply(self, payload: dict[str, object]) -> None:
+        """Send a control frame that expects no answer, such as a response to tasks.cancel."""
+        self._incoming.put_nowait({
+            'type': 'websocket.receive',
+            'text': json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
+        })
+
     def bearer_headers(self, token: str) -> dict[str, str]:
         return {'Authorization': f'Bearer {token}'}
 

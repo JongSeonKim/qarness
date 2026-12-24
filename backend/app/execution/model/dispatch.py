@@ -31,6 +31,7 @@ class Assignment(Base):
             "(start_request_id IS NOT NULL AND start_decision = 'denied' AND start_reason IS NOT NULL)",
             name='ck_assignment_start',
         ),
+        CheckConstraint("closed_by IS NULL OR closed_by IN ('result','server')", name='ck_assignment_closed_by'),
         Index('uq_assignment_open', 'job_id', unique=True, postgresql_where=text('closed_at IS NULL')),
     )
     job_id: Mapped[UUID] = mapped_column(ForeignKey('job.id'), primary_key=True)
@@ -61,6 +62,8 @@ class Assignment(Base):
     result: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
     result_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What closed it: its accepted result or the server withdrawing it.
+    closed_by: Mapped[str | None] = mapped_column(Text)
 
 
 class Occupancy(Base):

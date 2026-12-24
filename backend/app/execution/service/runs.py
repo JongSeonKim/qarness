@@ -11,6 +11,7 @@ from backend.app.catalog.service import test_cases
 from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import runs as runs_crud
 from backend.app.execution.domain import evidence, job_spec, results
+from backend.app.execution.domain import stop as stop_rules
 from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.runs import OPEN_STATUSES as OPEN_STATUSES
 from backend.app.execution.domain.runs import Latest as Latest
@@ -52,6 +53,11 @@ class Attempt:
     offer_wait_reason: str | None
     # The provider of the TC profile the attempt was accepted with.
     tc_provider: str
+    launch_granted: bool
+    stop_requested: bool
+    stop_received: bool
+    stored_termination: str | None
+    pending_files: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,12 +116,17 @@ class Observation:
 class Record:
     """What one run keeps beyond what the list of attempts says."""
 
+    run_id: UUID
+    run_status: Status
     tc_revision: int
     step_titles: tuple[tuple[int, str], ...]
     # The requested profile of each role, as stored at acceptance.
     profiles: dict[str, dict[str, object] | None]
     offer: Offer | None
     launch_id: UUID | None
+    stop_requested: bool
+    stop_received: bool
+    stored_result: dict[str, object] | None
     ended_at: datetime | None
     # The person who ended it and what they wrote; neither when the PC or the server did.
     ended_by: UUID | None
@@ -282,6 +293,11 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
                 wait_reason=row.wait_reason,
                 offer_wait_reason=row.offer_wait_reason,
                 tc_provider=row.tc_provider,
+                launch_granted=row.launch_id is not None,
+                stop_requested=row.stop_run_id is not None,
+                stop_received=row.stop_received_at is not None,
+                stored_termination=row.stored_termination,
+                pending_files=row.pending_files or 0,
             )
         )
     return found
@@ -307,6 +323,8 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
             )
         )
     return Record(
+        run_id=run_id,
+        run_status=cast('Status', row.run_status),
         tc_revision=row.tc_revision,
         step_titles=tuple((cast('int', step['stepNo']), str(step['title'])) for step in row.steps),
         profiles=await runs_crud.run_profiles(db, run_id),
@@ -326,6 +344,9 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
             reasoning_effort=offer.reasoning_effort,
         ),
         launch_id=row.launch_id,
+        stop_requested=row.stop_run_id is not None,
+        stop_received=row.stop_received_at is not None,
+        stored_result=offer.result if offer is not None else None,
         ended_at=row.ended_at,
         ended_by=row.actor_id,
         end_reason=row.reason,
@@ -355,4 +376,144 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
             for seen in await runs_crud.observations(db, row.job_id)
         ),
         pending_evidence=await runs_crud.count_files(db, row.job_id, results.FILES_PENDING),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StopDisplay:
+    """What a stop view shows at read time."""
+
+    run_id: UUID
+    phase: stop_rules.StopPhase
+    exit_unconfirmed: bool
+    pending_evidence: int | None
+
+
+def _termination(result: dict[str, object] | None) -> str | None:
+    if not isinstance(result, dict):
+        return None
+    termination = result.get('termination')
+    return termination if isinstance(termination, str) else None
+
+
+def stop_display(
+    *,
+    run_id: UUID,
+    run_status: str,
+    granted: bool,
+    stop_requested: bool,
+    received: bool,
+    connection: str,
+    termination: str | None,
+    pending_count: int,
+) -> StopDisplay | None:
+    """The stop view of one attempt, or nothing when no stop was requested."""
+    if not stop_requested:
+        return None
+    ended = run_status in ('recorded', 'aborted')
+    return StopDisplay(
+        run_id=run_id,
+        phase=stop_rules.phase(
+            run_ended=ended,
+            received=received,
+            connection=connection,
+            termination=termination,
+            later_confirmed=False,
+        ),
+        exit_unconfirmed=stop_rules.exit_unconfirmed(
+            run_status=run_status,
+            granted=granted,
+            connection=connection,
+            termination=termination,
+            later_confirmed=False,
+        ),
+        pending_evidence=stop_rules.pending_evidence(
+            run_ended=ended,
+            stop_requested=True,
+            has_result=termination is not None,
+            count=pending_count,
+        ),
+    )
+
+
+def stop_view_for_attempt(attempt: Attempt, connection: str) -> StopDisplay | None:
+    return stop_display(
+        run_id=attempt.run_id,
+        run_status=attempt.status,
+        granted=attempt.launch_granted,
+        stop_requested=attempt.stop_requested,
+        received=attempt.stop_received,
+        connection=connection,
+        termination=attempt.stored_termination,
+        pending_count=attempt.pending_files,
+    )
+
+
+def exit_unconfirmed_for_attempt(attempt: Attempt, connection: str) -> bool:
+    return stop_rules.exit_unconfirmed(
+        run_status=attempt.status,
+        granted=attempt.launch_granted,
+        connection=connection,
+        termination=attempt.stored_termination,
+        later_confirmed=False,
+    )
+
+
+def stop_view_for_record(record: Record, connection: str) -> StopDisplay | None:
+    termination = _termination(record.stored_result)
+    return stop_display(
+        run_id=record.run_id,
+        run_status=record.run_status,
+        granted=record.launch_id is not None,
+        stop_requested=record.stop_requested,
+        received=record.stop_received,
+        connection=connection,
+        termination=termination,
+        pending_count=record.pending_evidence,
+    )
+
+
+def exit_unconfirmed_for_record(record: Record, connection: str) -> bool:
+    return stop_rules.exit_unconfirmed(
+        run_status=record.run_status,
+        granted=record.launch_id is not None,
+        connection=connection,
+        termination=_termination(record.stored_result),
+        later_confirmed=False,
+    )
+
+
+def pending_evidence_for_record(record: Record) -> int | None:
+    if record.run_status in ('recorded', 'aborted'):
+        return 0
+    return stop_rules.pending_evidence(
+        run_ended=False,
+        stop_requested=record.stop_requested,
+        has_result=_termination(record.stored_result) is not None,
+        count=record.pending_evidence,
+    )
+
+
+def stopping_cause_for_record(record: Record) -> str | None:
+    """RunDetail.abortCause while a stopped run's files are still coming."""
+    if record.run_status != 'running' or not record.stop_requested or record.stored_result is None:
+        return None
+    result = record.stored_result
+    output = result.get('output')
+    parsed = output if isinstance(output, dict) else {}
+    verdict = parsed.get('verdict')
+    summary = parsed.get('summary')
+    valid = (
+        parsed.get('format') == 'qarness.exec-result/1'
+        and verdict in ('PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE')
+        and isinstance(summary, str)
+        and bool(summary)
+    )
+    state = result.get('state')
+    reason = result.get('reason')
+    return stop_rules.stopping_cause(
+        state if isinstance(state, str) else None,
+        reason if isinstance(reason, str) else None,
+        exit_confirmed=_termination(result) == 'confirmed',
+        valid_output=valid,
     )

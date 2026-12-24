@@ -8,7 +8,7 @@ is shown; the reason a PC gave for an end and the specification it was sent are 
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, cast
 
-from backend.app.console.schema.runs import Assignment, Attempt, Observation, RunDetail, RunProfiles, Step
+from backend.app.console.schema.runs import Assignment, Attempt, Observation, RunDetail, RunProfiles, Step, StopView
 from backend.app.execution.service import dispatch, runs
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
@@ -34,6 +34,9 @@ class _Reading:
 
 
 def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
+    link = reading.links.get(item.requester_id)
+    connection = link.connection if link is not None else 'none'
+    stop = runs.stop_view_for_attempt(item, connection)
     shown = Attempt(
         run_id=item.run_id,
         attempt_no=item.attempt_no,
@@ -48,8 +51,16 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         started_at=item.started_at,
         version=item.version,
     )
+    if stop is not None:
+        shown.stop = StopView(
+            run_id=stop.run_id,
+            phase=stop.phase,
+            exit_unconfirmed=stop.exit_unconfirmed,
+            pending_evidence=stop.pending_evidence,
+        )
+    if runs.exit_unconfirmed_for_attempt(item, connection):
+        shown.exit_unconfirmed = True
     if item.status == 'waiting':
-        link = reading.links.get(item.requester_id)
         reason = dispatch.shown_wait_reason(
             assigned=item.offered,
             job_reason=item.wait_reason,
@@ -84,6 +95,7 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
     offer = record.offer
     # The PC of a run that has ended is not followed any more.
     link = reading.links.get(item.requester_id) if offer is not None and item.status in runs.OPEN_STATUSES else None
+    connection = link.connection if link is not None else 'none'
     detail = RunDetail(
         attempt=attempt,
         tc_revision=record.tc_revision,
@@ -100,7 +112,7 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
             for position, (number, title) in enumerate(record.step_titles, start=1)
         ],
         observations=[Observation.model_validate(seen, from_attributes=True) for seen in record.observations],
-        exit_unconfirmed=False,
+        exit_unconfirmed=runs.exit_unconfirmed_for_record(record, connection),
         device_name=offer.device_name if offer else None,
         launch_id=record.launch_id,
         daemon_connection=link.connection if link else 'none',
@@ -108,7 +120,7 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         active_step_id=None,
         cleanup_allowed=False,
         cleanup_denied_reason=_NO_CLEANUP,
-        pending_evidence=record.pending_evidence,
+        pending_evidence=runs.pending_evidence_for_record(record),
         evidence_recovery='idle',
     )
     if offer is not None:
@@ -122,6 +134,10 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         detail.abort_cause = attempt.abort_cause
         detail.abort_actor = ended_by[record.ended_by] if record.ended_by else None
         detail.abort_reason = record.end_reason if record.ended_by else None
+    elif item.status == 'running' and record.stop_requested:
+        cause = runs.stopping_cause_for_record(record)
+        if cause is not None:
+            detail.abort_cause = cast('RunAbortCause', cause)
     return detail
 
 
@@ -138,7 +154,7 @@ async def read(
     ``emails`` has every requester. The queries made do not depend on how many attempts there are.
     """
     selected = next((item for items in found.values() for item in items if item.run_id == run_id), None)
-    followed = {item.requester_id for items in found.values() for item in items if item.status == 'waiting'}
+    followed = {item.requester_id for items in found.values() for item in items if item.status in runs.OPEN_STATUSES}
     if selected is not None and selected.status in runs.OPEN_STATUSES:
         followed.add(selected.requester_id)
     reading = _Reading(emails, await user_daemon.read_links(db, followed, now=now) if followed else {})

@@ -6,7 +6,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
-from backend.app.console.schema.runs import Attempt, RunDetail, RunProfiles
+from backend.app.console.schema.runs import Attempt, RunDetail, RunProfiles, StopView
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.response.contract_error import ContractError
 from backend.common.schema import WireModel, WireOutput
@@ -108,6 +108,28 @@ class BatchResultItem(WireOutput):
 
 class BatchResult(WireOutput):
     items: list[BatchResultItem]
+
+
+class CancelWaiting(WireModel):
+    expected_attempt_no: int = Field(ge=1, strict=True)
+
+
+class WaitingCancelled(WireOutput):
+    run_id: UUID
+    status: Literal['aborted']
+    abort_cause: Literal['waiting_cancelled']
+    ended_at: UtcOutput
+
+
+class Reason(WireModel):
+    expected_attempt_no: int = Field(ge=1, strict=True)
+    reason: Annotated[str, Field(pattern=r'\S')]
+
+    @model_validator(mode='after')
+    def validate_reason(self) -> Reason:
+        if '\x00' in self.reason:
+            raise ValueError('NUL is not allowed')
+        return self
 
 
 class StoredBatch(WireOutput):
@@ -256,4 +278,4 @@ class RoundAssignees(WireOutput):
     version: int
 
 
-RequestResult = RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult
+RequestResult = RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult | WaitingCancelled | StopView

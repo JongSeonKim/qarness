@@ -811,8 +811,9 @@ def upgrade() -> None:
       start_request_id text, start_decision text, start_reason text,
       last_seq bigint, last_progress_hash bytea, daemon_state text, wait_reason text,
       result_seq bigint, result_hash bytea, result jsonb, result_at timestamptz,
-      closed_at timestamptz, PRIMARY KEY(job_id,no),
+      closed_at timestamptz, closed_by text, PRIMARY KEY(job_id,no),
       CONSTRAINT ck_assignment_numbers CHECK(no > 0 AND generation > 0),
+      CONSTRAINT ck_assignment_closed_by CHECK(closed_by IS NULL OR closed_by IN ('result','server')),
       CONSTRAINT ck_assignment_start CHECK(
         (start_decision IS NULL AND start_request_id IS NULL AND start_reason IS NULL) OR
         (start_request_id IS NOT NULL AND start_decision = 'granted' AND start_reason IS NULL) OR
@@ -908,6 +909,13 @@ def upgrade() -> None:
     );
     """)
     op.execute("""
+    CREATE TABLE stop (
+      run_id uuid PRIMARY KEY REFERENCES run(id), actor_id uuid NOT NULL REFERENCES account(id),
+      reason text NOT NULL, requested_at timestamptz NOT NULL, received_at timestamptz,
+      CONSTRAINT ck_stop_reason CHECK(reason ~ '[^[:space:]]')
+    );
+    """)
+    op.execute("""
     CREATE TABLE dispatch_turn (
       owner_id uuid PRIMARY KEY REFERENCES account(id), role text NOT NULL,
       CONSTRAINT ck_dispatch_turn_role CHECK(role IN ('tc','review'))
@@ -980,6 +988,7 @@ def downgrade() -> None:
         'artifact',
         'model_observation',
         'closure',
+        'stop',
         'launch',
         'dispatch_turn',
         'occupancy',

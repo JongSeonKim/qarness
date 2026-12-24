@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from backend.app.execution.model.dispatch import Assignment, DispatchTurn, Occupancy
 from backend.app.execution.model.rounds import Round, RoundCase
-from backend.app.execution.model.runs import Job, Run, RunProfile, Snapshot
+from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, Snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -161,7 +161,12 @@ async def open_offers(
         .join(Run, Run.id == Job.run_id)
         .join(RoundCase, RoundCase.id == Run.case_id)
         .join(Round, Round.id == RoundCase.round_id)
-        .where(Job.owner_id == owner_id, Job.state == 'assigned', Assignment.closed_at.is_(None))
+        .outerjoin(Closure, Closure.run_id == Run.id)
+        .where(
+            Job.owner_id == owner_id,
+            or_(Job.state == 'assigned', Closure.cause == 'waiting_cancelled'),
+            Assignment.closed_at.is_(None),
+        )
         .order_by(Run.id)
     )
     if before is not None:
@@ -171,8 +176,12 @@ async def open_offers(
     return (await db.execute(query)).all()
 
 
-async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
-    await db.execute(update(Assignment).where(Assignment.job_id == job_id, Assignment.no == no).values(closed_at=now))
+async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetime, *, closed_by: str) -> None:
+    await db.execute(
+        update(Assignment)
+        .where(Assignment.job_id == job_id, Assignment.no == no)
+        .values(closed_at=now, closed_by=closed_by)
+    )
     await release_occupancy(db, job_id, no, now)
 
 

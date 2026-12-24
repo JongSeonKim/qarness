@@ -15,6 +15,7 @@ from backend.middleware.body_limit_middleware import RequestBodyLimit
 from backend.utils.serializers import MsgSpecJSONResponse
 
 if TYPE_CHECKING:
+    from backend.common.control_connections import ControlConnection, ControlConnections
     from backend.common.recent_requests import RecentRequests
     from backend.database.db import SessionFactory
 
@@ -75,19 +76,30 @@ async def control_websocket(
     factory: CurrentSessionFactory,
 ) -> None:
     token = bearer_token(websocket.headers.get('authorization'))
-    rejection = await control_service.authenticate_websocket(factory, token=token)
-    if rejection is not None:
-        await _deny_websocket(websocket, rejection)
+    authenticated = await control_service.authenticate_websocket(factory, token=token)
+    if isinstance(authenticated, ControlPlainError):
+        await _deny_websocket(websocket, authenticated)
         return
+    credential = authenticated
     await websocket.accept()
+    connections = websocket.app.state.control_connections
+    connection = connections.open(
+        owner_id=credential.owner_id,
+        epoch=credential.epoch,
+        device_id=credential.device_id,
+        send=websocket.send_text,
+    )
     review_dispatch_enabled = websocket.app.state.review_dispatch_enabled
     served: list[str] = []
     close_code: int | None = None
     try:
-        close_code = await _serve_frames(websocket, factory, token=token, served=served)
+        close_code = await _serve_frames(
+            websocket, factory, token=token, served=served, connections=connections, connection=connection
+        )
     except WebSocketDisconnect as exc:
         close_code = exc.code
     finally:
+        connections.close(connection)
         if served and close_code in _NORMAL_CLOSE_CODES:
             await control_service.close_session(
                 factory, token=token, session_id=served[-1], review_dispatch_enabled=review_dispatch_enabled
@@ -95,7 +107,13 @@ async def control_websocket(
 
 
 async def _serve_frames(
-    websocket: WebSocket, factory: SessionFactory, *, token: str | None, served: list[str]
+    websocket: WebSocket,
+    factory: SessionFactory,
+    *,
+    token: str | None,
+    served: list[str],
+    connections: ControlConnections,
+    connection: ControlConnection,
 ) -> int | None:
     """Answer frames until either side ends the connection, and return the code the peer closed with."""
     memory = websocket.app.state.daemon_recent_requests
@@ -111,6 +129,10 @@ async def _serve_frames(
             return None
         text = message.get('text')
         if text is None:
+            continue
+        if await _consume_cancel_response(
+            factory, token=token, connections=connections, connection=connection, text=text
+        ):
             continue
         outcome = await control_service.handle_message(
             factory,
@@ -129,10 +151,31 @@ async def _serve_frames(
             if outcome.session_id is not None:
                 served.append(outcome.session_id)
                 del served[:-1]
-            await websocket.send_text(json.dumps(outcome.payload, ensure_ascii=False, separators=(',', ':')))
+                connections.attach_session(connection, outcome.session_id)
+            await connection.send_text(json.dumps(outcome.payload, ensure_ascii=False, separators=(',', ':')))
         elif isinstance(outcome, ControlClose):
             await websocket.close(code=outcome.code)
             return None
         else:
             await websocket.close(code=1008)
             return None
+
+
+async def _consume_cancel_response(
+    factory: SessionFactory,
+    *,
+    token: str | None,
+    connections: ControlConnections,
+    connection: ControlConnection,
+    text: str,
+) -> bool:
+    try:
+        frame = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(frame, dict) or frame.get('op') != 'tasks.cancel' or 'ok' not in frame:
+        return False
+    ack = connections.take_cancel_response(connection, frame)
+    if ack is not None:
+        await control_service.accept_cancel_ack(factory, token=token, ack=ack)
+    return True

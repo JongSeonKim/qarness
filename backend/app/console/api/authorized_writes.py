@@ -23,7 +23,15 @@ from backend.app.console.schema.daemon_pairing import Approval, DeviceCode
 from backend.app.console.schema.environment import Revoke
 from backend.app.console.schema.profile_settings import ArchiveProfile, CreateProfile, ProviderChange, UpdateProfile
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
-from backend.app.console.schema.rounds import AddCases, Batch, ChooseProfile, ReplaceAssignees, RoundCreate
+from backend.app.console.schema.rounds import (
+    AddCases,
+    Batch,
+    CancelWaiting,
+    ChooseProfile,
+    Reason,
+    ReplaceAssignees,
+    RoundCreate,
+)
 from backend.app.user.security.session import AuthorizedWrite, authorize_write
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
@@ -197,6 +205,36 @@ async def _create_round(
 
 
 RoundWrite = Annotated[AuthorizedWrite[tuple[RoundCreate, str]], Depends(_create_round)]
+
+
+async def _cancel_run(
+    request: Request,
+    factory: CurrentSessionFactory,
+    run_id: UUID,
+    body: CancelWaiting,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[CancelWaiting, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+CancelRunWrite = Annotated[AuthorizedWrite[tuple[CancelWaiting, str]], Depends(_cancel_run)]
+
+
+async def _stop_run(
+    request: Request,
+    factory: CurrentSessionFactory,
+    run_id: UUID,
+    body: Reason,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[Reason, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+StopRunWrite = Annotated[AuthorizedWrite[tuple[Reason, str]], Depends(_stop_run)]
 
 
 async def _add_cases(

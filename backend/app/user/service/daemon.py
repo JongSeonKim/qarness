@@ -1436,6 +1436,12 @@ async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
         raise ContractFailureError('UNAVAILABLE')
 
 
+async def lock_registration(db: AsyncSession, owner_id: UUID) -> int | None:
+    """Lock the owner's current registration after its daemon owner and return its generation."""
+    registration = await daemon_crud.read_latest_registration(db, owner_id, lock=True)
+    return registration.epoch if registration is not None else None
+
+
 async def lock_provider_setting(db: AsyncSession, owner_id: UUID, provider: str) -> daemon_domain.ProviderSetting:
     """Lock the owner's switch for one provider."""
     row = await daemon_crud.read_provider_policy(db, owner_id, provider, lock=True)

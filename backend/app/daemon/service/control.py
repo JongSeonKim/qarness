@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from backend.app.console.service import environment, task_artifacts, task_claims, task_launches
+from backend.app.console.service import environment, run_actions, task_artifacts, task_claims, task_launches
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
@@ -62,6 +62,7 @@ if TYPE_CHECKING:
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
     from backend.app.user.service.daemon import LockedControlCredential
+    from backend.common.control_connections import CancelAck
     from backend.common.recent_requests import RecentRequests
     from backend.core.evidence_uploads import EvidenceUploads
     from backend.database import AsyncSession
@@ -188,7 +189,9 @@ def _validated_request(envelope: RawControlEnvelope) -> ParsedControlRequest | N
         return None
 
 
-async def authenticate_websocket(factory: SessionFactory, *, token: object) -> ControlPlainError | None:
+async def authenticate_websocket(
+    factory: SessionFactory, *, token: object
+) -> user_daemon.ControlCredential | ControlPlainError:
     """Reject a control WebSocket upgrade before accepting the connection."""
     now = user_daemon.now_utc()
     async with request_transaction(factory) as db:
@@ -197,7 +200,25 @@ async def authenticate_websocket(factory: SessionFactory, *, token: object) -> C
             return ControlPlainError(401, 'auth_expired', False)
         if fault := credential.fault(now):
             return ControlPlainError(401, fault, False)
-    return None
+    return credential
+
+
+async def accept_cancel_ack(factory: SessionFactory, *, token: object, ack: CancelAck) -> None:
+    """Apply one tasks.cancel response frame; the connection is gone on failure, so only log the type."""
+    try:
+        await run_actions.acknowledge_cancel(
+            factory,
+            token=token,
+            device_id=ack.device_id,
+            device_epoch=ack.generation,
+            owner_id=ack.owner_id,
+            generation=ack.generation,
+            job_id=ack.job_id,
+            run_id=ack.run_id,
+            assignment_no=ack.assignment_no,
+        )
+    except Exception as exc:
+        log.warning('A tasks.cancel acknowledgement was not applied: {}', type(exc).__name__)
 
 
 async def _handle_envelope(
@@ -666,6 +687,7 @@ async def _handle_reconcile(
         locked.epoch,
         [(task.task_id, task.attempt_id, task.dispatch_gen) for task in held.held],
         held_ids=held.held_task_ids,
+        now=locked.now,
     )
     await user_daemon.mark_reconciled(db, locked.owner_id, locked.epoch, now=locked.now)
     body: dict[str, object] = {
@@ -676,10 +698,10 @@ async def _handle_reconcile(
                 'dispatch_gen': item.key.assignment_no,
                 'start_request_id': item.start_request_id,
                 'start_decision': item.start_decision,
-                # No run can be cancelled yet.
-                'cancel_requested': False,
+                'cancel_requested': item.cancel_requested,
                 'accepted_result_seq': item.accepted_result_seq,
             }
+            | ({'resolved': True} if item.resolved else {})
             for item in decisions
         ],
         'missing': [_missing_task(item) for item in missing],

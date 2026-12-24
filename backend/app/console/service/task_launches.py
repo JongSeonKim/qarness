@@ -90,7 +90,7 @@ async def report_progress(
     key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
-    outcome, changes = await launches.report_progress(db, owner_id, generation, key, report)
+    outcome, changes = await launches.report_progress(db, owner_id, generation, key, report, now=now)
     await task_claims.signal(db, changes, now)
     return outcome
 
@@ -125,10 +125,11 @@ async def reconcile(
     named: Sequence[tuple[str, str, int]],
     *,
     held_ids: Collection[str],
+    now: datetime,
 ) -> tuple[list[Held], list[Missing]]:
     """What was decided about what the PC holds, and what it was offered and does not hold."""
     keys = [key for item in named if (key := offer_key(item)) is not None]
-    held = await launches.reconcile(db, owner_id, generation, keys)
+    held = await launches.reconcile(db, owner_id, generation, keys, held_ids=held_ids, now=now)
     return held, await launches.missing(db, owner_id, generation, held=held_ids)
 
 
