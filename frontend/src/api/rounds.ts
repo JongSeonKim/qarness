@@ -4,13 +4,18 @@ import { withAccessBlocked } from './access-blocked'
 import { AccountError, consoleRequest } from './accounts'
 import type {
   AddCases,
+  Batch,
+  BatchResult,
   CasesAdded,
+  ChooseProfile,
+  ChosenProfile,
   ExecutionView,
   ReplaceAssignees,
   RoundAssignees,
   RoundCreate,
   RoundCreated,
   RoundOptions,
+  RoundView,
 } from './schema.gen'
 
 export const roundKey = (user: string, project: string) => ['rounds', user, project] as const
@@ -41,10 +46,26 @@ export function roundList(user: string, project: string, q: string) {
     retry: false,
   })
 }
+/** 실시간 신호가 없는 동안 상세를 다시 읽는 간격이다. 대기·실행 중인 시도가 있으면 더 자주 읽는다. */
+const activeInterval = 5_000
+const openInterval = 15_000
+
+export type RoundDetailRow = RoundView & { canWriteRounds: boolean }
+
 export function detail(user: string, project: string, no: string, id?: string) {
-  return queryOptions({
+  return queryOptions<RoundDetailRow>({
     queryKey: [...roundKey(user, project), 'detail', no, id],
     retry: false,
+    refetchOnWindowFocus: 'always',
+    // 확정과 권한 회수도 다시 읽어야 알 수 있으므로 확정 전에는 계속 읽는다.
+    refetchInterval: (query) => {
+      const row = query.state.data
+      if (!row || row.phase === 'finalized') return false
+      const active = row.cases?.some((item) =>
+        item.attempts.some((attempt) => attempt.status === 'waiting' || attempt.status === 'running'),
+      )
+      return active ? activeInterval : openInterval
+    },
     queryFn: withAccessBlocked(async ({ signal }) => {
       if (!/^[1-9]\d*$/.test(no)) throw new AccountError('NOT_FOUND', 0)
       const key = id ?? (await list(project, no, signal)).rounds.find((row) => String(row.roundNo) === no)?.roundId
@@ -73,4 +94,38 @@ export function modifyRound(round: string, body: AddCases | ReplaceAssignees, ke
   return 'tcIds' in body
     ? consoleRequest<CasesAdded>(path + '/cases', 'POST', body, undefined, key)
     : consoleRequest<RoundAssignees>(path + '/assignees', 'PUT', body, undefined, key)
+}
+
+/** 일괄 접수는 TC마다 따로 저장하므로 다른 저장보다 오래 기다린다. */
+const runTimeout = 30_000
+const writeTimeout = 10_000
+
+export function requestRuns(round: string, body: Batch, key: string) {
+  return consoleRequest<BatchResult>(
+    `/rounds/${encodeURIComponent(round)}/runs`,
+    'POST',
+    body,
+    AbortSignal.timeout(runTimeout),
+    key,
+  )
+}
+
+/** 같은 요청 키로 처리한 결과다. 서버에 남지 않았으면 NOT_FOUND다. */
+export function requestResult(key: string) {
+  return consoleRequest<BatchResult>(
+    `/me/requests/${encodeURIComponent(key)}`,
+    'GET',
+    undefined,
+    AbortSignal.timeout(writeTimeout),
+  )
+}
+
+export function chooseRunProfile(round: string, body: ChooseProfile, key: string) {
+  return consoleRequest<ChosenProfile>(
+    `/rounds/${encodeURIComponent(round)}/my-profiles/tc`,
+    'PUT',
+    body,
+    AbortSignal.timeout(writeTimeout),
+    key,
+  )
 }

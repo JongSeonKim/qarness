@@ -1,0 +1,216 @@
+// 일괄 실행 접수를 보내고 결과를 안내로 바꾼다. 화면을 옮겨도 결과를 잃지 않게 계정·회차별로 쿼리 캐시에 둔다.
+// 계정이 바뀌면 캐시와 함께 사라진다.
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+
+import { AccountError, tabUser } from '@/api/accounts'
+import { environmentQuery } from '@/api/daemon'
+import { requestResult, requestRuns, roundKey, uncertain } from '@/api/rounds'
+import type { Batch, BatchResultItem } from '@/api/schema.gen'
+import type { EnvironmentLink } from '@/domain/environment'
+
+import {
+  connectionBlock,
+  environmentRefusals,
+  frozenNotice,
+  itemReason,
+  noChange,
+  profileRefusals,
+  type RejectedProfile,
+} from './run-rules'
+
+export interface RunRequest {
+  roundId: string
+  projectId: string
+  key: string
+  body: Batch
+  tcKeys: Record<string, string>
+  profile: RejectedProfile
+  accountTargets: string[]
+}
+
+export interface RejectedGroup {
+  keys: string[]
+  text: string
+  link: EnvironmentLink | null
+  code: string
+}
+
+/** 표 위에 사용자가 닫을 때까지 남는 안내다. */
+export interface RunNotice {
+  title: string
+  groups: RejectedGroup[]
+}
+
+export interface RunState {
+  selected: string[]
+  /** 접수 결과를 아직 모르는 요청이다. */
+  pending: RunRequest | null
+  sending: boolean
+  notice: RunNotice | null
+}
+
+export type RunOutcome =
+  | { kind: 'settled'; items: BatchResultItem[] }
+  | { kind: 'unknown' }
+  | { kind: 'refused'; code: string; status: number }
+
+const empty: RunState = { selected: [], pending: null, sending: false, notice: null }
+const runKey = (user: string, round: string) => ['run-request', user, round] as const
+
+export function updateRunState(client: QueryClient, user: string, round: string, change: Partial<RunState>) {
+  if (tabUser() !== user) return
+  client.setQueryDefaults(['run-request'], { gcTime: Infinity })
+  client.setQueryData<RunState>(runKey(user, round), (current) => ({ ...(current ?? empty), ...change }))
+}
+
+export function useRunState(user: string, round: string) {
+  const client = useQueryClient()
+  const { data } = useQuery<RunState>({
+    queryKey: runKey(user, round),
+    queryFn: () => client.getQueryData<RunState>(runKey(user, round)) ?? empty,
+    enabled: false,
+    gcTime: Infinity,
+  })
+  const state = data ?? empty
+  return {
+    ...state,
+    update: (change: Partial<RunState>) => updateRunState(client, user, round, change),
+  }
+}
+
+function settled(items: BatchResultItem[]) {
+  return items.every((item) => item.state !== 'pending')
+}
+
+/** 남아 있는 결과만 돌려준다. 읽지 못하거나 미결이 있으면 결과를 모르는 것이다. */
+async function recorded(key: string) {
+  try {
+    const result = await requestResult(key)
+    return settled(result.items) ? result.items : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 요청을 보낸다. `resend`는 결과를 모르는 요청을 같은 키와 본문으로 다시 보내는 것이다.
+ * 결과를 모르면 처리한 결과를 한 번 묻고, 그래도 모르면 `pending`에 남긴다. 새 키로는 다시 보내지 않는다.
+ */
+export async function sendRun(
+  client: QueryClient,
+  user: string,
+  request: RunRequest,
+  resend = false,
+): Promise<RunOutcome> {
+  const set = (change: Partial<RunState>) => updateRunState(client, user, request.roundId, change)
+  const reread = () => void client.invalidateQueries({ queryKey: roundKey(user, request.projectId) })
+  set({ pending: request, sending: true, notice: null })
+  let outcome: RunOutcome
+  try {
+    const { items } = await requestRuns(request.roundId, request.body, request.key)
+    outcome = settled(items) ? { kind: 'settled', items } : { kind: 'unknown' }
+  } catch (error) {
+    // 다시 보낸 요청이 로그인·권한·빈도로 거절되면 처음 요청이 어떻게 됐는지는 여전히 모른다.
+    const stillUnknown =
+      uncertain(error) || (resend && error instanceof AccountError && [401, 403, 429].includes(error.status))
+    if (stillUnknown) {
+      const items = tabUser() === user ? await recorded(request.key) : null
+      outcome = items ? { kind: 'settled', items } : { kind: 'unknown' }
+    } else {
+      const refusal = error as AccountError
+      outcome = { kind: 'refused', code: refusal.code, status: refusal.status }
+    }
+  }
+  set({ pending: outcome.kind === 'unknown' ? request : null, sending: false })
+  reread()
+  if (outcome.kind === 'refused' && profileRefusals.has(outcome.code)) rereadEnvironment(client, user)
+  return outcome
+}
+
+/** 프로필 때문에 거절되면 다음 주기를 기다리지 않고 실행 환경을 다시 읽는다. */
+export function rereadEnvironment(client: QueryClient, user: string) {
+  if (tabUser() === user) void client.invalidateQueries({ queryKey: environmentQuery(user).queryKey })
+}
+
+/** 거절을 받은 뒤의 PC 상태다. 읽지 못하면 없다. */
+export async function freshEnvironment(client: QueryClient, user: string) {
+  try {
+    return await client.fetchQuery({ ...environmentQuery(user), staleTime: 0 })
+  } catch {
+    return undefined
+  }
+}
+
+/** 지금 선택에 `ids`를 더한다. 거절된 TC는 선택해 둔다. */
+function keptSelection(client: QueryClient, user: string, round: string, ids: string[]) {
+  const current = client.getQueryData<RunState>(runKey(user, round))?.selected ?? []
+  return [...new Set([...current, ...ids])]
+}
+
+/** 접수한 TC는 선택에서 빼고, 추가하지 못한 TC는 선택해 둔 채 사유를 안내한다. */
+export async function presentResult(client: QueryClient, user: string, request: RunRequest, items: BatchResultItem[]) {
+  const accepted = items.filter((item) => item.state === 'accepted')
+  const rejected = items.filter((item) => item.state === 'rejected')
+  const taken = new Set(accepted.map((item) => item.tcId))
+  const selected = keptSelection(
+    client,
+    user,
+    request.roundId,
+    rejected.map((item) => item.tcId),
+  ).filter((id) => !taken.has(id))
+  if (!rejected.length) {
+    updateRunState(client, user, request.roundId, { selected, notice: null })
+    if (tabUser() === user) toast(`실행 ${accepted.length}건을 대기열에 추가했습니다.`)
+    return
+  }
+  const view = rejected.some((item) => environmentRefusals.has(item.error!.code))
+    ? await freshEnvironment(client, user)
+    : undefined
+  const current = view ? connectionBlock(view) : null
+  const groups: RejectedGroup[] = []
+  for (const item of rejected) {
+    const code = item.error!.code
+    const reason = itemReason(code, request.profile, request.accountTargets, current)
+    const key = request.tcKeys[item.tcId] ?? item.tcId
+    const group = groups.find((other) => other.text === reason.text)
+    if (group) group.keys.push(key)
+    else groups.push({ keys: [key], text: reason.text, link: reason.link, code })
+  }
+  const title = accepted.length
+    ? `실행 ${accepted.length}건을 대기열에 추가했습니다. ${rejected.length}건은 추가하지 못했습니다.`
+    : `실행 ${rejected.length}건을 대기열에 추가하지 못했습니다.`
+  updateRunState(client, user, request.roundId, { selected, notice: { title, groups } })
+}
+
+/** 확인 창 없이 결과를 받은 요청의 거절이다. 회차는 그대로 두고 표 위에서 알린다. */
+export function presentRefusal(client: QueryClient, user: string, request: RunRequest, code: string) {
+  const title =
+    code === 'PROFILE_CHANGED' || code === 'PROFILE_REQUIRED'
+      ? '그사이 프로필이나 모델이 바뀌었습니다. 확인하고 다시 실행하세요.'
+      : code === 'PROFILE_UNAVAILABLE'
+        ? '이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」을 확인한 뒤 다시 실행하세요.'
+        : code === 'ROUND_FROZEN'
+          ? frozenNotice
+          : code === 'SCOPE_DENIED'
+            ? `실행하지 않았습니다. ${noChange}`
+            : '실행하지 않았습니다. 다시 시도하세요.'
+  updateRunState(client, user, request.roundId, {
+    selected: keptSelection(
+      client,
+      user,
+      request.roundId,
+      request.body.items.map((item) => item.tcId),
+    ),
+    notice: { title, groups: [] },
+  })
+}
+
+/** 확인 창이 아닌 곳에서 보낸 요청의 결과를 알린다. */
+export async function sendAndPresent(client: QueryClient, user: string, request: RunRequest, resend = false) {
+  // 화면이 다시 그려지기 전의 두 번째 누름은 캐시의 값으로 거른다.
+  if (resend && client.getQueryData<RunState>(runKey(user, request.roundId))?.sending) return
+  const outcome = await sendRun(client, user, request, resend)
+  if (outcome.kind === 'settled') await presentResult(client, user, request, outcome.items)
+  else if (outcome.kind === 'refused') presentRefusal(client, user, request, outcome.code)
+}

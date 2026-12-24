@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
 import { createRound, options, roundKey, uncertain } from '@/api/rounds'
-import type { RoundCreate, RoundOptions } from '@/api/schema.gen'
+import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { unknownValue } from '@/domain/environment'
+import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { noWrite } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
@@ -15,11 +17,37 @@ import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
+import { CreateRunDialog } from './create-run-dialog'
 import { Picker } from './picker'
+import { Reason } from './run-parts'
+import { rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
+import {
+  builtinValue,
+  chosenProfile,
+  connectionBlock,
+  hasOtherProfile,
+  profileBlock,
+  profileSummary,
+  runProfiles,
+  type SeenProfile,
+  usable,
+  waitSentence,
+} from './run-rules'
 import { Failure, Loading, Refusal, type Scope } from './screen'
 import { toggle } from './search'
 
 type Props = Scope & { q?: string }
+
+/** 회차를 만든 뒤에 보낼 실행이다. */
+interface RunIntent {
+  tcIds: string[]
+  seen: SeenProfile
+}
+interface Create {
+  body: RoundCreate
+  id: string
+  run?: RunIntent
+}
 
 export function NewRound(props: Props) {
   const config = options(props.user, props.project.id)
@@ -62,7 +90,13 @@ function RoundForm({
   }, [])
   const [previous, setPrevious] = useState(data)
   const [removed, setRemoved] = useState<string[]>([])
-  const [retryWrite, setRetryWrite] = useState<{ body: RoundCreate; id: string } | null>(null)
+  const [retryWrite, setRetryWrite] = useState<Create | null>(null)
+  const { view, pending: loadingEnvironment, disconnected } = useEnvironment()
+  const [profile, setProfile] = useState(builtinValue)
+  const choice = profile === builtinValue ? null : profile
+  const [confirming, setConfirming] = useState(false)
+  const createButton = useRef<HTMLButtonElement>(null)
+  const runButton = useRef<HTMLButtonElement>(null)
   const canWrite = data.canWriteRounds
   const [name, setName] = useState('')
   const [version, setVersion] = useState('')
@@ -130,36 +164,66 @@ function RoundForm({
       setMessage('프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.')
     }
   }
+  /** 입력이 모두 있으면 만들 회차다. 빠진 것이 있으면 안내를 켠다. */
+  function newRound(): RoundCreate | null {
+    setAttempted(true)
+    if (!validTargets || !version.trim() || !users.length) return null
+    return {
+      ...(name.trim() ? { name: name.trim() } : {}),
+      sutVersion: version.trim(),
+      assigneeIds: users,
+      tcIds: cases,
+      ...(choice ? { profiles: { tc: choice } } : {}),
+      ...(defaults
+        ? { defaultsRevision: data.defaultsRevision }
+        : { sutUrls: Object.fromEntries(targets.map((t) => [t.key, t.url])) }),
+    }
+  }
+  const writable = () => !composing.current && !submitting.current && !failed && canWrite && tabUser() === user
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (composing.current || submitting.current || failed || !canWrite || tabUser() !== user) return
+    if (!writable()) return
+    const createOnly = (e.nativeEvent as SubmitEvent).submitter === createButton.current
     // 자동 재조회로 바뀐 양식과 무관하게 결과가 불확실한 요청은 그대로 재생한다.
-    let request = retryWrite
+    let request: Create | null = retryWrite && { ...retryWrite, run: createOnly ? undefined : retryWrite.run }
     if (!request) {
-      setAttempted(true)
-      if (!validTargets || !version.trim() || !users.length) return
-      const body: RoundCreate = {
-        ...(name.trim() ? { name: name.trim() } : {}),
-        sutVersion: version.trim(),
-        assigneeIds: users,
-        tcIds: cases,
-        ...(defaults
-          ? { defaultsRevision: data.defaultsRevision }
-          : { sutUrls: Object.fromEntries(targets.map((t) => [t.key, t.url])) }),
-      }
+      const body = newRound()
+      if (!body) return
       request = { body, id: crypto.randomUUID() }
     }
     const focused = document.activeElement
     returnFocus.current = focused instanceof HTMLInputElement && focused.form === e.currentTarget ? focused : null
+    await send(request)
+  }
+  /** 회차를 만든 화면에서 결과를 기다리지 않고 보낸다. 회차 상세가 결과를 이어받는다. */
+  function requestRun(created: RoundCreated, run: RunIntent) {
+    const request = {
+      roundId: created.roundId,
+      projectId: project.id,
+      key: crypto.randomUUID(),
+      body: {
+        expectedProfiles: { tc: run.seen.ref },
+        items: run.tcIds.map((tcId) => ({ tcId, itemKey: crypto.randomUUID(), expectedAttemptNo: 0 })),
+      },
+      tcKeys: Object.fromEntries(data.cases.map((tc) => [tc.tcId, tc.tcKey])),
+      profile: run.seen.rejected,
+      accountTargets: data.accountTargets,
+    }
+    updateRunState(client, user, created.roundId, { selected: run.tcIds })
+    void sendAndPresent(client, user, request)
+  }
+  async function send(request: Create) {
     setRetryWrite(null)
     submitting.current = true
     setPending(true)
     setMessage('')
     try {
       const result = await createRound(project.id, request.body, request.id)
+      // 화면을 떠났으면 실행하지 않는다. 회차는 남아 있어 상세에서 다시 실행할 수 있다.
       if (!active.current || tabUser() !== user) return
       setDirty(false)
       void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
+      if (request.run) requestRun(result, request.run)
       await navigate({
         to: '/rounds/$no',
         params: { no: String(result.roundNo) },
@@ -184,6 +248,9 @@ function RoundForm({
       } else if (error.status === 403) {
         setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
         await refresh()
+      } else if (error.code === 'PROFILE_UNAVAILABLE') {
+        rereadEnvironment(client, user)
+        setMessage('이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」에서 다른 프로필을 고르세요.')
       } else if (error.code === 'INVALID_PAYLOAD') {
         setMessage('입력한 SUT와 버전, 담당자를 확인하세요.')
       } else {
@@ -193,6 +260,40 @@ function RoundForm({
       submitting.current = false
       if (active.current) setPending(false)
     }
+  }
+
+  // 테스트 계정이 필요한 회차는 만들기만 할 수 있다.
+  const needsAccount = data.accountTargets.length > 0
+  const connection = view ? connectionBlock(view) : null
+  const fault = view ? profileBlock(view, choice) : null
+  const others = !!view && hasOtherProfile(view, choice)
+  let runReason: ReactNode = null
+  // 생성 결과를 모르는 동안에는 「다시 시도」로만 보낸다. 새 키로 보내면 회차가 두 번 만들어질 수 있다.
+  let runHeld = pending || failed || !canWrite || !users.length || disconnected || !!retryWrite
+  if (!needsAccount && canWrite && !disconnected && !retryWrite) {
+    if (!view) {
+      runHeld = true
+      runReason = loadingEnvironment ? null : unknownValue
+    } else if (connection) {
+      runHeld = true
+      runReason = (
+        <Reason
+          text={
+            view.connection === 'offline'
+              ? 'PC가 오프라인이라 TC를 실행할 수 없습니다. 회차만 먼저 만들 수 있습니다.'
+              : connection.text
+          }
+          link={connection.link}
+        />
+      )
+    } else if (fault) {
+      runHeld = true
+      const next = others ? ' 「내 회차 프로필」에서 다른 프로필을 고르세요.' : ' 회차만 먼저 만들 수 있습니다.'
+      runReason = <Reason text={fault.text + next} link={fault.link} />
+    } else if (!cases.length) {
+      runHeld = true
+      runReason = '실행할 TC를 고르세요.'
+    } else runReason = waitSentence(view, choice)
   }
   return (
     <form
@@ -221,14 +322,50 @@ function RoundForm({
           </Link>
         </Button>
         <Button
+          ref={createButton}
           type="submit"
+          variant={needsAccount ? 'default' : 'outline'}
           className={lockedButtonClass}
           aria-disabled={pending || failed || !canWrite}
           aria-describedby={!canWrite ? 'write-info' : undefined}
         >
           {pending ? '만드는 중' : '회차 만들기'}
         </Button>
+        {!needsAccount && (
+          <Button
+            ref={runButton}
+            type="button"
+            className={lockedButtonClass}
+            aria-disabled={runHeld || !cases.length}
+            aria-describedby={
+              disconnected
+                ? connectionNoticeId
+                : !canWrite
+                  ? 'write-info'
+                  : retryWrite && !failed
+                    ? 'create-unknown'
+                    : runReason
+                      ? 'run-info'
+                      : undefined
+            }
+            onClick={() => {
+              if (!runHeld && cases.length && writable() && newRound()) setConfirming(true)
+            }}
+          >
+            만들고 실행 ({cases.length})
+          </Button>
+        )}
       </div>
+      {needsAccount && (
+        <p className="muted text-right text-xs">
+          테스트 계정이 필요한 실행은 아직 지원하지 않습니다. 대상: {data.accountTargets.join(', ')}
+        </p>
+      )}
+      {runReason && (
+        <p id="run-info" role="status" className="muted text-right text-xs">
+          {runReason}
+        </p>
+      )}
       {!canWrite && (
         <p role="alert" id="write-info">
           {noWrite}
@@ -238,7 +375,9 @@ function RoundForm({
       {canWrite && message && <p role="alert">{message}</p>}
       {retryWrite && canWrite && !failed && (
         <>
-          <p role="alert">회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
+          <p role="alert" id="create-unknown">
+            회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
+          </p>
           <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
             다시 시도
           </Button>
@@ -393,6 +532,42 @@ function RoundForm({
             ))}
           </div>
         </SectionCard>
+        {view && (
+          <SectionCard>
+            <h2 className="text-sm leading-5 font-semibold">내 회차 프로필</h2>
+            <SelectField className="grid justify-items-start gap-1">
+              TC 실행 프로필
+              <Select
+                disabled={pending || !canWrite}
+                value={profile}
+                onValueChange={(value) => {
+                  edit()
+                  setProfile(value)
+                }}
+              >
+                <SelectTrigger aria-label="TC 실행 프로필" className="w-full max-w-md">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {!chosenProfile(view, choice) && choice && (
+                    <SelectItem value={choice} disabled>
+                      삭제된 프로필
+                    </SelectItem>
+                  )}
+                  {runProfiles(view).map((item) => {
+                    const value = item.kind === 'tc_default' ? builtinValue : item.profileId
+                    return (
+                      <SelectItem key={value} value={value} disabled={!usable(item) && value !== profile}>
+                        {profileSummary(item)}
+                        {!usable(item) && ' · 사용할 수 없음'}
+                      </SelectItem>
+                    )
+                  })}
+                </SelectContent>
+              </Select>
+            </SelectField>
+          </SectionCard>
+        )}
         <Picker
           cases={data.cases}
           categories={data.categories}
@@ -404,6 +579,20 @@ function RoundForm({
           }}
         />
       </fieldset>
+      {confirming && (
+        <CreateRunDialog
+          user={user}
+          choice={choice}
+          cases={data.cases.filter((tc) => cases.includes(tc.tcId))}
+          close={() => setConfirming(false)}
+          restore={() => (runButton.current ?? heading.current)?.focus()}
+          confirm={(run) => {
+            setConfirming(false)
+            const body = newRound()
+            if (body && writable()) void send({ body, id: crypto.randomUUID(), run })
+          }}
+        />
+      )}
     </form>
   )
 }

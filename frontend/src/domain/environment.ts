@@ -26,6 +26,7 @@ export const toneDotClass: Record<EnvironmentTone, string> = {
 export const unknownValue = '확인할 수 없음'
 const defaultNames = { 실행: 'TC 실행 기본', 검토: 'AI 검토 기본' }
 const newRunBlocked = '새 실행 불가'
+const defaultNeedsCheck = '기본 프로필 확인 필요'
 
 type TcReason = NonNullable<EnvironmentView['tcExecution']['reason']>
 type ReviewReadiness = NonNullable<SavedProfile['reviewReadiness']>
@@ -75,10 +76,26 @@ function isolationProblem(view: EnvironmentView) {
   return view.isolation && view.isolation.state !== 'ready' ? view.isolation : null
 }
 
+// 「TC 실행 기본」만의 사유다. 다른 프로필로는 실행할 수 있다.
+const defaultProfileReasons = new Set<TcReason>([
+  'tc_unset',
+  'provider_disabled',
+  'provider_not_installed',
+  'login_required',
+  'role_unsupported',
+  'model_unavailable',
+  'effort_unsupported',
+])
+
 /** 배지와 칩에 올리는 상태다. 연결돼 있어도 새 실행이 막혔으면 막힘을 앞세운다. */
 export function runState(view: EnvironmentView): EnvironmentState {
-  if (view.connection === 'connected' && (isolationProblem(view) || view.tcExecution.state === 'blocked')) {
-    return { label: newRunBlocked, tone: 'warning' }
+  if (view.connection === 'connected') {
+    if (isolationProblem(view)) return { label: newRunBlocked, tone: 'warning' }
+    const { state, reason } = view.tcExecution
+    if (state === 'blocked') {
+      const label = reason && defaultProfileReasons.has(reason) ? defaultNeedsCheck : newRunBlocked
+      return { label, tone: 'warning' }
+    }
   }
   return connectionState(view)
 }
