@@ -244,7 +244,10 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       } else if (current.type === 'confirm' && (code === 'STALE_REVISION' || code === 'ACCOUNT_DISABLED')) {
         await reloadAfterConflict(current)
       } else if (current.type === 'confirm' && code === 'ROUND_ASSIGNEE_REQUIRED') {
-        if ((await reloadRoster()) !== 'session') setIntent({ ...current, rejection: 'assignee' })
+        const reloaded = await reloadRoster()
+        if (reloaded === 'session') return
+        const latest = reloaded?.find((user) => user.userId === current.user.userId)
+        setIntent({ ...current, user: latest ?? current.user, rejection: 'assignee' })
       } else if (code === 'NOT_FOUND') {
         if ((await reloadRoster()) !== 'session') closeAsStale()
       } else if (await handleSessionEnd(code)) {
@@ -469,12 +472,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   <DialogBody className="[overflow-wrap:anywhere] break-keep">
                     <ConfirmDescription intent={intent} />
                     {(rejection === 'changed' || rejection === 'targetDisabled') && (
-                      <p
-                        ref={rejectionMessage}
-                        tabIndex={-1}
-                        role="alert"
-                        className="text-danger-foreground text-xs leading-4"
-                      >
+                      <p ref={rejectionMessage} tabIndex={-1} className="text-danger-foreground text-xs leading-4">
                         {rejection === 'changed'
                           ? confirmMeta[intent.action].changed
                           : '그사이 비활성화된 사용자라 암호를 재설정하지 않았습니다. 재활성화하면 새 임시 암호가 발급됩니다.'}

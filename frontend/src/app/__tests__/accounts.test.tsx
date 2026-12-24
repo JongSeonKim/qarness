@@ -734,8 +734,7 @@ test('암호 재설정이 겹치면 최신 역할을 보여 주고 다시 누를
   expect(bodies).toHaveLength(1)
 
   held.release()
-  const stale = await dialog.findByRole('alert')
-  await waitFor(() => expect(stale).toHaveFocus())
+  await waitFor(() => expect(document.activeElement).toHaveTextContent('그사이'))
   expect(dialog.getByText('reset-target@example.org').closest('p')).toHaveTextContent('관리자')
   expect(bodies).toEqual([{ expectedVersion: 1 }])
   await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'))
@@ -793,7 +792,7 @@ test('암호 재설정 경합 뒤에는 409 이후에 시작한 목록 조회 �
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
   await waitFor(() => expect(listCalls).toBe(3))
-  expect(await dialog.findByRole('alert')).toBeVisible()
+  await waitFor(() => expect(document.activeElement).toHaveTextContent('그사이'))
   const targetLine = dialog.getByText('reset-target@example.org').closest('p')
   expect(targetLine).toHaveTextContent('관리자')
   oldHeld.release()
@@ -826,8 +825,8 @@ test('암호 재설정 경합 뒤 대상이 비활성이면 창에 남아 더 �
     http.post(endpoint(`/users/${memberId}/temporary-password`), () => {
       posts += 1
       return HttpResponse.json<ContractError>(
-        { code: 'STALE_REVISION', reason: 'stale', retryable: false },
-        { status: 409 },
+        { code: 'ACCOUNT_DISABLED', reason: 'disabled', retryable: false },
+        { status: 403 },
       )
     }),
   )
@@ -839,7 +838,7 @@ test('암호 재설정 경합 뒤 대상이 비활성이면 창에 남아 더 �
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
-  expect(await dialog.findByRole('alert')).toBeVisible()
+  await waitFor(() => expect(document.activeElement).toHaveTextContent('그사이'))
   expect(dialog.getByRole('button', { name: '암호 재설정' })).toBeDisabled()
   await input.click(dialog.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -1324,8 +1323,7 @@ test('비활성화가 겹쳤는데 대상이 아직 활성이면 다시 누를 �
       : { target: { ...disabledTarget, version: 6 } },
   )
   await input.click(dialog.getByRole('button', { name: '비활성화' }))
-  const message = await dialog.findByRole('alert')
-  await waitFor(() => expect(message).toHaveFocus())
+  await waitFor(() => expect(document.activeElement).toHaveTextContent('그사이'))
   expect(bodies).toEqual([{ expectedVersion: 4 }])
 
   await input.click(dialog.getByRole('button', { name: '비활성화' }))
