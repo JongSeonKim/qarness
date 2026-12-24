@@ -8,10 +8,10 @@ import type {
   PreviousDevice,
 } from '@/api/schema.gen'
 
-export type ConfirmationMode = 'none' | 'same_device' | 'disconnected' | 'unsupported'
+export type ConfirmationMode = 'none' | 'same_device' | 'disconnected' | 'resume' | 'unsupported'
 
 export function confirmationMode(prompt: ApprovalPrompt): ConfirmationMode {
-  if (prompt.kind === 'resume') return 'unsupported'
+  if (prompt.kind === 'resume') return 'resume'
   if (prompt.kind === 'initial') return prompt.replaces === null ? 'none' : 'unsupported'
   if (prompt.replaces === 'same_device') return 'same_device'
   if (prompt.replaces === 'disconnected') return 'disconnected'
@@ -20,6 +20,8 @@ export function confirmationMode(prompt: ApprovalPrompt): ConfirmationMode {
 
 export function confirmationCopy(prompt: ApprovalPrompt) {
   switch (confirmationMode(prompt)) {
+    case 'resume':
+      return { question: '이 PC에 다시 로그인할까요?', approve: '다시 로그인' }
     case 'same_device':
       return { question: '이 PC를 다시 등록할까요?', approve: '다시 등록' }
     case 'disconnected':

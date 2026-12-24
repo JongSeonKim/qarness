@@ -6,6 +6,7 @@ import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
 type Notice = { kind: 'danger'; message: string } | { kind: 'warning'; message: string } | { kind: 'rate-limited' }
 
@@ -13,12 +14,10 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   const [email, setEmail] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
   const [pending, setPending] = useState(false)
-  const [retryAt, setRetryAt] = useState<number | null>(null)
-  const [now, setNow] = useState(() => Date.now())
+  const { remaining, start: startCountdown, reset: resetCountdown } = useRetryCountdown()
   const passwordInput = useRef<HTMLInputElement>(null)
   const noticeBox = useRef<HTMLDivElement>(null)
   const focusAfterRender = useRef<'password' | 'notice' | null>(null)
-  const remaining = retryAt === null ? 0 : Math.max(0, Math.ceil((retryAt - now) / 1000))
 
   useEffect(() => {
     const target = focusAfterRender.current
@@ -28,33 +27,6 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
     else noticeBox.current?.focus()
   })
 
-  useEffect(() => {
-    if (retryAt === null) return
-    let timeout: number | undefined
-    const clear = () => {
-      if (timeout === undefined) return
-      window.clearTimeout(timeout)
-      timeout = undefined
-    }
-    const tick = () => {
-      const current = Date.now()
-      setNow(current)
-      const left = retryAt - current
-      if (left <= 0) return
-      timeout = window.setTimeout(tick, left % 1000 || 1000)
-    }
-    tick()
-    const restore = () => {
-      clear()
-      tick()
-    }
-    document.addEventListener('visibilitychange', restore)
-    return () => {
-      clear()
-      document.removeEventListener('visibilitychange', restore)
-    }
-  }, [retryAt])
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
@@ -63,7 +35,7 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
     const submittedPassword = formText(data, 'password')
     setPending(true)
     setNotice(null)
-    setRetryAt(null)
+    resetCountdown()
     setEmail(submittedEmail)
     try {
       await login({ email: submittedEmail, password: submittedPassword })
@@ -73,9 +45,7 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
       const password = form.elements.namedItem('password')
       if (password instanceof HTMLInputElement) password.value = ''
       if (error instanceof AccountError && error.code === 'RATE_LIMITED') {
-        const deadline = error.retryAfter > 0 ? Date.now() + error.retryAfter * 1000 : null
-        setRetryAt(deadline)
-        setNow(Date.now())
+        startCountdown(error.retryAfter)
         setNotice({ kind: 'rate-limited' })
         focusAfterRender.current = 'notice'
       } else if (error instanceof AccountError && error.code === 'TEMPORARY_PASSWORD_EXPIRED') {
@@ -102,7 +72,7 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
 
   function returnToForm() {
     setNotice(null)
-    setRetryAt(null)
+    resetCountdown()
     focusAfterRender.current = 'password'
   }
 

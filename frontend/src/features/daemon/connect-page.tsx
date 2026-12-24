@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
+import { AccountError, isSessionFailure } from '@/api/accounts'
 import { approvePairing, cancelPairing, pairingQuery } from '@/api/daemon'
 import type {
   ApprovalCallback,
@@ -16,9 +16,9 @@ import type {
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
-import { EntryCard } from '@/ui/entry-card'
 import { lockedButtonClass } from '@/ui/form'
 
+import { ConnectCard, HelpLink } from './connect-card'
 import {
   cancelledCopy,
   confirmationCopy,
@@ -61,7 +61,7 @@ function Clock({ value, seconds = false }: { value: string; seconds?: boolean })
 
 function StatusTitle({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="text-base leading-6 font-semibold">
+    <p role="status" className="text-sm leading-5 font-bold">
       {children}
     </p>
   )
@@ -86,22 +86,8 @@ function EnvironmentLink() {
   )
 }
 
-function HelpLink({ hash, label = '도움말 보기' }: { hash: string; label?: string }) {
-  return (
-    <Link to="/settings/help" hash={hash} className="text-link text-sm leading-5 underline underline-offset-4">
-      {label}
-    </Link>
-  )
-}
-
 function LinkLine({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-3">{children}</div>
-}
-
-function isSessionFailure(error: unknown) {
-  return (
-    error instanceof AccountError && (error.code === 'SESSION_EXPIRED' || error.code === 'PASSWORD_CHANGE_REQUIRED')
-  )
+  return <div className="flex flex-wrap items-center gap-2">{children}</div>
 }
 
 function isTransientFailure(error: unknown) {
@@ -139,7 +125,7 @@ export function ConnectPage({
   reload,
 }: {
   user: CurrentUser
-  request: string | undefined
+  request: string
   refresh: () => Promise<void>
   reload: () => Promise<string | null>
 }) {
@@ -151,8 +137,7 @@ export function ConnectPage({
   const focusAfterAction = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const view = useQuery({
-    ...pairingQuery(user.id, request ?? ''),
-    enabled: Boolean(request),
+    ...pairingQuery(user.id, request),
     refetchInterval: (query) => {
       const data = query.state.data
       if (!data) return false
@@ -165,20 +150,19 @@ export function ConnectPage({
   const sessionLost = isSessionFailure(view.error)
 
   useEffect(() => {
-    if (!request) return
     const onPageShow = () => {
       void refetch()
     }
     window.addEventListener('pageshow', onPageShow)
     return () => window.removeEventListener('pageshow', onPageShow)
-  }, [request, refetch])
+  }, [refetch])
 
   useEffect(() => {
     if (sessionLost) void refresh()
   }, [sessionLost, refresh])
 
   async function handleAction(kind: 'approve' | 'cancel', generation?: number) {
-    if (!request || busyRef.current) return
+    if (busyRef.current) return
     busyRef.current = true
     focusAfterAction.current = true
     setBusy(true)
@@ -240,16 +224,7 @@ export function ConnectPage({
   }, [busy, view.data, view.error, actionError, changed])
 
   function card(content: ReactNode) {
-    return (
-      <EntryCard wide>
-        <div className="stack min-w-0">
-          <h1 ref={heading} tabIndex={-1} className="outline-none focus-visible:outline-none">
-            PC 연결
-          </h1>
-          {content}
-        </div>
-      </EntryCard>
-    )
+    return <ConnectCard headingRef={heading}>{content}</ConnectCard>
   }
 
   function retryCard(message: string) {
@@ -277,13 +252,15 @@ export function ConnectPage({
         <StatusTitle>연결 요청을 찾을 수 없습니다</StatusTitle>
         <p>코드를 확인하거나 PC에서 다시 시작하세요.</p>
         <LinkLine>
+          <Link to="/daemon/connect" search={{}} className="text-link text-sm leading-5 underline underline-offset-4">
+            코드 입력
+          </Link>
           <HelpLink hash="connect-failed" label="연결이 안 될 때" />
         </LinkLine>
       </>,
     )
   }
 
-  if (!request) return notFoundCard()
   if (sessionLost) return card(<p role="status">세션 확인 중</p>)
   if (view.isPending) return card(<p role="status">연결 요청을 확인하는 중</p>)
 
@@ -307,7 +284,9 @@ export function ConnectPage({
       return card(
         <>
           <StatusTitle>다른 계정의 PC입니다</StatusTitle>
-          <p>지금 {user.email} 계정입니다. 이 PC를 연결한 계정으로 로그인한 뒤 PC에서 다시 시작하세요.</p>
+          <p className="[overflow-wrap:anywhere]">
+            지금 {user.email} 계정으로 로그인했습니다. 이 PC를 연결한 계정으로 로그인한 뒤 PC에서 다시 시작하세요.
+          </p>
           <LinkLine>
             <EnvironmentLink />
             <HelpLink hash="connect-failed" label="연결이 안 될 때" />
@@ -385,6 +364,7 @@ function PromptView({
           <dd className="text-sm leading-5 [overflow-wrap:anywhere]">{user.email}</dd>
         </div>
       </dl>
+      {mode === 'resume' && <p>같은 PC의 로그인을 새로 합니다. 진행 중인 작업과 기록은 그대로입니다.</p>}
       {(mode === 'same_device' || mode === 'disconnected') && (
         <section className="flex min-w-0 flex-col gap-2">
           <h2 className="text-base leading-6 font-semibold">
@@ -518,8 +498,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
     return (
       <>
         <StatusTitle>PC가 연결을 마무리하고 있습니다</StatusTitle>
-        <p className="[overflow-wrap:anywhere]">{view.name}</p>
-        <p>따로 할 일은 없습니다.</p>
+        <p className="[overflow-wrap:anywhere]">{view.name} · 따로 할 일은 없습니다.</p>
         {view.replaces === 'other_device' && view.previousName && (
           <p>이전 PC {view.previousName}은 아직 연결돼 있습니다. 새 PC의 연결이 끝나면 끊깁니다.</p>
         )}

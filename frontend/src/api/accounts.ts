@@ -70,6 +70,12 @@ export function isAccessDenied(error: unknown) {
   return error instanceof AccountError && accessDeniedCodes.has(error.code)
 }
 
+export function isSessionFailure(error: unknown) {
+  return (
+    error instanceof AccountError && (error.code === 'SESSION_EXPIRED' || error.code === 'PASSWORD_CHANGE_REQUIRED')
+  )
+}
+
 export async function consoleRequest<T>(
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
