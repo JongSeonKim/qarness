@@ -276,13 +276,24 @@ async def _finalize_rounds(person: Person) -> None:
         await db.execute(update(Round).values(status='finalized'))
 
 
-@pytest.mark.parametrize('loss', ['permission', 'project', 'account-target', 'finalized'])
+@pytest.mark.parametrize(
+    ('loss', 'code'),
+    [
+        ('capability', 'capability_missing'),
+        ('permission', 'not_permitted'),
+        ('project', 'not_permitted'),
+        ('account-target', 'not_permitted'),
+        ('finalized', 'not_permitted'),
+    ],
+)
 async def test_a_refused_start_ends_the_run_and_frees_the_slot(
-    person: Person, project: UUID, isolated_db: Factory, loss: str
+    person: Person, project: UUID, isolated_db: Factory, loss: str, code: str
 ) -> None:
-    """Judge the requester and the round again, and keep the offer open for the PC's report."""
+    """Judge the session, the requester and the round again, and keep the offer open for the PC's report."""
     world, given = await _given(person, project)
-    if loss == 'permission':
+    if loss == 'capability':
+        await person.hello(capabilities=['artifacts'])
+    elif loss == 'permission':
         await _deny_permission(person)
     elif loss == 'project':
         await _leave_project(person)
@@ -290,24 +301,25 @@ async def test_a_refused_start_ends_the_run_and_frees_the_slot(
         await _link_account(isolated_db, world)
     else:
         await _finalize_rounds(person)
-    refused = {'granted': False, 'reason': 'not_permitted'}
+    refused = {'granted': False, 'reason': code}
+    cause = dict(_TABLES['denied_starts'])[code]
 
     for key in ('first', 'first', 'second'):
         assert (await _start(person, given, request_id=key))['body'] == refused
 
-    assert await _decision(isolated_db) == ('denied', 'not_permitted')
+    assert await _decision(isolated_db) == ('denied', code)
     assert await _launches(isolated_db) == []
     assert await _runs(isolated_db) == [('aborted', 3, True)]
-    assert await _closures(isolated_db) == [('not_permitted', None, None)]
+    assert await _closures(isolated_db) == [(cause, None, None)]
     assert await _assignments(isolated_db) == [(1, 8, 'D2', True, False)]
     assert (await person.reconcile(_held(given)))['decisions'][0]['start_decision'] == 'denied'
 
-    report = _ended(given, state='rejected', reason='not_permitted')
+    report = _ended(given, state='rejected', reason=code)
     assert (await _send(person, 'tasks.result', report))['ok'] is True
 
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
     assert await _runs(isolated_db) == [('aborted', 3, True)]
-    assert await _closures(isolated_db) == [('not_permitted', None, None)]
+    assert await _closures(isolated_db) == [(cause, None, None)]
 
 
 async def test_a_run_that_ended_while_offered_is_not_started(
@@ -369,6 +381,45 @@ async def test_the_end_report_is_taken_once(
     [again] = await _claim(person)
     assert (await _start(person, again))['body'] == {'granted': True}
     assert [status for status, _, _ in await _runs(isolated_db)] == ['aborted', 'running']
+
+
+_CAUSES = {(state, reason): (before, after) for state, reason, before, after in _TABLES['not_started_reports']}
+
+
+@pytest.mark.parametrize('granted', [False, True], ids=['before-grant', 'after-grant'])
+@pytest.mark.parametrize(
+    ('state', 'reason'),
+    [
+        ('failed', 'grant_lost'),
+        ('failed', 'spawn_failed'),
+        ('failed', None),
+        ('rejected', 'something_new'),
+        ('rejected', None),
+        ('expired', 'deadline'),
+        ('expired', None),
+        ('canceled', None),
+    ],
+)
+async def test_every_well_formed_report_of_no_start_ends_the_run_and_frees_the_slot(
+    person: Person, project: UUID, isolated_db: Factory, state: str, reason: str | None, *, granted: bool
+) -> None:
+    """Refuse no report for its cause; only a rejection or expiry without a reason is malformed."""
+    _, given = await _given(person, project)
+    if granted:
+        await _start(person, given)
+    cause = _CAUSES[state, reason][granted]
+
+    answer = await _send(person, 'tasks.result', _ended(given, state=state) | {'reason': reason})
+
+    if cause == 'invalid_request':
+        assert answer['error']['code'] == cause
+        assert await _assignments(isolated_db) == [(1, 8, 'D2', True, True)]
+        assert await _closures(isolated_db) == []
+    else:
+        assert answer['ok'] is True, answer
+        assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
+        assert [status for status, _, _ in await _runs(isolated_db)] == ['aborted']
+        assert await _closures(isolated_db) == [(cause, None, None)]
 
 
 async def test_a_report_of_work_that_ran_changes_nothing(person: Person, project: UUID, isolated_db: Factory) -> None:

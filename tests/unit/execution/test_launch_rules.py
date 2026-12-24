@@ -51,25 +51,10 @@ def test_a_refusal_is_repeated_whatever_the_request_id_and_whoever_may_run_now()
 
 
 @pytest.mark.parametrize(
-    ('state', 'reason', 'granted', 'cause'),
-    [
-        ('rejected', 'isolation_not_ready', False, 'start_rejected'),
-        ('failed', 'config_mismatch', False, 'config_mismatch'),
-        ('failed', 'grant_lost', True, 'grant_lost'),
-        ('failed', 'spawn_failed', True, 'spawn_failed'),
-        ('failed', 'config_mismatch', True, 'config_mismatch'),
-        ('failed', 'something_new', True, 'worker_error'),
-        ('failed', None, True, 'worker_error'),
-        # A PC cannot say the server refused it once the server allowed the start.
-        ('failed', 'not_permitted', True, 'worker_error'),
-        # No cause is named for these.
-        ('canceled', 'cancel', False, None),
-        ('failed', 'spawn_failed', False, None),
-        ('rejected', 'isolation_not_ready', True, None),
-    ],
+    ('state', 'reason', 'before', 'after'),
+    # A report the schema refuses never reaches the rule.
+    [row for row in _TABLES['not_started_reports'] if row[2] != 'invalid_request'],
 )
-def test_the_cause_of_an_end_without_a_start(
-    state: str, reason: str | None, cause: str | None, *, granted: bool
-) -> None:
-    """Name the PC's report by the contract's cause, or by none."""
-    assert launch.abort_cause(state, reason, granted=granted) == cause
+def test_the_cause_of_an_end_without_a_start(state: str, reason: str | None, before: str, after: str) -> None:
+    """Name the PC's report the same whether or not the start had been allowed."""
+    assert launch.abort_cause(state, reason) == before == after

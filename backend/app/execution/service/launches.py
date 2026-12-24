@@ -155,8 +155,7 @@ async def start(
             and not round_row.account_targets,
         )
     )
-    # A missing capability is answered without a record: the contract names no cause to end the run with.
-    if outcome in ('stale_dispatch', 'spec_conflict', 'capability_missing') or previous is not None:
+    if outcome in ('stale_dispatch', 'spec_conflict') or previous is not None:
         return outcome, Changes()
 
     granted = outcome == 'granted'
@@ -174,7 +173,9 @@ async def start(
         # The offer stays open so that the same request is refused the same way and the PC can report its end.
         await launches_crud.release_occupancy(db, found.job_id, found.no, now)
         ended = _Ended(found.job_id, found.run_id, found.round_id, found.project_id)
-        return outcome, await _end_runs(db, owner_id, [ended], cause=outcome, now=now)
+        # A PC that lacks the capability has to be updated, which the run calls a start it rejected.
+        cause = 'start_rejected' if outcome == 'capability_missing' else outcome
+        return outcome, await _end_runs(db, owner_id, [ended], cause=cause, now=now)
 
     await launches_crud.insert_launch(
         db, dispatch_model.Launch(id=uuid4(), job_id=found.job_id, assignment_no=found.no, approved_at=now)
@@ -190,8 +191,8 @@ async def end_unstarted(
 ) -> tuple[ReportOutcome, Changes]:
     """Take the one end report of an offer whose work was never started.
 
-    A report of work that ran, or whose end is unknown, is not received, and neither is one whose cause the contract
-    does not name. A run that had already ended only has its offer closed.
+    A report of work that ran, or whose end is unknown, is not received. A run that had already ended keeps its cause
+    and only has its offer closed.
     """
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
@@ -204,20 +205,15 @@ async def end_unstarted(
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     assert found is not None  # Offers are closed but never removed.
 
-    open_run = found.run_status in ('waiting', 'running')
-    cause = None
-    if open_run:
-        cause = rules.abort_cause(report.state, report.reason, granted=found.start_decision == 'granted')
-        if cause is None:
-            return 'stale_dispatch', Changes()
     await launches_crud.record_result(
         db, found.job_id, found.no, seq=report.seq, digest=report.digest, result=report.body, at=now
     )
     await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
     await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
-    if cause is None:
+    if found.run_status not in ('waiting', 'running'):
         return 'accepted', Changes()
     ended = _Ended(found.job_id, found.run_id, found.round_id, found.project_id)
+    cause = rules.abort_cause(report.state, report.reason)
     return 'accepted', await _end_runs(db, owner_id, [ended], cause=cause, now=now)
 
 

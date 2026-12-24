@@ -6,19 +6,8 @@ from typing import Literal
 type Denial = Literal['canceled', 'already_granted', 'capability_missing', 'not_permitted']
 type StartOutcome = Literal['granted', 'stale_dispatch', 'spec_conflict'] | Denial
 
-# What a PC's reason may say about a start that was allowed. Only the server refuses, and only the PC rejects before
-# asking, so neither of those names applies once a start was allowed.
-_CAUSES_AFTER_GRANT = frozenset({
-    'grant_lost',
-    'config_mismatch',
-    'spawn_failed',
-    'login_required',
-    'model_mismatch',
-    'timeout',
-    'output_invalid',
-    'outcome_unknown',
-    'worker_error',
-})
+# The reasons a PC's failure to start keeps as the cause of the run.
+_NAMED_FAILURES = frozenset({'grant_lost', 'config_mismatch', 'spawn_failed'})
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,18 +56,11 @@ def judge_start(request: StartRequest) -> StartOutcome:
     return 'granted' if request.permitted else 'not_permitted'
 
 
-def abort_cause(state: str, reason: str | None, *, granted: bool) -> str | None:
-    """Why a run ended when the PC reports it never started the work, or nothing if the contract names no cause.
+def abort_cause(state: str, reason: str | None) -> str:
+    """Why a run ended when the PC reports it never started the work, whether or not the start had been allowed.
 
-    ``state`` and ``reason`` are the PC's. A reason the contract does not know is a worker error after a start was
-    allowed; before that, only a rejection and a configuration mismatch have a name.
+    ``state`` and ``reason`` are the PC's.
     """
-    if state == 'canceled':
-        return None
-    if not granted:
-        if state == 'rejected':
-            return 'start_rejected'
-        return 'config_mismatch' if reason == 'config_mismatch' else None
-    if state == 'rejected':
-        return None
-    return reason if reason in _CAUSES_AFTER_GRANT else 'worker_error'
+    if state == 'failed' and reason is not None and reason in _NAMED_FAILURES:
+        return reason
+    return 'start_rejected'

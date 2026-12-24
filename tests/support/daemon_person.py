@@ -102,8 +102,8 @@ class Person:
             op=op, body=body, request_id=str(uuid4()), device_id=self.device_id, device_epoch=self.generation
         )
 
-    async def hello(self) -> None:
-        body = _STEPS['hello']['request']['body']
+    async def hello(self, **changes: object) -> None:
+        body = _STEPS['hello']['request']['body'] | changes
         answer = await self._control(self._message('session.hello', body))
         self.session_id = answer['session_id']
         self.sequence = 0
