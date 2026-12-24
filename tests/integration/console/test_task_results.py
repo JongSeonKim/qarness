@@ -247,7 +247,7 @@ async def test_a_result_that_is_not_in_the_agreed_form_ends_the_run_without_a_ve
     assert await _run(isolated_db) == ('aborted', None, None, True)
     assert await _closures(isolated_db) == [('output_invalid', None, None)]
     assert await _steps(isolated_db) == [None, None]
-    assert await _reviews(isolated_db) == []
+    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
 
 
@@ -280,7 +280,7 @@ async def test_work_that_ended_in_an_error_has_a_cause_and_no_verdict(
     assert answer['ok'] is True, answer
     assert await _run(isolated_db) == ('aborted', None, None, True)
     assert await _closures(isolated_db) == [(cause, None, None)]
-    assert await _reviews(isolated_db) == []
+    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
     assert (await _offer(isolated_db)).result == report
     shown = await person.client.get(
@@ -319,7 +319,96 @@ async def test_the_model_is_only_what_the_cli_reported(
     assert await _observations(isolated_db) == [('mock', None, *recorded)]
     assert (await _run(isolated_db))[0] == ('aborted' if cause else 'recorded')
     assert await _closures(isolated_db) == ([(cause, None, None)] if cause else [])
-    assert len(await _reviews(isolated_db)) == (0 if cause else 1)
+    assert len(await _reviews(isolated_db)) == len(await _seals(isolated_db)) == (0 if cause else 1)
+
+
+async def test_a_result_for_a_role_the_offer_does_not_have_is_refused(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Refuse the form, and with it the evidence access only a review may report."""
+    _, given = await _granted(person, project)
+    access = [{'artifact_id': 's1-1', 'access': 'read'}]
+
+    for extra in ({}, {'evidence_access': access}):
+        answer = await _send(person, 'tasks.result', _ran(given, role='review', **extra))
+        assert answer['error']['code'] == 'invalid_request', answer
+
+    assert await _run(isolated_db) == ('running', None, None, False)
+    assert await _assignments(isolated_db) == [(1, 8, 'D2', True, True)]
+    assert (await _offer(isolated_db)).result is None
+
+
+@pytest.mark.parametrize('state', ['succeeded', 'failed'])
+@pytest.mark.parametrize('producer', ['codex', 'agy'])
+async def test_output_another_cli_made_is_not_judged(
+    person: Person, project: UUID, isolated_db: Factory, producer: str, state: str
+) -> None:
+    """Take the end, and use neither its output nor the model it names."""
+    _, given = await _granted(person, project)
+    output = _output(_step('1', artifact_ids=['s1-1']), _step('2'))
+
+    answer = await _send(person, 'tasks.result', _ran(given, producer=producer, state=state, output=output))
+
+    assert answer['ok'] is True, answer
+    assert await _run(isolated_db) == ('aborted', None, None, True)
+    assert await _closures(isolated_db) == [('output_invalid', None, None)]
+    assert await _observations(isolated_db) == [('mock', 1, None, 'unknown')]
+    assert await _steps(isolated_db) == [None, None]
+    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
+    assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
+
+
+async def test_a_success_the_daemon_reports_for_its_cli_is_judged(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """The contract lets the daemon be the producer of any report."""
+    _, given = await _granted(person, project)
+
+    await _send(person, 'tasks.result', _ran(given, producer='daemon'))
+
+    assert (await _run(isolated_db))[:2] == ('recorded', 'PASS')
+
+
+async def test_a_request_whose_transaction_failed_is_not_remembered(
+    person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remember a request ID only with what was committed for it."""
+    _, given = await _granted(person, project)
+    take = task_launches.take_end
+
+    async def fail(*args: Any, **kwargs: Any) -> Any:
+        await take(*args, **kwargs)
+        raise RuntimeError('the commit never happened')
+
+    monkeypatch.setattr(task_launches, 'take_end', fail)
+    with pytest.raises(RuntimeError):
+        await _send(person, 'tasks.result', _ran(given), request_id='report')
+    monkeypatch.setattr(task_launches, 'take_end', take)
+
+    other = _ran(given, output=_output(verdict='FAIL'))
+    assert (await _send(person, 'tasks.result', other, request_id='report'))['ok'] is True
+    assert (await _send(person, 'tasks.result', _ran(given), request_id='report'))['error']['code'] == 'conflict'
+
+
+@pytest.mark.parametrize('state', ['starting', 'running', 'stopping'])
+async def test_only_a_report_received_after_the_grant_ends_its_replay(
+    person: Person, project: UUID, isolated_db: Factory, state: str
+) -> None:
+    """A report from before the grant is kept, and says nothing about whether the grant arrived."""
+    _, given = await _given(person, project)
+    early = _progress(given, 2, state=state)
+    assert (await _send(person, 'tasks.progress', early))['ok'] is True
+    assert (await _offer(isolated_db)).last_seq == 2
+
+    for _ in range(2):
+        assert (await _start(person, given, request_id='start'))['body'] == {'granted': True}
+    # The same report sent again tells nothing new.
+    assert (await _send(person, 'tasks.progress', early))['ok'] is True
+    assert (await _start(person, given, request_id='start'))['body'] == {'granted': True}
+
+    await _send(person, 'tasks.progress', _progress(given, 3, state=state))
+
+    assert (await _start(person, given, request_id='start'))['body'] == {'granted': False, 'reason': 'already_granted'}
 
 
 async def test_a_result_with_files_waits_for_them_with_its_steps_recorded(
@@ -354,6 +443,20 @@ async def test_a_result_with_files_waits_for_them_with_its_steps_recorded(
     assert await _run(isolated_db) == ('aborted', None, None, True)
     assert await _closures(isolated_db) == [('device_replaced', None, None)]
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
+
+
+async def test_a_result_with_files_and_another_model_is_not_judged_early(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Wait for the files, and keep the model that will deny the run its verdict."""
+    _, given = await _granted(person, project)
+    output = _output(_step('1', artifact_ids=['s1-1']), _step('2'))
+
+    await _send(person, 'tasks.result', _ran(given, output=output, observed_model='another-model'))
+
+    assert await _run(isolated_db) == ('running', None, None, False)
+    assert await _observations(isolated_db) == [('mock', 1, 'another-model', 'provider_event')]
+    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -479,8 +582,8 @@ async def test_progress_shows_the_wait_and_then_the_start(person: Person, projec
     assert await _jobs(isolated_db) == [('running', None, 6)]
     assert (await _runs(isolated_db)) == [('running', 6, False)]
     # The wait appears and clears, the grant changes the round too, and the start is seen once.
-    expected = ['run.changed', 'run.changed', 'round.changed', 'run.changed', 'run.changed']
-    assert (await _signals(isolated_db))[len(signals) :] == expected
+    # The signals of the grant's one commit come in the order of their IDs, so only their number is fixed.
+    assert sorted((await _signals(isolated_db))[len(signals) :]) == ['round.changed', *['run.changed'] * 4]
     assert (await _start(person, given, request_id='start'))['body'] == {'granted': False, 'reason': 'already_granted'}
 
 

@@ -1,7 +1,8 @@
 """What an end report of work that ran leaves behind, and the verdict or the cause it ends its run with.
 
 The caller holds the locks of ``launches``. A run is concluded once no file its report lists is still to come: the
-files are sealed, and the run gets the PC's verdict or, when none can stand, the reason it ends without one.
+files are sealed and the run gets the PC's verdict or, when none can stand, the reason it ends without one. Only a
+verdict has a seal.
 """
 
 from dataclasses import dataclass
@@ -44,6 +45,8 @@ class Ran:
 class Report:
     """What the PC said happened."""
 
+    # The CLI that made the report, under the name the PC uses, or ``daemon``.
+    producer: str
     state: str
     reason: str | None
     # Only a model the CLI itself reported.
@@ -78,10 +81,11 @@ def _applied_revision(config_version: str | None, profile_id: UUID) -> int | Non
     return int(revision) or None
 
 
-async def _check_output(db: AsyncSession, ran: Ran, output: Output | None) -> tuple[rules.Step, ...] | None:
+async def _check_output(
+    db: AsyncSession, ran: Ran, spec: dict[str, object], output: Output | None
+) -> tuple[rules.Step, ...] | None:
     if output is None:
         return None
-    spec = await dispatch_crud.job_spec(db, ran.job_id)
     task = cast('dict[str, list[dict[str, object]]]', spec['input'])
     slots = {str(step['step_id']): cast('list[str]', step['artifact_ids']) for step in task['steps']}
     expected = {
@@ -93,15 +97,19 @@ async def _check_output(db: AsyncSession, ran: Ran, output: Output | None) -> tu
 
 async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> Taken:
     """Record the model and the steps, and end the run unless files are still to come."""
-    steps = await _check_output(db, ran, report.output)
+    spec = await dispatch_crud.job_spec(db, ran.job_id)
+    # What another CLI made is not a result of the assigned one: neither its output nor the model it names is used.
+    foreign = report.producer not in (spec['provider'], 'daemon')
+    observed_model = None if foreign else report.observed_model
+    steps = await _check_output(db, ran, spec, None if foreign else report.output)
     await results_crud.insert_observation(
         db,
         result_model.ModelObservation(
             launch_id=ran.launch_id,
             cli_version=ran.cli_version,
             applied_revision=_applied_revision(report.applied_config_version, ran.profile_id),
-            observed_model=report.observed_model,
-            source='unknown' if report.observed_model is None else 'provider_event',
+            observed_model=observed_model,
+            source='unknown' if observed_model is None else 'provider_event',
         ),
     )
     files: list[result_model.Artifact] = []
@@ -128,25 +136,28 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
             for artifact_id in step.artifact_ids
         )
     if files:
+        # A model other than the requested one stays in the stored report, from which the run is concluded once the
+        # files are in, and keeps it from getting a verdict then.
         await results_crud.insert_artifacts(db, files)
         return Taken(await dispatch_crud.bump_run(db, ran.run_id), ended=False, judged=None)
 
     cause = rules.abort_cause(
         report.state,
         report.reason,
-        mismatched=report.observed_model is not None and report.observed_model != ran.requested_model,
+        foreign=foreign,
+        mismatched=observed_model is not None and observed_model != ran.requested_model,
         answered=steps is not None,
-    )
-    items: list[dict[str, object]] = []
-    seal_hash = sha256(job_spec.canonical(items)).digest()
-    await results_crud.insert_seal(
-        db, result_model.Seal(launch_id=ran.launch_id, manifest_hash=seal_hash, items=items, sealed_at=now)
     )
     if cause is not None:
         version = await launches_crud.end_run(db, ran.run_id, now)
         await launches_crud.insert_closure(db, run_model.Closure(run_id=ran.run_id, at=now, cause=cause))
         return Taken(version, ended=True, judged=None)
     assert report.output is not None  # Without a valid result there is a cause.
+    items: list[dict[str, object]] = []
+    seal_hash = sha256(job_spec.canonical(items)).digest()
+    await results_crud.insert_seal(
+        db, result_model.Seal(launch_id=ran.launch_id, manifest_hash=seal_hash, items=items, sealed_at=now)
+    )
     version = await results_crud.record_verdict(
         db, ran.run_id, verdict=report.output.verdict, reason=report.output.summary, now=now
     )

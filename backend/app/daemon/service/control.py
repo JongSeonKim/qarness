@@ -40,6 +40,7 @@ from backend.common.daemon_report import (
     Usage,
 )
 from backend.common.log import log
+from backend.common.recent_requests import AdmittedRequests
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
@@ -265,15 +266,19 @@ async def handle_message(
     """Apply the control processing order to one request frame or POST body."""
     now = user_daemon.now_utc()
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
-    return await handle(
+    # A request is remembered only with what was committed for it.
+    admitted = AdmittedRequests(memory)
+    outcome = await handle(
         factory,
         token=token,
         raw=raw,
-        memory=memory,
+        memory=admitted,
         now=now,
         review_dispatch_enabled=review_dispatch_enabled,
         person_tc_limit=person_tc_limit,
     )
+    admitted.keep()
+    return outcome
 
 
 async def close_session(
@@ -651,6 +656,8 @@ async def _handle_result(
         locked.epoch,
         (result.task_id, result.attempt_id, result.dispatch_gen),
         execution_launches.EndReport(
+            role=result.role,
+            producer=result.producer,
             state=result.state,
             termination=result.termination,
             reason=result.reason,

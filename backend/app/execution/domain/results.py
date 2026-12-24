@@ -66,12 +66,15 @@ def check_steps(steps: Sequence[Step], expected: Mapping[str, Expected]) -> tupl
     return tuple(checked)
 
 
-def abort_cause(state: str, reason: str | None, *, mismatched: bool, answered: bool) -> str | None:
+def abort_cause(state: str, reason: str | None, *, foreign: bool, mismatched: bool, answered: bool) -> str | None:
     """Why work that ran ends without a verdict, or nothing when its verdict stands.
 
-    ``state`` and ``reason`` are the PC's, ``mismatched`` is whether it saw another model than the one asked for, and
-    ``answered`` whether its output is a valid result.
+    ``state`` and ``reason`` are the PC's, ``foreign`` is whether another CLI than the assigned one made the report,
+    ``mismatched`` whether it saw another model than the one asked for, and ``answered`` whether its output is a valid
+    result.
     """
+    if foreign:
+        return 'output_invalid'
     if mismatched:
         return 'model_mismatch'
     if state == 'succeeded':

@@ -88,7 +88,8 @@ async def record_decision(
     await db.execute(
         update(Assignment)
         .where(Assignment.job_id == job_id, Assignment.no == no)
-        .values(start_request_id=request_id, start_decision=decision, start_reason=reason)
+        # What the PC reported before the decision keeps its sequence, and says nothing about work after it.
+        .values(start_request_id=request_id, start_decision=decision, start_reason=reason, daemon_state=None)
     )
 
 

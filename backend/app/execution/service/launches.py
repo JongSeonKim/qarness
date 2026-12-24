@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from backend.app.execution.domain.launch import StartOutcome as StartOutcome
     from backend.database import AsyncSession
 
-type ReportOutcome = Literal['accepted', 'stale_dispatch', 'result_conflict']
+type ReportOutcome = Literal['accepted', 'invalid_request', 'stale_dispatch', 'result_conflict']
 type ProgressOutcome = Literal['accepted', 'stale_dispatch', 'conflict']
 type StartDecision = Literal['not_seen', 'granted', 'denied']
 
@@ -74,6 +74,8 @@ class ProgressReport:
 class EndReport:
     """What the PC said when it ended an offer, and the whole message as it sent it."""
 
+    role: str
+    producer: str
     state: str
     termination: str
     reason: str | None
@@ -273,6 +275,9 @@ async def take_end(
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
         return 'stale_dispatch', Changes(), None
+    # Every offer found here runs a TC, so a report of a review does not fit it.
+    if report.role != 'exec':
+        return 'invalid_request', Changes(), None
     round_row = await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=True)
     # Judged only now: the server may have closed the offer while the lock was waited for.
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
@@ -312,6 +317,7 @@ async def take_end(
             requested_model=found.requested_model,
         ),
         results.Report(
+            producer=report.producer,
             state=report.state,
             reason=report.reason,
             observed_model=report.observed_model,
