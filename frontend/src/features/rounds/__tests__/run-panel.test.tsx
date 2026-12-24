@@ -599,3 +599,103 @@ test('「이 TC 실행」이 꺼지는 순간 초점이 문서로 빠져도 상�
   }
   await waitFor(() => expect(title()).toHaveFocus())
 })
+
+test('관찰과 사유가 비어 있는 단계는 펼침 버튼과 빈 문단을 두지 않는다', async () => {
+  serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
+    verdictReason: '모두 통과',
+    steps: [
+      step(1, '빈 단계', { outcome: 'passed', observation: '   ', reason: '\n\t' }),
+      step(2, '관찰만 있는 단계', { outcome: 'failed', observation: '관찰 내용', reason: '  ' }),
+    ],
+  })
+  const page = show(address)
+  const region = await panel()
+  await waitFor(() => expect(within(region).getByText('빈 단계')).toBeVisible())
+  const emptyRow = within(region).getByText('빈 단계').closest('li')!
+  expect(within(emptyRow).queryByRole('button')).not.toBeInTheDocument()
+  expect(emptyRow.querySelector('svg')).toBeNull()
+  expect(emptyRow.querySelector('p')).toBeNull()
+  expect(within(emptyRow).getByText('통과')).toBeVisible()
+
+  const onlyObservation = within(region).getByRole('button', { name: /관찰만 있는 단계/ })
+  await page.input.click(onlyObservation)
+  const paragraphs = onlyObservation.closest('li')!.querySelectorAll('p')
+  expect(paragraphs).toHaveLength(1)
+  expect(paragraphs[0]).toHaveTextContent('관찰 내용')
+})
+
+test('꺼진 실행 버튼 밖으로 초점이 옮겨진 뒤 바탕을 눌러 다시 그려도 제목이 초점을 받지 않는다', async () => {
+  const state = serve([aborted('timeout')])
+  show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  act(() => run.focus())
+  const elsewhere = screen.getByRole('tab', { name: '단계' })
+  // Safari처럼 버튼이 꺼지며 초점이 다른 요소로 옮겨질 때 blur가 오지 않는 상황을 만든다.
+  const noBlur = (event: FocusEvent) => event.stopPropagation()
+  run.addEventListener('focusout', noBlur)
+
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () =>
+      HttpResponse.json({ ...connectedEnvironment, connection: 'offline', profiles: [builtin] }),
+    ),
+  )
+  try {
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => elsewhere })
+    refocus()
+    await waitFor(() => expect(run).toBeDisabled())
+
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => document.body })
+    state.details = { ...state.details, deviceName: '다른 PC' }
+    refocus()
+    await waitFor(async () => expect(within(await panel()).getByText('담당 PC 다른 PC')).toBeVisible())
+  } finally {
+    run.removeEventListener('focusout', noBlur)
+    Reflect.deleteProperty(document, 'activeElement')
+  }
+  expect(title()).not.toHaveFocus()
+})
+
+test('같은 시도에서 단계와 환경 탭을 오가도 펼친 단계를 유지한다', async () => {
+  serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
+    verdictReason: '모두 통과',
+    steps: [step(1, '주문 조회', { outcome: 'passed', observation: '조회 관찰' })],
+  })
+  const page = show(address)
+  const region = await panel()
+  await waitFor(() => expect(within(region).getByText('통과', { exact: true })).toBeVisible())
+  const trigger = within(region).getByRole('button', { name: /주문 조회/ })
+  await page.input.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+  await page.input.click(tab('환경'))
+  await waitFor(() => expect(within(region).getByText('TC 저장 버전')).toBeVisible())
+  expect(tab('환경')).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByText('조회 관찰')).not.toBeInTheDocument()
+
+  await page.input.click(tab('단계'))
+  await waitFor(() => expect(tab('단계')).toHaveAttribute('aria-selected', 'true'))
+  const kept = within(await panel()).getByRole('button', { name: /주문 조회/ })
+  expect(kept).toHaveAttribute('aria-expanded', 'true')
+  expect(within(await panel()).getByText('조회 관찰')).toBeVisible()
+})
+
+test('올리는 파일 수를 모를 때는 개수를 빼고 결과를 받은 뒤의 문구를 보인다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
+    pendingEvidence: null,
+  })
+  show(address)
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('단계 결과와 증거는 실행이 끝나면 확인할 수 있습니다.')).toBeVisible(),
+  )
+
+  state.details = {
+    ...state.details,
+    steps: [step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' })],
+  }
+  refocus()
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('실행이 끝나 증거 파일을 올리고 있습니다.')).toBeVisible(),
+  )
+  expect(within(await panel()).queryByText(/증거 파일 \d+개/)).not.toBeInTheDocument()
+})

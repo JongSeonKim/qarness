@@ -145,7 +145,7 @@ export function RunPanel({
             {!detail ? (
               !query.isError && <p role="status">불러오는 중</p>
             ) : (
-              <Body detail={detail} mine={mine} tab={tab} changeTab={changeTab} />
+              <Body key={detail.attempt.runId} detail={detail} mine={mine} tab={tab} changeTab={changeTab} />
             )}
           </>
         )}
@@ -179,8 +179,8 @@ function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement |
   useLayoutEffect(() => {
     const last = focused.current
     if (!last || (last.isConnected && !last.matches(':disabled'))) return
+    focused.current = null
     if (document.activeElement === last || document.activeElement === document.body) {
-      focused.current = null
       fallback.current?.focus()
     }
   })
@@ -338,6 +338,15 @@ function Body({
   tab: RunTab
   changeTab: (tab: RunTab) => void
 }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const toggle = (stepId: string, open: boolean) => {
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (open) next.add(stepId)
+      else next.delete(stepId)
+      return next
+    })
+  }
   return (
     <>
       <Notice detail={detail} mine={mine} />
@@ -351,7 +360,7 @@ function Body({
           ))}
         </TabsList>
         <TabsContent value="steps">
-          <Steps key={detail.attempt.runId} detail={detail} />
+          <Steps detail={detail} expanded={expanded} toggle={toggle} />
         </TabsContent>
         <TabsContent value="evidence">
           <Evidence detail={detail} />
@@ -404,6 +413,9 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
     if (detail.pendingEvidence && detail.pendingEvidence > 0) {
       return <p>실행이 끝나 증거 파일 {detail.pendingEvidence}개를 올리고 있습니다.</p>
     }
+    if (detail.pendingEvidence === null && detail.steps.some((step) => step.outcome)) {
+      return <p>실행이 끝나 증거 파일을 올리고 있습니다.</p>
+    }
     return (
       <p>
         {attempt.startedAt
@@ -447,47 +459,85 @@ function Verdict({ detail }: { detail: RunDetail }) {
   )
 }
 
-function Steps({ detail }: { detail: RunDetail }) {
+function Steps({
+  detail,
+  expanded,
+  toggle,
+}: {
+  detail: RunDetail
+  expanded: Set<string>
+  toggle: (stepId: string, open: boolean) => void
+}) {
   if (attemptState(detail.attempt) === 'not_started') {
     return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
-  return <StepResults detail={detail} mark={mark} />
+  return <StepResults detail={detail} mark={mark} expanded={expanded} toggle={toggle} />
 }
 
-function StepResults({ detail, mark }: { detail: RunDetail; mark: string | null }) {
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  const toggle = (stepId: string, open: boolean) => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      if (open) next.add(stepId)
-      else next.delete(stepId)
-      return next
-    })
-  }
+function StepResults({
+  detail,
+  mark,
+  expanded,
+  toggle,
+}: {
+  detail: RunDetail
+  mark: string | null
+  expanded: Set<string>
+  toggle: (stepId: string, open: boolean) => void
+}) {
+  const rowClass = 'flex min-h-9 w-full min-w-0 items-center gap-2 py-[7px] text-left'
   return (
     <ol className="flex flex-col">
-      {detail.steps.map((step) =>
-        step.outcome ? (
+      {detail.steps.map((step) => {
+        if (!step.outcome) {
+          return (
+            <li key={step.stepId} className="flex items-center justify-between gap-2 border-b py-2 last:border-b-0">
+              <span className="flex min-w-0 gap-2">
+                <span className="text-muted-foreground font-mono">{step.position}</span>
+                <span className="min-w-0">{step.title}</span>
+              </span>
+              {mark && <span className="text-muted-foreground shrink-0 text-xs leading-4">{mark}</span>}
+            </li>
+          )
+        }
+        const observation = step.observation?.trim() ? step.observation : null
+        const reason = step.reason?.trim() ? step.reason : null
+        if (!observation && !reason) {
+          return (
+            <li key={step.stepId} className="border-b last:border-b-0">
+              <div className={`${rowClass} pr-2 pl-[30px]`}>
+                <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
+                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
+                <span className="shrink-0">
+                  <OutcomeMark outcome={step.outcome} />
+                </span>
+              </div>
+            </li>
+          )
+        }
+        return (
           <li key={step.stepId} className="border-b last:border-b-0">
             <Collapsible open={expanded.has(step.stepId)} onOpenChange={(open) => toggle(step.stepId, open)}>
-              <CollapsibleTrigger className="flex min-h-9 w-full min-w-0 flex-wrap items-center gap-2 px-2 py-[7px] text-left">
+              <CollapsibleTrigger className={`${rowClass} px-2`}>
                 <ChevronRight
-                  className={`text-muted-foreground size-3.5 shrink-0 transition-transform ${expanded.has(step.stepId) ? 'rotate-90' : ''}`}
+                  className={`text-muted-foreground size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded.has(step.stepId) ? 'rotate-90' : ''}`}
                   aria-hidden="true"
                 />
-                <span className="text-muted-foreground font-mono text-xs leading-4">{step.position}</span>
-                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>
-                <OutcomeMark outcome={step.outcome} />
+                <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
+                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
+                <span className="shrink-0">
+                  <OutcomeMark outcome={step.outcome} />
+                </span>
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="flex flex-col gap-2 px-3 pt-2 pb-3">
-                  {step.observation && (
+                  {observation && (
                     <p className="min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
                       {step.observation}
                     </p>
                   )}
-                  {step.reason && (
+                  {reason && (
                     <p className="text-muted-foreground min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
                       {step.reason}
                     </p>
@@ -496,16 +546,8 @@ function StepResults({ detail, mark }: { detail: RunDetail; mark: string | null 
               </CollapsibleContent>
             </Collapsible>
           </li>
-        ) : (
-          <li key={step.stepId} className="flex items-center justify-between gap-2 border-b py-2 last:border-b-0">
-            <span className="flex min-w-0 gap-2">
-              <span className="text-muted-foreground font-mono">{step.position}</span>
-              <span className="min-w-0">{step.title}</span>
-            </span>
-            {mark && <span className="text-muted-foreground shrink-0 text-xs leading-4">{mark}</span>}
-          </li>
-        ),
-      )}
+        )
+      })}
     </ol>
   )
 }
