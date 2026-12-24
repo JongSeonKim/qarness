@@ -40,6 +40,8 @@ _TARGET = {'name': 'shop', 'url': 'https://qa.example.org'}
 _TOOL = {'name': 'Inspect', 'purpose': 'Inspect layout', 'requiresBrowserSession': True, 'bodyMarkdown': 'Open it.'}
 _STEP = {'title': 'Open', 'bodyMarkdown': 'Open the page.'}
 _CASE = {'name': 'Read homepage', 'outlineMarkdown': '', 'exclusiveRun': False, 'steps': [_STEP]}
+_CURRENT_PC = {'deviceId': 'D1', 'generation': 1}
+_SETTINGS = {'provider': 'codex', 'model': 'a', 'reasoningEffort': None}
 _PERMISSIONS = {'console.qa.read', 'console.qa.write', 'console.project.manage', 'console.user.manage'}
 _MANAGED = {'console.project.manage', 'console.user.manage'}
 
@@ -84,6 +86,9 @@ class CatalogSetup:
             'CaseInput': _CASE,
             'CaseChange': _CASE | {'expectedRevision': 1, 'steps': [_STEP | {'stepNo': 1}]},
             'Approval': {'expectedGeneration': 0},
+            'UpdateProfile': _CURRENT_PC | {'expectedRevision': 0, 'value': _SETTINGS},
+            'ArchiveProfile': _CURRENT_PC | {'expectedRevision': 1},
+            'ProviderChange': _CURRENT_PC | {'expectedRevision': 0, 'enabled': False},
         }.get(input_schema)
         return method, API + path.format(projectId=self.project_id, id=item_id), body
 
@@ -717,10 +722,13 @@ _UUID_WRITE_PATHS = [
     ('POST C/projects/{projectId}/rounds', 'RoundCreate'),
     ('POST C/rounds/{id}/cases', 'AddCases'),
     ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees'),
+    ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile'),
+    ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile'),
 ]
 _OPAQUE_WRITE_PATHS = [
     ('POST C/daemon/pairings/{id}/approve', 'Approval'),
     ('POST C/daemon/pairings/{id}/cancel', None),
+    ('PUT C/me/daemon/providers/{id}', 'ProviderChange'),
 ]
 _WRITE_PATHS = [*_UUID_WRITE_PATHS, *_OPAQUE_WRITE_PATHS]
 
@@ -753,7 +761,8 @@ async def test_write_path_validation_before_session_authentication(
         body = {'expectedVersion': 1}
     headers = ORIGIN_HEADER | (
         {'Idempotency-Key': 'validate-path'}
-        if input_schema in ('ProposalDecision', 'RoundCreate', 'AddCases', 'ReplaceAssignees')
+        if input_schema
+        in ('ProposalDecision', 'RoundCreate', 'AddCases', 'ReplaceAssignees', 'UpdateProfile', 'ArchiveProfile')
         else {}
     )
     parts = url.split('/')
@@ -773,11 +782,12 @@ async def test_write_path_validation_before_session_authentication(
 async def test_opaque_write_path_defers_id_validation_until_authentication(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
-    """Pairing request IDs are opaque strings, so an unauthenticated call reports the missing session first."""
+    """Pairing request IDs and provider names are opaque strings, so a missing session is reported first."""
     method, url, body = setup.request(operation, input_schema)
+    headers = ORIGIN_HEADER | ({'Idempotency-Key': 'validate-path'} if input_schema == 'ProviderChange' else {})
     async with client_for_console() as client:
         assert_contract_error(
-            await client.request(method, url, headers=ORIGIN_HEADER, json=body),
+            await client.request(method, url, headers=headers, json=body),
             401,
             'SESSION_EXPIRED',
         )

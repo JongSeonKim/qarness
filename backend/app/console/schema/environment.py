@@ -128,7 +128,7 @@ class ProfileValue(WireOutput):
     provider: ProviderName
     model: str
     reasoning_effort: ProfileEffort | None
-    memo: str
+    memo: str = Field(repr=False)
 
 
 class UnsetProfile(WireOutput):
@@ -163,6 +163,7 @@ class EnvironmentView(WireOutput):
     update_reason: Literal['protocol', 'capability'] | None
     pending_pairing: AwaitingPairing | None
     setup_completed_at: UtcOutput | None
+    review_held: bool
     isolation: IsolationView | SkipJsonSchema[None] = None
     slots: Slots | None
     tc_execution: TcExecution

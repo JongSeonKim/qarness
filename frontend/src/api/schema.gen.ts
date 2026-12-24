@@ -197,6 +197,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/me/daemon/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Agent Profile */
+        post: operations["create_agent_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/me/daemon/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Agent Profile */
+        put: operations["update_agent_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/me/daemon/profiles/{profile_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive Agent Profile */
+        post: operations["archive_agent_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/me/daemon/providers/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change Provider Use */
+        put: operations["change_provider_use"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/daemon/device-code": {
         parameters: {
             query?: never;
@@ -995,6 +1063,15 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** ArchiveProfile */
+        ArchiveProfile: {
+            /** Deviceid */
+            deviceId: string;
+            /** Generation */
+            generation: number;
+            /** Expectedrevision */
+            expectedRevision: number;
+        };
         /** Assignee */
         Assignee: {
             /**
@@ -1079,6 +1156,21 @@ export interface components {
              * @constant
              */
             phase: "connecting";
+        };
+        /**
+         * BuiltinSettings
+         * @description The whole editable value of a built-in profile. A null effort means the model's own default.
+         */
+        BuiltinSettings: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "codex" | "claude";
+            /** Model */
+            model: string;
+            /** Reasoningeffort */
+            reasoningEffort: ("low" | "medium" | "high" | "xhigh") | null;
         };
         CallbackFields: components["schemas"]["ApprovedCallbackFields"] | components["schemas"]["CancelledCallbackFields"];
         /** CancelledCallbackFields */
@@ -1316,6 +1408,14 @@ export interface components {
             /** Retryable */
             retryable: boolean;
         };
+        /** CreateProfile */
+        CreateProfile: {
+            /** Deviceid */
+            deviceId: string;
+            /** Generation */
+            generation: number;
+            value: components["schemas"]["ProfileInput"];
+        };
         /** CreateProject */
         CreateProject: {
             /** Name */
@@ -1513,6 +1613,8 @@ export interface components {
             pendingPairing: components["schemas"]["AwaitingPairing"] | null;
             /** Setupcompletedat */
             setupCompletedAt: string | null;
+            /** Reviewheld */
+            reviewHeld: boolean;
             /** Isolation */
             isolation?: components["schemas"]["IsolationView"];
             slots: components["schemas"]["Slots"] | null;
@@ -1722,6 +1824,32 @@ export interface components {
              * @enum {string}
              */
             connection: "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
+        };
+        /** ProfileInput */
+        ProfileInput: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "codex" | "claude";
+            /** Model */
+            model: string;
+            /** Reasoningeffort */
+            reasoningEffort: ("low" | "medium" | "high" | "xhigh") | null;
+            /** Name */
+            name: string;
+            /** Memo */
+            memo: string;
+        };
+        /** ProfileSaved */
+        ProfileSaved: {
+            /**
+             * Profileid
+             * Format: uuid
+             */
+            profileId: string;
+            /** Revision */
+            revision: number;
         };
         /** ProfileValue */
         ProfileValue: {
@@ -1949,6 +2077,19 @@ export interface components {
             applied?: components["schemas"]["AppliedRevision"] | null;
             /** Decidedbyemail */
             decidedByEmail?: string | null;
+        };
+        /** ProviderChange */
+        ProviderChange: {
+            /** Deviceid */
+            deviceId: string;
+            /** Generation */
+            generation: number;
+            /** Expectedrevision */
+            expectedRevision: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Acknowledgeddefaults */
+            acknowledgedDefaults?: ("tc" | "review")[];
         };
         /** ProviderRoles */
         ProviderRoles: {
@@ -2495,6 +2636,17 @@ export interface components {
             /** Value */
             value: null;
         };
+        /** UpdateProfile */
+        UpdateProfile: {
+            /** Deviceid */
+            deviceId: string;
+            /** Generation */
+            generation: number;
+            /** Expectedrevision */
+            expectedRevision: number;
+            /** Value */
+            value: components["schemas"]["ProfileInput"] | components["schemas"]["BuiltinSettings"];
+        };
         /** User */
         User: {
             /**
@@ -2573,12 +2725,14 @@ export type ApprovalUnavailable = components['schemas']['ApprovalUnavailable'];
 export type ApprovalView = components['schemas']['ApprovalView'];
 export type ApproveProposal = components['schemas']['ApproveProposal'];
 export type ApprovedCallbackFields = components['schemas']['ApprovedCallbackFields'];
+export type ArchiveProfile = components['schemas']['ArchiveProfile'];
 export type Assignee = components['schemas']['Assignee'];
 export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
 export type AuditPage = components['schemas']['AuditPage'];
 export type AwaitingPairing = components['schemas']['AwaitingPairing'];
+export type BuiltinSettings = components['schemas']['BuiltinSettings'];
 export type CallbackFields = components['schemas']['CallbackFields'];
 export type CancelledCallbackFields = components['schemas']['CancelledCallbackFields'];
 export type CaseChange = components['schemas']['CaseChange'];
@@ -2600,6 +2754,7 @@ export type ChangeTemporaryPassword = components['schemas']['ChangeTemporaryPass
 export type CheckError = components['schemas']['CheckError'];
 export type CheckStatus = components['schemas']['CheckStatus'];
 export type ContractError = components['schemas']['ContractError'];
+export type CreateProfile = components['schemas']['CreateProfile'];
 export type CreateProject = components['schemas']['CreateProject'];
 export type CreateUser = components['schemas']['CreateUser'];
 export type CurrentKey = components['schemas']['CurrentKey'];
@@ -2629,6 +2784,8 @@ export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
 export type PreviousDevice = components['schemas']['PreviousDevice'];
+export type ProfileInput = components['schemas']['ProfileInput'];
+export type ProfileSaved = components['schemas']['ProfileSaved'];
 export type ProfileValue = components['schemas']['ProfileValue'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
 export type ProjectDetail = components['schemas']['ProjectDetail'];
@@ -2639,6 +2796,7 @@ export type ProjectView = components['schemas']['ProjectView'];
 export type Proposal = components['schemas']['Proposal'];
 export type ProposalList = components['schemas']['ProposalList'];
 export type ProposalSummary = components['schemas']['ProposalSummary'];
+export type ProviderChange = components['schemas']['ProviderChange'];
 export type ProviderRoles = components['schemas']['ProviderRoles'];
 export type ProviderSlots = components['schemas']['ProviderSlots'];
 export type ProviderView = components['schemas']['ProviderView'];
@@ -2678,6 +2836,7 @@ export type ToolListItem = components['schemas']['ToolListItem'];
 export type ToolOutput = components['schemas']['ToolOutput'];
 export type ToolResult = components['schemas']['ToolResult'];
 export type UnsetProfile = components['schemas']['UnsetProfile'];
+export type UpdateProfile = components['schemas']['UpdateProfile'];
 export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];
@@ -3614,6 +3773,328 @@ export interface operations {
             };
             /** @description 콘솔 요청 오류 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    create_agent_profile: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSaved"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    update_agent_profile: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSaved"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    archive_agent_profile: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArchiveProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    change_provider_use: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -7,8 +7,11 @@ from uuid import uuid4
 import pytest
 import yaml
 
+from pydantic import ValidationError
+
 from backend.app.console.domain import environment as judgement
 from backend.app.console.schema.environment import EnvironmentView
+from backend.app.console.schema.profile_settings import BuiltinSettings
 from backend.app.console.service.environment import environment_view, view_digest
 from backend.app.user.service import daemon as user_daemon
 from backend.common.daemon_report import (
@@ -335,3 +338,64 @@ def test_a_view_change_is_signalled_as_the_contract_table_says(
     """Compare what the screens show, ignoring the version and how recent an observation is."""
     digests = [view_digest(EnvironmentView.model_validate(view)) for view in (before, after)]
     assert (digests[0] != digests[1]) is changed
+
+
+# The last column is the effort fixed when a run is accepted.
+@pytest.mark.parametrize(('models', 'role', 'model_id', 'effort', 'outcome', '_frozen'), _TABLES['effort_selection'])
+def test_a_saved_effort_follows_the_contract_table(
+    models: dict[str, Any],
+    role: judgement.WebRole,
+    model_id: str,
+    effort: str | None,
+    outcome: str,
+    _frozen: str | None,
+) -> None:
+    """Accept only a reported model for the role with a reported effort, or its default when one is reported."""
+    try:
+        value = BuiltinSettings.model_validate({'provider': 'codex', 'model': model_id, 'reasoningEffort': effort})
+    except ValidationError:
+        assert outcome == 'INVALID_PAYLOAD'
+        return
+    reported = tuple(
+        ReportedModel(
+            id=name,
+            roles=tuple('exec' if item == 'tc' else item for item in entry['roles']),
+            efforts=tuple(entry['efforts']),
+            default_effort=entry['defaultEffort'],
+        )
+        for name, entry in models.items()
+    )
+    state = judgement.provider_state(_provider(models=reported), current=True, enabled=True, revision=0)
+    choice = judgement.SavedChoice(value.provider, value.model, value.reasoning_effort)
+    fault = judgement.candidate_fault(choice, {'codex': state, 'claude': state}, (role,))
+    codes = {None: 'saved', 'model_unavailable': 'INVALID_MODEL', 'effort_unsupported': 'INVALID_EFFORT'}
+    assert codes[fault] == outcome
+
+
+@pytest.mark.parametrize(
+    ('dispatch', 'connection', 'tc_saved', 'review_saved', 'tc_supported', 'review_supported', '_before', 'recorded'),
+    # A record made earlier stays whatever holds now; the database tests cover that.
+    [row for row in _TABLES['setup_completed'] if not row[6]],
+)
+def test_first_setup_follows_the_contract_table(
+    dispatch: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    connection: judgement.Connection,
+    tc_saved: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    review_saved: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    tc_supported: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    review_supported: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    _before: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    recorded: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+) -> None:
+    """Complete once the PC is connected and supports what is saved."""
+
+    def choice(*, saved: bool, supported: bool) -> judgement.SavedChoice | None:
+        return judgement.SavedChoice('codex', 'a' if supported else 'gone', None) if saved else None
+
+    reached = judgement.setup_reached(
+        _surroundings(connection=connection),
+        tc=choice(saved=tc_saved, supported=tc_supported),
+        review=choice(saved=review_saved, supported=review_supported),
+        review_dispatch_enabled=dispatch,
+    )
+    assert reached is recorded

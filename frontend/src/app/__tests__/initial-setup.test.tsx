@@ -59,6 +59,7 @@ const none: EnvironmentView = {
   history: [],
   version: 1,
   updateReason: null,
+  reviewHeld: false,
   pendingPairing: null,
   setupCompletedAt: null,
   slots: null,

@@ -1,8 +1,9 @@
 import asyncio
 import json
 
+from dataclasses import replace
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
-_READINESS_CHANGED = 'daemon.readiness_changed'
+type ViewChange = Literal['daemon.readiness_changed', 'daemon.profiles_changed']
 
 
 async def read_environment(
@@ -30,9 +31,8 @@ async def read_environment(
     return environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled)
 
 
-def environment_view(
-    facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool
-) -> schema.EnvironmentView:
+def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> judgement.Surroundings:
+    """What the PC last reported, as far as it can still be trusted at ``now``."""
     device = facts.device
     connection: judgement.Connection = device.connection if device is not None else 'none'
     awaiting = device.awaiting_kind if device is not None else None
@@ -64,13 +64,23 @@ def environment_view(
     if report is not None and received_at is not None:
         isolation = judgement.isolation_state(report, received_at=received_at, now=now)
         slots = judgement.slot_state(report, received_at=received_at, now=now)
-    surroundings = judgement.Surroundings(
+    return judgement.Surroundings(
         connection=connection,
         awaiting_first_hello=awaiting is not None,
         isolation=isolation,
         providers=providers,
         slots=slots,
     )
+
+
+def environment_view(
+    facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool
+) -> schema.EnvironmentView:
+    device = facts.device
+    surroundings = surroundings_of(facts, now=now)
+    connection = surroundings.connection
+    awaiting = device.awaiting_kind if device is not None else None
+    isolation, slots, providers = surroundings.isolation, surroundings.slots, surroundings.providers
 
     profiles: list[schema.SavedProfile | schema.UnsetProfile] = []
     default_choice = None
@@ -116,6 +126,7 @@ def environment_view(
             else None
         ),
         setup_completed_at=facts.setup_completed_at,
+        review_held=not review_dispatch_enabled,
         slots=_slots(slots),
         tc_execution=_execution(judgement.tc_execution(surroundings, default_choice)),
         providers=schema.Providers(codex=_provider(providers['codex']), claude=_provider(providers['claude'])),
@@ -226,16 +237,41 @@ async def _current_digest(db: AsyncSession, owner_id: UUID, *, now: datetime, re
     return view_digest(environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled))
 
 
-async def publish_view(db: AsyncSession, owner_id: UUID, *, now: datetime, review_dispatch_enabled: bool) -> None:
-    """Signal one change when the owner's view reads differently from the last signalled one.
+def _setup_reached(facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool) -> bool:
+    saved = {profile.kind: _saved_choice(profile) for profile in facts.profiles if profile.kind != 'custom'}
+    return judgement.setup_reached(
+        surroundings_of(facts, now=now),
+        tc=saved.get('tc_default'),
+        review=saved.get('review_default'),
+        review_dispatch_enabled=review_dispatch_enabled,
+    )
 
-    The caller holds the daemon owner lock and takes no further business row afterwards: the stream head is last.
+
+async def publish_view(
+    db: AsyncSession,
+    owner_id: UUID,
+    *,
+    now: datetime,
+    review_dispatch_enabled: bool,
+    change: ViewChange = 'daemon.readiness_changed',
+) -> None:
+    """Record a first completed setup, and signal one change when the owner's view reads differently.
+
+    The caller holds the daemon owner lock, has flushed what it wrote, and takes no further business row afterwards:
+    the stream head is last.
     """
-    digest = await _current_digest(db, owner_id, now=now, review_dispatch_enabled=review_dispatch_enabled)
-    advanced = await user_daemon.advance_view(db, owner_id, digest)
+    facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
+    completed_at = None
+    if facts.setup_completed_at is None and _setup_reached(
+        facts, now=now, review_dispatch_enabled=review_dispatch_enabled
+    ):
+        completed_at = now
+        facts = replace(facts, setup_completed_at=now)
+    digest = view_digest(environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled))
+    advanced = await user_daemon.advance_view(db, owner_id, digest, setup_completed_at=completed_at)
     if advanced is not None:
         generation, version = advanced
-        await changes_crud.record_daemon_change(db, owner_id, _READINESS_CHANGED, generation, version, now)
+        await changes_crud.record_daemon_change(db, owner_id, change, generation, version, now)
 
 
 async def _sweep_owner(sessions: SessionFactory, owner_id: UUID, *, review_dispatch_enabled: bool) -> None:
