@@ -108,4 +108,4 @@ def shown_wait_reason(
         return 'connection'
     if not assigned:
         return job_reason
-    return _PC_WAIT_REASONS.get(offer_reason, offer_reason) if offer_reason is not None else None
+    return _PC_WAIT_REASONS.get(offer_reason) if offer_reason is not None else None

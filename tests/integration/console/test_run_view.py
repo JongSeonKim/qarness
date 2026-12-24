@@ -15,8 +15,10 @@ from sqlalchemy import delete, event, select, update
 from backend.app.catalog.service import test_cases
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
-from backend.app.user.model import AccountProject, DaemonRegistration
+from backend.app.system.model import Instance
+from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
+from tests.integration.console.test_daemon_replacement import Owner, Pc
 from tests.integration.console.test_run_requests import World, _set_builtin
 from tests.integration.console.test_task_claims import _TABLES, _claim, _disconnect, _queued_world
 from tests.integration.console.test_task_claims import app as app
@@ -225,28 +227,22 @@ async def test_a_new_sign_in_keeps_when_the_pc_was_last_heard(
     [run_id] = await _runs(isolated_db)
     assert (await _start(person, given))['body'] == {'granted': True}
     heard = (await _detail(person, project, world, run_id))['lastSeenAt']
+    owner = Owner(person.client, isolated_db, person.owner_id, person.clock)
+    owner.headers = person.headers
+    async with isolated_db() as db:
+        instance = str((await db.scalars(select(Instance.instance_id))).one())
+    pc = Pc(person.device_id, person.token, person.generation, instance, str(person.owner_id), '')
 
     person.clock[0] += timedelta(seconds=5)
-    async with isolated_db.begin() as db:
-        old = (await db.scalars(select(DaemonRegistration))).one()
-        old.retired_at, old.retire_reason = person.clock[0], 'resumed'
-        await db.flush()
-        db.add(
-            DaemonRegistration(
-                owner_id=person.owner_id,
-                epoch=9,
-                device_id=old.device_id,
-                device_name=old.device_name,
-                os=old.os,
-                arch=old.arch,
-                approved_at=person.clock[0],
-                credential_hash=bytes(32),
-                credential_expires_at=person.clock[0] + timedelta(days=30),
-            )
-        )
+    resumed = await owner.exchange(await owner.approve(pc.device_id, 'resume', resumes=pc))
     detail = await _detail(person, project, world, run_id)
 
+    assert resumed.epoch == pc.epoch
+    assert detail['attempt']['status'] == 'running'
     assert (detail['daemonConnection'], detail['lastSeenAt']) == ('unconfirmed', heard)
+    person.clock[0] += timedelta(seconds=60)
+    detail = await _detail(person, project, world, run_id)
+    assert (detail['daemonConnection'], detail['lastSeenAt']) == ('reconnect_required', heard)
 
 
 async def test_each_cause_ends_a_run_the_same_way_on_both_screens(

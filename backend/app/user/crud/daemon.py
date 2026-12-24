@@ -160,10 +160,27 @@ async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonReg
 
 
 async def list_links(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row]:
-    """Every registration of these owners with what was heard under it, each owner's latest first."""
+    """What each owner's current registration says about its connection, one row for each owner who has one."""
     return (
         await db.execute(
-            select(DaemonRegistration, DaemonSession, DaemonObservation)
+            select(
+                DaemonRegistration.owner_id,
+                DaemonRegistration.retired_at,
+                DaemonRegistration.update_reason,
+                DaemonRegistration.credential_expires_at,
+                DaemonRegistration.approved_at,
+                DaemonRegistration.first_hello_at,
+                DaemonSession.started_at,
+                DaemonSession.closed_at,
+                DaemonObservation.last_seen_at,
+            )
+            .join(
+                DaemonOwner,
+                and_(
+                    DaemonOwner.owner_id == DaemonRegistration.owner_id,
+                    DaemonOwner.last_epoch == DaemonRegistration.epoch,
+                ),
+            )
             .outerjoin(
                 DaemonSession,
                 and_(
@@ -178,8 +195,7 @@ async def list_links(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[
                     DaemonObservation.epoch == DaemonRegistration.epoch,
                 ),
             )
-            .where(DaemonRegistration.owner_id.in_(owner_ids))
-            .order_by(DaemonRegistration.owner_id, DaemonRegistration.epoch.desc())
+            .where(DaemonOwner.owner_id.in_(owner_ids))
         )
     ).all()
 

@@ -124,3 +124,10 @@ def test_the_wait_reason_shown(
     )
 
     assert reason == shown
+
+
+def test_an_unknown_reason_from_the_pc_is_not_shown() -> None:
+    """Say only what the screens have words for."""
+    reason = dispatch.shown_wait_reason(assigned=True, job_reason=None, offer_reason='something_new', connected=True)
+
+    assert reason is None

@@ -3,7 +3,6 @@ import math
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
-from itertools import groupby
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
@@ -1384,23 +1383,24 @@ async def _current_device(
 
 
 async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: datetime) -> dict[UUID, daemon_domain.Link]:
-    """How each owner's PC is connected at ``now``; an owner who never registered one is left out.
+    """How each owner's PC is connected at ``now`` and when it was last heard; one never registered is left out.
 
-    The PC was last heard under whichever of its sign-ins heard it last, as a new sign-in has heard nothing yet.
+    A PC that signs in again keeps its registration, so what was heard before is still there.
     """
     links: dict[UUID, daemon_domain.Link] = {}
-    for owner_id, rows in groupby(await daemon_crud.list_links(db, owner_ids), key=lambda row: row[0].owner_id):
-        registrations = list(rows)
-        current, session, observation = registrations[0]
-        heard = (
-            _last_heard(each_session, each_observation)
-            for registration, each_session, each_observation in registrations
-            if registration.device_id == current.device_id
+    for row in await daemon_crud.list_links(db, owner_ids):
+        heard_at = daemon_domain.last_heard(row.started_at, row.last_seen_at)
+        connection = daemon_domain.registration_connection(
+            retired_at=row.retired_at,
+            update_reason=row.update_reason,
+            credential_expires_at=row.credential_expires_at,
+            approved_at=row.approved_at,
+            first_hello_at=row.first_hello_at,
+            heard_at=heard_at,
+            closed_at=row.closed_at,
+            now=now,
         )
-        links[owner_id] = daemon_domain.Link(
-            connection=_connection(current, session, observation, now),
-            last_seen_at=max((at for at in heard if at is not None), default=None),
-        )
+        links[row.owner_id] = daemon_domain.Link(connection=connection, last_seen_at=heard_at)
     return links
 
 
