@@ -17,6 +17,7 @@ import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import { RoundAction } from './action'
+import { RoundRuns } from './round-runs'
 import { Failure, Loading, Refusal, type Scope } from './screen'
 
 function title(row: RoundView) {
@@ -256,11 +257,14 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
               <dd>{row.tcCount}개</dd>
             </dl>
           </SectionCard>
-          <SectionCard>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 tabIndex={-1} className="text-sm leading-5 font-semibold">
-                TC 목록
-              </h2>
+          <RoundRuns
+            key={row.roundId}
+            row={row}
+            user={user}
+            project={project}
+            config={config}
+            refresh={query.refetch}
+            add={
               <RoundAction
                 key={row.roundId + 'cases'}
                 row={row}
@@ -271,33 +275,8 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
                 freeze={() => setFrozenId(row.roundId)}
                 refresh={query.refetch}
               />
-            </div>
-            {row.cases?.length ? (
-              <Table flush aria-label="TC 목록" className="table-fixed">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-1/3">TC 키</TableHead>
-                    <TableHead>이름</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {row.cases.map((tc) => (
-                    <TableRow key={tc.tcId}>
-                      <TableCell className="whitespace-normal">{tc.tcKey}</TableCell>
-                      <TableCell className="whitespace-normal">{tc.name}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            ) : (
-              <EmptyNotice
-                icon={InboxIcon}
-                title="회차에 추가된 TC가 없습니다."
-                description="테스트할 TC를 추가하세요."
-                bordered={false}
-              />
-            )}
-          </SectionCard>
+            }
+          />
         </>
       )}
     </>

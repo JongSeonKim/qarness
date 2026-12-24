@@ -1,0 +1,338 @@
+import '@testing-library/jest-dom/vitest'
+
+import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { toast } from 'sonner'
+import { afterEach, expect, test } from 'vitest'
+
+import type {
+  Batch,
+  BatchResult,
+  ContractError,
+  EnvironmentView,
+  ExecutionView,
+  RoundCreated,
+  RoundOptions,
+  RoundView,
+  SavedProfile,
+} from '@/api/schema.gen'
+import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { connectedEnvironment } from '@/test/environment'
+import { holdRequest } from '@/test/hold-response'
+
+const server = setupCatalogServer()
+const path = endpoint('/projects/' + project.id)
+const runs = endpoint(`/rounds/${project.id}/runs`)
+const myProfile = endpoint(`/rounds/${project.id}/my-profiles/tc`)
+
+afterEach(() => {
+  toast.dismiss()
+})
+
+const builtin: SavedProfile = {
+  profileId: 'aaaaaaaa-0000-4000-8000-000000000001',
+  kind: 'tc_default',
+  revision: 1,
+  value: { name: '기본', provider: 'claude', model: 'opus', reasoningEffort: 'high', memo: '' },
+  tcExecution: { state: 'ready', reason: null },
+}
+const custom: SavedProfile = {
+  profileId: 'aaaaaaaa-0000-4000-8000-000000000002',
+  kind: 'custom',
+  revision: 3,
+  value: { name: '빠른 확인', provider: 'codex', model: 'gpt-mini', reasoningEffort: 'low', memo: '' },
+  tcExecution: { state: 'ready', reason: null },
+}
+const environment = (profiles: SavedProfile[] = [builtin, custom]): EnvironmentView => ({
+  ...connectedEnvironment,
+  profiles,
+})
+
+const first = { tcId: item.id, tcKey: 'QA-001', name: '로그인 검사', attempts: [] }
+const second = { tcId: 'cccccccc-0000-4000-8000-000000000002', tcKey: 'QA-002', name: '로그아웃', attempts: [] }
+const round: RoundView = {
+  roundNo: 12,
+  roundId: project.id,
+  assignees: [{ userId: user.id, email: user.email }],
+  assigneeVersion: 1,
+  myProfiles: { tc: null, review: null },
+  createdByEmail: user.email,
+  name: '배포',
+  phase: 'in_progress',
+  tcCount: 2,
+  version: 1,
+  sutUrls: { web: 'https://example.org' },
+  sutVersion: 'v1',
+  createdAt: item.updatedAt,
+  lastActivityAt: item.updatedAt,
+  accountTargets: [],
+  cases: [first, second],
+}
+
+/** 서버가 지금 답하는 회차와 실행 환경이다. 시험이 바꿔 가며 쓴다. */
+function serve(state: { row?: RoundView; view?: EnvironmentView; canWrite?: boolean } = {}) {
+  const current = { row: round, view: environment(), canWrite: true, ...state }
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () => HttpResponse.json(current.view)),
+    http.get(path + '/execution-view', ({ request }) =>
+      HttpResponse.json<ExecutionView>({
+        canWriteRounds: current.canWrite,
+        screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
+        rounds: [current.row],
+      }),
+    ),
+  )
+  return current
+}
+
+function refusal(status: number, code: string) {
+  return HttpResponse.json<ContractError>({ code, reason: code, retryable: status === 503 }, { status })
+}
+
+function accept(body: Batch): BatchResult {
+  return {
+    items: body.items.map((entry) => ({
+      tcId: entry.tcId,
+      itemKey: entry.itemKey,
+      state: 'accepted',
+      runId: entry.itemKey,
+      attemptNo: entry.expectedAttemptNo + 1,
+    })),
+  }
+}
+
+/** 보낸 접수 요청을 모은다. `answer`가 없으면 모두 받는다. */
+function receive(answer: (body: Batch, index: number) => Response | Promise<Response> = (body) => json(accept(body))) {
+  const sent: { key: string | null; body: Batch }[] = []
+  server.use(
+    http.post(runs, async ({ request }) => {
+      const body = (await request.json()) as Batch
+      sent.push({ key: request.headers.get('Idempotency-Key'), body })
+      return answer(body, sent.length - 1)
+    }),
+  )
+  return sent
+}
+const json = (result: BatchResult) => HttpResponse.json(result)
+
+async function openRound() {
+  const page = show('/rounds/12?project=QA')
+  await screen.findByRole('checkbox', { name: 'QA-001 로그인 검사' })
+  return page
+}
+
+async function openRunDialog(page: ReturnType<typeof show>, ...names: string[]) {
+  for (const name of names) await page.input.click(screen.getByRole('checkbox', { name }))
+  const button = screen.getByRole('button', { name: '실행' })
+  await waitFor(() => expect(button).toBeEnabled())
+  await page.input.click(button)
+  const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
+  await within(dialog).findByRole('table')
+  return dialog
+}
+
+const profileField = () => screen.getByRole('combobox', { name: '내 회차 프로필' })
+
+async function choose(page: ReturnType<typeof show>, name: RegExp) {
+  await waitFor(() => expect(profileField()).toBeEnabled())
+  await page.input.click(profileField())
+  await page.input.click(await screen.findByRole('option', { name }))
+}
+
+test('프로필을 고르면 저장하는 동안 고른 값을 두고, 실패하면 이전 값으로 되돌린다', async () => {
+  const hold = holdRequest()
+  serve()
+  server.use(
+    http.put(myProfile, async () => {
+      await hold.waitForRelease()
+      return refusal(409, 'PROFILE_UNAVAILABLE')
+    }),
+  )
+  const page = await openRound()
+  await choose(page, /빠른 확인/)
+  await hold.started
+  expect(profileField()).toHaveTextContent('빠른 확인')
+  expect(profileField()).toBeDisabled()
+  hold.release()
+  expect(await screen.findByText(/저장하지 못해 이전 프로필로 되돌렸습니다/)).toBeVisible()
+  expect(profileField()).toHaveTextContent('TC 실행 기본')
+  expect(profileField()).toHaveFocus()
+})
+
+test('저장하는 동안 옮긴 초점은 저장이 끝나도 가져오지 않는다', async () => {
+  const hold = holdRequest()
+  const state = serve()
+  server.use(
+    http.put(myProfile, async () => {
+      await hold.waitForRelease()
+      state.row = { ...round, myProfiles: { tc: custom.profileId, review: null } }
+      return HttpResponse.json({ roundId: project.id, role: 'tc', profileId: custom.profileId })
+    }),
+  )
+  const page = await openRound()
+  await choose(page, /빠른 확인/)
+  await hold.started
+  const box = screen.getByRole('checkbox', { name: 'QA-002 로그아웃' })
+  await page.input.click(box)
+  hold.release()
+  expect(await screen.findByText('저장했습니다. 다음 실행부터 적용됩니다.')).toBeVisible()
+  expect(box).toHaveFocus()
+  expect(profileField()).toHaveTextContent('빠른 확인')
+})
+
+test.each([
+  ['회차가 확정되면', { row: { ...round, phase: 'finalized' as const } }],
+  ['쓰기 권한이 없어지면', { canWrite: false }],
+])('열어 둔 화면에서 %s 프로필 칸이 사라진다', async (_, change) => {
+  const state = serve()
+  await openRound()
+  expect(profileField()).toBeVisible()
+  Object.assign(state, change)
+  refocus()
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '내 회차 프로필' })).not.toBeInTheDocument())
+})
+
+test('확인 창에서 본 프로필이 바뀌었으면 새 값을 보이고 다시 눌러야 새 키로 보낸다', async () => {
+  const state = serve()
+  const sent = receive((body, index) => {
+    if (index) return json(accept(body))
+    state.view = environment([{ ...builtin, revision: 2, value: { ...builtin.value, model: 'sonnet' } }])
+    return refusal(409, 'PROFILE_CHANGED')
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await within(dialog).findByText(/아직 실행하지 않았습니다/)).toBeVisible()
+  expect(within(dialog).getByText(/프로필 · .*sonnet/)).toBeVisible()
+  expect(sent).toHaveLength(1)
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(sent.map((request) => request.body.expectedProfiles.tc?.revision)).toEqual([1, 2])
+  expect(sent[1]!.key).not.toBe(sent[0]!.key)
+})
+
+test('접수 결과를 모르면 같은 키와 본문으로만 다시 확인한다', async () => {
+  serve()
+  const sent = receive((body, index) => (index ? json(accept(body)) : HttpResponse.error()))
+  server.use(http.get(endpoint('/me/requests/:key'), () => refusal(404, 'NOT_FOUND')))
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await screen.findByText('요청 결과를 확인하는 중입니다.')).toBeVisible()
+  expect(screen.getByRole('button', { name: '실행' })).toBeDisabled()
+  await page.input.click(screen.getByRole('button', { name: '결과 다시 확인' }))
+  expect(await screen.findByText('실행 1건을 대기열에 추가했습니다.')).toBeVisible()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toEqual(sent[0])
+})
+
+test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유를 남긴다', async () => {
+  const state = serve()
+  receive((body) => {
+    const [taken, left] = accept(body).items
+    // 거절한 TC에는 다른 곳에서 만든 시도가 있다.
+    const attempt = { runId: project.id, attemptNo: 1, status: 'waiting' as const }
+    state.row = { ...round, cases: round.cases!.map((tc) => ({ ...tc, attempts: [attempt] })) }
+    return json({
+      items: [
+        taken!,
+        {
+          tcId: left!.tcId,
+          itemKey: left!.itemKey,
+          state: 'rejected',
+          error: { code: 'ATTEMPT_CHANGED', reason: 'ATTEMPT_CHANGED', retryable: false },
+        },
+      ],
+    })
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사', 'QA-002 로그아웃')
+  await page.input.click(within(dialog).getByRole('button', { name: '2개 실행' }))
+  expect(await screen.findByText('실행 1건을 대기열에 추가했습니다. 1건은 추가하지 못했습니다.')).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).not.toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'QA-002 로그아웃' })).toBeChecked()
+  // 남은 선택을 실행할 수 없게 되면 「실행」에 돌려준 초점은 목록 제목으로 간다.
+  await waitFor(() => expect(screen.getByRole('button', { name: '실행' })).toBeDisabled())
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())
+})
+
+test('고른 프로필을 쓸 수 있으면 기본 프로필이 막혀 있어도 실행한다', async () => {
+  serve({
+    row: { ...round, myProfiles: { tc: custom.profileId, review: null } },
+    view: {
+      ...environment([{ ...builtin, tcExecution: { state: 'blocked', reason: 'login_required' } }, custom]),
+      tcExecution: { state: 'blocked', reason: 'login_required' },
+    },
+  })
+  const sent = receive()
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]!.body.expectedProfiles.tc).toEqual({ profileId: custom.profileId, revision: 3 })
+})
+
+const options: RoundOptions = {
+  categories: [],
+  canWriteRounds: true,
+  accountTargets: [],
+  assigneeCandidates: round.assignees,
+  cases: [{ tcId: first.tcId, tcKey: first.tcKey, name: first.name, categoryIds: [] }],
+  defaultsRevision: 1,
+  sutUrls: { web: 'https://example.org' },
+}
+const created: RoundCreated = {
+  roundNo: 12,
+  roundId: project.id,
+  assignees: round.assignees,
+  assigneeVersion: 1,
+  myProfiles: { tc: null, review: null },
+}
+
+test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 않고 상세에서 알린다', async () => {
+  let creations = 0
+  serve()
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(options)),
+    http.post(path + '/rounds', () => {
+      creations += 1
+      return HttpResponse.json(created, { status: 201 })
+    }),
+  )
+  const sent = receive(() => refusal(409, 'PROFILE_CHANGED'))
+  const page = show('/rounds/new?project=QA')
+  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toBeEnabled())
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+  await within(dialog).findByRole('table')
+  await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+  expect(await screen.findByText('그사이 프로필이나 모델이 바뀌었습니다. 확인하고 다시 실행하세요.')).toBeVisible()
+  expect(page.router.state.location.pathname).toBe('/rounds/12')
+  expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).toBeChecked()
+  expect(creations).toBe(1)
+  expect(sent).toHaveLength(1)
+})
+
+test('PC 상태 때문에 하나도 받지 않으면 창에 남기고 사유를 한 번만 적는다', async () => {
+  const state = serve()
+  receive((body) => {
+    state.view = { ...environment(), connection: 'offline' }
+    return json({
+      items: body.items.map(({ tcId, itemKey }) => ({
+        tcId,
+        itemKey,
+        state: 'rejected',
+        error: { code: 'NOT_CONNECTED', reason: 'NOT_CONNECTED', retryable: false },
+      })),
+    })
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await within(dialog).findByText('실행 1건을 대기열에 추가하지 못했습니다.')).toBeVisible()
+  await waitFor(() => expect(within(dialog).getAllByText(/PC가 오프라인이라/)).toHaveLength(1))
+  expect(within(dialog).getByRole('button', { name: '1개 실행' })).toHaveAttribute('aria-disabled', 'true')
+})
