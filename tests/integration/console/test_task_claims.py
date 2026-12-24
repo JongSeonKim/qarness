@@ -3,6 +3,7 @@
 import asyncio
 import json
 
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -12,16 +13,16 @@ import pytest
 import yaml
 
 from jsonschema import Draft202012Validator
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 
 from backend.app.console.model.changes import Change
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
-from backend.app.execution.model.rounds import Round
+from backend.app.execution.model.rounds import Round, RoundAssignee
 from backend.app.user.model import AccountPermission, AccountProject
 from backend.app.user.service import accounts, add_human
 from tests.integration.console.test_daemon_replacement import Owner
-from tests.integration.console.test_run_requests import World, _set_builtin, _world
+from tests.integration.console.test_run_requests import _SUT, World, _set_builtin, _world
 from tests.integration.console.test_run_requests import app as app
 from tests.integration.console.test_run_requests import project as project
 from tests.support.console_accounts import API, ORIGIN, issue_session_headers
@@ -40,9 +41,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
 
-_CONTROL = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/daemon/daemon-control.yaml').read_text(encoding='utf-8')
-)
+_FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures'
+_CONTROL = yaml.safe_load((_FIXTURES / 'daemon/daemon-control.yaml').read_text(encoding='utf-8'))
+_TABLES = yaml.safe_load((_FIXTURES / 'contracts/dispatch.yaml').read_text(encoding='utf-8'))
 _CLAIM_RESULT = Draft202012Validator({'$defs': _CONTROL['$defs'], '$ref': '#/$defs/ClaimResult'})
 
 
@@ -280,6 +281,25 @@ async def test_a_full_pc_is_told_about_slots_and_still_given_what_it_asks_for(
     assert len(await _claim(person)) == 1
 
 
+@pytest.mark.parametrize('silence', [45, 90], ids=['unconfirmed', 'offline'])
+async def test_a_pc_that_is_not_connected_is_given_nothing_and_no_reason_changes(
+    person: Person, project: UUID, isolated_db: Factory, silence: int
+) -> None:
+    """The screens say the connection is lost when they are read, so it is not stored."""
+    await _queued_world(person, project)
+    await person.report(login_expired('claude'))
+    assert await _claim(person) == []
+    await person.report()
+    person.clock[0] += timedelta(seconds=silence)
+
+    assert await _claim(person) == []
+
+    assert await _jobs(isolated_db) == [('queued', 'login', 2)]
+    assert await _assignments(isolated_db) == []
+    await person.report()
+    assert len(await _claim(person)) == 1
+
+
 async def test_the_person_limit_holds_and_lowering_it_keeps_what_was_given(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -312,6 +332,42 @@ async def test_nothing_overtakes_a_waiting_exclusive_run(person: Person, project
     assert [(state, reason) for state, reason, _ in await _jobs(isolated_db)] == [
         ('assigned', None),
         ('queued', 'exclusive'),
+        ('queued', 'exclusive'),
+    ]
+
+
+async def _ask_for_model(isolated_db: Factory, model: str) -> None:
+    """Change the model the oldest queued run was accepted with."""
+    async with isolated_db.begin() as db:
+        job = (await db.scalars(select(run_model.Job).order_by(run_model.Job.queue_no).limit(1))).one()
+        profile = await db.get_one(run_model.RunProfile, (job.run_id, 'tc'))
+        assert profile.snapshot is not None
+        profile.snapshot = profile.snapshot | {'requestedModel': model}
+
+
+async def test_an_unready_exclusive_run_is_passed_over_until_it_can_run(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Keep the rest of the queue moving while the PC cannot run it, and hold it back again once it can."""
+    await _queued_world(person, project, 3)
+    async with isolated_db.begin() as db:
+        await db.execute(
+            update(run_model.Snapshot).where(run_model.Snapshot.title == 'Login 0').values(exclusive_run=True)
+        )
+    await _ask_for_model(isolated_db, 'not-offered')
+
+    [second] = await _claim(person)
+    assert [(state, reason) for state, reason, _ in await _jobs(isolated_db)] == [
+        ('queued', 'model_unavailable'),
+        ('assigned', None),
+        ('queued', None),
+    ]
+
+    await _ask_for_model(isolated_db, 'mock-exec')
+    assert await _claim(person, held=(second['task_id'],)) == []
+    assert [(state, reason) for state, reason, _ in await _jobs(isolated_db)] == [
+        ('queued', 'exclusive'),
+        ('assigned', None),
         ('queued', 'exclusive'),
     ]
 
@@ -513,8 +569,11 @@ async def test_a_claim_and_a_loss_of_access_take_turns(
 
     given = answer['body']['assignments'] if answer['ok'] else []
     assert len(given) == claim_first
-    replaced = prepare is _replace
-    assert await _assignments(isolated_db) == ([(1, 8, 'D2', not replaced, not replaced)] if claim_first else [])
+    # A lost project is noticed at the next claim; the other changes withdraw the offer in their own commit.
+    returned = prepare is not _remove_from_project
+    assert await _assignments(isolated_db) == ([(1, 8, 'D2', not returned, not returned)] if claim_first else [])
+    if claim_first:
+        assert [state for state, _, _ in await _jobs(isolated_db)] == ['queued' if returned else 'assigned']
 
 
 async def test_a_new_pc_is_given_the_unstarted_work_under_the_next_number(
@@ -548,3 +607,165 @@ async def test_a_new_pc_is_given_the_unstarted_work_under_the_next_number(
         )
     assert held == 1
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False), (2, 9, 'D3', True, True)]
+
+
+async def _deny_permission(person: Person) -> None:
+    async with person.sessions.begin() as db:
+        db.add(AccountPermission(account_id=person.owner_id, code='console.qa.write', effect='deny'))
+
+
+async def _leave_project(person: Person) -> None:
+    async with person.sessions.begin() as db:
+        await db.execute(delete(AccountProject).where(AccountProject.account_id == person.owner_id))
+
+
+_LOSSES = {'qa_permission': _deny_permission, 'project_access': _leave_project}
+
+
+@pytest.mark.parametrize('limit', [1, 0])
+@pytest.mark.parametrize(('held', 'lost', 'outcome'), _TABLES['redelivery'])
+async def test_redelivery(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    lost: list[str],
+    outcome: str,
+    limit: int,
+    *,
+    held: bool,
+) -> None:
+    """Send the specification again only to someone who may still see it, and otherwise withdraw the offer."""
+    await _queued_world(person, project)
+    [first] = await _claim(person)
+    for loss in lost:
+        await _LOSSES[loss](person)
+
+    again = await _claim(person, limit=limit, held=(first['task_id'],) if held else ())
+
+    returned = outcome == 'return_to_queue'
+    assert again == ([first] if outcome == 'same_assignment' else [])
+    assert await _assignments(isolated_db) == [(1, 8, 'D2', not returned, not returned)]
+    assert await _jobs(isolated_db) == [('queued', None, 3) if returned else ('assigned', None, 2)]
+    assert [version for _, version in await _run_signals(isolated_db)] == ([1, 2, 3] if returned else [1, 2])
+
+
+async def _deny_and_claim(  # ruff:ignore[unused-async]
+    person: Person, _project: UUID, _administrator: UUID
+) -> Callable[[], Coroutine[Any, Any, Any]]:
+    async def change() -> None:
+        await _deny_permission(person)
+        assert await _claim(person) == []
+
+    return change
+
+
+_ENDS = {
+    'redelivery_denied': _deny_and_claim,
+    'disconnect': _disconnect,
+    'account_disabled': _disable,
+    'replacement': _replace,
+}
+
+
+async def _queued_as(isolated_db: Factory) -> tuple[int, datetime, dict[str, object]]:
+    """What fixes a job's place in the queue and what it runs."""
+    async with isolated_db() as db:
+        job = (await db.scalars(select(run_model.Job))).one()
+        return job.queue_no, job.queued_at, job.spec
+
+
+@pytest.mark.parametrize(('event', 'run_ended', 'effects'), _TABLES['return_to_queue'])
+async def test_return_to_queue(
+    person: Person,
+    project: UUID,
+    administrator: UUID,
+    isolated_db: Factory,
+    event: str,
+    effects: list[str],
+    *,
+    run_ended: bool,
+) -> None:
+    """Close what was never allowed to start, and queue it again unless its run is already over."""
+    await _queued_world(person, project)
+    queued = await _queued_as(isolated_db)
+    await _claim(person)
+    change = await _ENDS[event](person, project, administrator)
+    if run_ended:
+        async with isolated_db.begin() as db:
+            await db.execute(update(run_model.Run).values(status='aborted', ended_at=person.clock[0]))
+
+    await change()
+
+    again = 'queue_in_original_order' in effects
+    assert await _assignments(isolated_db) == [
+        (1, 8, 'D2', 'close_assignment' not in effects, 'release_occupancy' not in effects)
+    ]
+    assert await _jobs(isolated_db) == [('queued', None, 3) if again else ('assigned', None, 2)]
+    assert [version for _, version in await _run_signals(isolated_db)] == ([1, 2, 3] if again else [1, 2])
+    assert await _queued_as(isolated_db) == queued
+
+
+async def test_returned_work_waits_for_access_and_keeps_its_place(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Leave the run waiting while its requester cannot see the project, and offer it first once they can."""
+    await _queued_world(person, project, 2)
+    [first] = await _claim(person)
+    await _leave_project(person)
+    assert await _claim(person) == []
+    assert await _claim(person) == []
+
+    async with isolated_db.begin() as db:
+        db.add(AccountProject(account_id=person.owner_id, project_id=project))
+    [again] = await _claim(person)
+
+    assert again == first | {'dispatch_gen': 2}
+
+
+async def test_disabling_locks_the_rounds_it_replaces_and_returns_in_one_pass(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """Taken in two passes, the round to return could be waited for while a higher one is already held."""
+    world = await _world(person, project)
+    created = await person.client.post(
+        f'{API}/projects/{project}/rounds',
+        headers=person.headers | {'Idempotency-Key': 'second'},
+        json={
+            'sutVersion': 'v1',
+            'sutUrls': _SUT,
+            'tcIds': [str(world.cases[0])],
+            'profiles': {role: str(world.profiles[letter]) for role, letter in world.chosen.items()},
+        },
+    )
+    assert created.status_code == 201, created.text
+    low, high = sorted([UUID(world.round_id), UUID(created.json()['roundId'])])
+    world.round_id = str(low)
+    await _accept(world)
+    await _claim(person)
+    # The lower round only holds the offer; the higher one also needs another assignee.
+    async with isolated_db.begin() as db:
+        await db.execute(update(RoundAssignee).where(RoundAssignee.round_id == low).values(user_id=administrator))
+    disable = await _disable(person, project, administrator)
+    blocked = text('SELECT exists(SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))')
+
+    async with asyncio.timeout(20):
+        async with isolated_db.begin() as holder:
+            await holder.execute(select(Round.id).where(Round.id == low).with_for_update())
+            pid = await holder.scalar(text('SELECT pg_backend_pid()'))
+            disabling = asyncio.ensure_future(disable())
+            async with isolated_db() as watch:
+                while not await watch.scalar(blocked, {'pid': pid}):
+                    assert not disabling.done()
+                    await asyncio.sleep(0.01)
+                    await watch.rollback()
+            async with isolated_db.begin() as other:
+                await other.execute(select(Round.id).where(Round.id == high).with_for_update(nowait=True))
+        await disabling
+
+    assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
+    async with isolated_db() as db:
+        assignees = await db.execute(select(RoundAssignee.round_id, RoundAssignee.user_id))
+        assert sorted(assignees.all()) == [(low, administrator), (high, administrator)]
+        signals = list(await db.scalars(select(Change.type).where(Change.scope == 'project').order_by(Change.seq)))
+    # One run returned to the queue and one round given another assignee.
+    assert sorted(signals[-2:]) == ['round.changed', 'run.changed']

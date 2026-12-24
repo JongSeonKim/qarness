@@ -1,11 +1,18 @@
 """Which queued work is given next and what the rest waits for."""
 
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
+import yaml
 
 from backend.app.execution.domain import dispatch
+
+_TABLES = yaml.safe_load(
+    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/dispatch.yaml').read_text(encoding='utf-8')
+)
 
 
 @dataclass(frozen=True)
@@ -69,13 +76,6 @@ def test_neither_the_limit_nor_an_exclusive_run_holds_a_review() -> None:
     assert _plan(work, held=4, exclusive_held=True) == ('r1', {'t1': 'exclusive'})
 
 
-def test_work_the_pc_cannot_do_is_passed_over() -> None:
-    """Give the oldest TC the PC can run and say why the others wait."""
-    work = [_Work('t1', readiness='model_unavailable'), _Work('t2'), _Work('t3')]
-
-    assert _plan(work) == ('t2', {'t1': 'model_unavailable', 't3': None})
-
-
 def test_a_full_slot_is_reported_and_holds_nothing_back() -> None:
     """Leave the slot limit to the PC."""
     work = [_Work('t1', readiness='slot'), _Work('t2', readiness='slot')]
@@ -101,29 +101,11 @@ def test_one_person_holds_no_more_than_the_limit(held: int, chosen: str | None, 
     assert reasons['t2'] == reason
 
 
-@pytest.mark.parametrize(
-    ('work', 'held', 'exclusive_held'),
-    [
-        # It waits for the slot in use, and the run behind it waits with it.
-        ([_Work('e', exclusive=True), _Work('t')], 1, False),
-        # Another exclusive run holds everything.
-        ([_Work('e', exclusive=True), _Work('t')], 1, True),
-        # It cannot run on this PC now, and still nothing goes ahead of it.
-        ([_Work('e', exclusive=True, readiness='model_unavailable'), _Work('t')], 0, False),
-        # The work ahead of it is passed over, but the work behind it is not let through.
-        ([_Work('a', readiness='login'), _Work('e', exclusive=True), _Work('t')], 1, False),
-    ],
-)
-def test_nothing_overtakes_a_waiting_exclusive_run(work: list[_Work], held: int, *, exclusive_held: bool) -> None:
-    """Keep later TC work behind an exclusive run that cannot be given."""
-    given, reasons = _plan(work, held=held, exclusive_held=exclusive_held)
+@pytest.mark.parametrize(('queue', 'held', 'alone', 'chosen', 'reasons'), _TABLES['tc_order'])
+def test_tc_order(
+    queue: list[list[Any]], held: int, chosen: str | None, reasons: dict[str, str | None], *, alone: bool
+) -> None:
+    """Pass over work the PC is not ready for, and let nothing past an exclusive run that waits for a slot."""
+    work = [_Work(name, exclusive=exclusive, readiness=readiness) for name, exclusive, readiness in queue]
 
-    assert given is None
-    assert reasons['t'] == 'exclusive'
-
-
-def test_an_exclusive_run_is_given_alone() -> None:
-    """Hold the work behind an exclusive run once it is given."""
-    work = [_Work('e', exclusive=True), _Work('t')]
-
-    assert _plan(work) == ('e', {'t': 'exclusive'})
+    assert _plan(work, held=held, exclusive_held=alone) == (chosen, reasons)

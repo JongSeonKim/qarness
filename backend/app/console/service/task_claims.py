@@ -35,21 +35,30 @@ async def claim(
 ) -> dispatch.Offer | None:
     """One assignment for this generation of the owner's PC, or nothing.
 
-    What the PC was given, was not allowed to start and does not hold comes back first and whatever its state, so that
-    a lost answer is recovered; only ``limit`` above zero adds a new one.
+    What the PC was given, was not allowed to start and does not hold comes back first, so that a lost answer is
+    recovered; only ``limit`` above zero adds a new one. Someone who may no longer see that work gets nothing, and the
+    offer is withdrawn. A PC that is not connected is given nothing new and no wait reason is recorded for it.
     """
-    if offer := await dispatch.unstarted(db, owner_id, generation, held=held):
-        return offer
+    again = await dispatch.unstarted(db, owner_id, generation, held=held)
     role = await accounts.find_human_role(db, owner_id)
-    if role is None or not {'console.qa.read', 'console.qa.write'} <= await sessions.account_permissions(
+    permitted = role is not None and {'console.qa.read', 'console.qa.write'} <= await sessions.account_permissions(
         db, owner_id, role
-    ):
+    )
+    projects = await sessions.account_project_scope(db, owner_id, role) if role is not None else []
+    if again is not None:
+        if permitted and (projects is None or again.project_id in projects):
+            return again.offer
+        await signal_runs(db, await dispatch.return_unstarted(db, owner_id, job_id=again.offer.job_id, now=now), now)
+        return None
+    if not permitted:
         return None
 
     facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
     device = facts.device
     assert device is not None  # The caller locked the registration the PC speaks for.
     surroundings = environment.surroundings_of(facts, now=now)
+    if surroundings.connection != 'connected':
+        return None
 
     def readiness(work: dispatch.Role, profile: dispatch.Profile | None) -> str | None:
         if profile is None:
@@ -66,7 +75,7 @@ async def claim(
         owner_id,
         dispatch.Device(device.device_id, generation, device.name, device.os, device.arch),
         roles=('tc', 'review') if review_dispatch_enabled else ('tc',),
-        projects=await sessions.account_project_scope(db, owner_id, role),
+        projects=projects,
         readiness=readiness,
         person_limit=person_limit,
         claim=limit > 0,
@@ -78,6 +87,6 @@ async def claim(
 
 async def signal_runs(db: AsyncSession, changes: list[dispatch.RunChange], now: datetime) -> None:
     """Record one signal for each run whose screen changed. No business row is locked after this."""
-    await changes_crud.record_run_changes(
-        db, [(change.project_id, change.run_id, change.version) for change in changes], now
+    await changes_crud.record_changes(
+        db, [], set(), now, runs=[(change.project_id, change.run_id, change.version) for change in changes]
     )

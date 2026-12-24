@@ -52,9 +52,12 @@ def _held_back(job: Queued, held: Held, person_limit: int) -> str | None:
 
 def _next_tc(queue: Sequence[Queued], held: Held, person_limit: int) -> Queued | None:
     for job in queue:
-        if job.blocked is None and _held_back(job, held, person_limit) is None:
+        # Work the PC is not ready for holds nothing back, whether or not it runs alone.
+        if job.blocked is not None:
+            continue
+        if _held_back(job, held, person_limit) is None:
             return job
-        # Nothing overtakes a waiting exclusive run.
+        # Nothing overtakes an exclusive run that only waits for slots to come free.
         if job.exclusive:
             return None
     return None
@@ -85,5 +88,5 @@ def plan(queue: Sequence[Queued], held: Held, *, person_limit: int, last_role: R
         if job is not chosen:
             turn = 'exclusive' if behind_exclusive else _held_back(job, after, person_limit)
             reasons[job.job_id] = job.blocked or turn or job.readiness
-        behind_exclusive = behind_exclusive or job.exclusive
+        behind_exclusive = behind_exclusive or (job.exclusive and job.blocked is None)
     return Plan(chosen.job_id if chosen is not None else None, reasons)

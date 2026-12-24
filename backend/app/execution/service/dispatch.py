@@ -52,6 +52,14 @@ class Offer:
 
 
 @dataclass(frozen=True, slots=True)
+class Unstarted:
+    """An offer the PC does not hold, and the project whose work it carries."""
+
+    project_id: UUID
+    offer: Offer
+
+
+@dataclass(frozen=True, slots=True)
 class RunChange:
     """A run whose screen reads differently although its status did not change."""
 
@@ -91,11 +99,11 @@ def _profile(snapshot: dict[str, object] | None) -> Profile | None:
     )
 
 
-async def unstarted(db: AsyncSession, owner_id: UUID, generation: int, *, held: Collection[str]) -> Offer | None:
+async def unstarted(db: AsyncSession, owner_id: UUID, generation: int, *, held: Collection[str]) -> Unstarted | None:
     """The oldest offer the PC does not say it holds, under the same assignment number."""
-    for job_id, run_id, no, spec in await dispatch_crud.unstarted(db, owner_id, generation):
+    for job_id, run_id, no, spec, project_id in await dispatch_crud.unstarted(db, owner_id, generation):
         if str(job_id) not in held:
-            return Offer(job_id, run_id, no, spec)
+            return Unstarted(project_id, Offer(job_id, run_id, no, spec))
     return None
 
 
@@ -169,6 +177,9 @@ async def give(
     await dispatch_crud.lock_rounds(db, sorted(locked))
     found = await _candidates(db, owner_id, roles=roles, projects=projects)
     plan = await _plan(db, owner_id, found, readiness=readiness, person_limit=person_limit, claim=claim)
+    if plan.chosen is not None and not any(job.job_id == plan.chosen and job.round_id in locked for job in found):
+        # The rest was judged as if the chosen work were taken; the next claim judges it again.
+        return Turn(None, [])
 
     offer: Offer | None = None
     changes: list[RunChange] = []
@@ -212,15 +223,28 @@ async def _assign(db: AsyncSession, owner_id: UUID, device: Device, job: _Candid
     return Offer(job.job_id, job.run_id, no, await dispatch_crud.job_spec(db, job.job_id))
 
 
-async def return_unstarted(db: AsyncSession, owner_id: UUID, *, generation: int, now: datetime) -> list[RunChange]:
-    """Close the offers earlier generations never started, so the new PC is given them under a higher number."""
-    found = await dispatch_crud.unstarted_before(db, owner_id, generation)
+async def unstarted_rounds(db: AsyncSession, owner_id: UUID) -> set[UUID]:
+    """The rounds ``return_unstarted`` writes to when it returns everything the owner holds unstarted."""
+    return {row.round_id for row in await dispatch_crud.open_offers(db, owner_id)}
+
+
+async def return_unstarted(
+    db: AsyncSession, owner_id: UUID, *, now: datetime, before: int | None = None, job_id: UUID | None = None
+) -> list[RunChange]:
+    """Close offers that were never allowed to start and queue their work again where it was.
+
+    The next offer of the work takes a higher number. A run that has already ended only loses the offer and its slot.
+    ``before`` and ``job_id`` narrow which offers are closed.
+    """
+    found = await dispatch_crud.open_offers(db, owner_id, before=before, job_id=job_id)
     if not found:
         return []
     await dispatch_crud.lock_rounds(db, sorted({row.round_id for row in found}))
     changes: list[RunChange] = []
-    for row in found:
+    for row in await dispatch_crud.open_offers(db, owner_id, before=before, job_id=job_id):
         await dispatch_crud.close_assignment(db, row.id, row.no, now)
+        if row.role == 'tc' and row.status != 'waiting':
+            continue
         await dispatch_crud.set_job(db, row.id, state='queued', wait_reason=None)
         changes.append(RunChange(row.project_id, row.run_id, await dispatch_crud.bump_run(db, row.run_id)))
     return changes

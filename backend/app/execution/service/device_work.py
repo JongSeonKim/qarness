@@ -1,8 +1,9 @@
-"""Runs that depend on a person's PC, for the screens and for a PC replacement.
+"""Runs that depend on a person's PC, for the screens and for the end of a PC's registration.
 
-No run is allowed to start yet, so there is nothing to stop. A replacement calls the three rules in the transaction
-that registers the new PC, after the registrations are locked and before the stream head. ``generation`` is the new
-PC's: the rules concern what earlier generations of the same owner hold.
+No run is allowed to start yet, so there is nothing to stop. Whatever ends a registration calls these in the same
+transaction, after the registrations are locked and before the stream head. A replacement calls the three rules, where
+``generation`` is the new PC's and they concern what earlier generations of the same owner hold. A disconnection and an
+account being disabled only withdraw what was not allowed to start.
 """
 
 from typing import TYPE_CHECKING
@@ -41,4 +42,17 @@ async def hand_over_unstarted(db: AsyncSession, owner_id: UUID, *, generation: i
 
     Returns the runs the previous PC had been given, for the caller to signal at the stream head.
     """
-    return await dispatch.return_unstarted(db, owner_id, generation=generation, now=now)
+    return await dispatch.return_unstarted(db, owner_id, before=generation, now=now)
+
+
+async def unstarted_rounds(db: AsyncSession, owner_id: UUID) -> set[UUID]:
+    """The rounds ``withdraw_unstarted`` writes to, for a caller that locks other rounds with them."""
+    return await dispatch.unstarted_rounds(db, owner_id)
+
+
+async def withdraw_unstarted(db: AsyncSession, owner_id: UUID, *, now: datetime) -> list[RunChange]:
+    """Queue again everything the owner's PC was given and not allowed to start, as no PC can start it now.
+
+    Returns the runs to signal at the stream head.
+    """
+    return await dispatch.return_unstarted(db, owner_id, now=now)

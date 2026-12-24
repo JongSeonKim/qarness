@@ -119,13 +119,15 @@ async def bump_run(db: AsyncSession, run_id: UUID) -> int:
 
 async def unstarted(
     db: AsyncSession, owner_id: UUID, generation: int
-) -> Sequence[Row[UUID, UUID, int, dict[str, object]]]:
+) -> Sequence[Row[UUID, UUID, int, dict[str, object], UUID]]:
     """What this generation of the PC was given and not yet allowed to start, in queue order."""
     return (
         await db.execute(
-            select(Job.id, Job.run_id, Assignment.no, Job.spec)
+            select(Job.id, Job.run_id, Assignment.no, Job.spec, Round.project_id)
             .join(Assignment, Assignment.job_id == Job.id)
             .join(Run, Run.id == Job.run_id)
+            .join(RoundCase, RoundCase.id == Run.case_id)
+            .join(Round, Round.id == RoundCase.round_id)
             .where(
                 Job.owner_id == owner_id,
                 Job.state == 'assigned',
@@ -138,26 +140,35 @@ async def unstarted(
     ).all()
 
 
-async def unstarted_before(
-    db: AsyncSession, owner_id: UUID, generation: int
-) -> Sequence[Row[UUID, int, UUID, UUID, UUID]]:
-    """The open offers earlier generations never got to start, with the round and run of each."""
-    return (
-        await db.execute(
-            select(Job.id, Assignment.no, Run.id.label('run_id'), Round.id.label('round_id'), Round.project_id)
-            .join(Assignment, Assignment.job_id == Job.id)
-            .join(Run, Run.id == Job.run_id)
-            .join(RoundCase, RoundCase.id == Run.case_id)
-            .join(Round, Round.id == RoundCase.round_id)
-            .where(
-                Job.owner_id == owner_id,
-                Job.state == 'assigned',
-                Assignment.generation < generation,
-                Assignment.closed_at.is_(None),
-            )
-            .order_by(Run.id)
+async def open_offers(
+    db: AsyncSession, owner_id: UUID, *, before: int | None = None, job_id: UUID | None = None
+) -> Sequence[Row[UUID, str, int, UUID, str, UUID, UUID]]:
+    """The owner's offers that are open and not yet allowed to start, with the run and round of each.
+
+    ``before`` keeps those of earlier generations of the PC, ``job_id`` the one of that job.
+    """
+    query = (
+        select(
+            Job.id,
+            Job.role,
+            Assignment.no,
+            Run.id.label('run_id'),
+            Run.status,
+            Round.id.label('round_id'),
+            Round.project_id,
         )
-    ).all()
+        .join(Assignment, Assignment.job_id == Job.id)
+        .join(Run, Run.id == Job.run_id)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .where(Job.owner_id == owner_id, Job.state == 'assigned', Assignment.closed_at.is_(None))
+        .order_by(Run.id)
+    )
+    if before is not None:
+        query = query.where(Assignment.generation < before)
+    if job_id is not None:
+        query = query.where(Job.id == job_id)
+    return (await db.execute(query)).all()
 
 
 async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
