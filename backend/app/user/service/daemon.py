@@ -391,11 +391,9 @@ async def _replacement_details(
     previous = await daemon_crud.read_registration(db, owner_id, pairing.approved_epoch)
     if previous is None:
         return None, None
-    retired_before = (
-        previous.retired_at is not None
-        and pairing.approved_at is not None
-        and previous.retired_at <= pairing.approved_at
-    )
+    # Only the exchange of a later approval replaces a registration, and ending one any other way after this approval
+    # closes the request. So the reason tells whether it had already ended, whatever the clock read at each step.
+    retired_before = previous.retired_at is not None and previous.retire_reason != 'replaced'
     replaces = daemon_domain.replaces_for(
         previous_retired_before_approval=retired_before, same_device=previous.device_id == pairing.device_id
     )

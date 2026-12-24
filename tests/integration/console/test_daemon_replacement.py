@@ -19,7 +19,7 @@ from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
 from backend.app.system.model import Audit
 from backend.app.user.domain import daemon as daemon_domain
-from backend.app.user.model import Account, DaemonOwner, DaemonPairing, DaemonRegistration, ProviderPolicy, WebSession
+from backend.app.user.model import Account, DaemonPairing, DaemonRegistration, ProviderPolicy, WebSession
 from backend.app.user.service import add_human
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.sessions import SessionIdentity
@@ -140,8 +140,6 @@ class Owner:
         return Request(pairing_id, device_id, token_form(approved.json()['callback']['fields']['code']), prompt)
 
     async def token(self, request: Request) -> httpx.Response:
-        # An exchange comes after its approval, which is how a screen tells what that approval replaced.
-        self.clock[0] += timedelta(seconds=1)
         return await self.client.post('/v1/auth/token', data=request.form)
 
     async def exchange(self, request: Request) -> Pc:
@@ -274,6 +272,22 @@ async def test_replacement_takes_effect_only_when_the_new_pc_exchanges(owner: Ow
     assert back.epoch == 3
     assert await owner.retirements() == [(1, 'D2', 'replaced'), (2, 'D3', 'replaced'), (3, 'D2', None)]
     await owner.assert_stale(second)
+
+
+@pytest.mark.parametrize('elapsed', [timedelta(), timedelta(seconds=-1)], ids=['same-instant', 'clock-went-back'])
+@pytest.mark.parametrize(('device_id', 'replaces'), [('D3', 'other_device'), ('D2', 'same_device')])
+async def test_exchange_keeps_what_the_approval_replaces(
+    owner: Owner, device_id: str, replaces: str, elapsed: timedelta
+) -> None:
+    """An exchange that reads no later than its approval still replaced a PC that was connected."""
+    await owner.connect('D2')
+    request = await owner.approve(device_id, 'replace')
+    assert (await owner.pairing(request.pairing_id))['replaces'] == replaces
+    owner.clock[0] += elapsed
+
+    await owner.exchange(request)
+
+    assert (await owner.pairing(request.pairing_id))['replaces'] == replaces
 
 
 _RULES = [
@@ -423,6 +437,21 @@ async def test_disconnect_ends_the_generation_and_closes_only_approved_new_regis
     assert await owner.retirements() == [(1, 'D2', 'revoked'), (2, 'D4', None)]
 
 
+async def test_disconnect_leaves_an_expired_approval_expired(owner: Owner) -> None:
+    """An approval that already ran out is not reported as changed by the disconnect."""
+    await owner.connect('D2')
+    request = await owner.approve('D3', 'replace')
+    owner.clock[0] += timedelta(seconds=61)
+
+    assert (await owner.revoke('D2', 1)).status_code == 204
+
+    closed = await owner.pairing(request.pairing_id)
+    assert (closed['phase'], closed['reason']) == ('failed', 'expired')
+    assert (await owner.token(request)).json() == {'error': 'invalid_grant'}
+    closed = await owner.pairing(request.pairing_id)
+    assert (closed['phase'], closed['reason']) == ('failed', 'expired')
+
+
 async def test_disconnect_is_only_for_the_owners_current_pc(
     owner: Owner, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -512,6 +541,21 @@ async def test_disabling_an_account_ends_its_pc_and_open_requests(owner: Owner, 
     again = await member.connect('D2')
     assert again.epoch == 2
     assert await member.retirements() == [(1, 'D2', 'account_disabled'), (2, 'D2', None)]
+
+
+async def test_disabling_an_account_after_a_disconnect_records_no_second_pc_event(owner: Owner, member: Owner) -> None:
+    """A PC already disconnected keeps its reason, and only the account is recorded as ending."""
+    await member.connect('D2')
+    assert (await member.revoke('D2', 1)).status_code == 204
+
+    event = await _disable(member.sessions, owner.owner_id, member.owner_id)
+
+    assert await member.retirements() == [(1, 'D2', 'revoked')]
+    async with member.sessions() as db:
+        events = list(await db.scalars(select(Audit.event).where(Audit.request_id == event)))
+        revoked = await db.scalar(select(func.count()).select_from(Audit).where(Audit.event == 'daemon_revoked'))
+    assert events == ['account_disabled']
+    assert revoked == 1
 
 
 async def test_disabling_an_account_without_a_pc_records_one_event(owner: Owner, member: Owner) -> None:
@@ -627,29 +671,44 @@ async def test_disconnect_and_a_setting_save_serialize(owner: Owner, *, revoke_f
     assert await owner.retirements() == [(1, 'D2', 'revoked')]
 
 
-async def test_disconnect_does_not_deadlock_with_a_waiting_negotiation_or_heartbeat(owner: Owner) -> None:
-    """A heartbeat that only holds the daemon owner lock never needs the account the disconnect holds."""
+@pytest.mark.parametrize('control_first', [True, False], ids=['control-first', 'ending-first'])
+@pytest.mark.parametrize('ending', ['revoke', 'replace'])
+@pytest.mark.parametrize('op', ['session.hello', 'session.heartbeat'])
+async def test_ending_a_generation_does_not_deadlock_with_a_waiting_negotiation_or_heartbeat(
+    owner: Owner, op: str, ending: str, *, control_first: bool
+) -> None:
+    """A negotiation locks the account, as a disconnect and an exchange do; a heartbeat locks only the owner row."""
     pc = await owner.connect('D2')
     await owner.hello(pc)
+    request = await owner.approve('D3', 'replace') if ending == 'replace' else None
+    observed_at = owner.clock[0].strftime('%Y-%m-%dT%H:%M:%S.000Z')
     beat = {
         'heartbeat_seq': 1,
-        'observed_at': owner.clock[0].strftime('%Y-%m-%dT%H:%M:%S.000Z'),
+        'observed_at': observed_at,
         'isolation': {'mode': 'process', 'ready': True, 'reason': None},
-        'isolation_observed_at': owner.clock[0].strftime('%Y-%m-%dT%H:%M:%S.000Z'),
+        'isolation_observed_at': observed_at,
         'providers': [],
         'capacity': {'pc': {'used': 0, 'limit': 2}, 'providers': []},
     }
 
-    async with _queued_behind_lock(owner.sessions, _OWNER_LOCK, owner.owner_id) as tasks:
-        heartbeat = asyncio.create_task(owner.send(pc, 'session.heartbeat', beat))
-        tasks.append(heartbeat)
-        await _wait_until_blocked(owner.sessions, 1)
-        disconnect = asyncio.create_task(owner.revoke('D2', 1))
-        tasks.append(disconnect)
-        await _wait_until_blocked(owner.sessions, 2)
+    def control() -> Any:
+        return owner.send(pc, op, _HELLO if op == 'session.hello' else beat)
 
-    assert heartbeat.result()['ok'] is True
-    assert disconnect.result().status_code == 204
-    async with owner.sessions() as db:
-        assert (await db.get_one(DaemonOwner, owner.owner_id)).last_epoch == 1
+    def end() -> Any:
+        return owner.revoke('D2', 1) if request is None else owner.token(request)
+
+    steps = [control, end] if control_first else [end, control]
+    async with _queued_behind_lock(owner.sessions, _OWNER_LOCK, owner.owner_id) as tasks:
+        for count, step in enumerate(steps, start=1):
+            tasks.append(asyncio.create_task(step()))
+            await _wait_until_blocked(owner.sessions, count)
+
+    results = [task.result() for task in tasks]
+    answer, ended = results if control_first else results[::-1]
+    if control_first:
+        assert answer['ok'] is True, answer
+    else:
+        assert answer['error'] == {'code': 'stale_epoch', 'retryable': False}
+    assert ended.status_code == (204 if request is None else 200), ended.text
+    assert (await owner.registrations())[0][2] == ('revoked' if request is None else 'replaced')
     await owner.assert_stale(pc)
