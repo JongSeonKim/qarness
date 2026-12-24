@@ -1,0 +1,34 @@
+import { createContext, useContext } from 'react'
+
+import type { EnvironmentView } from '@/api/schema.gen'
+
+/** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
+export const connectionNoticeId = 'server-connection-notice'
+
+export interface EnvironmentStore {
+  /** 읽기가 거절됐거나 서버가 상태를 알 수 없다고 답하면 앞서 읽은 값도 내놓지 않는다. */
+  view: EnvironmentView | undefined
+  error: unknown
+  pending: boolean
+  /** 서버에 닿지 않거나, 끊긴 뒤 아직 다시 읽지 못했다. */
+  disconnected: boolean
+  reconnecting: boolean
+  /** 마지막으로 읽어 온 시각이다. 읽은 적이 없으면 0이다. */
+  asOf: number
+  retry: () => void
+}
+
+export const EnvironmentContext = createContext<EnvironmentStore | null>(null)
+
+/** 상단 칩, 현황, 홈이 함께 읽는 내 PC의 상태다. */
+export function useEnvironment() {
+  const store = useContext(EnvironmentContext)
+  if (!store) throw new Error('EnvironmentProvider 밖에서는 실행 환경을 읽을 수 없습니다.')
+  return store
+}
+
+/** 서버 연결이 끊긴 동안 쓰기를 막을지 판단한다. */
+export function useServerConnection() {
+  const { disconnected } = useEnvironment()
+  return { writeBlocked: disconnected, describedBy: disconnected ? connectionNoticeId : undefined }
+}

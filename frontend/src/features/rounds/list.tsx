@@ -7,6 +7,7 @@ import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { useListFocus } from '@/domain/list-focus'
+import { noWrite } from '@/domain/round-messages'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
@@ -16,7 +17,7 @@ import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import { RoundAction } from './action'
-import { Failure, Loading, noWrite, Refusal, type Scope } from './screen'
+import { Failure, Loading, Refusal, type Scope } from './screen'
 
 function title(row: RoundView) {
   return [row.roundNo + '회차', row.name].filter(Boolean).join(' · ')

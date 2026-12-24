@@ -79,15 +79,18 @@
   --success: #dcfce7;
   --success-border: #bbf7d0;
   --success-foreground: #166534;
+  --success-dot: #16a34a;
   --accent: oklch(0.967 0.001 286.375);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
   --danger: #fee2e2;
   --danger-border: #fecaca;
   --danger-foreground: #b91c1c;
+  --danger-dot: #dc2626;
   --warning: #fffbeb;
   --warning-border: #fde68a;
   --warning-foreground: #92400e;
+  --warning-dot: #d97706;
   --neutral: #e4e4e7;
   --neutral-border: #d4d4d8;
   --neutral-foreground: #3f3f46;

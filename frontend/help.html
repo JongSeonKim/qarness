@@ -13,109 +13,321 @@
         <h1>도움말</h1>
         <section id="troubleshooting" data-help-topic>
           <h2>문제 해결</h2>
-          <article
-            class="help-symptom"
-            id="isolation"
-            data-symptom
-            data-category="격리 공간"
-            data-search="격리 공간 isolation_not_ready"
-          >
-            <h3>격리 공간 때문에 새 실행이 막혔습니다</h3>
+          <article class="help-symptom" id="isolation" data-symptom data-category="PC 점검" data-search="격리 공간">
+            <h3>PC 점검 때문에 새 실행이 막혔습니다</h3>
             <dl class="help-detail">
               <dt>증상</dt>
               <dd>
                 <div>새 실행 불가</div>
-                <div>격리 공간 미확인</div>
-                <div>격리 공간 준비 실패</div>
+                <div>PC 점검 미확인</div>
                 <div><code>isolation_not_ready</code></div>
                 <div><code>isolation_unknown</code></div>
               </dd>
               <dt>원인</dt>
               <dd>
-                격리 공간은 TC 실행과 검토를 PC의 다른 파일·프로그램에서 분리합니다. 도구가 꺼졌거나 로그인 계정에
-                권한이 없으면 새 작업을 시작할 수 없습니다.
+                실행 환경은 작업 폴더, 실행 기록 저장, 실행 제어를 점검합니다. 하나라도 안 되면 새 작업을 시작하지
+                않습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.
               </dd>
               <dt>확인 방법</dt>
-              <dd>실행 환경이나 회차에서 격리 공간의 사유를 확인하세요.</dd>
+              <dd>실행 환경이나 회차에서 PC 점검의 사유를 확인하세요.</dd>
               <dt>해결 단계</dt>
               <dd>
-                <a href="#isolation-runtime_stopped">꺼져 있음</a>,
-                <a href="#isolation-permission_denied">권한 필요</a>,
-                <a href="#isolation-runtime_outdated">업데이트 필요</a>,
-                <a href="#isolation-capability_unsupported">기능 미지원</a>,
-                <a href="#isolation-undetermined">원인 확인 불가</a> 중 표시된 사유를 여세요.
+                <div>
+                  <a href="#isolation-work_dir_unavailable">작업 폴더</a>,
+                  <a href="#isolation-ledger_unavailable">실행 기록 저장</a>,
+                  <a href="#isolation-process_control_unavailable">실행 제어</a>,
+                  <a href="#isolation-undetermined">원인 확인 불가</a> 중 표시된 사유를 여세요.
+                </div>
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                격리 공간이 「준비됨」으로 표시되는지 <a href="/environment">실행 환경</a>에서 확인하세요. 문제가 남으면
+                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
                 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
           <article
             class="help-symptom"
-            id="isolation-runtime_stopped"
+            id="isolation-work_dir_unavailable"
             data-symptom
-            data-category="격리 공간"
-            data-search="격리 공간이 꺼져 있습니다"
+            data-category="PC 점검"
+            data-search="격리 공간"
           >
-            <h3>격리 도구가 꺼져 있어 실행할 수 없습니다</h3>
+            <h3>작업 폴더를 쓸 수 없습니다</h3>
             <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>PC의 작업 폴더나 임시 폴더에 파일을 만들 수 없습니다.</div>
+                <div><code>work_dir_unavailable</code></div>
+              </dd>
+              <dt>원인</dt>
+              <dd>
+                디스크가 가득 찼거나 폴더 권한이 없을 수 있습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.
+              </dd>
+              <dt>확인 방법</dt>
+              <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
-              <dd>실행 환경 도구를 열어 격리 공간을 시작한 뒤 상태를 다시 확인하세요.</dd>
+              <dd>
+                <div>디스크 공간과 폴더 권한을 확인하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>
+                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
+                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+              </dd>
             </dl>
           </article>
           <article
             class="help-symptom"
-            id="isolation-permission_denied"
+            id="isolation-ledger_unavailable"
             data-symptom
-            data-category="격리 공간"
-            data-search="격리 공간을 열 권한이 필요합니다"
+            data-category="PC 점검"
+            data-search="격리 공간"
           >
-            <h3>격리 공간을 사용할 권한이 없습니다</h3>
+            <h3>실행 기록을 저장할 수 없습니다</h3>
             <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>PC에 실행 기록을 저장할 수 없습니다.</div>
+                <div><code>ledger_unavailable</code></div>
+              </dd>
+              <dt>원인</dt>
+              <dd>
+                디스크가 가득 찼거나 저장 위치의 권한이 없을 수 있습니다. 이 점검은 PC의 다른 파일을 막는 기능이
+                아닙니다.
+              </dd>
+              <dt>확인 방법</dt>
+              <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
-              <dd>PC에서 쓰는 계정에 격리 공간을 사용할 권한이 부여되었는지 확인하세요.</dd>
+              <dd>
+                <div>디스크 공간과 권한을 확인하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>
+                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
+                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+              </dd>
             </dl>
           </article>
           <article
             class="help-symptom"
-            id="isolation-runtime_outdated"
+            id="isolation-process_control_unavailable"
             data-symptom
-            data-category="격리 공간"
-            data-search="격리 공간의 버전이 오래되었습니다"
+            data-category="PC 점검"
+            data-search="격리 공간"
           >
-            <h3>격리 도구 업데이트가 필요합니다</h3>
+            <h3>실행을 시작하거나 멈출 수 없습니다</h3>
             <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>실행 환경이 PC의 프로그램을 시작하거나 멈출 수 없습니다.</div>
+                <div><code>process_control_unavailable</code></div>
+              </dd>
+              <dt>원인</dt>
+              <dd>운영체제 설정이나 권한이 막고 있을 수 있습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
-              <dd>운영자가 알려 준 공식 경로에서 지원 버전을 확인하고 갱신하세요.</dd>
-            </dl>
-          </article>
-          <article class="help-symptom" id="isolation-capability_unsupported" data-symptom data-category="격리 공간">
-            <h3>필요한 격리 기능을 사용할 수 없습니다</h3>
-            <dl class="help-detail">
-              <dt>해결 단계</dt>
-              <dd>현재 실행 환경과 운영체제가 필요한 기능을 지원하는지 운영자에게 확인하세요.</dd>
-            </dl>
-          </article>
-          <article class="help-symptom" id="isolation-undetermined" data-symptom data-category="격리 공간">
-            <h3>격리 공간의 준비 여부를 판단할 수 없습니다</h3>
-            <dl class="help-detail">
-              <dt>해결 단계</dt>
-              <dd>실행 환경에서 격리 공간 점검을 다시 확인하세요. 계속되면 운영자에게 문의하세요.</dd>
+              <dd>
+                <div>PC에서 실행 환경을 다시 시작하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>
+                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
+                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+              </dd>
             </dl>
           </article>
           <article
             class="help-symptom"
-            id="isolation-isolation_unknown"
+            id="isolation-undetermined"
             data-symptom
-            data-category="격리 공간"
-            data-search="격리 공간의 상태가 확인되지 않았습니다"
+            data-category="PC 점검"
+            data-search="격리 공간"
           >
-            <h3>격리 공간 상태가 아직 확인되지 않았습니다</h3>
+            <h3>PC 점검에 실패했습니다</h3>
             <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>PC 점검에 실패했습니다.</div>
+                <div><code>undetermined</code></div>
+              </dd>
+              <dt>원인</dt>
+              <dd>점검을 마치지 못해 원인을 알 수 없습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
-              <dd>담당 PC의 연결과 실행 환경을 확인한 뒤 상태를 다시 확인하세요.</dd>
+              <dd>
+                <div>PC에서 실행 환경을 다시 시작하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>
+                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
+                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+              </dd>
+            </dl>
+          </article>
+          <article
+            class="help-symptom"
+            id="isolation-unknown"
+            data-symptom
+            data-category="PC 점검"
+            data-search="격리 공간"
+          >
+            <h3>PC 점검 결과가 아직 확인되지 않았습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>PC 점검 미확인</div>
+                <div><code>isolation_unknown</code></div>
+              </dd>
+              <dt>원인</dt>
+              <dd>
+                PC 연결은 확인됐지만 최신 점검 결과를 받지 못했습니다. PC 시계가 맞지 않아도 이렇게 보입니다. 이 점검은
+                PC의 다른 파일을 막는 기능이 아닙니다.
+              </dd>
+              <dt>확인 방법</dt>
+              <dd>실행 환경의 마지막 확인 시각과 PC의 시각을 보세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div><a href="#clock">PC 시각 확인</a>을 하고 현황을 다시 여세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>
+                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
+                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+              </dd>
+            </dl>
+          </article>
+          <article
+            class="help-symptom"
+            id="server-offline"
+            data-symptom
+            data-category="연결"
+            data-search="실시간 연결 끊김 서버 연결 확인 필요"
+          >
+            <h3>서버 연결이 끊겼습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>서버 연결 끊김</div>
+                <div>서버에 다시 연결 중</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>브라우저에서 서버의 응답을 받지 못했습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>상단 띠에서 화면이 마지막으로 갱신된 시각을 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>네트워크에 연결됐는지 확인하세요.</div>
+                <div>띠의 「다시 시도」를 누르고 연결이 복구될 때까지 기다리세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>계속 끊기면 사용한 화면 주소와 띠의 시각을 관리자에게 알려 주세요.</dd>
+            </dl>
+          </article>
+          <article
+            class="help-symptom"
+            id="offline"
+            data-symptom
+            data-category="연결"
+            data-search="내 PC 실행 환경 오프라인"
+          >
+            <h3>내 PC 실행 환경이 오프라인입니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>오프라인</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>PC가 잠들었거나 PC에서 서버로 상태를 보내지 못하고 있습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>기기 기록의 PC 이름과 마지막 확인 시각을 보세요. 실제로 사용할 PC인지 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>PC를 깨우고 네트워크 연결을 확인하세요.</div>
+                <div>실행 환경이 켜져 있는지 확인한 뒤 현황을 다시 여세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>연결이 돌아오지 않으면 <a href="#reconnect-device">PC에서 다시 로그인</a>을 확인하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="unconfirmed" data-symptom data-category="연결">
+            <h3>마지막 연결을 확인할 수 없습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>상태 미확인</div>
+                <div>연결 상태 확인 중</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>서버에 PC의 최신 상태가 아직 도착하지 않았습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>PC에서 네트워크와 실행 환경이 정상인지 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>PC를 깨운 뒤 실행 환경의 마지막 확인 시각이 바뀌는지 확인하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>PC가 계속 확인되지 않으면 <a href="#offline">오프라인 점검</a>을 진행하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="clock" data-symptom data-category="연결">
+            <h3>PC 시계가 맞지 않습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>PC 점검 미확인</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>PC의 시각이 서버와 5초 넘게 다르면 실행 환경이 작업을 시작하지 않습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>PC의 날짜와 시각 설정을 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>PC에서 시각 자동 설정을 켜세요.</div>
+                <div>잠시 뒤 현황을 다시 확인하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>시각이 맞는데도 같으면 <a href="#isolation">PC 점검</a>을 확인하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="tc-unknown" data-symptom data-category="모델">
+            <h3>프로바이더 지원 상태를 확인하고 있습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>지원 상태 확인 중</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>PC가 프로바이더의 설치, 로그인, 지원 역할을 아직 알려 주지 않았거나 알려 준 지 오래됐습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd><a href="/environment/providers">프로바이더</a> 메뉴의 설치와 로그인 상태를 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>PC가 켜져 있는지 확인하고 잠시 뒤 다시 보세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>계속 같으면 PC에서 실행 환경을 다시 시작하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="review-held" data-symptom data-category="모델">
+            <h3>AI 검토가 보류돼 있습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>AI 검토 보류</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>실행 환경이 PC의 파일과 네트워크를 막는 기능을 갖추기 전까지 실제 PC에서 AI 검토를 하지 않습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd><a href="/environment">실행 환경</a>의 「검토 기본」에 「AI 검토 보류」가 보이는지 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>TC를 실행하고 결과를 사람이 판단하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>보류를 푸는 시점은 관리자에게 문의하세요.</dd>
             </dl>
           </article>
           <article class="help-symptom" id="update-recovery" data-symptom data-category="실행 환경 업데이트">

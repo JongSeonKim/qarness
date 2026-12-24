@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { AccountError, login, logout, me, resetTabUserPage, tabUser } from '@/api/accounts'
 import type { ContractError, CurrentUser, LoginResult } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const tabUserKey = 'qarness-web:tab-user'
@@ -39,7 +40,7 @@ const users: Record<AccountKey, CurrentUser> = {
     adminCounts: null,
   },
 }
-const server = setupServer()
+const server = setupServer(environmentHandler)
 
 let meState: AccountKey | 'none' | 'restricted' = 'none'
 let loginKey: AccountKey = 'A'

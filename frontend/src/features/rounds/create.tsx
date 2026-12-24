@@ -7,6 +7,7 @@ import { createRound, options, roundKey, uncertain } from '@/api/rounds'
 import type { RoundCreate, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { LeaveGuard } from '@/domain/leave-guard'
+import { noWrite } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { lockedButtonClass } from '@/ui/form'
@@ -15,7 +16,7 @@ import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { Picker } from './picker'
-import { Failure, Loading, noWrite, Refusal, type Scope } from './screen'
+import { Failure, Loading, Refusal, type Scope } from './screen'
 import { toggle } from './search'
 
 type Props = Scope & { q?: string }

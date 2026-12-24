@@ -15,7 +15,7 @@ export const Route = createFileRoute('/daemon/connect')({
   }),
   component: function Screen() {
     const client = useQueryClient()
-    const { query, refresh, reload } = useSession()
+    const { query, refresh, reload, signOut } = useSession()
     const { request } = Route.useSearch()
     const navigate = Route.useNavigate()
     if (query.data?.state !== 'full') return null
@@ -31,6 +31,7 @@ export const Route = createFileRoute('/daemon/connect')({
           user={user}
           refresh={refresh}
           reload={reloadUserId}
+          signOut={signOut}
           onOpen={(pairingId) => navigate({ search: { request: pairingId } })}
         />
       )
@@ -42,6 +43,7 @@ export const Route = createFileRoute('/daemon/connect')({
         request={request}
         refresh={refresh}
         reload={reloadUserId}
+        signOut={signOut}
       />
     )
   },

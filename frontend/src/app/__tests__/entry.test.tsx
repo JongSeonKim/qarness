@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { tabUser } from '@/api/accounts'
 import type { ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -29,7 +30,7 @@ const admin: CurrentUser = {
   accessibleProjects: [],
   adminCounts: { activeAdminCount: 1 },
 }
-const server = setupServer()
+const server = setupServer(environmentHandler)
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())

@@ -1,7 +1,7 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
-import { mayRestoreSession, resetTabUserPage, tabUser } from '@/api/accounts'
+import { isUnreachable, mayRestoreSession, resetTabUserPage, tabUser } from '@/api/accounts'
 import { HelpPage, HelpProvider } from '@/app/help'
 import { useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
@@ -58,9 +58,13 @@ export function Root() {
     return () => window.removeEventListener('pageshow', restore)
   }, [help, refresh, session.data, skipSession])
 
+  // 서버에 닿지 않을 뿐이면 들어와 있던 화면을 두고, 끊김 안내는 셸이 보인다.
+  const keepScreen = session.data?.state === 'full' && isUnreachable(session.error)
+  const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
+
   if (help) {
-    if (!session.isPending && !session.isError && session.data.state === 'full') {
-      const { user } = session.data
+    if (current?.state === 'full') {
+      const { user } = current
       return (
         <HelpProvider>
           <Shell user={user} pathname={path} />
@@ -80,7 +84,7 @@ export function Root() {
         <p role="status">세션 확인 중</p>
       </main>
     )
-  if (session.isPending || session.isError) {
+  if (!current) {
     return (
       <EntryCard>
         <h1>서버 상태를 확인할 수 없습니다</h1>
@@ -94,8 +98,8 @@ export function Root() {
     )
   }
 
-  if (session.data.state === 'anonymous') return <SignIn refresh={refresh} />
-  if (session.data.state === 'expired') {
+  if (current.state === 'anonymous') return <SignIn refresh={refresh} />
+  if (current.state === 'expired') {
     return (
       <EntryCard>
         <div className="stack">
@@ -111,7 +115,7 @@ export function Root() {
       </EntryCard>
     )
   }
-  if (session.data.state === 'restricted') {
+  if (current.state === 'restricted') {
     return tabUser() ? (
       <PasswordForm restricted refresh={refresh} expire={expire} signOut={signOut} />
     ) : (
@@ -125,7 +129,7 @@ export function Root() {
     )
   }
 
-  const { user } = session.data
+  const { user } = current
   const connect = path === '/daemon/connect' || path === '/daemon/connect/'
   if ((path === '/login' || connect) && tabUser() !== user.id) return <SignIn refresh={refresh} />
   if (connect) return <Outlet />
