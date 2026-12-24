@@ -33,6 +33,7 @@ import { useSession } from '@/app/session'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { EnvironmentProvider } from '@/domain/environment-provider'
 import { noProject } from '@/features/catalog/project-messages'
+import { PcArrivalNotice } from '@/features/daemon/pc-arrival'
 import { Button } from '@/ui/button'
 import {
   DropdownMenu,
@@ -468,6 +469,8 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
               </div>
             </div>
             <Toaster />
+            {/* 알림은 Toaster가 구독한 뒤에 띄워야 보인다. */}
+            <PcArrivalNotice />
           </TooltipProvider>
         </SidebarProvider>
       </EnvironmentProvider>

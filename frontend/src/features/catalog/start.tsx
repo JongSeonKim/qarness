@@ -1,14 +1,15 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Circle } from 'lucide-react'
-import type { ReactElement, ReactNode } from 'react'
+import { type ReactElement, type ReactNode, useRef } from 'react'
 
 import { isUnreachable } from '@/api/accounts'
 import { catalogError, projectList } from '@/api/catalog'
 import { roundList } from '@/api/rounds'
 import type { CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
-import { setupNote, unknownValue } from '@/domain/environment'
+import { setupNote, setupWait, unknownValue, unsetTcProfile } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { noWrite } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 
@@ -104,10 +105,19 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
   const rounds = useRounds(user.id, projects)
   const { view, pending } = useEnvironment()
   const { writeBlocked, describedBy: noticeId } = useServerConnection()
+  const title = useRef<HTMLHeadingElement>(null)
+  const header = (
+    <>
+      <h1 ref={title} tabIndex={-1}>
+        홈
+      </h1>
+      <PreviousPcNotice userId={user.id} title={title} />
+    </>
+  )
   if (query.isPending || pending || rounds.pending)
     return (
       <section className="stack">
-        <h1>홈</h1>
+        {header}
         <p role="status">시작 상태를 확인하는 중</p>
       </section>
     )
@@ -115,7 +125,7 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
   if (query.isError && !(query.data && isUnreachable(query.error)))
     return (
       <section className="stack">
-        <h1>홈</h1>
+        {header}
         <p role="alert">{catalogError(query.error)}</p>
       </section>
     )
@@ -131,12 +141,15 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
   const none = view?.connection === 'none'
   const environmentNote = environmentBlocked ?? (view ? setupNote(view) : unknownValue)
   const connect = !setup && none
-  const environmentLabel = none ? '실행 환경 연결하기' : '실행 환경 열기'
+  // PC가 켜지기를 기다리는 동안과 모델만 남은 때는 줄의 조작이 다르다.
+  const pcWait = view && !environmentBlocked ? setupWait(view) : null
+  const unset = view && !environmentBlocked && !setup ? unsetTcProfile(view) : null
+  const environmentLabel = none ? '실행 환경 연결하기' : (pcWait?.openLabel ?? '실행 환경 열기')
   const waiting = setup || rounds.created ? null : environmentWait(view)
   const roundNote = blocked ?? waiting ?? (rounds.target ? null : noWrite)
   return (
     <section className="stack">
-      <h1>홈</h1>
+      {header}
       <h2 className="text-base font-semibold">시작 체크리스트</h2>
       <ol className="divide-border bg-card divide-y overflow-hidden rounded-[14px] border">
         <ChecklistRow
@@ -184,21 +197,40 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
           complete={setup}
           current={current === 2}
           title="실행 환경"
-          description={environmentNote ?? undefined}
+          description={
+            pcWait?.help ? (
+              <>
+                {environmentNote}{' '}
+                <Link to="/settings/help" hash="reconnect-device" className="underline">
+                  켜는 방법 보기
+                </Link>
+              </>
+            ) : (
+              (environmentNote ?? undefined)
+            )
+          }
           descriptionId="start-device"
           action={
-            <RowAction
-              label={environmentBlocked ? '실행 환경 연결하기' : environmentLabel}
-              describedBy={environmentBlocked ? 'start-device' : undefined}
-            >
-              {connect ? (
-                <Link to="/settings/help" hash="s-install">
-                  {environmentLabel}
+            unset ? (
+              <RowAction label="모델 고르기">
+                <Link to="/environment/profiles" search={{ profile: unset.profileId }}>
+                  모델 고르기
                 </Link>
-              ) : (
-                <Link to="/environment">{environmentLabel}</Link>
-              )}
-            </RowAction>
+              </RowAction>
+            ) : (
+              <RowAction
+                label={environmentBlocked ? '실행 환경 연결하기' : environmentLabel}
+                describedBy={environmentBlocked ? 'start-device' : undefined}
+              >
+                {connect ? (
+                  <Link to="/settings/help" hash="s-install">
+                    {environmentLabel}
+                  </Link>
+                ) : (
+                  <Link to="/environment">{environmentLabel}</Link>
+                )}
+              </RowAction>
+            )
           }
         />
         <ChecklistRow

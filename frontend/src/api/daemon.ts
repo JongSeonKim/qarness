@@ -83,7 +83,9 @@ export function enterDeviceCode(body: DeviceCode) {
 }
 
 export function approvePairing(pairingId: string, body: Approval) {
-  return consoleRequest<ApprovalResult>(`${pairingPath(pairingId)}/approve`, 'POST', body)
+  // 자동 승인 화면에는 버튼이 없으므로 답이 없으면 잃은 것으로 보고 요청을 다시 읽는다.
+  const signal = body.automatic ? AbortSignal.timeout(environmentTimeout) : undefined
+  return consoleRequest<ApprovalResult>(`${pairingPath(pairingId)}/approve`, 'POST', body, signal)
 }
 
 export function cancelPairing(pairingId: string) {
