@@ -765,7 +765,8 @@ def upgrade() -> None:
       verdict text, reason text, ended_at timestamptz, UNIQUE(case_id,attempt),
       CONSTRAINT ck_run_numbers CHECK(attempt > 0 AND version > 0),
       CONSTRAINT ck_run_tag CHECK(run_tag ~ '^[a-z0-9]{8}$'),
-      CONSTRAINT ck_run_status CHECK(status IN ('waiting','running','recorded','aborted'))
+      CONSTRAINT ck_run_status CHECK(status IN ('waiting','running','recorded','aborted')),
+      CONSTRAINT ck_run_verdict CHECK(verdict IN ('PASS','FAIL','BLOCKED','INCONCLUSIVE'))
     );
     """)
     op.execute("""
@@ -808,6 +809,7 @@ def upgrade() -> None:
       device_name text NOT NULL, os text NOT NULL, arch text NOT NULL, profile_id uuid NOT NULL,
       revision integer NOT NULL, provider text NOT NULL, requested_model text NOT NULL, reasoning_effort text,
       start_request_id text, start_decision text, start_reason text,
+      last_seq bigint, last_progress_hash bytea, daemon_state text, wait_reason text,
       result_seq bigint, result_hash bytea, result jsonb, result_at timestamptz,
       closed_at timestamptz, PRIMARY KEY(job_id,no),
       CONSTRAINT ck_assignment_numbers CHECK(no > 0 AND generation > 0),
@@ -834,8 +836,42 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE launch (
       id uuid PRIMARY KEY, job_id uuid NOT NULL UNIQUE, assignment_no integer NOT NULL,
-      approved_at timestamptz NOT NULL, FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no)
+      approved_at timestamptz NOT NULL, started_at timestamptz, cli_version text,
+      FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no)
     );
+    """)
+    op.execute("""
+    CREATE TABLE model_observation (
+      launch_id uuid PRIMARY KEY REFERENCES launch(id), cli_version text, applied_revision integer,
+      observed_model text, source text NOT NULL,
+      CONSTRAINT ck_model_observation_source CHECK(
+        (source = 'provider_event' AND observed_model IS NOT NULL) OR
+        (source = 'unknown' AND observed_model IS NULL))
+    );
+    """)
+    op.execute("""
+    CREATE TABLE artifact (
+      job_id uuid, assignment_no integer, artifact_id text, step_id text NOT NULL, state text NOT NULL,
+      PRIMARY KEY(job_id,assignment_no,artifact_id),
+      FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no),
+      CONSTRAINT ck_artifact_state CHECK(state IN ('declared','uploading','registered','quarantined','missing'))
+    );
+    """)
+    op.execute("""
+    CREATE TABLE seal (
+      launch_id uuid PRIMARY KEY REFERENCES launch(id), manifest_hash bytea NOT NULL, items jsonb NOT NULL,
+      sealed_at timestamptz NOT NULL
+    );
+    """)
+    op.execute("""
+    CREATE TABLE review_attempt (
+      id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id),
+      requester_id uuid NOT NULL REFERENCES account(id), seal_hash bytea NOT NULL, initial boolean NOT NULL,
+      state text NOT NULL, end_reason text, created_at timestamptz NOT NULL, ended_at timestamptz
+    );
+    """)
+    op.execute("""
+    CREATE UNIQUE INDEX uq_review_attempt_initial ON review_attempt(run_id) WHERE initial;
     """)
     op.execute("""
     CREATE TABLE closure (
@@ -914,6 +950,10 @@ def downgrade() -> None:
     op.drop_table('request_item')
     op.drop_table('request_replay')
     for table in (
+        'review_attempt',
+        'seal',
+        'artifact',
+        'model_observation',
         'closure',
         'launch',
         'dispatch_turn',

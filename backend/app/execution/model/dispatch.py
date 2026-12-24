@@ -50,6 +50,11 @@ class Assignment(Base):
     start_request_id: Mapped[str | None] = mapped_column(Text)
     start_decision: Mapped[str | None] = mapped_column(Text)
     start_reason: Mapped[str | None] = mapped_column(Text)
+    # The newest progress report applied, kept to tell a resend from a different report, and what it said.
+    last_seq: Mapped[int | None] = mapped_column(BigInteger)
+    last_progress_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    daemon_state: Mapped[str | None] = mapped_column(Text)
+    wait_reason: Mapped[str | None] = mapped_column(Text)
     # The one end report accepted for this offer, kept to tell a resend from a different report.
     result_seq: Mapped[int | None] = mapped_column(BigInteger)
     result_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
@@ -86,6 +91,10 @@ class Launch(Base):
     job_id: Mapped[UUID]
     assignment_no: Mapped[int]
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When the PC says it started the work.
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The version of the requested CLI the PC had last reported when the start was allowed.
+    cli_version: Mapped[str | None] = mapped_column(Text)
 
 
 class DispatchTurn(Base):

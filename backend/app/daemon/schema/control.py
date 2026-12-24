@@ -319,7 +319,7 @@ class ResultBody(ControlMessage):
     termination: Literal['not_started', 'confirmed', 'unconfirmed']
     reason: Reason | None
     requested_model: ModelId
-    observed_model: str | None
+    observed_model: ModelId | None
     model_source: Literal['provider_event', 'unconfirmed']
     applied_config_version: Token | None
     output: dict[str, Any]
@@ -353,6 +353,43 @@ class ResultBody(ControlMessage):
         if self.role == 'exec' and 'evidence_access' in self.model_fields_set:
             raise ValueError('An exec result does not carry evidence_access')
         return self
+
+
+NonBlank = Annotated[str, StringConstraints(pattern=r'\S')]
+
+
+class ExecStep(ControlMessage):
+    step_id: Token
+    status: Literal['passed', 'failed', 'blocked', 'not_run']
+    observed: str
+    evidence_kinds: list[str]
+    artifact_ids: list[Token]
+
+    @model_validator(mode='after')
+    def validate_unique_items(self) -> ExecStep:
+        if len(set(self.evidence_kinds)) != len(self.evidence_kinds):
+            raise ValueError('Evidence kinds must be unique')
+        if len(set(self.artifact_ids)) != len(self.artifact_ids):
+            raise ValueError('Artifact IDs must be unique')
+        return self
+
+
+class ExecOutput(ControlMessage):
+    """The ``output`` of an execution result. A result is received even when its output is not this."""
+
+    format: Literal['qarness.exec-result/1']
+    verdict: Literal['PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE']
+    # Shown as the reason of the verdict, so it has to say something.
+    summary: NonBlank
+    steps: Annotated[list[ExecStep], Field(min_length=1)]
+    evidence_issues: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def reject_null_issues(cls, data: object) -> object:
+        if isinstance(data, dict) and 'evidence_issues' in data and data['evidence_issues'] is None:
+            raise ValueError('evidence_issues cannot be null')
+        return data
 
 
 class ArtifactKey(ControlMessage):
@@ -546,6 +583,7 @@ __all__ = [
     'ClaimBody',
     'ControlMessage',
     'EnvelopeParseError',
+    'ExecOutput',
     'FailBody',
     'FinishBody',
     'HeartbeatBody',

@@ -30,6 +30,8 @@ class StartRequest:
     # The run is over although the offer is still open.
     run_ended: bool
     previous: Decision | None
+    # The PC has since reported on the started work, so it has the answer it would ask for again.
+    reported: bool
     capable: bool
     permitted: bool
 
@@ -38,7 +40,8 @@ def judge_start(request: StartRequest) -> StartOutcome:
     """The first objection in the contract's order, or ``granted``.
 
     An offer is decided once. The request that was answered is answered the same way again, so that a lost answer can
-    be asked for; any other request learns that the start was already given away.
+    be asked for, until the PC reports on the work it was allowed to start; any other request learns that the start was
+    already given away.
     """
     if not request.current:
         return 'stale_dispatch'
@@ -48,7 +51,8 @@ def judge_start(request: StartRequest) -> StartOutcome:
     if previous is not None:
         if previous.denial is not None:
             return previous.denial
-        return 'granted' if previous.request_id == request.request_id else 'already_granted'
+        repeated = previous.request_id == request.request_id and not request.reported
+        return 'granted' if repeated else 'already_granted'
     if request.run_ended:
         return 'canceled'
     if not request.capable:
