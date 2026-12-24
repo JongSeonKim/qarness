@@ -12,14 +12,30 @@ import {
 
 import { objectParticle } from './run-rules'
 
-export type AttemptState = 'waiting' | 'starting' | 'running' | 'recorded' | 'not_started' | 'aborted'
+export type AttemptState =
+  | 'waiting'
+  | 'starting'
+  | 'running'
+  | 'stop_requested'
+  | 'stop_delivery_pending'
+  | 'stop_terminating'
+  | 'stop_evidence_pending'
+  | 'recorded'
+  | 'not_started'
+  | 'cancelled'
+  | 'aborted'
 
 export const stateLabels: Record<AttemptState, string> = {
   waiting: '실행 대기',
   starting: '시작하는 중',
   running: '실행 중',
+  stop_requested: '중단 요청됨',
+  stop_delivery_pending: '중단 요청 전달 대기',
+  stop_terminating: '중단하는 중',
+  stop_evidence_pending: '증거 올리는 중',
   recorded: '판정 제출',
   not_started: '시작 못 함',
+  cancelled: '취소',
   aborted: '중단',
 }
 
@@ -111,25 +127,64 @@ export function attemptState(attempt: Attempt): AttemptState {
   switch (attempt.status) {
     case 'waiting':
       return 'waiting'
-    case 'running':
+    case 'running': {
+      switch (attempt.stop?.phase) {
+        case 'requested':
+          return 'stop_requested'
+        case 'delivery_pending':
+          return 'stop_delivery_pending'
+        case 'terminating':
+          return 'stop_terminating'
+        case 'evidence_pending':
+          return 'stop_evidence_pending'
+      }
       return attempt.startedAt ? 'running' : 'starting'
+    }
     case 'recorded':
       return 'recorded'
     case 'aborted':
+      if (attempt.abortCause === 'waiting_cancelled') return 'cancelled'
       return causeOf(attempt.abortCause)?.neverStarted ? 'not_started' : 'aborted'
   }
 }
 
 export interface EndNotice {
   title: string
-  what: string | null
-  next: string
+  /** 사람이 취소·중단한 시도의 행위자다. */
+  actor?: string | null
+  /** 시도가 끝난 시각이다. */
+  at?: string | null
+  reason?: string | null
+  what?: string | null
+  next?: string | null
   link: EnvironmentLink | null
+  tone?: 'danger' | 'neutral'
 }
 
 /** 판정 없이 끝난 시도의 안내다. 다시 실행하면 누른 사람의 PC에서 돌므로 남에게는 실행자의 할 일을 적지 않는다. */
 export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   const code = detail.abortCause ?? detail.attempt.abortCause
+  if (code === 'waiting_cancelled') {
+    return {
+      title: '실행을 취소했습니다',
+      actor: detail.abortActor,
+      at: detail.endedAt,
+      what: 'TC는 시작되지 않았습니다.',
+      link: null,
+      tone: 'neutral',
+    }
+  }
+  if (code === 'human_stop') {
+    return {
+      title: '실행을 중단했습니다',
+      actor: detail.abortActor,
+      at: detail.endedAt,
+      reason: detail.abortReason?.trim() ? detail.abortReason : null,
+      next: 'TC의 일부가 실행됐을 수 있습니다. 이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.',
+      link: null,
+      tone: 'danger',
+    }
+  }
   const cause = causeOf(code)
   const profile = detail.profiles.tc
   const first = mine && cause?.first ? cause.first(profile) : ''
@@ -156,7 +211,7 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
     const seen = cause?.noVerdict ? 'TC가 어디까지 실행됐는지 알 수 없습니다.' : 'TC의 일부가 실행됐을 수 있습니다.'
     next = `${seen} ${first && `${first}, `}${caveat}`
   }
-  return { ...notice, next }
+  return { ...notice, next, tone: 'danger' }
 }
 
 const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>> = {

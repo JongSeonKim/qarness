@@ -1,5 +1,5 @@
 // 표와 상세가 같이 쓰는 상태·판정 표시다. 진행 중인 것은 아이콘과 글자로, 끝난 결과는 배지로 보인다.
-import { CircleCheck, Clock, Play, TriangleAlert } from 'lucide-react'
+import { CircleCheck, Clock, Play, Square, TriangleAlert } from 'lucide-react'
 
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
 import { Badge } from '@/ui/badge'
@@ -13,21 +13,31 @@ import {
   stepOutcomeLabels,
 } from './attempt-rules'
 
-const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string }>> = {
+const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string; filled?: boolean }>> = {
   waiting: { icon: Clock, tone: 'text-muted-foreground' },
   starting: { icon: Clock, tone: 'text-link' },
   running: { icon: Play, tone: 'text-link' },
+  stop_requested: { icon: Square, tone: 'text-link', filled: true },
+  stop_delivery_pending: { icon: Square, tone: 'text-link', filled: true },
+  stop_terminating: { icon: Square, tone: 'text-link', filled: true },
+  stop_evidence_pending: { icon: Square, tone: 'text-link', filled: true },
   recorded: { icon: CircleCheck, tone: 'text-muted-foreground' },
+}
+
+const badgeVariants: Partial<Record<AttemptState, 'danger' | 'neutral'>> = {
+  not_started: 'danger',
+  aborted: 'danger',
+  cancelled: 'neutral',
 }
 
 export function StatusMark({ attempt }: { attempt: Attempt }) {
   const state = attemptState(attempt)
   const mark = progress[state]
-  if (!mark) return <Badge variant="danger">{stateLabels[state]}</Badge>
+  if (!mark) return <Badge variant={badgeVariants[state] ?? 'danger'}>{stateLabels[state]}</Badge>
   const Icon = mark.icon
   return (
     <span className={`inline-flex items-center gap-1 text-xs leading-4 font-medium whitespace-nowrap ${mark.tone}`}>
-      <Icon className="size-3.5" aria-hidden="true" />
+      <Icon className="size-3.5" aria-hidden="true" fill={mark.filled ? 'currentColor' : 'none'} />
       {stateLabels[state]}
     </span>
   )
