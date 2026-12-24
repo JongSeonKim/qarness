@@ -1,12 +1,14 @@
+import re
+
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
-from backend.app.console.schema.runs import Attempt, RunDetail, RunProfiles
+from backend.app.console.schema.runs import Attempt, RunDetail, RunProfiles, StopView
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.response.contract_error import ContractError
 from backend.common.schema import WireModel, WireOutput
@@ -108,6 +110,31 @@ class BatchResultItem(WireOutput):
 
 class BatchResult(WireOutput):
     items: list[BatchResultItem]
+
+
+class CancelWaiting(WireModel):
+    expected_attempt_no: int = Field(ge=1, strict=True)
+
+
+class WaitingCancelled(WireOutput):
+    run_id: UUID
+    status: Literal['aborted']
+    abort_cause: Literal['waiting_cancelled']
+    ended_at: UtcOutput
+
+
+class Reason(WireModel):
+    expected_attempt_no: int = Field(ge=1, strict=True)
+    reason: str | None = None
+
+    @field_validator('reason')
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if '\x00' in value:
+            raise ValueError('NUL is not allowed')
+        return value if re.search(r'\S', value) else None
 
 
 class StoredBatch(WireOutput):
@@ -256,4 +283,4 @@ class RoundAssignees(WireOutput):
     version: int
 
 
-RequestResult = RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult
+RequestResult = RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult | WaitingCancelled | StopView

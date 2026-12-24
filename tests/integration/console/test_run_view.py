@@ -179,7 +179,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
         'lastSeenAt': None,
         'activeStepId': None,
         'cleanupAllowed': False,
-        'cleanupDeniedReason': '정리 기록은 아직 사용할 수 없습니다.',
+        'cleanupDeniedReason': '기록만 중단으로 바꾸기는 아직 사용할 수 없습니다.',
         'pendingEvidence': 0,
         'evidenceRecovery': 'idle',
     }

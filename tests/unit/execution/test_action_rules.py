@@ -1,0 +1,168 @@
+"""Answers for cancelling, stopping, closed assignments, and a stop's display state."""
+
+from typing import Literal
+
+import pytest
+
+from backend.app.execution.domain import actions, stop
+from tests.support.contract_tables import ACTIONS
+
+
+@pytest.mark.parametrize(
+    ('action', 'status', 'attempt_matches', 'stop_requested', 'answer'),
+    # The connection, unconfirmed report and later confirmation do not change these answers.
+    [[row[0], row[1], row[2], row[3], row[7]] for row in ACTIONS['run_actions']],
+)
+def test_run_actions(
+    action: Literal['cancel', 'stop'],
+    status: str,
+    *,
+    attempt_matches: bool,
+    stop_requested: bool,
+    answer: str,
+) -> None:
+    """The first objection decides whether the request is accepted."""
+    assert (
+        actions.judge_action(action, status=status, attempt_matches=attempt_matches, stop_requested=stop_requested)
+        == answer
+    )
+
+
+@pytest.mark.parametrize(
+    ('run_ended', 'received', 'connection', 'termination', 'later', 'left', 'expected_phase', 'unconfirmed', 'pending'),
+    ACTIONS['stop_phases'],
+)
+def test_stop_phases(
+    *,
+    run_ended: bool,
+    received: bool,
+    connection: str,
+    termination: str | None,
+    later: bool,
+    left: int,
+    expected_phase: str,
+    unconfirmed: bool,
+    pending: int | None,
+) -> None:
+    """A stop's phase, unconfirmed exit and pending file count are decided when read."""
+    assert (
+        stop.phase(
+            run_ended=run_ended,
+            received=received,
+            connection=connection,
+            termination=termination,
+            later_confirmed=later,
+        )
+        == expected_phase
+    )
+    assert (
+        stop.exit_unconfirmed(
+            run_status='aborted' if run_ended else 'running',
+            granted=True,
+            connection=connection,
+            termination=termination,
+            later_confirmed=later,
+        )
+        is unconfirmed
+    )
+    assert (
+        stop.pending_evidence(
+            run_ended=run_ended,
+            stop_requested=True,
+            has_result=termination is not None,
+            count=left,
+        )
+        == pending
+    )
+
+
+@pytest.mark.parametrize(
+    ('status', 'granted', 'connection', 'termination', 'later', 'unconfirmed'), ACTIONS['exit_views']
+)
+def test_exit_views(
+    status: str,
+    *,
+    granted: bool,
+    connection: str,
+    termination: str | None,
+    later: bool,
+    unconfirmed: bool,
+) -> None:
+    """A running launch is unconfirmed when the PC was cut off or reported an unconfirmed exit."""
+    assert (
+        stop.exit_unconfirmed(
+            run_status=status,
+            granted=granted,
+            connection=connection,
+            termination=termination,
+            later_confirmed=later,
+        )
+        is unconfirmed
+    )
+
+
+@pytest.mark.parametrize(('state', 'reason', 'known', 'valid', 'expected'), ACTIONS['stopping_causes'])
+def test_stopping_causes(
+    state: str | None, reason: str | None, *, known: bool, valid: bool, expected: str | None
+) -> None:
+    """While stopping, omit causes when the exit is unknown, the state is canceled, or there is a verdict."""
+    assert (
+        stop.stopping_cause(
+            state,
+            reason,
+            producer='daemon',
+            assigned_provider='daemon',
+            observed_model=None,
+            requested_model='',
+            exit_confirmed=known,
+            valid_output=valid,
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ('state', 'reason'),
+    [('succeeded', None), ('failed', 'cli_error')],
+    ids=['verdict-from-another-model', 'failure-from-another-model'],
+)
+def test_stopping_causes_report_another_model(state: str, reason: str | None) -> None:
+    """A stored result that ran on another model shows model_mismatch whether it passed or failed."""
+    assert (
+        stop.stopping_cause(
+            state,
+            reason,
+            producer='claude_code',
+            assigned_provider='claude_code',
+            observed_model='other-model',
+            requested_model='requested-model',
+            exit_confirmed=True,
+            valid_output=True,
+        )
+        == 'model_mismatch'
+    )
+
+
+@pytest.mark.parametrize(('closer', 'stored', 'same', 'answer'), ACTIONS['closed_results'])
+def test_closed_results(closer: str, *, stored: bool, same: bool, answer: str) -> None:
+    """A report for a closed assignment repeats its accepted result or is refused."""
+    closed_by = 'result' if closer == 'by_result' else 'server'
+    assert actions.closed_result_answer(closed_by=closed_by, stored=stored, same=same) == answer
+
+
+@pytest.mark.parametrize(
+    ('assignment', 'stop_requested', 'waiting_cancelled', 'cancelled', 'resolved'), ACTIONS['reconcile_views']
+)
+def test_reconcile_views(
+    assignment: Literal['open', 'closed_by_result', 'closed_by_server'],
+    *,
+    stop_requested: bool,
+    waiting_cancelled: bool,
+    cancelled: bool,
+    resolved: bool,
+) -> None:
+    """A closed-by-server assignment is called resolved, and cancel requested follows the run's state."""
+    assert actions.reconcile_answer(assignment, stop_requested=stop_requested, waiting_cancelled=waiting_cancelled) == (
+        cancelled,
+        resolved,
+    )

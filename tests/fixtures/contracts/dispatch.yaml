@@ -1,4 +1,4 @@
-# qarness-bmad 6f441b5 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# qarness-bmad 458784f Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 # tasks.claim의 다시 보내기와 배정 되돌리기, 배정 순서, tasks.start의 대조, 종료 보고 재전송의 표.
 # 허가하지 않은 열린 배정이 있을 때의 tasks.claim. [PC가 가졌다고 적음, 요청자가 잃은 것, 결과]
 redelivery:
@@ -27,19 +27,27 @@ tc_order:
   - [[[A, false, null]], 4, false, null, {A: person_limit}]
   - [[[A, false, null]], 1, true, null, {A: exclusive}]
   - [[[A, false, slot]], 0, false, A, {}]
-# 허가 요청의 대조. [배정과 달라진 조건, 결과]. 앞쪽 검사가 우선한다. 진행 보고 뒤의 재전송은 진행 보고를 받을 때 더한다.
+# 허가 요청의 대조. [배정과 달라진 조건, 결과]. 앞쪽 검사가 우선한다.
 start_check:
   - [[], granted]
   - [[jobId], stale_dispatch]
   - [[assignmentNo, canceled], stale_dispatch]
   - [[closed], stale_dispatch]
-  - [[closed, capability_missing, not_permitted], stale_dispatch]
+  - [[closed, capability_missing, not_permitted], stale_dispatch]  # 검토를 보류하고 재시작해 닫은 배정
   - [[specFingerprint], spec_conflict]
   - [[canceled, not_permitted], canceled]
+  - [[canceled, replay_unreported], canceled]  # 허가 응답을 잃은 PC가 다시 묻는 사이 중단을 요청했다.
+  - [[canceled, replay_after_progress], canceled]
+  - [[canceled, specFingerprint], spec_conflict]
+  - [[closed, canceled, replay_unreported], stale_dispatch]
+  - [[denied_before, canceled], first_denial]
+  - [[denied_before, not_permitted], first_denial]
+  - [[other_request_after_grant], already_granted]
   - [[already_granted], already_granted]
   - [[capability_missing], capability_missing]
   - [[not_permitted], not_permitted]
   - [[replay_unreported], granted]
+  - [[replay_after_progress], already_granted]
 # 종료 보고의 재전송. [허가 여부, 저장된 보고와의 관계, 결과]
 result_replay:
   - [false, first, apply]

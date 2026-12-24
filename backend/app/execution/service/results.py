@@ -39,6 +39,9 @@ class Ran:
     cli_version: str | None
     profile_id: UUID
     requested_model: str
+    stop_requested: bool = False
+    stop_actor_id: UUID | None = None
+    stop_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +128,15 @@ async def _conclude(db: AsyncSession, ran: Ran, judgment: rules.Judgment, *, now
         )
         return Taken(version, ended=True, judged=Judged(ran.run_id, ran.requester_id, seal_hash))
     assert judgment.cause is not None
-    version = await launches_crud.abort_run(db, ran.run_id, cause=judgment.cause, now=now)
+    human_stop = judgment.cause == 'human_stop'
+    version = await launches_crud.abort_run(
+        db,
+        ran.run_id,
+        cause=judgment.cause,
+        now=now,
+        actor_id=ran.stop_actor_id if human_stop else None,
+        reason=ran.stop_reason if human_stop else None,
+    )
     return Taken(version, ended=True, judged=None)
 
 
@@ -196,7 +207,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
 
     valid = steps is not None
     judgment = rules.judge(
-        stop_requested=False,
+        stop_requested=ran.stop_requested,
         producer=report.producer,
         assigned_provider=assigned_provider,
         observed_model=stored_model,
@@ -226,7 +237,7 @@ async def conclude_files(
     observed = result.get('observed_model')
     reason = result.get('reason')
     judgment = rules.judge(
-        stop_requested=False,
+        stop_requested=ran.stop_requested,
         producer=str(result.get('producer') or ''),
         assigned_provider=assigned_provider,
         observed_model=observed if isinstance(observed, str) else None,

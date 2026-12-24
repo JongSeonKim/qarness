@@ -79,6 +79,18 @@ class Closure(Base):
     reason: Mapped[str | None] = mapped_column(Text)
 
 
+class Stop(Base):
+    """A person's one request to stop a running attempt."""
+
+    __tablename__ = 'stop'
+    __table_args__ = (CheckConstraint("reason ~ '[^[:space:]]'", name='ck_stop_reason'),)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    reason: Mapped[str | None] = mapped_column(Text)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class RunStep(Base):
     __tablename__ = 'run_step'
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)

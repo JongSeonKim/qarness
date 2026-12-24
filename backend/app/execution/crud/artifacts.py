@@ -7,7 +7,7 @@ from backend.app.execution.domain.results import FILES_PENDING
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, Evidence
 from backend.app.execution.model.rounds import Round, RoundCase
-from backend.app.execution.model.runs import Job, Run
+from backend.app.execution.model.runs import Job, Run, Stop
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -29,6 +29,7 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         Assignment.profile_id,
         Assignment.requested_model,
         Assignment.closed_at,
+        Assignment.closed_by,
         Assignment.result_hash,
         Assignment.result,
         Launch.id.label('launch_id'),
@@ -37,6 +38,9 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         Run.requester_id,
         Round.id.label('round_id'),
         Round.project_id,
+        Stop.run_id.label('stop_run_id'),
+        Stop.actor_id.label('stop_actor_id'),
+        Stop.reason.label('stop_reason'),
         owner_id=owner_id,
         generation=generation,
         job_id=job_id,

@@ -2,11 +2,12 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, func, or_, select
 
+from backend.app.execution.domain.results import FILES_PENDING
 from backend.app.execution.domain.runs import OPEN_STATUSES
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, ModelObservation
 from backend.app.execution.model.rounds import RoundCase
-from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, RunStep, Snapshot
+from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, RunStep, Snapshot, Stop
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -67,6 +68,12 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
         .where(RunStep.run_id == Run.id, RunStep.result['outcome'].astext.in_(done))
         .scalar_subquery()
     )
+    pending_files = (
+        select(func.count())
+        .select_from(Artifact)
+        .where(Artifact.job_id == Job.id, Artifact.assignment_no == Assignment.no, Artifact.state.in_(FILES_PENDING))
+        .scalar_subquery()
+    )
     return (
         await db.execute(
             select(
@@ -81,11 +88,16 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
                 Run.verdict,
                 Run.reason,
                 Launch.started_at,
+                Launch.id.label('launch_id'),
                 Closure.cause,
                 Job.state,
                 Job.wait_reason,
                 # What the PC reports of the offer it holds now.
                 Assignment.wait_reason.label('offer_wait_reason'),
+                Stop.run_id.label('stop_run_id'),
+                Stop.received_at.label('stop_received_at'),
+                Assignment.result['termination'].astext.label('stored_termination'),
+                pending_files.label('pending_files'),
                 # As frozen for the attempt at acceptance.
                 RunProfile.snapshot['provider'].astext.label('tc_provider'),
             )
@@ -94,6 +106,7 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
             .join(Job, _TC_JOB)
             .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
             .outerjoin(Closure, Closure.run_id == Run.id)
+            .outerjoin(Stop, Stop.run_id == Run.id)
             .outerjoin(Launch, Launch.job_id == Job.id)
             .outerjoin(Assignment, and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None)))
             .where(RoundCase.round_id == round_id)
@@ -108,18 +121,22 @@ async def run_record(db: AsyncSession, run_id: UUID) -> Row:
             select(
                 Snapshot.tc_revision,
                 Snapshot.steps,
+                Run.status.label('run_status'),
                 Run.ended_at,
                 Closure.actor_id,
                 Closure.reason,
                 Job.id.label('job_id'),
                 Job.spec,
                 Launch.id.label('launch_id'),
+                Stop.run_id.label('stop_run_id'),
+                Stop.received_at.label('stop_received_at'),
             )
             .select_from(Run)
             .join(Snapshot, Snapshot.id == Run.snapshot_id)
             .join(Job, _TC_JOB)
             .outerjoin(Closure, Closure.run_id == Run.id)
             .outerjoin(Launch, Launch.job_id == Job.id)
+            .outerjoin(Stop, Stop.run_id == Run.id)
             .where(Run.id == run_id)
         )
     ).one()

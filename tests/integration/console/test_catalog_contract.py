@@ -83,6 +83,8 @@ class CatalogSetup:
                 'items': [{'tcId': self.case_id, 'itemKey': self.case_id, 'expectedAttemptNo': 0}],
             },
             'ChooseProfile': {'profileId': self.case_id},
+            'CancelWaiting': {'expectedAttemptNo': 1},
+            'Reason': {'expectedAttemptNo': 1, 'reason': 'stop'},
             'ToolInput': _TOOL | {'name': 'Second tool'},
             'CategoryCreate': {'name': '결제'},
             'CategoryRename': {'name': '발주', 'expectedName': '주문'},
@@ -95,7 +97,7 @@ class CatalogSetup:
             'ArchiveProfile': _CURRENT_PC | {'expectedRevision': 1},
             'ProviderChange': _CURRENT_PC | {'expectedRevision': 0, 'enabled': False},
         }.get(input_schema)
-        return method, API + path.format(projectId=self.project_id, id=item_id, role='tc'), body
+        return method, API + path.format(projectId=self.project_id, id=item_id, role='tc', runId=item_id), body
 
 
 async def _project(client: httpx.AsyncClient, headers: dict[str, str], key: str = 'QA') -> str:
@@ -730,6 +732,8 @@ _UUID_WRITE_PATHS = [
     ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees'),
     ('POST C/rounds/{id}/runs', 'Batch'),
     ('PUT C/rounds/{id}/my-profiles/{role}', 'ChooseProfile'),
+    ('POST C/runs/{runId}/cancel', 'CancelWaiting'),
+    ('POST C/runs/{runId}/stop', 'Reason'),
     ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile'),
     ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile'),
 ]
@@ -777,6 +781,8 @@ async def test_write_path_validation_before_session_authentication(
             'ReplaceAssignees',
             'Batch',
             'ChooseProfile',
+            'CancelWaiting',
+            'Reason',
             'UpdateProfile',
             'ArchiveProfile',
         )

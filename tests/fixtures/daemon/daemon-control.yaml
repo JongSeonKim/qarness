@@ -206,11 +206,11 @@ x-operations:
   tasks.reconcile:
     {from: daemon, story: '2.3', basis: daemon, body: ReconcileBody, result: ReconcileResult, errors: [invalid_request, conflict],
      replay: 현재 상태로 다시 계산,
-     rule: '허가를 새로 내주지 않는다. 1.1부터 2.3 전까지는 빈 목록으로 답한다. termination_updates와 resolved는 2.5에서 더한다.'}
+     rule: '허가를 새로 내주지 않는다. 1.1부터 2.3 전까지는 빈 목록으로 답한다. termination_updates와 resolved는 2.5에서 더한다. decisions에는 held와 termination_updates의 배정을 합쳐 한 번씩 답한다. 저장한 결과가 없거나 순번이 다른 확인에는 termination_update_accepted를 싣지 않으며, 대몬은 결과를 보낸 뒤 다음 대조에 다시 싣는다.'}
   tasks.cancel:
     {from: server, story: '2.5', basis: daemon, body: TaskKey, result: CancelResult, errors: [stale_dispatch],
      replay: request_id,
-     rule: '취소 의사를 먼저 저장하고 열린 WS로만 알린다. 응답은 수신 확인이며 종료 확인이 아니다.'}
+     rule: '취소 의사를 먼저 저장하고 열린 WS로만 알린다. 한 번만 보내고 실패해도 다시 보내지 않는다. 응답은 수신 확인이며 종료 확인이 아니다. status=already_terminal도 같다.'}
   tasks.progress:
     {from: daemon, story: '2.4', basis: daemon, body: ProgressBody, result: Accepted, errors: [stale_dispatch, conflict, invalid_request],
      replay: seq,
@@ -266,9 +266,9 @@ x-closed-assignments:
   tasks.progress: stale_dispatch. 결과로 닫힌 배정이면 반영하지 않고 수락한다
   tasks.result: 이미 수락한 것과 같은 결과면 같은 수락 응답. 다른 결과는 결과로 닫힌 배정이면 result_conflict, 서버가 닫은 배정이면 stale_dispatch
   artifacts: stale_dispatch. 완료 직전에도 다시 확인한다. 결과로 닫힌 배정은 x-artifact-slots를 따른다
-  tasks.reconcile: 서버가 닫은 배정은 resolved=true로 답한다
-  termination_updates: 실제 종료 확인만 한 번 저장하고 termination_update_accepted와 resolved로 답한다. Run과 점유는 바꾸지 않는다
-  canceled_before_grant: 취소하면 Run은 바로 끝난다. 배정은 cancel_requested를 알리고 tasks.result(canceled, not_started) 한 건을 받은 뒤 닫는다. 그사이 tasks.start는 granted=false, reason=canceled다
+  tasks.reconcile: 서버가 닫은 배정은 resolved=true로 답한다. 결과를 받지 않고 닫았어도 같다
+  termination_updates: 실제 종료 확인만 한 번 저장하고 termination_update_accepted와 resolved로 답한다. 결과를 받기 전에 닫았으면 result_seq를 비교하지 않는다. Run과 점유는 바꾸지 않는다
+  canceled_before_grant: 취소하면 Run은 바로 끝난다. 배정은 cancel_requested를 알리고 tasks.result(canceled, not_started) 한 건을 받은 뒤 닫는다. 대조의 held에 없으면 PC가 받지 못한 배정이므로 그때 닫는다. 그사이 tasks.start는 granted=false, reason=canceled다
 
 # JobSpec.artifacts는 쓸 수 있는 자리다. 서버는 그중 종료 결과에 적힌 자리만 기다린다.
 # 표의 값은 응답의 UploadState.state 또는 오류 코드다. stored는 저장된 상태, process는 연산별 규칙이다.
@@ -326,7 +326,7 @@ x-run-effects:
   not_started: {run: aborted, occupancy: release, note: 허가 전후와 사유에 관계없이 받는다. 기동 0회로 끝난 시도도 자동으로 다시 넣지 않는다}
   stopped_confirmed: {run: 파일 대조 뒤 aborted, occupancy: release}
   failed_confirmed: {run: 파일 대조 뒤 aborted, occupancy: release}
-  unconfirmed: {run: 종료 미확인 유지, occupancy: hold}
+  unconfirmed: {run: 종료 미확인 유지, occupancy: hold, note: termination_updates로 종료를 확인하면 aborted로 끝내고 점유를 푼다}
 
 # daemon-examples/*.json을 실행할 때의 비교 규칙. 나머지 값은 그대로 비교한다.
 x-example-compare:

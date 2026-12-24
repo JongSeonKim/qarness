@@ -26,7 +26,9 @@ from backend.app.console.schema.rounds import (
     RoundViewCase,
     StoredCreation,
     StoredTeam,
+    WaitingCancelled,
 )
+from backend.app.console.schema.runs import StopView
 from backend.app.console.service import project_access, run_requests, run_view
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
@@ -144,6 +146,10 @@ async def _restore(
     await project_access.project_for(db, actor, project)
     if request and previous.request != request:
         raise ContractFailureError('REQUEST_CHANGED')
+    if previous.result.get('abortCause') == 'waiting_cancelled' and 'status' in previous.result:
+        return WaitingCancelled.model_validate(previous.result)
+    if 'phase' in previous.result and 'runId' in previous.result:
+        return StopView.model_validate(previous.result)
     if 'generation' in previous.result:
         return await run_requests.restore(db, previous.request)
     if 'role' in previous.result:
@@ -168,6 +174,13 @@ async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) 
     if previous is None:
         raise ContractFailureError('NOT_FOUND')
     return await _restore(db, actor, previous)
+
+
+async def restore_request(
+    db: AsyncSession, actor: sessions.Principal, previous: replay.RoundResult, request: replay.Request
+) -> RequestResult:
+    """Restore a stored request result after checking the actor may still read its project."""
+    return await _restore(db, actor, previous, request)
 
 
 async def create(

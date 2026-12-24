@@ -850,6 +850,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Run */
+        post: operations["cancel_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/runs/{run_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Run */
+        post: operations["stop_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -1239,6 +1273,11 @@ export interface components {
             waitProvider?: components["schemas"]["Provider"];
             /** Stop */
             stop?: components["schemas"]["StopView"];
+            /**
+             * Exitunconfirmed
+             * @constant
+             */
+            exitUnconfirmed?: true;
             /** Reviewstate */
             reviewState?: components["schemas"]["ReviewState"];
             latestCompletedReview?: components["schemas"]["ReviewConclusion"] | null;
@@ -1386,6 +1425,11 @@ export interface components {
             reasoningEffort: ("low" | "medium" | "high" | "xhigh") | null;
         };
         CallbackFields: components["schemas"]["ApprovedCallbackFields"] | components["schemas"]["CancelledCallbackFields"];
+        /** CancelWaiting */
+        CancelWaiting: {
+            /** Expectedattemptno */
+            expectedAttemptNo: number;
+        };
         /** CancelledCallbackFields */
         CancelledCallbackFields: {
             /** State */
@@ -2522,6 +2566,13 @@ export interface components {
         ReadinessData: {
             state: components["schemas"]["EntryState"];
         };
+        /** Reason */
+        Reason: {
+            /** Expectedattemptno */
+            expectedAttemptNo: number;
+            /** Reason */
+            reason?: string | null;
+        };
         /** ReferencedTool */
         ReferencedTool: {
             /**
@@ -3236,6 +3287,29 @@ export interface components {
         };
         /** @enum {string} */
         VerdictCode: "PASS" | "FAIL" | "BLOCKED" | "INCONCLUSIVE";
+        /** WaitingCancelled */
+        WaitingCancelled: {
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "aborted";
+            /**
+             * Abortcause
+             * @constant
+             */
+            abortCause: "waiting_cancelled";
+            /**
+             * Endedat
+             * Format: date-time
+             */
+            endedAt: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -3273,6 +3347,7 @@ export type BatchResult = components['schemas']['BatchResult'];
 export type BatchResultItem = components['schemas']['BatchResultItem'];
 export type BuiltinSettings = components['schemas']['BuiltinSettings'];
 export type CallbackFields = components['schemas']['CallbackFields'];
+export type CancelWaiting = components['schemas']['CancelWaiting'];
 export type CancelledCallbackFields = components['schemas']['CancelledCallbackFields'];
 export type CaseChange = components['schemas']['CaseChange'];
 export type CaseDetail = components['schemas']['CaseDetail'];
@@ -3353,6 +3428,7 @@ export type ProviderSlots = components['schemas']['ProviderSlots'];
 export type ProviderView = components['schemas']['ProviderView'];
 export type Providers = components['schemas']['Providers'];
 export type ReadinessData = components['schemas']['ReadinessData'];
+export type Reason = components['schemas']['Reason'];
 export type ReferencedTool = components['schemas']['ReferencedTool'];
 export type ReissuePassword = components['schemas']['ReissuePassword'];
 export type RejectProposal = components['schemas']['RejectProposal'];
@@ -3406,6 +3482,7 @@ export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];
 export type VerdictCode = components['schemas']['VerdictCode'];
+export type WaitingCancelled = components['schemas']['WaitingCancelled'];
 export type $defs = Record<string, never>;
 export interface operations {
     check_health: {
@@ -7410,7 +7487,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["ChosenProfile"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"];
+                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["ChosenProfile"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"] | components["schemas"]["WaitingCancelled"] | components["schemas"]["StopView"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -7831,6 +7908,170 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BatchResult"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    cancel_run: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelWaiting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingCancelled"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    stop_run: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StopView"];
                 };
             };
             /** @description 콘솔 요청 오류 */

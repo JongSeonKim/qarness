@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from backend.app.console.api.authorized_writes import (
     AddCasesWrite,
+    CancelRunWrite,
     ChooseProfileWrite,
     ReplaceAssigneesWrite,
     RequestRunsWrite,
     RoundWrite,
+    StopRunWrite,
 )
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
@@ -22,8 +24,10 @@ from backend.app.console.schema.rounds import (
     RoundCreated,
     RoundOptions,
     RoundQuery,
+    StopView,
+    WaitingCancelled,
 )
-from backend.app.console.service import evidence_download, rounds, run_requests
+from backend.app.console.service import evidence_download, rounds, run_actions, run_requests
 from backend.app.user.security.session import (
     CurrentActor,
     ReadActor,
@@ -213,3 +217,46 @@ async def request_runs(
     if any(item.state != 'rejected' for item in result.items):
         response.status_code = 202
     return result
+
+
+@router.post('/runs/{run_id}/cancel', dependencies=[RequireOrigin], response_model_exclude_unset=True)
+async def cancel_run(
+    request: Request,
+    run_id: UUID,
+    command: CancelRunWrite,
+    factory: CurrentSessionFactory,
+) -> WaitingCancelled:
+    body, key = command.body
+    return await run_actions.cancel(
+        factory,
+        command.actor.identity,
+        run_id,
+        body,
+        key,
+        operation=_operation(request, run_id=run_id),
+        notify=request.app.state.control_connections.notify_cancel,
+    )
+
+
+@router.post(
+    '/runs/{run_id}/stop',
+    dependencies=[RequireOrigin],
+    status_code=202,
+    response_model_exclude_unset=True,
+)
+async def stop_run(
+    request: Request,
+    run_id: UUID,
+    command: StopRunWrite,
+    factory: CurrentSessionFactory,
+) -> StopView:
+    body, key = command.body
+    return await run_actions.stop(
+        factory,
+        command.actor.identity,
+        run_id,
+        body,
+        key,
+        operation=_operation(request, run_id=run_id),
+        notify=request.app.state.control_connections.notify_cancel,
+    )

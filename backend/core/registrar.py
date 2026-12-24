@@ -18,6 +18,7 @@ from backend import __version__
 from backend.app.console.service import environment
 from backend.app.router import include_routers
 from backend.app.system.service import install_guide
+from backend.common.control_connections import ControlConnections
 from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
@@ -165,6 +166,7 @@ def configure_app_state(
     )
     app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)
     app.state.daemon_recent_requests = RecentRequests()
+    app.state.control_connections = ControlConnections()
     app.state.review_dispatch_enabled = settings.REVIEW_DISPATCH_ENABLED
     app.state.person_tc_limit = settings.PERSON_TC_LIMIT
     app.state.run_system_checks = partial(

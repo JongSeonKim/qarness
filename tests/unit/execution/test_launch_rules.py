@@ -8,17 +8,20 @@ from tests.support.contract_tables import DISPATCH
 
 def _request(conditions: set[str]) -> launch.StartRequest:
     previous = None
-    if 'already_granted' in conditions:
+    reported = 'replay_after_progress' in conditions
+    if 'denied_before' in conditions:
+        previous = launch.Decision('denied-request', 'not_permitted')
+    elif 'already_granted' in conditions or 'other_request_after_grant' in conditions:
         previous = launch.Decision('another-request', None)
-    if 'replay_unreported' in conditions:
+    elif 'replay_unreported' in conditions or 'replay_after_progress' in conditions:
         previous = launch.Decision('request', None)
     return launch.StartRequest(
         request_id='request',
         current=not conditions & {'jobId', 'assignmentNo', 'closed'},
         same_specification='specFingerprint' not in conditions,
-        run_ended='canceled' in conditions,
+        cancel_requested='canceled' in conditions,
         previous=previous,
-        reported=False,
+        reported=reported,
         capable='capability_missing' not in conditions,
         permitted='not_permitted' not in conditions,
     )
@@ -27,7 +30,9 @@ def _request(conditions: set[str]) -> launch.StartRequest:
 @pytest.mark.parametrize(('conditions', 'outcome'), DISPATCH['start_check'])
 def test_start_check(conditions: list[str], outcome: str) -> None:
     """The first objection in the contract's order answers the request."""
-    assert launch.judge_start(_request(set(conditions))) == outcome
+    request = _request(set(conditions))
+    expected = request.previous.denial if outcome == 'first_denial' and request.previous is not None else outcome
+    assert launch.judge_start(request) == expected
 
 
 def test_a_refusal_is_repeated_whatever_the_request_id_and_whoever_may_run_now() -> None:
@@ -36,7 +41,7 @@ def test_a_refusal_is_repeated_whatever_the_request_id_and_whoever_may_run_now()
         request_id='another',
         current=True,
         same_specification=True,
-        run_ended=True,
+        cancel_requested=True,
         previous=launch.Decision('first', 'not_permitted'),
         reported=True,
         capable=True,

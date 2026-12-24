@@ -300,14 +300,18 @@ async def test_a_run_that_ended_while_offered_is_not_started(
 ) -> None:
     """Refuse as canceled without ending the run again."""
     _, given = await given_offer(person, project)
-    async with isolated_db.begin() as db:
-        await db.execute(update(run_model.Run).values(status='aborted', ended_at=person.clock[0]))
+    cancelled = await person.client.post(
+        f'{API}/runs/{given["attempt_id"]}/cancel',
+        headers=person.headers | {'Idempotency-Key': 'cancel'},
+        json={'expectedAttemptNo': 1},
+    )
+    assert cancelled.status_code == 200, cancelled.text
 
     assert (await start_task(person, given))['body'] == {'granted': False, 'reason': 'canceled'}
 
-    assert await _decision(isolated_db) == ('denied', 'canceled')
+    assert await _decision(isolated_db) == (None, None)
     assert await _launches(isolated_db) == []
-    assert await closure_rows(isolated_db) == []
+    assert await closure_rows(isolated_db) == [('waiting_cancelled', person.owner_id, None)]
 
 
 @pytest.mark.parametrize(('granted', 'relation', 'outcome'), DISPATCH['result_replay'])
