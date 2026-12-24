@@ -21,6 +21,7 @@ import {
   endingWork,
   failedCopy,
   leaveTarget,
+  loadFailedMessage,
   pollInterval,
   previousDeviceName,
   unavailableCopy,
@@ -316,19 +317,19 @@ export function ConnectPage({
     }
     if (!data || !isTransientFailure(view.error)) {
       if (code === 'UNAVAILABLE') return retryCard('서버 상태를 확인할 수 없습니다')
-      return retryCard('연결 요청을 불러오지 못했습니다.')
+      return retryCard(loadFailedMessage)
     }
   }
 
   // 떠나는 상태는 그리지 않는다. 다시 읽은 뒤에 다음 화면으로 넘어간다.
   if (!data || target) {
-    if (target && view.isError) return retryCard('연결 요청을 불러오지 못했습니다.')
+    if (target && view.isError) return retryCard(loadFailedMessage)
     return card(<p role="status">연결 요청을 확인하는 중</p>)
   }
 
   if (data.phase === 'awaiting_approval') {
     // 읽지 못했으면 아직 승인 전인지 알 수 없다. 버튼 없는 화면에 머물지 않는다.
-    if (data.autoApprove && view.isError && !formSent) return retryCard('연결 요청을 불러오지 못했습니다.')
+    if (data.autoApprove && view.isError && !formSent) return retryCard(loadFailedMessage)
     if (data.autoApprove && !unaskedFailed) {
       return card(<StatusTitle>{data.name}에서 다시 로그인하는 중입니다</StatusTitle>)
     }
