@@ -19,7 +19,7 @@ import { owner as user, signIn } from '@/test/account'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler } from '@/test/environment'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { approvalProgress as progress, approvalPrompt as prompt } from '@/test/pairing'
 import { renderRoute } from '@/test/render-route'
 
@@ -469,12 +469,15 @@ test('승인 직전 PC가 바뀌면 다시 읽은 확인 화면 위에 안내를
 })
 
 test('이미 처리한 요청을 승인하면 실패로 보이지 않고 다시 읽은 결과를 보인다', async () => {
+  const reread = holdRequest()
   let reads = 0
   let approvals = 0
   server.use(
-    http.get(pairingPath, () => {
+    http.get(pairingPath, async () => {
       reads += 1
-      return HttpResponse.json(reads === 1 ? prompt() : cancelled())
+      if (reads === 1) return HttpResponse.json(prompt())
+      await reread.waitForRelease()
+      return HttpResponse.json(cancelled())
     }),
     http.post(`${pairingPath}/approve`, () => {
       approvals += 1
@@ -483,9 +486,14 @@ test('이미 처리한 요청을 승인하면 실패로 보이지 않고 다시 
   )
   showRoute(`/daemon/connect?request=${requestId}`)
   fireEvent.click(await screen.findByRole('button', { name: '연결' }))
+  // 다시 읽는 동안에는 확인 화면이 남는다. 실패로 처리하면 그 위에 오류 안내가 뜬다.
+  await reread.started
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  expect(screen.getByRole('button', { name: '연결' })).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  reread.release()
   expect(await screen.findByText('연결을 취소했습니다')).toBeVisible()
   expect(screen.getByText('기존 연결과 작업은 그대로입니다.')).toBeVisible()
-  expect(screen.queryByText('연결하지 못했습니다')).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByRole('heading', { name: 'PC 연결' })).toHaveFocus())
   expect(approvals).toBe(1)
   expect(reads).toBe(2)
