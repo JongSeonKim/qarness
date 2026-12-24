@@ -852,15 +852,35 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE artifact (
       job_id uuid, assignment_no integer, artifact_id text, step_id text NOT NULL, state text NOT NULL,
+      upload_id text, upload_round integer, size bigint, reason text,
       PRIMARY KEY(job_id,assignment_no,artifact_id),
       FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no),
-      CONSTRAINT ck_artifact_state CHECK(state IN ('declared','uploading','registered','quarantined','missing'))
+      CONSTRAINT ck_artifact_state CHECK(state IN ('declared','uploading','registered','quarantined','missing')),
+      CONSTRAINT ck_artifact_upload CHECK(
+        (upload_id IS NULL) = (upload_round IS NULL) AND (upload_round IS NULL OR upload_round > 0)),
+      CONSTRAINT ck_artifact_settled CHECK(
+        (state IN ('quarantined','missing') AND size IS NULL AND reason IS NOT NULL
+          AND reason ~ '^[a-z][a-z0-9_]{0,63}$') OR
+        (state = 'registered' AND size IS NOT NULL AND size > 0 AND reason IS NULL) OR
+        (state IN ('declared','uploading') AND reason IS NULL AND (size IS NULL OR size >= 0)))
+    );
+    """)
+    op.execute("""
+    CREATE TABLE evidence (
+      id uuid PRIMARY KEY, run_id uuid NOT NULL, step_id text NOT NULL, artifact_id text NOT NULL,
+      object_key text NOT NULL UNIQUE, bytes bigint NOT NULL, sha256 bytea NOT NULL,
+      registered_at timestamptz NOT NULL,
+      FOREIGN KEY(run_id,step_id) REFERENCES run_step(run_id,step_id),
+      UNIQUE(run_id,artifact_id),
+      CONSTRAINT ck_evidence_hash CHECK(octet_length(sha256) = 32),
+      CONSTRAINT ck_evidence_bytes CHECK(bytes > 0)
     );
     """)
     op.execute("""
     CREATE TABLE seal (
       launch_id uuid PRIMARY KEY REFERENCES launch(id), manifest_hash bytea NOT NULL, items jsonb NOT NULL,
-      sealed_at timestamptz NOT NULL
+      sealed_at timestamptz NOT NULL,
+      CONSTRAINT ck_seal_hash CHECK(octet_length(manifest_hash) = 32)
     );
     """)
     op.execute("""
@@ -956,6 +976,7 @@ def downgrade() -> None:
     for table in (
         'review_attempt',
         'seal',
+        'evidence',
         'artifact',
         'model_observation',
         'closure',

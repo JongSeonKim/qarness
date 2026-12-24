@@ -11,6 +11,7 @@ HEARTBEAT_INTERVAL_SECONDS = 15
 RECONCILE_INTERVAL_SECONDS = 30
 HTTPS_POLL_SECONDS = 5
 WS_RECONNECT_SECONDS = (1, 2, 4, 8, 16, 30)
+FINISH_RETRY_SECONDS = (1, 2, 4, 8, 16, 30)
 SLOTS_PER_OS_USER = 2
 SLOTS_PER_PROVIDER = 1
 DEVICE_CODE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_code'
@@ -41,6 +42,8 @@ SCENES = (
     'cli-error',
     'model-unconfirmed',
     'model-mismatch',
+    'file-missing',
+    'upload-cut',
     'resend',
 )
 DEFAULT_SCENE = 'normal'
@@ -56,3 +59,6 @@ EXECUTE_SECONDS = 3
 MOCK_PREFIX = '[모의]'
 CLI_ERROR_REASON = 'cli_error'
 MISMATCHED_MODEL = 'mock-other'
+MOCK_FILE_NOTICE = '모의 결과 · 실제 실행 아님'
+MOCK_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
+UPLOAD_CHUNK_BYTES = 16

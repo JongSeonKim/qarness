@@ -1,6 +1,7 @@
 """Take the progress and the end of work that ran, and record its verdict, against real PostgreSQL."""
 
 import asyncio
+import hashlib
 import json
 
 from functools import partial
@@ -63,6 +64,7 @@ type Factory = async_sessionmaker[AsyncSession]
 _STARTED = '2026-12-23T01:00:30.000Z'
 _SECRET = 'hunter2'
 _SECRET_PIECES = ('qwer', '1234')
+_EMPTY_SEAL_HASH = hashlib.sha256(b'[]').digest()
 
 
 def _secret() -> str:
@@ -359,7 +361,8 @@ async def test_a_result_that_is_not_in_the_agreed_form_ends_the_run_without_a_ve
     assert await _run(isolated_db) == ('aborted', None, None, True)
     assert await _closures(isolated_db) == [('output_invalid', None, None)]
     assert await _steps(isolated_db) == [None, None]
-    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
+    assert await _reviews(isolated_db) == []
+    assert await _seals(isolated_db) == [([], _EMPTY_SEAL_HASH)]
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
 
 
@@ -392,7 +395,8 @@ async def test_work_that_ended_in_an_error_has_a_cause_and_no_verdict(
     assert answer['ok'] is True, answer
     assert await _run(isolated_db) == ('aborted', None, None, True)
     assert await _closures(isolated_db) == [(cause, None, None)]
-    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
+    assert await _reviews(isolated_db) == []
+    assert await _seals(isolated_db) == [([], _EMPTY_SEAL_HASH)]
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
     assert (await _offer(isolated_db)).result == report
     shown = await person.client.get(
@@ -432,7 +436,8 @@ async def test_the_model_is_only_what_the_cli_reported(
     assert await _observations(isolated_db) == [('mock', None, *recorded)]
     assert (await _run(isolated_db))[0] == ('aborted' if cause else 'recorded')
     assert await _closures(isolated_db) == ([(cause, None, None)] if cause else [])
-    assert len(await _reviews(isolated_db)) == len(await _seals(isolated_db)) == (0 if cause else 1)
+    assert len(await _reviews(isolated_db)) == (0 if cause else 1)
+    assert len(await _seals(isolated_db)) == 1
 
 
 async def test_a_result_for_a_role_the_offer_does_not_have_is_refused(
@@ -467,7 +472,8 @@ async def test_output_another_cli_made_is_not_judged(
     assert await _closures(isolated_db) == [('output_invalid', None, None)]
     assert await _observations(isolated_db) == [('mock', 1, None, 'unknown')]
     assert await _steps(isolated_db) == [None, None]
-    assert (await _reviews(isolated_db), await _seals(isolated_db)) == ([], [])
+    assert await _reviews(isolated_db) == []
+    assert await _seals(isolated_db) == [([], _EMPTY_SEAL_HASH)]
     assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
 
 
@@ -917,7 +923,16 @@ async def test_the_database_keeps_one_first_review_and_known_values(
             async with isolated_db.begin() as db:
                 await write(db)
     async with isolated_db.begin() as db:
-        db.add(result_model.Artifact(job_id=job_id, assignment_no=1, artifact_id='s1-1', step_id='1', state='missing'))
+        db.add(
+            result_model.Artifact(
+                job_id=job_id,
+                assignment_no=1,
+                artifact_id='s1-1',
+                step_id='1',
+                state='missing',
+                reason='file_missing',
+            )
+        )
         db.add_all([
             review(),
             review(state='running'),

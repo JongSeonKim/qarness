@@ -1,3 +1,4 @@
+import base64
 import json
 import tempfile
 import threading
@@ -735,6 +736,213 @@ class RunTest(unittest.TestCase):
     def test_stale_reconcile_grows_reconnect_delays_wss(self) -> None:
         """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over WSS."""
         self._assert_stale_reconcile_delays('wss')
+
+    def _wait_done(self, controller: FakeController, stop: threading.Event, *, timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with controller._lock:
+                finishes = len([p for p in controller.control_requests if p['op'] == 'artifacts.finish'])
+                fails = len([p for p in controller.control_requests if p['op'] == 'artifacts.fail'])
+            try:
+                tasks = load_state(self.paths).get('assignments', {}).get('tasks', {})
+            except Exception:
+                tasks = {}
+            if tasks == {} and (finishes + fails) >= 6:
+                break
+            time.sleep(0.01)
+        stop.set()
+
+    def _offer_one(self, controller: FakeController) -> None:
+        offered = [_two_steps('T1')]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            return 200, answer
+
+        controller.control_handler = handler
+
+    def test_a_task_makes_and_uploads_text_and_png_files_after_its_result(self) -> None:
+        """List every declared place in the result, then send its chunks and finish each file."""
+        with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
+            self._offer_one(controller)
+            self._write_profile(controller.origin, scene='normal')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop)
+            self._wait_done(controller, stop)
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            with controller._lock:
+                requests = list(controller.control_requests)
+        result_index = next(i for i, p in enumerate(requests) if p['op'] == 'tasks.result')
+        first_begin = next(i for i, p in enumerate(requests) if p['op'] == 'artifacts.begin')
+        self.assertLess(result_index, first_begin)
+        result = requests[result_index]['body']
+        listed = [aid for step in result['output']['steps'] for aid in step['artifact_ids']]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(len(listed), 6)
+        parts: dict[tuple[str, str], bytearray] = {}
+        completed: list[tuple[str, bytes]] = []
+        for payload in requests:
+            body = payload.get('body', {})
+            if payload['op'] == 'artifacts.begin':
+                parts[body['artifact_id'], body['upload_id']] = bytearray()
+            elif payload['op'] == 'artifacts.chunk':
+                parts[body['artifact_id'], body['upload_id']].extend(base64.b64decode(body['data_base64']))
+            elif payload['op'] == 'artifacts.finish':
+                key = (body['artifact_id'], body['upload_id'])
+                completed.append((body['artifact_id'], bytes(parts.pop(key))))
+        self.assertEqual(sorted(aid for aid, _data in completed), sorted(listed))
+        self.assertEqual(parts, {})
+        job_spec = _two_steps('T1')['job_spec']
+        paths = {item['artifact_id']: item['path'] for item in job_spec['artifacts']}
+        for artifact_id, data in completed:
+            if paths[artifact_id].endswith('.png'):
+                self.assertTrue(data.startswith(bytes.fromhex('89504e470d0a1a0a')))
+                self.assertIn(b'IEND', data)
+            else:
+                self.assertTrue(data.startswith('[모의]'.encode()))
+                self.assertIn('모의 결과 · 실제 실행 아님'.encode(), data)
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_file_missing_scene_fails_one_listed_file_and_finishes_the_others(self) -> None:
+        with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
+            self._offer_one(controller)
+            self._write_profile(controller.origin, scene='file-missing')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop)
+            self._wait_done(controller, stop)
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+            with controller._lock:
+                requests = list(controller.control_requests)
+        failures = [p for p in requests if p['op'] == 'artifacts.fail']
+        self.assertEqual(len(failures), 1)
+        failed_id = failures[0]['body']['artifact_id']
+        self.assertEqual(failures[0]['body']['reason'], 'file_missing')
+        result = next(p for p in requests if p['op'] == 'tasks.result')['body']
+        listed = [aid for step in result['output']['steps'] for aid in step['artifact_ids']]
+        self.assertIn(failed_id, listed)
+        self.assertFalse(any(p['body']['artifact_id'] == failed_id for p in requests if p['op'] == 'artifacts.begin'))
+        self.assertEqual(len([p for p in requests if p['op'] == 'artifacts.finish']), 5)
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_upload_cut_scene_starts_a_new_round_from_the_beginning(self) -> None:
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'EXECUTE_SECONDS', 0),
+            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
+        ):
+            self._offer_one(controller)
+            self._write_profile(controller.origin, scene='upload-cut')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop)
+            self._wait_done(controller, stop)
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+            with controller._lock:
+                requests = list(controller.control_requests)
+        first = next(p['body']['artifact_id'] for p in requests if p['op'] == 'artifacts.begin')
+        begins = [
+            p['body']['upload_id']
+            for p in requests
+            if p['op'] == 'artifacts.begin' and p['body']['artifact_id'] == first
+        ]
+        self.assertEqual(len(begins), 2)
+        self.assertNotEqual(begins[0], begins[1])
+        old_chunks = [
+            p['body']['index'] for p in requests if p['op'] == 'artifacts.chunk' and p['body']['upload_id'] == begins[0]
+        ]
+        self.assertEqual(old_chunks, [0])
+        self.assertFalse(any(p['body']['upload_id'] == begins[0] for p in requests if p['op'] == 'artifacts.finish'))
+        new_chunks = [
+            p['body']['index'] for p in requests if p['op'] == 'artifacts.chunk' and p['body']['upload_id'] == begins[1]
+        ]
+        self.assertEqual(new_chunks, list(range(len(new_chunks))))
+        self.assertEqual(len(new_chunks), 5)
+        self.assertEqual(len([p for p in requests if p['op'] == 'artifacts.finish']), 6)
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_finish_unavailable_retries_the_same_request_with_the_configured_delays(self) -> None:
+        attempts: dict[str, int] = {}
+        finish_requests: list[dict[str, Any]] = []
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'artifacts.finish':
+                finish_requests.append(payload)
+                artifact_id = payload['body']['artifact_id']
+                attempts[artifact_id] = attempts.get(artifact_id, 0) + 1
+                if attempts[artifact_id] <= 2:
+                    response = {key: value for key, value in answer.items() if key != 'body'}
+                    response.update({'ok': False, 'error': {'code': 'unavailable', 'retryable': True}})
+                    return 200, response
+            return 200, answer
+
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'EXECUTE_SECONDS', 0),
+            patch.object(constants, 'FINISH_RETRY_SECONDS', (0.01, 0.02)),
+        ):
+            controller.control_handler = handler
+            offered = [_two_steps('T1')]
+
+            def offer(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+                status, answer = handler(payload)
+                if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                    answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+                return status, answer
+
+            controller.control_handler = offer
+            self._write_profile(controller.origin, scene='normal')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop)
+            self._wait_done(controller, stop)
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+        first = next(iter(attempts))
+        first_requests = [p for p in finish_requests if p['body']['artifact_id'] == first]
+        self.assertEqual(len(first_requests), 3)
+        self.assertEqual({p['request_id'] for p in first_requests}, {first_requests[0]['request_id']})
+        self.assertTrue(all(p['body'] == first_requests[0]['body'] for p in first_requests))
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_a_finish_answered_failed_is_not_sent_again(self) -> None:
+        failed_once: set[str] = set()
+        finish_requests: list[dict[str, Any]] = []
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'artifacts.finish':
+                finish_requests.append(payload)
+                artifact_id = payload['body']['artifact_id']
+                if payload['body']['artifact_id'] == 's1-1' and artifact_id not in failed_once:
+                    failed_once.add(artifact_id)
+                    answer['body']['state'] = 'failed'
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
+            controller.control_handler = handler
+            offered = [_two_steps('T1')]
+
+            def offer(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+                status, answer = handler(payload)
+                if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                    answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+                return status, answer
+
+            controller.control_handler = offer
+            self._write_profile(controller.origin, scene='normal')
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop)
+            self._wait_done(controller, stop)
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+        self.assertEqual(len([p for p in finish_requests if p['body']['artifact_id'] == 's1-1']), 1)
+        self.assertEqual(len(finish_requests), 6)
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
 
 if __name__ == '__main__':

@@ -141,7 +141,12 @@ async def _exchange(send: Send, clock: list[datetime], step_id: str, session_id:
     _at(clock, step_id)
     response = await send(_request(step_id, session_id or None))
     session_id = session_id or response['body']['session_id']
-    assert response == json.loads(json.dumps(_STEPS[step_id]['response']).replace('${session_id}', session_id))
+    expected = json.loads(json.dumps(_STEPS[step_id]['response']).replace('${session_id}', session_id))
+    if _STEPS[step_id]['request']['op'] == 'session.hello':
+        # Capabilities are daemon-own example values; the server advertises the capabilities it serves.
+        assert response['body']['capabilities'] == ['exec', 'artifacts']
+        expected['body']['capabilities'] = response['body']['capabilities']
+    assert response == expected
     return session_id
 
 

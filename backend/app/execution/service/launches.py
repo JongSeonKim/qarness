@@ -321,6 +321,7 @@ async def take_end(
             launch_id=found.launch_id,
             cli_version=found.cli_version,
             profile_id=found.profile_id,
+            provider=found.provider,
             requested_model=found.requested_model,
         ),
         results.Report(

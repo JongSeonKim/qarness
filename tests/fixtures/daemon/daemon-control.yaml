@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: qarness PC 제어 계약
 description: qarness 서버가 agent-daemon과 모의 대몬에서 받는 등록·인증·제어 메시지의 규격이다. 웹 API는 contract.yaml이 맡는다.
-x-contract-version: 1.6.0
+x-contract-version: 1.7.0
 x-source:
   repository: agent-daemon-bmad
   commit: d754668
@@ -43,6 +43,7 @@ x-open:
     chunk_bytes: {value: 131072, ref: OQ-4}
     upload_rounds: {value: 2, ref: OQ-4, note: 최초 한 번과 전체 재전송 한 번}
     result_retry_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4}
+    finish_retry_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4, note: artifacts.finish가 unavailable일 때 같은 요청을 다시 보내는 간격. 마지막 값을 되풀이하며 upload_rounds에 넣지 않는다}
     artifact_max_bytes: {value: 10485760, ref: 보류한 결정 · E03, note: qarness 임시 상한}
   formats:
     start_denied:
@@ -102,7 +103,8 @@ x-qarness-values:
   account_ref: account.id
   controller_id: instance.instance_id
   recent_requests_per_session: 32
-  upload_temp: {max_concurrent: 4, max_total_bytes: 41943040}
+  # idle_seconds 동안 조각도 finish도 오지 않은 회차는 다른 begin이 자리를 찾을 때 버린다. 버린 회차는 임시 파일을 잃은 회차와 같다.
+  upload_temp: {max_concurrent: 4, max_total_bytes: 41943040, idle_seconds: 300}
   step_artifact_slots: {png: 2, txt: 1}
 
 # 웹 이름과 제어 이름의 대응. 서버의 변환 함수 한 곳에서만 쓴다.
@@ -220,15 +222,15 @@ x-operations:
   artifacts.begin:
     {from: daemon, story: '2.4', basis: daemon, body: BeginBody, result: UploadState, errors: [stale_dispatch, artifact_not_declared, conflict, capability_missing, invalid_request, unavailable],
      replay: upload_id,
-     rule: '종료 결과를 수락한 열린 배정에서 결과에 적힌 자리만 받는다. 나머지는 x-artifact-slots를 따른다. 임시 공간이 차면 unavailable이다. 새 upload_id는 끝나지 않은 이전 회차를 버린다.'}
+     rule: '종료 결과를 수락한 열린 배정에서 결과에 적힌 자리만 받는다. 나머지는 x-artifact-slots를 따른다. 임시 공간이 차면 오래 멈춘 회차를 버리고, 그래도 없으면 unavailable이다. 새 upload_id는 끝나지 않은 이전 회차를 버린다.'}
   artifacts.chunk:
     {from: daemon, story: '2.4', basis: open, body: ChunkBody, result: ChunkResult, errors: [stale_dispatch, conflict, invalid_request],
      replay: 없음,
      rule: '0부터 순서대로 받는다. 순서가 다르거나 중복된 조각은 conflict이며 이어 붙이지 않는다. 임시 파일을 잃은 회차도 conflict다. 같은 요청 ID의 재전송도 예외가 아니다. 조각의 응답을 잃은 대몬은 status를 확인하고 새 upload_id로 처음부터 보낸다.'}
   artifacts.finish:
-    {from: daemon, story: '2.4', basis: daemon, body: FinishBody, result: UploadState, errors: [stale_dispatch, conflict],
+    {from: daemon, story: '2.4', basis: daemon, body: FinishBody, result: UploadState, errors: [stale_dispatch, conflict, unavailable],
      replay: upload_id,
-     rule: '전체 바이트 수를 확인하고 원본 SHA-256을 서버가 계산한다. 비밀 검사와 격리는 완료 뒤 서버가 맡는다.'}
+     rule: '전체 바이트 수, 형식과 비밀값을 검사하고 저장까지 마친 뒤 답한다. 서버가 저장하지 못하면 unavailable이고 받은 조각과 회차를 그대로 둔다. 대몬은 같은 finish를 다시 보낸다. 조각을 다시 보내지 않으며 전체 재전송 횟수에 넣지 않는다. 그사이 회차를 잃었으면 conflict다. failed로 답한 파일은 끝난 것이므로 다시 보내지 않는다.'}
   artifacts.status:
     {from: daemon, story: '2.4', basis: daemon, body: ArtifactKey, result: UploadState, errors: [stale_dispatch, artifact_not_declared],
      replay: 조회,

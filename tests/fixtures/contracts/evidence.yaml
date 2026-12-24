@@ -1,5 +1,101 @@
-# qarness-bmad 4a63d2fa0a86fa61c034bd09bf75329da8a75de7 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
-# 비밀값과 증거 파일의 검사 표. 파일 판정의 마지막 열은 finish의 응답이다.
+# qarness-bmad 6f441b5 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# 봉인하거나 종결할 수 있는지. [종료 확인, 결과 형식이 맞음, 결과에 적힌 자리의 상태, 가능]
+seal_ready:
+  - [confirmed, true, {s1-1: registered, s2-1: registered}, true]  # 명세의 나머지 네 자리는 보지 않는다.
+  - [confirmed, true, {s1-1: registered, s2-1: uploading}, false]
+  - [confirmed, true, {s1-1: declared}, false]
+  - [confirmed, true, {s1-1: quarantined, s2-1: missing}, true]
+  - [confirmed, true, {}, true]
+  - [confirmed, false, {}, true]  # 취소·실패로 output이 비었다.
+  - [unconfirmed, false, {}, false]
+# finish의 저장. [PUT과 등록의 결과, 재조회. 하지 않으면 null, 객체, 행의 상태, 답]. 답이 stored면 저장된 상태로 complete나 failed를 준다.
+finish_saves:
+  - [registered, null, keep, registered, stored]
+  - [put_failed, null, delete, uploading, unavailable]
+  - [upload_replaced, null, delete, uploading, conflict]  # 검사나 PUT 중에 새 upload_id가 왔다.
+  - [already_settled, null, delete, settled, stored]  # 같은 finish 두 건이 겹쳤거나 fail이 먼저 끝났다.
+  - [closed_by_server, null, delete, unchanged, stale_dispatch]
+  - [registration_changed, null, delete, unchanged, stale_epoch]
+  - [rolled_back, null, delete, uploading, unavailable]
+  - [commit_unknown, found, keep, registered, stored]
+  - [commit_unknown, absent, delete, uploading, unavailable]
+  - [commit_unknown, failed, keep, unknown, unavailable]
+# 저장하지 못한 finish 뒤에 온 요청. [온 요청, 임시 파일이 남음, 답]. process는 처음 온 것과 같게 처리한다.
+after_unavailable:
+  - [same_finish, true, process]
+  - [same_finish, false, conflict]  # 서버가 재시작했거나 오래 멈춰 버렸다.
+  - [status, true, uploading]
+  - [status, false, uploading]
+  - [begin_new_upload, true, process]
+# 봉인. [파일마다 {artifact_id, step_id, state, ...}. 순서는 정리된 순서, 정규화한 글, SHA-256]
+seals:
+  - [[], '[]', 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945]
+  - - - {artifact_id: s2-1, step_id: ST2, state: missing, reason: file_missing}
+      - {artifact_id: s10-1, step_id: ST10, state: quarantined, reason: named_secret}
+      - {artifact_id: s1-1, step_id: ST9, state: registered, bytes: 12, sha256: a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447}
+    - '[{"artifact_id":"s1-1","bytes":12,"sha256":"a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447","state":"registered","step_id":"ST9"},{"artifact_id":"s10-1","reason":"named_secret","state":"quarantined","step_id":"ST10"},{"artifact_id":"s2-1","reason":"file_missing","state":"missing","step_id":"ST2"}]'
+    - 6441dcf35e979c5b1cded1ea42134a8bb550dc862843ec8fe7c02d2fc9874f67
+# 봉인 행을 만드는지. [종료, 끝낸 전이, 만듦]
+seal_rows:
+  - [confirmed, verdict_sealed, true]
+  - [confirmed, stop_verified, true]
+  - [confirmed, ended_without_verdict, true]  # 다른 모델, 시한 초과, 형식 오류도 같다.
+  - [not_started, ended_without_verdict, false]
+  - [not_started, stop_verified, false]
+  - [unconfirmed, cleanup_authorized, false]
+  - [unconfirmed, replacement, false]
+# 파일을 다룬 커밋의 버전과 신호. [연산, 답이나 정리된 상태, 남은 파일 수, Run 버전, 회차 버전, 남기는 신호]
+file_signals:
+  - [artifacts.begin, uploading, 2, 0, 0, []]
+  - [artifacts.chunk, ok, 2, 0, 0, []]
+  - [artifacts.status, uploading, 2, 0, 0, []]
+  - [artifacts.finish, registered, 1, 1, 0, [run.changed]]
+  - [artifacts.finish, quarantined, 1, 1, 0, [run.changed]]
+  - [artifacts.finish, missing, 1, 1, 0, [run.changed]]
+  - [artifacts.fail, missing, 1, 1, 0, [run.changed]]
+  - [artifacts.finish, registered, 0, 1, 1, [run.changed, round.changed]]
+  - [artifacts.fail, missing, 0, 1, 1, [run.changed, round.changed]]
+  - [artifacts.finish, stored, 0, 0, 0, []]
+  - [artifacts.finish, unavailable, 1, 0, 0, []]
+  - [artifacts.finish, conflict, 1, 0, 0, []]
+# 실행의 끝. 요청 모델은 alpha, 배정한 프로바이더는 claude_code다.
+# [중단 요청, producer, 저장한 observed_model, state, reason, output이 형식과 명세에 맞음, 적은 파일이 있음, 파일을 기다림, 끝]
+judgements:
+  - [false, claude_code, alpha, succeeded, null, true, false, false, verdict]
+  - [false, claude_code, alpha, succeeded, null, true, true, true, verdict]
+  - [false, claude_code, null, succeeded, null, true, true, true, verdict]  # 모델을 확인하지 못했다.
+  - [false, daemon, alpha, succeeded, null, true, true, true, verdict]
+  - [false, claude_code, beta, succeeded, null, true, true, true, model_mismatch]
+  - [false, claude_code, beta, succeeded, null, true, false, false, model_mismatch]
+  - [false, claude_code, '[가림]', succeeded, null, true, true, true, model_mismatch]
+  - [false, claude_code, beta, failed, login_required, false, false, false, model_mismatch]
+  - [false, codex, beta, succeeded, null, true, true, false, output_invalid]  # 다른 CLI의 결과는 파일도 기다리지 않는다.
+  - [false, codex, alpha, timed_out, null, true, true, false, output_invalid]
+  - [false, claude_code, alpha, succeeded, null, false, false, false, output_invalid]
+  - [false, claude_code, alpha, timed_out, timeout, true, true, true, timeout]
+  - [false, claude_code, alpha, failed, login_required, true, true, true, login_required]
+  - [false, claude_code, alpha, failed, model_mismatch, false, false, false, model_mismatch]
+  - [false, claude_code, alpha, failed, spawn_failed, false, false, false, worker_error]
+  - [false, claude_code, alpha, failed, null, false, false, false, worker_error]
+  - [false, claude_code, alpha, canceled, cancel, true, true, true, worker_error]  # 서버에 중단 의사가 없다.
+  - [true, claude_code, alpha, succeeded, null, true, true, true, human_stop]
+  - [true, claude_code, beta, canceled, cancel, true, false, false, human_stop]
+  - [true, codex, alpha, succeeded, null, true, true, false, human_stop]
+# 원본 조회. [요청한 증거, 상태 코드, 오류]
+evidence_reads:
+  - [registered, 200, null]
+  - [other_run, 404, NOT_FOUND]
+  - [not_registered, 404, NOT_FOUND]
+  - [no_project_access, 404, NOT_FOUND]
+  - [timeout, 503, STORAGE_UNAVAILABLE]
+  - [unreachable, 503, STORAGE_UNAVAILABLE]
+  - [object_missing, 503, STORAGE_UNAVAILABLE]
+  - [bytes_mismatch, 503, STORAGE_UNAVAILABLE]
+  - [sha256_mismatch, 503, STORAGE_UNAVAILABLE]
+# 원본 응답의 헤더. [JobSpec의 path, Content-Type, Content-Disposition]
+evidence_headers:
+  - [out/s1-1.png, image/png, 'attachment; filename="s1-1.png"']
+  - [out/s1-t.txt, text/plain; charset=utf-8, 'attachment; filename="s1-t.txt"']
 # 비밀값 검사. [종류. 없으면 null, 입력 조각, 가린 글. null이면 입력 그대로]
 # 조각은 이어 붙인다. {s, n}은 s를 n번 되풀이한다. 실제 키처럼 보이는 글을 파일에 남기지 않으려고 나눴다.
 secret_texts:
@@ -93,8 +189,38 @@ evidence_sizes:
   - [12, 11, conflict]
   - [12, 0, conflict]
   - [0, 0, check]
+# [정리된 상태, 연산, 응답]
+settled_files:
+  - [registered, artifacts.begin, conflict]
+  - [registered, artifacts.chunk, conflict]
+  - [registered, artifacts.finish, complete]
+  - [registered, artifacts.status, complete]
+  - [registered, artifacts.fail, complete]
+  - [quarantined, artifacts.begin, conflict]
+  - [quarantined, artifacts.finish, complete]
+  - [quarantined, artifacts.status, complete]
+  - [quarantined, artifacts.fail, complete]
+  - [missing, artifacts.begin, conflict]
+  - [missing, artifacts.finish, failed]
+  - [missing, artifacts.status, failed]
+  - [missing, artifacts.fail, failed]
 # [artifacts.fail의 reason, 저장하는 사유]
 pc_fail_reasons:
   - [file_missing, file_missing]
   - ['파일을 읽지 못했다: /Users/a/out.png', reported_by_pc]
   - [File-Missing, reported_by_pc]
+# 파일 요청. [결과에 적힌 자리, 배정, 연산, 결과]
+artifact_requests:
+  - [true, before_result, artifacts.begin, conflict]
+  - [true, open, artifacts.begin, process]
+  - [true, open, artifacts.fail, process]
+  - [true, closed_by_result, artifacts.finish, stored]  # 마지막 파일의 완료 응답을 잃었다.
+  - [true, closed_by_result, artifacts.status, stored]
+  - [true, closed_by_result, artifacts.begin, conflict]
+  - [false, open, artifacts.fail, failed]
+  - [false, closed_by_result, artifacts.fail, failed]  # 봉인 뒤 도착했다.
+  - [false, closed_by_result, artifacts.status, failed]
+  - [false, open, artifacts.begin, conflict]
+  - [false, closed_by_result, artifacts.begin, conflict]
+  - [true, closed_by_server, artifacts.finish, stale_dispatch]
+  - [false, closed_by_server, artifacts.fail, stale_dispatch]

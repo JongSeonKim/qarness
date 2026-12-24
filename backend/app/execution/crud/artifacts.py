@@ -1,0 +1,105 @@
+from typing import TYPE_CHECKING
+
+from sqlalchemy import func, select, text
+
+from backend.app.execution.model.dispatch import Assignment, Launch
+from backend.app.execution.model.results import Artifact, Evidence
+from backend.app.execution.model.rounds import Round, RoundCase
+from backend.app.execution.model.runs import Job, Run
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from uuid import UUID
+
+    from sqlalchemy import Row
+
+    from backend.database import AsyncSession
+
+# Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
+
+
+async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
+    """One TC offer of this generation of the owner's PC, with its job, run and round."""
+    return (
+        await db.execute(
+            select(
+                Job.id.label('job_id'),
+                Job.spec,
+                Assignment.no,
+                Assignment.provider,
+                Assignment.profile_id,
+                Assignment.requested_model,
+                Assignment.closed_at,
+                Assignment.result_hash,
+                Assignment.result,
+                Launch.id.label('launch_id'),
+                Launch.cli_version,
+                Run.id.label('run_id'),
+                Run.status.label('run_status'),
+                Run.requester_id,
+                Round.id.label('round_id'),
+                Round.project_id,
+                Round.status.label('round_status'),
+            )
+            .join(Assignment, Assignment.job_id == Job.id)
+            .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
+            .join(Run, Run.id == Job.run_id)
+            .join(RoundCase, RoundCase.id == Run.case_id)
+            .join(Round, Round.id == RoundCase.round_id)
+            .where(
+                Job.owner_id == owner_id,
+                Job.id == job_id,
+                Job.run_id == run_id,
+                Job.role == 'tc',
+                Assignment.no == no,
+                Assignment.generation == generation,
+            )
+        )
+    ).one_or_none()
+
+
+async def artifact(
+    db: AsyncSession, job_id: UUID, assignment_no: int, artifact_id: str, *, lock: bool = False
+) -> Artifact | None:
+    query = select(Artifact).where(
+        Artifact.job_id == job_id,
+        Artifact.assignment_no == assignment_no,
+        Artifact.artifact_id == artifact_id,
+    )
+    return await db.scalar(query.with_for_update() if lock else query)
+
+
+async def artifacts(db: AsyncSession, job_id: UUID, assignment_no: int, *, lock: bool = False) -> Sequence[Artifact]:
+    query = select(Artifact).where(Artifact.job_id == job_id, Artifact.assignment_no == assignment_no)
+    return list(await db.scalars(query.with_for_update() if lock else query))
+
+
+async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> int:
+    query = (
+        select(func.count())
+        .select_from(Artifact)
+        .where(
+            Artifact.job_id == job_id,
+            Artifact.assignment_no == assignment_no,
+            Artifact.state.in_(('declared', 'uploading')),
+        )
+    )
+    return await db.scalar(query) or 0
+
+
+async def evidence_for_run(db: AsyncSession, run_id: UUID) -> dict[str, Evidence]:
+    rows = await db.scalars(select(Evidence).where(Evidence.run_id == run_id))
+    return {row.artifact_id: row for row in rows}
+
+
+async def evidence_key(db: AsyncSession, evidence_id: UUID) -> str | None:
+    return await db.scalar(select(Evidence.object_key).where(Evidence.id == evidence_id))
+
+
+async def insert_evidence(db: AsyncSession, row: Evidence) -> None:
+    db.add(row)
+    await db.flush()
+
+
+async def set_lock_timeout_ms(db: AsyncSession, timeout_ms: int) -> None:
+    await db.execute(text(f"SET LOCAL lock_timeout = '{int(timeout_ms)}ms'"))

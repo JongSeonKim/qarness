@@ -46,6 +46,9 @@ async def control_http(
         transport='http',
         review_dispatch_enabled=request.app.state.review_dispatch_enabled,
         person_tc_limit=request.app.state.person_tc_limit,
+        uploads=request.app.state.evidence_uploads,
+        upload_client=request.app.state.evidence_upload_client,
+        bucket=request.app.state.evidence_bucket,
     )
     if isinstance(outcome, ControlReply):
         return MsgSpecJSONResponse(outcome.payload, status_code=200)
@@ -117,6 +120,9 @@ async def _serve_frames(
             transport='ws',
             review_dispatch_enabled=review_dispatch_enabled,
             person_tc_limit=websocket.app.state.person_tc_limit,
+            uploads=websocket.app.state.evidence_uploads,
+            upload_client=websocket.app.state.evidence_upload_client,
+            bucket=websocket.app.state.evidence_bucket,
         )
         if isinstance(outcome, ControlReply):
             # Remember the session before answering: the peer may already be closing.

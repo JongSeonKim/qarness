@@ -5,7 +5,7 @@
     "2.3",
     "2.4"
   ],
-  "contract_version": "1.6.0",
+  "contract_version": "1.7.0",
   "samples": {
     "account_ref": "U1",
     "session_id": "S1"
@@ -478,7 +478,7 @@
           "dispatch_gen": 2,
           "artifact_id": "s1-2",
           "upload_id": "UP9",
-          "size_bytes": 8
+          "size_bytes": 67
         }
       },
       "response": {

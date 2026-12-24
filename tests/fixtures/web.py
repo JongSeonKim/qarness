@@ -35,21 +35,37 @@ def worker_evidence_client() -> Generator[S3Client]:
         client.close()
 
 
+@pytest.fixture(scope='session')
+def worker_upload_client() -> Generator[S3Client]:
+    """Share a transport that may upload test evidence objects."""
+    client = storage.create_upload_client(registrar.settings)
+    assert client is not None
+    try:
+        yield client
+    finally:
+        client.close()
+
+
 @pytest.fixture
-def fresh_http_app(worker_evidence_client: S3Client) -> Callable[[], FastAPI]:
+def fresh_http_app(worker_evidence_client: S3Client, worker_upload_client: S3Client) -> Callable[[], FastAPI]:
     """Assemble an independent HTTP app for route or middleware configuration tests.
 
     Lifespan tests own their client and call register_app directly.
     """
-    return partial(registrar.register_app, evidence_client=worker_evidence_client)
+    return partial(
+        registrar.register_app,
+        evidence_client=worker_evidence_client,
+        upload_client=worker_upload_client,
+    )
 
 
 class WorkerConsoleApp:
     """Reuse routes and middleware declarations across independent client scopes."""
 
-    def __init__(self, app: FastAPI, evidence_client: S3Client) -> None:
+    def __init__(self, app: FastAPI, evidence_client: S3Client, upload_client: S3Client) -> None:
         self._app = app
         self._evidence_client = evidence_client
+        self._upload_client = upload_client
         self._clients = 0
 
     @contextmanager
@@ -59,7 +75,11 @@ class WorkerConsoleApp:
         self._clients += 1
         try:
             if self._clients == 1:
-                registrar.configure_app_state(app, evidence_client=self._evidence_client)
+                registrar.configure_app_state(
+                    app,
+                    evidence_client=self._evidence_client,
+                    upload_client=self._upload_client,
+                )
             yield app
         finally:
             self._clients -= 1
@@ -71,9 +91,9 @@ class WorkerConsoleApp:
 
 
 @pytest.fixture(scope='session')
-def worker_console_app(worker_evidence_client: S3Client) -> WorkerConsoleApp:
+def worker_console_app(worker_evidence_client: S3Client, worker_upload_client: S3Client) -> WorkerConsoleApp:
     """Assemble the standard console once, before test-specific configuration or overrides."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(registrar, 'register_logger', lambda: None)
-        app = registrar.register_app(evidence_client=worker_evidence_client)
-    return WorkerConsoleApp(app, worker_evidence_client)
+        app = registrar.register_app(evidence_client=worker_evidence_client, upload_client=worker_upload_client)
+    return WorkerConsoleApp(app, worker_evidence_client, worker_upload_client)

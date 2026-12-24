@@ -33,7 +33,7 @@ def _format_time(value: datetime) -> str:
     return f'{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z'
 
 
-def control_response(payload: dict[str, Any]) -> dict[str, Any]:
+def control_response(payload: dict[str, Any]) -> dict[str, Any]:  # ruff:ignore[complex-structure]
     """Build a contract response for one mock daemon control request."""
     op = payload['op']
     request_id = payload['request_id']
@@ -58,7 +58,7 @@ def control_response(payload: dict[str, Any]) -> dict[str, Any]:
                 'reason': None,
                 'session_id': SAMPLES['session_id'],
                 'server_time': _format_time(datetime.now(UTC)),
-                'capabilities': ['exec'],
+                'capabilities': ['exec', 'artifacts'],
             },
         })
         return envelope
@@ -94,6 +94,56 @@ def control_response(payload: dict[str, Any]) -> dict[str, Any]:
         envelope.update({'ok': True, 'body': accepted})
     elif op == 'tasks.claim':
         envelope.update({'ok': True, 'body': {'assignments': [], 'missing': []}})
+    elif op == 'artifacts.begin':
+        body = payload['body']
+        envelope.update({
+            'ok': True,
+            'body': {
+                'artifact_id': body['artifact_id'],
+                'upload_id': body['upload_id'],
+                'state': 'uploading',
+            },
+        })
+    elif op == 'artifacts.chunk':
+        body = payload['body']
+        envelope.update({
+            'ok': True,
+            'body': {
+                'artifact_id': body['artifact_id'],
+                'upload_id': body['upload_id'],
+                'index': body['index'],
+            },
+        })
+    elif op == 'artifacts.finish':
+        body = payload['body']
+        envelope.update({
+            'ok': True,
+            'body': {
+                'artifact_id': body['artifact_id'],
+                'upload_id': body['upload_id'],
+                'state': 'complete',
+            },
+        })
+    elif op == 'artifacts.fail':
+        body = payload['body']
+        envelope.update({
+            'ok': True,
+            'body': {
+                'artifact_id': body['artifact_id'],
+                'upload_id': body.get('upload_id'),
+                'state': 'failed',
+            },
+        })
+    elif op == 'artifacts.status':
+        body = payload['body']
+        envelope.update({
+            'ok': True,
+            'body': {
+                'artifact_id': body['artifact_id'],
+                'upload_id': None,
+                'state': 'pending',
+            },
+        })
     else:
         envelope.update({'ok': False, 'error': {'code': 'invalid_request', 'retryable': False}})
     return envelope
