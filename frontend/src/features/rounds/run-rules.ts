@@ -147,7 +147,7 @@ export function accountBlock(targets: string[]): RunBlock | null {
 }
 
 /** 영문과 숫자는 읽는 소리로 받침을 가린다. */
-function objectParticle(word: string) {
+export function objectParticle(word: string) {
   const last = word.slice(-1)
   const code = last.charCodeAt(0)
   const closed = code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 > 0 : /[lmnr013678]/i.test(last)
@@ -294,6 +294,6 @@ export function itemReason(
     return sentence('PC 연결 상태를 확인하는 중이라 실행할 수 없습니다.')
   }
   const reason = profileReason(code, profile)
-  if (!reason) return sentence('실행하지 않았습니다.')
+  if (!reason) return sentence('실행하지 못했습니다. 다시 시도하세요.')
   return code === 'MODEL_UNAVAILABLE' ? { ...reason, text: `${reason.text} 다른 모델을 고르세요.` } : reason
 }

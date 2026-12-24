@@ -35,6 +35,9 @@
   --color-warning: var(--warning);
   --color-warning-border: var(--warning-border);
   --color-warning-foreground: var(--warning-foreground);
+  --color-inconclusive: var(--inconclusive);
+  --color-inconclusive-border: var(--inconclusive-border);
+  --color-inconclusive-foreground: var(--inconclusive-foreground);
   --color-neutral: var(--neutral);
   --color-neutral-border: var(--neutral-border);
   --color-neutral-foreground: var(--neutral-foreground);
@@ -91,6 +94,9 @@
   --warning-border: #fde68a;
   --warning-foreground: #92400e;
   --warning-dot: #d97706;
+  --inconclusive: #ede9fe;
+  --inconclusive-border: #ddd6fe;
+  --inconclusive-foreground: #6d28d9;
   --neutral: #e4e4e7;
   --neutral-border: #d4d4d8;
   --neutral-foreground: #3f3f46;

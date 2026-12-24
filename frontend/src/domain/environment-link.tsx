@@ -13,6 +13,13 @@ export function EnvironmentLinkView({ link }: { link: EnvironmentLink }) {
       </Link>
     )
   }
+  if (link.to === 'environment') {
+    return (
+      <Link to="/environment" className={linkClass}>
+        {link.label}
+      </Link>
+    )
+  }
   if (link.to === 'profiles') {
     return (
       <Link to="/environment/profiles" search={{ profile: link.profile }} className={linkClass}>

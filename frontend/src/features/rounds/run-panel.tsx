@@ -1,0 +1,404 @@
+// 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
+import { useQuery } from '@tanstack/react-query'
+import { Maximize2, Minimize2, X } from 'lucide-react'
+import { type ReactNode, type RefObject, useEffect, useState } from 'react'
+
+import { runDetail } from '@/api/rounds'
+import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
+import { effortName, hostLabel, osLabel } from '@/domain/environment'
+import { EnvironmentLinkView } from '@/domain/environment-link'
+import { Alert, AlertTitle } from '@/ui/alert'
+import { Button } from '@/ui/button'
+import { ClockTime } from '@/ui/clock-time'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
+
+import { StatusMark, VerdictMark } from './attempt-marks'
+import { attemptState, elapsedLabel, endNotice, stateLabels, stepMark, waitNotice } from './attempt-rules'
+import { type RunTab, runTabs } from './run-route'
+import { Refusal } from './screen'
+
+/** 시도가 이보다 많으면 선택 상자로 고른다. */
+const toggleLimit = 10
+
+export function RunPanel({
+  user,
+  project,
+  roundId,
+  tc,
+  attemptNo,
+  tab,
+  full,
+  title,
+  choose,
+  changeTab,
+  toggleFull,
+  close,
+  execute,
+  blocked: blockReason,
+}: {
+  user: string
+  project: string
+  roundId: string
+  tc: RoundViewCase
+  attemptNo: number
+  tab: RunTab
+  full: boolean
+  title: RefObject<HTMLHeadingElement | null>
+  choose: (attemptNo: number) => void
+  changeTab: (tab: RunTab) => void
+  toggleFull: () => void
+  close: () => void
+  /** 끝난 최신 시도에 두는 「이 TC 실행」과 그것이 막힌 사유다. */
+  execute: ReactNode
+  blocked: ReactNode
+}) {
+  const listed = tc.attempts.find((attempt) => attempt.attemptNo === attemptNo)!
+  const config = runDetail(user, project, roundId, listed.runId)
+  const query = useQuery(config)
+  const { blocked } = useAccessBlocked(config.queryKey, query)
+  const data = blocked ? undefined : query.data
+  const detail = data?.detail
+  // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
+  const attempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts ?? tc.attempts
+  const attempt = detail?.attempt ?? listed
+  const mine = attempt.requesterId === user
+  const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
+  const latest = attempts.at(-1)?.attemptNo === attemptNo
+
+  return (
+    <>
+      <header className="bg-card sticky top-0 z-10 flex flex-col gap-2 border-b p-[15px]">
+        <div className="flex items-start justify-between gap-2">
+          <h2
+            ref={title}
+            tabIndex={-1}
+            className="min-w-0 text-sm leading-5 font-semibold [overflow-wrap:anywhere] outline-none"
+          >
+            <span className="font-mono">{tc.tcKey}</span> {tc.name}
+          </h2>
+          <div className="flex shrink-0 gap-1">
+            <IconButton label={full ? '나누어 보기' : '전체 화면'} pressed={full} onClick={toggleFull}>
+              {full ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+            </IconButton>
+            <IconButton label="닫기 · 회차 표로 돌아가기" onClick={close}>
+              <X aria-hidden="true" />
+            </IconButton>
+          </div>
+        </div>
+        {attempts.length > 1 && <AttemptPicker attempts={attempts} value={attemptNo} choose={choose} />}
+        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
+          <StatusMark attempt={attempt} />
+          <span>실행자 {attempt.requesterName}</span>
+          {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
+          <Elapsed startedAt={attempt.startedAt} endedAt={detail?.endedAt} ended={ended} />
+          {ended && latest && execute && <div className="ml-auto">{execute}</div>}
+        </div>
+        {ended && latest && blockReason}
+        <Announcement attempt={attempt} name={tc.tcKey} />
+      </header>
+      <div className="flex flex-col gap-4 p-[15px] text-sm [overflow-wrap:anywhere]">
+        {blocked ? (
+          <Refusal error={query.error} />
+        ) : (
+          <>
+            {query.isError && (
+              <p role="alert" className="flex flex-wrap items-center gap-2">
+                불러오지 못했습니다.
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    title.current?.focus()
+                    void query.refetch()
+                  }}
+                >
+                  다시 시도
+                </Button>
+              </p>
+            )}
+            {!detail ? (
+              !query.isError && <p role="status">불러오는 중</p>
+            ) : (
+              <Body detail={detail} mine={mine} tab={tab} changeTab={changeTab} />
+            )}
+          </>
+        )}
+      </div>
+    </>
+  )
+}
+
+function IconButton({
+  label,
+  pressed,
+  onClick,
+  children,
+}: {
+  label: string
+  pressed?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          aria-pressed={pressed}
+          onClick={onClick}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function AttemptMark({ attempt }: { attempt: Attempt }) {
+  if (attempt.verdict) return <VerdictMark verdict={attempt.verdict} />
+  return attempt.status === 'aborted' ? <span>{stateLabels[attemptState(attempt)]}</span> : null
+}
+
+function AttemptPicker({
+  attempts,
+  value,
+  choose,
+}: {
+  attempts: Attempt[]
+  value: number
+  choose: (attemptNo: number) => void
+}) {
+  const item = (attempt: Attempt) => (
+    <>
+      #{attempt.attemptNo} <AttemptMark attempt={attempt} />
+    </>
+  )
+  return (
+    <div role="group" aria-label="시도" className="flex flex-wrap items-center gap-1.5">
+      <span className="text-muted-foreground text-xs">시도</span>
+      {attempts.length > toggleLimit ? (
+        <Select value={String(value)} onValueChange={(next) => choose(Number(next))}>
+          <SelectTrigger size="sm" aria-label="시도">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {[...attempts].reverse().map((attempt) => (
+              <SelectItem key={attempt.attemptNo} value={String(attempt.attemptNo)}>
+                {item(attempt)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
+        attempts.map((attempt) => (
+          <Button
+            key={attempt.attemptNo}
+            type="button"
+            variant="outline"
+            size="sm"
+            className="aria-pressed:bg-muted aria-pressed:border-foreground"
+            aria-pressed={attempt.attemptNo === value}
+            onClick={() => attempt.attemptNo !== value && choose(attempt.attemptNo)}
+          >
+            {item(attempt)}
+          </Button>
+        ))
+      )}
+    </div>
+  )
+}
+
+/** 분 단위로 갱신한다. 다시 읽은 값이 같으면 화면을 다시 그리지 않으므로 시계를 따로 둔다. */
+function Elapsed({ startedAt, endedAt, ended }: { startedAt: string | null; endedAt?: string; ended: boolean }) {
+  const [now, setNow] = useState(() => Date.now())
+  const running = !!startedAt && !ended
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => setNow(Date.now()), 10_000)
+    return () => clearInterval(timer)
+  }, [running])
+  // 끝난 시각을 아직 읽지 않았으면 걸린 시간을 적지 않는다.
+  const label = ended && !endedAt ? null : elapsedLabel(startedAt, endedAt, now)
+  return label ? <span className="tabular-nums">{label}</span> : null
+}
+
+/** 연 시도의 상태가 바뀔 때만 낭독한다. */
+function Announcement({ attempt, name }: { attempt: Attempt; name: string }) {
+  const state = attemptState(attempt)
+  const [seen, setSeen] = useState({ runId: attempt.runId, state, text: '' })
+  if (seen.runId !== attempt.runId || seen.state !== state) {
+    const changed = seen.runId === attempt.runId
+    setSeen({ runId: attempt.runId, state, text: changed ? `${name} ${stateLabels[state]}` : '' })
+  }
+  return (
+    <span role="status" className="sr-only">
+      {seen.text}
+    </span>
+  )
+}
+
+function Body({
+  detail,
+  mine,
+  tab,
+  changeTab,
+}: {
+  detail: RunDetail
+  mine: boolean
+  tab: RunTab
+  changeTab: (tab: RunTab) => void
+}) {
+  return (
+    <>
+      <Notice detail={detail} mine={mine} />
+      <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
+        <TabsList aria-label="실행 상세 보기">
+          {runTabs.map((item) => (
+            <TabsTrigger key={item.id} value={item.id}>
+              {item.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value="steps">
+          <Steps detail={detail} />
+        </TabsContent>
+        <TabsContent value="evidence">
+          <Evidence detail={detail} />
+        </TabsContent>
+        <TabsContent value="environment">
+          <Environment detail={detail} />
+        </TabsContent>
+      </Tabs>
+    </>
+  )
+}
+
+function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
+  const { attempt } = detail
+  const link = (value: Parameters<typeof EnvironmentLinkView>[0]['link'] | null) =>
+    value && (
+      <>
+        {' '}
+        <EnvironmentLinkView link={value} />
+      </>
+    )
+  if (attempt.status === 'waiting') {
+    const notice = waitNotice(detail, mine)
+    return (
+      notice && (
+        <p>
+          {notice.text}
+          {link(notice.link)}
+        </p>
+      )
+    )
+  }
+  if (attempt.status === 'running') {
+    if (detail.daemonConnection !== 'connected') {
+      return (
+        <Alert variant="warning">
+          <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
+          <p>
+            {detail.lastSeenAt && (
+              <>
+                마지막 확인 <ClockTime value={detail.lastSeenAt} />.{' '}
+              </>
+            )}
+            다시 연결되면 진행과 결과를 이어서 표시합니다.
+            {link(mine ? { to: 'help', hash: 'offline', label: '도움말 보기' } : null)}
+          </p>
+        </Alert>
+      )
+    }
+    return (
+      <p>
+        {attempt.startedAt
+          ? '단계 결과와 증거는 실행이 끝나면 한꺼번에 표시합니다.'
+          : 'PC에서 실행을 시작하고 있습니다.'}
+      </p>
+    )
+  }
+  if (attempt.status !== 'aborted') return null
+  const notice = endNotice(detail, mine)
+  return (
+    <Alert>
+      <AlertTitle>{notice.title}</AlertTitle>
+      {notice.what && <p>{notice.what}</p>}
+      <p>
+        {notice.next}
+        {link(notice.link)}
+      </p>
+    </Alert>
+  )
+}
+
+function Steps({ detail }: { detail: RunDetail }) {
+  if (attemptState(detail.attempt) === 'not_started') {
+    return <p className="text-muted-foreground">시작하지 않아 단계 기록이 없습니다.</p>
+  }
+  const mark = stepMark(detail.attempt)
+  return (
+    <ol className="flex flex-col">
+      {detail.steps.map((step) => (
+        <li key={step.stepId} className="flex items-start justify-between gap-2 border-b py-2 last:border-b-0">
+          <span className="flex min-w-0 gap-2">
+            <span className="text-muted-foreground font-mono">{step.position}</span>
+            {step.title}
+          </span>
+          <span className="text-muted-foreground shrink-0 text-xs leading-5">{mark}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function Evidence({ detail }: { detail: RunDetail }) {
+  const { status } = detail.attempt
+  return (
+    <p className="text-muted-foreground">
+      {attemptState(detail.attempt) === 'not_started'
+        ? '시작하지 않아 증거가 없습니다.'
+        : status === 'waiting' || status === 'running'
+          ? '증거는 실행이 끝나면 표시합니다.'
+          : '저장된 증거가 없습니다.'}
+    </p>
+  )
+}
+
+/** 값이 없는 줄은 두지 않는다. */
+function Environment({ detail }: { detail: RunDetail }) {
+  const { assignment, profiles } = detail
+  const { name, revision, requestedModel, reasoningEffort } = profiles.tc
+  const rows: [string, string | null | undefined][] = [
+    ['실행자', detail.attempt.requesterName],
+    ['담당 PC', detail.deviceName],
+    ['호스트 OS', assignment && osLabel(assignment.os)],
+    ['플랫폼', assignment && hostLabel(assignment.os, assignment.arch)],
+    ['실행 ID', detail.launchId],
+    ['TC 저장 버전', String(detail.tcRevision)],
+    [
+      '프로필',
+      `${name} · 저장 버전 ${revision} · 요청 모델 ${requestedModel} · 요청 추론 강도 ${effortName(reasoningEffort)}`,
+    ],
+  ]
+  return (
+    <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">
+      {rows.map(
+        ([label, value]) =>
+          value && (
+            <div key={label} className="contents">
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  )
+}

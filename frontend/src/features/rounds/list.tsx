@@ -181,7 +181,14 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
   )
 }
 
-export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; id?: string; q?: string }) {
+export function RoundDetail({
+  user,
+  project,
+  no,
+  id,
+  q,
+  run,
+}: Scope & { no: string; id?: string; q?: string; run?: boolean }) {
   const config = detail(user, project.id, no, id)
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
@@ -190,10 +197,12 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
   const refusal = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const lockFocus = useLockFocus(`${row?.phase}/${row?.canWriteRounds}`, heading)
+  // 실행 상세의 주소로 바로 열었으면 초점은 상세 제목이 받는다.
+  const [openedRun] = useState(run)
   useEffect(() => {
-    if (row?.roundId) heading.current?.focus()
+    if (row?.roundId && !openedRun) heading.current?.focus()
     if (blocked && document.activeElement === document.body) refusal.current?.focus()
-  }, [blocked, row?.roundId])
+  }, [blocked, openedRun, row?.roundId])
   return (
     <>
       <Link

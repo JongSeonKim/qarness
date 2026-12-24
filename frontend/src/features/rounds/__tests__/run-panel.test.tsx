@@ -1,0 +1,246 @@
+import '@testing-library/jest-dom/vitest'
+
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { toast } from 'sonner'
+import { afterEach, expect, test } from 'vitest'
+
+import type {
+  Attempt,
+  Batch,
+  BatchResult,
+  ContractError,
+  ExecutionView,
+  RoundView,
+  RunAbortCause,
+  RunDetail,
+  SavedProfile,
+} from '@/api/schema.gen'
+import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { connectedEnvironment } from '@/test/environment'
+
+const server = setupCatalogServer()
+const path = endpoint('/projects/' + project.id)
+
+afterEach(() => {
+  toast.dismiss()
+  localStorage.clear()
+})
+
+const builtin: SavedProfile = {
+  profileId: 'aaaaaaaa-0000-4000-8000-000000000001',
+  kind: 'tc_default',
+  revision: 1,
+  value: { name: 'TC 실행 기본', provider: 'claude', model: 'opus', reasoningEffort: 'high', memo: '' },
+  tcExecution: { state: 'ready', reason: null },
+}
+
+const attempt = (over: Partial<Attempt> = {}): Attempt => ({
+  runId: 'dddddddd-0000-4000-8000-000000000001',
+  attemptNo: 1,
+  status: 'waiting',
+  verdict: null,
+  abortCause: null,
+  requesterId: user.id,
+  requesterName: user.email,
+  stepDone: 0,
+  stepTotal: 1,
+  startedAt: null,
+  version: 1,
+  ...over,
+})
+const aborted = (abortCause: RunAbortCause, over: Partial<Attempt> = {}) =>
+  attempt({ status: 'aborted', abortCause, ...over })
+const second = (over: Partial<Attempt> = {}) =>
+  attempt({ runId: 'dddddddd-0000-4000-8000-000000000002', attemptNo: 2, ...over })
+const other = { requesterId: 'eeeeeeee-0000-4000-8000-000000000001', requesterName: 'other@example.org' }
+
+function detailOf(shown: Attempt, over: Partial<RunDetail> = {}): RunDetail {
+  return {
+    attempt: shown,
+    tcRevision: 2,
+    profiles: {
+      tc: {
+        profileId: builtin.profileId,
+        kind: 'tc_default',
+        revision: 1,
+        name: 'TC 실행 기본',
+        provider: 'claude',
+        requestedModel: 'opus',
+        reasoningEffort: 'high',
+      },
+      review: null,
+    },
+    reviewProfiles: [],
+    steps: [{ stepId: '1', position: 1, title: '첫 단계', evidence: [] }],
+    observations: [],
+    exitUnconfirmed: false,
+    deviceName: null,
+    launchId: null,
+    daemonConnection: shown.status === 'waiting' || shown.status === 'running' ? 'connected' : 'none',
+    lastSeenAt: null,
+    activeStepId: null,
+    cleanupAllowed: false,
+    cleanupDeniedReason: null,
+    pendingEvidence: 0,
+    evidenceRecovery: 'idle',
+    ...(shown.abortCause ? { abortCause: shown.abortCause } : {}),
+    ...over,
+  }
+}
+
+const tc = { tcId: item.id, tcKey: 'QA-001', name: '로그인 검사' }
+const round = (attempts: Attempt[]): RoundView => ({
+  roundNo: 12,
+  roundId: project.id,
+  assignees: [{ userId: user.id, email: user.email }],
+  assigneeVersion: 1,
+  myProfiles: { tc: null, review: null },
+  createdByEmail: user.email,
+  name: '배포',
+  phase: 'in_progress',
+  tcCount: 1,
+  version: 1,
+  sutUrls: { web: 'https://example.org' },
+  sutVersion: 'v1',
+  createdAt: item.updatedAt,
+  lastActivityAt: item.updatedAt,
+  accountTargets: [],
+  cases: [{ ...tc, attempts }],
+})
+
+/** 서버가 지금 답하는 시도들이다. 시험이 바꿔 가며 쓴다. */
+function serve(attempts: Attempt[], details: Partial<RunDetail> = {}) {
+  const current = { attempts, details, fail: false }
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () => HttpResponse.json({ ...connectedEnvironment, profiles: [builtin] })),
+    http.get(path + '/execution-view', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
+      const view: ExecutionView = { canWriteRounds: true, screen: screenName, rounds: [round(current.attempts)] }
+      if (screenName !== 'S7') return HttpResponse.json(view)
+      if (current.fail) {
+        return HttpResponse.json<ContractError>(
+          { code: 'UNAVAILABLE', reason: 'UNAVAILABLE', retryable: true },
+          { status: 503 },
+        )
+      }
+      const found = current.attempts.find((entry) => entry.runId === query.get('runId'))!
+      return HttpResponse.json<ExecutionView>({ ...view, detail: detailOf(found, current.details) })
+    }),
+  )
+  return current
+}
+
+const address = '/rounds/12/runs/QA-001/1?project=QA'
+const panel = () => screen.findByRole('region', { name: '실행 상세' })
+const title = () => screen.getByRole('heading', { name: 'QA-001 로그인 검사' })
+const name = () => screen.getByRole('link', { name: 'QA-001 로그인 검사' })
+const tab = (label: string) => screen.getByRole('tab', { name: label })
+
+test('TC 이름을 누르면 최신 시도를 열고 닫으면 그 이름으로 초점이 돌아온다', async () => {
+  serve([aborted('timeout'), second()])
+  const page = show('/rounds/12?project=QA')
+  await page.input.click(await screen.findByRole('link', { name: 'QA-001 로그인 검사' }))
+  await waitFor(() => expect(title()).toHaveFocus())
+  expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2')
+
+  // Esc는 전체 화면을 나누어 보기로 돌리고, 그다음에 상세를 닫는다.
+  await page.input.click(screen.getByRole('button', { name: '전체 화면' }))
+  act(() => title().focus())
+  await page.input.keyboard('{Escape}')
+  expect(screen.getByRole('button', { name: '전체 화면' })).toHaveAttribute('aria-pressed', 'false')
+  await page.input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('region', { name: '실행 상세' })).not.toBeInTheDocument())
+  await waitFor(() => expect(name()).toHaveFocus())
+  expect(page.router.state.location.pathname).toBe('/rounds/12')
+})
+
+test('주소로 열면 그 시도와 탭을 보이고 새 시도가 생겨도 보던 시도를 지킨다', async () => {
+  const state = serve([aborted('timeout')])
+  const page = show(address + '&tab=environment')
+  await waitFor(async () => expect(within(await panel()).getByText('TC 저장 버전')).toBeVisible())
+  expect(tab('환경')).toHaveAttribute('aria-selected', 'true')
+  expect(title()).toHaveFocus()
+
+  state.attempts = [aborted('timeout'), second()]
+  refocus()
+  const picker = await screen.findByRole('group', { name: '시도' })
+  expect(within(picker).getByRole('button', { name: /^#1/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1')
+
+  await page.input.click(within(picker).getByRole('button', { name: '#2' }))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+})
+
+test('다시 읽어 상태가 바뀌어도 고른 탭과 초점을 지키고, 읽지 못하면 마지막 값을 남긴다', async () => {
+  const state = serve([attempt()])
+  const page = show(address)
+  await screen.findByRole('tab', { name: '증거' })
+  await page.input.click(tab('증거'))
+  expect(tab('증거')).toHaveFocus()
+
+  state.attempts = [attempt({ status: 'running' })]
+  refocus()
+  await waitFor(async () => expect(within(await panel()).getAllByText('시작하는 중')[0]).toBeVisible())
+  expect(tab('증거')).toHaveAttribute('aria-selected', 'true')
+  expect(tab('증거')).toHaveFocus()
+
+  state.fail = true
+  refocus()
+  await waitFor(async () => expect(within(await panel()).getByRole('button', { name: '다시 시도' })).toBeVisible())
+  expect(tab('증거')).toBeVisible()
+})
+
+test.each([
+  ['대기', attempt({ waitReason: 'login' }), attempt({ waitReason: 'login', ...other })],
+  ['시작 못 함', aborted('spawn_failed'), aborted('spawn_failed', other)],
+  ['연결 끊김', attempt({ status: 'running' }), attempt({ status: 'running', ...other })],
+])('%s 안내의 해결 링크는 실행자 본인에게만 둔다', async (_, mine, theirs) => {
+  const state = serve([mine], { daemonConnection: 'offline' })
+  show(address)
+  await waitFor(async () => expect(within(await panel()).getAllByRole('link')).toHaveLength(1))
+
+  state.attempts = [theirs]
+  refocus()
+  await waitFor(async () => expect(within(await panel()).getByText('실행자 other@example.org')).toBeVisible())
+  expect(within(await panel()).queryByRole('link')).not.toBeInTheDocument()
+})
+
+test('표에 없는 끝난 사유가 와도 시도와 단계를 보인다', async () => {
+  serve([aborted('something_new' as RunAbortCause)])
+  show(address)
+  await waitFor(async () => expect(within(await panel()).getByText('첫 단계')).toBeVisible())
+  expect(within(await panel()).getByRole('button', { name: '이 TC 실행' })).toBeEnabled()
+})
+
+test('「이 TC 실행」은 다음 시도를 요청하고 접수한 새 시도를 보인다', async () => {
+  const state = serve([aborted('timeout')])
+  const sent: Batch[] = []
+  server.use(
+    http.post(endpoint(`/rounds/${project.id}/runs`), async ({ request }) => {
+      const body = (await request.json()) as Batch
+      sent.push(body)
+      state.attempts = [aborted('timeout'), second()]
+      return HttpResponse.json<BatchResult>({
+        items: body.items.map((entry) => ({
+          tcId: entry.tcId,
+          itemKey: entry.itemKey,
+          state: 'accepted',
+          runId: second().runId,
+          attemptNo: 2,
+        })),
+      })
+    }),
+  )
+  const page = show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
+  await page.input.click(await within(dialog).findByRole('button', { name: '1개 실행' }))
+
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+  expect(sent[0]!.items).toMatchObject([{ tcId: item.id, expectedAttemptNo: 1 }])
+  await waitFor(() => expect(name()).toHaveFocus())
+})

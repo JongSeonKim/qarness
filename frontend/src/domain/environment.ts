@@ -10,6 +10,7 @@ export type EnvironmentLink =
   | { to: 'help'; hash: string; reason?: string; label: string }
   | { to: 'providers'; label: string; provider?: ProviderName }
   | { to: 'profiles'; label: string; profile?: string }
+  | { to: 'environment'; label: string }
 
 export interface EnvironmentState {
   label: string
@@ -421,9 +422,12 @@ export function lastSeenLabel(view: EnvironmentView) {
   return view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue
 }
 
-/** PC의 운영체제와 구조다. 서버가 준 운영체제 값은 표시 이름으로 바꾼다. */
+/** 서버가 준 운영체제 값은 표시 이름으로 바꾼다. */
+export const osLabel = (os: string) => osLabels[os] ?? os
+
+/** PC의 운영체제와 구조다. */
 export function hostLabel(os: string, arch: string) {
-  return `${osLabels[os] ?? os} · ${arch}`
+  return `${osLabel(os)} · ${arch}`
 }
 
 export function platformLabel(view: EnvironmentView) {
