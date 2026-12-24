@@ -67,6 +67,6 @@ def termination_update_outcome(
         return 'accept_without_change'
     if closed_by_server:
         return 'record_only'
-    if stored_termination is None:
+    if stored_termination != 'unconfirmed':
         return 'ignore'
     return 'end_run'

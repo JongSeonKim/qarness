@@ -195,6 +195,41 @@ def test_termination_updates(
     )
 
 
+def test_a_late_confirmation_only_ends_an_unconfirmed_result() -> None:
+    """Leave an already ended result alone unless it was unconfirmed, while resends and cleanup stay the same."""
+    for termination, already_confirmed, closed_by_server in (
+        ('not_started', False, False),
+        ('confirmed', False, False),
+        (None, False, False),
+        ('confirmed', True, False),
+        (None, True, False),
+        ('not_started', False, True),
+    ):
+        expected = 'accept_without_change' if already_confirmed else 'record_only' if closed_by_server else 'ignore'
+        assert (
+            actions.termination_update_outcome(
+                known_assignment=True,
+                granted=True,
+                stored_termination=termination,
+                same_result_seq=True,
+                already_confirmed=already_confirmed,
+                closed_by_server=closed_by_server,
+            )
+            == expected
+        )
+    assert (
+        actions.termination_update_outcome(
+            known_assignment=True,
+            granted=True,
+            stored_termination='unconfirmed',
+            same_result_seq=True,
+            already_confirmed=False,
+            closed_by_server=False,
+        )
+        == 'end_run'
+    )
+
+
 @pytest.mark.parametrize(
     ('status', 'granted', 'connection', 'unsettled', 'after_result', 'expected'),
     ACTIONS['evidence_recovery_views'],
