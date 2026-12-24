@@ -1,4 +1,4 @@
-"""Console HTTP requests for cancelling and stopping runs, and the stop display helpers."""
+"""Console HTTP requests for cancelling, stopping and cleaning up runs, and the stop display helpers."""
 
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -47,6 +47,23 @@ async def stop_run(
     """Send one POST /runs/{id}/stop request with its attempt number and reason."""
     return await client.post(
         f'{API}/runs/{run_id}/stop',
+        headers=headers | {'Idempotency-Key': key or str(uuid4())},
+        json={'expectedAttemptNo': expected_attempt_no, 'reason': reason},
+    )
+
+
+async def clean_up_run(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    run_id: str | UUID,
+    expected_attempt_no: int = 1,
+    *,
+    reason: str | None = 'the PC is gone',
+    key: str | None = None,
+) -> httpx.Response:
+    """Send one POST /runs/{id}/cleanup request with its attempt number and reason."""
+    return await client.post(
+        f'{API}/runs/{run_id}/cleanup',
         headers=headers | {'Idempotency-Key': key or str(uuid4())},
         json={'expectedAttemptNo': expected_attempt_no, 'reason': reason},
     )

@@ -68,6 +68,12 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
         .where(RunStep.run_id == Run.id, RunStep.result['outcome'].astext.in_(done))
         .scalar_subquery()
     )
+    launched_device = (
+        select(Assignment.device_name)
+        .where(Assignment.job_id == Launch.job_id, Assignment.no == Launch.assignment_no)
+        .correlate(Launch)
+        .scalar_subquery()
+    )
     pending_files = (
         select(func.count())
         .select_from(Artifact)
@@ -98,6 +104,7 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
                 Stop.run_id.label('stop_run_id'),
                 Stop.received_at.label('stop_received_at'),
                 pending_files.label('pending_files'),
+                launched_device.label('launched_device_name'),
                 # As frozen for the attempt at acceptance.
                 RunProfile.snapshot['provider'].astext.label('tc_provider'),
             )
@@ -125,6 +132,10 @@ async def run_record(db: AsyncSession, run_id: UUID) -> Row:
                 Run.ended_at,
                 Closure.actor_id,
                 Closure.reason,
+                Closure.cause,
+                Closure.at.label('closed_at'),
+                Closure.preserved_count,
+                Launch.exit_confirmed_at,
                 Job.id.label('job_id'),
                 Job.spec,
                 Launch.id.label('launch_id'),

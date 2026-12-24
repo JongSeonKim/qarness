@@ -205,6 +205,8 @@ async def abort_run(
     now: datetime,
     actor_id: UUID | None = None,
     reason: str | None = None,
+    preserved_count: int | None = None,
+    retry_open_at: datetime | None = None,
 ) -> int:
     """End the run without a verdict, record why, and return its new version."""
     version = await db.scalar(
@@ -214,7 +216,17 @@ async def abort_run(
         .returning(Run.version)
     )
     assert version is not None
-    db.add(Closure(run_id=run_id, at=now, cause=cause, actor_id=actor_id, reason=reason))
+    db.add(
+        Closure(
+            run_id=run_id,
+            at=now,
+            cause=cause,
+            actor_id=actor_id,
+            reason=reason,
+            preserved_count=preserved_count,
+            retry_open_at=retry_open_at,
+        )
+    )
     await db.flush()
     return version
 

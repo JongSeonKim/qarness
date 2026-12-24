@@ -10,6 +10,7 @@ from uuid import uuid4
 from backend.app.catalog.service import test_cases
 from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import runs as runs_crud
+from backend.app.execution.domain import actions as action_rules
 from backend.app.execution.domain import evidence, job_spec, results
 from backend.app.execution.domain import stop as stop_rules
 from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[typing-only-first-party-import]
@@ -58,6 +59,19 @@ class Attempt:
     stop_received: bool
     exit_state: str | None
     pending_files: int
+    # The PC of the newest earlier attempt of the TC that was cleaned up.
+    cleaned_device_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Cleanup:
+    """A person ending a run without its PC."""
+
+    recorded_by: UUID
+    recorded_at: datetime
+    reason: str | None
+    preserved_count: int
+    exit_confirmed_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +156,7 @@ class Record:
     observations: tuple[Observation, ...]
     # The listed files that are neither registered, quarantined nor missing.
     pending_evidence: int
+    cleanup: Cleanup | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +294,7 @@ async def queue(db: AsyncSession, new: NewRun, *, now: datetime) -> UUID:
 async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[Attempt]]:
     """Each TC's attempts in the round, in attempt order."""
     found: dict[UUID, list[Attempt]] = {}
+    cleaned: dict[UUID, str] = {}
     for row in await runs_crud.round_runs(db, round_id, results.STEPS_DONE):
         found.setdefault(row.tc_id, []).append(
             Attempt(
@@ -302,8 +318,11 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
                 stop_received=row.stop_received_at is not None,
                 exit_state=row.launch_exit_state,
                 pending_files=row.pending_files or 0,
+                cleaned_device_name=cleaned.get(row.tc_id),
             )
         )
+        if row.cause == 'cleanup':
+            cleaned[row.tc_id] = row.launched_device_name
     return found
 
 
@@ -385,6 +404,15 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
             for seen in await runs_crud.observations(db, row.job_id)
         ),
         pending_evidence=await runs_crud.count_files(db, row.job_id, results.FILES_PENDING),
+        cleanup=Cleanup(
+            recorded_by=row.actor_id,
+            recorded_at=row.closed_at,
+            reason=row.reason,
+            preserved_count=row.preserved_count,
+            exit_confirmed_at=row.exit_confirmed_at,
+        )
+        if row.cause == 'cleanup'
+        else None,
     )
 
 
@@ -476,6 +504,13 @@ def exit_unconfirmed_for_record(record: Record, connection: str) -> bool:
         connection=connection,
         termination=record.exit_state,
         later_confirmed=False,
+    )
+
+
+def cleanup_denial_for_record(record: Record, connection: str, *, can_write: bool) -> action_rules.CleanupDenial | None:
+    """Why the reader cannot clean the run up now, or nothing when it can be."""
+    return action_rules.cleanup_denial(
+        status=record.run_status, connection=connection, termination=record.exit_state, can_write=can_write
     )
 
 

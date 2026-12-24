@@ -8,7 +8,16 @@ is shown; the reason a PC gave for an end and the specification it was sent are 
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, cast
 
-from backend.app.console.schema.runs import Assignment, Attempt, Observation, RunDetail, RunProfiles, Step, StopView
+from backend.app.console.schema.runs import (
+    Assignment,
+    Attempt,
+    Cleanup,
+    Observation,
+    RunDetail,
+    RunProfiles,
+    Step,
+    StopView,
+)
 from backend.app.execution.service import dispatch, runs
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
@@ -20,9 +29,13 @@ if TYPE_CHECKING:
     from backend.app.console.schema.runs import Provider, RunAbortCause, TcWaitReason
     from backend.database import AsyncSession
 
-# Stopping, cleanup and review are not recorded yet. Until they are, the fields that say them carry the values the
-# contract sends before that.
-_NO_CLEANUP = '기록만 중단으로 바꾸기는 아직 사용할 수 없습니다.'
+# Why a run cannot be cleaned up now, as the screen says it.
+_CLEANUP_DENIALS = {
+    'ended': '이미 끝난 실행입니다.',
+    'waiting': '아직 시작하지 않은 실행입니다.',
+    'use_stop': '멈추려면 「실행 중단」을 누르세요.',
+    'no_permission': '회차를 변경할 권한이 없습니다.',
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +83,8 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         if reason is not None:
             # The work of a TC never waits for the reasons only a review has.
             shown.wait_reason = cast('TcWaitReason', reason)
+        if reason == 'cleanup':
+            shown.wait_device_name = item.cleaned_device_name
         if reason == 'not_ready':
             shown.wait_provider = cast('Provider', item.tc_provider)
     return shown
@@ -90,12 +105,15 @@ def _step(
     return Step.model_validate({'step_id': step_id, 'position': position, 'title': title, 'evidence': files} | said)
 
 
-async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, reading: _Reading) -> RunDetail:
+async def _detail(
+    db: AsyncSession, item: runs.Attempt, attempt: Attempt, reading: _Reading, *, can_write: bool
+) -> RunDetail:
     record = await runs.read_record(db, item.run_id)
     offer = record.offer
     # The PC of a run that has ended is not followed any more.
     link = reading.links.get(item.requester_id) if offer is not None and item.status in runs.OPEN_STATUSES else None
     connection = link.connection if link is not None else 'none'
+    denial = runs.cleanup_denial_for_record(record, connection, can_write=can_write)
     detail = RunDetail(
         attempt=attempt,
         tc_revision=record.tc_revision,
@@ -118,8 +136,8 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         daemon_connection=link.connection if link else 'none',
         last_seen_at=link.last_seen_at if link else None,
         active_step_id=None,
-        cleanup_allowed=False,
-        cleanup_denied_reason=_NO_CLEANUP,
+        cleanup_allowed=denial is None,
+        cleanup_denied_reason=_CLEANUP_DENIALS[denial] if denial is not None else None,
         pending_evidence=runs.pending_evidence_for_record(record),
         evidence_recovery=runs.evidence_recovery_for_record(
             record, connection, session_started_at=link.session_started_at if link else None
@@ -136,6 +154,8 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         detail.abort_cause = attempt.abort_cause
         detail.abort_actor = ended_by[record.ended_by] if record.ended_by else None
         detail.abort_reason = record.end_reason if record.ended_by else None
+        if record.cleanup is not None:
+            detail.cleanup = Cleanup(run_id=item.run_id, status='aborted', **asdict(record.cleanup))
     elif item.status == 'running' and record.stop_requested:
         cause = runs.stopping_cause_for_record(record)
         if cause is not None:
@@ -149,11 +169,13 @@ async def read(
     emails: dict[UUID, str],
     run_id: UUID | None,
     *,
+    can_write: bool,
     now: datetime,
 ) -> tuple[dict[UUID, list[Attempt]], RunDetail | None]:
     """Each TC's attempts, and the detail of ``run_id``, which the caller found among them.
 
-    ``emails`` has every requester. The queries made do not depend on how many attempts there are.
+    ``emails`` has every requester, and ``can_write`` is whether the reader may change the round. The queries made do
+    not depend on how many attempts there are.
     """
     selected = next((item for items in found.values() for item in items if item.run_id == run_id), None)
     followed = {item.requester_id for items in found.values() for item in items if item.status in runs.OPEN_STATUSES}
@@ -164,4 +186,4 @@ async def read(
     if selected is None:
         return attempts, None
     shown = next(item for items in attempts.values() for item in items if item.run_id == run_id)
-    return attempts, await _detail(db, selected, shown, reading)
+    return attempts, await _detail(db, selected, shown, reading, can_write=can_write)

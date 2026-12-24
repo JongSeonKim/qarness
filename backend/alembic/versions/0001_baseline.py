@@ -907,11 +907,14 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE closure (
       run_id uuid PRIMARY KEY REFERENCES run(id), actor_id uuid REFERENCES account(id), at timestamptz NOT NULL,
-      cause text NOT NULL, reason text,
+      cause text NOT NULL, reason text, preserved_count integer, retry_open_at timestamptz,
       CONSTRAINT ck_closure_cause CHECK(cause IN (
         'start_rejected','not_permitted','grant_lost','config_mismatch','spawn_failed','login_required',
         'model_mismatch','timeout','output_invalid','outcome_unknown','worker_error','human_stop',
-        'waiting_cancelled','device_replaced','cleanup'))
+        'waiting_cancelled','device_replaced','cleanup')),
+      CONSTRAINT ck_closure_preserved_count CHECK(preserved_count >= 0),
+      CONSTRAINT ck_closure_cleanup CHECK(
+        (cause = 'cleanup') = (preserved_count IS NOT NULL) AND (cause = 'cleanup' OR retry_open_at IS NULL))
     );
     """)
     op.execute("""
