@@ -6,10 +6,21 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { AccountError, login, logout, me, resetTabUserPage, tabUser } from '@/api/accounts'
-import type { ContractError, CurrentUser, LoginResult } from '@/api/schema.gen'
+import {
+  AccountError,
+  authorKeyStatus,
+  issueAuthorKey,
+  login,
+  logout,
+  me,
+  onReadRefused,
+  resetTabUserPage,
+  tabUser,
+} from '@/api/accounts'
+import type { ContractError, CurrentUser, KeyStatus, LoginResult } from '@/api/schema.gen'
 import { refusal } from '@/test/contract-error'
-import { environmentHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler } from '@/test/environment'
+import { helpHtml } from '@/test/help-html'
 import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -43,6 +54,13 @@ const server = setupServer(environmentHandler)
 
 let meState: AccountKey | 'none' | 'restricted' = 'none'
 let loginKey: AccountKey = 'A'
+let readSession: AccountKey = 'A'
+
+/** 계약대로 `X-QA-User`가 세션의 계정과 다른 조회를 거절한다. */
+function refusedFor(request: Request, session: AccountKey) {
+  const header = request.headers.get('X-QA-User')
+  return header !== null && header !== ids[session] ? refusal('SESSION_EXPIRED', 401) : null
+}
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())
@@ -96,10 +114,21 @@ const tabUserScenarios = [
   { initial: 'A', events: ['logout', 'me:none', 'me:B'], stored: null, usable: false },
   { initial: null, events: ['me:restricted'], stored: null, usable: false },
   { initial: null, events: ['me:restricted', 'me:A'], stored: 'A', usable: true },
+  { initial: 'A', events: ['me:A', 'read:A'], stored: 'A', usable: true },
+  { initial: 'A', events: ['me:A', 'read:B'], stored: null, usable: false },
+  { initial: 'A', events: ['me:A', 'read:B', 'me:B'], stored: null, usable: false },
+  { initial: 'A', events: ['me:A', 'read:B', 'me:B', 'login:A', 'me:A', 'read:A'], stored: 'A', usable: true },
+  { initial: 'A', events: ['me:A', 'read:B', 'page', 'me:B'], stored: 'B', usable: true },
 ] as const
 
 test.each(tabUserScenarios)('탭 계정: $initial · $events → 저장 $stored, 사용 $usable', async (scenario) => {
   useAccounts()
+  server.use(
+    http.get(
+      endpoint('/me/author-key'),
+      ({ request }): Response => refusedFor(request, readSession) ?? HttpResponse.json<KeyStatus | null>(null),
+    ),
+  )
   resetTabUserPage()
   localStorage.clear()
   sessionStorage.clear()
@@ -115,6 +144,15 @@ test.each(tabUserScenarios)('탭 계정: $initial · $events → 저장 $stored,
       await logout()
       displayedId = null
       displayedFull = false
+      continue
+    }
+    if (event.startsWith('read:')) {
+      readSession = event.slice('read:'.length) as AccountKey
+      await authorKeyStatus(new AbortController().signal).catch((error: unknown) => {
+        expect(error).toBeInstanceOf(AccountError)
+        displayedId = null
+        displayedFull = false
+      })
       continue
     }
     if (event.startsWith('login:')) {
@@ -153,7 +191,7 @@ test.each(restoredScenarios)(
     server.use(
       http.get(endpoint('/me'), () => {
         meCalls += 1
-        return HttpResponse.json(users[scenario.displayed])
+        return HttpResponse.json(users[scenario.stored ?? scenario.displayed])
       }),
       http.get(endpoint('/projects'), () => {
         projectCalls += 1
@@ -161,12 +199,14 @@ test.each(restoredScenarios)(
       }),
     )
     resetTabUserPage()
-    if (scenario.stored) sessionStorage.setItem(tabUserKey, ids[scenario.stored])
+    sessionStorage.setItem(tabUserKey, ids[scenario.displayed])
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     client.setQueryData(['console-session'], { state: 'full', user: users[scenario.displayed] })
     renderRoute('/', client)
     expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
     const firstProjectCalls = projectCalls
+    if (scenario.stored) sessionStorage.setItem(tabUserKey, ids[scenario.stored])
+    else sessionStorage.removeItem(tabUserKey)
     await act(async () => {
       const event = new Event('pageshow')
       Object.defineProperty(event, 'persisted', { value: true })
@@ -209,4 +249,146 @@ test('새로 고친 페이지는 지웠음 표시를 풀고 다음 일반 세션
   renderPage()
   expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
   expect(tabUser()).toBe(ids.B)
+})
+
+test.each([
+  { refused: '조회', first: () => authorKeyStatus(new AbortController().signal), notified: 1 },
+  { refused: '쓰기', first: () => issueAuthorKey(), notified: 0 },
+])('$refused 만료 거절: 그 뒤의 조회는 보내지 않고 세션 재조회를 한 번만 알린다', async ({ first, notified }) => {
+  let reads = 0
+  server.use(
+    http.get(endpoint('/me/author-key'), () => {
+      reads += 1
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+    http.post(endpoint('/me/author-key'), () => refusal('SESSION_EXPIRED', 401)),
+  )
+  resetTabUserPage()
+  sessionStorage.setItem(tabUserKey, ids.A)
+  const listener = vi.fn()
+  const unsubscribe = onReadRefused(listener)
+  await expect(first()).rejects.toBeInstanceOf(AccountError)
+  expect(listener).toHaveBeenCalledTimes(notified)
+  const sent = reads
+
+  await expect(authorKeyStatus(new AbortController().signal)).rejects.toBeInstanceOf(AccountError)
+  await expect(authorKeyStatus(new AbortController().signal)).rejects.toBeInstanceOf(AccountError)
+  expect(reads).toBe(sent)
+  expect(listener).toHaveBeenCalledTimes(1)
+  unsubscribe()
+})
+
+const slots = { A: { used: 1, total: 4 }, B: { used: 3, total: 9 } } as const
+const chipName = { A: '실행 환경 · 슬롯 1/4', B: '슬롯 3/9' } as const
+
+/** 쿠키의 계정을 시험이 바꿀 수 있는 서버다. 다른 탭의 로그인을 흉내 낸다. */
+function useSharedCookie() {
+  const cookie: { account: AccountKey; reads: (string | null)[] } = { account: 'A', reads: [] }
+  server.use(
+    http.get(endpoint('/me'), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBeNull()
+      return HttpResponse.json(users[cookie.account])
+    }),
+    http.post(endpoint('/login'), () => {
+      cookie.account = 'A'
+      return HttpResponse.json<LoginResult>({ userId: ids.A, mustChangePassword: false })
+    }),
+    http.get(endpoint('/me/daemon'), ({ request }): Response => {
+      cookie.reads.push(request.headers.get('X-QA-User'))
+      return (
+        refusedFor(request, cookie.account) ??
+        HttpResponse.json({ ...connectedEnvironment, slots: slots[cookie.account] })
+      )
+    }),
+    http.get(endpoint('/me/author-key'), ({ request }): Response => {
+      cookie.reads.push(request.headers.get('X-QA-User'))
+      return refusedFor(request, cookie.account) ?? HttpResponse.json<KeyStatus | null>(null)
+    }),
+    http.get(endpoint('/projects'), ({ request }) => refusedFor(request, cookie.account) ?? HttpResponse.json([])),
+    http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
+  )
+  resetTabUserPage()
+  return cookie
+}
+
+async function signInAsA(input: ReturnType<typeof renderRoute>['input']) {
+  await input.type(screen.getByLabelText('이메일'), users.A.email)
+  await input.type(screen.getByLabelText('암호'), 'fixture-password')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+}
+
+function expectOnlySignIn() {
+  expect(screen.queryByRole('navigation', { name: '사이드바' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('banner')).not.toBeInTheDocument()
+  expect(document.body).not.toHaveTextContent(users.B.email)
+  expect(document.body).not.toHaveTextContent(chipName.B)
+}
+
+test.each([
+  { read: '상단 칩의 조회', path: '/inbox', key: 'daemon-environment' },
+  { read: '화면의 조회', path: '/account', key: 'author-key-status' },
+])(
+  '$read 거절: 다른 탭에서 계정이 바뀌면 같은 주소에 로그인 화면만 보이고 다시 로그인하면 돌아온다',
+  async ({ path, key }) => {
+    const cookie = useSharedCookie()
+    const { client, input, router } = renderRoute(path)
+    expect(await screen.findByRole('button', { name: chipName.A })).toBeVisible()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(new Set(cookie.reads)).toEqual(new Set([ids.A]))
+
+    cookie.account = 'B'
+    await act(() => client.refetchQueries({ queryKey: [key] }))
+
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+    expectOnlySignIn()
+    expect(router.state.location.pathname).toBe(path)
+    expect(tabUser()).toBeNull()
+    expect(client.getQueryData(['daemon-environment', ids.A])).toBeUndefined()
+
+    await signInAsA(input)
+    expect(await screen.findByRole('button', { name: chipName.A })).toBeVisible()
+    expect(router.state.location.pathname).toBe(path)
+  },
+)
+
+test.each(['/', '/account', '/admin/users'])(
+  '저장한 ID와 다른 계정의 세션이면 %s에서 조회 없이 로그인 화면만 보인다',
+  async (path) => {
+    const cookie = useSharedCookie()
+    cookie.account = 'B'
+    sessionStorage.setItem(tabUserKey, ids.A)
+    const { router } = renderRoute(path)
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+    expectOnlySignIn()
+    expect(router.state.location.pathname).toBe(path)
+    expect(tabUser()).toBe(ids.A)
+    expect(cookie.reads).toEqual([])
+  },
+)
+
+test('저장한 ID와 다른 계정의 세션이면 도움말은 앱 틀 없이 공개 본문을 보인다', async () => {
+  const cookie = useSharedCookie()
+  cookie.account = 'B'
+  sessionStorage.setItem(tabUserKey, ids.A)
+  const { client } = renderRoute('/settings/help')
+  expect(await screen.findByRole('navigation', { name: '도움말 주제' })).toBeVisible()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expectOnlySignIn()
+  expect(cookie.reads).toEqual([])
+})
+
+test('다른 탭의 계정 전환을 세션 조회로 알면 이전 계정의 값을 지우고 로그인 화면을 보인다', async () => {
+  const cookie = useSharedCookie()
+  const { client } = renderRoute('/account')
+  expect(await screen.findByRole('button', { name: chipName.A })).toBeVisible()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+
+  cookie.account = 'B'
+  await act(() => client.refetchQueries({ queryKey: ['console-session'] }))
+
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expectOnlySignIn()
+  expect(client.getQueryData(['daemon-environment', ids.A])).toBeUndefined()
+  expect(client.getQueryData(['author-key-status', ids.A])).toBeUndefined()
+  expect(tabUser()).toBe(ids.A)
 })

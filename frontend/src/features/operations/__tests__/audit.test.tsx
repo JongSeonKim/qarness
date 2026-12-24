@@ -752,7 +752,7 @@ test('더 보기가 422면 이전 행을 내리고 첫 조회 실패 안내를 �
   expect(within(table).queryByText('서버에서 암호 재설정')).not.toBeInTheDocument()
 })
 
-test('감사 조회가 계속 401이고 /me가 정상이면 세션 확인을 한 번만 하고 실패 안내를 보여 준다', async () => {
+test('감사 조회가 계속 암호 변경을 요구하고 /me가 정상이면 세션 확인을 한 번만 하고 실패 안내를 보여 준다', async () => {
   let meCalls = 0
   let auditCalls = 0
   server.use(
@@ -762,7 +762,7 @@ test('감사 조회가 계속 401이고 /me가 정상이면 세션 확인을 한
     }),
     http.get(endpoint('/audit-events'), () => {
       auditCalls += 1
-      return contractError('SESSION_EXPIRED', 401)
+      return contractError('PASSWORD_CHANGE_REQUIRED', 403)
     }),
   )
   const { input } = showRoute()

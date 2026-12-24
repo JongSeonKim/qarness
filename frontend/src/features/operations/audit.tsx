@@ -207,7 +207,7 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
 
   const errorCode = query.error instanceof AccountError ? query.error.code : null
   const forbidden = errorCode === 'FORBIDDEN'
-  const sessionError = errorCode === 'SESSION_EXPIRED' || errorCode === 'PASSWORD_CHANGE_REQUIRED' ? errorCode : null
+  const sessionError = errorCode === 'PASSWORD_CHANGE_REQUIRED' ? errorCode : null
   const nextPageError = query.isFetchNextPageError
   const retrying = retryingError !== null
 

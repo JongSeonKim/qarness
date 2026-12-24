@@ -1,9 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
-import { isUnreachable, mayRestoreSession, resetTabUserPage, tabUser } from '@/api/accounts'
+import { isUnreachable, mayRestoreSession, onReadRefused, resetTabUserPage, tabUser } from '@/api/accounts'
 import { HelpPage, HelpProvider } from '@/app/help'
-import { useSession } from '@/app/session'
+import { clearAccountCaches, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { SignIn } from '@/features/accounts/sign-in'
@@ -12,6 +13,7 @@ import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 
 export function Root() {
+  const client = useQueryClient()
   const path = useRouterState({ select: (state) => state.location.pathname })
   const [servedPublicHelp] = useState(() => {
     resetTabUserPage()
@@ -43,6 +45,8 @@ export function Root() {
     if (sessionState === 'expired') expiredNotice.current?.focus()
   }, [sessionState])
 
+  useEffect(() => onReadRefused(() => void refresh()), [refresh])
+
   useEffect(() => {
     const restore = (event: PageTransitionEvent) => {
       if (!event.persisted) return
@@ -61,10 +65,17 @@ export function Root() {
   // 서버에 닿지 않을 뿐이면 들어와 있던 화면을 두고, 끊김 안내는 셸이 보인다.
   const keepScreen = session.data?.state === 'full' && isUnreachable(session.error)
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
+  // 세션의 계정이 이 탭의 계정과 다르면 비공개 화면을 열지 않는다.
+  const user = current?.state === 'full' && tabUser() === current.user.id ? current.user : null
+  const otherAccount = current?.state === 'full' && !user
+
+  // 이전 계정의 화면이 내려간 뒤에 지운다. 화면이 떠 있을 때 지우면 그 화면이 다시 읽는다.
+  useEffect(() => {
+    if (otherAccount) clearAccountCaches(client)
+  }, [client, otherAccount])
 
   if (help) {
-    if (current?.state === 'full') {
-      const { user } = current
+    if (user) {
       return (
         <HelpProvider>
           <Shell user={user} pathname={path} />
@@ -129,10 +140,8 @@ export function Root() {
     )
   }
 
-  const { user } = current
-  const connect = path === '/daemon/connect' || path === '/daemon/connect/'
-  if ((path === '/login' || connect) && tabUser() !== user.id) return <SignIn refresh={refresh} />
-  if (connect) return <Outlet />
+  if (!user) return <SignIn refresh={refresh} />
+  if (path === '/daemon/connect' || path === '/daemon/connect/') return <Outlet />
 
   return <Shell user={user} pathname={path} />
 }

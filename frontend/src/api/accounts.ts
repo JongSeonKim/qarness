@@ -32,6 +32,7 @@ export function tabUser() {
 
 export function resetTabUserPage() {
   clearedInPage = false
+  expiredByWrite = false
 }
 
 function forgetTabUser(markCleared: boolean) {
@@ -43,6 +44,19 @@ function forgetTabUser(markCleared: boolean) {
 function adoptTabUser(userId: string) {
   if (tabUser() !== null || clearedInPage) return
   sessionStorage.setItem(tabUserKey, userId)
+  expiredByWrite = false
+}
+
+let readRefused: (() => void) | null = null
+/** 쓰기가 만료로 거절돼 ID를 지웠고 아직 세션을 다시 읽으라고 알리지 않았다. */
+let expiredByWrite = false
+
+/** 이 탭의 계정으로 조회할 수 없음을 알린다. 받은 쪽이 개인 데이터를 지우고 세션을 다시 읽는다. */
+export function onReadRefused(listener: () => void) {
+  readRefused = listener
+  return () => {
+    if (readRefused === listener) readRefused = null
+  }
 }
 
 export class AccountError extends Error {
@@ -101,7 +115,18 @@ export async function consoleRequest<T>(
   if (body) headers.set('Content-Type', 'application/json')
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
   const user = tabUser()
-  if (method !== 'GET' && user) headers.set('X-QA-User', user)
+  // `GET /me`는 지금 세션의 계정을 알아내는 요청이라 ID 없이 보낸다.
+  const identify = method === 'GET' && path === '/me'
+  const read = method === 'GET' && !identify
+  // ID를 지운 뒤 화면이 바뀌기 전에 나간 조회가 새 계정의 값을 받지 않게 보내지 않는다.
+  if (read && !user) {
+    if (expiredByWrite) {
+      expiredByWrite = false
+      readRefused?.()
+    }
+    throw new AccountError('SESSION_EXPIRED', 0, 401)
+  }
+  if (user && !identify) headers.set('X-QA-User', user)
 
   const response = await fetch(new URL('/api/v1/console' + path, window.location.origin), {
     credentials: 'same-origin',
@@ -114,6 +139,8 @@ export async function consoleRequest<T>(
     const error = (await response.json().catch(() => null)) as ContractError | null
     if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) {
       forgetTabUser(user !== null)
+      if (read) readRefused?.()
+      else if (method !== 'GET') expiredByWrite = user !== null
     }
     throw new AccountError(
       error?.code ?? 'UNAVAILABLE',
@@ -130,6 +157,7 @@ export async function login(input: Login) {
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
   sessionStorage.setItem(tabUserKey, result.userId)
   clearedInPage = false
+  expiredByWrite = false
   return result
 }
 
