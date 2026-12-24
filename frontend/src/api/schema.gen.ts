@@ -799,6 +799,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/rounds/{round_id}/my-profiles/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Choose My Profile */
+        put: operations["choose_my_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/rounds/{round_id}/runs": {
         parameters: {
             query?: never;
@@ -1214,8 +1231,7 @@ export interface components {
         };
         /** Batch */
         Batch: {
-            /** Profiles */
-            profiles?: components["schemas"]["ProfileChoices"];
+            expectedProfiles: components["schemas"]["SeenProfiles"];
             /** Items */
             items: components["schemas"]["BatchItem"][];
         };
@@ -1233,8 +1249,6 @@ export interface components {
             itemKey: string;
             /** Expectedattemptno */
             expectedAttemptNo: number;
-            /** Profiles */
-            profiles?: components["schemas"]["ProfileChoices"];
         };
         /** BatchResult */
         BatchResult: {
@@ -1509,6 +1523,26 @@ export interface components {
         CheckError: "timeout" | "unreachable" | "access_denied" | "check_failed";
         /** @enum {string} */
         CheckStatus: "connected" | "failed" | "unknown" | "stale";
+        /** ChooseProfile */
+        ChooseProfile: {
+            /** Profileid */
+            profileId: string | null;
+        };
+        /** ChosenProfile */
+        ChosenProfile: {
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "tc" | "review";
+            /** Profileid */
+            profileId: string | null;
+        };
         /**
          * ContractError
          * @description Stable error shared by the E01 and E05 HTTP contracts.
@@ -1890,6 +1924,16 @@ export interface components {
             /** Defaulteffort */
             defaultEffort: ("low" | "medium" | "high" | "xhigh") | null;
         };
+        /**
+         * MyProfiles
+         * @description The reader's own choices for a round; a role without one is null.
+         */
+        MyProfiles: {
+            /** Tc */
+            tc: string | null;
+            /** Review */
+            review: string | null;
+        };
         /** PairingRef */
         PairingRef: {
             /**
@@ -1947,11 +1991,13 @@ export interface components {
         };
         /**
          * ProfileChoices
-         * @description Per role: leaving the key out takes the next level, and null asks for the built-in default.
+         * @description The added profile to run each role with; a role left out or null uses its built-in default.
          */
         ProfileChoices: {
-            tc?: components["schemas"]["ProfileRef"] | null;
-            review?: components["schemas"]["ProfileRef"] | null;
+            /** Tc */
+            tc?: string | null;
+            /** Review */
+            review?: string | null;
         };
         /** ProfileInput */
         ProfileInput: {
@@ -2427,7 +2473,7 @@ export interface components {
         };
         /** RoundCreated */
         RoundCreated: {
-            myProfiles: components["schemas"]["ProfileChoices"];
+            myProfiles: components["schemas"]["MyProfiles"];
             /**
              * Roundid
              * Format: uuid
@@ -2529,7 +2575,7 @@ export interface components {
             /** Cases */
             cases?: components["schemas"]["RoundViewCase"][] | null;
             /** Myprofiles */
-            myProfiles?: components["schemas"]["ProfileChoices"];
+            myProfiles?: components["schemas"]["MyProfiles"];
             /** Accounttargets */
             accountTargets?: string[];
         };
@@ -2574,6 +2620,16 @@ export interface components {
              * @enum {string}
              */
             reviewReadiness?: "ready" | "review_held" | "unknown" | "provider_disabled" | "provider_not_installed" | "login_required" | "role_unsupported" | "model_unavailable" | "effort_unsupported";
+        };
+        /**
+         * SeenProfiles
+         * @description The profiles the confirmation showed; a role left out is not compared.
+         *
+         *     A null review is the built-in review profile with no model.
+         */
+        SeenProfiles: {
+            tc: components["schemas"]["ProfileRef"];
+            review?: components["schemas"]["ProfileRef"] | null;
         };
         /** SlotCapacity */
         SlotCapacity: {
@@ -2962,6 +3018,8 @@ export type ChangeRole = components['schemas']['ChangeRole'];
 export type ChangeTemporaryPassword = components['schemas']['ChangeTemporaryPassword'];
 export type CheckError = components['schemas']['CheckError'];
 export type CheckStatus = components['schemas']['CheckStatus'];
+export type ChooseProfile = components['schemas']['ChooseProfile'];
+export type ChosenProfile = components['schemas']['ChosenProfile'];
 export type ContractError = components['schemas']['ContractError'];
 export type CreateProfile = components['schemas']['CreateProfile'];
 export type CreateProject = components['schemas']['CreateProject'];
@@ -2989,6 +3047,7 @@ export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
 export type ModelOption = components['schemas']['ModelOption'];
+export type MyProfiles = components['schemas']['MyProfiles'];
 export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
@@ -3032,6 +3091,7 @@ export type RoundView = components['schemas']['RoundView'];
 export type RoundViewCase = components['schemas']['RoundViewCase'];
 export type RunProfiles = components['schemas']['RunProfiles'];
 export type SavedProfile = components['schemas']['SavedProfile'];
+export type SeenProfiles = components['schemas']['SeenProfiles'];
 export type SlotCapacity = components['schemas']['SlotCapacity'];
 export type Slots = components['schemas']['Slots'];
 export type StepInput = components['schemas']['StepInput'];
@@ -6977,7 +7037,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"];
+                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["ChosenProfile"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -7224,6 +7284,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoundAssignees"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    choose_my_profile: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                round_id: string;
+                role: "tc" | "review";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChooseProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChosenProfile"];
                 };
             };
             /** @description 콘솔 요청 오류 */

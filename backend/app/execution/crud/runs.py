@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select
 
 from backend.app.execution.model.rounds import RoundCase
-from backend.app.execution.model.runs import Job, RequestProfile, Run, RunProfile, RunStep, Snapshot
+from backend.app.execution.model.runs import Job, Run, RunProfile, RunStep, Snapshot
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -57,10 +57,22 @@ async def round_runs(db: AsyncSession, round_id: UUID) -> list[tuple[UUID, UUID,
     return [(tc_id, run_id, attempt, status) for tc_id, run_id, attempt, status in rows]
 
 
-async def insert_request_profiles(db: AsyncSession, rows: list[RequestProfile]) -> None:
-    db.add_all(rows)
-    await db.flush()
+async def waiting_count(db: AsyncSession, requester_id: UUID) -> int:
+    query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == 'waiting')
+    return await db.scalar(query) or 0
 
 
-async def request_profiles(db: AsyncSession, item_id: UUID) -> list[RequestProfile]:
-    return list(await db.scalars(select(RequestProfile).where(RequestProfile.item_id == item_id)))
+async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles: tuple[str, ...]) -> bool:
+    """Whether a run that has not ended froze a profile of this provider for one of these roles."""
+    found = await db.scalar(
+        select(Run.id)
+        .join(RunProfile, RunProfile.run_id == Run.id)
+        .where(
+            Run.status.in_(('waiting', 'running')),
+            RunProfile.owner_id == owner_id,
+            RunProfile.role.in_(roles),
+            RunProfile.snapshot['provider'].astext == provider,
+        )
+        .limit(1)
+    )
+    return found is not None

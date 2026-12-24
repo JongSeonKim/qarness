@@ -13,6 +13,7 @@ from backend.common.daemon_contract import CLOCK_SKEW_SECONDS, READINESS_MAX_AGE
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
     from datetime import datetime
+    from uuid import UUID
 
     from backend.common.daemon_report import HeartbeatReport, ReportedModel, ReportedProvider
 
@@ -345,17 +346,29 @@ def default_effort(provider: ProviderState, model: str, role: WebRole) -> Effort
     return next((item.default_effort for item in provider.models if item.id == model and role in item.roles), None)
 
 
-def reference_fault(
-    role: WebRole, *, kind: str | None, revision: int | None, requested: int
-) -> Literal['PROFILE_UNAVAILABLE', 'PROFILE_CHANGED'] | None:
-    """Why a named profile revision cannot be chosen for a role.
+def choosable(kind: str | None) -> bool:
+    """Whether a profile can be chosen for a round; ``kind`` is None when the person has none or removed it.
 
-    ``kind`` is None when the person has no such profile, or removed it. The other role's built-in profile is as
-    unavailable as one that does not exist.
+    A built-in profile is not chosen: leaving the role without a choice uses it.
     """
-    if kind is None or role not in ROLES_BY_KIND[kind]:
+    return kind == 'custom'
+
+
+def profile_refusal(
+    used: Mapping[WebRole, tuple[UUID, int] | None],
+    removed: Collection[WebRole],
+    seen: Mapping[WebRole, tuple[UUID, int] | None],
+) -> Literal['PROFILE_UNAVAILABLE', 'PROFILE_REQUIRED', 'PROFILE_CHANGED'] | None:
+    """Why a batch cannot run with the profiles the person saw; the order of the reasons is the contract's.
+
+    ``used`` holds the profile and revision each role would run with, and nothing for a built-in profile without a
+    model or a chosen one that was removed. Only the roles in ``seen`` are judged.
+    """
+    if any(role in removed for role in seen):
         return 'PROFILE_UNAVAILABLE'
-    return None if requested == revision else 'PROFILE_CHANGED'
+    if 'tc' in seen and used['tc'] is None:
+        return 'PROFILE_REQUIRED'
+    return 'PROFILE_CHANGED' if any(used[role] != value for role, value in seen.items()) else None
 
 
 def setup_reached(

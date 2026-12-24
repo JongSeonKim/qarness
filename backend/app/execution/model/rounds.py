@@ -58,15 +58,11 @@ class RoundAssignee(Base):
 
 
 class RoundProfile(Base):
-    """A person's own choice for a round; a null reference asks for the built-in default of that role."""
+    """The added profile a person chose to run one role of a round with; no row means the built-in default."""
 
     __tablename__ = 'round_profile'
-    __table_args__ = (
-        CheckConstraint("role IN ('tc','review')", name='ck_round_profile_role'),
-        CheckConstraint('(profile_id IS NULL) = (revision IS NULL) AND revision >= 1', name='ck_round_profile_ref'),
-    )
+    __table_args__ = (CheckConstraint("role IN ('tc','review')", name='ck_round_profile_role'),)
     round_id: Mapped[UUID] = mapped_column(ForeignKey('qa_round.id'), primary_key=True)
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'), primary_key=True)
     role: Mapped[str] = mapped_column(Text, primary_key=True)
-    profile_id: Mapped[UUID | None] = mapped_column(ForeignKey('agent_profile.id'))
-    revision: Mapped[int | None]
+    profile_id: Mapped[UUID] = mapped_column(ForeignKey('agent_profile.id'))

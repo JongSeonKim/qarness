@@ -81,7 +81,7 @@ async def create(
     users: list[UUID],
     cases: list[UUID],
     now: datetime,
-    profiles: dict[str, tuple[UUID, int] | None] | None = None,
+    profiles: dict[str, UUID] | None = None,
 ) -> tuple[UUID, int]:
     row = round_model.Round(
         id=uuid4(),
@@ -103,12 +103,16 @@ async def create(
     return row.id, row.no
 
 
-async def profile_choices(db: AsyncSession, round_id: UUID, owner: UUID) -> dict[str, tuple[UUID, int] | None]:
-    """The owner's selection for this round; other people have none."""
-    return {
-        row.role: (row.profile_id, row.revision) if row.profile_id and row.revision else None
-        for row in await rounds_crud.profiles(db, round_id, owner)
-    }
+async def profile_choices(db: AsyncSession, round_id: UUID, owner: UUID) -> dict[str, UUID]:
+    """The added profiles the owner chose for this round, by role; other people have their own."""
+    return {row.role: row.profile_id for row in await rounds_crud.profiles(db, round_id, owner)}
+
+
+async def choose_profile(db: AsyncSession, round_id: UUID, owner: UUID, role: str, profile_id: UUID | None) -> None:
+    """Replace the owner's choice for one role; none goes back to the built-in default."""
+    await rounds_crud.delete_profile(db, round_id, owner, role)
+    if profile_id is not None:
+        rounds_crud.insert_profiles(db, round_id, owner, {role: profile_id})
 
 
 async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]:

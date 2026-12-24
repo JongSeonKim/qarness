@@ -1,11 +1,12 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from backend.app.console.api.authorized_writes import (
     AddCasesWrite,
+    ChooseProfileWrite,
     ReplaceAssigneesWrite,
     RequestRunsWrite,
     RoundWrite,
@@ -14,6 +15,7 @@ from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
     BatchResult,
     CasesAdded,
+    ChosenProfile,
     ExecutionView,
     RequestResult,
     RoundAssignees,
@@ -33,7 +35,7 @@ from backend.database.db import CurrentReadSession, CurrentSessionFactory
 router = APIRouter(dependencies=[Depends(require_human_credential)], responses=CATALOG_ERRORS)
 
 
-def _operation(request: Request, **ids: UUID) -> str:
+def _operation(request: Request, **ids: UUID | str) -> str:
     """The method and path a request key is bound to, with the IDs in one spelling however the request wrote them."""
     return f'{request.method} {request.app.url_path_for(request.scope["route"].name, **ids)}'
 
@@ -122,6 +124,26 @@ async def replace_assignees(
     )
     assert isinstance(result, RoundAssignees)
     return result
+
+
+@router.put('/rounds/{round_id}/my-profiles/{role}', dependencies=[RequireOrigin])
+async def choose_my_profile(
+    request: Request,
+    round_id: UUID,
+    role: Literal['tc', 'review'],
+    command: ChooseProfileWrite,
+    factory: CurrentSessionFactory,
+) -> ChosenProfile:
+    body, key = command.body
+    return await rounds.choose_profile(
+        factory,
+        command.actor.identity,
+        round_id,
+        role,
+        body,
+        key,
+        operation=_operation(request, round_id=round_id, role=role),
+    )
 
 
 @router.post(

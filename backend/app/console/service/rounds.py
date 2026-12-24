@@ -9,7 +9,10 @@ from backend.app.console.schema.rounds import (
     AddCases,
     Assignee,
     CasesAdded,
+    ChooseProfile,
+    ChosenProfile,
     ExecutionView,
+    MyProfiles,
     ProfileChoices,
     ReplaceAssignees,
     RequestResult,
@@ -38,25 +41,15 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-async def _require_usable(db: AsyncSession, owner: UUID, choices: ProfileChoices) -> None:
+async def _require_choosable(db: AsyncSession, owner: UUID, profile_id: UUID) -> None:
     """The caller holds the owner's account lock, which every profile write takes first."""
-    for role, ref in choices.chosen().items():
-        if ref is None:
-            continue
-        profile = await accounts.find_profile(db, owner, ref.profile_id)
-        if fault := judgement.reference_fault(
-            role,
-            kind=profile.kind if profile else None,
-            revision=profile.revision if profile else None,
-            requested=ref.revision,
-        ):
-            raise ContractFailureError(fault)
+    profile = await accounts.find_profile(db, owner, profile_id)
+    if not judgement.choosable(profile.kind if profile else None):
+        raise ContractFailureError('PROFILE_UNAVAILABLE')
 
 
-def _choices(stored: dict[str, tuple[UUID, int] | None]) -> ProfileChoices:
-    return ProfileChoices.model_validate({
-        role: {'profileId': ref[0], 'revision': ref[1]} if ref else None for role, ref in stored.items()
-    })
+def _my_profiles(chosen: dict[str, UUID]) -> MyProfiles:
+    return MyProfiles(tc=chosen.get('tc'), review=chosen.get('review'))
 
 
 def _team(emails: dict[UUID, str], ids: list[UUID]) -> list[Assignee]:
@@ -126,7 +119,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
             )
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)
         ]
-        items[0].my_profiles = _choices(await rounds.profile_choices(db, query.round_id, actor.account.id))
+        items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, query.round_id, actor.account.id))
         items[0].account_targets = rows[0].account_targets
     return ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
 
@@ -150,6 +143,8 @@ async def _restore(
         raise ContractFailureError('REQUEST_CHANGED')
     if 'generation' in previous.result:
         return await run_requests.restore(db, previous.request)
+    if 'role' in previous.result:
+        return ChosenProfile.model_validate(previous.result)
     if 'added' in previous.result:
         return CasesAdded.model_validate(previous.result)
     if 'version' in previous.result:
@@ -205,7 +200,9 @@ async def create(
         if len(await test_cases.case_labels(db, project_id, set(body.tc_ids))) != len(body.tc_ids):
             raise ContractFailureError('NOT_FOUND')
         choices = body.profiles or ProfileChoices()
-        await _require_usable(db, owner, choices)
+        chosen = {role: profile_id for role, profile_id in choices if profile_id is not None}
+        for profile_id in chosen.values():
+            await _require_choosable(db, owner, profile_id)
         if body.defaults_revision is not None and project.sut_targets_version != body.defaults_revision:
             raise ContractFailureError('DEFAULTS_CHANGED')
         targets = await projects.list_targets(db, project_id)
@@ -225,7 +222,7 @@ async def create(
             refs=refs,
             users=users,
             cases=body.tc_ids,
-            profiles={role: (ref.profile_id, ref.revision) if ref else None for role, ref in choices.chosen().items()},
+            profiles=chosen,
             now=now,
         )
         audit.record_round_team(
@@ -243,11 +240,8 @@ async def create(
             now=now,
         )
         await changes_crud.record_changes(db, [(project_id, round_id, 1)], set(users), now)
-        result = StoredCreation(profiles=choices, round_no=no, assignee_ids=users, assignee_version=1)
-        # Unset roles stay absent, so that a replay tells them apart from an explicit null.
-        replay.save(
-            db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True, exclude_unset=True)
-        )
+        result = StoredCreation(profiles=_my_profiles(chosen), round_no=no, assignee_ids=users, assignee_version=1)
+        replay.save(db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True))
         return _created(round_id, result, candidates)
 
 
@@ -325,3 +319,41 @@ async def modify(
             assignee_version=team.assignee_version,
             version=team.version,
         )
+
+
+async def choose_profile(
+    factory: SessionFactory,
+    identity: sessions.SessionIdentity,
+    round_id: UUID,
+    role: runs.Role,
+    body: ChooseProfile,
+    key: str,
+    *,
+    operation: str,
+) -> ChosenProfile:
+    """Save the person's own choice for one role of a round.
+
+    It is a personal setting, so the round keeps its version and activity and nothing is signalled or audited.
+    """
+    owner = identity.account_id
+    async with request_transaction(factory) as db:
+        await accounts.lock_accounts(db, [owner])
+        actor = await sessions.recheck_session(db, identity, lock=False)
+        await project_access.require_qa(db, actor, write=True)
+        digest = await replay.round_key(db, key)
+        request = replay.round_request(owner, operation, digest, body.model_dump(mode='json', by_alias=True))
+        if previous := await replay.find_round(db, owner, digest):
+            restored = await _restore(db, actor, previous, request)
+            assert isinstance(restored, ChosenProfile)
+            return restored
+        project = await rounds.project_for_replay(db, round_id, await sessions.project_scope(db, actor))
+        await project_access.project_for(db, actor, project)
+        row = await rounds.lock_for_request(db, project, round_id, changes_round=False)
+        if row.phase == 'finalized':
+            raise ContractFailureError('ROUND_FROZEN')
+        if body.profile_id is not None:
+            await _require_choosable(db, owner, body.profile_id)
+        await rounds.choose_profile(db, round_id, owner, role, body.profile_id)
+        result = ChosenProfile(round_id=round_id, role=role, profile_id=body.profile_id)
+        replay.save(db, request, round_id=round_id, result=result.model_dump(mode='json', by_alias=True))
+        return result

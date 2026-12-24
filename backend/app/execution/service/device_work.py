@@ -1,11 +1,14 @@
 """Runs that depend on a person's PC, for the screens and for a PC replacement.
 
-No run is assigned to a PC yet, so there is nothing to count, stop or hand over. A replacement calls the three rules
-in the transaction that registers the new PC, after the registrations are locked and before the stream head.
-``generation`` is the new PC's: the rules concern what earlier generations of the same owner hold.
+No run is assigned to a PC yet, so only the waiting ones are counted and there is nothing to stop or hand over: queued
+work names no PC. A replacement calls the three rules in the transaction that registers the new PC, after the
+registrations are locked and before the stream head. ``generation`` is the new PC's: the rules concern what earlier
+generations of the same owner hold.
 """
 
 from typing import TYPE_CHECKING
+
+from backend.app.execution.crud import runs as runs_crud
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -14,9 +17,9 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-async def pending_work(db: AsyncSession, owner_id: UUID) -> tuple[int, int]:  # ruff:ignore[unused-async]
+async def pending_work(db: AsyncSession, owner_id: UUID) -> tuple[int, int]:
     """How many runs a replacement would stop, and how many it would hand over."""
-    return 0, 0
+    return 0, await runs_crud.waiting_count(db, owner_id)
 
 
 async def stopped_by_generation(db: AsyncSession, owner_id: UUID) -> dict[int, int]:  # ruff:ignore[unused-async]

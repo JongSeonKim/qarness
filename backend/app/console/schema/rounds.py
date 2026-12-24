@@ -21,14 +21,37 @@ class ProfileRef(WireModel):
 
 
 class ProfileChoices(WireModel):
-    """Per role: leaving the key out takes the next level, and null asks for the built-in default."""
+    """The added profile to run each role with; a role left out or null uses its built-in default."""
 
-    tc: ProfileRef | None = None
+    tc: UUID | None = None
+    review: UUID | None = None
+
+
+class MyProfiles(WireOutput):
+    """The reader's own choices for a round; a role without one is null."""
+
+    tc: UUID | None
+    review: UUID | None
+
+
+class ChooseProfile(WireModel):
+    profile_id: UUID | None
+
+
+class ChosenProfile(WireOutput):
+    round_id: UUID
+    role: Literal['tc', 'review']
+    profile_id: UUID | None
+
+
+class SeenProfiles(WireModel):
+    """The profiles the confirmation showed; a role left out is not compared.
+
+    A null review is the built-in review profile with no model.
+    """
+
+    tc: ProfileRef
     review: ProfileRef | None = None
-
-    def chosen(self) -> dict[Literal['tc', 'review'], ProfileRef | None]:
-        roles: tuple[Literal['tc', 'review'], ...] = ('tc', 'review')
-        return {role: getattr(self, role) for role in roles if role in self.model_fields_set}
 
 
 class RoundCreate(WireModel):
@@ -59,17 +82,14 @@ class BatchItem(WireModel):
     tc_id: UUID
     item_key: UUID
     expected_attempt_no: int = Field(ge=0, strict=True)
-    profiles: ProfileChoices | SkipJsonSchema[None] = None
 
 
 class Batch(WireModel):
-    profiles: ProfileChoices | SkipJsonSchema[None] = None
+    expected_profiles: SeenProfiles
     items: list[BatchItem] = Field(min_length=1, json_schema_extra={'uniqueItems': True})
 
     @model_validator(mode='after')
     def validate_items(self) -> Batch:
-        if any('profiles' in model.model_fields_set and model.profiles is None for model in [self, *self.items]):
-            raise ValueError('Omit optional fields instead of sending null')
         if any(len({getattr(item, key) for item in self.items}) != len(self.items) for key in ('tc_id', 'item_key')):
             raise ValueError('Duplicate selection')
         return self
@@ -105,6 +125,17 @@ class BatchResultItem(WireOutput):
 
 class BatchResult(WireOutput):
     items: list[BatchResultItem]
+
+
+class StoredBatch(WireOutput):
+    """What a batch request fixes before its items are settled.
+
+    The profiles are as saved: the default effort of a model is filled in when each item is accepted.
+    """
+
+    # The requester's registration generation when the request was first recorded.
+    generation: int | None
+    profiles: RunProfiles
 
 
 class Assignee(WireOutput):
@@ -150,7 +181,7 @@ class RoundOptions(WireOutput):
 
 
 class RoundCreated(WireOutput):
-    my_profiles: ProfileChoices
+    my_profiles: MyProfiles
     round_id: UUID
     round_no: int
     assignees: list[Assignee]
@@ -158,7 +189,7 @@ class RoundCreated(WireOutput):
 
 
 class StoredCreation(WireOutput):
-    profiles: ProfileChoices
+    profiles: MyProfiles
     round_no: int
     assignee_ids: list[UUID]
     assignee_version: Literal[1]
@@ -196,7 +227,7 @@ class RoundView(WireOutput):
     version: int
     assignee_replacement: Literal['access_lost', 'account_disabled'] | SkipJsonSchema[None] = None
     cases: list[RoundViewCase] | None = None
-    my_profiles: ProfileChoices | SkipJsonSchema[None] = None
+    my_profiles: MyProfiles | SkipJsonSchema[None] = None
     account_targets: list[Target] | SkipJsonSchema[None] = None
 
 
@@ -244,4 +275,4 @@ class RoundAssignees(WireOutput):
     version: int
 
 
-RequestResult = RoundCreated | CasesAdded | RoundAssignees | BatchResult
+RequestResult = RoundCreated | ChosenProfile | CasesAdded | RoundAssignees | BatchResult

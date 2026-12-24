@@ -29,20 +29,6 @@ _TAG_ALPHABET = string.ascii_lowercase + string.digits
 
 
 @dataclass(frozen=True, slots=True)
-class Choice:
-    """What one item chose for one role.
-
-    ``error`` says why the named profile cannot be used. A null ``snapshot`` without one means the built-in profile has
-    no model yet.
-    """
-
-    profile_id: UUID | None
-    revision: int | None
-    snapshot: dict[str, object] | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class Attempt:
     run_id: UUID
     attempt_no: int
@@ -187,28 +173,3 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
     for tc_id, run_id, attempt_no, status in await runs_crud.round_runs(db, round_id):
         found.setdefault(tc_id, []).append(Attempt(run_id, attempt_no, cast('Status', status)))
     return found
-
-
-async def save_choices(db: AsyncSession, item_id: UUID, owner: UUID, choices: dict[Role, Choice]) -> None:
-    await runs_crud.insert_request_profiles(
-        db,
-        [
-            run_model.RequestProfile(
-                item_id=item_id,
-                role=role,
-                owner_id=owner,
-                profile_id=choice.profile_id,
-                revision=choice.revision,
-                snapshot=choice.snapshot,
-                error=choice.error,
-            )
-            for role, choice in choices.items()
-        ],
-    )
-
-
-async def read_choices(db: AsyncSession, item_id: UUID) -> dict[Role, Choice]:
-    return {
-        cast('Role', row.role): Choice(row.profile_id, row.revision, row.snapshot, row.error)
-        for row in await runs_crud.request_profiles(db, item_id)
-    }

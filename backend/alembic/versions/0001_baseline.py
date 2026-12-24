@@ -744,9 +744,8 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE round_profile (
       round_id uuid REFERENCES qa_round(id), owner_id uuid REFERENCES account(id), role text,
-      profile_id uuid REFERENCES agent_profile(id), revision integer, PRIMARY KEY(round_id,owner_id,role),
-      CONSTRAINT ck_round_profile_role CHECK(role IN ('tc','review')),
-      CONSTRAINT ck_round_profile_ref CHECK((profile_id IS NULL) = (revision IS NULL) AND revision >= 1)
+      profile_id uuid NOT NULL REFERENCES agent_profile(id), PRIMARY KEY(round_id,owner_id,role),
+      CONSTRAINT ck_round_profile_role CHECK(role IN ('tc','review'))
     );
     """)
     op.execute("""
@@ -843,14 +842,6 @@ def upgrade() -> None:
     op.execute("""
     CREATE INDEX ix_request_item_parent ON request_item(owner_id,operation,key_digest);
     """)
-    op.execute("""
-    CREATE TABLE request_profile (
-      item_id uuid REFERENCES request_item(id) ON DELETE CASCADE, role text,
-      owner_id uuid NOT NULL REFERENCES account(id), profile_id uuid, revision integer, snapshot jsonb, error text,
-      PRIMARY KEY(item_id,role),
-      CONSTRAINT ck_request_profile_role CHECK(role IN ('tc','review'))
-    );
-    """)
     seed_instance()
 
 
@@ -864,8 +855,7 @@ def downgrade() -> None:
         'provider_policy',
     ):
         op.drop_table(table)
-    for table in ('request_profile', 'request_item'):
-        op.drop_table(table)
+    op.drop_table('request_item')
     op.drop_table('request_replay')
     for table in ('job', 'run_profile', 'run_step', 'run', 'snapshot'):
         op.drop_table(table)

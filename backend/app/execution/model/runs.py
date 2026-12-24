@@ -100,17 +100,3 @@ class Job(Base):
     queue_no: Mapped[int]
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(Text)
-
-
-class RequestProfile(Base):
-    """What one item of a batch chose for one role, fixed when the request was first recorded."""
-
-    __tablename__ = 'request_profile'
-    __table_args__ = (CheckConstraint("role IN ('tc','review')", name='ck_request_profile_role'),)
-    item_id: Mapped[UUID] = mapped_column(ForeignKey('request_item.id', ondelete='CASCADE'), primary_key=True)
-    role: Mapped[str] = mapped_column(Text, primary_key=True)
-    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
-    profile_id: Mapped[UUID | None]
-    revision: Mapped[int | None]
-    snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
-    error: Mapped[str | None] = mapped_column(Text)
