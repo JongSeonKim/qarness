@@ -82,8 +82,12 @@ async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]
     return [(project, key) for project, key in await db.execute(stmt)]
 
 
-async def lock_round(db: AsyncSession, project: UUID, key: UUID) -> None:
-    await db.scalar(select(Round.id).where(Round.project_id == project, Round.id == key).with_for_update())
+async def lock_round(
+    db: AsyncSession, project: UUID, key: UUID, *, read: bool = False, key_share: bool = False
+) -> None:
+    """FOR UPDATE by default, FOR NO KEY UPDATE with ``key_share`` and FOR SHARE with ``read``."""
+    stmt = select(Round.id).where(Round.project_id == project, Round.id == key)
+    await db.scalar(stmt.with_for_update(read=read, key_share=key_share))
 
 
 async def update_round(

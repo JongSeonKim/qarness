@@ -14,6 +14,7 @@ from backend.app.console.schema.rounds import (
     ReplaceAssignees,
     RequestResult,
     RoundAssignees,
+    RoundAttempt,
     RoundCreate,
     RoundCreated,
     RoundOption,
@@ -24,8 +25,8 @@ from backend.app.console.schema.rounds import (
     StoredCreation,
     StoredTeam,
 )
-from backend.app.console.service import project_access
-from backend.app.execution.service import rounds
+from backend.app.console.service import project_access, run_requests
+from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
 from backend.app.user.service import accounts, sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -35,13 +36,6 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.database import AsyncSession
-
-
-async def _authorize(db: AsyncSession, actor: sessions.Principal, *, write: bool = False, lookup: bool = False) -> bool:
-    permissions = await sessions.effective_permissions(db, actor)
-    if 'console.qa.read' not in permissions or (write and 'console.qa.write' not in permissions):
-        raise ContractFailureError('NOT_FOUND' if lookup else 'SCOPE_DENIED')
-    return 'console.qa.write' in permissions
 
 
 async def _require_usable(db: AsyncSession, owner: UUID, choices: ProfileChoices) -> None:
@@ -70,7 +64,7 @@ def _team(emails: dict[UUID, str], ids: list[UUID]) -> list[Assignee]:
 
 
 async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> RoundOptions:
-    writable = await _authorize(db, actor)
+    writable = await project_access.require_qa(db, actor)
     project = await project_access.project_for(db, actor, project_id)
     candidates = await accounts.eligible_readers(db, project_id)
     targets = await projects.list_targets(db, project_id)
@@ -92,7 +86,7 @@ async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID)
 
 
 async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, query: RoundQuery) -> ExecutionView:
-    writable = await _authorize(db, actor)
+    writable = await project_access.require_qa(db, actor)
     await project_access.project_for(db, actor, project_id)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id)
     emails = await accounts.account_emails(db, [user for row in rows for user in [row.created_by, *row.assignee_ids]])
@@ -119,8 +113,17 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         if reason in ('access_lost', 'account_disabled'):
             items[0].assignee_replacement = reason
         ids = await rounds.case_ids(db, project_id, query.round_id)
+        attempts = await runs.round_attempts(db, query.round_id)
         items[0].cases = [
-            RoundViewCase(tc_id=tc, tc_key=key, name=name, attempts=[])
+            RoundViewCase(
+                tc_id=tc,
+                tc_key=key,
+                name=name,
+                attempts=[
+                    RoundAttempt(run_id=item.run_id, attempt_no=item.attempt_no, status=item.status)
+                    for item in attempts.get(tc, [])
+                ],
+            )
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)
         ]
         items[0].my_profiles = _choices(await rounds.profile_choices(db, query.round_id, actor.account.id))
@@ -145,6 +148,8 @@ async def _restore(
     await project_access.project_for(db, actor, project)
     if request and previous.request != request:
         raise ContractFailureError('REQUEST_CHANGED')
+    if 'generation' in previous.result:
+        return await run_requests.restore(db, previous.request)
     if 'added' in previous.result:
         return CasesAdded.model_validate(previous.result)
     if 'version' in previous.result:
@@ -160,7 +165,7 @@ async def _restore(
 
 
 async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) -> RequestResult:
-    await _authorize(db, actor, write=True, lookup=True)
+    await project_access.require_qa(db, actor, write=True, lookup=True)
     previous = await replay.find_round(db, actor.account.id, await replay.round_key(db, key))
     if previous is None:
         raise ContractFailureError('NOT_FOUND')
@@ -183,7 +188,7 @@ async def create(
     async with request_transaction(factory) as db:
         await accounts.lock_accounts(db, [owner, *users])
         actor = await sessions.recheck_session(db, identity, lock=False)
-        await _authorize(db, actor, write=True)
+        await project_access.require_qa(db, actor, write=True)
         digest = await replay.round_key(db, key)
         request = replay.round_request(
             owner, operation, digest, body.model_dump(mode='json', by_alias=True, exclude_unset=True)
@@ -261,7 +266,7 @@ async def modify(
     async with request_transaction(factory) as db:
         await accounts.lock_accounts(db, [owner, *users])
         actor = await sessions.recheck_session(db, identity, lock=False)
-        await _authorize(db, actor, write=True)
+        await project_access.require_qa(db, actor, write=True)
         digest = await replay.round_key(db, key)
         request = replay.round_request(owner, operation, digest, body.model_dump(mode='json', by_alias=True))
         previous = await replay.find_round(db, owner, digest)
@@ -270,7 +275,7 @@ async def modify(
         project = await rounds.project_for_replay(db, round_id, await sessions.project_scope(db, actor))
         row = await rounds.lock_open(db, project, round_id)
         info = await project_access.project_for(db, actor, project)
-        await _authorize(db, actor, write=True)
+        await project_access.require_qa(db, actor, write=True)
         now = datetime.now(UTC)
         if isinstance(body, AddCases):
             ids = set(body.tc_ids)

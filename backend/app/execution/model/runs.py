@@ -1,0 +1,116 @@
+from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.database.base import Base
+
+
+class Snapshot(Base):
+    """The definition a round case was first run with; every later attempt uses it unchanged."""
+
+    __tablename__ = 'snapshot'
+    __table_args__ = (CheckConstraint('octet_length(digest) = 32', name='ck_snapshot_digest'),)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    case_id: Mapped[UUID] = mapped_column(ForeignKey('round_case.id'), unique=True)
+    tc_revision: Mapped[int]
+    case_key: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    overview: Mapped[str] = mapped_column(Text)
+    steps: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    tools: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    exclusive_run: Mapped[bool]
+    digest: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class Run(Base):
+    __tablename__ = 'run'
+    __table_args__ = (
+        UniqueConstraint('case_id', 'attempt'),
+        CheckConstraint('attempt > 0 AND version > 0', name='ck_run_numbers'),
+        CheckConstraint("run_tag ~ '^[a-z0-9]{8}$'", name='ck_run_tag'),
+        CheckConstraint("status IN ('waiting','running','recorded','aborted')", name='ck_run_status'),
+        Index('uq_run_open', 'case_id', unique=True, postgresql_where=text("status IN ('waiting','running')")),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    case_id: Mapped[UUID] = mapped_column(ForeignKey('round_case.id'))
+    snapshot_id: Mapped[UUID] = mapped_column(ForeignKey('snapshot.id'))
+    attempt: Mapped[int]
+    run_tag: Mapped[str] = mapped_column(Text, unique=True)
+    requester_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    status: Mapped[str] = mapped_column(Text)
+    version: Mapped[int]
+    verdict: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RunStep(Base):
+    __tablename__ = 'run_step'
+    run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
+    step_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    result: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    # The revision of the evidence criteria written into the specification.
+    criteria_version: Mapped[int]
+
+
+class RunProfile(Base):
+    """The requested profile of one role as it stood at acceptance; review is null while none is chosen."""
+
+    __tablename__ = 'run_profile'
+    __table_args__ = (
+        CheckConstraint("role IN ('tc','review')", name='ck_run_profile_role'),
+        CheckConstraint("role <> 'tc' OR snapshot IS NOT NULL", name='ck_run_profile_tc'),
+    )
+    run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class Job(Base):
+    """One piece of work waiting for the requester's PC. Its specification never changes."""
+
+    __tablename__ = 'job'
+    __table_args__ = (
+        UniqueConstraint('run_id', 'role'),
+        UniqueConstraint('owner_id', 'queue_no'),
+        CheckConstraint("role IN ('tc','review')", name='ck_job_role'),
+        CheckConstraint("spec_fingerprint ~ '^[0-9a-f]{64}$'", name='ck_job_fingerprint'),
+        Index('ix_job_owner', 'owner_id', 'state', 'queue_no'),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'))
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    role: Mapped[str] = mapped_column(Text)
+    spec: Mapped[dict[str, object]] = mapped_column(JSONB)
+    spec_fingerprint: Mapped[str] = mapped_column(Text)
+    # Counted per owner, in the order their work was accepted.
+    queue_no: Mapped[int]
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(Text)
+
+
+class RequestProfile(Base):
+    """What one item of a batch chose for one role, fixed when the request was first recorded."""
+
+    __tablename__ = 'request_profile'
+    __table_args__ = (CheckConstraint("role IN ('tc','review')", name='ck_request_profile_role'),)
+    item_id: Mapped[UUID] = mapped_column(ForeignKey('request_item.id', ondelete='CASCADE'), primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    profile_id: Mapped[UUID | None]
+    revision: Mapped[int | None]
+    snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    error: Mapped[str | None] = mapped_column(Text)

@@ -10,6 +10,7 @@ from backend.app.catalog.model import (
     TestCaseRevision,
     TestCaseStep,
     TestCaseTool,
+    Tool,
     ToolRevision,
 )
 
@@ -263,3 +264,37 @@ async def case_labels(db: AsyncSession, project_id: UUID, ids: set[UUID] | None)
     if ids is not None:
         stmt = stmt.where(TestCase.id.in_(ids))
     return [tuple(row) for row in await db.execute(stmt.order_by(TestCase.key))]
+
+
+async def lock_case(db: AsyncSession, project_id: UUID, case_id: UUID) -> None:
+    """Keep the current revision of a TC from moving until the transaction ends."""
+    await db.scalar(
+        select(TestCase.id).where(TestCase.project_id == project_id, TestCase.id == case_id).with_for_update(read=True)
+    )
+
+
+async def lock_tools(db: AsyncSession, project_id: UUID, tool_ids: list[UUID]) -> None:
+    await db.execute(
+        select(Tool.id)
+        .where(Tool.project_id == project_id, Tool.id.in_(tool_ids))
+        .order_by(Tool.id)
+        .with_for_update(read=True)
+    )
+
+
+async def pinned_tool_revisions(db: AsyncSession, head: TestCase, revision: int) -> list[ToolRevision]:
+    return list(
+        await db.scalars(
+            select(ToolRevision)
+            .join(
+                TestCaseTool,
+                (TestCaseTool.tool_id == ToolRevision.tool_id) & (TestCaseTool.tool_revision == ToolRevision.revision),
+            )
+            .where(
+                TestCaseTool.project_id == head.project_id,
+                TestCaseTool.tc_id == head.id,
+                TestCaseTool.revision == revision,
+            )
+            .order_by(ToolRevision.tool_id)
+        )
+    )

@@ -312,6 +312,39 @@ def _profile_block(
     return _model_block(provider, choice, (role,))
 
 
+# Why a new TC run is refused, for each reason that blocks ``tc_execution``.
+_REFUSALS: Mapping[str, str] = {
+    'update_required': 'UPDATE_REQUIRED',
+    'not_connected': 'NOT_CONNECTED',
+    'disconnected': 'NOT_CONNECTED',
+    'reconnect_required': 'NOT_CONNECTED',
+    'offline': 'NOT_CONNECTED',
+    # A PC whose signal or compatibility nobody has confirmed yet.
+    'pairing_pending': 'NOT_READY',
+    'unconfirmed': 'NOT_READY',
+    'isolation_not_ready': 'NOT_READY',
+    'isolation_unknown': 'NOT_READY',
+    'tc_unset': 'PROFILE_REQUIRED',
+    'provider_disabled': 'PROVIDER_DISABLED',
+    'provider_not_installed': 'PROVIDER_NOT_INSTALLED',
+    'tc_unknown': 'NOT_READY',
+    'login_required': 'LOGIN_REQUIRED',
+    'role_unsupported': 'ROLE_UNSUPPORTED',
+    'model_unavailable': 'MODEL_UNAVAILABLE',
+    'effort_unsupported': 'EFFORT_UNSUPPORTED',
+}
+
+
+def refusal_code(execution: Execution) -> str | None:
+    """The error code of a blocked execution; a ready or waiting one is accepted."""
+    return _REFUSALS[execution.reason or ''] if execution.state == 'blocked' else None
+
+
+def default_effort(provider: ProviderState, model: str, role: WebRole) -> Effort | None:
+    """The effort the PC reports as the model's own, when it offers the model for the role."""
+    return next((item.default_effort for item in provider.models if item.id == model and role in item.roles), None)
+
+
 def reference_fault(
     role: WebRole, *, kind: str | None, revision: int | None, requested: int
 ) -> Literal['PROFILE_UNAVAILABLE', 'PROFILE_CHANGED'] | None:

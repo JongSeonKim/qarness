@@ -7,6 +7,7 @@ from pydantic.json_schema import SkipJsonSchema
 from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
 from backend.app.console.schema.timestamps import UtcOutput
+from backend.common.response.contract_error import ContractError
 from backend.common.schema import WireModel, WireOutput
 
 Target = Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]*$')]
@@ -52,6 +53,58 @@ class RoundCreate(WireModel):
         if '\x00' in self.sut_version or '\x00' in (self.name or ''):
             raise ValueError('NUL is not allowed')
         return self
+
+
+class BatchItem(WireModel):
+    tc_id: UUID
+    item_key: UUID
+    expected_attempt_no: int = Field(ge=0, strict=True)
+    profiles: ProfileChoices | SkipJsonSchema[None] = None
+
+
+class Batch(WireModel):
+    profiles: ProfileChoices | SkipJsonSchema[None] = None
+    items: list[BatchItem] = Field(min_length=1, json_schema_extra={'uniqueItems': True})
+
+    @model_validator(mode='after')
+    def validate_items(self) -> Batch:
+        if any('profiles' in model.model_fields_set and model.profiles is None for model in [self, *self.items]):
+            raise ValueError('Omit optional fields instead of sending null')
+        if any(len({getattr(item, key) for item in self.items}) != len(self.items) for key in ('tc_id', 'item_key')):
+            raise ValueError('Duplicate selection')
+        return self
+
+
+class ProfileSnapshot(WireOutput):
+    """The profile as requested when the run was accepted. The observed model is recorded separately."""
+
+    profile_id: UUID
+    kind: Literal['tc_default', 'review_default', 'custom']
+    revision: int
+    name: str
+    provider: Literal['codex', 'claude']
+    requested_model: str
+    # Only a review whose model's default effort nobody reported keeps none until it is first assigned.
+    reasoning_effort: Literal['low', 'medium', 'high', 'xhigh'] | None
+
+
+class RunProfiles(WireOutput):
+    tc: ProfileSnapshot
+    review: ProfileSnapshot | None
+
+
+class BatchResultItem(WireOutput):
+    tc_id: UUID
+    item_key: UUID
+    state: Literal['pending', 'accepted', 'rejected']
+    profiles: RunProfiles | SkipJsonSchema[None] = None
+    run_id: UUID | SkipJsonSchema[None] = None
+    attempt_no: int | SkipJsonSchema[None] = None
+    error: ContractError | SkipJsonSchema[None] = None
+
+
+class BatchResult(WireOutput):
+    items: list[BatchResultItem]
 
 
 class Assignee(WireOutput):
@@ -191,4 +244,4 @@ class RoundAssignees(WireOutput):
     version: int
 
 
-RequestResult = RoundCreated | CasesAdded | RoundAssignees
+RequestResult = RoundCreated | CasesAdded | RoundAssignees | BatchResult

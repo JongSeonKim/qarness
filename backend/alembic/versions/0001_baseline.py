@@ -748,6 +748,55 @@ def upgrade() -> None:
       CONSTRAINT ck_round_profile_ref CHECK((profile_id IS NULL) = (revision IS NULL) AND revision >= 1)
     );
     """)
+    op.execute("""
+    CREATE TABLE snapshot (
+      id uuid PRIMARY KEY, case_id uuid NOT NULL UNIQUE REFERENCES round_case(id), tc_revision integer NOT NULL,
+      case_key text NOT NULL, title text NOT NULL, overview text NOT NULL, steps jsonb NOT NULL,
+      tools jsonb NOT NULL, exclusive_run boolean NOT NULL, digest bytea NOT NULL,
+      CONSTRAINT ck_snapshot_digest CHECK(octet_length(digest) = 32)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE run (
+      id uuid PRIMARY KEY, case_id uuid NOT NULL REFERENCES round_case(id),
+      snapshot_id uuid NOT NULL REFERENCES snapshot(id), attempt integer NOT NULL, run_tag text NOT NULL UNIQUE,
+      requester_id uuid NOT NULL REFERENCES account(id), status text NOT NULL, version integer NOT NULL,
+      verdict text, reason text, ended_at timestamptz, UNIQUE(case_id,attempt),
+      CONSTRAINT ck_run_numbers CHECK(attempt > 0 AND version > 0),
+      CONSTRAINT ck_run_tag CHECK(run_tag ~ '^[a-z0-9]{8}$'),
+      CONSTRAINT ck_run_status CHECK(status IN ('waiting','running','recorded','aborted'))
+    );
+    """)
+    op.execute("""
+    CREATE UNIQUE INDEX uq_run_open ON run(case_id) WHERE status IN ('waiting','running');
+    """)
+    op.execute("""
+    CREATE TABLE run_step (
+      run_id uuid REFERENCES run(id), step_id text, result jsonb, criteria_version integer NOT NULL,
+      PRIMARY KEY(run_id,step_id)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE run_profile (
+      run_id uuid REFERENCES run(id), role text, owner_id uuid NOT NULL REFERENCES account(id), snapshot jsonb,
+      PRIMARY KEY(run_id,role),
+      CONSTRAINT ck_run_profile_role CHECK(role IN ('tc','review')),
+      CONSTRAINT ck_run_profile_tc CHECK(role <> 'tc' OR snapshot IS NOT NULL)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE job (
+      id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id), owner_id uuid NOT NULL REFERENCES account(id),
+      role text NOT NULL, spec jsonb NOT NULL, spec_fingerprint text NOT NULL,
+      queue_no integer NOT NULL, queued_at timestamptz NOT NULL, state text NOT NULL,
+      UNIQUE(run_id,role), UNIQUE(owner_id,queue_no),
+      CONSTRAINT ck_job_role CHECK(role IN ('tc','review')),
+      CONSTRAINT ck_job_fingerprint CHECK(spec_fingerprint ~ '^[0-9a-f]{64}$')
+    );
+    """)
+    op.execute("""
+    CREATE INDEX ix_job_owner ON job(owner_id,state,queue_no);
+    """)
     op.create_table(
         'request_replay',
         sa.Column('owner_id', sa.Uuid(), sa.ForeignKey('account.id'), primary_key=True),
@@ -780,6 +829,27 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text('proposal_id IS NULL AND round_id IS NULL'),
     )
+    op.execute("""
+    CREATE TABLE request_item (
+      id uuid PRIMARY KEY, owner_id uuid NOT NULL, operation text NOT NULL, key_digest bytea NOT NULL,
+      item_key uuid NOT NULL, tc_id uuid NOT NULL, position integer NOT NULL, hash bytea NOT NULL,
+      result jsonb NOT NULL, UNIQUE(owner_id,operation,item_key),
+      FOREIGN KEY(owner_id,operation,key_digest) REFERENCES request_replay(owner_id,operation,key_digest)
+        ON DELETE CASCADE,
+      CONSTRAINT ck_request_item_hash CHECK(octet_length(hash) = 32)
+    );
+    """)
+    op.execute("""
+    CREATE INDEX ix_request_item_parent ON request_item(owner_id,operation,key_digest);
+    """)
+    op.execute("""
+    CREATE TABLE request_profile (
+      item_id uuid REFERENCES request_item(id) ON DELETE CASCADE, role text,
+      owner_id uuid NOT NULL REFERENCES account(id), profile_id uuid, revision integer, snapshot jsonb, error text,
+      PRIMARY KEY(item_id,role),
+      CONSTRAINT ck_request_profile_role CHECK(role IN ('tc','review'))
+    );
+    """)
     seed_instance()
 
 
@@ -793,7 +863,11 @@ def downgrade() -> None:
         'provider_policy',
     ):
         op.drop_table(table)
+    for table in ('request_profile', 'request_item'):
+        op.drop_table(table)
     op.drop_table('request_replay')
+    for table in ('job', 'run_profile', 'run_step', 'run', 'snapshot'):
+        op.drop_table(table)
     for table in ('change', 'stream_head', 'round_profile', 'round_assignee', 'round_case', 'qa_round'):
         op.drop_table(table)
     op.execute('DROP FUNCTION require_assignee()')

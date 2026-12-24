@@ -2,11 +2,17 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
-from backend.app.console.api.authorized_writes import AddCasesWrite, ReplaceAssigneesWrite, RoundWrite
+from backend.app.console.api.authorized_writes import (
+    AddCasesWrite,
+    ReplaceAssigneesWrite,
+    RequestRunsWrite,
+    RoundWrite,
+)
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
+    BatchResult,
     CasesAdded,
     ExecutionView,
     RequestResult,
@@ -15,7 +21,7 @@ from backend.app.console.schema.rounds import (
     RoundOptions,
     RoundQuery,
 )
-from backend.app.console.service import rounds
+from backend.app.console.service import rounds, run_requests
 from backend.app.user.security.session import (
     CurrentActor,
     RequireOrigin,
@@ -25,6 +31,11 @@ from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter(dependencies=[Depends(require_human_credential)], responses=CATALOG_ERRORS)
+
+
+def _operation(request: Request, **ids: UUID) -> str:
+    """The method and path a request key is bound to, with the IDs in one spelling however the request wrote them."""
+    return f'{request.method} {request.app.url_path_for(request.scope["route"].name, **ids)}'
 
 
 @router.get('/projects/{project_id}/round-options')
@@ -68,7 +79,7 @@ async def create_round(
         body,
         key,
         request_id,
-        operation=f'POST {request.url.path}',
+        operation=_operation(request, project_id=project_id),
         now=datetime.now(UTC),
     )
 
@@ -79,7 +90,13 @@ async def add_cases(
 ) -> CasesAdded:
     body, key = command.body
     result = await rounds.modify(
-        factory, command.actor.identity, round_id, body, key, request_id, operation=f'POST {request.url.path}'
+        factory,
+        command.actor.identity,
+        round_id,
+        body,
+        key,
+        request_id,
+        operation=_operation(request, round_id=round_id),
     )
     assert isinstance(result, CasesAdded)
     return result
@@ -95,7 +112,35 @@ async def replace_assignees(
 ) -> RoundAssignees:
     body, key = command.body
     result = await rounds.modify(
-        factory, command.actor.identity, round_id, body, key, request_id, operation=f'PUT {request.url.path}'
+        factory,
+        command.actor.identity,
+        round_id,
+        body,
+        key,
+        request_id,
+        operation=_operation(request, round_id=round_id),
     )
     assert isinstance(result, RoundAssignees)
+    return result
+
+
+@router.post(
+    '/rounds/{round_id}/runs',
+    dependencies=[RequireOrigin],
+    response_model_exclude_unset=True,
+    responses={202: {'model': BatchResult, 'description': 'Accepted or pending items'}},
+)
+async def request_runs(
+    request: Request,
+    response: Response,
+    round_id: UUID,
+    command: RequestRunsWrite,
+    factory: CurrentSessionFactory,
+) -> BatchResult:
+    body, key = command.body
+    result = await run_requests.submit(
+        factory, command.actor.identity, round_id, body, key, operation=_operation(request, round_id=round_id)
+    )
+    if any(item.state != 'rejected' for item in result.items):
+        response.status_code = 202
     return result

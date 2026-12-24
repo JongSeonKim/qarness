@@ -10,6 +10,8 @@ from backend.app.catalog.domain.projects import ToolReferenceMissingError as Too
 from backend.app.catalog.domain.test_cases import CaseContent as CaseContent
 from backend.app.catalog.domain.test_cases import CaseListItem as CaseListItem
 from backend.app.catalog.domain.test_cases import CaseView as CaseView
+from backend.app.catalog.domain.test_cases import Definition as Definition
+from backend.app.catalog.domain.test_cases import DefinitionTool as DefinitionTool
 from backend.app.catalog.domain.test_cases import PinnedTool as PinnedTool
 from backend.app.catalog.domain.test_cases import Step as Step
 from backend.app.catalog.service import categories as categories_service
@@ -213,3 +215,33 @@ async def case_labels(db: AsyncSession, project_id: UUID, ids: set[UUID] | None 
 
 async def head_category_ids(db: AsyncSession, project_id: UUID) -> dict[UUID, list[UUID]]:
     return await test_cases_crud.head_category_ids(db, project_id)
+
+
+async def lock_definition(db: AsyncSession, project_id: UUID, case_id: UUID) -> Definition:
+    """Read a TC and the Tools it refers to as they stand, holding them until the transaction ends."""
+    await test_cases_crud.lock_case(db, project_id, case_id)
+    row = await test_cases_crud.case_revision(db, project_id, case_id)
+    assert row is not None  # A round refers to a TC of its own project, and TCs are not removed.
+    head, revision = row
+    steps, tool_ids = await test_cases_crud.case_details(db, head, revision.revision)
+    await test_cases_crud.lock_tools(db, project_id, tool_ids)
+    tools = await test_cases_crud.pinned_tool_revisions(db, head, revision.revision)
+    return Definition(
+        head.key,
+        revision.revision,
+        revision.name,
+        revision.outline_markdown,
+        revision.exclusive_run,
+        tuple(Step(step.title, step.body_markdown, step.step_no) for step in steps),
+        tuple(
+            DefinitionTool(
+                tool.tool_id,
+                tool.revision,
+                tool.name,
+                tool.purpose,
+                tool.requires_browser_session,
+                tool.body_markdown,
+            )
+            for tool in tools
+        ),
+    )

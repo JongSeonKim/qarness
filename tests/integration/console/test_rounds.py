@@ -202,12 +202,45 @@ async def test_profile_selection(project: UUID, administrator: UUID, isolated_db
             assert replayed.json() == created.json()
         # Leaving a role out and sending null are different requests.
         assert_contract_error(await create('omitted', {'tc': None}), 409, 'REQUEST_CHANGED')
+        assert (await create('empty', {})).status_code == 201
+        assert_contract_error(await create('empty', {'tc': None}), 409, 'REQUEST_CHANGED')
         listing = await client.get(f'{path}/execution-view', params={'screen': 'S4'}, headers=headers)
         assert not any('myProfiles' in item for item in listing.json()['rounds'])
 
 
+async def test_round_writes_replay_under_any_spelling_of_the_path(
+    project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """The same key and body are a resend even when the path writes the ID differently."""
+    async with isolated_db.begin() as db:
+        content = test_cases.CaseContent('Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), ())
+        tc = await test_cases.create_case(db, project, content, actor_id=administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+
+        async def twice(method: str, paths: tuple[str, str], key: str, body: dict) -> dict:
+            first, again = [
+                await client.request(method, path, headers=headers | {'Idempotency-Key': key}, json=body)
+                for path in paths
+            ]
+            assert first.is_success, first.text
+            assert (again.status_code, again.json()) == (first.status_code, first.json())
+            return first.json()
+
+        projects_path = (f'{API}/projects/{project}/rounds', f'{API}/projects/{project.hex.upper()}/rounds')
+        created = await twice('POST', projects_path, 'create', BODY)
+        key = UUID(created['roundId'])
+        written, respelled = f'{API}/rounds/{key}', f'{API}/rounds/{key.hex.upper()}'
+        await twice('POST', (f'{written}/cases', f'{respelled}/cases'), 'add', {'tcIds': [str(tc.id)]})
+        team = {'assigneeIds': [str(administrator)], 'expectedAssigneeVersion': 1}
+        await twice('PUT', (f'{written}/assignees', f'{respelled}/assignees'), 'team', team)
+
+
 @pytest.mark.fresh_db
-async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+@pytest.mark.parametrize(('write', 'code'), [('edit', 'PROFILE_CHANGED'), ('archive', 'PROFILE_UNAVAILABLE')])
+async def test_profile_edit_race(
+    project: UUID, administrator: UUID, isolated_db: Factory, write: str, code: str
+) -> None:
     """A creation that waits for a profile write is judged against what that write committed."""
     async with isolated_db.begin() as db:
         profile = await accounts.add_profile(
@@ -218,7 +251,10 @@ async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db
     async with client_for_console() as client, asyncio.timeout(10):
         async with isolated_db.begin() as db:
             await accounts.lock_accounts(db, [administrator])
-            await accounts.update_profile(db, administrator, profile, provider='codex', model='beta', effort=None)
+            if write == 'edit':
+                await accounts.update_profile(db, administrator, profile, provider='codex', model='beta', effort=None)
+            else:
+                await accounts.archive_profile(db, administrator, profile, now=datetime.now(UTC))
             pending = asyncio.create_task(client.post(f'{API}/projects/{project}/rounds', headers=headers, json=body))
             waiting = (
                 "select count(*) from pg_stat_activity where datname=current_database() and wait_event_type='Lock'"
@@ -227,7 +263,7 @@ async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db
                 while not await watcher.scalar(text(waiting)):
                     await asyncio.sleep(0.02)
                     await watcher.rollback()
-        assert_contract_error(await pending, 409, 'PROFILE_CHANGED')
+        assert_contract_error(await pending, 409, code)
 
 
 async def test_concurrent_rounds(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
