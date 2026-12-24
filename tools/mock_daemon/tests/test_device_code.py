@@ -253,6 +253,45 @@ class DeviceCodeConnectTest(unittest.TestCase):
             self.assertNotIn('previous_request_id', state)
             self.assertEqual(state['registration']['device_epoch'], 8)
 
+    def test_lost_resume_response_keeps_the_reference_for_the_next_resume(self) -> None:
+        registration = {
+            'controller_id': SAMPLES['controller_id'],
+            'account_ref': SAMPLES['account_ref'],
+            'device_id': '55555555-5555-4555-8555-555555555555',
+            'device_epoch': 8,
+            'access_token': 'old-token',
+            'token_type': 'Bearer',
+            'expires_at': '2027-01-22T01:00:21.000Z',
+        }
+        known = {key: registration[key] for key in ('controller_id', 'account_ref', 'device_epoch')}
+        references: tuple[tuple[str, dict[str, Any], str, Any], ...] = (
+            ('registered', {'registration': registration}, 'known_registration', known),
+            ('unregistered', {'previous_request_id': 'register-request'}, 'previous_request_id', 'register-request'),
+        )
+        for name, stored, field, expected in references:
+            for loss in ('scene', 'transport'):
+                profile = f'resume-lost-{name}-{loss}'
+                paths = profile_paths(profile, home=self.home)
+                with self.subTest(reference=name, loss=loss), FakeController() as controller:
+                    state = {'server_origin': controller.origin, 'device_id': registration['device_id'], **stored}
+                    write_state(paths, state)
+                    if loss == 'scene':
+                        write_scene(paths, 'token-lost')
+                    else:
+                        controller.drop_token_response = True
+                    with self.assertRaises(MockDaemonError) as raised:
+                        self._connect(controller, profile, device_code=True, resume=True)
+                    self.assertIn('token response was lost', str(raised.exception))
+                    self.assertEqual(json.loads(paths.state.read_text(encoding='utf-8')), state)
+
+                    write_scene(paths, 'normal')
+                    controller.drop_token_response = False
+                    outcome, _ = self._connect(controller, profile, device_code=True, resume=True)
+                    self.assertEqual(outcome, 'connected')
+                    prepare = controller.prepare_requests[-1]
+                    self.assertEqual(prepare[field], expected)
+                    self.assertEqual({'known_registration', 'previous_request_id'} & set(prepare), {field})
+
     def test_device_polling_waits_retry_after_and_continues(self) -> None:
         sleeps: list[float] = []
         with FakeController() as controller:

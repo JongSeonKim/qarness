@@ -49,6 +49,11 @@ class DaemonPairing(Base):
         CheckConstraint('approved_epoch IS NULL OR approved_epoch >= 0', name='ck_daemon_pairing_approved_epoch'),
         CheckConstraint('epoch IS NULL OR epoch >= 1', name='ck_daemon_pairing_epoch'),
         CheckConstraint('resume_epoch IS NULL OR resume_epoch >= 1', name='ck_daemon_pairing_resume_epoch'),
+        CheckConstraint(
+            '(resume_owner_id IS NULL AND resume_epoch IS NULL)'
+            " OR (intent = 'resume' AND resume_owner_id IS NOT NULL AND resume_epoch IS NOT NULL)",
+            name='ck_daemon_pairing_resume_reference',
+        ),
         CheckConstraint('poll_interval >= 5', name='ck_daemon_pairing_poll_interval'),
         CheckConstraint('code_hash IS NULL OR octet_length(code_hash) = 32', name='ck_daemon_pairing_code_hash_length'),
         CheckConstraint(

@@ -100,6 +100,7 @@ async def _resolve_resume_reference(
     db: AsyncSession,
     *,
     instance_id: str,
+    device_id: str,
     previous_request_id: str | None,
     known_controller_id: str | None,
     known_account_ref: str | None,
@@ -110,22 +111,21 @@ async def _resolve_resume_reference(
         if parsed is None:
             return None, None
         previous = await daemon_crud.find_pairing(db, parsed)
-        if previous is None:
+        if previous is None or previous.state != 'completed' or previous.owner_id is None or previous.epoch is None:
             return None, None
-        epoch = previous.epoch if previous.state == 'completed' else None
-        return previous.owner_id, epoch
-    owner_id = None
-    if known_account_ref is not None:
+        owner_id, epoch = previous.owner_id, previous.epoch
+    else:
+        if known_controller_id != instance_id or known_account_ref is None or known_device_epoch is None:
+            return None, None
+        if not 1 <= known_device_epoch <= _REGISTRATION_EPOCH_MAX:
+            return None, None
         candidate = _parse_uuid(known_account_ref)
-        if candidate is not None and await daemon_crud.read_owner(db, candidate) is not None:
-            owner_id = candidate
-    epoch = (
-        known_device_epoch
-        if known_controller_id == instance_id
-        and known_device_epoch is not None
-        and 1 <= known_device_epoch <= _REGISTRATION_EPOCH_MAX
-        else None
-    )
+        if candidate is None:
+            return None, None
+        owner_id, epoch = candidate, known_device_epoch
+    target = await daemon_crud.read_registration(db, owner_id, epoch)
+    if target is None or target.device_id != device_id:
+        return None, None
     return owner_id, epoch
 
 
@@ -160,6 +160,7 @@ async def prepare(
         resume_owner_id, resume_epoch = await _resolve_resume_reference(
             db,
             instance_id=instance_id,
+            device_id=device_id,
             previous_request_id=previous_request_id,
             known_controller_id=known_controller_id,
             known_account_ref=known_account_ref,

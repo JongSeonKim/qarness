@@ -18,10 +18,11 @@ qarness-mock-daemon --version
 - `--device-code`는 `/v1/auth/device`에서 받은 검증 주소와 사용자 코드를 터미널에
   보이고, 기기 코드 원문으로 토큰을 폴링합니다. 폴링 간격은 응답의 `interval`에서
   시작해 `slow_down`마다 5초 늘립니다. `--resume`은 저장한 등록을
-  `known_registration`으로 다시 인증하고, 토큰 응답을 잃은 뒤에는 저장한 요청 ID를
-  `previous_request_id`로 보냅니다.
-- `token-lost` 장면은 토큰 응답을 받은 것처럼 요청을 보내되 응답을 버리고 요청 ID만
-  남깁니다. 이어서 `connect --resume`으로 같은 등록을 다시 인증합니다.
+  `known_registration`으로 다시 인증하고, 새 연결의 토큰 응답을 잃은 뒤에는 저장한
+  요청 ID를 `previous_request_id`로 보냅니다.
+- `token-lost` 장면은 토큰 응답을 받은 것처럼 요청을 보내되 응답을 버립니다. 새
+  연결이면 등록 정보를 지우고 요청 ID를 남기며, `--resume`이면 저장한 값을 그대로
+  둡니다. 이어서 `connect --resume`으로 같은 등록을 다시 인증합니다.
 - `run`은 저장한 자격으로 `session.hello`를 보내고 빈 대조·배정 요청과
   `session.heartbeat` 신호를 이어 보냅니다. 자격은 요청 헤더로만 보내며,
   `accepted: false` 응답에도 연결을 유지합니다. 끊기면 물러섰다 다시 연결하고

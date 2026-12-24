@@ -545,6 +545,35 @@ class ConnectTest(unittest.TestCase):
             self.assertNotIn('previous_request_id', state)
             self.assertEqual(state['registration']['device_epoch'], 8)
 
+    def test_browser_resume_token_loss_keeps_the_registration(self) -> None:
+        paths = profile_paths('browser-resume-lost', home=self.home)
+        device_id = '66666666-6666-4666-8666-666666666666'
+        with FakeController() as controller:
+            state = {
+                'server_origin': controller.origin,
+                'device_id': device_id,
+                'registration': {
+                    'controller_id': SAMPLES['controller_id'],
+                    'account_ref': SAMPLES['account_ref'],
+                    'device_id': device_id,
+                    'device_epoch': 8,
+                    'access_token': 'old-token',
+                    'token_type': 'Bearer',
+                    'expires_at': '2027-01-22T01:00:21.000Z',
+                },
+            }
+            write_state(paths, state)
+            controller.drop_token_response = True
+            process = self._start_connect(controller.origin, 'browser-resume-lost', '--resume')
+            try:
+                self._complete_browser_flow(controller, process)
+                code, _stdout, stderr = process.finish()
+                self.assertEqual(code, 1)
+                self.assertIn('token response was lost', stderr)
+            finally:
+                process.kill()
+            self.assertEqual(json.loads(paths.state.read_text(encoding='utf-8')), state)
+
     def test_browser_resume_revoked_clears_the_stored_registration(self) -> None:
         paths = profile_paths('browser-revoked', home=self.home)
         device_id = '44444444-4444-4444-8444-444444444444'

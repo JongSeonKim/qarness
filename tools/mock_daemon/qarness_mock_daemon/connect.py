@@ -256,10 +256,12 @@ def _save_registration(
     write_state(paths, state)
 
 
-def _lose_token_response(paths: Any, state: dict[str, Any], request_id: str) -> Never:
-    state.pop('registration', None)
-    state['previous_request_id'] = request_id
-    write_state(paths, state)
+def _lose_token_response(paths: Any, state: dict[str, Any], request_id: str, *, resume: bool) -> Never:
+    # A resume keeps the generation, so the reference it was sent with still finds the registration.
+    if not resume:
+        state.pop('registration', None)
+        state['previous_request_id'] = request_id
+        write_state(paths, state)
     raise MockDaemonError('the token response was lost; run connect --resume')
 
 
@@ -348,13 +350,13 @@ def _exchange_authorization_code(
             },
         )
     except httpx.HTTPError:
-        _lose_token_response(paths, state, request_id)
+        _lose_token_response(paths, state, request_id, resume=resume)
     if token_response.status_code != 200:
         if resume and _error_code(token_response) == 'revoked':
             _clear_revoked_registration(paths, state)
         raise _http_error('token exchange', token_response)
     if scene == 'token-lost':
-        _lose_token_response(paths, state, request_id)
+        _lose_token_response(paths, state, request_id, resume=resume)
     registration = _parse_token_response(token_response)
     _save_registration(
         paths,
@@ -379,7 +381,7 @@ def _handle_device_token_response(
 ) -> tuple[Literal['connected', 'continue', 'slow_down', 'cancelled', 'retry_after'], int | None]:
     if response.status_code == 200:
         if scene == 'token-lost':
-            _lose_token_response(paths, state, request_id)
+            _lose_token_response(paths, state, request_id, resume=resume)
         registration = _parse_token_response(response)
         _save_registration(
             paths,
@@ -446,7 +448,7 @@ def _exchange_device_code(
                 },
             )
         except httpx.HTTPError:
-            _lose_token_response(paths, state, request_id)
+            _lose_token_response(paths, state, request_id, resume=resume)
         action, retry_after = _handle_device_token_response(
             token_response,
             controller_origin=controller_origin,

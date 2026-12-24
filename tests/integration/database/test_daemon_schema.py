@@ -108,6 +108,35 @@ async def test_pairing_resume_reference_requires_a_positive_epoch(
             db.add(DaemonPairing(id=uuid4(), state='prepared', resume_epoch=0, **base))
 
 
+async def test_pairing_resume_reference_is_a_pair_on_resume_requests_only(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Reject a lone resume owner or epoch and a resume reference on another intent."""
+    now = datetime.now(UTC)
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+    base = {
+        'login_method': 'browser',
+        'device_id': 'D-pair',
+        'device_name': '모의 · Pair',
+        'os': 'macos',
+        'arch': 'arm64',
+        'checked_at': now,
+        'expires_at': now,
+        'state': 'prepared',
+    }
+    async with isolated_db.begin() as db:
+        db.add(DaemonPairing(id=uuid4(), intent='resume', **base))
+    for values in (
+        {'intent': 'resume', 'resume_owner_id': owner_id},
+        {'intent': 'resume', 'resume_epoch': 1},
+        {'intent': 'register', 'resume_owner_id': owner_id, 'resume_epoch': 1},
+    ):
+        with pytest.raises(IntegrityError):
+            async with isolated_db.begin() as db:
+                db.add(DaemonPairing(id=uuid4(), **base, **values))
+
+
 async def test_pairing_code_hashes_are_unique_when_present(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
