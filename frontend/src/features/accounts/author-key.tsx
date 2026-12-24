@@ -58,7 +58,7 @@ export function AuthorKey({
   const focusedWriteButton = useRef<HTMLButtonElement | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const { resetResult, allowClose, result } = useSecretResult(intent?.type === 'result', pendingRef)
+  const { resetResult, allowClose, onInteractOutside, result } = useSecretResult(intent?.type === 'result', pendingRef)
   const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending
 
   const open = useCallback(
@@ -300,7 +300,11 @@ export function AuthorKey({
       {status.isSuccess && tabUser() !== userId && <p>이 탭에서 다시 로그인한 뒤 키를 관리하세요.</p>}
       <Dialog open={intent !== null} onOpenChange={handleOpenChange}>
         {intent && (
-          <DialogContent onCloseAutoFocus={restoreFocus} onEscapeKeyDown={allowClose} onInteractOutside={allowClose}>
+          <DialogContent
+            onCloseAutoFocus={restoreFocus}
+            onEscapeKeyDown={allowClose}
+            onInteractOutside={onInteractOutside}
+          >
             {intent.type === 'result' ? (
               <SecretResult
                 state={result}

@@ -165,6 +165,10 @@ export function reissuePassword(userId: string, input: ReissuePassword) {
   return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
 }
 
+export function disableUser(userId: string, input: ReissuePassword) {
+  return consoleRequest<void>(`/users/${encodeURIComponent(userId)}/disable`, 'POST', input)
+}
+
 export function reactivateUser(userId: string, input: ReissuePassword) {
   return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/reactivate`, 'POST', input)
 }
