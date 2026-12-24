@@ -356,6 +356,7 @@ export function RoundRuns({
               full={full}
               hideFull={narrowCovered}
               title={panelTitle}
+              canWriteRounds={row.canWriteRounds}
               choose={(next) => void navigate({ ...runLink(row.roundNo, shown.tcKey, next, tab), replace: true })}
               changeTab={(next) =>
                 void navigate({

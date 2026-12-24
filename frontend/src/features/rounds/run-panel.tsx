@@ -1,9 +1,10 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { runDetail } from '@/api/rounds'
+import { tabUser } from '@/api/accounts'
+import { roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
@@ -20,6 +21,7 @@ import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMar
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
+import { HaltDialog, type HaltKind, type HaltNotice, type HaltTarget } from './run-halt'
 import { Reason } from './run-parts'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
@@ -42,6 +44,7 @@ export function RunPanel({
   toggleFull,
   close,
   notices,
+  canWriteRounds,
   execute,
   blocked: blockReason,
 }: {
@@ -61,11 +64,14 @@ export function RunPanel({
   close: () => void
   /** 목록이 덮였을 때 목록 대신 보이는 접수 안내다. */
   notices: ReactNode
+  /** 회차 쓰기 권한이다. */
+  canWriteRounds: boolean
   /** 끝난 최신 시도에 두는 「이 TC 실행」과 그것이 막힌 사유다. */
   execute: ReactNode
   blocked: ReactNode
 }) {
   const listed = tc.attempts.find((attempt) => attempt.attemptNo === attemptNo)!
+  const client = useQueryClient()
   const config = runDetail(user, project, roundId, listed.runId)
   const query = useQuery(config)
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
@@ -78,6 +84,62 @@ export function RunPanel({
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   const latest = attempts.at(-1)?.attemptNo === attemptNo
   const summary = ended && detail ? stepCounts(detail.steps) : ''
+  const [halt, setHalt] = useState<{ kind: HaltKind; target: HaltTarget } | null>(null)
+  const [haltNotice, setHaltNotice] = useState<HaltNotice | null>(null)
+  const focusAfter = useRef<'title' | 'notice' | 'opener' | null>(null)
+  const haltNoticeRef = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const lastRunId = useRef(attempt.runId)
+
+  useEffect(() => {
+    if (lastRunId.current === attempt.runId) return
+    lastRunId.current = attempt.runId
+    setHaltNotice(null)
+  }, [attempt.runId])
+
+  useEffect(() => {
+    if (halt) return
+    const target = focusAfter.current
+    if (!target) return
+    focusAfter.current = null
+    if (target === 'notice') (haltNoticeRef.current ?? title.current)?.focus()
+    else if (target === 'opener') {
+      const button = opener.current
+      if (button?.isConnected && !button.disabled) button.focus()
+      else title.current?.focus()
+    } else title.current?.focus()
+  }, [halt, haltNotice, title])
+
+  const reread = async () => {
+    if (tabUser() !== user) return null
+    const result = await query.refetch().catch(() => null)
+    if (tabUser() === user) {
+      void client.invalidateQueries({ queryKey: [...roundKey(user, project), 'detail'] })
+    }
+    return result?.data?.detail ?? null
+  }
+
+  const openHalt = (kind: HaltKind, button: HTMLButtonElement) => {
+    opener.current = button
+    setHalt({
+      kind,
+      target: {
+        runId: attempt.runId,
+        attemptNo: attempt.attemptNo,
+        tcKey: tc.tcKey,
+        tcName: tc.name,
+        requesterId: attempt.requesterId,
+        requesterName: attempt.requesterName,
+        deviceName: detail?.deviceName ?? null,
+      },
+    })
+  }
+  const notice = haltNotice?.runId === attempt.runId ? haltNotice : null
+  const noticeBox = notice && (
+    <Alert ref={haltNoticeRef} id="run-halt-notice" tabIndex={-1} variant={notice.tone} className="outline-none">
+      <p className="font-medium">{notice.text}</p>
+    </Alert>
+  )
 
   return (
     <>
@@ -116,6 +178,32 @@ export function RunPanel({
             ended={ended}
           />
           {!blocked && ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
+          {!blocked && canWriteRounds && attempt.status === 'waiting' && (
+            <ExecuteSlot fallback={title}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                ref={opener}
+                onClick={(event) => openHalt('cancel', event.currentTarget)}
+              >
+                실행 취소
+              </Button>
+            </ExecuteSlot>
+          )}
+          {!blocked && canWriteRounds && attempt.status === 'running' && !attempt.stop && (
+            <ExecuteSlot fallback={title}>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                ref={opener}
+                onClick={(event) => openHalt('stop', event.currentTarget)}
+              >
+                실행 중단
+              </Button>
+            </ExecuteSlot>
+          )}
         </div>
         {!blocked && ended && latest && blockReason}
         <Announcement attempt={attempt} name={tc.tcKey} />
@@ -152,11 +240,34 @@ export function RunPanel({
                 changeTab={changeTab}
                 title={title}
                 reread={() => void query.refetch()}
+                haltNotice={noticeBox}
               />
             )}
           </>
         )}
       </div>
+      {halt && (
+        <HaltDialog
+          kind={halt.kind}
+          target={halt.target}
+          user={user}
+          reread={reread}
+          close={() => {
+            focusAfter.current = 'opener'
+            setHalt(null)
+          }}
+          accepted={() => {
+            focusAfter.current = 'title'
+            setHalt(null)
+            void reread()
+          }}
+          rejected={(refused) => {
+            setHaltNotice(refused)
+            focusAfter.current = 'notice'
+            setHalt(null)
+          }}
+        />
+      )}
     </>
   )
 }
@@ -178,7 +289,7 @@ function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElemen
   )
 }
 
-/** 「이 TC 실행」이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
+/** 머리 상태 줄의 동작 버튼이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
 function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
   const slot = useRef<HTMLDivElement>(null)
   // Safari에서 버튼이 꺼지며 초점이 먼저 문서로 빠질 수 있어 직전에 초점을 둔 요소를 기억한다.
@@ -341,6 +452,7 @@ function Body({
   changeTab,
   title,
   reread,
+  haltNotice,
 }: {
   detail: RunDetail
   mine: boolean
@@ -348,6 +460,7 @@ function Body({
   changeTab: (tab: RunTab) => void
   title: RefObject<HTMLHeadingElement | null>
   reread: () => void
+  haltNotice: ReactNode
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   /** 증거 창에 연 파일이다. 창의 값은 지금 상세에서 읽는다. */
@@ -363,6 +476,7 @@ function Body({
   }
   return (
     <>
+      {haltNotice}
       <Notice detail={detail} mine={mine} />
       <Verdict detail={detail} />
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
@@ -414,7 +528,8 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
     )
   }
   if (attempt.status === 'running') {
-    if (detail.daemonConnection !== 'connected') {
+    const stop = attempt.stop
+    if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
       return (
         <Alert variant="warning">
           <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
@@ -430,6 +545,19 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
             />
           </p>
         </Alert>
+      )
+    }
+    if (stop?.phase === 'requested') return <p>PC에 중단을 요청했습니다. PC가 받으면 실행을 멈춥니다.</p>
+    if (stop?.phase === 'terminating') {
+      return <p>PC가 중단 요청을 받았습니다. 실행 프로그램이 끝났는지 확인하고 있습니다.</p>
+    }
+    if (stop?.phase === 'evidence_pending') {
+      const count = stop.pendingEvidence ?? detail.pendingEvidence ?? 0
+      return (
+        <p>
+          PC에서 실행이 끝났습니다. 증거 파일 {count}개를 올리고 있습니다. 모두 올리면 실행 상태가 「중단」으로
+          바뀝니다.
+        </p>
       )
     }
     if (detail.pendingEvidence && detail.pendingEvidence > 0) {
@@ -449,12 +577,22 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
   if (attempt.status !== 'aborted') return null
   const notice = endNotice(detail, mine)
   return (
-    <Alert>
+    <Alert variant={notice.tone ?? 'danger'}>
       <AlertTitle>{notice.title}</AlertTitle>
+      {(notice.actor != null || notice.at != null) && (
+        <p>
+          {notice.actor}
+          {notice.actor != null && notice.at != null && ' · '}
+          {notice.at && <ClockTime value={notice.at} />}
+        </p>
+      )}
+      {notice.reason && <p>사유: {notice.reason}</p>}
       {notice.what && <p>{notice.what}</p>}
-      <p>
-        <Reason text={notice.next} link={notice.link} />
-      </p>
+      {notice.next && (
+        <p>
+          <Reason text={notice.next} link={notice.link} />
+        </p>
+      )}
     </Alert>
   )
 }
@@ -497,7 +635,8 @@ function Steps({
   toggle: (stepId: string, open: boolean) => void
   open: (evidenceId: string) => void
 }) {
-  if (attemptState(detail.attempt) === 'not_started') {
+  const state = attemptState(detail.attempt)
+  if (state === 'not_started' || state === 'cancelled') {
     return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
@@ -576,7 +715,8 @@ function StepHead({ step, outcome }: { step: Step; outcome: NonNullable<Step['ou
 
 function EvidenceTab({ detail, open }: { detail: RunDetail; open: (evidenceId: string) => void }) {
   const note = (text: string) => <p className="text-muted-foreground">{text}</p>
-  if (attemptState(detail.attempt) === 'not_started') return note('TC를 시작하지 않아 증거가 없습니다.')
+  const state = attemptState(detail.attempt)
+  if (state === 'not_started' || state === 'cancelled') return note('TC를 시작하지 않아 증거가 없습니다.')
   const { status } = detail.attempt
   // 결과를 받은 뒤에는 파일을 올리는 중이어도 올라온 파일을 보인다.
   if ((status === 'waiting' || status === 'running') && !detail.steps.some((step) => step.outcome)) {

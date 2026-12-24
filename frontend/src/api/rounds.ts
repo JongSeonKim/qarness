@@ -6,10 +6,12 @@ import type {
   AddCases,
   Batch,
   BatchResult,
+  CancelWaiting,
   CasesAdded,
   ChooseProfile,
   ChosenProfile,
   ExecutionView,
+  Reason,
   ReplaceAssignees,
   RoundAssignees,
   RoundCreate,
@@ -17,6 +19,8 @@ import type {
   RoundOptions,
   RoundView,
   RunDetail,
+  StopView,
+  WaitingCancelled,
 } from './schema.gen'
 
 export const roundKey = (user: string, project: string) => ['rounds', user, project] as const
@@ -153,6 +157,26 @@ export function requestRuns(round: string, body: Batch, key: string) {
     'POST',
     body,
     AbortSignal.timeout(runTimeout),
+    key,
+  )
+}
+
+export function cancelRun(run: string, body: CancelWaiting, key: string) {
+  return consoleRequest<WaitingCancelled>(
+    `/runs/${encodeURIComponent(run)}/cancel`,
+    'POST',
+    body,
+    AbortSignal.timeout(writeTimeout),
+    key,
+  )
+}
+
+export function stopRun(run: string, body: Reason, key: string) {
+  return consoleRequest<StopView>(
+    `/runs/${encodeURIComponent(run)}/stop`,
+    'POST',
+    body,
+    AbortSignal.timeout(writeTimeout),
     key,
   )
 }

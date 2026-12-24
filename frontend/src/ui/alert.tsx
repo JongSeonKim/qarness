@@ -7,6 +7,7 @@ const alertVariants = cva('grid w-full gap-1 rounded-[10px] border px-[11px] py-
     variant: {
       danger: 'border-danger-border bg-danger text-danger-foreground',
       warning: 'border-warning-border bg-warning text-warning-foreground',
+      neutral: 'border-border bg-muted text-foreground',
     },
   },
   defaultVariants: {
