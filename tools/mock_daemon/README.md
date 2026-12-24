@@ -38,15 +38,19 @@ qarness-mock-daemon --version
   요청의 순서로 이어 보냅니다. 자격은 요청 헤더로만 보내며,
   `accepted: false` 응답에도 연결을 유지합니다. 끊기면 물러섰다 다시 연결하고
   영구 오류에서는 멈춥니다.
-- 대조(`tasks.reconcile`)와 배정 요청(`tasks.claim`)은 연결 직후와 30초마다 보냅니다. 받은
-  배정은 상태 파일에 저장하고 곧바로 시작 허가(`tasks.start`)를 요청합니다. 응답을 받지 못한 요청은
-  대조에서 서버가 본 적 없으면 같은 요청 ID로 다시 보내고, 허가했으면 기동하지 않고
-  `grant_lost`로 끝냅니다. 거절당하면 그 사유로 끝냅니다. 끝 보고(`tasks.result`,
-  `termination=not_started`)는 서버가 답할 때까지 저장해 두고 다시 보냅니다.
-- 실제 실행은 아직 없어 허가받은 작업은 `starting`으로 가진 채 멈춥니다. 작업을 가진 동안에는 새
-  작업을 받지 않습니다(`limit=0`). 서버의 Run은 `running`(시작 허가됨)에 남고 점유가 유지됩니다.
-  연결을 해제하면 점유와 Run이 그대로 남고, PC를 교체(`--replace`)하면 서버가 그 Run을 끝내고
-  점유를 풉니다. 저장한 작업은 새 등록에서 쓰지 않습니다.
+- 대조(`tasks.reconcile`)와 배정 요청(`tasks.claim`)은 연결 직후와 30초마다 보내고, 배정 요청은
+  작업이 끝날 때마다 다시 보냅니다. 가진 작업이 2개보다 적으면 `limit=1`, 아니면 `limit=0`입니다.
+  받은 배정은 상태 파일에 저장하고, 자리가 있으면 곧바로 시작 허가(`tasks.start`)를 요청합니다. 자리는
+  PC에 2개, 제공자마다 1개이며, 자리가 없는 작업은 `pc_full`·`provider_full` 대기를
+  `tasks.progress`로 알리고 자리가 나면 시작합니다.
+- 시작 허가에 응답을 받지 못한 요청은 대조에서 서버가 본 적 없으면 같은 요청 ID로 다시 보내고,
+  허가했으면 기동하지 않고 `grant_lost`로 끝냅니다. 거절당하면 그 사유로 끝냅니다(`tasks.result`,
+  `termination=not_started`).
+- 허가받은 작업은 시작 시각을 담은 `running` 진행 보고를 보내고, 3초 뒤 장면이 정한 결과를
+  `tasks.result`(`termination=confirmed`)로 보냅니다. 실제 CLI를 실행하지 않고 증거 파일도 보내지
+  않으며, 결과의 문장은 `[모의]`로 시작합니다. 끝 보고는 서버가 답할 때까지 저장해 두고 다시 보냅니다.
+- 실행 중에 연결을 해제하면 점유와 Run이 그대로 남고, PC를 교체(`--replace`)하면 서버가 그 Run을
+  끝내고 점유를 풉니다. 저장한 작업은 새 등록에서 쓰지 않습니다.
 - 상태는 `~/.qarness-mock-daemon/{profile}/state.json`, 장면은 같은 폴더의 `scene`
   파일에 둡니다. 폴더는 `0700`, 파일은 `0600`이며 임시 파일에 쓴 뒤 바꿉니다.
 - 장면은 실행 중인 `run`이 다음 신호부터 적용합니다. 이름 없이 `scene`을 실행하면 목록과
@@ -65,6 +69,15 @@ qarness-mock-daemon --version
   | `silent` | 종료 프레임 없이 끊고 100초 뒤 돌아옵니다. 장면이 그대로여도 다시 끊지 않습니다. |
   | `claim-lost` | 배정 응답을 버리고 `limit=0`으로 같은 배정을 되찾습니다. |
   | `grant-lost` | 허가 응답을 버리고 연결을 끊은 뒤, 대조에서 허가를 확인하면 `grant_lost`로 끝냅니다. |
+  | `fail` | 두 번째 단계(단계가 하나면 그 단계)를 `failed`로, 판정을 `FAIL`로 보고합니다. |
+  | `blocked` | 두 번째 단계를 `blocked`, 뒤 단계를 `not_run`, 판정을 `BLOCKED`로 보고합니다. |
+  | `cli-error` | 실행을 `failed`(`cli_error`)로 끝내고 판정을 보내지 않습니다. |
+  | `model-unconfirmed` | 실제 모델을 확인하지 못한 `PASS` 결과를 보고합니다. |
+  | `model-mismatch` | 요청과 다른 모델(`mock-other`)을 관측했다고 보고합니다. |
+  | `resend` | 끝 보고의 첫 응답을 버리고 같은 보고를 다시 보냅니다. |
+
+  `normal`은 모든 단계가 `passed`인 `PASS` 결과를 보고합니다. 결과 장면은 작업을 끝낼 때의
+  장면을 따릅니다.
 
 - Ctrl-C와 `SIGTERM`은 제어 연결을 정상 종료(WebSocket 1000)한 뒤 끝냅니다.
 - `--version`은 `mock`을 출력합니다. 프로필 기본값은 `default`이고 PC 이름은 항상

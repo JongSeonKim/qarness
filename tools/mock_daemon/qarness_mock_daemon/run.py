@@ -22,6 +22,7 @@ from websockets.sync.client import connect as ws_connect
 from qarness_mock_daemon import constants
 from qarness_mock_daemon.connect import format_contract_time, isolation_report
 from qarness_mock_daemon.errors import MockDaemonError
+from qarness_mock_daemon.execute import execute
 from qarness_mock_daemon.origin import normalize_origin
 from qarness_mock_daemon.state import (
     Assignments,
@@ -135,7 +136,8 @@ def _hello_body(scene: str, observed_at: str) -> dict[str, object]:
     }
 
 
-def _heartbeat_body(seq: int, scene: str, observed_at: str) -> dict[str, object]:
+def _heartbeat_body(seq: int, scene: str, observed_at: str, running: list[str]) -> dict[str, object]:
+    """One heartbeat; ``running`` names the provider of each task that holds a slot."""
     return {
         'heartbeat_seq': seq,
         'observed_at': observed_at,
@@ -143,10 +145,10 @@ def _heartbeat_body(seq: int, scene: str, observed_at: str) -> dict[str, object]
         'isolation_observed_at': observed_at,
         'providers': _providers(scene, observed_at),
         'capacity': {
-            'pc': {'used': 0, 'limit': constants.SLOTS_PER_OS_USER},
+            'pc': {'used': len(running), 'limit': constants.SLOTS_PER_OS_USER},
             'providers': [
-                {'provider': 'claude_code', 'used': 0, 'limit': constants.SLOTS_PER_PROVIDER},
-                {'provider': 'codex', 'used': 0, 'limit': constants.SLOTS_PER_PROVIDER},
+                {'provider': provider, 'used': running.count(provider), 'limit': constants.SLOTS_PER_PROVIDER}
+                for provider in ('claude_code', 'codex')
             ],
         },
     }
@@ -246,25 +248,121 @@ class _Tasks:
     def reconcile_and_claim(self) -> None:
         answer = self._send('tasks.reconcile', self._keys())
         self._follow(answer)
-        keys = self._keys()
-        # Nothing it may start is executed yet, so it takes no further work while it holds a task.
-        limit = 0 if keys['held'] else 1
-        result = self._send('tasks.claim', {'limit': limit} | keys)
-        if limit and read_scene(self.paths) == 'claim-lost':
-            # Throw the answer away and ask for what was assigned without asking for new work.
-            result = self._send('tasks.claim', {'limit': 0} | keys)
-        offered = result.get('assignments')
-        if not isinstance(offered, list):
-            raise _PermanentError('invalid_response', 'the controller claim response has no assignments')
-        for assignment in offered:
-            if not isinstance(assignment, dict) or not {'task_id', 'attempt_id', 'dispatch_gen', 'job_spec'} <= set(
-                assignment
-            ):
-                raise _PermanentError('invalid_response', 'the controller claim response has an invalid assignment')
-            self.assignments.keep(assignment)
+        self.claim_and_start()
+
+    def claim_and_start(self) -> None:
+        """Take new work while a slot is free, and start what may be started."""
+        while True:
+            keys = self._keys()
+            # Work waiting for a slot counts, so the daemon takes no more than it could run at once.
+            limit = 1 if len(keys['held']) < constants.SLOTS_PER_OS_USER else 0
+            result = self._send('tasks.claim', {'limit': limit} | keys)
+            if limit and read_scene(self.paths) == 'claim-lost':
+                # Throw the answer away and ask for what was assigned without asking for new work.
+                result = self._send('tasks.claim', {'limit': 0} | keys)
+            offered = result.get('assignments')
+            if not isinstance(offered, list):
+                raise _PermanentError('invalid_response', 'the controller claim response has no assignments')
+            taken = False
+            for assignment in offered:
+                required = {'task_id', 'attempt_id', 'dispatch_gen', 'job_spec'}
+                if not isinstance(assignment, dict) or not required <= set(assignment):
+                    raise _PermanentError('invalid_response', 'the controller claim response has an invalid assignment')
+                if assignment['task_id'] not in self.assignments.ids():
+                    self.assignments.keep(assignment)
+                    taken = True
+            for task_id in self.assignments.ids():
+                if self.assignments.task(task_id)['state'] == 'waiting':
+                    self._start_when_free(task_id)
+            if not taken:
+                return
+
+    def finish_due(self) -> None:
+        """Report the end of each task that has run its time, then take the next work."""
+        due = [task_id for task_id, left in self._time_left().items() if left <= 0]
+        for task_id in due:
+            self._finish(task_id)
+        if due:
+            self.claim_and_start()
+
+    def seconds_until_due(self) -> float | None:
+        return min(self._time_left().values(), default=None)
+
+    def running(self) -> list[str]:
+        """The provider of each task that holds a slot."""
+        tasks = [self.assignments.task(task_id) for task_id in self.assignments.ids()]
+        return [task['job_spec']['provider'] for task in tasks if task['state'] in ('start_pending', 'running')]
+
+    def _time_left(self) -> dict[str, float]:
+        now = datetime.now(UTC)
+        left: dict[str, float] = {}
         for task_id in self.assignments.ids():
-            if self.assignments.task(task_id)['state'] == 'waiting':
-                self._ask_to_start(task_id)
+            task = self.assignments.task(task_id)
+            if task['state'] == 'running':
+                ends = datetime.fromisoformat(task['started_at']) + timedelta(seconds=constants.EXECUTE_SECONDS)
+                left[task_id] = (ends - now).total_seconds()
+        return left
+
+    def _start_when_free(self, task_id: str) -> None:
+        """Ask to start unless the PC or the provider is full, and say which while waiting."""
+        task = self.assignments.task(task_id)
+        running = self.running()
+        full = None
+        if len(running) >= constants.SLOTS_PER_OS_USER:
+            full = 'pc_full'
+        elif running.count(task['job_spec']['provider']) >= constants.SLOTS_PER_PROVIDER:
+            full = 'provider_full'
+        if full is None:
+            self._ask_to_start(task_id)
+        elif task.get('wait_reason') != full:
+            self.assignments.update(task_id, seq=task['seq'] + 1, wait_reason=full)
+            self._progress(task_id, stage='prepare', wait_reason=full)
+
+    def _progress(self, task_id: str, *, stage: str, **said: object) -> None:
+        task = self.assignments.task(task_id)
+        body: dict[str, object] = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'seq': task['seq'],
+            'state': task['state'],
+            'stage': stage,
+            'producer': 'daemon',
+            'observed_at': _now_text(),
+        } | said
+        try:
+            self._send('tasks.progress', body)
+        except _PermanentError as exc:
+            if exc.code != 'stale_dispatch':
+                raise
+            self.assignments.drop(task_id)
+
+    def _finish(self, task_id: str) -> None:
+        """Store the one end report of a task that ran, then send it."""
+        task = self.assignments.task(task_id)
+        spec = task['job_spec']
+        outcome = execute(spec, read_scene(self.paths))
+        result = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'seq': task['seq'] + 1,
+            'state': outcome.state,
+            'stage': 'execute',
+            'producer': spec['provider'],
+            'observed_at': _now_text(),
+            'role': 'exec',
+            'started_at': task['started_at'],
+            'termination': 'confirmed',
+            'reason': outcome.reason,
+            'requested_model': spec['requested_model'],
+            'observed_model': outcome.observed_model,
+            'model_source': outcome.model_source,
+            'applied_config_version': spec['config_version'],
+            'output': outcome.output,
+        }
+        self.assignments.update(task_id, state=outcome.state, seq=result['seq'], result=result)
+        self._report(task_id)
 
     def _send(self, op: str, body: dict[str, object], *, request_id: str | None = None) -> dict[str, object]:
         payload = _request_payload(
@@ -333,8 +431,14 @@ class _Tasks:
         granted = answer.get('granted')
         reason = answer.get('reason')
         if granted is True:
-            # Execution is not implemented yet, so the task stays about to start.
-            self.assignments.update(task_id, state='starting', seq=task['seq'] + 1)
+            started_at = _now_text()
+            self.assignments.update(task_id, state='running', seq=task['seq'] + 1, started_at=started_at)
+            self._progress(
+                task_id,
+                stage='execute',
+                started_at=started_at,
+                applied_config_version=task['job_spec']['config_version'],
+            )
         elif granted is False and isinstance(reason, str):
             ends = {'canceled': ('canceled', 'cancel'), 'already_granted': ('failed', 'grant_lost')}
             state, reported = ends.get(reason, ('rejected', reason))
@@ -369,8 +473,12 @@ class _Tasks:
 
     def _report(self, task_id: str) -> None:
         """Send the stored end report until the controller has answered it."""
+        result = self.assignments.task(task_id)['result']
         try:
-            self._send('tasks.result', self.assignments.task(task_id)['result'])
+            if read_scene(self.paths) == 'resend':
+                # Throw the acceptance away and send the same report again.
+                self._send('tasks.result', result)
+            self._send('tasks.result', result)
         except _PermanentError as exc:
             if exc.code not in ('stale_dispatch', 'result_conflict'):
                 raise
@@ -497,6 +605,7 @@ def _run_session(
 ) -> None:
     session_id = _negotiate(request, registration, paths)
     heartbeat_seq = 0
+    tasks = _Tasks(request, registration, session_id, paths, assignments)
 
     def heartbeat() -> None:
         nonlocal heartbeat_seq
@@ -506,7 +615,7 @@ def _run_session(
         heartbeat_seq += 1
         payload = _request_payload(
             op='session.heartbeat',
-            body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
+            body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene), tasks.running()),
             registration=registration,
             session_id=session_id,
             protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
@@ -517,7 +626,6 @@ def _run_session(
     # connection counts as working once all of them are answered.
     heartbeat()
     next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
-    tasks = _Tasks(request, registration, session_id, paths, assignments)
     tasks.reconcile_and_claim()
     next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
     on_acknowledged()
@@ -529,7 +637,11 @@ def _run_session(
         if time.monotonic() >= next_reconcile:
             tasks.reconcile_and_claim()
             next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
+        tasks.finish_due()
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
+        due = tasks.seconds_until_due()
+        if due is not None:
+            remaining = min(remaining, due)
         if remaining > 0:
             pause(remaining)
 

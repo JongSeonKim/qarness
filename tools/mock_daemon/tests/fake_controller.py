@@ -89,7 +89,7 @@ def control_response(payload: dict[str, Any]) -> dict[str, Any]:
         envelope.update({'ok': True, 'body': {'decisions': decisions, 'missing': []}})
     elif op == 'tasks.start':
         envelope.update({'ok': True, 'body': {'granted': True}})
-    elif op == 'tasks.result':
+    elif op in ('tasks.progress', 'tasks.result'):
         accepted = {key: payload['body'][key] for key in ('task_id', 'attempt_id', 'dispatch_gen', 'seq')}
         envelope.update({'ok': True, 'body': accepted})
     elif op == 'tasks.claim':

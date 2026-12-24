@@ -52,6 +52,12 @@ def _held(assignment: dict[str, Any], state: str, seq: int) -> dict[str, Any]:
     }
 
 
+def _two_steps(task_id: str) -> dict[str, Any]:
+    """An offer of the example's task with its two steps, under its own names."""
+    assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
+    return assignment | {'task_id': task_id, 'attempt_id': f'{task_id}-A'}
+
+
 def _registration(origin: str) -> dict[str, Any]:
     return {
         'controller_id': _HELLO_SAMPLES['controller_id'],
@@ -409,10 +415,11 @@ class RunTest(unittest.TestCase):
         self.assertEqual(first['body'], lost['request']['body'])
         self.assertEqual(second['body'], restore['request']['body'])
         self.assertEqual([p['body'] for p in starts], [start['body']])
+        # A slot is still free, so new work is asked for.
         holding = {
-            'limit': 0,
+            'limit': 1,
             'held_task_ids': [assignment['task_id']],
-            'held': [_held(assignment, 'starting', 3)],
+            'held': [_held(assignment, 'running', 3)],
         }
         self.assertEqual(third['body'], holding)
         self.assertEqual(restarted['body'], holding)
@@ -541,6 +548,90 @@ class RunTest(unittest.TestCase):
             claim = self._requests(controller, 'tasks.claim', 1)[0]
 
         self.assertEqual(claim['body'], {'limit': 1, 'held_task_ids': [], 'held': []})
+
+    def _work(self, controller: FakeController, tasks: int, *, scene: str = 'normal') -> list[dict[str, Any]]:
+        """Hand out this many two-step tasks as they are asked for, until each is reported."""
+        offered = [_two_steps(f'T{number}') for number in range(1, tasks + 1)]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            return 200, answer
+
+        controller.control_handler = handler
+        self._write_profile(controller.origin, scene=scene)
+        self._requests(controller, 'tasks.result', tasks * (2 if scene == 'resend' else 1))
+        return list(controller.control_requests)
+
+    def test_each_scene_reports_its_own_end(self) -> None:
+        """Run a task to the end its scene names, after saying that it started."""
+        ends = {
+            'normal': ('succeeded', 'PASS', ['passed', 'passed'], 'mock-exec'),
+            'fail': ('succeeded', 'FAIL', ['passed', 'failed'], 'mock-exec'),
+            'blocked': ('succeeded', 'BLOCKED', ['passed', 'blocked'], 'mock-exec'),
+            'cli-error': ('failed', None, [], None),
+            'model-unconfirmed': ('succeeded', 'PASS', ['passed', 'passed'], None),
+            'model-mismatch': ('succeeded', 'PASS', ['passed', 'passed'], 'mock-other'),
+        }
+        for scene, (state, verdict, statuses, model) in ends.items():
+            with (
+                self.subTest(scene=scene),
+                FakeController() as controller,
+                patch.object(constants, 'EXECUTE_SECONDS', 0),
+            ):
+                requests = self._work(controller, 1, scene=scene)
+                started = next(p['body'] for p in requests if p['op'] == 'tasks.progress')
+                result = next(p['body'] for p in requests if p['op'] == 'tasks.result')
+
+                self.assertEqual((started['state'], started['seq'], result['seq']), ('running', 3, 4))
+                self.assertEqual(result['started_at'], started['started_at'])
+                self.assertEqual((result['state'], result['termination']), (state, 'confirmed'))
+                self.assertEqual(result['observed_model'], model)
+                self.assertEqual(result['model_source'], 'provider_event' if model else 'unconfirmed')
+                output = result['output']
+                self.assertEqual(output.get('verdict'), verdict)
+                self.assertEqual([step['status'] for step in output.get('steps', [])], statuses)
+                for text in [output['summary'], *(s['observed'] for s in output['steps'])] if output else []:
+                    self.assertTrue(text.startswith('[모의]'), text)
+                self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_tasks_follow_one_another_as_slots_free(self) -> None:
+        """Run one task per provider, hold one more, and take the next when one ends."""
+        with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0.1):
+            requests = self._work(controller, 3)
+
+        steps = [
+            (p['op'].removeprefix('tasks.'), p['body']['task_id'], p['body'].get('wait_reason'))
+            for p in requests
+            if p['op'] in ('tasks.start', 'tasks.progress', 'tasks.result')
+        ]
+        self.assertEqual(
+            steps,
+            [
+                ('start', 'T1', None),
+                ('progress', 'T1', None),
+                ('progress', 'T2', 'provider_full'),
+                ('result', 'T1', None),
+                ('start', 'T2', None),
+                ('progress', 'T2', None),
+                ('progress', 'T3', 'provider_full'),
+                ('result', 'T2', None),
+                ('start', 'T3', None),
+                ('progress', 'T3', None),
+                ('result', 'T3', None),
+            ],
+        )
+        limits = [p['body']['limit'] for p in requests if p['op'] == 'tasks.claim' and p['body']['held']]
+        self.assertIn(0, limits)
+
+    def test_resend_scene_sends_the_accepted_result_again(self) -> None:
+        """Send the same end report twice."""
+        with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
+            requests = self._work(controller, 1, scene='resend')
+
+        first, second = [p['body'] for p in requests if p['op'] == 'tasks.result']
+        self.assertEqual(first, second)
 
     def test_run_requires_a_stored_registration(self) -> None:
         """Refuse to run when the profile has no stored registration."""
