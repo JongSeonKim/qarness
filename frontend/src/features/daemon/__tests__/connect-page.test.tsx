@@ -273,7 +273,7 @@ test.each([
   expect(approve).toBeVisible()
   expect(cancel).toBeVisible()
   expect(screen.getByText('모의 · default')).toBeVisible()
-  expect(screen.getByText('macos · arm64')).toBeVisible()
+  expect(screen.getByText('macOS · arm64')).toBeVisible()
   expect(screen.getByText('로그인한 계정')).toBeVisible()
   expect(screen.getByText(user.email)).toBeVisible()
   expect(screen.getByText(/까지 승인할 수 있습니다/)).toBeVisible()
@@ -466,6 +466,22 @@ test('승인 직전 PC가 바뀌면 다시 읽은 확인 화면 위에 안내를
   expect(approvals[1]).toEqual({ expectedGeneration: 4 })
   await waitFor(() => expect(forms).toHaveLength(1))
   expect(forms.at(0)?.fields).toEqual({ state: 'after-reload', code: 'new-code' })
+})
+
+test('승인 직전 PC가 바뀌었는데 다시 읽지 못하면 바뀌었다고 알리지 않고 오류를 보인다', async () => {
+  let reads = 0
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      return reads === 1 ? HttpResponse.json(prompt({ generation: 3 })) : HttpResponse.error()
+    }),
+    http.post(`${pairingPath}/approve`, () => refusal('STALE_GENERATION', 409)),
+  )
+  const { input } = showRoute(`/daemon/connect?request=${requestId}`)
+
+  await input.click(await screen.findByRole('button', { name: '연결' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다')
+  expect(screen.queryByText(/연결된 PC가 바뀌었습니다/)).not.toBeInTheDocument()
 })
 
 test('이미 처리한 요청을 승인하면 실패로 보이지 않고 다시 읽은 결과를 보인다', async () => {
@@ -865,29 +881,63 @@ test('다른 계정의 PC를 다시 로그인시키려는 요청은 계정 안�
   expect(screen.getByText(/지금 owner@example\.org 계정으로 로그인했습니다/)).toBeVisible()
 })
 
-test('이 화면이 다루지 않는 다른 PC 교체 확인 요청은 승인 버튼 없이 취소만 둔다', async () => {
-  const forms = captureForms()
-  const view = prompt({
-    kind: 'replacement',
-    replaces: 'other_device',
-    previousDevice: previousDevice('QA-MacBook'),
-  })
-  server.use(
-    http.get(pairingPath, () => HttpResponse.json(view)),
-    http.post(`${pairingPath}/cancel`, () =>
-      HttpResponse.json({
-        phase: 'cancelled',
-        callback: { action: callbackAction, fields: { state: 'unsupported-state', error: 'access_denied' } },
+test.each([
+  { replaces: 'other_device' as const, approve: '바꾸기', turnOff: true, connection: 'connected' as const },
+  { replaces: 'same_device' as const, approve: '다시 등록', turnOff: false, connection: 'connected' as const },
+  { replaces: 'disconnected' as const, approve: '연결', turnOff: false, connection: 'disconnected' as const },
+])(
+  '교체($replaces)는 종료·인계할 작업 수를 보이고 이전 PC를 끄라는 안내는 다른 PC에만 둔다',
+  async ({ replaces, approve, turnOff, connection }) => {
+    const approvals: unknown[] = []
+    server.use(
+      http.get(pairingPath, () =>
+        HttpResponse.json(
+          prompt({
+            kind: 'replacement',
+            replaces,
+            generation: 4,
+            previousDevice: previousDevice('QA-MacBook', connection),
+            running: 2,
+            reviewing: 1,
+            waiting: 3,
+            waitingReview: 1,
+          }),
+        ),
+      ),
+      http.post(`${pairingPath}/approve`, async ({ request }) => {
+        approvals.push(await request.json())
+        return HttpResponse.json({ phase: 'approved', callback: null })
       }),
+    )
+    const { input } = showRoute(`/daemon/connect?request=${requestId}`)
+    const button = await screen.findByRole('button', { name: approve })
+    expect(screen.getByText(/진행 중인 작업 3건/)).toHaveTextContent(/계속 돌 수/)
+    expect(screen.getByText(/시작 전 작업 4건/)).toBeVisible()
+    expect(screen.queryAllByText(/이전 PC를 끄세요/).length > 0).toBe(turnOff)
+    expect(screen.queryAllByText(/끊깁니다/).length > 0).toBe(turnOff)
+
+    await input.click(button)
+    await waitFor(() => expect(approvals).toEqual([{ expectedGeneration: 4 }]))
+  },
+)
+
+test('다른 PC로 바꿀 때 작업이 없으면 작업 줄은 숨기고 이전 PC를 끄라고 알린다', async () => {
+  server.use(
+    http.get(pairingPath, () =>
+      HttpResponse.json(
+        prompt({
+          kind: 'replacement',
+          replaces: 'other_device',
+          generation: 1,
+          previousDevice: previousDevice('QA-MacBook'),
+        }),
+      ),
     ),
   )
   showRoute(`/daemon/connect?request=${requestId}`)
-  expect(await screen.findByText('모의 · default')).toBeVisible()
-  expect(screen.queryByRole('button', { name: '연결' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '다시 등록' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '바꾸기' })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: '취소' }))
-  await waitFor(() => expect(forms).toHaveLength(1))
+  expect(await screen.findByRole('heading', { name: '이전 PC QA-MacBook' })).toBeVisible()
+  expect(screen.queryByText(/작업 \d+건/)).not.toBeInTheDocument()
+  expect(screen.getByText(/이전 PC를 끄세요/)).toBeVisible()
 })
 
 test('다시 로그인 확인 화면은 읽은 세대로 승인하고 콜백이 없으면 폼 없이 바로 상태를 다시 읽는다', async () => {

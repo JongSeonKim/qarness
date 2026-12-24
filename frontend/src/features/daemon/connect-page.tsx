@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AccountError, isSessionFailure } from '@/api/accounts'
 import { approvePairing, cancelPairing, pairingQuery } from '@/api/daemon'
 import type { ApprovalCallback, ApprovalProgress, ApprovalPrompt, CurrentUser } from '@/api/schema.gen'
+import { hostLabel } from '@/domain/environment'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
@@ -15,7 +16,6 @@ import {
   actionFailedMessage,
   cancelledCopy,
   confirmationCopy,
-  confirmationMode,
   conflictCopy,
   endingWork,
   failedCopy,
@@ -46,9 +46,7 @@ function Device({ name, os, arch }: { name: string; os: string; arch: string }) 
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <p className="text-[22px] leading-[30px] font-semibold [overflow-wrap:anywhere]">{name}</p>
-      <p className="text-muted-foreground text-sm leading-5 [overflow-wrap:anywhere]">
-        {os} · {arch}
-      </p>
+      <p className="text-muted-foreground text-sm leading-5 [overflow-wrap:anywhere]">{hostLabel(os, arch)}</p>
     </div>
   )
 }
@@ -151,6 +149,7 @@ export function ConnectPage({
     focusAfterAction.current = true
     setBusy(true)
     setActionError(null)
+    setChanged(false)
     try {
       const result =
         kind === 'approve'
@@ -175,8 +174,9 @@ export function ConnectPage({
         return
       }
       if (caught instanceof AccountError && caught.code === 'STALE_GENERATION') {
-        await refetch()
-        setChanged(true)
+        // 다시 읽은 내용 위에서만 바뀌었다고 알린다. 못 읽었으면 화면은 옛 PC의 것이다.
+        if ((await refetch()).isSuccess) setChanged(true)
+        else setActionError(actionFailedMessage)
         return
       }
       if (
@@ -330,10 +330,6 @@ function PromptView({
   onAction: (kind: 'approve' | 'cancel', generation?: number) => Promise<void>
 }) {
   const copy = confirmationCopy(prompt)
-  const mode = confirmationMode(prompt)
-  const unsupported = mode === 'unsupported'
-  const ending = endingWork(prompt)
-  const waiting = waitingWork(prompt)
   return (
     <>
       {changed && <Alert variant="warning">연결된 PC가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.</Alert>}
@@ -348,27 +344,8 @@ function PromptView({
           <dd className="text-sm leading-5 [overflow-wrap:anywhere]">{user.email}</dd>
         </div>
       </dl>
-      {mode === 'resume' && <p>같은 PC의 로그인을 새로 합니다. 진행 중인 작업과 기록은 그대로입니다.</p>}
-      {(mode === 'same_device' || mode === 'disconnected') && (
-        <section className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-base leading-6 font-semibold">
-            {mode === 'same_device' ? '등록된 PC' : `이전 PC ${previousDeviceName(prompt.previousDevice)}`}
-          </h2>
-          <p>
-            {mode === 'same_device'
-              ? '이 PC는 이미 등록돼 있습니다. 연결하면 다시 등록합니다.'
-              : '이전 연결은 이미 끝났습니다.'}
-          </p>
-          {ending > 0 && (
-            <p>
-              진행 중인 작업 {ending}건은 회차에서 「기기 교체」 사유의 중단으로 기록됩니다. PC에서는 계속 돌 수
-              있습니다.
-            </p>
-          )}
-          {waiting > 0 && <p>시작 전 작업 {waiting}건은 새 연결이 이어받습니다.</p>}
-          <p>등록된 증거는 남습니다.</p>
-        </section>
-      )}
+      {prompt.kind === 'resume' && <p>같은 PC의 로그인을 새로 합니다. 진행 중인 작업과 기록은 그대로입니다.</p>}
+      {prompt.replaces && <ReplacementImpact prompt={prompt} replaces={prompt.replaces} />}
       <p className="text-muted-foreground text-xs leading-4">
         <ClockTime value={prompt.expiresAt} />
         까지 승인할 수 있습니다.
@@ -379,16 +356,14 @@ function PromptView({
         ))}
       </ul>
       <div className="flex flex-wrap items-center gap-2">
-        {!unsupported && (
-          <Button
-            type="button"
-            aria-disabled={busy}
-            className={lockedButtonClass}
-            onClick={() => void onAction('approve', prompt.generation)}
-          >
-            {copy.approve}
-          </Button>
-        )}
+        <Button
+          type="button"
+          aria-disabled={busy}
+          className={lockedButtonClass}
+          onClick={() => void onAction('approve', prompt.generation)}
+        >
+          {copy.approve}
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -400,6 +375,41 @@ function PromptView({
         </Button>
       </div>
     </>
+  )
+}
+
+/** 교체하면 이전 연결과 그 작업이 어떻게 되는지다. 이전 PC를 끄라는 안내는 다른 PC일 때만 한다. */
+function ReplacementImpact({
+  prompt,
+  replaces,
+}: {
+  prompt: ApprovalPrompt
+  replaces: NonNullable<ApprovalPrompt['replaces']>
+}) {
+  const other = replaces === 'other_device'
+  const previous = `이전 PC ${previousDeviceName(prompt.previousDevice)}`
+  const ending = endingWork(prompt)
+  const waiting = waitingWork(prompt)
+  const lead = {
+    other_device: '새 PC의 연결이 끝나면 이전 PC의 연결이 끊깁니다.',
+    same_device: '이 PC는 이미 등록돼 있습니다. 연결하면 다시 등록합니다.',
+    disconnected: '이전 연결은 이미 끝났습니다.',
+  }[replaces]
+  return (
+    <section className="flex min-w-0 flex-col gap-2">
+      <h2 className="text-base leading-6 font-semibold [overflow-wrap:anywhere]">
+        {replaces === 'same_device' ? '등록된 PC' : previous}
+      </h2>
+      <p>{lead}</p>
+      {ending > 0 && (
+        <p>
+          진행 중인 작업 {ending}건은 회차에서 「기기 교체」 사유의 중단으로 기록됩니다.{' '}
+          {other ? '이전 PC에서는 계속 돌 수 있으니 바꾼 뒤 이전 PC를 끄세요.' : 'PC에서는 계속 돌 수 있습니다.'}
+        </p>
+      )}
+      {waiting > 0 && <p>시작 전 작업 {waiting}건은 새 연결이 이어받습니다.</p>}
+      <p>{other && ending === 0 && '바꾼 뒤 이전 PC를 끄세요. '}등록된 증거는 남습니다.</p>
+    </section>
   )
 }
 

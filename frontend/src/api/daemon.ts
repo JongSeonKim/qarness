@@ -13,6 +13,7 @@ import type {
   PairingRef,
   ProfileSaved,
   ProviderChange,
+  Revoke,
   UpdateProfile,
 } from './schema.gen'
 
@@ -59,6 +60,10 @@ export function archiveProfile(profileId: string, body: ArchiveProfile, key: str
 
 export function changeProvider(provider: string, body: ProviderChange, key: string) {
   return settingsWrite<void>(`/me/daemon/providers/${encodeURIComponent(provider)}`, 'PUT', body, key)
+}
+
+export function revokeDevice(body: Revoke) {
+  return consoleRequest<void>('/me/daemon/revoke', 'POST', body, AbortSignal.timeout(environmentTimeout))
 }
 
 const pairingPath = (id: string) => `/daemon/pairings/${encodeURIComponent(id)}`
