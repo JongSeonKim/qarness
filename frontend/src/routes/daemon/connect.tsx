@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 
 import { currentSessionUserId, useSession } from '@/app/session'
+import { CodeEntry } from '@/features/daemon/code-entry'
 import { ConnectPage } from '@/features/daemon/connect-page'
 
 interface ConnectSearch {
@@ -16,17 +17,31 @@ export const Route = createFileRoute('/daemon/connect')({
     const client = useQueryClient()
     const { query, refresh, reload } = useSession()
     const { request } = Route.useSearch()
+    const navigate = Route.useNavigate()
     if (query.data?.state !== 'full') return null
+    const { user } = query.data
+    const reloadUserId = async () => {
+      await reload()
+      return currentSessionUserId(client)
+    }
+    if (!request) {
+      return (
+        <CodeEntry
+          key={user.id}
+          user={user}
+          refresh={refresh}
+          reload={reloadUserId}
+          onOpen={(pairingId) => navigate({ search: { request: pairingId } })}
+        />
+      )
+    }
     return (
       <ConnectPage
-        key={`${query.data.user.id}:${request ?? ''}`}
-        user={query.data.user}
+        key={`${user.id}:${request}`}
+        user={user}
         request={request}
         refresh={refresh}
-        reload={async () => {
-          await reload()
-          return currentSessionUserId(client)
-        }}
+        reload={reloadUserId}
       />
     )
   },

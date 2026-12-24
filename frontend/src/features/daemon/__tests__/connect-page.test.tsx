@@ -279,21 +279,6 @@ test('연결 화면의 로그인 화면을 둔 채 다른 탭에서 로그인하
   expect(tabUser()).toBe(user.id)
 })
 
-test('요청 ID가 없는 주소는 조회하지 않고 찾을 수 없음과 PC에서 다시 시작하라는 안내만 보인다', async () => {
-  let reads = 0
-  server.use(
-    http.get(endpoint('/daemon/pairings/:id'), () => {
-      reads += 1
-      return HttpResponse.json(prompt())
-    }),
-  )
-  showRoute('/daemon/connect')
-  expect(await screen.findByText('연결 요청을 찾을 수 없습니다')).toBeVisible()
-  expect(screen.getByText('코드를 확인하거나 PC에서 다시 시작하세요.')).toBeVisible()
-  expect(screen.queryByRole('link', { name: '코드 입력' })).not.toBeInTheDocument()
-  expect(reads).toBe(0)
-})
-
 test.each([
   {
     label: '처음 연결',
@@ -957,7 +942,10 @@ test('404 요청과 기한 경과와 다른 PC 등록은 상태별 안내와 동
   const first = showRoute(`/daemon/connect?request=${requestId}`)
   expect(await screen.findByText('연결 요청을 찾을 수 없습니다')).toBeVisible()
   expect(screen.getByText('코드를 확인하거나 PC에서 다시 시작하세요.')).toBeVisible()
-  expect(screen.queryByRole('link', { name: '코드 입력' })).not.toBeInTheDocument()
+  await first.input.click(screen.getByRole('link', { name: '코드 입력' }))
+  expect(await screen.findByRole('textbox', { name: '기기 코드' })).toHaveValue('')
+  expect(first.router.state.location.pathname).toBe('/daemon/connect')
+  expect(first.router.state.location.searchStr).toBe('')
   first.view.unmount()
 
   server.use(
@@ -1056,36 +1044,95 @@ test('다른 계정의 PC를 다시 로그인시키려는 요청은 계정 안�
   )
   showRoute(`/daemon/connect?request=${requestId}`)
   expect(await screen.findByText('다른 계정의 PC입니다')).toBeVisible()
-  expect(screen.getByText(/지금 owner@example\.org 계정입니다/)).toBeVisible()
+  expect(screen.getByText(/지금 owner@example\.org 계정으로 로그인했습니다/)).toBeVisible()
 })
 
-test('이 화면이 다루지 않는 다시 로그인과 다른 PC 교체 확인 요청은 승인 버튼 없이 취소만 둔다', async () => {
+test('이 화면이 다루지 않는 다른 PC 교체 확인 요청은 승인 버튼 없이 취소만 둔다', async () => {
   const forms = captureForms()
   try {
-    for (const view of [
-      prompt({ kind: 'resume' }),
-      prompt({ kind: 'replacement', replaces: 'other_device', previousDevice: previousDevice('QA-MacBook') }),
-    ]) {
-      cleanup()
-      sessionStorage.clear()
-      forms.forms.length = 0
-      server.use(
-        http.get(pairingPath, () => HttpResponse.json(view)),
-        http.post(`${pairingPath}/cancel`, () =>
-          HttpResponse.json({
-            phase: 'cancelled',
-            callback: { action: callbackAction, fields: { state: 'unsupported-state', error: 'access_denied' } },
-          }),
-        ),
-      )
-      showRoute(`/daemon/connect?request=${requestId}`)
-      expect(await screen.findByText('모의 · default')).toBeVisible()
-      expect(screen.queryByRole('button', { name: '연결' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: '다시 등록' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: '바꾸기' })).not.toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: '취소' }))
-      await waitFor(() => expect(forms.forms).toHaveLength(1))
-    }
+    const view = prompt({
+      kind: 'replacement',
+      replaces: 'other_device',
+      previousDevice: previousDevice('QA-MacBook'),
+    })
+    server.use(
+      http.get(pairingPath, () => HttpResponse.json(view)),
+      http.post(`${pairingPath}/cancel`, () =>
+        HttpResponse.json({
+          phase: 'cancelled',
+          callback: { action: callbackAction, fields: { state: 'unsupported-state', error: 'access_denied' } },
+        }),
+      ),
+    )
+    showRoute(`/daemon/connect?request=${requestId}`)
+    expect(await screen.findByText('모의 · default')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '연결' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '다시 등록' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '바꾸기' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(forms.forms).toHaveLength(1))
+  } finally {
+    forms.restore()
+  }
+})
+
+test('다시 로그인 확인 화면은 읽은 세대로 승인하고 콜백이 없으면 폼 없이 바로 상태를 다시 읽는다', async () => {
+  const forms = captureForms()
+  let approved = false
+  let reads = 0
+  const bodies: unknown[] = []
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      return HttpResponse.json(approved ? progress({ kind: 'resume' }) : prompt({ kind: 'resume', generation: 3 }))
+    }),
+    http.post(`${pairingPath}/approve`, async ({ request }) => {
+      bodies.push(await request.json())
+      approved = true
+      return HttpResponse.json({ phase: 'approved', callback: null })
+    }),
+  )
+  try {
+    const { input } = showRoute(`/daemon/connect?request=${requestId}`)
+    expect(await screen.findByText('이 PC에 다시 로그인할까요?')).toBeVisible()
+    expect(screen.getByText('같은 PC의 로그인을 새로 합니다. 진행 중인 작업과 기록은 그대로입니다.')).toBeVisible()
+    expect(screen.getByRole('button', { name: '취소' })).toBeVisible()
+    await input.click(screen.getByRole('button', { name: '다시 로그인' }))
+    expect(await screen.findByText('PC가 연결을 마무리하고 있습니다')).toBeVisible()
+    expect(bodies).toEqual([{ expectedGeneration: 3 }])
+    expect(reads).toBe(2)
+    expect(forms.forms).toHaveLength(0)
+  } finally {
+    forms.restore()
+  }
+})
+
+test.each([
+  { view: prompt(), button: '취소' },
+  {
+    view: {
+      phase: 'resume_unavailable',
+      reason: 'revoked',
+      name: '모의 · default',
+      expiresAt: '2026-12-24T14:00:00.000Z',
+    } satisfies ApprovalUnavailable,
+    button: '닫기',
+  },
+])('콜백이 없는 $button 응답은 폼 없이 취소 결과를 다시 읽는다', async ({ view, button }) => {
+  const forms = captureForms()
+  let closed = false
+  server.use(
+    http.get(pairingPath, () => HttpResponse.json(closed ? cancelled() : view)),
+    http.post(`${pairingPath}/cancel`, () => {
+      closed = true
+      return HttpResponse.json({ phase: 'cancelled', callback: null })
+    }),
+  )
+  try {
+    const { input } = showRoute(`/daemon/connect?request=${requestId}`)
+    await input.click(await screen.findByRole('button', { name: button }))
+    expect(await screen.findByText('연결을 취소했습니다')).toBeVisible()
+    expect(forms.forms).toHaveLength(0)
   } finally {
     forms.restore()
   }
@@ -1135,7 +1182,7 @@ test.each([
     phase: 'approved' as const,
     view: progress(),
     title: 'PC가 연결을 마무리하고 있습니다',
-    body: '따로 할 일은 없습니다.',
+    body: '모의 · default · 따로 할 일은 없습니다.',
     links: [],
   },
   {
