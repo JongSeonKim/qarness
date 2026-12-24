@@ -97,11 +97,8 @@ class RawControlEnvelope:
 
 @dataclass(frozen=True, slots=True)
 class ParsedControlRequest:
-    protocol_version: int
     op: str
     request_id: str
-    device_id: str
-    device_epoch: int
     session_id: str | None
     body: ControlMessage
 
@@ -530,11 +527,8 @@ def validate_control_request(envelope: RawControlEnvelope) -> ParsedControlReque
     except ValidationError, ValueError, TypeError, RecursionError:
         raise InvalidMessageError from None
     return ParsedControlRequest(
-        protocol_version=_PROTOCOL_VERSION,
         op=envelope.op,
         request_id=envelope.request_id,
-        device_id=envelope.device_id,
-        device_epoch=envelope.device_epoch,
         session_id=session_id,
         body=body,
     )

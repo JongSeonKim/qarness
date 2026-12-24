@@ -111,7 +111,6 @@ class LockedControlCredential:
 class SessionSnapshot:
     session_id: str
     capabilities: tuple[str, ...]
-    compatible: bool
     closed_at: datetime | None
 
 

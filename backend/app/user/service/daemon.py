@@ -1158,7 +1158,6 @@ async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> 
     return daemon_domain.SessionSnapshot(
         session_id=row.session_id,
         capabilities=tuple(row.capabilities),
-        compatible=row.compatible,
         closed_at=row.closed_at,
     )
 
