@@ -85,10 +85,13 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
                 Job.wait_reason,
                 # What the PC reports of the offer it holds now.
                 Assignment.wait_reason.label('offer_wait_reason'),
+                # As frozen for the attempt at acceptance.
+                RunProfile.snapshot['provider'].astext.label('tc_provider'),
             )
             .join(Run, Run.case_id == RoundCase.id)
             .join(Snapshot, Snapshot.id == Run.snapshot_id)
             .join(Job, _TC_JOB)
+            .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
             .outerjoin(Closure, Closure.run_id == Run.id)
             .outerjoin(Launch, Launch.job_id == Job.id)
             .outerjoin(Assignment, and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None)))

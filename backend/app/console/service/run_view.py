@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
-    from backend.app.console.schema.runs import RunAbortCause, TcWaitReason
+    from backend.app.console.schema.runs import Provider, RunAbortCause, TcWaitReason
     from backend.database import AsyncSession
 
 # Registered evidence, stopping, cleanup and review are not recorded yet. Until they are, the fields that say them
@@ -60,6 +60,8 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         if reason is not None:
             # The work of a TC never waits for the reasons only a review has.
             shown.wait_reason = cast('TcWaitReason', reason)
+        if reason == 'not_ready':
+            shown.wait_provider = cast('Provider', item.tc_provider)
     return shown
 
 

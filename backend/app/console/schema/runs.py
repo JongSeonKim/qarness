@@ -109,6 +109,7 @@ class Attempt(WireOutput):
     version: int
     wait_reason: TcWaitReason | SkipJsonSchema[None] = None
     wait_device_name: str | SkipJsonSchema[None] = None
+    wait_provider: Provider | SkipJsonSchema[None] = None
     stop: StopView | SkipJsonSchema[None] = None
     review_state: ReviewState | SkipJsonSchema[None] = None
     latest_completed_review: ReviewConclusion | None = None

@@ -1218,6 +1218,8 @@ export interface components {
             waitReason?: components["schemas"]["TcWaitReason"];
             /** Waitdevicename */
             waitDeviceName?: string;
+            /** Waitprovider */
+            waitProvider?: components["schemas"]["Provider"];
             /** Stop */
             stop?: components["schemas"]["StopView"];
             /** Reviewstate */

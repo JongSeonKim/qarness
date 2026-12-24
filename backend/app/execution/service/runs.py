@@ -48,6 +48,8 @@ class Attempt:
     wait_reason: str | None
     # What that PC reports it is waiting for.
     offer_wait_reason: str | None
+    # The provider of the TC profile the attempt was accepted with.
+    tc_provider: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +264,7 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
                 offered=row.state == 'assigned',
                 wait_reason=row.wait_reason,
                 offer_wait_reason=row.offer_wait_reason,
+                tc_provider=row.tc_provider,
             )
         )
     return found

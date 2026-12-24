@@ -208,12 +208,24 @@ async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project
         assert response.status_code == 200, response.text
         detail = response.json()['detail']
         assert response.json()['rounds'][0]['myProfiles'] == {'tc': None, 'review': None}
-        return detail['attempt'].get('waitReason'), detail['daemonConnection'], detail.get('deviceName')
+        attempt = detail['attempt']
+        # Only a check of the provider names it: the one of the TC profile, not of the review's.
+        assert attempt.get('waitProvider', 'absent') == (
+            'claude' if attempt.get('waitReason') == 'not_ready' else 'absent'
+        )
+        return attempt.get('waitReason'), detail['daemonConnection'], detail.get('deviceName')
 
     assert await shown() == (None, 'none', None)
     async with isolated_db.begin() as db:
         await db.execute(update(run_model.Job).values(wait_reason='person_limit'))
     assert await shown() == ('person_limit', 'none', None)
+    async with isolated_db.begin() as db:
+        await db.execute(update(run_model.Job).values(wait_reason='not_ready'))
+    assert await shown() == ('not_ready', 'none', None)
+    [[listed]] = [
+        case['attempts'] for case in (await _read(person, project, world.round_id)).json()['rounds'][0]['cases']
+    ]
+    assert (listed['waitReason'], listed['waitProvider']) == ('not_ready', 'claude')
     person.clock[0] += timedelta(seconds=90)
     assert await shown() == ('connection', 'none', None)
 
