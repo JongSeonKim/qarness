@@ -173,6 +173,10 @@ async def open_offers(
 
 async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
     await db.execute(update(Assignment).where(Assignment.job_id == job_id, Assignment.no == no).values(closed_at=now))
+    await release_occupancy(db, job_id, no, now)
+
+
+async def release_occupancy(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
     # A slot freed earlier, when the run ended before its offer was closed, keeps that time.
     await db.execute(
         update(Occupancy)

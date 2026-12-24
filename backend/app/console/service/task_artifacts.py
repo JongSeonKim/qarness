@@ -27,8 +27,7 @@ async def _signal(db: AsyncSession, outcome: Outcome, now: datetime) -> Outcome:
         await initial_reviews.ensure_initial_review(
             db, outcome.judged.run_id, outcome.judged.requester_id, outcome.judged.seal_hash, now=now
         )
-    if outcome.changes.rounds or outcome.changes.runs:
-        await task_claims.signal(db, outcome.changes, now)
+    await task_claims.signal(db, outcome.changes, now)
     return outcome
 
 

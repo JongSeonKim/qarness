@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 
+# The statuses of a run that has not ended.
+OPEN_STATUSES = ('waiting', 'running')
+
 
 @dataclass(frozen=True, slots=True)
 class Latest:

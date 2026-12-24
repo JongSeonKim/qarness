@@ -2,6 +2,8 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, func, select, text
 
+from backend.app.execution.crud import launches as launches_crud
+from backend.app.execution.domain.results import FILES_PENDING
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, Evidence
 from backend.app.execution.model.rounds import Round, RoundCase
@@ -19,43 +21,29 @@ if TYPE_CHECKING:
 
 
 async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
-    """One TC offer of this generation of the owner's PC, with its job, run and round."""
-    return (
-        await db.execute(
-            select(
-                Job.id.label('job_id'),
-                Job.spec,
-                Assignment.no,
-                Assignment.provider,
-                Assignment.profile_id,
-                Assignment.requested_model,
-                Assignment.closed_at,
-                Assignment.result_hash,
-                Assignment.result,
-                Launch.id.label('launch_id'),
-                Launch.cli_version,
-                Run.id.label('run_id'),
-                Run.status.label('run_status'),
-                Run.requester_id,
-                Round.id.label('round_id'),
-                Round.project_id,
-                Round.status.label('round_status'),
-            )
-            .join(Assignment, Assignment.job_id == Job.id)
-            .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
-            .join(Run, Run.id == Job.run_id)
-            .join(RoundCase, RoundCase.id == Run.case_id)
-            .join(Round, Round.id == RoundCase.round_id)
-            .where(
-                Job.owner_id == owner_id,
-                Job.id == job_id,
-                Job.run_id == run_id,
-                Job.role == 'tc',
-                Assignment.no == no,
-                Assignment.generation == generation,
-            )
-        )
-    ).one_or_none()
+    """One TC offer of this generation of the owner's PC, with what receiving its files needs."""
+    query = launches_crud.offer_query(
+        Job.id.label('job_id'),
+        Job.spec,
+        Assignment.no,
+        Assignment.profile_id,
+        Assignment.requested_model,
+        Assignment.closed_at,
+        Assignment.result_hash,
+        Assignment.result,
+        Launch.id.label('launch_id'),
+        Launch.cli_version,
+        Run.id.label('run_id'),
+        Run.requester_id,
+        Round.id.label('round_id'),
+        Round.project_id,
+        owner_id=owner_id,
+        generation=generation,
+        job_id=job_id,
+        run_id=run_id,
+        no=no,
+    )
+    return (await db.execute(query)).one_or_none()
 
 
 async def artifact(
@@ -69,9 +57,9 @@ async def artifact(
     return await db.scalar(query.with_for_update() if lock else query)
 
 
-async def artifacts(db: AsyncSession, job_id: UUID, assignment_no: int, *, lock: bool = False) -> Sequence[Artifact]:
+async def artifacts(db: AsyncSession, job_id: UUID, assignment_no: int) -> Sequence[Artifact]:
     query = select(Artifact).where(Artifact.job_id == job_id, Artifact.assignment_no == assignment_no)
-    return list(await db.scalars(query.with_for_update() if lock else query))
+    return list(await db.scalars(query))
 
 
 async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> int:
@@ -81,7 +69,7 @@ async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> i
         .where(
             Artifact.job_id == job_id,
             Artifact.assignment_no == assignment_no,
-            Artifact.state.in_(('declared', 'uploading')),
+            Artifact.state.in_(FILES_PENDING),
         )
     )
     return await db.scalar(query) or 0

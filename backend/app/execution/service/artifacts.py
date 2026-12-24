@@ -12,11 +12,11 @@ from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.crud import rounds as rounds_crud
 from backend.app.execution.domain import artifacts as rules
-from backend.app.execution.domain import evidence
+from backend.app.execution.domain import evidence, job_spec
 from backend.app.execution.model import results as result_model
-from backend.app.execution.service import results, rounds
+from backend.app.execution.service import launches, results
 from backend.app.execution.service.dispatch import RunChange
-from backend.app.execution.service.launches import Changes, Key, RoundChange
+from backend.app.execution.service.launches import Changes, Key
 from backend.common.daemon_contract import EVIDENCE_LOOKUP_LOCK_TIMEOUT_MS
 from backend.common.log import log
 from backend.core import storage
@@ -65,13 +65,12 @@ class FinishPlan:
 class FileOutcome:
     """The result of checking one uploaded file and, when registered, putting its object."""
 
-    state: Literal['registered', 'quarantined', 'missing'] | None = None
+    state: Literal['registered', 'quarantined', 'missing']
     reason: str | None = None
     bytes: int | None = None
     sha256: builtins.bytes | None = None
     evidence_id: UUID | None = None
     object_key: str | None = None
-    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,20 +88,6 @@ class EvidenceOriginal:
 
 def _upload_state(artifact_id: str, upload_id: str | None, state: str) -> dict[str, object]:
     return {'artifact_id': artifact_id, 'upload_id': upload_id, 'state': rules.upload_state(state)}
-
-
-def _declared(spec: dict[str, object]) -> dict[str, str]:
-    entries = cast('list[dict[str, object]]', spec.get('artifacts', []))
-    return {str(entry['artifact_id']): str(entry['path']) for entry in entries}
-
-
-def _discard_upload_round(
-    uploads: EvidenceUploads,
-    upload_key: tuple[UUID, int, str],
-    round_no: int,
-    upload_id: str,
-) -> None:
-    uploads.discard(upload_key, round_no=round_no, upload_id=upload_id)
 
 
 async def _discard_temp(
@@ -142,7 +127,6 @@ async def _offer(
 def _ran(found: Any) -> results.Ran:
     launch_id = found.launch_id
     assert launch_id is not None
-    spec = cast('dict[str, object]', found.spec)
     return results.Ran(
         job_id=found.job_id,
         assignment_no=found.no,
@@ -151,7 +135,6 @@ def _ran(found: Any) -> results.Ran:
         launch_id=launch_id,
         cli_version=found.cli_version,
         profile_id=found.profile_id,
-        provider=str(spec['provider']),
         requested_model=found.requested_model,
     )
 
@@ -163,20 +146,17 @@ async def _settle_changes(
     *,
     now: datetime,
     result: dict[str, object],
-) -> tuple[int, Changes, results.Judged | None]:
+) -> tuple[Changes, results.Judged | None]:
+    """Signal the settled file, concluding the run when it was the last one."""
     pending = await artifacts_crud.pending_count(db, found.job_id, found.no)
     if pending > 0:
         version = await dispatch_crud.bump_run(db, found.run_id)
-        return version, Changes(runs=[RunChange(found.project_id, found.run_id, version)]), None
-    taken = await results.conclude_files(db, _ran(found), result, now=now)
+        return Changes(runs=[RunChange(found.project_id, found.run_id, version)]), None
+    assigned_provider = str(found.spec['provider'])
+    taken = await results.conclude_files(db, _ran(found), result, assigned_provider=assigned_provider, now=now)
     await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
-    row = await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=True)
-    await rounds.update_round(db, found.project_id, row, owner_id, now)
-    changes = Changes(
-        rounds=[RoundChange(found.project_id, found.round_id, row.version + 1)],
-        runs=[RunChange(found.project_id, found.run_id, taken.run_version)],
-    )
-    return taken.run_version, changes, taken.judged
+    changed = await launches.bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
+    return Changes(changed, [RunChange(found.project_id, found.run_id, taken.run_version)]), taken.judged
 
 
 async def begin(
@@ -198,7 +178,7 @@ async def begin(
     phase = await _phase(db, found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
-    declared = _declared(cast('dict[str, object]', found.spec))
+    declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
     if artifact_id not in declared:
         return Outcome(error='artifact_not_declared')
     if phase == 'before_result':
@@ -215,7 +195,7 @@ async def begin(
             return Outcome(body=_upload_state(artifact_id, upload_id, 'uploading'))
         return Outcome(error='conflict')
     round_no = (row.upload_round or 0) + 1
-    undo_if_rolled_back(db, lambda: _discard_upload_round(uploads, upload_key, round_no, upload_id))
+    undo_if_rolled_back(db, lambda: uploads.discard(upload_key, round_no=round_no, upload_id=upload_id))
     if not await run_to_completion(
         asyncio.to_thread(
             uploads.begin,
@@ -261,8 +241,6 @@ async def chunk(
     row = await artifacts_crud.artifact(db, found.job_id, found.no, artifact_id)
     if row is None or row.state != 'uploading' or row.upload_id != upload_id or row.upload_round is None:
         return Outcome(error='conflict')
-    if row.state in rules.SETTLED:
-        return Outcome(error='conflict')
     upload_key: tuple[UUID, int, str] = (found.job_id, found.no, artifact_id)
     outcome = await run_to_completion(
         asyncio.to_thread(
@@ -296,7 +274,7 @@ async def status(
     phase = await _phase(db, found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
-    declared = _declared(cast('dict[str, object]', found.spec))
+    declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
     if artifact_id not in declared:
         return Outcome(error='artifact_not_declared')
     if phase == 'before_result':
@@ -332,7 +310,7 @@ async def fail(
     phase = await _phase(db, found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
-    declared = _declared(cast('dict[str, object]', found.spec))
+    declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
     if artifact_id not in declared:
         return Outcome(error='artifact_not_declared')
     if phase == 'before_result':
@@ -349,7 +327,7 @@ async def fail(
     row.size = None
     row.reason = evidence.pc_fail_reason(reason)
     await db.flush()
-    _, changes, judged = await _settle_changes(
+    changes, judged = await _settle_changes(
         db, found, owner_id, now=now, result=cast('dict[str, object]', found.result)
     )
     return Outcome(
@@ -373,11 +351,14 @@ async def finish_precheck(
 ) -> FinishPlan | Outcome:
     """Check a finish may run, so the external checks and put happen outside any transaction."""
     found = await artifacts_crud.offer(db, owner_id, epoch, key.job_id, key.attempt_id, key.assignment_no)
-    phase = await _phase(db, found) if found is not None else 'before_result'
-    declared = _declared(cast('dict[str, object]', found.spec)) if found is not None else {}
-    if early := _finish_entry(found, phase, declared, artifact_id):
-        return early
-    assert found is not None
+    if found is None:
+        return Outcome(error='stale_dispatch')
+    phase = await _phase(db, found)
+    if phase == 'closed_by_server':
+        return Outcome(error='stale_dispatch')
+    declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
+    if artifact_id not in declared or phase == 'before_result':
+        return Outcome(error='conflict')
     row = await artifacts_crud.artifact(db, found.job_id, found.no, artifact_id)
     return await _finish_plan(
         found,
@@ -390,14 +371,6 @@ async def finish_precheck(
         uploads=uploads,
         now=now,
     )
-
-
-def _finish_entry(found: Any, phase: rules.SlotPhase, declared: dict[str, str], artifact_id: str) -> Outcome | None:
-    if found is None or phase == 'closed_by_server':
-        return Outcome(error='stale_dispatch')
-    if artifact_id not in declared or phase == 'before_result':
-        return Outcome(error='conflict')
-    return None
 
 
 async def _finish_plan(
@@ -529,7 +502,6 @@ async def finish_register(
         )
     if row.state != 'uploading' or row.upload_id != plan.upload_id or row.upload_round != plan.upload_round:
         return Outcome(error='conflict', delete_object=has_object, cleanup_temp=True)
-    assert file.state is not None
     if file.state == 'registered':
         assert file.bytes is not None and file.sha256 is not None and file.evidence_id is not None
         assert file.object_key is not None
@@ -555,7 +527,7 @@ async def finish_register(
         row.size = None
         row.reason = file.reason
         await db.flush()
-    _, changes, judged = await _settle_changes(db, found, owner_id, now=now, result=plan.result)
+    changes, judged = await _settle_changes(db, found, owner_id, now=now, result=plan.result)
     return Outcome(
         body=_upload_state(plan.artifact_id, plan.upload_id, file.state),
         changes=changes,
@@ -584,11 +556,6 @@ async def finish_lookup(db: AsyncSession, plan: FinishPlan, file: FileOutcome) -
                 cleanup_temp=True,
             )
         return Outcome(error='unavailable', delete_object=True)
-    if row is not None and row.state == file.state:
-        return Outcome(
-            body=_upload_state(plan.artifact_id, row.upload_id, row.state),
-            cleanup_temp=True,
-        )
     if row is not None and row.state in rules.SETTLED:
         return Outcome(
             body=_upload_state(plan.artifact_id, row.upload_id, row.state),
@@ -602,7 +569,7 @@ async def evidence_original(db: AsyncSession, run_id: UUID, evidence_id: UUID) -
     row = await artifacts_crud.evidence_original(db, run_id, evidence_id)
     if row is None:
         return None
-    paths = _declared(cast('dict[str, object]', row.spec))
+    paths = job_spec.declared_paths(cast('dict[str, object]', row.spec))
     path = paths[str(row.artifact_id)]
     name = path.rsplit('/', 1)[-1]
     form = cast('evidence.FileForm', path.rsplit('.', 1)[-1])

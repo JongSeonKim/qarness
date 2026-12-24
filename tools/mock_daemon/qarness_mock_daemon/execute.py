@@ -19,6 +19,14 @@ _TEXT_RECORD_LINES = 60
 _MOCK_SECRET_PIECES = ('pass', 'word=', 'qwer', '1234')
 
 
+_OBSERVED = {
+    'passed': '기대한 결과가 보인다',
+    'failed': '기대한 결과와 다르다',
+    'blocked': '다음 화면으로 갈 수 없다',
+    'not_run': '앞 단계가 막혀 실행하지 않았다',
+}
+
+
 @dataclass(frozen=True, slots=True)
 class ArtifactFile:
     """One file the mock made for a declared artifact slot."""
@@ -168,14 +176,6 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
     for index, step_id in enumerate(ids):
         status = statuses[index]
         artifact_ids: list[str] = []
-        if status == 'not_run':
-            observed = '앞 단계가 막혀 실행하지 않았다'
-        elif scene == 'fail' and status == 'failed':
-            observed = '기대한 결과와 다르다'
-        elif scene == 'blocked' and status == 'blocked':
-            observed = '다음 화면으로 갈 수 없다'
-        else:
-            observed = '기대한 결과가 보인다'
         for artifact_id in slots[step_id]:
             if artifact_id not in paths:
                 continue
@@ -185,7 +185,7 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
             if secret:
                 secret_written = True
             files.append(ArtifactFile(artifact_id=artifact_id, data=_file_bytes(path, artifact_id, secret=secret)))
-        steps.append(_step(step_id, status, observed, artifact_ids))
+        steps.append(_step(step_id, status, _OBSERVED[status], artifact_ids))
     return {
         'format': 'qarness.exec-result/1',
         'verdict': verdict,

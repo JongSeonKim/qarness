@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 async def pending_work(db: AsyncSession, owner_id: UUID) -> tuple[int, int]:
     """How many runs a replacement would stop, and how many it would hand over."""
-    return await runs_crud.running_count(db, owner_id), await runs_crud.waiting_count(db, owner_id)
+    return await runs_crud.count_runs(db, owner_id, 'running'), await runs_crud.count_runs(db, owner_id, 'waiting')
 
 
 async def stopped_by_generation(db: AsyncSession, owner_id: UUID) -> dict[int, int]:
