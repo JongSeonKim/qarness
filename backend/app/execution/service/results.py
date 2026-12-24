@@ -103,6 +103,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     observed_model = None if foreign else report.observed_model
     if observed_model is not None and not observed_model.strip():
         observed_model = None
+    stored_model = evidence.mask_text(observed_model) if observed_model is not None else None
     steps = await _check_output(db, ran, spec, None if foreign else report.output)
     await results_crud.insert_observation(
         db,
@@ -110,7 +111,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
             launch_id=ran.launch_id,
             cli_version=ran.cli_version,
             applied_revision=_applied_revision(report.applied_config_version, ran.profile_id),
-            observed_model=observed_model,
+            observed_model=stored_model,
             source='unknown' if observed_model is None else 'provider_event',
         ),
     )

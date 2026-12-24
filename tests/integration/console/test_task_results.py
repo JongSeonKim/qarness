@@ -280,6 +280,50 @@ async def test_agent_text_is_masked_before_storing_and_a_resend_gets_the_same_an
             assert [step.get('observation') for step in detail['steps']] == ['password=[가림]', 'seen 2']
 
 
+async def test_a_secret_observed_model_is_masked_in_storage_and_the_run_view(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Judge the model on its raw value, and store and show only the masked one."""
+    world, given = await _granted(person, project)
+    secret = _secret()
+    observed = f'password={secret}'
+
+    await _send(person, 'tasks.result', _ran(given, observed_model=observed))
+
+    assert await _observations(isolated_db) == [('mock', 1, 'password=[가림]', 'provider_event')]
+    assert await _run(isolated_db) == ('aborted', None, None, True)
+    assert await _closures(isolated_db) == [('model_mismatch', None, None)]
+    shown = await person.client.get(
+        f'{API}/projects/{project}/execution-view',
+        headers=person.headers,
+        params={'screen': 'S7', 'roundId': world.round_id, 'runId': given['attempt_id']},
+    )
+    assert shown.status_code == 200, shown.text
+    assert secret not in shown.text
+    assert shown.json()['detail']['observations'][0]['observedModel'] == 'password=[가림]'
+
+
+async def test_a_deeply_nested_result_is_accepted_and_stored_without_recursion_failures(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Accept and store an output nested past the recursion limit, and end it as an invalid output."""
+    _, given = await _granted(person, project)
+    secret = _secret()
+    nested: object = f'password={secret}'
+    for _ in range(600):
+        nested = {'level': nested}
+
+    answer = await _send(person, 'tasks.result', _ran(given, output=cast('dict[str, Any]', nested)))
+
+    assert answer['ok'] is True, answer
+    assert await _run(isolated_db) == ('aborted', None, None, True)
+    assert await _closures(isolated_db) == [('output_invalid', None, None)]
+    assert await _steps(isolated_db) == [None, None]
+    stored = json.dumps((await _offer(isolated_db)).result, ensure_ascii=False)
+    assert 'password=[가림]' in stored
+    assert secret not in stored
+
+
 _INVALID_OUTPUTS: dict[str, dict[str, Any]] = {
     'empty': {},
     'missing-step': _output(_step('1')),

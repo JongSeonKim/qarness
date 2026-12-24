@@ -152,24 +152,55 @@ def mask_text(text: str) -> str:
             spans[-1][1] = max(end, spans[-1][1])
         else:
             spans.append([start, end])
-    for start, end in reversed(spans):
-        text = text[:start] + MASK + text[end:]
-    return text
+    parts: list[str] = []
+    position = 0
+    for start, end in spans:
+        parts.extend((text[position:start], MASK))
+        position = end
+    parts.append(text[position:])
+    return ''.join(parts)
 
 
 def mask_body(body: dict[str, object]) -> dict[str, object]:
     """Mask every string value in a stored result body, leaving keys as they are."""
-    return {key: _mask_value(value) for key, value in body.items()}
+    return cast('dict[str, object]', _mask_value(body))
+
+
+type _Container = dict[str, object] | list[object]
+
+
+def _mask_leaf(value: object) -> tuple[object, _Container | None]:
+    if isinstance(value, str):
+        return mask_text(value), None
+    if isinstance(value, dict):
+        return {}, cast('dict[str, object]', value)
+    if isinstance(value, list):
+        return [], cast('list[object]', value)
+    return value, None
 
 
 def _mask_value(value: object) -> object:
-    if isinstance(value, str):
-        return mask_text(value)
-    if isinstance(value, list):
-        return [_mask_value(item) for item in value]
-    if isinstance(value, dict):
-        return mask_body(cast('dict[str, object]', value))
-    return value
+    root, original = _mask_leaf(value)
+    if original is None:
+        return root
+    stack: list[tuple[_Container, _Container]] = [(original, cast('_Container', root))]
+    while stack:
+        source, target = stack.pop()
+        if isinstance(source, dict):
+            copied = cast('dict[str, object]', target)
+            for key, item in source.items():
+                masked, child = _mask_leaf(item)
+                copied[key] = masked
+                if child is not None:
+                    stack.append((child, cast('_Container', masked)))
+        elif isinstance(source, list):
+            listed = cast('list[object]', target)
+            for item in source:
+                masked, child = _mask_leaf(item)
+                listed.append(masked)
+                if child is not None:
+                    stack.append((child, cast('_Container', masked)))
+    return root
 
 
 def _inflate(data: bytes) -> bytes | None:
