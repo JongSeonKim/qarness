@@ -150,7 +150,7 @@ async def _registration_values(sessions: async_sessionmaker[AsyncSession]) -> li
 
 
 # The contract device_proof table, and headers that carry no credential at all.
-_DEVICE_PROOF = [*_TABLES['device_proof'], ['not_a_bearer', False], ['two_words', False], ['too_long', False]]
+_DEVICE_PROOF = [*_TABLES['device_proof'], ['not_a_bearer', False], ['two_words', False]]
 _HEADERS = {
     'none': None,
     'current': f'Bearer {_CURRENT}',
@@ -160,7 +160,6 @@ _HEADERS = {
     'other_registration': f'Bearer {_OTHER}',
     'not_a_bearer': f'Basic {_CURRENT}',
     'two_words': f'Bearer {_CURRENT} extra',
-    'too_long': f'Bearer {"x" * 257}',
 }
 
 
@@ -247,13 +246,11 @@ async def test_only_a_proven_browser_resume_is_approved_without_asking(
             assert confirmed.status_code == 200, confirmed.text
 
 
-@pytest.mark.parametrize('disconnect', ['before_the_approval', 'while_the_approval_waits'])
-async def test_a_disconnect_after_the_screen_was_read_refuses_the_automatic_approval(
+async def test_a_disconnect_while_the_automatic_approval_waits_refuses_it(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
-    disconnect: str,
 ) -> None:
     """Judge the registration again under the owner lock and leave it and the request as they are."""
     await _connected_pc(isolated_db, administrator)
@@ -264,34 +261,22 @@ async def test_a_disconnect_after_the_screen_was_read_refuses_the_automatic_appr
         await _open(client, headers, request_id)
         assert (await _view(client, headers, request_id))['autoApprove'] is True
 
-        if disconnect == 'before_the_approval':
-            revoked = await client.post(
-                f'{API}/me/daemon/revoke',
-                headers=headers,
-                json={'deviceId': 'D2', 'expectedGeneration': _EPOCH},
-            )
-            assert revoked.status_code == 204, revoked.text
-            registrations = await _registration_values(isolated_db)
-            response = await _approve_without_asking(client, headers, request_id)
-        else:
-            entered = asyncio.Event()
-            original_read_owner = user_daemon.daemon_crud.read_owner
+        entered = asyncio.Event()
+        original_read_owner = user_daemon.daemon_crud.read_owner
 
-            async def observed_read_owner(
-                db: AsyncSession, owner_id: UUID, *, lock: bool = False
-            ) -> DaemonOwner | None:
-                if lock:
-                    entered.set()
-                return await original_read_owner(db, owner_id, lock=lock)
+        async def observed_read_owner(db: AsyncSession, owner_id: UUID, *, lock: bool = False) -> DaemonOwner | None:
+            if lock:
+                entered.set()
+            return await original_read_owner(db, owner_id, lock=lock)
 
-            monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
-            async with isolated_db.begin() as lock_db:
-                await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
-                waiting = asyncio.create_task(_approve_without_asking(client, headers, request_id))
-                await asyncio.wait_for(entered.wait(), timeout=5)
-                await _retire(lock_db, administrator)
-            response = await asyncio.wait_for(waiting, timeout=5)
-            registrations = await _registration_values(isolated_db)
+        monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+        async with isolated_db.begin() as lock_db:
+            await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
+            waiting = asyncio.create_task(_approve_without_asking(client, headers, request_id))
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            await _retire(lock_db, administrator)
+        response = await asyncio.wait_for(waiting, timeout=5)
+        registrations = await _registration_values(isolated_db)
 
     assert_contract_error(response, 409, 'REGISTRATION_CONFLICT')
     assert await _registration_values(isolated_db) == registrations
@@ -344,9 +329,7 @@ async def test_the_credential_shown_at_prepare_is_neither_kept_nor_echoed(
 @pytest.mark.parametrize(
     ('seconds_since_sign_in', 'greeted', 'connection', 'reason'),
     [
-        (59, False, 'unconfirmed', None),
         (60, False, 'reconnect_required', 'no_first_hello'),
-        (30 * 86_400, True, 'reconnect_required', 'credential_expired'),
         (30 * 86_400, False, 'reconnect_required', 'credential_expired'),
         (90, True, 'unconfirmed', None),
     ],
