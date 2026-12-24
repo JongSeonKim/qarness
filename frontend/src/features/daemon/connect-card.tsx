@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import type { ReactNode, Ref } from 'react'
+import { type ReactNode, type Ref, useState } from 'react'
 
 import { EntryCard } from '@/ui/entry-card'
 
@@ -21,5 +21,41 @@ export function HelpLink({ hash, label = '도움말 보기' }: { hash: string; l
     <Link to="/settings/help" hash={hash} className="text-link text-sm leading-5 underline underline-offset-4">
       {label}
     </Link>
+  )
+}
+
+/** 지금 세션을 끝낸다. 주소는 그대로라 로그인하면 같은 연결 화면으로 돌아온다. */
+export function SwitchAccountLink({ signOut }: { signOut: () => Promise<void> }) {
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function leave() {
+    if (pending) return
+    setPending(true)
+    setFailed(false)
+    try {
+      await signOut()
+    } catch {
+      setFailed(true)
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        aria-disabled={pending}
+        className="text-link w-fit cursor-pointer text-left text-sm leading-5 underline underline-offset-4 aria-disabled:opacity-50"
+        onClick={() => void leave()}
+      >
+        로그아웃하고 다른 계정으로 로그인
+      </button>
+      {failed && (
+        <p role="alert" className="text-destructive">
+          로그아웃하지 못했습니다. 다시 시도하세요.
+        </p>
+      )}
+    </div>
   )
 }

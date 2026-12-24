@@ -8,17 +8,18 @@ import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
-import { ConnectCard, HelpLink } from './connect-card'
+import { ConnectCard, HelpLink, SwitchAccountLink } from './connect-card'
 
 // 서버가 받는 형식이다. 맞지 않는 코드는 보내지 않아 입력 횟수에 들지 않는다.
 const userCodePattern = /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/
 const notFoundMessage = '연결 요청을 찾을 수 없습니다. 코드를 확인하거나 PC에서 다시 시작하세요.'
 const failureMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
 
-type Notice = { kind: 'error'; message: string; invalid: boolean } | { kind: 'limited'; retryAfter: number }
+type Notice =
+  { kind: 'error'; message: string; invalid: boolean; otherAccount?: boolean } | { kind: 'limited'; retryAfter: number }
 
 function tidyUserCode(input: string) {
-  const letters = input.replace(/[\s\p{Pd}]/gu, '').toUpperCase()
+  const letters = input.replace(/[\s\p{Pd}\u2212]/gu, '').toUpperCase()
   return letters.length === 8 ? `${letters.slice(0, 4)}-${letters.slice(4)}` : letters
 }
 
@@ -31,8 +32,16 @@ function refusalNotice(error: unknown, email: string): Notice {
   const invalid = (message: string): Notice => ({ kind: 'error', message, invalid: true })
   if (code === 'NOT_FOUND') return invalid(notFoundMessage)
   if (code === 'WRONG_OWNER') {
-    return invalid(`다른 계정의 PC입니다. 지금 ${email} 계정입니다. 이 PC를 연결한 계정으로 로그인하세요.`)
+    return {
+      kind: 'error',
+      message: `다른 계정의 PC입니다. 지금 ${email} 계정입니다. 이 PC를 연결한 계정으로 로그인하세요.`,
+      invalid: true,
+      otherAccount: true,
+    }
   }
+  // 남은 시간을 주지 않은 횟수 초과다. 셀 것이 없으므로 문구만 보인다.
+  if (code === 'RATE_LIMITED')
+    return { kind: 'error', message: '입력 횟수를 넘었습니다. 잠시 뒤 다시 입력하세요.', invalid: false }
   if (code === 'PAIRING_EXPIRED') return invalid('연결 요청의 기한이 지났습니다. PC에서 연결을 다시 시작하세요.')
   if (code === 'UNAVAILABLE') return { kind: 'error', message: '서버 상태를 확인할 수 없습니다', invalid: false }
   return { kind: 'error', message: failureMessage, invalid: false }
@@ -42,11 +51,13 @@ export function CodeEntry({
   user,
   refresh,
   reload,
+  signOut,
   onOpen,
 }: {
   user: CurrentUser
   refresh: () => Promise<void>
   reload: () => Promise<string | null>
+  signOut: () => Promise<void>
   onOpen: (pairingId: string) => Promise<void>
 }) {
   const [code, setCode] = useState('')
@@ -55,6 +66,7 @@ export function CodeEntry({
   const { remaining, start, reset } = useRetryCountdown()
   const input = useRef<HTMLInputElement>(null)
   const pendingRef = useRef(false)
+  const composing = useRef(false)
   const shown = useRef(false)
   const waiting = notice?.kind === 'limited' && remaining > 0
   const invalid = notice?.kind === 'error' && notice.invalid
@@ -73,7 +85,7 @@ export function CodeEntry({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pendingRef.current || waiting) return
+    if (composing.current || pendingRef.current || waiting) return
     const userCode = tidyUserCode(code)
     setCode(userCode)
     reset()
@@ -115,7 +127,22 @@ export function CodeEntry({
 
   return (
     <ConnectCard>
-      <form noValidate className="stack" onSubmit={(event) => void submit(event)}>
+      <form
+        noValidate
+        className="stack"
+        onSubmit={(event) => void submit(event)}
+        onCompositionStart={() => {
+          composing.current = true
+        }}
+        onCompositionEnd={() => {
+          composing.current = false
+        }}
+        onKeyDown={(event) => {
+          // 조합 중인 글자를 확정하는 Enter로는 보내지 않는다.
+          if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229))
+            event.preventDefault()
+        }}
+      >
         <p>PC에 표시된 코드를 입력하세요.</p>
         <label>
           기기 코드
@@ -148,6 +175,7 @@ export function CodeEntry({
             {limitMessage(remaining)}
           </p>
         )}
+        {notice?.kind === 'error' && notice.otherAccount && <SwitchAccountLink signOut={signOut} />}
         <div>
           <Button type="submit" disabled={waiting} aria-disabled={pending} className={lockedButtonClass}>
             다음

@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import type { ApprovalPrompt, ContractError, CurrentUser, DeviceCode, LoginResult, PairingRef } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { environmentHandler } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -46,6 +47,7 @@ const prompt: ApprovalPrompt = {
 const notFound = '연결 요청을 찾을 수 없습니다. 코드를 확인하거나 PC에서 다시 시작하세요.'
 
 const server = setupServer(
+  environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint(`/daemon/pairings/${pairingId}`), () => HttpResponse.json(prompt)),
 )
@@ -307,4 +309,78 @@ test.each([
   await input.click(nextButton())
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(router.state.location.pathname).toBe('/daemon/connect')
+})
+
+test('수학 기호 마이너스로 붙여 넣은 코드도 정리해 보낸다', async () => {
+  const bodies: DeviceCode[] = []
+  server.use(
+    http.post(codePath, async ({ request }) => {
+      bodies.push((await request.json()) as DeviceCode)
+      return HttpResponse.json<PairingRef>({ pairingId })
+    }),
+  )
+  const { input } = showEntry()
+  await input.click(await codeInput())
+  await input.paste('MNPQ\u2212RSTV')
+  await input.keyboard('{Enter}')
+  await waitFor(() => expect(bodies).toEqual([{ userCode: 'MNPQ-RSTV' }]))
+})
+
+test('조합 중인 Enter로는 보내지 않는다', async () => {
+  const sent = vi.fn()
+  server.use(
+    http.post(codePath, () => {
+      sent()
+      return HttpResponse.json<PairingRef>({ pairingId })
+    }),
+  )
+  const { input } = showEntry()
+  const field = await codeInput()
+  await input.type(field, 'bcdfghjk')
+  fireEvent.compositionStart(field)
+  expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(false)
+  fireEvent.submit(field.closest('form')!)
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+  expect(sent).not.toHaveBeenCalled()
+  fireEvent.compositionEnd(field)
+  await input.click(nextButton())
+  await waitFor(() => expect(sent).toHaveBeenCalledOnce())
+})
+
+test('남은 시간이 없는 횟수 초과는 초를 세지 않고 알리며 다시 보낼 수 있다', async () => {
+  server.use(http.post(codePath, () => failure('RATE_LIMITED', 429)))
+  const { input } = showEntry()
+  await input.type(await codeInput(), 'bcdfghjk')
+  await input.click(nextButton())
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('입력 횟수를 넘었습니다. 잠시 뒤 다시 입력하세요.'),
+  )
+  expect(nextButton()).toBeEnabled()
+})
+
+test('다른 계정의 PC면 로그아웃하고 같은 주소에서 다시 로그인해 코드 입력으로 돌아온다', async () => {
+  let signedIn = true
+  server.use(
+    http.get(endpoint('/me'), () => (signedIn ? HttpResponse.json(user) : failure('SESSION_EXPIRED', 401))),
+    http.post(codePath, () => failure('WRONG_OWNER', 403)),
+    http.delete(endpoint('/session'), () => {
+      signedIn = false
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post(endpoint('/login'), () => {
+      signedIn = true
+      return HttpResponse.json({ userId: user.id, mustChangePassword: false })
+    }),
+  )
+  const { input, router } = showEntry()
+  await input.type(await codeInput(), 'bcdfghjk')
+  await input.click(nextButton())
+  await input.click(await screen.findByRole('button', { name: '로그아웃하고 다른 계정으로 로그인' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(router.state.location.pathname).toBe('/daemon/connect')
+
+  await input.type(screen.getByLabelText('이메일'), user.email)
+  await input.type(screen.getByLabelText('암호'), 'fixture-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await codeInput()).toHaveValue('')
 })
