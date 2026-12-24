@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, update
+from sqlalchemy import false, func, select, update
 
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.rounds import Round, RoundCase
@@ -27,7 +27,7 @@ def offer_query(
     *columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int
 ) -> Select:
     """``columns`` of one TC run offered to this generation of the owner's PC, with its job, run and round."""
-    return (
+    query = (
         select(*columns)
         .select_from(Job)
         .join(Assignment, Assignment.job_id == Job.id)
@@ -40,16 +40,16 @@ def offer_query(
             Job.id == job_id,
             Job.run_id == run_id,
             Job.role == 'tc',
-            Assignment.no == no,
             Assignment.generation == generation,
         )
     )
+    if no > _LAST_ASSIGNMENT_NO:
+        return query.where(false())
+    return query.where(Assignment.no == no)
 
 
 async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
     """One TC run offered to this generation of the owner's PC, open or closed, with its run and round."""
-    if no > _LAST_ASSIGNMENT_NO:
-        return None
     query = offer_query(
         Job.id.label('job_id'),
         Job.run_id,
