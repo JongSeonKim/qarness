@@ -107,6 +107,8 @@ class DaemonPairing(Base):
     epoch: Mapped[int | None] = mapped_column(Integer)
     resume_owner_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
     resume_epoch: Mapped[int | None] = mapped_column(Integer)
+    # Whether prepare carried the credential of the registration to resume. Neither it nor its digest is kept here.
+    device_proven: Mapped[bool] = mapped_column(Boolean, server_default=text('false'))
     redirect_uri: Mapped[str | None] = mapped_column(Text)
     state_value: Mapped[str | None] = mapped_column(Text)
     code_challenge: Mapped[str | None] = mapped_column(Text)

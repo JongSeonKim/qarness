@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Request, Response, WebSocket, WebSocketDisconnect
 
+from backend.app.daemon.api.credentials import bearer_token
 from backend.app.daemon.api.errors import plain_error
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.service import control as control_service
@@ -23,16 +24,6 @@ router = APIRouter()
 _NORMAL_CLOSE_CODES = frozenset({1000, 1001})
 
 
-def _bearer_token(value: str | None) -> str | None:
-    if not value:
-        return None
-    scheme, separator, token = value.partition(' ')
-    token = token.strip()
-    if not separator or scheme.lower() != 'bearer' or not token or any(char.isspace() for char in token):
-        return None
-    return token
-
-
 def _recent_requests(request: Request) -> RecentRequests:
     return request.app.state.daemon_recent_requests
 
@@ -49,7 +40,7 @@ async def control_http(
     raw = await request.body()
     outcome = await control_service.handle_message(
         factory,
-        token=_bearer_token(request.headers.get('authorization')),
+        token=bearer_token(request.headers.get('authorization')),
         raw=raw,
         memory=_recent_requests(request),
         transport='http',
@@ -79,7 +70,7 @@ async def control_websocket(
     websocket: WebSocket,
     factory: CurrentSessionFactory,
 ) -> None:
-    token = _bearer_token(websocket.headers.get('authorization'))
+    token = bearer_token(websocket.headers.get('authorization'))
     rejection = await control_service.authenticate_websocket(factory, token=token)
     if rejection is not None:
         await _deny_websocket(websocket, rejection)

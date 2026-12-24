@@ -32,6 +32,7 @@ def _parser() -> argparse.ArgumentParser:
     connect_command.add_argument('--profile', default='default', help='profile name (default: default)')
     connect_command.add_argument('--device-code', action='store_true', help='use device-code login')
     intent = connect_command.add_mutually_exclusive_group()
+    intent.add_argument('--new', action='store_true', help='register anew even though this profile has a registration')
     intent.add_argument('--replace', action='store_true', help='take over from the PC that is registered now')
     intent.add_argument('--resume', action='store_true', help='re-authenticate an existing registration')
     run_command = commands.add_parser('run', help='negotiate and keep sending control requests')
@@ -64,8 +65,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 device_code=args.device_code,
                 resume=args.resume,
                 replace=args.replace,
+                new=args.new,
             )
             print(result.outcome)
+            if result.hint is not None:
+                print(result.hint, file=sys.stderr)
             return 0
         if args.command == 'run':
             run(profile=args.profile, transport=args.transport, stop_event=_stop_on_signals())

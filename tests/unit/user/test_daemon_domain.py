@@ -183,6 +183,45 @@ def test_connection_follows_the_contract_table(
     )
 
 
+@pytest.mark.parametrize(('method', 'intent', 'proven', 'registration', 'expected'), _TABLES['auto_approve'])
+def test_auto_approval_follows_the_contract_table(
+    method: str,
+    intent: str,
+    proven: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    registration: str,
+    expected: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+) -> None:
+    """Skip the confirmation only for a proven browser resume of a live registration."""
+    allowed = daemon.auto_approve_allowed(
+        login_method=method, intent=intent, device_proven=proven, registration_active=registration == 'active'
+    )
+    assert allowed is expected
+
+
+@pytest.mark.parametrize(('valid', 'greeted', 'age', 'expected'), _TABLES['reconnect_reason'])
+def test_reconnect_reason_follows_the_contract_table(
+    valid: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    greeted: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    age: float,
+    expected: str | None,
+) -> None:
+    """Name why a PC needs attention, putting the expired credential before the missing first negotiation."""
+    signed_in = _NOW - timedelta(seconds=age)
+    expires_at = _NOW + timedelta(days=1) if valid else _NOW
+    heard_at = _NOW if greeted else None
+    connection = daemon.registration_connection(
+        retired_at=None,
+        update_reason=None,
+        credential_expires_at=expires_at,
+        approved_at=signed_in,
+        first_hello_at=signed_in if greeted else None,
+        heard_at=heard_at,
+        closed_at=None,
+        now=_NOW,
+    )
+    assert daemon.reconnect_reason(connection, credential_expires_at=expires_at, now=_NOW) == expected
+
+
 @pytest.mark.parametrize(('started', 'signal', 'closed', 'seen', 'expected'), _TABLES['last_heard'])
 def test_a_negotiation_counts_as_hearing_from_the_pc(
     started: float,

@@ -1,4 +1,4 @@
-# qarness-bmad ab1e91a Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# qarness-bmad 24f993e Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
 # E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -32,14 +32,15 @@ fixtures:
     pendingPairing: null
     setupCompletedAt: null
     updateReason: null
+    reconnectReason: null
     reviewHeld: false
     slots: null
     tcExecution: {state: blocked, reason: offline}
     providers: *offlineProviders
     profiles: *builtins
   pending: &pending {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: pairing_pending}, generation: 2, history: [{<<: *current, generation: 2}], lastSeenAt: null, pendingPairing: *connecting}
-  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, reviewHeld: false, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
-  prompt: &prompt {phase: awaiting_approval, kind: initial, name: test, os: macos, arch: arm64, checkedAt: *time, createdAt: *time, expiresAt: *deadline, generation: 0, previousDevice: null, replaces: null, running: 0, waiting: 0, reviewing: 0, waitingReview: 0}
+  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, reconnectReason: null, reviewHeld: false, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
+  prompt: &prompt {phase: awaiting_approval, autoApprove: false, kind: initial, name: test, os: macos, arch: arm64, checkedAt: *time, createdAt: *time, expiresAt: *deadline, generation: 0, previousDevice: null, replaces: null, running: 0, waiting: 0, reviewing: 0, waitingReview: 0}
   previous: &previous {deviceId: *id, name: old, os: linux, arch: x86_64, connection: connected}
   replacing: &replacing {<<: *prompt, kind: replacement, generation: 1, previousDevice: *previous, replaces: other_device}
   registered: &registered {phase: registration_conflict, name: test, os: macos, arch: arm64, expiresAt: *deadline, currentDevice: *previous}
@@ -89,6 +90,10 @@ cases:
   - [ApprovalView, false, {<<: *replacing, previousDevice: {<<: *previous, connection: disconnected}}]
   - [ApprovalView, false, {<<: *prompt, replaces: other_device}]
   - [ApprovalView, true, &resume {<<: *prompt, kind: resume, generation: 1}]
+  - [ApprovalView, true, {<<: *resume, autoApprove: true}]
+  - [ApprovalView, false, {<<: *resume, autoApprove: null}]
+  - [ApprovalView, false, {<<: *prompt, autoApprove: true}]
+  - [ApprovalView, false, {<<: *replacing, replaces: same_device, autoApprove: true}]
   - [ApprovalView, false, {<<: *resume, running: 1}]
   - [ApprovalView, false, {<<: *resume, previousDevice: *previous}]
   - [ApprovalView, false, {<<: *resume, generation: 0}]
@@ -127,6 +132,8 @@ cases:
   - [ApprovalView, false, {phase: cancelled}]
   - [ApprovalView, false, {phase: cancelled, name: test, callback: {action: *loopback, fields: {error: access_denied, state: s}}}]
   - [Approval, true, {expectedGeneration: 0}]
+  - [Approval, true, {expectedGeneration: 1, automatic: true}]
+  - [Approval, false, {automatic: true}]
   - [Approval, false, {expectedGeneration: 1, replace: true}]
   - [Approval, false, {}]
   - [ApprovalResult, true, &approved {phase: approved, callback: {action: *loopback, fields: {code: example, state: s}}}]
@@ -224,7 +231,7 @@ cases:
   - [ConsoleView, false, {<<: *empty, installations: []}]
   - [ConsoleView, true, {<<: *empty, reviewHeld: true}]
   - [ConsoleView, false, {<<: *empty, reviewHeld: null}]
-  - [ConsoleView, false, {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}]
+  - [ConsoleView, false, {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, reconnectReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}]
   - [ConsoleView, true, *offline]
   - [ConsoleView, true, {<<: *offline, setupCompletedAt: *time}]
   - [ConsoleView, true, {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: unconfirmed}}]
@@ -241,7 +248,10 @@ cases:
   - [ConsoleView, true, {<<: *offline, providers: {codex: {<<: *offlineLogin, enabled: false, revision: 2}, claude: *offlineLogin}}]
   - [ConsoleView, false, {<<: *offline, profiles: []}]
   - [ConsoleView, false, {<<: *offline, profiles: [*tcEmpty, {<<: *tcEmpty, profileId: *extra}, *reviewEmpty]}]
-  - [ConsoleView, true, {<<: *offline, connection: reconnect_required, tcExecution: {state: blocked, reason: reconnect_required}}]
+  - [ConsoleView, true, &reconnect {<<: *offline, connection: reconnect_required, reconnectReason: credential_expired, tcExecution: {state: blocked, reason: reconnect_required}}]
+  - [ConsoleView, true, {<<: *reconnect, reconnectReason: no_first_hello, lastSeenAt: null}]
+  - [ConsoleView, false, {<<: *reconnect, reconnectReason: null}]
+  - [ConsoleView, false, {<<: *offline, reconnectReason: no_first_hello}]
   - [ConsoleView, true, &detached {<<: *offline, connection: disconnected, history: [{<<: *current, revokedAt: *time, canDisconnect: false}], tcExecution: {state: blocked, reason: disconnected}}]
   - [ConsoleView, false, {<<: *detached, history: [*current]}]
   - [ConsoleView, true, &outdated {<<: *offline, connection: update_required, environmentVersion: 0.0.9, updateReason: protocol, tcExecution: {state: blocked, reason: update_required}}]
@@ -302,6 +312,7 @@ web_connect:
   - [resume, registration_missing, 200, not_registered, 0, 0, 0]
   - [resume, other_account, WRONG_OWNER, null, 0, 0, 0]
   - [resume, already_gone, REGISTRATION_CONFLICT, null, 0, 0, 0]
+  - [resume, auto_not_allowed, REGISTRATION_CONFLICT, null, 0, 0, 0]
   - [replacement, other_request_won, STALE_GENERATION, null, 0, 0, 0]
   - [initial, other_device_active, REGISTRATION_CONFLICT, null, 0, 0, 0]
   - [initial, code_not_entered, NOT_FOUND, null, 0, 0, 0]
@@ -336,6 +347,40 @@ resume_target:
   - [previous_request_id, [], false]  # 없거나 지워진 요청
   - [previous_request_id, [same_device_id], false]  # 이전 요청의 교환이 아직 커밋되지 않음
   - [previous_request_id, [registration_exists, same_device_id], false]  # 위와 같고 이 PC의 이전 세대만 있음
+# [prepare에 실린 기기 자격, 기기 증명]. 되찾을 등록에 저장된 해시와 비교한다.
+device_proof:
+  - [none, false]
+  - [current, true]
+  - [current_expired, true]
+  - [current_retired, false]  # 해제·교체·계정 비활성화로 끝난 등록
+  - [reissued_before, false]  # 다시 로그인의 응답을 잃어 PC가 옛 자격을 가짐
+  - [other_registration, false]
+# [로그인 방식, 의도, 기기 증명, 되찾을 등록, autoApprove]
+auto_approve:
+  - [browser, resume, true, active, true]
+  - [browser, resume, false, active, false]
+  - [browser, resume, true, retired, false]
+  - [browser, resume, false, missing, false]
+  - [device_code, resume, true, active, false]
+  - [browser, register, true, active, false]
+  - [browser, replace, true, active, false]
+# [승인 뒤의 phase, 화면]
+after_approval_screen:
+  - [approved, S12]
+  - [connecting, home]
+  - [activated, home]
+  - [reconnect_required, environment]
+  - [update_required, environment]
+  - [disconnected, S12]
+  - [failed, S12]
+  - [cancelled, S12]
+# [자격 유효, 마지막 교환 뒤 협상함, 교환 뒤 지난 초, reconnectReason]
+reconnect_reason:
+  - [true, false, 59.9, null]
+  - [true, false, 60, no_first_hello]
+  - [true, true, 90, null]
+  - [false, true, 5000000, credential_expired]
+  - [false, false, 5000000, credential_expired]  # 켜기만 해서는 붙지 않는다
 # [prepare의 값, 내용, 받음]. 두 계약이 같은 답을 내야 한다.
 prepare_text:
   - [device_name, ' ', false]
@@ -687,6 +732,12 @@ provider_switch:
   - [codex, [default, archived_history], disabled]
   - [claude, [round_selection, idle_profile], disabled]
   - [codex, [], disabled]
+# AI 검토를 보류한 배포. 형식은 provider_switch와 같다.
+provider_switch_review_held:
+  - [codex, [pending_review], disabled]
+  - [codex, [default, pending_review], disabled]
+  - [codex, [reviewing], PROVIDER_IN_USE]
+  - [claude, [waiting, pending_review], PROVIDER_IN_USE]
 # [현재 기본 역할, 웹에서 확인한 역할 또는 생략, 결과]
 web_default_confirmation:
   - [[], null, disabled]

@@ -39,7 +39,9 @@ async def _instance_id(db: AsyncSession) -> str:
     return instance_id
 
 
-async def prepare(factory: SessionFactory, request: PrepareRequest, ip: str) -> PreparedPairing | Refusal:
+async def prepare(
+    factory: SessionFactory, request: PrepareRequest, ip: str, *, credential: str | None
+) -> PreparedPairing | Refusal:
     now = user_daemon.now_utc()
     known = request.known_registration
     async with request_transaction(factory) as db:
@@ -61,6 +63,7 @@ async def prepare(factory: SessionFactory, request: PrepareRequest, ip: str) -> 
             known_controller_id=known.controller_id if known is not None else None,
             known_account_ref=known.account_ref if known is not None else None,
             known_device_epoch=known.device_epoch if known is not None else None,
+            credential=credential,
         )
 
 

@@ -5,7 +5,7 @@
     "2.3",
     "2.4"
   ],
-  "contract_version": "1.5.0",
+  "contract_version": "1.6.0",
   "samples": {
     "account_ref": "U1",
     "session_id": "S1"
@@ -376,7 +376,7 @@
                 "status": "passed",
                 "observed": "[모의] 입력칸 두 개가 보인다",
                 "evidence_kinds": [
-                  "screenshot"
+                  "presence"
                 ],
                 "artifact_ids": [
                   "s1-1"
@@ -387,7 +387,7 @@
                 "status": "passed",
                 "observed": "[모의] 입력 안내가 보인다",
                 "evidence_kinds": [
-                  "screenshot"
+                  "presence"
                 ],
                 "artifact_ids": [
                   "s2-1"

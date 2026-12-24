@@ -960,6 +960,8 @@ export interface components {
         Approval: {
             /** Expectedgeneration */
             expectedGeneration: number;
+            /** Automatic */
+            automatic?: boolean;
         };
         /** ApprovalCallback */
         ApprovalCallback: {
@@ -1029,6 +1031,8 @@ export interface components {
              * @enum {string}
              */
             phase: "awaiting_approval";
+            /** Autoapprove */
+            autoApprove: boolean;
             /**
              * Kind
              * @enum {string}
@@ -1719,6 +1723,8 @@ export interface components {
             environmentVersion?: string;
             /** Updatereason */
             updateReason: ("protocol" | "capability") | null;
+            /** Reconnectreason */
+            reconnectReason: ("credential_expired" | "no_first_hello") | null;
             pendingPairing: components["schemas"]["AwaitingPairing"] | null;
             /** Setupcompletedat */
             setupCompletedAt: string | null;

@@ -278,6 +278,7 @@ def upgrade() -> None:
         sa.Column('epoch', sa.Integer(), nullable=True),
         sa.Column('resume_owner_id', sa.Uuid(), nullable=True),
         sa.Column('resume_epoch', sa.Integer(), nullable=True),
+        sa.Column('device_proven', sa.Boolean(), server_default=sa.text('false'), nullable=False),
         sa.Column('redirect_uri', sa.Text(), nullable=True),
         sa.Column('state_value', sa.Text(), nullable=True),
         sa.Column('code_challenge', sa.Text(), nullable=True),

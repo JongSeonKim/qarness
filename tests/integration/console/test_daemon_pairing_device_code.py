@@ -459,9 +459,16 @@ async def test_resume_registration_follows_the_contract_example(
         clock[0] = _at(expired_step['at'])
         expired_payload = substitute(expired_step['request']['json'], bindings)
         assert isinstance(expired_payload, dict)
-        expired_prepare = await client.post('/v1/registrations/prepare', json=expired_payload)
+        credential = substitute(expired_step['request']['authorization'], bindings | {'resumed_token': new_token})
+        assert isinstance(credential, str)
+        expired_prepare = await client.post(
+            '/v1/registrations/prepare', json=expired_payload, headers={'Authorization': credential}
+        )
         assert expired_prepare.status_code == 201
         assert expired_prepare.json()['registration_request_id'] != samples['expired_request_id']
+        async with isolated_db() as db:
+            proven = await db.get_one(DaemonPairing, UUID(expired_prepare.json()['registration_request_id']))
+            assert proven.device_proven is True
 
         unknown_step = example_step('registration-resume.json', 'resume-unknown')
         clock[0] = _at(unknown_step['at'])

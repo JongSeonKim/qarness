@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Request
 
+from backend.app.daemon.api.credentials import bearer_token
 from backend.app.daemon.api.errors import plain_error, rate_limited
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.messages import PrepareResponse, parse_prepare
@@ -31,7 +32,9 @@ async def prepare_registration(
         body = parse_prepare(await request.body())
     except InvalidMessageError:
         return plain_error('invalid_request', status=400, retryable=False)
-    outcome = await registration_service.prepare(factory, body, ip)
+    # A missing or unusable credential changes nothing about the answer; it only decides what S12 asks.
+    credential = bearer_token(request.headers.get('authorization'))
+    outcome = await registration_service.prepare(factory, body, ip, credential=credential)
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':
             return rate_limited(outcome.retry_after)

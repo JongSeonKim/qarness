@@ -107,6 +107,104 @@ class DeviceCodeConnectTest(unittest.TestCase):
             self.assertEqual(registration['token_type'], 'Bearer')
             self.assertEqual(stat.S_IMODE(paths.state.stat().st_mode), 0o600)
 
+    def test_connect_chooses_the_intent_from_the_stored_login(self) -> None:
+        stored_registration = {
+            'controller_id': SAMPLES['controller_id'],
+            'account_ref': SAMPLES['account_ref'],
+            'device_id': '77777777-7777-4777-8777-777777777777',
+            'device_epoch': 8,
+            'access_token': 'stored-token',
+            'token_type': 'Bearer',
+            'expires_at': '2027-01-22T01:00:21.000Z',
+        }
+        known = {key: stored_registration[key] for key in ('controller_id', 'account_ref', 'device_epoch')}
+        resumed_step = next(
+            step for step in load_fixture('registration-resume.json')['steps'] if step['id'] == 'resume-expired'
+        )
+        credential = {
+            'Authorization': resumed_step['request']['authorization'].replace('${resumed_token}', 'stored-token')
+        }
+        registered: dict[str, Any] = {'registration': stored_registration}
+        unfinished: dict[str, Any] = {'previous_request_id': 'register-request'}
+        cases: tuple[tuple[str, dict[str, Any], dict[str, bool], str, dict[str, Any], dict[str, str]], ...] = (
+            ('nothing-stored', {}, {}, 'register', {}, {}),
+            ('registered', registered, {}, 'resume', {'known_registration': known}, credential),
+            ('unfinished', unfinished, {}, 'resume', {'previous_request_id': 'register-request'}, {}),
+            ('new-over-registration', registered, {'new': True}, 'register', {}, {}),
+            ('new-over-unfinished', unfinished, {'new': True}, 'register', {}, {}),
+            ('replace-over-registration', registered, {'replace': True}, 'replace', {}, {}),
+            (
+                'other-server',
+                registered | {'server_origin': 'https://other.example'},
+                {},
+                'register',
+                {},
+                {},
+            ),
+        )
+        for name, stored, options, intent, reference, header in cases:
+            paths = profile_paths(name, home=self.home)
+            with self.subTest(name=name), FakeController() as controller:
+                write_state(
+                    paths,
+                    {'server_origin': controller.origin, 'device_id': stored_registration['device_id'], **stored},
+                )
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    result = connect(
+                        server=controller.origin,
+                        profile=name,
+                        home=self.home,
+                        open_browser=False,
+                        device_code=True,
+                        sleep=lambda _seconds: None,
+                        **options,
+                    )
+                self.assertEqual(result.outcome, 'connected')
+                prepare = controller.prepare_requests[-1]
+                self.assertEqual(prepare['intent'], intent)
+                sent = {key: prepare[key] for key in ('known_registration', 'previous_request_id') if key in prepare}
+                self.assertEqual(sent, reference)
+                self.assertEqual(controller.prepare_headers[-1], header)
+                self.assertNotIn('stored-token', output.getvalue() + json.dumps(prepare))
+
+    def test_resume_without_a_server_registration_points_to_new(self) -> None:
+        stored = {
+            'registration': {
+                'controller_id': SAMPLES['controller_id'],
+                'account_ref': SAMPLES['account_ref'],
+                'device_id': '88888888-8888-4888-8888-888888888888',
+                'device_epoch': 8,
+                'access_token': 'stored-token',
+                'token_type': 'Bearer',
+                'expires_at': '2027-01-22T01:00:21.000Z',
+            }
+        }
+        for error in ('not_registered', 'revoked'):
+            with self.subTest(error=error), FakeController() as controller:
+                write_state(profile_paths(error, home=self.home), {'server_origin': controller.origin, **stored})
+                controller.token_responses = [(400, {'error': error})]
+                with self.assertRaises(MockDaemonError) as raised:
+                    self._connect(controller, error, device_code=True)
+                self.assertIn('run connect --new', str(raised.exception))
+
+        # The screen that finds no registration can only be closed, which reads as a cancellation.
+        for profile, state, hinted in (('closed', stored, True), ('closed-register', {}, False)):
+            with self.subTest(profile=profile), FakeController() as controller:
+                write_state(profile_paths(profile, home=self.home), {'server_origin': controller.origin, **state})
+                controller.token_responses = [(400, {'error': 'access_denied'})]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    result = connect(
+                        server=controller.origin,
+                        profile=profile,
+                        home=self.home,
+                        open_browser=False,
+                        device_code=True,
+                        sleep=lambda _seconds: None,
+                    )
+                self.assertEqual(result.outcome, 'cancelled')
+                self.assertEqual('run connect --new' in (result.hint or ''), hinted)
+
     def test_device_code_results_and_errors(self) -> None:
         with FakeController() as controller:
             controller.token_responses = [(400, {'error': 'access_denied'})]

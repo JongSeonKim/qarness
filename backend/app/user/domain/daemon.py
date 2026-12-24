@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 type PairingKind = Literal['initial', 'replacement', 'resume']
 type Replaces = Literal['other_device', 'same_device', 'disconnected'] | None
 type HeartbeatVerdict = Literal['adopt', 'replay', 'reject']
+type ReconnectReason = Literal['credential_expired', 'no_first_hello']
 type ConnectionState = Literal[
     'connected', 'unconfirmed', 'offline', 'update_required', 'reconnect_required', 'disconnected'
 ]
@@ -152,6 +153,7 @@ class CurrentDevice:
     connection: ConnectionState
     awaiting_kind: PairingKind | None
     update_reason: str | None
+    reconnect_reason: ReconnectReason | None
     daemon_version: str | None
     last_seen_at: datetime | None
     # When the report arrived. Its observation times are judged against this, not against a later negotiation.
@@ -210,6 +212,7 @@ class PairingPrompt:
     generation: int
     previous_device: DeviceSummary | None
     replaces: Replaces
+    auto_approve: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,6 +415,25 @@ def registration_connection(
     if silent_for >= STALE_AFTER_SECONDS:
         return 'unconfirmed'
     return 'connected'
+
+
+def reconnect_reason(
+    connection: ConnectionState, *, credential_expires_at: datetime, now: datetime
+) -> ReconnectReason | None:
+    """Tell a PC that must sign in again from one that only has to be running."""
+    if connection != 'reconnect_required':
+        return None
+    # An expired credential comes first: starting that PC would not connect it.
+    return 'credential_expired' if now >= credential_expires_at else 'no_first_hello'
+
+
+def auto_approve_allowed(*, login_method: str, intent: str, device_proven: bool, registration_active: bool) -> bool:
+    """Whether a sign-in may be approved without asking the person.
+
+    Only a browser sign-in qualifies that renews the live registration of a PC which showed its credential.
+    Who may open the request is checked before this.
+    """
+    return login_method == 'browser' and intent == 'resume' and device_proven and registration_active
 
 
 def heartbeat_verdict(*, sequence: int, stored_sequence: int, observed_at: datetime, now: datetime) -> HeartbeatVerdict:
