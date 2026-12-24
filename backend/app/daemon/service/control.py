@@ -1,11 +1,9 @@
 """PC control message processing shared by HTTPS and WSS."""
 
-import asyncio
 import base64
 
-from dataclasses import replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from uuid import UUID
 
 from pydantic import ValidationError
 
@@ -36,6 +34,7 @@ from backend.app.daemon.schema.control import (
     protocol_version_supported,
     validate_control_request,
 )
+from backend.app.daemon.service import artifact_finish
 from backend.app.execution.service import launches as execution_launches
 from backend.app.execution.service import results as execution_results
 from backend.app.user.service import daemon as user_daemon
@@ -52,19 +51,16 @@ from backend.common.daemon_report import (
 )
 from backend.common.log import log
 from backend.common.recent_requests import AdmittedRequests
-from backend.core import storage
-from backend.database.db import request_transaction, session_transaction
-from backend.database.errors import is_refused_by_server
-from backend.database.rollback_cleanup import undo_if_rolled_back
+from backend.database.db import request_transaction
 from backend.utils.concurrency import run_to_completion
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from uuid import UUID
 
     from mypy_boto3_s3 import S3Client
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
-    from backend.app.execution.service.launches import Key
     from backend.app.user.service.daemon import LockedControlCredential
     from backend.common.recent_requests import RecentRequests
     from backend.core.evidence_uploads import EvidenceUploads
@@ -102,6 +98,17 @@ _LOCKED_OPERATIONS = frozenset({
 })
 # Nothing of these is received yet, so no offer they name is open to them.
 _UNSERVED_OPERATIONS = frozenset({'tasks.cancel', 'artifacts.read'})
+
+
+@dataclass(frozen=True, slots=True)
+class _Server:
+    """What the running server was assembled with."""
+
+    review_dispatch_enabled: bool
+    person_tc_limit: int
+    uploads: EvidenceUploads
+    upload_client: S3Client | None
+    bucket: str
 
 
 class _FinishReadyError(Exception):
@@ -201,18 +208,18 @@ async def _handle_envelope(
     credential: user_daemon.ControlCredential,
     memory: RecentRequests,
     now: datetime,
-    review_dispatch_enabled: bool,
-    person_tc_limit: int,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
+    server: _Server,
 ) -> ControlOutcome:
     error = _check_credential(credential, envelope, now=now)
     if error is not None:
         return error
     if envelope.op == 'session.hello':
         return await _handle_hello(
-            db, envelope=envelope, token=token, memory=memory, review_dispatch_enabled=review_dispatch_enabled
+            db,
+            envelope=envelope,
+            token=token,
+            memory=memory,
+            review_dispatch_enabled=server.review_dispatch_enabled,
         )
     return await _handle_operation(
         db,
@@ -220,11 +227,7 @@ async def _handle_envelope(
         token=token,
         credential=credential,
         memory=memory,
-        review_dispatch_enabled=review_dispatch_enabled,
-        person_tc_limit=person_tc_limit,
-        uploads=uploads,
-        upload_client=upload_client,
-        bucket=bucket,
+        server=server,
     )
 
 
@@ -235,49 +238,27 @@ async def _handle_http_message(
     raw: bytes,
     memory: RecentRequests,
     now: datetime,
-    review_dispatch_enabled: bool,
-    person_tc_limit: int,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
+    server: _Server,
 ) -> ControlOutcome:
-    deferred: _FinishReadyError | None = None
-    try:
-        async with request_transaction(factory) as db:
-            credential = await user_daemon.resolve_control_credential(db, token)
-            if credential is None:
-                return ControlPlainError(401, 'auth_expired', False)
-            try:
-                envelope = parse_control_envelope(raw)
-            except EnvelopeParseError:
-                if fault := credential.fault(now):
-                    return ControlPlainError(401, fault, False)
-                return ControlPlainError(400, 'invalid_request', False)
-            return await _handle_envelope(
-                db,
-                envelope=envelope,
-                token=token,
-                credential=credential,
-                memory=memory,
-                now=now,
-                review_dispatch_enabled=review_dispatch_enabled,
-                person_tc_limit=person_tc_limit,
-                uploads=uploads,
-                upload_client=upload_client,
-                bucket=bucket,
-            )
-    except _FinishReadyError as ready:
-        deferred = ready
-    return await run_to_completion(
-        _finish_after_precheck(
-            factory,
-            deferred,
+    async with request_transaction(factory) as db:
+        credential = await user_daemon.resolve_control_credential(db, token)
+        if credential is None:
+            return ControlPlainError(401, 'auth_expired', False)
+        try:
+            envelope = parse_control_envelope(raw)
+        except EnvelopeParseError:
+            if fault := credential.fault(now):
+                return ControlPlainError(401, fault, False)
+            return ControlPlainError(400, 'invalid_request', False)
+        return await _handle_envelope(
+            db,
+            envelope=envelope,
             token=token,
-            uploads=uploads,
-            upload_client=upload_client,
-            bucket=bucket,
+            credential=credential,
+            memory=memory,
+            now=now,
+            server=server,
         )
-    )
 
 
 async def _handle_ws_message(
@@ -287,47 +268,25 @@ async def _handle_ws_message(
     raw: bytes,
     memory: RecentRequests,
     now: datetime,
-    review_dispatch_enabled: bool,
-    person_tc_limit: int,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
+    server: _Server,
 ) -> ControlOutcome:
     try:
         envelope = parse_control_envelope(raw)
     except EnvelopeParseError:
         return ControlClose(1008)
-    deferred: _FinishReadyError | None = None
-    try:
-        async with request_transaction(factory) as db:
-            credential = await user_daemon.resolve_control_credential(db, token)
-            if credential is None:
-                return ControlClose(1008)
-            return await _handle_envelope(
-                db,
-                envelope=envelope,
-                token=token,
-                credential=credential,
-                memory=memory,
-                now=now,
-                review_dispatch_enabled=review_dispatch_enabled,
-                person_tc_limit=person_tc_limit,
-                uploads=uploads,
-                upload_client=upload_client,
-                bucket=bucket,
-            )
-    except _FinishReadyError as ready:
-        deferred = ready
-    return await run_to_completion(
-        _finish_after_precheck(
-            factory,
-            deferred,
+    async with request_transaction(factory) as db:
+        credential = await user_daemon.resolve_control_credential(db, token)
+        if credential is None:
+            return ControlClose(1008)
+        return await _handle_envelope(
+            db,
+            envelope=envelope,
             token=token,
-            uploads=uploads,
-            upload_client=upload_client,
-            bucket=bucket,
+            credential=credential,
+            memory=memory,
+            now=now,
+            server=server,
         )
-    )
 
 
 async def handle_message(
@@ -346,22 +305,34 @@ async def handle_message(
     """Apply the control processing order to one request frame or POST body."""
     now = user_daemon.now_utc()
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
+    server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, bucket)
     # A request is remembered only with what was committed for it.
     admitted = AdmittedRequests(memory)
-    outcome = await handle(
-        factory,
-        token=token,
-        raw=raw,
-        memory=admitted,
-        now=now,
-        review_dispatch_enabled=review_dispatch_enabled,
-        person_tc_limit=person_tc_limit,
-        uploads=uploads,
-        upload_client=upload_client,
-        bucket=bucket,
-    )
+    ready: _FinishReadyError | None = None
+    try:
+        outcome = await handle(factory, token=token, raw=raw, memory=admitted, now=now, server=server)
+    except _FinishReadyError as deferred:
+        ready = deferred
+    if ready is not None:
+        outcome = await run_to_completion(_finish_after_precheck(factory, ready, token=token, server=server))
     admitted.keep()
     return outcome
+
+
+async def _finish_after_precheck(
+    factory: SessionFactory, ready: _FinishReadyError, *, token: object, server: _Server
+) -> ControlOutcome:
+    outcome = await artifact_finish.complete(
+        factory,
+        ready.plan,
+        token=token,
+        device_id=ready.envelope.device_id,
+        device_epoch=ready.envelope.device_epoch,
+        uploads=server.uploads,
+        upload_client=server.upload_client,
+        bucket=server.bucket,
+    )
+    return _artifact_reply(ready.envelope, outcome, ready.session_id)
 
 
 async def close_session(
@@ -477,11 +448,7 @@ async def _handle_operation(
     token: object,
     credential: user_daemon.ControlCredential,
     memory: RecentRequests,
-    review_dispatch_enabled: bool,
-    person_tc_limit: int,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
+    server: _Server,
 ) -> ControlOutcome:
     session_id = _echo_session_id(envelope)
     request = _validated_request(envelope)
@@ -494,11 +461,7 @@ async def _handle_operation(
             token=token,
             request=request,
             memory=memory,
-            review_dispatch_enabled=review_dispatch_enabled,
-            person_tc_limit=person_tc_limit,
-            uploads=uploads,
-            upload_client=upload_client,
-            bucket=bucket,
+            server=server,
         )
     admitted = await _admit(
         db, envelope=envelope, request=request, owner_id=credential.owner_id, epoch=credential.epoch, memory=memory
@@ -514,7 +477,7 @@ async def _handle_operation(
             token=token,
             session_id=admitted.session_id,
             heartbeat=heartbeat,
-            review_dispatch_enabled=review_dispatch_enabled,
+            review_dispatch_enabled=server.review_dispatch_enabled,
         )
     return _error_reply(envelope, 'invalid_request', session_id=request.session_id)
 
@@ -526,11 +489,7 @@ async def _handle_task(
     token: object,
     request: ParsedControlRequest,
     memory: RecentRequests,
-    review_dispatch_enabled: bool,
-    person_tc_limit: int,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
+    server: _Server,
 ) -> ControlOutcome:
     # What is done with offers is serialized with everything else done for the person, so the locks come before any
     # check.
@@ -554,8 +513,8 @@ async def _handle_task(
             locked=locked,
             session=admitted,
             claim=body,
-            review_dispatch_enabled=review_dispatch_enabled,
-            person_tc_limit=person_tc_limit,
+            review_dispatch_enabled=server.review_dispatch_enabled,
+            person_tc_limit=server.person_tc_limit,
         )
     if isinstance(body, StartBody):
         return await _handle_start(db, envelope=envelope, locked=locked, session=admitted, start=body)
@@ -566,7 +525,7 @@ async def _handle_task(
     if isinstance(body, ResultBody):
         return await _handle_result(db, envelope=envelope, locked=locked, session=admitted, result=body)
     return await _handle_artifact_task(
-        db, envelope=envelope, locked=locked, session=admitted, body=body, uploads=uploads
+        db, envelope=envelope, locked=locked, session=admitted, body=body, uploads=server.uploads
     )
 
 
@@ -579,26 +538,45 @@ async def _handle_artifact_task(
     body: ControlMessage,
     uploads: EvidenceUploads,
 ) -> ControlOutcome:
-    if isinstance(body, BeginBody):
-        return await _handle_artifact_begin(
-            db, envelope=envelope, locked=locked, session=session, begin=body, uploads=uploads
-        )
-    if isinstance(body, ChunkBody):
-        return await _handle_artifact_chunk(
-            db, envelope=envelope, locked=locked, session=session, chunk=body, uploads=uploads
-        )
-    if isinstance(body, ArtifactKey):
-        return await _handle_artifact_status(
-            db, envelope=envelope, locked=locked, session=session, key_body=body, uploads=uploads
-        )
-    if isinstance(body, FailBody):
-        return await _handle_artifact_fail(
-            db, envelope=envelope, locked=locked, session=session, fail=body, uploads=uploads
-        )
-    assert isinstance(body, FinishBody)
-    return await _handle_artifact_finish_precheck(
-        db, envelope=envelope, locked=locked, session=session, finish=body, uploads=uploads
-    )
+    assert isinstance(body, BeginBody | ChunkBody | ArtifactKey | FailBody | FinishBody)
+    key = task_launches.offer_key((body.task_id, body.attempt_id, body.dispatch_gen))
+    if key is None:
+        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
+    offer = (db, locked.owner_id, locked.epoch, key)
+    match body:
+        case BeginBody():
+            outcome = await task_artifacts.begin(
+                *offer,
+                artifact_id=body.artifact_id,
+                upload_id=body.upload_id,
+                size_bytes=body.size_bytes,
+                uploads=uploads,
+                now=locked.now,
+            )
+        case ChunkBody():
+            outcome = await task_artifacts.chunk(
+                *offer,
+                artifact_id=body.artifact_id,
+                upload_id=body.upload_id,
+                index=body.index,
+                data=base64.b64decode(body.data_base64),
+                uploads=uploads,
+                now=locked.now,
+            )
+        case ArtifactKey():
+            outcome = await task_artifacts.status(*offer, artifact_id=body.artifact_id, uploads=uploads)
+        case FailBody():
+            outcome = await task_artifacts.fail(
+                *offer, artifact_id=body.artifact_id, reason=body.reason, uploads=uploads, now=locked.now
+            )
+        case FinishBody():
+            precheck = await task_artifacts.finish_precheck(
+                *offer, artifact_id=body.artifact_id, upload_id=body.upload_id, uploads=uploads, now=locked.now
+            )
+            if not isinstance(precheck, task_artifacts.Outcome):
+                raise _FinishReadyError(precheck, envelope, session.session_id)
+            outcome = precheck
+    return _artifact_reply(envelope, outcome, session.session_id)
 
 
 async def _handle_claim(
@@ -802,261 +780,11 @@ async def _handle_result(
     return _ok_reply(envelope, _accepted(result), session_id=session.session_id)
 
 
-def _named_key(named: tuple[str, str, int]) -> Key | None:
-    task_id, attempt_id, dispatch_gen = named
-    try:
-        return execution_launches.Key(UUID(task_id), UUID(attempt_id), dispatch_gen)
-    except ValueError:
-        return None
-
-
 def _artifact_reply(envelope: RawControlEnvelope, outcome: task_artifacts.Outcome, session_id: str) -> ControlOutcome:
     if outcome.error is not None:
         return _error_reply(envelope, outcome.error, session_id=session_id)
     assert outcome.body is not None
     return _ok_reply(envelope, outcome.body, session_id=session_id)
-
-
-async def _handle_artifact_begin(
-    db: AsyncSession,
-    *,
-    envelope: RawControlEnvelope,
-    locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
-    begin: BeginBody,
-    uploads: EvidenceUploads,
-) -> ControlOutcome:
-    key = _named_key((begin.task_id, begin.attempt_id, begin.dispatch_gen))
-    if key is None:
-        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
-    outcome = await task_artifacts.begin(
-        db,
-        locked.owner_id,
-        locked.epoch,
-        key,
-        artifact_id=begin.artifact_id,
-        upload_id=begin.upload_id,
-        size_bytes=begin.size_bytes,
-        uploads=uploads,
-        now=locked.now,
-    )
-    return _artifact_reply(envelope, outcome, session.session_id)
-
-
-async def _handle_artifact_chunk(
-    db: AsyncSession,
-    *,
-    envelope: RawControlEnvelope,
-    locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
-    chunk: ChunkBody,
-    uploads: EvidenceUploads,
-) -> ControlOutcome:
-    key = _named_key((chunk.task_id, chunk.attempt_id, chunk.dispatch_gen))
-    if key is None:
-        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
-    outcome = await task_artifacts.chunk(
-        db,
-        locked.owner_id,
-        locked.epoch,
-        key,
-        artifact_id=chunk.artifact_id,
-        upload_id=chunk.upload_id,
-        index=chunk.index,
-        data=base64.b64decode(chunk.data_base64),
-        uploads=uploads,
-        now=locked.now,
-    )
-    return _artifact_reply(envelope, outcome, session.session_id)
-
-
-async def _handle_artifact_status(
-    db: AsyncSession,
-    *,
-    envelope: RawControlEnvelope,
-    locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
-    key_body: ArtifactKey,
-    uploads: EvidenceUploads,
-) -> ControlOutcome:
-    key = _named_key((key_body.task_id, key_body.attempt_id, key_body.dispatch_gen))
-    if key is None:
-        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
-    outcome = await task_artifacts.status(
-        db, locked.owner_id, locked.epoch, key, artifact_id=key_body.artifact_id, uploads=uploads
-    )
-    return _artifact_reply(envelope, outcome, session.session_id)
-
-
-async def _handle_artifact_fail(
-    db: AsyncSession,
-    *,
-    envelope: RawControlEnvelope,
-    locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
-    fail: FailBody,
-    uploads: EvidenceUploads,
-) -> ControlOutcome:
-    key = _named_key((fail.task_id, fail.attempt_id, fail.dispatch_gen))
-    if key is None:
-        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
-    outcome = await task_artifacts.fail(
-        db,
-        locked.owner_id,
-        locked.epoch,
-        key,
-        artifact_id=fail.artifact_id,
-        reason=fail.reason,
-        uploads=uploads,
-        now=locked.now,
-    )
-    return _artifact_reply(envelope, outcome, session.session_id)
-
-
-async def _handle_artifact_finish_precheck(
-    db: AsyncSession,
-    *,
-    envelope: RawControlEnvelope,
-    locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
-    finish: FinishBody,
-    uploads: EvidenceUploads,
-) -> ControlOutcome:
-    key = _named_key((finish.task_id, finish.attempt_id, finish.dispatch_gen))
-    if key is None:
-        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
-    precheck = await task_artifacts.finish_precheck(
-        db,
-        locked.owner_id,
-        locked.epoch,
-        key,
-        artifact_id=finish.artifact_id,
-        upload_id=finish.upload_id,
-        uploads=uploads,
-        now=locked.now,
-    )
-    if isinstance(precheck, task_artifacts.Outcome):
-        return _artifact_reply(envelope, precheck, session.session_id)
-    raise _FinishReadyError(precheck, envelope, session.session_id)
-
-
-async def _finish_lookup(
-    factory: SessionFactory,
-    plan: task_artifacts.FinishPlan,
-    file: task_artifacts.FileOutcome,
-) -> task_artifacts.Outcome:
-    try:
-        async with factory() as db:
-            async with db.begin():
-                return await task_artifacts.finish_lookup(db, plan, file)
-    except Exception:
-        return task_artifacts.Outcome(error='unavailable')
-
-
-async def _finish_after_precheck(
-    factory: SessionFactory,
-    ready: _FinishReadyError,
-    *,
-    token: object,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
-) -> ControlOutcome:
-    plan = ready.plan
-    envelope = ready.envelope
-    now = user_daemon.now_utc()
-    file = await task_artifacts.finish_file(plan, uploads=uploads, upload_client=upload_client, bucket=bucket, now=now)
-    if isinstance(file, task_artifacts.Outcome):
-        return _artifact_reply(envelope, file, ready.session_id)
-    upload_key = (plan.key.job_id, plan.key.assignment_no, plan.artifact_id)
-    outcome = await _register_finish(
-        factory,
-        ready,
-        file=file,
-        token=token,
-        upload_client=upload_client,
-        bucket=bucket,
-    )
-    await _finish_cleanup(
-        outcome,
-        upload_key=upload_key,
-        object_key=file.object_key,
-        plan=plan,
-        uploads=uploads,
-        upload_client=upload_client,
-        bucket=bucket,
-    )
-    return _artifact_reply(envelope, outcome, ready.session_id)
-
-
-async def _register_finish(
-    factory: SessionFactory,
-    ready: _FinishReadyError,
-    *,
-    file: task_artifacts.FileOutcome,
-    token: object,
-    upload_client: S3Client | None,
-    bucket: str,
-) -> task_artifacts.Outcome:
-    plan, envelope = ready.plan, ready.envelope
-    object_key = file.object_key
-    object_deleted = False
-
-    def undo() -> None:
-        nonlocal object_deleted
-        if object_key is not None and upload_client is not None:
-            storage.delete_object(upload_client, bucket, object_key)
-            object_deleted = True
-
-    outcome: task_artifacts.Outcome
-    try:
-        async with factory() as db:
-            async with session_transaction(db):
-                await db.begin()
-                if object_key is not None and upload_client is not None:
-                    undo_if_rolled_back(db, undo)
-                locked = await user_daemon.lock_control_credential(
-                    db, token=token, device_id=envelope.device_id, device_epoch=envelope.device_epoch
-                )
-                if locked is None:
-                    outcome = task_artifacts.Outcome(
-                        error='auth_expired', delete_object=object_key is not None, cleanup_temp=True
-                    )
-                elif isinstance(locked, Refusal):
-                    outcome = task_artifacts.Outcome(
-                        error=locked.code, delete_object=object_key is not None, cleanup_temp=True
-                    )
-                else:
-                    outcome = await task_artifacts.finish_register(
-                        db, locked.owner_id, locked.epoch, plan, file, now=locked.now
-                    )
-    except Exception as exc:
-        if is_refused_by_server(exc):
-            outcome = task_artifacts.Outcome(error='unavailable')
-        else:
-            outcome = await _finish_lookup(factory, plan, file)
-    if object_deleted and outcome.delete_object:
-        outcome = replace(outcome, delete_object=False)
-    return outcome
-
-
-async def _finish_cleanup(
-    outcome: task_artifacts.Outcome,
-    *,
-    upload_key: tuple[UUID, int, str],
-    object_key: str | None,
-    plan: task_artifacts.FinishPlan,
-    uploads: EvidenceUploads,
-    upload_client: S3Client | None,
-    bucket: str,
-) -> None:
-    if outcome.delete_object and object_key is not None and upload_client is not None:
-        try:
-            await asyncio.to_thread(storage.delete_object, upload_client, bucket, object_key)
-        except Exception as exc:
-            log.warning('Could not remove an unreferenced evidence object ({})', type(exc).__name__)
-    if outcome.cleanup_temp:
-        await asyncio.to_thread(uploads.discard, upload_key, round_no=plan.upload_round, upload_id=plan.upload_id)
 
 
 async def _handle_heartbeat(
