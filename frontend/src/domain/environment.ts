@@ -24,8 +24,8 @@ export const toneDotClass: Record<EnvironmentTone, string> = {
 }
 
 export const unknownValue = '확인할 수 없음'
-export const reviewHeldLabel = 'AI 검토 보류'
-export const newRunBlocked = '새 실행 불가'
+const reviewHeldLabel = 'AI 검토 보류'
+const newRunBlocked = '새 실행 불가'
 
 type TcReason = NonNullable<EnvironmentView['tcExecution']['reason']>
 type ReviewReadiness = NonNullable<SavedProfile['reviewReadiness']>
@@ -117,7 +117,7 @@ export function isolationLabel(view: EnvironmentView) {
   return view.isolation.state === 'ready' ? '정상' : isolationIssue(view)!.label
 }
 
-export function defaultProfile(view: EnvironmentView, kind: 'tc_default' | 'review_default'): Profile | undefined {
+function defaultProfile(view: EnvironmentView, kind: 'tc_default' | 'review_default'): Profile | undefined {
   return view.profiles.find((profile) => profile.kind === kind)
 }
 

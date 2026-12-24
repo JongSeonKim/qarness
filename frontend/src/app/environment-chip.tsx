@@ -59,7 +59,6 @@ function useStateAnnouncement(name: string | null | undefined) {
   return heard.spoken
 }
 
-/** 상단 막대의 실행 환경 칩이다. */
 export function EnvironmentChip() {
   const { view, pending, disconnected } = useEnvironment()
   const loading = pending && !disconnected

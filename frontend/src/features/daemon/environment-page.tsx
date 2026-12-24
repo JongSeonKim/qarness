@@ -183,7 +183,6 @@ function DeviceHistory({ view }: { view: EnvironmentView }) {
   )
 }
 
-/** 실행 환경 현황이다. 연결 상태와 기기 기록을 보인다. */
 export function EnvironmentPage() {
   const { disconnected } = useEnvironment()
   return (
