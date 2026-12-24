@@ -370,9 +370,10 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
         params={'screen': 'S6', 'roundId': world.round_id},
         headers=person.headers,
     )
-    assert view.json()['rounds'][0]['cases'][0]['attempts'] == [
-        {'runId': str(run_id), 'attemptNo': 1, 'status': 'aborted'},
-        {'runId': second['runId'], 'attemptNo': 2, 'status': 'waiting'},
+    attempts = view.json()['rounds'][0]['cases'][0]['attempts']
+    assert [(item['runId'], item['attemptNo'], item['status'], item['stepTotal']) for item in attempts] == [
+        (str(run_id), 1, 'aborted', 2),
+        (second['runId'], 2, 'waiting', 2),
     ]
 
 

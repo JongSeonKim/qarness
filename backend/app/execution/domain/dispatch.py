@@ -90,3 +90,22 @@ def plan(queue: Sequence[Queued], held: Held, *, person_limit: int, last_role: R
             reasons[job.job_id] = job.blocked or turn or job.readiness
         behind_exclusive = behind_exclusive or (job.exclusive and job.blocked is None)
     return Plan(chosen.job_id if chosen is not None else None, reasons)
+
+
+# The names of what a PC reports when it has no free slot.
+_PC_WAIT_REASONS = {'pc_full': 'slot', 'provider_full': 'slot'}
+
+
+def shown_wait_reason(
+    *, assigned: bool, job_reason: str | None, offer_reason: str | None, connected: bool
+) -> str | None:
+    """Why a waiting run has not started, as a screen says it at the time of reading.
+
+    A PC that is not connected cannot correct what was saved, so that is not shown. After the run is given to the PC,
+    only what the PC reports of the offer counts.
+    """
+    if not connected:
+        return 'connection'
+    if not assigned:
+        return job_reason
+    return _PC_WAIT_REASONS.get(offer_reason) if offer_reason is not None else None

@@ -146,6 +146,14 @@ class ProviderSetting:
 
 
 @dataclass(frozen=True, slots=True)
+class Link:
+    """All that someone else may be told about a person's PC: whether it is connected and when it was last heard."""
+
+    connection: ConnectionState
+    last_seen_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class CurrentDevice:
     device_id: str
     name: str

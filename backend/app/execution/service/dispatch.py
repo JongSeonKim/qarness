@@ -11,6 +11,7 @@ from uuid import UUID
 
 from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.domain import dispatch as rules
+from backend.app.execution.domain.dispatch import shown_wait_reason as shown_wait_reason
 from backend.app.execution.model import dispatch as dispatch_model
 
 if TYPE_CHECKING:

@@ -6,6 +6,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
+from backend.app.console.schema.runs import Attempt, RunDetail, RunProfiles
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.response.contract_error import ContractError
 from backend.common.schema import WireModel, WireOutput
@@ -95,24 +96,6 @@ class Batch(WireModel):
         return self
 
 
-class ProfileSnapshot(WireOutput):
-    """The profile as requested when the run was accepted. The observed model is recorded separately."""
-
-    profile_id: UUID
-    kind: Literal['tc_default', 'review_default', 'custom']
-    revision: int
-    name: str
-    provider: Literal['codex', 'claude']
-    requested_model: str
-    # Only a review whose model's default effort nobody reported keeps none until it is first assigned.
-    reasoning_effort: Literal['low', 'medium', 'high', 'xhigh'] | None
-
-
-class RunProfiles(WireOutput):
-    tc: ProfileSnapshot
-    review: ProfileSnapshot | None
-
-
 class BatchResultItem(WireOutput):
     tc_id: UUID
     item_key: UUID
@@ -149,14 +132,8 @@ class RoundCaseItem(WireOutput):
     name: str
 
 
-class RoundAttempt(WireOutput):
-    run_id: UUID
-    attempt_no: int
-    status: Literal['waiting', 'running', 'recorded', 'aborted']
-
-
 class RoundViewCase(RoundCaseItem):
-    attempts: list[RoundAttempt]
+    attempts: list[Attempt]
 
 
 class RoundOption(RoundCaseItem):
@@ -196,15 +173,18 @@ class StoredCreation(WireOutput):
 
 
 class RoundQuery(WireModel):
-    screen: Literal['S4', 'S6']
+    screen: Literal['S4', 'S6', 'S7']
     search: str | None = None
     round_id: UUID | None = None
+    run_id: UUID | None = None
 
     @model_validator(mode='after')
     def check_screen(self) -> RoundQuery:
+        listing = self.screen == 'S4'
         if (
-            (self.screen == 'S6') != (self.round_id is not None)
-            or (self.screen == 'S6' and self.search is not None)
+            listing == (self.round_id is not None)
+            or (self.screen == 'S7') != (self.run_id is not None)
+            or (not listing and self.search is not None)
             or '\x00' in (self.search or '')
         ):
             raise ValueError('Invalid screen parameters')
@@ -233,8 +213,9 @@ class RoundView(WireOutput):
 
 class ExecutionView(WireOutput):
     can_write_rounds: bool
-    screen: Literal['S4', 'S6']
+    screen: Literal['S4', 'S6', 'S7']
     rounds: list[RoundView]
+    detail: RunDetail | SkipJsonSchema[None] = None
 
 
 def unique_ids(ids: list[UUID]) -> list[UUID]:
