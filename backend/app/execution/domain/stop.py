@@ -5,6 +5,7 @@ from typing import Literal
 from backend.app.execution.domain import results
 
 type StopPhase = Literal['requested', 'delivery_pending', 'terminating', 'evidence_pending', 'aborted']
+type RecoveryState = Literal['idle', 'in_progress', 'unknown']
 
 PC_CUT = frozenset({'offline', 'reconnect_required', 'disconnected'})
 
@@ -50,6 +51,26 @@ def pending_evidence(*, run_ended: bool, stop_requested: bool, has_result: bool,
     if stop_requested and not has_result:
         return None
     return count
+
+
+def evidence_recovery(
+    *,
+    run_status: str,
+    granted: bool,
+    connection: str,
+    unsettled_files: int,
+    session_started_after_result: bool,
+) -> RecoveryState:
+    """Whether files of a running attempt are being recovered in a new session of its PC."""
+    if run_status != 'running' or not granted:
+        return 'idle'
+    if connection != 'connected':
+        return 'unknown'
+    if unsettled_files == 0:
+        return 'idle'
+    if session_started_after_result:
+        return 'in_progress'
+    return 'idle'
 
 
 def cancel_requested(*, stop_requested: bool, waiting_cancelled: bool) -> bool:

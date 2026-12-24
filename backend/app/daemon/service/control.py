@@ -681,12 +681,18 @@ async def _handle_reconcile(
     session: user_daemon.SessionSnapshot,
     held: ReconcileBody,
 ) -> ControlOutcome:
+    updates = [
+        execution_launches.TerminationUpdate(key=key, result_seq=item.result_seq, observed_at=item.observed_at)
+        for item in held.termination_updates or ()
+        if (key := task_launches.offer_key((item.task_id, item.attempt_id, item.dispatch_gen))) is not None
+    ]
     decisions, missing = await task_launches.reconcile(
         db,
         locked.owner_id,
         locked.epoch,
         [(task.task_id, task.attempt_id, task.dispatch_gen) for task in held.held],
         held_ids=held.held_task_ids,
+        updates=updates,
         now=locked.now,
     )
     await user_daemon.mark_reconciled(db, locked.owner_id, locked.epoch, now=locked.now)
@@ -702,6 +708,7 @@ async def _handle_reconcile(
                 'accepted_result_seq': item.accepted_result_seq,
             }
             | ({'resolved': True} if item.resolved else {})
+            | ({'termination_update_accepted': True} if item.termination_update_accepted else {})
             for item in decisions
         ],
         'missing': [_missing_task(item) for item in missing],
@@ -791,6 +798,7 @@ async def _handle_result(
             digest=control_body_hash(body_raw),
             body=body_raw,
             started_at=result.started_at,
+            observed_at=result.observed_at,
             observed_model=result.observed_model,
             applied_config_version=result.applied_config_version,
             output=_exec_output(result.output),

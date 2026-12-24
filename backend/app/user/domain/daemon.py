@@ -151,6 +151,7 @@ class Link:
 
     connection: ConnectionState
     last_seen_at: datetime | None
+    session_started_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

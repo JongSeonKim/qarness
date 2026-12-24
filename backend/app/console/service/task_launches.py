@@ -125,11 +125,15 @@ async def reconcile(
     named: Sequence[tuple[str, str, int]],
     *,
     held_ids: Collection[str],
+    updates: Sequence[launches.TerminationUpdate] = (),
     now: datetime,
 ) -> tuple[list[Held], list[Missing]]:
-    """What was decided about what the PC holds, and what it was offered and does not hold."""
+    """What was decided about what the PC holds and sent as late confirmations, and what it lacks."""
     keys = [key for item in named if (key := offer_key(item)) is not None]
-    held = await launches.reconcile(db, owner_id, generation, keys, held_ids=held_ids, now=now)
+    held, changes = await launches.reconcile(
+        db, owner_id, generation, keys, held_ids=held_ids, updates=updates, now=now
+    )
+    await task_claims.signal(db, changes, now)
     return held, await launches.missing(db, owner_id, generation, held=held_ids)
 
 

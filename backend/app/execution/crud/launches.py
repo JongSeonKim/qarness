@@ -77,6 +77,7 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         Launch.id.label('launch_id'),
         Launch.started_at,
         Launch.cli_version,
+        Launch.exit_state.label('launch_exit_state'),
         Run.status.label('run_status'),
         Run.requester_id,
         Round.id.label('round_id'),
@@ -93,6 +94,12 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         no=no,
     )
     return (await db.execute(query)).one_or_none()
+
+
+async def record_exit_state(db: AsyncSession, launch_id: UUID, *, state: str, confirmed_at: datetime | None) -> None:
+    await db.execute(
+        update(Launch).where(Launch.id == launch_id).values(exit_state=state, exit_confirmed_at=confirmed_at)
+    )
 
 
 async def open_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row[UUID, UUID, int, str | None]]:

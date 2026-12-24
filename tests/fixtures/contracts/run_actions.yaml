@@ -1,6 +1,6 @@
 # qarness-bmad 458784f Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 
-# 대기 취소·중단의 응답. 다음 PR의 정리 행은 뺐다.
+# 대기 취소·중단·종료 확인·증거 복구. 정리 기록이 필요한 행은 뺐다.
 # [요청, Run 상태, 화면에서 본 시도와 같음, 중단 요청이 있음, PC의 연결, 종료 미확인을 보고함, 그 뒤 확인됨, 답]
 run_actions:
   - [cancel, waiting, true, false, connected, false, false, accept]
@@ -60,11 +60,27 @@ exit_views:
   - [waiting, false, offline, null, false, false]
   - [aborted, true, none, unconfirmed, false, false]  # 정리했다. 확인 여부는 cleanup.exitConfirmedAt이다.
 
+# termination_updates 한 건. [배정, 허가함, 저장한 결과의 종료, 순번이 같음, 이미 확인됨, 처리]
+termination_updates:
+  - [open, true, unconfirmed, true, false, end_run]
+  - [open, true, unconfirmed, false, false, ignore]
+  - [open, true, null, false, false, ignore]
+  - [open, true, confirmed, true, true, accept_without_change]
+  - [open, false, null, false, false, ignore]
+  - [closed_by_result, true, unconfirmed, true, true, accept_without_change]  # 응답을 잃었다.
+  - [closed_by_result, false, not_started, true, false, ignore]
+  - [closed_by_server, true, unconfirmed, true, false, record_only]
+  - [closed_by_server, true, null, false, false, record_only]  # 결과를 보내기 전에 정리했다.
+  - [closed_by_server, true, unconfirmed, false, false, ignore]
+  - [closed_by_server, true, null, false, true, accept_without_change]
+  - [unknown, false, null, false, false, left_out]
+
 # 배정을 닫은 쪽. [닫은 까닭, closed_by]
 assignment_closers:
   - [result_judged, result]
   - [last_file_settled, result]
   - [not_started_report, result]
+  - [termination_update, result]
   - [replacement, server]
   - [return_to_queue, server]
   - [reconcile_without_the_key, server]
@@ -77,6 +93,18 @@ stopping_causes:
   - [failed, login_required, true, true, login_required]
   - [failed, cli_error, true, true, worker_error]
   - [outcome_unknown, restarted, false, false, null]
+
+# 증거 복구. [Run 상태, 허가함, PC의 연결, 정리되지 않은 파일, 결과를 받은 뒤 새 세션, 값]
+evidence_recovery_views:
+  - [waiting, false, connected, 0, false, idle]
+  - [running, true, connected, 0, false, idle]
+  - [running, true, connected, 2, false, idle]
+  - [running, true, connected, 2, true, in_progress]
+  - [running, true, connected, 0, true, idle]
+  - [running, true, unconfirmed, 2, true, unknown]
+  - [running, true, offline, 0, false, unknown]
+  - [recorded, true, none, 0, true, idle]
+  - [aborted, true, none, 0, true, idle]
 
 # 중단과 정리의 사유. [보낸 본문, 저장하고 해시에 넣는 reason]. 저장하는 값이 같은 두 요청은 같은 요청이다.
 action_reasons:

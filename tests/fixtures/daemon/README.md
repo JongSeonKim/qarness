@@ -1,6 +1,6 @@
 # Daemon contract fixtures
 
-Copied unchanged from `qarness-bmad` at commit `1251e83`: the PC control contract (1.7.0) and the examples
+Copied unchanged from `qarness-bmad` at commit `458784f`: the PC control contract (1.7.0) and the examples
 the tests read.
 
 | File | Source | SHA-256 |
@@ -18,3 +18,4 @@ the tests read.
 | `task-cancel.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-cancel.json` | `88d4151939000af4045802b5380e5727452c1324049b5f83afe1d6e84ce4fc3d` |
 | `task-start-recovery.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-start-recovery.json` | `c75fbdc9ee772736df66c4b287fb2e993a79ec82afdfe5a2d2d04fdf90ad06f1` |
 | `task-success.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-success.json` | `e92b6990190531041bfc93007d4a602618fe2e0bbcf385ec8d586cefa3e21e60` |
+| `task-unknown.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-unknown.json` | `9f442f3d2854af4e8644c93c4c60fff8a51d53cd84ddfdf1d5cc85619cac49bc` |

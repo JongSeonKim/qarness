@@ -57,13 +57,6 @@ class StopResult:
     notice: CancelNotice | None
 
 
-def _termination(result: dict[str, object] | None) -> str | None:
-    if not isinstance(result, dict):
-        return None
-    termination = result.get('termination')
-    return termination if isinstance(termination, str) else None
-
-
 def _notice(found: Any, assignment: Any) -> CancelNotice | None:
     if assignment is None:
         return None
@@ -151,12 +144,12 @@ async def request_stop(
         run_model.Stop(run_id=run.id, actor_id=actor_id, reason=reason, requested_at=now, received_at=received_at),
     )
     version = await dispatch_crud.bump_run(db, run.id)
-    termination = _termination(assignment.result if assignment is not None else None)
+    granted, termination = await actions_crud.launch_state(db, job.id)
     pending = await artifacts_crud.pending_count(db, job.id, assignment.no) if assignment is not None else 0
     display = runs_service.stop_display(
         run_id=run.id,
         run_status=run.status,
-        granted=await actions_crud.launch_granted(db, job.id),
+        granted=granted,
         stop_requested=True,
         received=received_at is not None,
         connection=connection,

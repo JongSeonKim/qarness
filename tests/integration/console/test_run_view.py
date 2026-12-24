@@ -17,10 +17,12 @@ from backend.app.catalog.service import test_cases
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
+from backend.app.execution.model.rounds import Round
 from backend.app.system.model import Instance
 from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
+from tests.support.console_actions import stop_run
 from tests.support.console_execution import (
     World,
     build_world,
@@ -41,15 +43,21 @@ from tests.support.console_execution import (
 from tests.support.contract_tables import DISPATCH
 from tests.support.daemon_owner import Owner, Pc
 from tests.support.daemon_person import with_pc
+from tests.support.evidence_uploads import result_with
 from tests.support.execution_reports import (
     ended_report,
     given_offer,
+    granted_run,
+    late_confirmation,
     output_body,
     progress_report,
+    project_signals,
     ran_report,
     send_control,
     start_task,
     step_body,
+    task_key,
+    unconfirmed_report,
 )
 
 if TYPE_CHECKING:
@@ -649,3 +657,160 @@ async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
         await _read(person, project, world.round_id, run_id),
     ):
         assert 'the response was not kept' not in response.text
+
+
+async def test_exit_unconfirmed_follows_only_the_connection_without_raising_the_run(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Show the same exit state on both screens from a cut connection, without a run version or signal."""
+    world, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    stopped = await stop_run(person.client, person.headers, run_id, 1, reason='연결 확인', key='conn-stop')
+    assert stopped.status_code == 202, stopped.text
+    assert stopped.json() == {
+        'runId': run_id,
+        'phase': 'requested',
+        'exitUnconfirmed': False,
+        'pendingEvidence': None,
+    }
+    async with isolated_db() as db:
+        version = await db.scalar(select(run_model.Run.version))
+        round_version = await db.scalar(select(Round.version).limit(1))
+    signals = await project_signals(isolated_db)
+
+    person.clock[0] += timedelta(seconds=45)
+    stale = await _detail(person, project, world, run_id)
+
+    assert stale['daemonConnection'] == 'unconfirmed'
+    assert stale['exitUnconfirmed'] is False
+    assert stale['attempt']['stop']['exitUnconfirmed'] is False
+    assert 'exitUnconfirmed' not in stale['attempt']
+
+    person.clock[0] += timedelta(seconds=45)
+    cut = await _detail(person, project, world, run_id)
+
+    assert cut['daemonConnection'] == 'offline'
+    assert cut['exitUnconfirmed'] is True
+    assert cut['attempt']['exitUnconfirmed'] is True
+    assert cut['attempt']['stop'] == {
+        'runId': run_id,
+        'phase': 'delivery_pending',
+        'exitUnconfirmed': True,
+        'pendingEvidence': None,
+    }
+    async with isolated_db() as db:
+        assert await db.scalar(select(run_model.Run.version)) == version
+        assert await db.scalar(select(Round.version).limit(1)) == round_version
+    assert await project_signals(isolated_db) == signals
+
+
+async def test_exit_unconfirmed_from_the_report_is_shared_and_late_confirmation_clears_it(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Keep the report, the stop view and the detail equal until the confirmed end has no verdict."""
+    world, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    assert (
+        await stop_run(person.client, person.headers, run_id, 1, reason='보고 뒤 확인', key='report-stop')
+    ).status_code == 202
+
+    assert (
+        await send_control(person, 'tasks.result', unconfirmed_report(given, state='canceled', reason='cancel', seq=5))
+    )['ok'] is True
+    running = await _detail(person, project, world, run_id)
+
+    assert running['attempt']['status'] == 'running'
+    assert running['attempt']['exitUnconfirmed'] is True
+    assert running['exitUnconfirmed'] is True
+    assert running['attempt']['stop'] == {
+        'runId': run_id,
+        'phase': 'terminating',
+        'exitUnconfirmed': True,
+        'pendingEvidence': 0,
+    }
+    assert running['pendingEvidence'] == 0
+    assert running['evidenceRecovery'] == 'idle'
+    assert running['observations'] == [
+        {
+            'launchId': running['launchId'],
+            'provider': 'claude',
+            'cliVersion': 'mock',
+            'appliedRevision': 1,
+            'observedModel': None,
+            'source': 'unknown',
+        }
+    ]
+    assert all('outcome' not in step for step in running['steps'])
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [late_confirmation(given, 5, observed_at='2026-12-23T01:00:59.000Z')],
+        },
+    )
+    assert answer['ok'] is True, answer
+
+    ended = await _detail(person, project, world, run_id)
+
+    assert ended['attempt']['status'] == 'aborted'
+    assert ended['attempt']['abortCause'] == 'human_stop'
+    assert ended['attempt']['verdict'] is None
+    assert 'exitUnconfirmed' not in ended['attempt']
+    assert ended['attempt']['stop'] == {
+        'runId': run_id,
+        'phase': 'aborted',
+        'exitUnconfirmed': False,
+        'pendingEvidence': 0,
+    }
+    assert ended['exitUnconfirmed'] is False
+    assert ended['pendingEvidence'] == 0
+    assert ended['evidenceRecovery'] == 'idle'
+    assert 'verdictReason' not in ended
+
+
+async def test_evidence_recovery_follows_the_pc_and_unsettled_files(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Show recovery only while a new session is connected or unknown while it is cut."""
+    world, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
+    assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
+    before = await _detail(person, project, world, run_id)
+    assert before['evidenceRecovery'] == 'idle'
+    assert before['pendingEvidence'] == 1
+
+    person.clock[0] += timedelta(seconds=5)
+    await person.hello()
+    rejoined = await _detail(person, project, world, run_id)
+
+    assert rejoined['daemonConnection'] == 'connected'
+    assert rejoined['pendingEvidence'] == 1
+    assert rejoined['evidenceRecovery'] == 'in_progress'
+
+    person.clock[0] += timedelta(seconds=200)
+    offline = await _detail(person, project, world, run_id)
+
+    assert offline['daemonConnection'] == 'offline'
+    assert offline['evidenceRecovery'] == 'unknown'
+
+    person.clock[0] += timedelta(seconds=1)
+    await person.report(observed_at=person.clock[0])
+    restored = await _detail(person, project, world, run_id)
+
+    assert restored['daemonConnection'] == 'connected'
+    assert restored['evidenceRecovery'] == 'in_progress'
+
+    failed = await send_control(
+        person,
+        'artifacts.fail',
+        task_key(given) | {'artifact_id': artifact_id, 'reason': 'not_created'},
+    )
+    assert failed['ok'] is True, failed
+    settled = await _detail(person, project, world, run_id)
+
+    assert settled['evidenceRecovery'] == 'idle'
+    assert settled['pendingEvidence'] == 0

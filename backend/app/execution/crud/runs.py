@@ -89,6 +89,7 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
                 Run.reason,
                 Launch.started_at,
                 Launch.id.label('launch_id'),
+                Launch.exit_state.label('launch_exit_state'),
                 Closure.cause,
                 Job.state,
                 Job.wait_reason,
@@ -96,7 +97,6 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
                 Assignment.wait_reason.label('offer_wait_reason'),
                 Stop.run_id.label('stop_run_id'),
                 Stop.received_at.label('stop_received_at'),
-                Assignment.result['termination'].astext.label('stored_termination'),
                 pending_files.label('pending_files'),
                 # As frozen for the attempt at acceptance.
                 RunProfile.snapshot['provider'].astext.label('tc_provider'),
@@ -128,6 +128,7 @@ async def run_record(db: AsyncSession, run_id: UUID) -> Row:
                 Job.id.label('job_id'),
                 Job.spec,
                 Launch.id.label('launch_id'),
+                Launch.exit_state.label('launch_exit_state'),
                 Stop.run_id.label('stop_run_id'),
                 Stop.received_at.label('stop_received_at'),
             )

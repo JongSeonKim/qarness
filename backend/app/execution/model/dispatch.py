@@ -89,6 +89,13 @@ class Launch(Base):
     __table_args__ = (
         ForeignKeyConstraint(['job_id', 'assignment_no'], ['assignment.job_id', 'assignment.no']),
         UniqueConstraint('job_id'),
+        CheckConstraint("exit_state IS NULL OR exit_state IN ('confirmed','unconfirmed')", name='ck_launch_exit_state'),
+        CheckConstraint(
+            '(exit_state IS NULL AND exit_confirmed_at IS NULL) OR '
+            "(exit_state IS NOT NULL AND exit_state = 'unconfirmed' AND exit_confirmed_at IS NULL) OR "
+            "(exit_state IS NOT NULL AND exit_state = 'confirmed' AND exit_confirmed_at IS NOT NULL)",
+            name='ck_launch_exit',
+        ),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     job_id: Mapped[UUID]
@@ -98,6 +105,9 @@ class Launch(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The version of the requested CLI the PC had last reported when the start was allowed.
     cli_version: Mapped[str | None] = mapped_column(Text)
+    # Whether the PC confirmed the process ended, and when it observed that.
+    exit_state: Mapped[str | None] = mapped_column(Text)
+    exit_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DispatchTurn(Base):

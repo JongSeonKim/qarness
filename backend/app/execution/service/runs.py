@@ -56,7 +56,7 @@ class Attempt:
     launch_granted: bool
     stop_requested: bool
     stop_received: bool
-    stored_termination: str | None
+    exit_state: str | None
     pending_files: int
 
 
@@ -127,6 +127,8 @@ class Record:
     stop_requested: bool
     stop_received: bool
     stored_result: dict[str, object] | None
+    exit_state: str | None
+    result_at: datetime | None
     assigned_provider: str
     requested_model: str
     ended_at: datetime | None
@@ -298,7 +300,7 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
                 launch_granted=row.launch_id is not None,
                 stop_requested=row.stop_run_id is not None,
                 stop_received=row.stop_received_at is not None,
-                stored_termination=row.stored_termination,
+                exit_state=row.launch_exit_state,
                 pending_files=row.pending_files or 0,
             )
         )
@@ -350,6 +352,8 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
         stop_requested=row.stop_run_id is not None,
         stop_received=row.stop_received_at is not None,
         stored_result=offer.result if offer is not None else None,
+        exit_state=row.launch_exit_state,
+        result_at=offer.result_at if offer is not None else None,
         assigned_provider=str(spec['provider']),
         requested_model=str(spec['requested_model']),
         ended_at=row.ended_at,
@@ -411,6 +415,7 @@ def stop_display(
     connection: str,
     termination: str | None,
     pending_count: int,
+    later_confirmed: bool = False,
 ) -> StopDisplay | None:
     """The stop view of one attempt, or nothing when no stop was requested."""
     if not stop_requested:
@@ -423,14 +428,14 @@ def stop_display(
             received=received,
             connection=connection,
             termination=termination,
-            later_confirmed=False,
+            later_confirmed=later_confirmed,
         ),
         exit_unconfirmed=stop_rules.exit_unconfirmed(
             run_status=run_status,
             granted=granted,
             connection=connection,
             termination=termination,
-            later_confirmed=False,
+            later_confirmed=later_confirmed,
         ),
         pending_evidence=stop_rules.pending_evidence(
             run_ended=ended,
@@ -449,7 +454,7 @@ def stop_view_for_attempt(attempt: Attempt, connection: str) -> StopDisplay | No
         stop_requested=attempt.stop_requested,
         received=attempt.stop_received,
         connection=connection,
-        termination=attempt.stored_termination,
+        termination=attempt.exit_state,
         pending_count=attempt.pending_files,
     )
 
@@ -459,7 +464,7 @@ def exit_unconfirmed_for_attempt(attempt: Attempt, connection: str) -> bool:
         run_status=attempt.status,
         granted=attempt.launch_granted,
         connection=connection,
-        termination=attempt.stored_termination,
+        termination=attempt.exit_state,
         later_confirmed=False,
     )
 
@@ -469,7 +474,7 @@ def exit_unconfirmed_for_record(record: Record, connection: str) -> bool:
         run_status=record.run_status,
         granted=record.launch_id is not None,
         connection=connection,
-        termination=_termination(record.stored_result),
+        termination=record.exit_state,
         later_confirmed=False,
     )
 
@@ -482,6 +487,22 @@ def pending_evidence_for_record(record: Record) -> int | None:
         stop_requested=record.stop_requested,
         has_result=_termination(record.stored_result) is not None,
         count=record.pending_evidence,
+    )
+
+
+def evidence_recovery_for_record(
+    record: Record, connection: str, *, session_started_at: datetime | None
+) -> stop_rules.RecoveryState:
+    """Whether files of a running attempt are being recovered in a new session of its PC."""
+    after_result = (
+        record.result_at is not None and session_started_at is not None and session_started_at > record.result_at
+    )
+    return stop_rules.evidence_recovery(
+        run_status=record.run_status,
+        granted=record.launch_id is not None,
+        connection=connection,
+        unsettled_files=record.pending_evidence,
+        session_started_after_result=after_result,
     )
 
 
@@ -511,6 +532,6 @@ def stopping_cause_for_record(record: Record) -> str | None:
         assigned_provider=record.assigned_provider,
         observed_model=observed_model if isinstance(observed_model, str) else None,
         requested_model=record.requested_model,
-        exit_confirmed=_termination(result) == 'confirmed',
+        exit_confirmed=record.exit_state == 'confirmed',
         valid_output=valid,
     )

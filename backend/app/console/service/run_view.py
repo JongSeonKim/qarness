@@ -121,7 +121,9 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         cleanup_allowed=False,
         cleanup_denied_reason=_NO_CLEANUP,
         pending_evidence=runs.pending_evidence_for_record(record),
-        evidence_recovery='idle',
+        evidence_recovery=runs.evidence_recovery_for_record(
+            record, connection, session_started_at=link.session_started_at if link else None
+        ),
     )
     if offer is not None:
         detail.assignment = Assignment.model_validate(offer, from_attributes=True)
