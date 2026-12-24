@@ -1,4 +1,6 @@
 import { Link } from '@tanstack/react-router'
+import { InfoIcon } from 'lucide-react'
+import { type ReactNode, useId, useRef } from 'react'
 
 import type { EnvironmentView } from '@/api/schema.gen'
 import {
@@ -19,6 +21,8 @@ import {
 import { useEnvironment } from '@/domain/environment-context'
 import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Badge } from '@/ui/badge'
+import { Button } from '@/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { SectionCard } from '@/ui/section-card'
 
 import { DeviceHistory } from './device-history'
@@ -50,21 +54,68 @@ function NotConnected({ view }: { view: EnvironmentView }) {
   )
 }
 
+/** 누르면 초점을 받는 조작이다. 본문처럼 코드로만 초점을 받는 곳은 뺀다. */
+const operable = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex="-1"])'
+
+/** AI 검토 제공 전이라는 설명이다. 눌러서만 연다. */
+function ReviewHelp() {
+  const trigger = useRef<HTMLButtonElement>(null)
+  // 바깥의 다른 조작을 눌러 닫으면 초점을 그 조작에 둔다.
+  const movedAway = useRef(false)
+  const textId = useId()
+  return (
+    // 버튼(24px)을 20px 칸에 겹쳐 칸 이름 줄의 높이를 옆 칸과 맞춘다.
+    <span className="flex h-5 items-center">
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button ref={trigger} variant="ghost" size="icon-xs" aria-label="AI 검토 설명">
+            <InfoIcon aria-hidden="true" className="size-3.5" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          aria-label="AI 검토 설명"
+          aria-describedby={textId}
+          className="text-foreground flex max-w-[calc(100vw-2rem)] flex-col gap-2 text-sm leading-5"
+          onPointerDownOutside={(event) => {
+            const pressed = (event.target as Element).closest(operable)
+            movedAway.current = pressed !== null && pressed !== trigger.current
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            if (!movedAway.current) trigger.current?.focus()
+            movedAway.current = false
+          }}
+        >
+          <p id={textId}>
+            AI 검토는 다른 AI가 실행 결과를 다시 확인하는 기능입니다. 제공하기 전까지는 사람이 결과를 판단합니다.
+          </p>
+          <p>
+            <Link to="/settings/help" hash="review-held" className="text-link underline underline-offset-4">
+              도움말 보기
+            </Link>
+          </p>
+        </PopoverContent>
+      </Popover>
+    </span>
+  )
+}
+
 function Status({ view, disconnected }: { view: EnvironmentView; disconnected: boolean }) {
   // 서버에 닿지 않으면 마지막으로 읽은 값을 남기고 새 실행 판정과 해결 링크만 거둔다.
   const state = disconnected ? connectionState(view) : runState(view)
   const issue = disconnected ? null : isolationIssue(view)
   const verdict = disconnected ? { text: offlineVerdict, link: null } : runVerdict(view)
   const update = disconnected ? null : updateNotice(view)
-  const properties = [
+  const properties: [label: string, value: string, help?: ReactNode][] = [
     ['PC', view.deviceName ?? unknownValue],
     ['PC 연결', connectionState(view).label],
     ['마지막 확인', lastSeenLabel(view)],
     ['운영체제', platformLabel(view)],
     ['버전', versionLabel(view)],
     ['PC 점검', isolationLabel(view)],
-    ['실행 기본', disconnected ? unknownValue : tcRoleLabel(view)],
-    ['검토 기본', disconnected && !view.reviewHeld ? unknownValue : reviewRoleLabel(view)],
+    ['TC 실행 기본 모델', tcRoleLabel(view, disconnected)],
+    ['AI 검토 기본 모델', reviewRoleLabel(view, disconnected), view.reviewHeld && <ReviewHelp />],
   ]
   return (
     <SectionCard aria-labelledby="environment-status">
@@ -87,21 +138,16 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
       )}
       {update && <p className="text-sm leading-5">{update}</p>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-        {properties.map(([label, value]) => (
+        {properties.map(([label, value, help]) => (
           <div key={label} className="min-w-0">
-            <dt className="text-muted-foreground text-xs leading-4">{label}</dt>
+            <dt className="text-muted-foreground flex items-center gap-1 text-xs leading-5">
+              {label}
+              {help}
+            </dt>
             <dd className="mt-0.5 text-sm leading-5 [overflow-wrap:anywhere]">{value}</dd>
           </div>
         ))}
       </dl>
-      {view.reviewHeld && (
-        <p className="text-muted-foreground text-xs leading-4">
-          실제 PC에서는 아직 AI 검토를 하지 않습니다. TC 실행과 사람 판단은 할 수 있습니다.{' '}
-          <Link to="/settings/help" hash="review-held" className="text-link underline underline-offset-4">
-            도움말 보기
-          </Link>
-        </p>
-      )}
     </SectionCard>
   )
 }

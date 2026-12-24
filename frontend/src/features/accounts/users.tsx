@@ -468,7 +468,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   </DialogTitle>
                 </DialogHeader>
                 <form onSubmit={submit}>
-                  <DialogBody className="[overflow-wrap:anywhere] break-keep">
+                  <DialogBody className="[overflow-wrap:anywhere]">
                     <ConfirmDescription intent={intent} />
                     {rejection && !final && (
                       <p ref={rejectionMessage} tabIndex={-1} className="text-danger-foreground text-xs leading-4">

@@ -8,10 +8,8 @@ import {
   connectionState,
   isolationIssue,
   lastSeenLabel,
-  reviewRoleLabel,
   runState,
   runVerdict,
-  tcRoleLabel,
   toneDotClass,
   unknownValue,
 } from '@/domain/environment'
@@ -34,10 +32,6 @@ function Details({ view }: { view: EnvironmentView }) {
         <dd>{connectionState(view).label}</dd>
         <dt className="text-muted-foreground">마지막 확인</dt>
         <dd>{lastSeenLabel(view)}</dd>
-        <dt className="text-muted-foreground">실행 기본</dt>
-        <dd>{tcRoleLabel(view)}</dd>
-        <dt className="text-muted-foreground">검토 기본</dt>
-        <dd>{reviewRoleLabel(view)}</dd>
       </dl>
       {(issue !== null || blocked) && <p className="text-sm leading-5">{issue?.message ?? runVerdict(view).text}</p>}
     </>

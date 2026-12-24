@@ -91,7 +91,7 @@ function PendingCardView({
       <div className="flex items-center justify-between gap-2 px-4 py-3">
         <h2
           id={titleId}
-          className={`min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words break-keep ${targetId ? 'font-normal' : 'font-medium'}`}
+          className={`min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words ${targetId ? 'font-normal' : 'font-medium'}`}
         >
           {targetId ? (
             first.entity === 'tc' ? (

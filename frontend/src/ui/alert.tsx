@@ -2,7 +2,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from 'cn'
 import * as React from 'react'
 
-const alertVariants = cva('grid w-full gap-1 rounded-[10px] border px-[11px] py-[9px] text-sm leading-5 break-keep', {
+const alertVariants = cva('grid w-full gap-1 rounded-[10px] border px-[11px] py-[9px] text-sm leading-5', {
   variants: {
     variant: {
       danger: 'border-danger-border bg-danger text-danger-foreground',

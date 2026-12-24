@@ -71,8 +71,8 @@ function TimeCell({ row, reference }: { row: AuditItem; reference: Date }) {
 function EventCell({ row }: { row: AuditItem }) {
   return (
     <div className="flex min-w-0 flex-col">
-      <span className="max-w-full break-words break-keep">{auditEventLabels[row.event]}</span>
-      <span className="max-w-full break-words break-keep">{auditSourceLabels[row.source]}</span>
+      <span className="max-w-full break-words">{auditEventLabels[row.event]}</span>
+      <span className="max-w-full break-words">{auditSourceLabels[row.source]}</span>
     </div>
   )
 }
@@ -84,7 +84,7 @@ function ActorCell({ row, users, copy }: { row: AuditItem; users: Map<string, st
   return (
     <div className="flex min-w-0 flex-col items-start gap-0.5">
       {badge && <Badge variant="outline">{badge}</Badge>}
-      {email && <span className="max-w-full break-words break-keep">{email}</span>}
+      {email && <span className="max-w-full break-words">{email}</span>}
       <IdLine label="행위자 ID" value={row.actorId} copy={copy} />
     </div>
   )
@@ -96,7 +96,7 @@ function SubjectCell({ row, users, copy }: { row: AuditItem; users: Map<string, 
     if (!email && !row.subjectId) return <>—</>
     return (
       <div className="flex min-w-0 flex-col items-start gap-0.5">
-        {email && <span className="max-w-full break-words break-keep">{email}</span>}
+        {email && <span className="max-w-full break-words">{email}</span>}
         <IdLine label="대상 ID" value={row.subjectId} copy={copy} />
       </div>
     )
@@ -105,14 +105,14 @@ function SubjectCell({ row, users, copy }: { row: AuditItem; users: Map<string, 
     if (!row.projectName && !row.subjectId) return <>—</>
     return (
       <div className="flex min-w-0 flex-col items-start gap-0.5">
-        {row.projectName && <span className="max-w-full break-words break-keep">{row.projectName}</span>}
+        {row.projectName && <span className="max-w-full break-words">{row.projectName}</span>}
         <IdLine label="대상 ID" value={row.subjectId} copy={copy} />
       </div>
     )
   }
   return (
     <div className="flex min-w-0 flex-col items-start gap-0.5">
-      <span className="max-w-full break-words break-keep">{auditSubjectLabels[row.subjectType]}</span>
+      <span className="max-w-full break-words">{auditSubjectLabels[row.subjectType]}</span>
       <IdLine label="대상 ID" value={row.subjectId} copy={copy} />
     </div>
   )
@@ -122,7 +122,7 @@ function ProjectCell({ row, copy }: { row: AuditItem; copy: CopyId }) {
   if (!row.projectId && !row.projectName) return <>—</>
   return (
     <div className="flex min-w-0 flex-col items-start gap-0.5">
-      {row.projectName && <span className="max-w-full break-words break-keep">{row.projectName}</span>}
+      {row.projectName && <span className="max-w-full break-words">{row.projectName}</span>}
       <IdLine label="프로젝트 ID" value={row.projectId} copy={copy} />
     </div>
   )
@@ -132,8 +132,8 @@ function OutcomeCell({ row }: { row: AuditItem }) {
   const reason = auditReason(row.reasonCode)
   return (
     <div className="flex min-w-0 flex-col items-start">
-      <span className="max-w-full break-words break-keep">{auditOutcomeLabels[row.outcome]}</span>
-      {reason && <span className="max-w-full break-words break-keep">{reason}</span>}
+      <span className="max-w-full break-words">{auditOutcomeLabels[row.outcome]}</span>
+      {reason && <span className="max-w-full break-words">{reason}</span>}
     </div>
   )
 }

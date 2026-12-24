@@ -134,7 +134,7 @@ test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다
             profileId: ids.tc,
             kind: 'tc_default',
             revision: 1,
-            value: { name: '실행 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
+            value: { name: 'TC 실행 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
             tcExecution: { state: 'ready', reason: null },
           },
           ...connected.profiles.slice(1),
@@ -144,7 +144,7 @@ test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다
     }),
   )
   const { input } = show(`/environment/profiles?profile=${ids.tc}`)
-  const panel = await sheet('실행 기본 편집')
+  const panel = await sheet('TC 실행 기본 프로필 편집')
   await choose(input, panel, '프로바이더', 'Codex CLI')
   await choose(input, panel, '모델', 'mock-exec')
   await input.click(panel.getByRole('button', { name: '저장' }))
@@ -159,7 +159,7 @@ test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다
   })
   expect(await screen.findByText('저장했습니다.')).toBeInTheDocument()
   await input.click(panel.getByRole('button', { name: '닫기' }))
-  const row = await screen.findByRole('link', { name: '실행 기본 편집' })
+  const row = await screen.findByRole('link', { name: 'TC 실행 기본 프로필 편집' })
   expect(row).toHaveFocus()
   expect(within(row.closest('tr')!).getByText('mock-exec')).toBeVisible()
 })
@@ -323,7 +323,7 @@ const usingCodex: EnvironmentView = {
       profileId: ids.tc,
       kind: 'tc_default',
       revision: 1,
-      value: { name: '실행 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
+      value: { name: 'TC 실행 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
       tcExecution: { state: 'ready', reason: null },
     },
     connected.profiles[1]!,
@@ -345,7 +345,7 @@ test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사
             profileId: ids.review,
             kind: 'review_default',
             revision: 1,
-            value: { name: '검토 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
+            value: { name: 'AI 검토 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
             reviewReadiness: 'review_held',
           },
         ],
@@ -365,7 +365,7 @@ test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사
   expect(sent).toHaveLength(0)
   await input.click(confirm.getByRole('button', { name: '사용 끄기' }))
 
-  expect(await confirm.findByText(/검토 기본입니다/)).toBeVisible()
+  expect(await confirm.findByText(/AI 검토 기본 프로필/)).toBeVisible()
   expect(sent).toHaveLength(1)
   await input.click(confirm.getByRole('button', { name: '사용 끄기' }))
   await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))

@@ -88,7 +88,7 @@ function focusMoved(origin: Element | null) {
 
 function ProposalMarkdown({ children }: { children: string }) {
   return (
-    <div className="[&_code]:bg-muted flex min-w-0 flex-col gap-3 text-sm leading-5 [overflow-wrap:anywhere] break-keep [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
+    <div className="[&_code]:bg-muted flex min-w-0 flex-col gap-3 text-sm leading-5 [overflow-wrap:anywhere] [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h1]:leading-6 [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:leading-5 [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:leading-5 [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:max-w-full [&_pre]:min-w-0 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
       <AgentMarkdown>{children}</AgentMarkdown>
     </div>
   )
@@ -139,7 +139,7 @@ function TargetCard({ row }: { row: Proposal }) {
   const targetId = proposalTargetId(row)
   const text = proposalTargetText(row)
   const linkClass =
-    'h-auto min-h-8 max-w-full self-start justify-start px-2.5 text-left break-keep whitespace-normal [overflow-wrap:anywhere]'
+    'h-auto min-h-8 max-w-full self-start justify-start px-2.5 text-left whitespace-normal [overflow-wrap:anywhere]'
   return (
     <SectionCard className="gap-2">
       {targetId ? (
@@ -157,7 +157,7 @@ function TargetCard({ row }: { row: Proposal }) {
           </Button>
         )
       ) : (
-        <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">{text}</p>
+        <p className="text-sm leading-5 [overflow-wrap:anywhere]">{text}</p>
       )}
       <div className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 text-xs leading-4">
         <span>제출</span>
@@ -196,12 +196,12 @@ function CaseCreationCard({ row, userId, categories }: { row: Proposal; userId: 
   return (
     <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
-      <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
+      <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere]">{name}</p>
       <CategoryBadges categories={categories.current} />
       <RenamedCategories categories={categories} />
-      {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">단독 실행 · 예</p>}
+      {exclusiveRun && <p className="text-sm leading-5 [overflow-wrap:anywhere]">단독 실행 · 예</p>}
       {toolNames.length > 0 && (
-        <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">참조 Tool · {toolNames.join(', ')}</p>
+        <p className="text-sm leading-5 [overflow-wrap:anywhere]">참조 Tool · {toolNames.join(', ')}</p>
       )}
       {outline.trim() !== '' && <ProposalMarkdown>{outline}</ProposalMarkdown>}
       {steps.map((step, index) => {
@@ -209,7 +209,7 @@ function CaseCreationCard({ row, userId, categories }: { row: Proposal; userId: 
         const body = typeof step.bodyMarkdown === 'string' ? step.bodyMarkdown : ''
         return (
           <Fragment key={index}>
-            <h3 className="text-sm leading-5 font-semibold [overflow-wrap:anywhere] break-keep">
+            <h3 className="text-sm leading-5 font-semibold [overflow-wrap:anywhere]">
               S{index + 1} {title}
             </h3>
             {body.trim() !== '' && <ProposalMarkdown>{body}</ProposalMarkdown>}
@@ -229,8 +229,8 @@ function ToolCreationCard({ row }: { row: Proposal }) {
   return (
     <SectionCard className="gap-3">
       <h2 className="text-sm leading-5 font-semibold">만들 내용</h2>
-      <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere] break-keep">{name}</p>
-      <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">{purpose}</p>
+      <p className="text-sm leading-5 font-bold [overflow-wrap:anywhere]">{name}</p>
+      <p className="text-sm leading-5 [overflow-wrap:anywhere]">{purpose}</p>
       <p className="text-sm leading-5">실행에 필요한 브라우저 · {requiresBrowserSession ? '필요' : '불필요'}</p>
       {body.trim() !== '' && <ProposalMarkdown>{body}</ProposalMarkdown>}
     </SectionCard>
@@ -365,7 +365,7 @@ function DecisionCard({
       <h2 className="text-sm leading-5 font-semibold">결정</h2>
       {state === 'pending' && !conflictPending && permission && (
         <>
-          <p className="text-sm leading-5 [overflow-wrap:anywhere] break-keep">
+          <p className="text-sm leading-5 [overflow-wrap:anywhere]">
             {row.operation === 'create'
               ? `승인하면 새 ${entityLabels[row.entity]} ‘${row.name}’${objectParticle(row.name)} 저장 버전 1로 등록합니다.`
               : `승인하면 ${row.targetKey ?? row.name}의 새 저장 버전으로 저장합니다.`}
@@ -436,7 +436,7 @@ function DecisionCard({
           >
             <Badge variant={stateBadgeVariants[state] ?? 'neutral'}>{stateLabels[state]}</Badge>
             {row.decidedByEmail && (
-              <span className="min-w-0 [overflow-wrap:anywhere] break-words break-keep">· {row.decidedByEmail} ·</span>
+              <span className="min-w-0 [overflow-wrap:anywhere] break-words">· {row.decidedByEmail} ·</span>
             )}
             {row.decidedAt && (
               <time dateTime={row.decidedAt} title={formatDateTime(row.decidedAt)} className="whitespace-nowrap">

@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { EnvironmentFrame } from './environment-frame'
 import { missingProfileSheet } from './missing-profile'
 import { ProfileEditor } from './profile-editor'
-import { profileLabel } from './profile-label'
+import { profileEditLabel, profileLabel } from './profile-label'
 import { ProviderMark } from './provider-sheet'
 import { SettingsSheet } from './settings-sheet'
 import { sheetState, useSheetRoute } from './sheet-route'
@@ -21,6 +21,10 @@ import { sheetState, useSheetRoute } from './sheet-route'
 type Profile = SavedProfile | UnsetProfile
 
 const order = { tc_default: 0, review_default: 1, custom: 2 }
+const defaultUse = {
+  tc_default: '프로필을 따로 고르지 않은 TC 실행에 씁니다.',
+  review_default: '프로필을 따로 고르지 않은 AI 검토에 씁니다.',
+}
 
 function matches(profile: Profile, query: string) {
   const value = profile.value
@@ -42,7 +46,7 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
   const visible = view.profiles
     .filter((profile) => matches(profile, needle))
     .sort((left, right) => order[left.kind] - order[right.kind])
-  const showMemo = visible.some((profile) => profile.value?.memo.trim())
+  const showUsage = visible.some((profile) => profile.kind !== 'custom' || profile.value.memo.trim())
 
   // 끊긴 동안에는 편집으로 가는 바로가기를 막는다.
   function guard(event: MouseEvent) {
@@ -78,7 +82,7 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
               <TableRow>
                 <TableHead>프로필</TableHead>
                 <TableHead>모델 및 런타임</TableHead>
-                {showMemo && <TableHead>사용 시점</TableHead>}
+                {showUsage && <TableHead>사용 시점</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -92,7 +96,7 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
                         id={`profile-row-${profile.profileId}`}
                         to="/environment/profiles"
                         search={{ profile: profile.profileId }}
-                        aria-label={`${profileLabel(profile)} 편집`}
+                        aria-label={profileEditLabel(profile)}
                         className="text-link flex min-h-8 items-center gap-2"
                         {...locked}
                       >
@@ -120,10 +124,10 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
                       )}
                       {status && <div className="text-muted-foreground text-xs leading-4">{status}</div>}
                     </TableCell>
-                    {showMemo && (
+                    {showUsage && (
                       <TableCell className="whitespace-normal">
                         <span className="line-clamp-2 [overflow-wrap:anywhere] whitespace-pre-line">
-                          {value?.memo.trim() ? value.memo.trim() : '—'}
+                          {profile.kind === 'custom' ? profile.value.memo.trim() || '—' : defaultUse[profile.kind]}
                         </span>
                       </TableCell>
                     )}

@@ -28,7 +28,7 @@ import { Textarea } from '@/ui/textarea'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { missingProfileSheet, missingProfileText } from './missing-profile'
-import { profileLabel } from './profile-label'
+import { profileEditLabel, profileLabel } from './profile-label'
 import { SheetBody, SheetFooter, SheetHead } from './settings-sheet'
 import { confirmNoticeId, sheetNoticeId, type useSheetRoute } from './sheet-route'
 import { refusalCode, useSettingsWrite, writeProblem } from './use-settings-write'
@@ -121,6 +121,9 @@ export function ProfileEditor({
   const kind = profile?.kind ?? 'custom'
   const custom = kind === 'custom'
   const connected = view.connection === 'connected'
+  const notOffered = kind === 'review_default' && view.reviewHeld
+  // 제공 전의 AI 검토 기본은 모델을 고르지 않았어도 할 일로 읽히지 않게 비워 둔다. 저장한 뒤 초점을 받을 자리는 남긴다.
+  const quiet = notOffered && !profile?.value
 
   const server = profile?.value ? valuesOf(profile.value) : empty
   const latest: Base = {
@@ -381,7 +384,7 @@ export function ProfileEditor({
     }
   }
 
-  const title = profile ? `${profileLabel(profile)} 편집` : 'Agent 프로필 추가'
+  const title = profile ? profileEditLabel(profile) : 'Agent 프로필 추가'
   if (gone && !dirty && !saving) return missingProfileSheet(() => route.close())
 
   // 후보에 없는 저장값은 바꾸지 않고 이유를 붙여 남긴다. 확인할 수 없으면 아무 말도 붙이지 않는다.
@@ -405,13 +408,14 @@ export function ProfileEditor({
       <SheetHead icon={SlidersHorizontalIcon} title={title} locked={saving} covered={confirming} onClose={close} />
       <SheetBody>
         {profile && (
-          <p ref={status} tabIndex={-1} role="status" className={note}>
-            {!profile.value ? '모델 미선택' : savedAt ? `저장됨 · ${formatDateTime(savedAt)}` : '저장됨'}
+          <p ref={status} tabIndex={-1} role="status" className={quiet ? 'sr-only' : note}>
+            {quiet ? '' : !profile.value ? '모델 미선택' : savedAt ? `저장됨 · ${formatDateTime(savedAt)}` : '저장됨'}
           </p>
         )}
-        {kind === 'review_default' && view.reviewHeld && (
+        {notOffered && (
           <p className={note}>
-            AI 검토 보류 중입니다. 저장한 설정은 보류가 풀리면 씁니다. {helpLink('review-held', '도움말 보기')}
+            AI 검토는 아직 제공하지 않습니다. 지금 고르지 않아도 되며, 저장해 두면 제공을 시작할 때 씁니다.{' '}
+            {helpLink('review-held', '도움말 보기')}
           </p>
         )}
         {report && (

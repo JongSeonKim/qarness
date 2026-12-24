@@ -60,7 +60,7 @@ export function DecidedProposalList({
                 <div className="flex items-start gap-1">
                   <Badge variant={stateBadgeVariants[item.state] ?? 'neutral'}>{stateLabels[item.state]}</Badge>
                   {(item.decidedByEmail ?? item.decidedAt) && (
-                    <span className="min-w-0 flex-1 text-sm leading-5 break-words break-keep">
+                    <span className="min-w-0 flex-1 text-sm leading-5 break-words">
                       {item.decidedByEmail}
                       {item.decidedByEmail && item.decidedAt && ' · '}
                       {item.decidedAt && (
