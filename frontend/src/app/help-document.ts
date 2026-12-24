@@ -13,7 +13,7 @@ interface CommandExample {
 
 export type HelpTopic =
   | { kind: 'troubleshooting'; id: string; title: string; symptoms: HelpSymptom[] }
-  | { kind: 'install'; id: string; title: string; body: Node[] }
+  | { kind: 'install'; id: string; title: string; body: Node[]; anchors: { id: string; title: string }[] }
   | {
       kind: 'commands'
       id: string
@@ -103,7 +103,13 @@ export function parseHelpHtml(html: string): HelpDocument | null {
     }
 
     const body = meaningfulNodes(section).filter((node) => node !== topicHeading)
-    topics.push({ kind: 'install', id, title: topicTitle, body })
+    const anchors = body.flatMap((node) => {
+      if (!(node instanceof Element) || node.tagName !== 'H3' || !node.id) return []
+      node.setAttribute('tabindex', '-1')
+      node.setAttribute('data-help-focus', `anchor:${node.id}`)
+      return [{ id: node.id, title: node.textContent?.trim() ?? '' }]
+    })
+    topics.push({ kind: 'install', id, title: topicTitle, body, anchors })
   }
   return topics.length > 0 ? { title, topics } : null
 }

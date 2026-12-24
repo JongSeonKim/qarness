@@ -1,9 +1,9 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { runDetail } from '@/api/rounds'
+import { roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, hostLabel, osLabel } from '@/domain/environment'
@@ -31,6 +31,7 @@ export function RunPanel({
   attemptNo,
   tab,
   full,
+  hideFull,
   title,
   choose,
   changeTab,
@@ -47,6 +48,8 @@ export function RunPanel({
   attemptNo: number
   tab: RunTab
   full: boolean
+  /** 폭이 좁아 상세가 이미 목록을 덮을 때는 전체 화면 버튼을 숨긴다. */
+  hideFull: boolean
   title: RefObject<HTMLHeadingElement | null>
   choose: (attemptNo: number) => void
   changeTab: (tab: RunTab) => void
@@ -59,9 +62,13 @@ export function RunPanel({
   blocked: ReactNode
 }) {
   const listed = tc.attempts.find((attempt) => attempt.attemptNo === attemptNo)!
+  const client = useQueryClient()
   const config = runDetail(user, project, roundId, listed.runId)
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
+  useEffect(() => {
+    if (blocked) void client.invalidateQueries({ queryKey: [...roundKey(user, project), 'detail'] })
+  }, [blocked, client, listed.runId, project, user])
   const data = blocked ? undefined : query.data
   const detail = data?.detail
   // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
@@ -83,9 +90,13 @@ export function RunPanel({
             <span className="font-mono">{tc.tcKey}</span> {tc.name}
           </h2>
           <div className="flex shrink-0 gap-1">
-            <IconButton label={full ? '나누어 보기' : '전체 화면'} pressed={full} onClick={toggleFull}>
-              {full ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-            </IconButton>
+            {!hideFull && (
+              <FullButtonSlot fallback={title}>
+                <IconButton label={full ? '나누어 보기' : '전체 화면'} pressed={full} onClick={toggleFull}>
+                  {full ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                </IconButton>
+              </FullButtonSlot>
+            )}
             <IconButton label="닫기 · 회차 표로 돌아가기" onClick={close}>
               <X aria-hidden="true" />
             </IconButton>
@@ -96,10 +107,15 @@ export function RunPanel({
           <StatusMark attempt={attempt} />
           <span>실행자 {attempt.requesterName}</span>
           {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
-          <Elapsed startedAt={attempt.startedAt} endedAt={detail?.endedAt} ended={ended} />
-          {ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
+          <Elapsed
+            key={`${attempt.runId}/${attempt.attemptNo}/${attempt.startedAt ?? ''}/${detail?.endedAt ?? ''}/${ended}`}
+            startedAt={attempt.startedAt}
+            endedAt={detail?.endedAt}
+            ended={ended}
+          />
+          {!blocked && ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
         </div>
-        {ended && latest && blockReason}
+        {!blocked && ended && latest && blockReason}
         <Announcement attempt={attempt} name={tc.tcKey} />
       </header>
       <div className="flex flex-col gap-4 px-4 py-3 text-sm [overflow-wrap:anywhere]">
@@ -132,6 +148,23 @@ export function RunPanel({
         )}
       </div>
     </>
+  )
+}
+
+/** 전체 화면 버튼이 숨겨질 때 초점을 둔 채 숨겨지면 상세 제목이 초점을 받는다. */
+function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
+  const slot = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = slot.current!
+    const target = fallback.current
+    return () => {
+      if (node.contains(document.activeElement)) target?.focus()
+    }
+  }, [fallback])
+  return (
+    <div ref={slot} className="contents">
+      {children}
+    </div>
   )
 }
 

@@ -214,6 +214,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
           user={user}
           project={project}
           config={config}
+          roundHeading={heading}
           refresh={query.refetch}
           head={
             <>

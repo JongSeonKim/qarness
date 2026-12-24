@@ -199,7 +199,8 @@
 }
 
 #public-help h3,
-.help-symptom-title {
+.help-symptom-title,
+.help-subtitle {
   @apply text-base leading-6 font-semibold;
 }
 

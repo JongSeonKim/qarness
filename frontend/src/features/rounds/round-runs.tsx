@@ -43,6 +43,7 @@ export function RoundRuns({
   user,
   project,
   config,
+  roundHeading,
   refresh,
   add,
 }: Scope & {
@@ -50,6 +51,8 @@ export function RoundRuns({
   head: ReactNode
   row: Row
   config: ReturnType<typeof detail>
+  /** 실행 주소가 잘못됐을 때 초점을 둘 회차 제목이다. */
+  roundHeading: RefObject<HTMLHeadingElement | null>
   refresh: () => Promise<{ data?: Row; isError: boolean }>
   add: ReactNode
 }) {
@@ -68,6 +71,8 @@ export function RoundRuns({
   const links = useRef(new Map<string, HTMLAnchorElement>())
   /** 상세가 목록을 덮었는지다. 덮였으면 접수 안내를 상세가 보인다. */
   const [covering, setCovering] = useState(false)
+  /** 폭이 좁아 상세가 목록을 덮었는지다. 이때는 전체 화면 버튼을 숨긴다. */
+  const [narrowCovered, setNarrowCovered] = useState(false)
   // 확인 창을 닫은 뒤의 처리가 그때의 화면을 보게 한다.
   const latestCovering = useRef(covering)
   useLayoutEffect(() => {
@@ -76,9 +81,11 @@ export function RoundRuns({
   /** 접수한 뒤 초점을 둘 TC다. 첫 시도의 이름은 다시 읽어야 누를 수 있다. */
   const accepted = useRef<string | null>(null)
   const waitingLink = useRef<string | null>(null)
+  /** 접수해 아직 회차 목록에 반영되지 않은 새 시도로 옮기는 중이다. */
+  const acceptedRun = useRef<{ tcKey: string; attempt: string } | null>(null)
 
   const finalized = row.phase === 'finalized'
-  const lockFocus = useLockFocus(`${row.phase}/${row.canWriteRounds}`, heading)
+  const lockFocus = useLockFocus(`${row.phase}/${row.canWriteRounds}`, covering ? panelTitle : heading)
   const cases = row.cases ?? []
   const selected = run.selected.filter((id) => cases.some((tc) => tc.tcId === id))
   const barShown = !finalized && (selected.length > 0 || !!run.pending)
@@ -87,7 +94,8 @@ export function RoundRuns({
   const params = useParams({ strict: false })
   const tab = useSearch({ strict: false, select: (search) => (search as { tab?: RunTab }).tab }) ?? 'steps'
   const [full, setFull] = useState(false)
-  const attemptNo = Number(params.attempt)
+  const attemptParam = typeof params.attempt === 'string' ? params.attempt : null
+  const attemptNo = attemptParam && /^[1-9]\d*$/.test(attemptParam) ? Number(attemptParam) : Number.NaN
   const shown = cases.find((tc) => tc.tcKey === params.tc && tc.attempts.some((item) => item.attemptNo === attemptNo))
   const shownId = shown?.tcId ?? null
   // 확인 창을 닫은 뒤의 처리가 그때의 화면을 보게 한다.
@@ -95,6 +103,26 @@ export function RoundRuns({
   useLayoutEffect(() => {
     latestShown.current = shown
   })
+  const invalidRun = typeof params.tc === 'string' && attemptParam !== null && !shown
+  const invalidKey = `${params.tc}/${attemptParam}`
+  const redirected = useRef<string | null>(null)
+  useEffect(() => {
+    if (!invalidRun) {
+      redirected.current = null
+      return
+    }
+    const accepted = acceptedRun.current
+    if (accepted && accepted.tcKey === params.tc && accepted.attempt === attemptParam) return
+    if (redirected.current === invalidKey) return
+    redirected.current = invalidKey
+    void navigate({ ...roundLink(row.roundNo), replace: true }).then(() => roundHeading.current?.focus())
+  }, [attemptParam, invalidKey, invalidRun, navigate, params.tc, roundHeading, row.roundNo])
+  useEffect(() => {
+    const accepted = acceptedRun.current
+    if (shown && accepted && accepted.tcKey === params.tc && accepted.attempt === attemptParam) {
+      acceptedRun.current = null
+    }
+  }, [attemptParam, params.tc, shown])
 
   // 상세를 열면 제목으로, 닫으면 마지막으로 본 TC의 이름으로 초점을 옮긴다.
   const previousShown = useRef<string | null>(null)
@@ -132,12 +160,18 @@ export function RoundRuns({
   function showAccepted(items: BatchResultItem[]) {
     const item = items.find((entry) => entry.tcId === latestShown.current?.tcId)
     const attempt = item?.attemptNo
-    if (!attempt) return
+    const target =
+      item && attempt && latestShown.current ? { tcKey: latestShown.current.tcKey, attempt: String(attempt) } : null
+    if (!item || !attempt || !target) return
+    acceptedRun.current = target
     void refresh().then((result) => {
       const tc = latestShown.current
       const read = result.data?.cases?.find((entry) => entry.tcId === item.tcId)
-      if (tc?.tcId !== item.tcId || !read?.attempts.some((entry) => entry.attemptNo === attempt)) return
-      void navigate({ ...runLink(row.roundNo, tc.tcKey, attempt), replace: true })
+      if (tc?.tcId !== item.tcId || !read?.attempts.some((entry) => entry.attemptNo === attempt)) {
+        if (acceptedRun.current === target) acceptedRun.current = null
+        return
+      }
+      void navigate({ ...runLink(row.roundNo, tc.tcKey, attempt, tab), replace: true })
     })
   }
 
@@ -147,7 +181,7 @@ export function RoundRuns({
   const escape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
     event.preventDefault()
-    if (full) setFull(false)
+    if (full && !narrowCovered) setFull(false)
     else closePanel()
   })
   useEffect(() => {
@@ -231,7 +265,10 @@ export function RoundRuns({
   const gateNoticed = !!gate && !!run.notice?.groups.some((group) => group.code === gate.code)
 
   const list = (
-    <section aria-label="회차 TC" className="bg-card flex min-h-0 min-w-0 flex-1 flex-col">
+    <section
+      aria-label="회차 TC"
+      className="bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto"
+    >
       <header className="flex flex-col gap-1 border-b px-4 py-1">
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           <h2 ref={heading} tabIndex={-1} className="text-sm leading-5 font-semibold">
@@ -263,7 +300,7 @@ export function RoundRuns({
       <div
         // 이전 방문의 목록 위치를 라우터가 되살린다.
         data-scroll-restoration-id="round-cases"
-        className="min-h-0 flex-1 scroll-pt-10 overflow-auto [&_[data-slot=table-container]]:overflow-visible"
+        className="min-h-0 flex-1 scroll-pt-10 overflow-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-visible"
       >
         {cases.length ? (
           <RunTable
@@ -309,6 +346,7 @@ export function RoundRuns({
         full={full}
         list={list}
         onCovering={setCovering}
+        onNarrow={setNarrowCovered}
         detail={
           shown && (
             <RunPanel
@@ -320,8 +358,9 @@ export function RoundRuns({
               attemptNo={attemptNo}
               tab={tab}
               full={full}
+              hideFull={narrowCovered}
               title={panelTitle}
-              choose={(next) => void navigate({ ...runLink(row.roundNo, shown.tcKey, next), replace: true })}
+              choose={(next) => void navigate({ ...runLink(row.roundNo, shown.tcKey, next, tab), replace: true })}
               changeTab={(next) =>
                 void navigate({
                   ...runLink(row.roundNo, shown.tcKey, attemptNo, next),

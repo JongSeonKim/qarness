@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
-import { AccountError, consoleRequest } from './accounts'
+import { AccountError, consoleRequest, isAccessDenied } from './accounts'
 import type {
   AddCases,
   Batch,
@@ -52,8 +52,8 @@ const activeInterval = 5_000
 const openInterval = 15_000
 
 // 확정과 권한 회수도 다시 읽어야 알 수 있으므로 확정 전에는 계속 읽는다.
-function refetchEvery(row: RoundView | undefined) {
-  if (!row || row.phase === 'finalized') return false
+function refetchEvery(row: RoundView | undefined, error: unknown) {
+  if (isAccessDenied(error) || !row || row.phase === 'finalized') return false
   const active = row.cases?.some((item) =>
     item.attempts.some((attempt) => attempt.status === 'waiting' || attempt.status === 'running'),
   )
@@ -67,7 +67,7 @@ export function detail(user: string, project: string, no: string, id?: string) {
     queryKey: [...roundKey(user, project), 'detail', no, id],
     retry: false,
     refetchOnWindowFocus: 'always',
-    refetchInterval: (query) => refetchEvery(query.state.data),
+    refetchInterval: (query) => refetchEvery(query.state.data, query.state.error),
     queryFn: withAccessBlocked(async ({ signal }) => {
       if (!/^[1-9]\d*$/.test(no)) throw new AccountError('NOT_FOUND', 0)
       const key = id ?? (await list(project, no, signal)).rounds.find((row) => String(row.roundNo) === no)?.roundId
@@ -90,7 +90,7 @@ export function runDetail(user: string, project: string, round: string, run: str
     queryKey: [...roundKey(user, project), 'run', round, run],
     retry: false,
     refetchOnWindowFocus: 'always',
-    refetchInterval: (query) => refetchEvery(query.state.data?.round),
+    refetchInterval: (query) => refetchEvery(query.state.data?.round, query.state.error),
     queryFn: withAccessBlocked(async ({ signal }) => {
       const data = await read<ExecutionView>(
         project,

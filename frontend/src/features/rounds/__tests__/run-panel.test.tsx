@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type {
   Attempt,
@@ -90,7 +90,7 @@ function detailOf(shown: Attempt, over: Partial<RunDetail> = {}): RunDetail {
 }
 
 const tc = { tcId: item.id, tcKey: 'QA-001', name: '로그인 검사' }
-const round = (attempts: Attempt[]): RoundView => ({
+const round = (attempts: Attempt[], phase: RoundView['phase'] = 'in_progress'): RoundView => ({
   roundNo: 12,
   roundId: project.id,
   assignees: [{ userId: user.id, email: user.email }],
@@ -98,7 +98,7 @@ const round = (attempts: Attempt[]): RoundView => ({
   myProfiles: { tc: null, review: null },
   createdByEmail: user.email,
   name: '배포',
-  phase: 'in_progress',
+  phase,
   tcCount: 1,
   version: 1,
   sutUrls: { web: 'https://example.org' },
@@ -110,14 +110,34 @@ const round = (attempts: Attempt[]): RoundView => ({
 })
 
 /** 서버가 지금 답하는 시도들이다. 시험이 바꿔 가며 쓴다. */
-function serve(attempts: Attempt[], details: Partial<RunDetail> = {}) {
-  const current = { attempts, details, fail: false }
+function serve(
+  attempts: Attempt[],
+  details: Partial<RunDetail> = {},
+  options: { phase?: RoundView['phase']; canWrite?: boolean } = {},
+) {
+  const current: {
+    attempts: Attempt[]
+    details: Partial<RunDetail>
+    fail: boolean
+    phase: RoundView['phase']
+    canWrite: boolean
+  } = {
+    attempts,
+    details,
+    fail: false,
+    phase: options.phase ?? 'in_progress',
+    canWrite: options.canWrite ?? true,
+  }
   server.use(
     http.get('*/api/v1/console/me/daemon', () => HttpResponse.json({ ...connectedEnvironment, profiles: [builtin] })),
-    http.get(path + '/execution-view', ({ request }) => {
+    http.get(path + '/execution-view', ({ request }): Response => {
       const query = new URL(request.url).searchParams
       const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
-      const view: ExecutionView = { canWriteRounds: true, screen: screenName, rounds: [round(current.attempts)] }
+      const view: ExecutionView = {
+        canWriteRounds: current.canWrite,
+        screen: screenName,
+        rounds: [round(current.attempts, current.phase)],
+      }
       if (screenName !== 'S7') return HttpResponse.json(view)
       if (current.fail) {
         return HttpResponse.json<ContractError>(
@@ -143,6 +163,7 @@ test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이�
   serve([attempt({ waitReason: 'not_ready', waitProvider: 'codex' })])
   show('/rounds/12?project=QA')
   expect(await screen.findByRole('cell', { name: /Codex CLI 확인 대기/ })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '없음' })).toBeVisible()
 })
 
 test('TC 이름을 누르면 최신 시도를 열고 닫으면 그 이름으로 초점이 돌아온다', async () => {
@@ -178,6 +199,7 @@ test('주소로 열면 그 시도와 탭을 보이고 새 시도가 생겨도 �
 
   await page.input.click(within(picker).getByRole('button', { name: '#2' }))
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+  expect(tab('환경')).toHaveAttribute('aria-selected', 'true')
 })
 
 test('다시 읽어 상태가 바뀌어도 고른 탭과 초점을 지키고, 읽지 못하면 마지막 값을 남긴다', async () => {
@@ -326,4 +348,86 @@ test('그사이 새 시도가 생겨 「이 TC 실행」이 사라지면 초점�
 
   await waitFor(() => expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument())
   expect(title()).toHaveFocus()
+})
+
+test.each([
+  ['없는 시도 번호', [aborted('timeout')], '/rounds/12/runs/QA-001/9?project=QA'],
+  ['숫자가 아닌 시도', [aborted('timeout')], '/rounds/12/runs/QA-001/abc?project=QA'],
+  ['회차에 없는 TC', [aborted('timeout')], '/rounds/12/runs/QA-999/1?project=QA'],
+  ['미실행 TC', [], '/rounds/12/runs/QA-001/1?project=QA'],
+] as [string, Attempt[], string][])(
+  '유효하지 않은 실행 주소(%s)는 회차 주소로 바꾸고 회차 제목에 초점을 준다',
+  async (_, attempts, path) => {
+    serve(attempts)
+    const page = show(path)
+    const heading = await screen.findByRole('heading', { level: 1, name: '배포' })
+    await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12'))
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(page.router.history.length).toBe(1)
+    expect(screen.queryByRole('region', { name: '실행 상세' })).not.toBeInTheDocument()
+  },
+)
+
+test('실행 상세가 회차보다 먼저 404를 받으면 실행 버튼과 막힌 이유를 숨기고 회차를 바로 다시 읽는다', async () => {
+  let roundReads = 0
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () => HttpResponse.json({ ...connectedEnvironment, profiles: [builtin] })),
+    http.get(path + '/execution-view', ({ request }): Response => {
+      const query = new URL(request.url).searchParams
+      const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
+      if (screenName === 'S7') {
+        return HttpResponse.json<ContractError>(
+          { code: 'NOT_FOUND', reason: 'NOT_FOUND', retryable: false },
+          { status: 404 },
+        )
+      }
+      if (screenName === 'S6') roundReads += 1
+      return HttpResponse.json<ExecutionView>({
+        canWriteRounds: false,
+        screen: screenName,
+        rounds: [round([aborted('timeout')])],
+      })
+    }),
+  )
+  show(address)
+  expect(await within(await panel()).findByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible()
+  expect(within(await panel()).getByText('중단')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument()
+  expect(document.getElementById('run-panel-block')).toBeNull()
+  await waitFor(() => expect(roundReads).toBeGreaterThan(1))
+})
+
+test.each([
+  ['회차가 확정되면', { phase: 'finalized' as const }],
+  ['쓰기 권한이 사라지면', { canWrite: false }],
+])('목록이 덮인 동안 %s 잠금 초점은 상세 제목으로 간다', async (_, change) => {
+  const state = serve([aborted('timeout')])
+  const page = show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  await page.input.click(screen.getByRole('button', { name: '전체 화면' }))
+  await screen.findByRole('button', { name: '나누어 보기' })
+  const profileField = screen.getByRole('combobox', { name: '내 회차 프로필' })
+  profileField.focus()
+  expect(profileField).toHaveFocus()
+  Object.assign(state, change)
+  refocus()
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '내 회차 프로필' })).not.toBeInTheDocument())
+  await waitFor(() => expect(title()).toHaveFocus())
+})
+
+test('시도의 상태가 바뀌면 경과 시간을 기다리지 않고 지금 시각으로 다시 계산한다', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-12-24T05:00:00Z'))
+    const state = serve([attempt()])
+    show(address)
+    expect(await within(await panel()).findByText('실행 대기')).toBeVisible()
+    vi.setSystemTime(new Date('2026-12-24T05:04:00Z'))
+    state.attempts = [attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })]
+    refocus()
+    expect(await screen.findByText('1분 경과')).toBeVisible()
+  } finally {
+    vi.useRealTimers()
+  }
 })

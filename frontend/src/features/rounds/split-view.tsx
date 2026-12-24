@@ -26,6 +26,7 @@ export function SplitView({
   list,
   detail,
   onCovering,
+  onNarrow,
 }: {
   user: string
   full: boolean
@@ -34,6 +35,8 @@ export function SplitView({
   detail: ReactNode
   /** 상세가 목록을 덮는지가 바뀔 때 알린다. 덮인 목록의 안내는 상세가 보인다. */
   onCovering: (covering: boolean) => void
+  /** 폭이 좁아 상세가 목록을 덮는지가 바뀔 때 알린다. */
+  onNarrow: (narrow: boolean) => void
 }) {
   const area = useRef<HTMLDivElement>(null)
   const [areaWidth, setAreaWidth] = useState(0)
@@ -50,8 +53,12 @@ export function SplitView({
 
   const open = !!detail
   // 폭을 재기 전(0)에는 나누어 보기다.
-  const covering = open && (full || (areaWidth > 0 && areaWidth < coverBelow))
-  useLayoutEffect(() => onCovering(covering), [covering, onCovering])
+  const narrow = open && areaWidth > 0 && areaWidth < coverBelow
+  const covering = open && (full || narrow)
+  useLayoutEffect(() => {
+    onCovering(covering)
+    onNarrow(narrow)
+  }, [covering, narrow, onCovering, onNarrow])
   const maximum = areaWidth > 0 ? Math.max(detailMinimum, areaWidth - listMinimum - handleWidth) : detailDefault
   const shown = Math.min(Math.max(width, detailMinimum), maximum)
 
@@ -95,6 +102,7 @@ export function SplitView({
               resize(next)
             }}
             onPointerDown={(event) => {
+              if (event.button !== 0) return
               event.preventDefault()
               event.currentTarget.focus()
               event.currentTarget.setPointerCapture(event.pointerId)

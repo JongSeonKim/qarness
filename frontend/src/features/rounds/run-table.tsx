@@ -4,6 +4,7 @@ import type { RefObject } from 'react'
 
 import type { RoundViewCase } from '@/api/schema.gen'
 import { Checkbox } from '@/ui/checkbox'
+import { EmptyValue } from '@/ui/empty-value'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
@@ -111,8 +112,8 @@ export function RunTable({
                   <span className="text-muted-foreground">미실행</span>
                 )}
               </TableCell>
-              <TableCell>{latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : '—'}</TableCell>
-              <TableCell>{latest?.requesterName ?? '—'}</TableCell>
+              <TableCell>{latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : <EmptyValue />}</TableCell>
+              <TableCell>{latest?.requesterName ?? <EmptyValue />}</TableCell>
             </TableRow>
           )
         })}
