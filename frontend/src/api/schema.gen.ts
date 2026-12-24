@@ -2873,11 +2873,9 @@ export interface components {
             /** Observation */
             observation?: string;
             /** Reason */
-            reason?: string | null;
+            reason?: string;
             /** Evidencekinds */
-            evidenceKinds?: string[] | null;
-            /** Evidenceissues */
-            evidenceIssues?: string[];
+            evidenceKinds?: string[];
             /** Criteriaversion */
             criteriaVersion?: number;
             /** Quarantinedcount */

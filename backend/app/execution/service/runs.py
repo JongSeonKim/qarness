@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from backend.app.catalog.service import test_cases
 from backend.app.execution.crud import runs as runs_crud
-from backend.app.execution.domain import job_spec
+from backend.app.execution.domain import job_spec, results
 from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.runs import Latest as Latest
 from backend.app.execution.domain.runs import next_attempt as next_attempt
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
+    from backend.app.execution.domain.results import StepStatus, Verdict
     from backend.database import AsyncSession
 
 type Role = Literal['tc', 'review']
@@ -36,11 +37,17 @@ class Attempt:
     version: int
     requester_id: UUID
     step_count: int
+    step_done: int
+    verdict: Verdict | None
+    verdict_reason: str | None
+    started_at: datetime | None
     # Why it ended without a verdict.
     end_cause: str | None
     # Whether a PC has been given the work and not yet allowed to start it, and why it was last not given to one.
     offered: bool
     wait_reason: str | None
+    # What that PC reports it is waiting for.
+    offer_wait_reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +68,28 @@ class Offer:
 
 
 @dataclass(frozen=True, slots=True)
+class StepResult:
+    """What the end report said of one step: what was seen, or for a step that was not run why not."""
+
+    outcome: StepStatus
+    observation: str | None
+    reason: str | None
+    evidence_kinds: tuple[str, ...]
+    criteria_version: int
+    quarantined_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    launch_id: UUID
+    provider: str
+    cli_version: str | None
+    applied_revision: int | None
+    observed_model: str | None
+    source: Literal['provider_event', 'unknown']
+
+
+@dataclass(frozen=True, slots=True)
 class Record:
     """What one run keeps beyond what the list of attempts says."""
 
@@ -74,6 +103,11 @@ class Record:
     # The person who ended it and what they wrote; neither when the PC or the server did.
     ended_by: UUID | None
     end_reason: str | None
+    # By step ID; empty until an end report with a result in the agreed form is taken.
+    step_results: dict[str, StepResult]
+    observations: tuple[Observation, ...]
+    # The listed files that are neither registered, quarantined nor missing.
+    pending_evidence: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +245,7 @@ async def queue(db: AsyncSession, new: NewRun, *, now: datetime) -> UUID:
 async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[Attempt]]:
     """Each TC's attempts in the round, in attempt order."""
     found: dict[UUID, list[Attempt]] = {}
-    for row in await runs_crud.round_runs(db, round_id):
+    for row in await runs_crud.round_runs(db, round_id, results.STEPS_DONE):
         found.setdefault(row.tc_id, []).append(
             Attempt(
                 run_id=row.run_id,
@@ -220,9 +254,14 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
                 version=row.version,
                 requester_id=row.requester_id,
                 step_count=row.step_count,
+                step_done=row.step_done,
+                verdict=cast('Verdict | None', row.verdict),
+                verdict_reason=row.reason,
+                started_at=row.started_at,
                 end_cause=row.cause,
                 offered=row.state == 'assigned',
                 wait_reason=row.wait_reason,
+                offer_wait_reason=row.offer_wait_reason,
             )
         )
     return found
@@ -255,4 +294,28 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
         ended_at=row.ended_at,
         ended_by=row.actor_id,
         end_reason=row.reason,
+        step_results={
+            step.step_id: StepResult(
+                outcome=step.result['outcome'],
+                observation=step.result.get('observation'),
+                reason=step.result.get('reason'),
+                evidence_kinds=tuple(step.result['evidenceKinds']),
+                criteria_version=step.criteria_version,
+                quarantined_count=step.quarantined,
+            )
+            for step in await runs_crud.step_results(db, run_id, row.job_id)
+            if step.result is not None
+        },
+        observations=tuple(
+            Observation(
+                launch_id=seen.launch_id,
+                provider=seen.provider,
+                cli_version=seen.cli_version,
+                applied_revision=seen.applied_revision,
+                observed_model=seen.observed_model,
+                source=seen.source,
+            )
+            for seen in await runs_crud.observations(db, row.job_id)
+        ),
+        pending_evidence=await runs_crud.count_files(db, row.job_id, results.FILES_PENDING),
     )

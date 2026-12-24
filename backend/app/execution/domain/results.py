@@ -11,6 +11,10 @@ if TYPE_CHECKING:
 type Verdict = Literal['PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE']
 type StepStatus = Literal['passed', 'failed', 'blocked', 'not_run']
 
+# The steps a run counts as done, and the files that are still to come.
+STEPS_DONE: tuple[StepStatus, ...] = ('passed', 'failed', 'blocked')
+FILES_PENDING = ('declared', 'uploading')
+
 # The causes a PC may give for work that ran. Every other reason it gives is a worker error.
 _RAN_CAUSES = frozenset({'login_required', 'model_mismatch', 'timeout', 'output_invalid', 'outcome_unknown'})
 

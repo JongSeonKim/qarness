@@ -138,9 +138,8 @@ class Step(WireOutput):
     title: str
     outcome: Literal['passed', 'failed', 'blocked', 'not_run'] | SkipJsonSchema[None] = None
     observation: str | SkipJsonSchema[None] = None
-    reason: str | None = None
-    evidence_kinds: list[str] | None = None
-    evidence_issues: list[str] | SkipJsonSchema[None] = None
+    reason: str | SkipJsonSchema[None] = None
+    evidence_kinds: list[str] | SkipJsonSchema[None] = None
     criteria_version: int | SkipJsonSchema[None] = None
     quarantined_count: int | SkipJsonSchema[None] = None
     evidence: list[Evidence]

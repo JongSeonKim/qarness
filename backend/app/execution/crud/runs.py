@@ -3,11 +3,12 @@ from typing import TYPE_CHECKING
 from sqlalchemy import and_, func, or_, select
 
 from backend.app.execution.model.dispatch import Assignment, Launch
+from backend.app.execution.model.results import Artifact, ModelObservation
 from backend.app.execution.model.rounds import RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, RunStep, Snapshot
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from uuid import UUID
 
     from sqlalchemy import Row
@@ -54,8 +55,17 @@ async def insert_run(db: AsyncSession, run: Run, steps: list[RunStep], profiles:
     await db.flush()
 
 
-async def round_runs(db: AsyncSession, round_id: UUID) -> Sequence[Row]:
-    """Every attempt of the round in attempt order, with its work and why it ended."""
+async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) -> Sequence[Row]:
+    """Every attempt of the round in attempt order, with its work, its verdict or why it ended without one.
+
+    ``done`` names the step outcomes that are counted.
+    """
+    step_done = (
+        select(func.count())
+        .select_from(RunStep)
+        .where(RunStep.run_id == Run.id, RunStep.result['outcome'].astext.in_(done))
+        .scalar_subquery()
+    )
     return (
         await db.execute(
             select(
@@ -66,14 +76,22 @@ async def round_runs(db: AsyncSession, round_id: UUID) -> Sequence[Row]:
                 Run.version,
                 Run.requester_id,
                 func.jsonb_array_length(Snapshot.steps).label('step_count'),
+                step_done.label('step_done'),
+                Run.verdict,
+                Run.reason,
+                Launch.started_at,
                 Closure.cause,
                 Job.state,
                 Job.wait_reason,
+                # What the PC reports of the offer it holds now.
+                Assignment.wait_reason.label('offer_wait_reason'),
             )
             .join(Run, Run.case_id == RoundCase.id)
             .join(Snapshot, Snapshot.id == Run.snapshot_id)
             .join(Job, _TC_JOB)
             .outerjoin(Closure, Closure.run_id == Run.id)
+            .outerjoin(Launch, Launch.job_id == Job.id)
+            .outerjoin(Assignment, and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None)))
             .where(RoundCase.round_id == round_id)
             .order_by(Run.attempt)
         )
@@ -151,3 +169,41 @@ async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles
         .limit(1)
     )
     return found is not None
+
+
+async def step_results(db: AsyncSession, run_id: UUID, job_id: UUID) -> Sequence[Row]:
+    """What is kept of each step of the run, with the number of its files held back."""
+    quarantined = (
+        select(func.count())
+        .select_from(Artifact)
+        .where(Artifact.job_id == job_id, Artifact.step_id == RunStep.step_id, Artifact.state == 'quarantined')
+        .scalar_subquery()
+    )
+    query = select(RunStep.step_id, RunStep.result, RunStep.criteria_version, quarantined.label('quarantined')).where(
+        RunStep.run_id == run_id
+    )
+    return (await db.execute(query)).all()
+
+
+async def count_files(db: AsyncSession, job_id: UUID, states: Collection[str]) -> int:
+    """How many of the files the job's reports listed stand in one of these states."""
+    query = select(func.count()).select_from(Artifact).where(Artifact.job_id == job_id, Artifact.state.in_(states))
+    return await db.scalar(query) or 0
+
+
+async def observations(db: AsyncSession, job_id: UUID) -> Sequence[Row]:
+    """The model observed at each launch of the job, with the provider asked of it."""
+    query = (
+        select(
+            ModelObservation.launch_id,
+            Assignment.provider,
+            ModelObservation.cli_version,
+            ModelObservation.applied_revision,
+            ModelObservation.observed_model,
+            ModelObservation.source,
+        )
+        .join(Launch, Launch.id == ModelObservation.launch_id)
+        .join(Assignment, and_(Assignment.job_id == Launch.job_id, Assignment.no == Launch.assignment_no))
+        .where(Launch.job_id == job_id)
+    )
+    return (await db.execute(query)).all()
