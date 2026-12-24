@@ -19,6 +19,7 @@ import type {
   TargetList,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -57,6 +58,7 @@ const contractError = (code: string, status: number) =>
   HttpResponse.json({ code, reason: code, retryable: false }, { status })
 
 const server = setupServer(
+  environmentHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),

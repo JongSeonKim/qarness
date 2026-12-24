@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ApprovalProgress, ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { setViewportWidth } from '@/test/setup'
@@ -31,6 +32,7 @@ const admin: CurrentUser = {
 }
 
 const server = setupServer(
+  environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json([])),
   http.get(endpoint('/admin/projects'), () => HttpResponse.json([])),
@@ -218,7 +220,7 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   const search = await screen.findByLabelText('증상 검색')
   expect(search).toHaveAttribute('type', 'search')
   expect(search).toHaveAttribute('placeholder', '증상 또는 오류 문구')
-  expect(screen.getByRole('status')).toHaveTextContent('11개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('19개 결과')
 
   await input.type(search, '격리 도구가 꺼져')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
@@ -226,7 +228,7 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   expect(screen.queryByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).not.toBeInTheDocument()
 
   await input.clear(search)
-  await input.type(search, 'PC 운영체제')
+  await input.type(search, '「준비됨」으로 표시되는지')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
   expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()
 
@@ -271,7 +273,7 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
     within(listbox)
       .getAllByRole('option')
       .map((option) => option.textContent?.trim()),
-  ).toEqual(['모든 주제', '격리 공간', '실행 환경 업데이트', '연결', '업데이트'])
+  ).toEqual(['모든 주제', '격리 공간', 'PC 점검', '연결', '모델', '실행 환경 업데이트', '업데이트'])
   await input.click(within(listbox).getByRole('option', { name: '격리 공간' }))
   expect(screen.getByRole('status')).toHaveTextContent('7개 결과')
   expect(screen.queryByRole('link', { name: '실행 환경 갱신 실패' })).not.toBeInTheDocument()
@@ -288,7 +290,7 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
   expect(search).toHaveValue('')
   expect(search).toHaveFocus()
   expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('모든 주제')
-  expect(screen.getByRole('status')).toHaveTextContent('11개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('19개 결과')
 })
 
 test('행을 고르면 주소가 바뀌고 상세 제목에 초점을 주며 고른 증상만 보인다', async () => {
@@ -369,11 +371,11 @@ test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커�
   renderAt('/settings/help#troubleshooting')
   const search = await screen.findByLabelText('증상 검색')
   await waitFor(() => expect(search).toHaveFocus())
-  expect(screen.getByRole('status')).toHaveTextContent('11개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('19개 결과')
   cleanup()
 
   renderAt('/settings/help#missing-anchor')
-  expect(await screen.findByRole('status')).toHaveTextContent('11개 결과')
+  expect(await screen.findByRole('status')).toHaveTextContent('19개 결과')
   const notice = screen.getByText('항목을 찾을 수 없습니다.')
   expect(notice).toHaveFocus()
   expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()

@@ -11,6 +11,7 @@ import { afterAll, afterEach, assert, beforeAll, expect, test, vi } from 'vitest
 
 import type { ContractError, CurrentUser, DatabaseStatus, EvidenceStorageStatus, SystemInfo } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const admin: CurrentUser = {
@@ -49,7 +50,10 @@ const info: SystemInfo = {
   },
 }
 
-const server = setupServer(http.get(endpoint('/me'), () => HttpResponse.json(admin)))
+const server = setupServer(
+  environmentHandler,
+  http.get(endpoint('/me'), () => HttpResponse.json(admin)),
+)
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())

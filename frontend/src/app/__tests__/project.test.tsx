@@ -20,6 +20,7 @@ import type {
   ToolDetail,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -117,6 +118,7 @@ const toolOutput: ToolDetail = {
 }
 
 const server = setupServer(
+  environmentHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 
   http.get(endpoint('/projects/:id/execution-view'), () =>
