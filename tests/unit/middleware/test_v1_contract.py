@@ -94,6 +94,21 @@ async def test_entry_gate_denies_v1_websockets_with_a_503_response(state: str) -
     app.assert_not_called()
 
 
+async def test_contract_cache_marks_every_v1_response_no_store() -> None:
+    """Add no-store even to a v1 response that did not match a route."""
+    from backend.middleware.contract_cache_middleware import ContractCacheMiddleware
+
+    async def not_found(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({'type': 'http.response.start', 'status': 404, 'headers': []})
+        await send({'type': 'http.response.body', 'body': b'{}'})
+
+    middleware = ContractCacheMiddleware(not_found, prefixes=('/api/v1/console', '/v1'))
+    sent = await _collect(middleware, {'type': 'http', 'method': 'GET', 'path': '/v1/missing', 'headers': []})
+
+    headers = dict(next(message['headers'] for message in sent if message['type'] == 'http.response.start'))
+    assert headers[b'cache-control'] == b'no-store'
+
+
 async def test_concurrency_refusal_uses_the_plain_error_for_v1() -> None:
     """Return 503 unavailable, not the console envelope, when PC control is busy."""
     from backend.middleware.concurrency_limit_middleware import RequestConcurrencyLimitMiddleware
