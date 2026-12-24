@@ -1,4 +1,4 @@
-# qarness-bmad 77f91e0 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# qarness-bmad ab1e91a Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
 # E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -53,8 +53,8 @@ fixtures:
   webLogin: &webLogin {installation: installed, cliVersion: '1.2.3', enabled: true, revision: 0, login: unknown, quota: unknown, roles: *unknownRoles, models: [], checkedAt: *time}
   usable: &usable {<<: *webLogin, login: authenticated, roles: {tc: ready, review: ready}, models: [*option]}
   tcReady: &tcReady {state: ready, reason: null}
-  tcCard: &tcCard {kind: tc_default, profileId: *id, revision: 1, value: {<<: *webValue, name: 실행 기본, memo: ''}, tcExecution: *tcReady}
-  reviewCard: &reviewCard {kind: review_default, profileId: *request, revision: 1, value: {<<: *webValue, name: 검토 기본, memo: ''}, reviewReadiness: ready}
+  tcCard: &tcCard {kind: tc_default, profileId: *id, revision: 1, value: {<<: *webValue, name: TC 실행 기본, memo: ''}, tcExecution: *tcReady}
+  reviewCard: &reviewCard {kind: review_default, profileId: *request, revision: 1, value: {<<: *webValue, name: AI 검토 기본, memo: ''}, reviewReadiness: ready}
   card: &card {kind: custom, profileId: *extra, revision: 1, value: *webValue, tcExecution: *tcReady, reviewReadiness: unknown}
   slots: &slots {used: 0, total: 2, observedAt: *time, byProvider: {codex: {used: 0, total: 1}, claude: null}}
   connected: &connected
@@ -271,7 +271,7 @@ cases:
   - [ConsoleView, true, {<<: *connected, providers: {codex: *webLogin, claude: *offlineLogin}}]
   - [ConsoleView, true, *runnable]
   - [ConsoleView, true, {<<: *runnable, setupCompletedAt: *time, profiles: [*tcCard, *reviewCard, *card]}]
-  - [ConsoleView, true, {<<: *runnable, reviewHeld: true}]  # 검토 기본이 비어 있다
+  - [ConsoleView, true, {<<: *runnable, reviewHeld: true}]  # AI 검토 기본 모델이 비어 있다
   - [ConsoleView, true, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, &heldReview {<<: *reviewCard, reviewReadiness: review_held}, &heldCard {<<: *card, reviewReadiness: review_held}]}]
   - [ConsoleView, false, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, *reviewCard, *heldCard]}]
   - [ConsoleView, false, {<<: *runnable, reviewHeld: true, profiles: [*tcCard, *heldReview, *card]}]
@@ -497,6 +497,15 @@ view_change:
   - [*connected, *offline, true]
   - [*connected, {<<: *connected, setupCompletedAt: *time}, true]
   - [*connected, {<<: *connected, reviewHeld: true}, true]
+# 2.2부터 보내는 진행 중인 작업 수. [본인 작업의 상태, 화면 값, 계약에 맞음, 확인 창의 건수]. 상태 이름은 승인 화면의 네 건수와 같다.
+active_jobs:
+  - [[], {<<: *connected, activeJobs: 0}, true, 0]
+  - [[waiting, waitingReview], {<<: *connected, activeJobs: 0}, true, 0]
+  - [[running, running, reviewing, waiting], {<<: *connected, activeJobs: 3}, true, 3]
+  - [[running], {<<: *detached, activeJobs: 1}, true, 1]  # 해제한 뒤에도 점유가 남는다
+  - [[], *connected, true, 0]  # 2.2 전의 응답
+  - [[], {<<: *connected, activeJobs: null}, false, null]
+  - [[], {<<: *connected, activeJobs: -1}, false, null]
 # [일어난 일, 남는 신호]. sweep은 5초 점검이고 time_passed는 커밋 없이 시간만 지나 화면 값이 바뀐 것이다.
 view_signals:
   - [[save_profile, sweep], [daemon.profiles_changed]]
@@ -514,7 +523,7 @@ isolation_state:
   - [60, false, unknown]
   - [-5, true, ready]
   - [-5.1, true, unknown]
-# [검토 허용 설정, 연결, 실행 기본 저장, 검토 기본 저장, 실행 지원, 검토 지원, 이전 완료 기록, 완료 기록]
+# [검토 허용 설정, 연결, TC 실행 기본 저장, AI 검토 기본 저장, 실행 지원, 검토 지원, 이전 완료 기록, 완료 기록]
 setup_completed:
   - [true, connected, true, true, true, true, false, true]
   - [true, connected, true, false, true, true, false, false]
@@ -694,7 +703,7 @@ builtin_write:
   - [review_default, 2, 2, 3]
   - [custom, 2, 1, STALE_REVISION]
   - [custom, 1, 1, 2]
-# [끄려는 프로바이더, 실행 기본의 저장값, 검토 기본의 저장값, 끄기 확인 역할]
+# [끄려는 프로바이더, TC 실행 기본의 저장값, AI 검토 기본의 저장값, 끄기 확인 역할]
 web_builtin_impact:
   - [claude, null, null, []]
   - [codex, codex, claude, [tc]]
