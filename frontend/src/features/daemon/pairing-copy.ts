@@ -8,6 +8,7 @@ import type {
 } from '@/api/schema.gen'
 
 export const actionFailedMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
+export const loadFailedMessage = '연결 요청을 불러오지 못했습니다.'
 
 export function confirmationCopy(prompt: ApprovalPrompt) {
   if (prompt.kind === 'resume') return { question: '이 PC에 다시 로그인할까요?', approve: '다시 로그인' }
