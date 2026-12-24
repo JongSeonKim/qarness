@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 
+from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
@@ -11,7 +12,8 @@ from uuid import UUID, uuid4
 import pytest
 
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.console.service import task_launches
@@ -21,6 +23,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.review.model.attempts import ReviewAttempt
 from backend.app.system.model.instance import Audit
 from tests.support.console_accounts import API
+from tests.support.console_actions import stop_run
 from tests.support.console_execution import (
     app as app,
 )
@@ -33,6 +36,7 @@ from tests.support.console_execution import (
     queued_world,
     remove_from_project,
     replace_pc,
+    run_signals,
     send_control,
 )
 from tests.support.console_execution import (
@@ -44,11 +48,13 @@ from tests.support.console_execution import (
 from tests.support.contract_tables import DISPATCH
 from tests.support.execution_reports import (
     closure_rows,
+    ended_report,
     finalize_change,
     finalize_rounds,
     given_offer,
     granted_run,
     held_report,
+    late_confirmation,
     output_body,
     progress_report,
     project_signals,
@@ -60,6 +66,7 @@ from tests.support.execution_reports import (
     start_task,
     step_body,
     task_key,
+    unconfirmed_report,
     while_round_held,
 )
 from tests.support.project_locks import ordered_behind_row_lock
@@ -535,18 +542,457 @@ async def test_a_result_with_files_and_another_model_is_not_judged_early(
     ],
     ids=['start-unknown', 'outcome-unknown', 'failed-unconfirmed'],
 )
-async def test_an_end_the_pc_cannot_confirm_keeps_the_slot(
+async def test_an_end_the_pc_cannot_confirm_is_stored_and_keeps_the_slot(
     person: Person, project: UUID, isolated_db: Factory, changes: dict[str, Any]
 ) -> None:
-    """Receive no unconfirmed end yet, so nothing is judged or released."""
-    _, given = await granted_run(person, project)
+    """Store the end without its output or model, keeping the run, offer and slot until confirmed later."""
+    _world, given = await granted_run(person, project)
+    signals = await project_signals(isolated_db)
+    report = ran_report(given, output={}, **changes)
 
-    answer = await send_control(person, 'tasks.result', ran_report(given, output={}, **changes))
+    answer = await send_control(person, 'tasks.result', report)
 
-    assert answer['error']['code'] == 'stale_dispatch'
+    assert answer['ok'] is True, answer
+    assert answer['body'] == task_key(given) | {'seq': 4}
     assert await run_state(isolated_db) == ('running', None, None, False)
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, True)]
-    assert (await _offer(isolated_db)).result is None
+    offer = await _offer(isolated_db)
+    assert (offer.result_seq, offer.result_at is not None, offer.closed_at) == (4, True, None)
+    assert offer.result is not None and offer.result['termination'] == 'unconfirmed'
+    launch = await _launch(isolated_db)
+    assert (launch.exit_state, launch.exit_confirmed_at) == ('unconfirmed', None)
+    assert await _steps(isolated_db) == [None, None]
+    async with isolated_db() as db:
+        assert list(await db.scalars(select(result_model.Artifact))) == []
+    assert (await seal_records(isolated_db), await review_attempts(isolated_db)) == ([], [])
+    assert (await closure_rows(isolated_db), await run_state(isolated_db)) == ([], ('running', None, None, False))
+    assert await _observations(isolated_db) == [('mock', 1, None, 'unknown')]
+    assert await job_rows(isolated_db) == [('terminal', None, 4)]
+    assert sorted((await project_signals(isolated_db))[len(signals) :]) == ['run.changed']
+    assert (await run_signals(isolated_db))[-1][1] == 4
+
+    replay = await send_control(person, 'tasks.result', report)
+    assert (replay['ok'], replay['body']) == (answer['ok'], answer['body'])
+    other = await send_control(person, 'tasks.result', report | {'observed_at': '2026-12-23T01:00:51.000Z'})
+    assert other['error']['code'] == 'result_conflict'
+    assert await run_state(isolated_db) == ('running', None, None, False)
+
+
+_CONFIRMED_AT = '2026-12-23T01:00:59.000Z'
+
+
+async def test_a_late_confirmation_ends_an_unconfirmed_run_without_a_verdict(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """End the run with an empty seal, the cause from its report, and one answer for a resend."""
+    _world, given = await granted_run(person, project)
+    report = unconfirmed_report(given)
+    assert (await send_control(person, 'tasks.result', report))['ok'] is True
+    signals = await project_signals(isolated_db)
+    update = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
+    body = {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+
+    answer = await send_control(person, 'tasks.reconcile', body)
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == [
+        {
+            **task_key(given),
+            'start_request_id': 'start',
+            'start_decision': 'granted',
+            'cancel_requested': False,
+            'accepted_result_seq': 4,
+            'termination_update_accepted': True,
+        }
+    ]
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('outcome_unknown', None, None)]
+    assert await seal_records(isolated_db) == [([], _EMPTY_SEAL_HASH)]
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
+    assert (await _offer(isolated_db)).closed_by == 'result'
+    assert await job_rows(isolated_db) == [('terminal', None, 5)]
+    assert await review_attempts(isolated_db) == []
+    launch = await _launch(isolated_db)
+    assert launch.exit_state == 'confirmed'
+    assert launch.exit_confirmed_at == datetime.fromisoformat(_CONFIRMED_AT).astimezone(UTC)
+    assert sorted((await project_signals(isolated_db))[len(signals) :]) == ['round.changed', 'run.changed']
+
+    signals = await project_signals(isolated_db)
+    replay = await send_control(person, 'tasks.reconcile', body)
+
+    assert (replay['ok'], replay['body']) == (answer['ok'], answer['body'])
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert (await seal_records(isolated_db), await closure_rows(isolated_db)) == (
+        [([], _EMPTY_SEAL_HASH)],
+        [('outcome_unknown', None, None)],
+    )
+    assert await job_rows(isolated_db) == [('terminal', None, 5)]
+    assert await project_signals(isolated_db) == signals
+    assert (await _launch(isolated_db)).exit_confirmed_at == launch.exit_confirmed_at
+
+
+async def test_a_late_confirmation_must_match_the_stored_result_and_a_current_offer(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Ignore a missing result, another sequence or an unknown offer without accepting the update."""
+    _world, given = await granted_run(person, project)
+    update = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
+
+    without = await send_control(
+        person, 'tasks.reconcile', {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+    )
+
+    assert without['ok'] is True, without
+    [decision] = without['body']['decisions']
+    assert decision['accepted_result_seq'] is None
+    assert 'termination_update_accepted' not in decision
+    assert await run_state(isolated_db) == ('running', None, None, False)
+    assert (await _launch(isolated_db)).exit_state is None
+
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given, seq=4)))['ok'] is True
+    signals = await project_signals(isolated_db)
+    wrong = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [late_confirmation(given, 5, observed_at=_CONFIRMED_AT)],
+        },
+    )
+
+    assert wrong['ok'] is True
+    [decision] = wrong['body']['decisions']
+    assert decision['accepted_result_seq'] == 4
+    assert 'termination_update_accepted' not in decision
+    assert await run_state(isolated_db) == ('running', None, None, False)
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, True)]
+    launch = await _launch(isolated_db)
+    assert (launch.exit_state, launch.exit_confirmed_at) == ('unconfirmed', None)
+    assert await project_signals(isolated_db) == signals
+
+    unknown = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [update | {'task_id': str(uuid4())}],
+        },
+    )
+    assert unknown['ok'] is True
+    assert unknown['body']['decisions'] == []
+    assert await run_state(isolated_db) == ('running', None, None, False)
+
+
+async def test_a_late_confirmation_for_an_offer_without_a_launch_is_ignored(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Answer an unstarted offer's confirmation without treating it as an exit."""
+    _, given = await given_offer(person, project)
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [late_confirmation(given, 1, observed_at=_CONFIRMED_AT)],
+        },
+    )
+
+    assert answer['ok'] is True
+    [decision] = answer['body']['decisions']
+    assert decision['accepted_result_seq'] is None
+    assert 'termination_update_accepted' not in decision
+    assert await run_state(isolated_db) == ('waiting', None, None, False)
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, True)]
+    async with isolated_db() as db:
+        assert list(await db.scalars(select(dispatch_model.Launch))) == []
+
+
+async def test_a_late_confirmation_for_a_server_closed_offer_only_records_the_exit(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Record the exit time of a server-closed offer without changing its run, slot or offer."""
+    _, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+    async with isolated_db.begin() as db:
+        await db.execute(update(dispatch_model.Assignment).values(closed_at=person.clock[0], closed_by='server'))
+    signals = await project_signals(isolated_db)
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [late_confirmation(given, 4, observed_at=_CONFIRMED_AT)],
+        },
+    )
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == [
+        {
+            **task_key(given),
+            'start_request_id': 'start',
+            'start_decision': 'granted',
+            'cancel_requested': False,
+            'accepted_result_seq': 4,
+            'resolved': True,
+            'termination_update_accepted': True,
+        }
+    ]
+    launch = await _launch(isolated_db)
+    assert launch.exit_state == 'confirmed'
+    assert launch.exit_confirmed_at == datetime.fromisoformat(_CONFIRMED_AT).astimezone(UTC)
+    assert await run_state(isolated_db) == ('running', None, None, False)
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, True)]
+    assert (await closure_rows(isolated_db), await seal_records(isolated_db)) == ([], [])
+    assert await project_signals(isolated_db) == signals
+
+
+async def test_a_late_confirmation_after_a_stop_ends_as_human_stop(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Use the stored stop's actor and reason when the confirmed run is stopped."""
+    _, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    stopped = await stop_run(person.client, person.headers, run_id, 1, reason='뒤늦은 확인', key='late-stop')
+    assert stopped.status_code == 202, stopped.text
+    assert (
+        await send_control(person, 'tasks.result', unconfirmed_report(given, state='canceled', reason='cancel', seq=5))
+    )['ok'] is True
+    async with isolated_db() as db:
+        stop = await db.get_one(run_model.Stop, UUID(run_id))
+        assert stop.received_at == person.clock[0]
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [late_confirmation(given, 5, observed_at=_CONFIRMED_AT)],
+        },
+    )
+
+    assert answer['ok'] is True, answer
+    [decision] = answer['body']['decisions']
+    assert decision['cancel_requested'] is True
+    assert decision['termination_update_accepted'] is True
+    assert 'resolved' not in decision
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '뒤늦은 확인')]
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
+    assert await seal_records(isolated_db) == [([], _EMPTY_SEAL_HASH)]
+
+
+async def test_a_late_confirmation_for_an_ended_assignment_is_ignored(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Leave an ended not-started run and its launch alone, and answer without accepting the update."""
+    _, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', ended_report(given)))['ok'] is True
+    signals = await project_signals(isolated_db)
+    before = (
+        await run_state(isolated_db),
+        await closure_rows(isolated_db),
+        await seal_records(isolated_db),
+        await assignment_rows(isolated_db),
+        await job_rows(isolated_db),
+        await review_attempts(isolated_db),
+    )
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [late_confirmation(given, 3, observed_at=_CONFIRMED_AT)],
+        },
+    )
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == [
+        {
+            'task_id': given['task_id'],
+            'attempt_id': given['attempt_id'],
+            'dispatch_gen': given['dispatch_gen'],
+            'start_request_id': 'start',
+            'start_decision': 'granted',
+            'cancel_requested': False,
+            'accepted_result_seq': 3,
+        }
+    ]
+    assert (
+        await run_state(isolated_db),
+        await closure_rows(isolated_db),
+        await seal_records(isolated_db),
+        await assignment_rows(isolated_db),
+        await job_rows(isolated_db),
+        await review_attempts(isolated_db),
+    ) == before
+    launch = await _launch(isolated_db)
+    assert (launch.exit_state, launch.exit_confirmed_at) == (None, None)
+    assert await project_signals(isolated_db) == signals
+
+
+async def test_a_mixed_late_confirmation_ignores_the_ended_run_and_ends_the_unconfirmed_one(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Keep the whole reconcile successful and apply the confirmation that matches an unconfirmed result."""
+    await queued_world(person, project, 2)
+    [first] = await claim_work(person)
+    assert (await start_task(person, first))['body'] == {'granted': True}
+    assert (await send_control(person, 'tasks.result', ended_report(first)))['ok'] is True
+    [second] = await claim_work(person)
+    assert (await start_task(person, second))['body'] == {'granted': True}
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(second)))['ok'] is True
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {
+            'held_task_ids': [],
+            'held': [],
+            'termination_updates': [
+                late_confirmation(first, 3, observed_at=_CONFIRMED_AT),
+                late_confirmation(second, 4, observed_at=_CONFIRMED_AT),
+            ],
+        },
+    )
+
+    assert answer['ok'] is True, answer
+    decisions = {item['task_id']: item for item in answer['body']['decisions']}
+    assert set(decisions) == {first['task_id'], second['task_id']}
+    assert decisions[first['task_id']]['accepted_result_seq'] == 3
+    assert 'termination_update_accepted' not in decisions[first['task_id']]
+    assert decisions[second['task_id']]['accepted_result_seq'] == 4
+    assert decisions[second['task_id']]['termination_update_accepted'] is True
+    assert [(status, ended) for status, _, ended in await run_rows(isolated_db)] == [
+        ('aborted', True),
+        ('aborted', True),
+    ]
+    assert await closure_rows(isolated_db) == [('grant_lost', None, None), ('outcome_unknown', None, None)]
+    assert await seal_records(isolated_db) == [([], _EMPTY_SEAL_HASH)]
+    assert [(state, wait) for state, wait, _ in await job_rows(isolated_db)] == [
+        ('terminal', None),
+        ('terminal', None),
+    ]
+    rows = await assignment_rows(isolated_db)
+    assert len(rows) == 2 and all(not is_open and not held for _, _, _, is_open, held in rows)
+    async with isolated_db() as db:
+        launches = list(await db.scalars(select(dispatch_model.Launch)))
+    exits = {str(launch.job_id): (launch.exit_state, launch.exit_confirmed_at) for launch in launches}
+    assert exits == {
+        first['task_id']: (None, None),
+        second['task_id']: ('confirmed', datetime.fromisoformat(_CONFIRMED_AT).astimezone(UTC)),
+    }
+
+
+async def _timed_reconcile(person: Person, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Return the SQL statement count and answer of one reconcile request."""
+    count = [0]
+
+    def tick(*_: object) -> None:
+        count[0] += 1
+
+    event.listen(Engine, 'before_cursor_execute', tick)
+    try:
+        answer = await send_control(person, 'tasks.reconcile', body)
+    finally:
+        event.remove(Engine, 'before_cursor_execute', tick)
+    return count[0], answer
+
+
+async def test_reconcile_reads_held_offers_in_the_same_queries_whatever_their_count(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Read one held offer and two hundred in one query rather than one query per offer."""
+    _, given = await given_offer(person, project)
+    held = held_report(given)
+    extras = [
+        held | {'task_id': str(uuid4()), 'attempt_id': str(uuid4()), 'dispatch_gen': index + 2} for index in range(199)
+    ]
+    many = [*extras, held]
+    one_count, one = await _timed_reconcile(person, {'held_task_ids': [held['task_id']], 'held': [held]})
+    many_count, many_answer = await _timed_reconcile(
+        person, {'held_task_ids': [item['task_id'] for item in many], 'held': many}
+    )
+
+    assert (one['ok'], many_answer['ok']) == (True, True)
+    assert one['body']['decisions'] == many_answer['body']['decisions']
+    assert one_count == many_count
+
+
+async def test_reconcile_reads_any_number_of_confirmations_in_the_same_queries(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Read a few or too many distinct confirmations in the same queries without an error."""
+    await given_offer(person, project)
+    updates = [
+        {
+            'task_id': str(uuid4()),
+            'attempt_id': str(uuid4()),
+            'dispatch_gen': 1,
+            'result_seq': 1,
+            'termination': 'confirmed',
+            'observed_at': _CONFIRMED_AT,
+        }
+        for _ in range(900)
+    ]
+    results = [
+        await _timed_reconcile(
+            person,
+            {'held_task_ids': [], 'held': [], 'termination_updates': updates[:count]},
+        )
+        for count in (1, 50, 900)
+    ]
+
+    assert all(answer['ok'] is True for _, answer in results)
+    assert all(answer['body']['decisions'] == [] for _, answer in results)
+    assert len({query_count for query_count, _ in results}) == 1
+
+
+async def test_repeated_late_confirmations_keep_only_the_first(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Keep the first confirmation for an assignment before lookup, even when its sequence is wrong."""
+    _, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+    wrong = late_confirmation(given, 5, observed_at=_CONFIRMED_AT)
+    right = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {'held_task_ids': [], 'held': [], 'termination_updates': [wrong, right]},
+    )
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == [
+        {
+            **task_key(given),
+            'start_request_id': 'start',
+            'start_decision': 'granted',
+            'cancel_requested': False,
+            'accepted_result_seq': 4,
+        }
+    ]
+    assert await run_state(isolated_db) == ('running', None, None, False)
+
+    accepted = await send_control(
+        person,
+        'tasks.reconcile',
+        {'held_task_ids': [], 'held': [], 'termination_updates': [right]},
+    )
+
+    assert accepted['ok'] is True, accepted
+    assert accepted['body']['decisions'][0]['termination_update_accepted'] is True
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('outcome_unknown', None, None)]
+    assert await seal_records(isolated_db) == [([], _EMPTY_SEAL_HASH)]
 
 
 async def test_work_reported_as_run_without_a_grant_is_not_taken(
@@ -559,6 +1005,14 @@ async def test_work_reported_as_run_without_a_grant_is_not_taken(
 
     assert answer['error']['code'] == 'stale_dispatch'
     assert await run_state(isolated_db) == ('waiting', None, None, False)
+    async with isolated_db() as db:
+        assert list(await db.scalars(select(dispatch_model.Launch))) == []
+
+    unconfirmed = await send_control(person, 'tasks.result', unconfirmed_report(given))
+
+    assert unconfirmed['error']['code'] == 'stale_dispatch'
+    assert await run_state(isolated_db) == ('waiting', None, None, False)
+    assert (await _offer(isolated_db)).result is None
 
 
 @pytest.mark.parametrize(('granted', 'operation', 'relation', 'outcome'), DISPATCH['report_replay'])
@@ -873,7 +1327,12 @@ async def test_the_database_keeps_one_first_review_and_known_values(
         db.add(review(**values))
         await db.flush()
 
-    for write in (unknown_verdict, model_without_a_source, unknown_file_state, *(partial(add, row) for row in refused)):
+    for write in (
+        unknown_verdict,
+        model_without_a_source,
+        unknown_file_state,
+        *(partial(add, row) for row in refused),
+    ):
         with pytest.raises(IntegrityError):
             async with isolated_db.begin() as db:
                 await write(db)
@@ -894,3 +1353,26 @@ async def test_the_database_keeps_one_first_review_and_known_values(
             review(state='completed', **ended),
             review(state='failed', end_reason='timeout', **ended),
         ])
+
+
+async def test_the_database_keeps_a_launch_exit_state_and_its_confirmed_time(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Accept a confirmed exit with its time and reject unknown or incomplete exit records."""
+    _, given = await granted_run(person, project)
+    report = ran_report(given)
+    assert (await send_control(person, 'tasks.result', report))['ok'] is True
+    async with isolated_db() as db:
+        launch = (await db.scalars(select(dispatch_model.Launch))).one()
+        assert launch.exit_state == 'confirmed'
+        assert launch.exit_confirmed_at == datetime.fromisoformat(report['observed_at']).astimezone(UTC)
+
+    for values in (
+        {'exit_state': 'unknown'},
+        {'exit_state': 'confirmed', 'exit_confirmed_at': None},
+        {'exit_state': 'unconfirmed', 'exit_confirmed_at': person.clock[0]},
+        {'exit_state': None, 'exit_confirmed_at': person.clock[0]},
+    ):
+        with pytest.raises(IntegrityError):
+            async with isolated_db.begin() as db:
+                await db.execute(update(dispatch_model.Launch).values(**values))

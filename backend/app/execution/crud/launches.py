@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import false, func, select, update
+from sqlalchemy import false, func, select, tuple_, update
 
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.rounds import Round, RoundCase
@@ -21,6 +21,46 @@ if TYPE_CHECKING:
 _LAST_ASSIGNMENT_NO = 2**31 - 1
 
 # Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
+
+
+def _offer_columns() -> tuple[InstrumentedAttribute | Label, ...]:
+    return (
+        Job.id.label('job_id'),
+        Job.run_id,
+        Job.spec_fingerprint,
+        Job.spec['provider'].astext.label('assigned_provider'),
+        Assignment.no,
+        Assignment.profile_id,
+        Assignment.device_id,
+        Assignment.generation,
+        Assignment.provider,
+        Assignment.requested_model,
+        Assignment.start_request_id,
+        Assignment.start_decision,
+        Assignment.start_reason,
+        Assignment.last_seq,
+        Assignment.last_progress_hash,
+        Assignment.daemon_state,
+        Assignment.wait_reason,
+        Assignment.result_seq,
+        Assignment.result_hash,
+        Assignment.result,
+        Assignment.closed_at,
+        Assignment.closed_by,
+        Launch.id.label('launch_id'),
+        Launch.started_at,
+        Launch.cli_version,
+        Launch.exit_state.label('launch_exit_state'),
+        Run.status.label('run_status'),
+        Run.requester_id,
+        Round.id.label('round_id'),
+        Round.project_id,
+        Stop.run_id.label('stop_run_id'),
+        Stop.actor_id.label('stop_actor_id'),
+        Stop.reason.label('stop_reason'),
+        Stop.received_at.label('stop_received_at'),
+        Closure.cause.label('run_cause'),
+    )
 
 
 def offer_query(
@@ -53,39 +93,7 @@ def offer_query(
 async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
     """One TC run offered to this generation of the owner's PC, open or closed, with its run and round."""
     query = offer_query(
-        Job.id.label('job_id'),
-        Job.run_id,
-        Job.spec_fingerprint,
-        Assignment.no,
-        Assignment.profile_id,
-        Assignment.device_id,
-        Assignment.generation,
-        Assignment.provider,
-        Assignment.requested_model,
-        Assignment.start_request_id,
-        Assignment.start_decision,
-        Assignment.start_reason,
-        Assignment.last_seq,
-        Assignment.last_progress_hash,
-        Assignment.daemon_state,
-        Assignment.wait_reason,
-        Assignment.result_seq,
-        Assignment.result_hash,
-        Assignment.result,
-        Assignment.closed_at,
-        Assignment.closed_by,
-        Launch.id.label('launch_id'),
-        Launch.started_at,
-        Launch.cli_version,
-        Run.status.label('run_status'),
-        Run.requester_id,
-        Round.id.label('round_id'),
-        Round.project_id,
-        Stop.run_id.label('stop_run_id'),
-        Stop.actor_id.label('stop_actor_id'),
-        Stop.reason.label('stop_reason'),
-        Stop.received_at.label('stop_received_at'),
-        Closure.cause.label('run_cause'),
+        *_offer_columns(),
         owner_id=owner_id,
         generation=generation,
         job_id=job_id,
@@ -93,6 +101,40 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         no=no,
     )
     return (await db.execute(query)).one_or_none()
+
+
+async def offers(
+    db: AsyncSession, owner_id: UUID, generation: int, keys: Sequence[tuple[UUID, UUID, int]]
+) -> Sequence[Row]:
+    """The offers these keys name for this owner's PC in one query, in queue order."""
+    pairs = [(job_id, run_id, no) for job_id, run_id, no in keys if 0 <= no <= _LAST_ASSIGNMENT_NO]
+    if not pairs:
+        return []
+    query = (
+        select(*_offer_columns())
+        .select_from(Job)
+        .join(Assignment, Assignment.job_id == Job.id)
+        .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
+        .join(Run, Run.id == Job.run_id)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .outerjoin(Stop, Stop.run_id == Run.id)
+        .outerjoin(Closure, Closure.run_id == Run.id)
+        .where(
+            Job.owner_id == owner_id,
+            Job.role == 'tc',
+            Assignment.generation == generation,
+            tuple_(Job.id, Job.run_id, Assignment.no).in_(pairs),
+        )
+        .order_by(Job.queue_no)
+    )
+    return (await db.execute(query)).all()
+
+
+async def record_exit_state(db: AsyncSession, launch_id: UUID, *, state: str, confirmed_at: datetime | None) -> None:
+    await db.execute(
+        update(Launch).where(Launch.id == launch_id).values(exit_state=state, exit_confirmed_at=confirmed_at)
+    )
 
 
 async def open_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row[UUID, UUID, int, str | None]]:

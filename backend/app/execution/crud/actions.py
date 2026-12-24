@@ -56,8 +56,9 @@ async def lock_assignment(db: AsyncSession, job_id: UUID, no: int) -> Assignment
     return await db.scalar(select(Assignment).where(Assignment.job_id == job_id, Assignment.no == no).with_for_update())
 
 
-async def launch_granted(db: AsyncSession, job_id: UUID) -> bool:
-    return await db.scalar(select(Launch.id).where(Launch.job_id == job_id)) is not None
+async def launch_state(db: AsyncSession, job_id: UUID) -> tuple[bool, str | None]:
+    row = (await db.execute(select(Launch.id, Launch.exit_state).where(Launch.job_id == job_id))).first()
+    return (row is not None, row.exit_state if row is not None else None)
 
 
 async def lock_stop(db: AsyncSession, run_id: UUID) -> Stop | None:

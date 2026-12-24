@@ -1400,7 +1400,9 @@ async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: date
             closed_at=row.closed_at,
             now=now,
         )
-        links[row.owner_id] = daemon_domain.Link(connection=connection, last_seen_at=heard_at)
+        links[row.owner_id] = daemon_domain.Link(
+            connection=connection, last_seen_at=heard_at, session_started_at=row.started_at
+        )
     return links
 
 

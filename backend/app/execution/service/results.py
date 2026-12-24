@@ -221,6 +221,24 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     return await _conclude(db, ran, judgment, now=now)
 
 
+async def take_unconfirmed(db: AsyncSession, ran: Ran, report: Report) -> int:
+    """Record an end the PC could not confirm, without using its output or observed model.
+
+    The run stays running, its slot held and the offer open until a later confirmation ends it.
+    """
+    await results_crud.insert_observation(
+        db,
+        result_model.ModelObservation(
+            launch_id=ran.launch_id,
+            cli_version=ran.cli_version,
+            applied_revision=_applied_revision(report.applied_config_version, ran.profile_id),
+            observed_model=None,
+            source='unknown',
+        ),
+    )
+    return await dispatch_crud.bump_run(db, ran.run_id)
+
+
 async def conclude_files(
     db: AsyncSession, ran: Ran, result: dict[str, object], *, assigned_provider: str, now: datetime
 ) -> Taken:

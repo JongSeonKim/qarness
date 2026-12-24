@@ -1,7 +1,9 @@
 """Replay the supported parts of the daemon-control cancel example over WSS and HTTP."""
 
+import hashlib
 import json
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -24,7 +26,7 @@ from tests.support.console_execution import (
 from tests.support.console_execution import queued_world
 from tests.support.daemon_control import WebSocketClient, request_payload
 from tests.support.daemon_pairing import example_step, load_example
-from tests.support.execution_reports import closure_rows, run_state
+from tests.support.execution_reports import closure_rows, run_state, seal_records
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -40,6 +42,7 @@ type Factory = async_sessionmaker[AsyncSession]
 _STEPS = {step['id']: step for step in load_example('task-cancel.json')['steps']}
 _STOP_BEFORE = ['claim', 'start', 'running']
 _STOP_AFTER = ['reconcile-cancel', 'stopping']
+_UNCONFIRMED_AFTER = ['canceled-unconfirmed', 'confirmed-later', 'fail-after-cancel']
 _CANCEL_BEFORE = ['claim-waiting', 'waiting']
 _CANCEL_AFTER = ['reconcile-waiting', 'canceled-not-started', 'canceled-not-started-replayed']
 
@@ -62,7 +65,11 @@ async def test_the_task_cancel_example_stops_a_running_run_as_written(
         assert response.status_code == 202, response.text
         await runner.frame(_STEPS['cancel'], names)
         await runner.replay(_STOP_AFTER, names)
-    assert await run_state(isolated_db) == ('running', None, None, False)
+        assert await run_state(isolated_db) == ('running', None, None, False)
+        await runner.replay(_UNCONFIRMED_AFTER, names)
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '사용자가 중단한다')]
+    assert await seal_records(isolated_db) == [([], hashlib.sha256(b'[]').digest())]
     async with isolated_db() as db:
         stops = list(await db.scalars(select(run_model.Stop)))
         assert len(stops) == 1
@@ -71,6 +78,11 @@ async def test_the_task_cancel_example_stops_a_running_run_as_written(
             '사용자가 중단한다',
             True,
         )
+        launch = (await db.scalars(select(dispatch_model.Launch))).one()
+        assert launch.exit_state == 'confirmed'
+        assert launch.exit_confirmed_at == datetime(2026, 12, 23, 1, 0, 59, tzinfo=UTC)
+        offer = (await db.scalars(select(dispatch_model.Assignment))).one()
+        assert (offer.closed_by, offer.result_seq) == ('result', 5)
 
 
 async def test_the_task_cancel_example_cancels_a_waiting_run_as_written(

@@ -205,3 +205,36 @@ def ran_report(given: dict[str, Any], **changes: Any) -> dict[str, Any]:
         }
         | changes
     )
+
+
+def unconfirmed_report(
+    given: dict[str, Any],
+    *,
+    state: str = 'outcome_unknown',
+    reason: str = 'restarted',
+    seq: int = 4,
+    **changes: Any,
+) -> dict[str, Any]:
+    """The end report of work whose exit the PC could not confirm."""
+    return ran_report(
+        given,
+        seq=seq,
+        state=state,
+        stage='report',
+        producer='daemon',
+        termination='unconfirmed',
+        reason=reason,
+        observed_model=None,
+        model_source='unconfirmed',
+        output={},
+        **changes,
+    )
+
+
+def late_confirmation(given: dict[str, Any], result_seq: int, *, observed_at: str) -> dict[str, Any]:
+    """One termination update naming the stored result and when its exit was observed."""
+    return task_key(given) | {
+        'result_seq': result_seq,
+        'termination': 'confirmed',
+        'observed_at': observed_at,
+    }

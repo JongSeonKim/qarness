@@ -7,7 +7,7 @@ The run, the job and the offer are written after that, and the stream head is la
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 from backend.app.execution.crud import actions as actions_crud
@@ -86,6 +86,7 @@ class EndReport:
     digest: bytes
     body: dict[str, object]
     started_at: datetime | None
+    observed_at: datetime
     # Only a model the CLI itself reported.
     observed_model: str | None
     applied_config_version: str | None
@@ -103,6 +104,16 @@ class Held:
     accepted_result_seq: int | None
     cancel_requested: bool
     resolved: bool
+    termination_update_accepted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TerminationUpdate:
+    """One late confirmation the PC sends in tasks.reconcile."""
+
+    key: Key
+    result_seq: int
+    observed_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,8 +299,8 @@ async def take_end(
 ) -> tuple[ReportOutcome, Changes, results.Judged | None]:
     """Take the one end report of an offer, and say what verdict it recorded.
 
-    A report that the end is unknown is not received, so the slot stays held. A run that had already ended keeps its
-    cause, and a finalized round its runs: then the report only closes the offer and frees the slot.
+    A run that had already ended keeps its cause, and a finalized round its runs: then the report only closes the
+    offer and frees the slot. An end the PC cannot confirm is stored with its slot held until it is confirmed later.
     """
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
@@ -304,26 +315,19 @@ async def take_end(
     if found.result_hash is not None:
         outcome = _stored_result_outcome(closed_by=found.closed_by, stored_hash=found.result_hash, digest=report.digest)
         return outcome, Changes(), None
-    ran = report.termination == 'confirmed' and found.launch_id is not None
-    if found.closed_at is not None or not (ran or report.termination == 'not_started'):
+    exit_state = (
+        report.termination
+        if found.launch_id is not None and report.termination in ('confirmed', 'unconfirmed')
+        else None
+    )
+    if found.closed_at is not None or (exit_state is None and report.termination != 'not_started'):
         return 'stale_dispatch', Changes(), None
 
-    await launches_crud.record_result(
-        db,
-        found.job_id,
-        found.no,
-        seq=report.seq,
-        digest=report.digest,
-        result=evidence.mask_body(report.body),
-        at=now,
-    )
-    if found.stop_run_id is not None and found.stop_received_at is None:
-        await actions_crud.record_stop_received(db, found.run_id, now)
-    await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
+    await _record_end_report(db, found, report, exit_state=exit_state, now=now)
     if found.run_status not in OPEN_STATUSES or round_row.phase == 'finalized':
         await dispatch_crud.close_assignment(db, found.job_id, found.no, now, closed_by='result')
         return 'accepted', Changes(), None
-    if not ran:
+    if report.termination == 'not_started':
         await dispatch_crud.close_assignment(db, found.job_id, found.no, now, closed_by='result')
         ended = _Ended(found.job_id, found.run_id, found.round_id, found.project_id)
         stopped = found.stop_run_id is not None
@@ -344,21 +348,36 @@ async def take_end(
 
     if found.started_at is None and report.started_at is not None:
         await launches_crud.record_started(db, found.launch_id, report.started_at)
+    ran = results.Ran(
+        job_id=found.job_id,
+        assignment_no=found.no,
+        run_id=found.run_id,
+        requester_id=found.requester_id,
+        launch_id=found.launch_id,
+        cli_version=found.cli_version,
+        profile_id=found.profile_id,
+        requested_model=found.requested_model,
+        stop_requested=found.stop_run_id is not None,
+        stop_actor_id=found.stop_actor_id,
+        stop_reason=found.stop_reason,
+    )
+    if exit_state == 'unconfirmed':
+        version = await results.take_unconfirmed(
+            db,
+            ran,
+            results.Report(
+                producer=report.producer,
+                state=report.state,
+                reason=report.reason,
+                observed_model=report.observed_model,
+                applied_config_version=report.applied_config_version,
+                output=None,
+            ),
+        )
+        return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)]), None
     taken = await results.take(
         db,
-        results.Ran(
-            job_id=found.job_id,
-            assignment_no=found.no,
-            run_id=found.run_id,
-            requester_id=found.requester_id,
-            launch_id=found.launch_id,
-            cli_version=found.cli_version,
-            profile_id=found.profile_id,
-            requested_model=found.requested_model,
-            stop_requested=found.stop_run_id is not None,
-            stop_actor_id=found.stop_actor_id,
-            stop_reason=found.stop_reason,
-        ),
+        ran,
         results.Report(
             producer=report.producer,
             state=report.state,
@@ -379,6 +398,30 @@ async def take_end(
     return 'accepted', Changes(changed, runs), taken.judged
 
 
+async def _record_end_report(
+    db: AsyncSession, found: Any, report: EndReport, *, exit_state: str | None, now: datetime
+) -> None:
+    await launches_crud.record_result(
+        db,
+        found.job_id,
+        found.no,
+        seq=report.seq,
+        digest=report.digest,
+        result=evidence.mask_body(report.body),
+        at=now,
+    )
+    if found.stop_run_id is not None and found.stop_received_at is None:
+        await actions_crud.record_stop_received(db, found.run_id, now)
+    if exit_state is not None:
+        await launches_crud.record_exit_state(
+            db,
+            found.launch_id,
+            state=exit_state,
+            confirmed_at=report.observed_at if exit_state == 'confirmed' else None,
+        )
+    await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
+
+
 def _stored_result_outcome(*, closed_by: str | None, stored_hash: bytes, digest: bytes) -> ReportOutcome:
     answer = action_rules.closed_result_answer(closed_by=closed_by or 'result', stored=True, same=stored_hash == digest)
     if answer == 'same_response':
@@ -393,33 +436,199 @@ async def reconcile(
     keys: Sequence[Key],
     *,
     held_ids: Collection[str],
+    updates: Sequence[TerminationUpdate] = (),
     now: datetime,
-) -> list[Held]:
-    """What was recorded for the offers the PC holds; offers it was never made or that were withdrawn are left out."""
-    held: list[Held] = []
-    for key in keys:
-        found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
-        if found is None:
-            continue
-        closure = (
-            'open'
-            if found.closed_at is None
-            else ('closed_by_server' if found.closed_by == 'server' else 'closed_by_result')
-        )
-        if closure == 'closed_by_result' and found.result_hash is None:
-            continue
-        decision = cast('StartDecision', found.start_decision or 'not_seen')
-        cancelled, resolved = action_rules.reconcile_answer(
-            closure,
-            stop_requested=found.stop_run_id is not None,
-            waiting_cancelled=found.run_cause == 'waiting_cancelled',
-        )
-        held.append(Held(key, found.start_request_id, decision, found.result_seq, cancelled, resolved))
+) -> tuple[list[Held], Changes]:
+    """What was recorded for the offers the PC holds and the late confirmations it sent.
+
+    Offers the PC was never made, or made by another registration, are left out. All held and confirmation
+    assignments are read together, so the number of queries does not grow with how many there are. Only rounds of
+    confirmations that will end a run are locked, and the state is read and judged again under those locks.
+    """
+    selected = _unique_updates(updates)
+    all_keys = list(dict.fromkeys([*keys, *(update.key for update in selected)]))
+    offers = await _read_offers(db, owner_id, generation, all_keys)
+    locked: set[UUID] = set()
+    while await _lock_ending_rounds(db, offers, selected, locked):
+        offers = await _read_offers(db, owner_id, generation, all_keys)
+    accepted, update_keys, ended_runs, ended_rounds = await _apply_updates(db, offers, selected, now=now)
+    changed = await bump_rounds(db, owner_id, list(ended_rounds), now)
+    held = _decisions(offers, keys, update_keys, accepted)
     for row in await actions_crud.cancelled_offers(db, owner_id, generation):
         if str(row.job_id) in held_ids:
             continue
         await dispatch_crud.close_assignment(db, row.job_id, row.no, now, closed_by='server')
-    return held
+    return held, Changes(changed, ended_runs)
+
+
+def _unique_updates(updates: Sequence[TerminationUpdate]) -> list[TerminationUpdate]:
+    seen: set[Key] = set()
+    chosen: list[TerminationUpdate] = []
+    for update in updates:
+        if update.key in seen:
+            continue
+        seen.add(update.key)
+        chosen.append(update)
+    return chosen
+
+
+async def _read_offers(db: AsyncSession, owner_id: UUID, generation: int, keys: Sequence[Key]) -> dict[Key, Any]:
+    rows = await launches_crud.offers(
+        db, owner_id, generation, [(key.job_id, key.attempt_id, key.assignment_no) for key in keys]
+    )
+    return {Key(row.job_id, row.run_id, row.no): row for row in rows}
+
+
+async def _lock_ending_rounds(
+    db: AsyncSession,
+    offers: Mapping[Key, Any],
+    updates: Sequence[TerminationUpdate],
+    locked: set[UUID],
+) -> bool:
+    ending = _ending_rounds(offers, updates)
+    pending = {round_id: project_id for round_id, project_id in ending.items() if round_id not in locked}
+    for round_id in sorted(pending):
+        await rounds.lock_for_request(db, pending[round_id], round_id, changes_round=True)
+    locked.update(pending)
+    return bool(pending)
+
+
+def _ending_rounds(offers: Mapping[Key, Any], updates: Sequence[TerminationUpdate]) -> dict[UUID, UUID]:
+    ending: dict[UUID, UUID] = {}
+    for update in updates:
+        found = offers.get(update.key)
+        if found is not None and _update_outcome(found, update) == 'end_run':
+            ending[found.round_id] = found.project_id
+    return ending
+
+
+def _update_outcome(found: Any, update: TerminationUpdate) -> action_rules.TerminationUpdateOutcome:
+    closure = _closure(found)
+    return action_rules.termination_update_outcome(
+        known_assignment=True,
+        granted=found.launch_id is not None,
+        stored_termination=_termination(found.result),
+        same_result_seq=found.result_seq is not None and found.result_seq == update.result_seq,
+        already_confirmed=found.launch_exit_state == 'confirmed',
+        closed_by_server=closure == 'closed_by_server',
+        open_assignment=closure == 'open',
+    )
+
+
+async def _apply_updates(
+    db: AsyncSession,
+    offers: Mapping[Key, Any],
+    updates: Sequence[TerminationUpdate],
+    *,
+    now: datetime,
+) -> tuple[set[Key], list[Key], list[RunChange], set[tuple[UUID, UUID]]]:
+    accepted: set[Key] = set()
+    keys: list[Key] = []
+    ended_runs: list[RunChange] = []
+    ended_rounds: set[tuple[UUID, UUID]] = set()
+    for update in updates:
+        found = offers.get(update.key)
+        if found is None:
+            continue
+        keys.append(update.key)
+        outcome = _update_outcome(found, update)
+        if outcome == 'ignore':
+            continue
+        if outcome == 'record_only':
+            await _confirm_recorded_exit(db, found, update)
+        elif outcome == 'end_run':
+            ended_runs.append(await _end_confirmed_run(db, found, update, now=now))
+            ended_rounds.add((found.round_id, found.project_id))
+        accepted.add(update.key)
+    return accepted, keys, ended_runs, ended_rounds
+
+
+def _decisions(
+    offers: Mapping[Key, Any], keys: Sequence[Key], update_keys: Sequence[Key], accepted: set[Key]
+) -> list[Held]:
+    decisions: list[Held] = []
+    seen: set[Key] = set()
+    for key in (*keys, *update_keys):
+        if key in seen:
+            continue
+        found = offers.get(key)
+        if found is None:
+            continue
+        decision = _decision(found, key, accepted=key in accepted)
+        if decision is None:
+            continue
+        seen.add(key)
+        decisions.append(decision)
+    return decisions
+
+
+async def _confirm_recorded_exit(db: AsyncSession, found: Any, update: TerminationUpdate) -> None:
+    assert found.launch_id is not None
+    await launches_crud.record_exit_state(db, found.launch_id, state='confirmed', confirmed_at=update.observed_at)
+
+
+async def _end_confirmed_run(db: AsyncSession, found: Any, update: TerminationUpdate, *, now: datetime) -> RunChange:
+    assert found.launch_id is not None
+    await _confirm_recorded_exit(db, found, update)
+    taken = await results.conclude_files(
+        db,
+        results.Ran(
+            job_id=found.job_id,
+            assignment_no=found.no,
+            run_id=found.run_id,
+            requester_id=found.requester_id,
+            launch_id=found.launch_id,
+            cli_version=found.cli_version,
+            profile_id=found.profile_id,
+            requested_model=found.requested_model,
+            stop_requested=found.stop_run_id is not None,
+            stop_actor_id=found.stop_actor_id,
+            stop_reason=found.stop_reason,
+        ),
+        found.result if isinstance(found.result, dict) else {},
+        assigned_provider=str(found.assigned_provider),
+        now=now,
+    )
+    # A confirmation never records a verdict, even for a run that had reported more than it could confirm.
+    assert taken.judged is None
+    await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
+    await dispatch_crud.close_assignment(db, found.job_id, found.no, now, closed_by='result')
+    return RunChange(found.project_id, found.run_id, taken.run_version)
+
+
+def _termination(result: object) -> str | None:
+    if not isinstance(result, dict):
+        return None
+    termination = result.get('termination')
+    return termination if isinstance(termination, str) else None
+
+
+def _closure(found: object) -> str:
+    closed_at = getattr(found, 'closed_at', None)
+    if closed_at is None:
+        return 'open'
+    return 'closed_by_server' if getattr(found, 'closed_by', None) == 'server' else 'closed_by_result'
+
+
+def _decision(found: object, key: Key, *, accepted: bool) -> Held | None:
+    closure = _closure(found)
+    if closure == 'closed_by_result' and getattr(found, 'result_hash', None) is None:
+        return None
+    decision = cast('StartDecision', getattr(found, 'start_decision', None) or 'not_seen')
+    cancelled, resolved = action_rules.reconcile_answer(
+        cast('action_rules.AssignmentClosure', closure),
+        stop_requested=getattr(found, 'stop_run_id', None) is not None,
+        waiting_cancelled=getattr(found, 'run_cause', None) == 'waiting_cancelled',
+    )
+    return Held(
+        key,
+        getattr(found, 'start_request_id', None),
+        decision,
+        getattr(found, 'result_seq', None),
+        cancelled,
+        resolved,
+        accepted,
+    )
 
 
 async def missing(db: AsyncSession, owner_id: UUID, generation: int, *, held: Collection[str]) -> list[Missing]:

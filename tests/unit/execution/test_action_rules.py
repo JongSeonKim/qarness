@@ -166,3 +166,94 @@ def test_reconcile_views(
         cancelled,
         resolved,
     )
+
+
+@pytest.mark.parametrize(
+    ('assignment', 'granted', 'termination', 'same_seq', 'confirmed', 'expected'),
+    ACTIONS['termination_updates'],
+)
+def test_termination_updates(
+    assignment: Literal['open', 'closed_by_result', 'closed_by_server', 'unknown'],
+    *,
+    granted: bool,
+    termination: str | None,
+    same_seq: bool,
+    confirmed: bool,
+    expected: str,
+) -> None:
+    """A late confirmation ends an open run, records a server-closed one, or is left out."""
+    assert (
+        actions.termination_update_outcome(
+            known_assignment=assignment != 'unknown',
+            granted=granted,
+            stored_termination=termination,
+            same_result_seq=same_seq,
+            already_confirmed=confirmed,
+            closed_by_server=assignment == 'closed_by_server',
+            open_assignment=assignment == 'open',
+        )
+        == expected
+    )
+
+
+def test_a_late_confirmation_only_ends_an_unconfirmed_result() -> None:
+    """Leave an already ended result alone unless it was unconfirmed, while resends and cleanup stay the same."""
+    for termination, already_confirmed, closed_by_server in (
+        ('not_started', False, False),
+        ('confirmed', False, False),
+        (None, False, False),
+        ('confirmed', True, False),
+        (None, True, False),
+        ('not_started', False, True),
+    ):
+        expected = 'accept_without_change' if already_confirmed else 'record_only' if closed_by_server else 'ignore'
+        assert (
+            actions.termination_update_outcome(
+                known_assignment=True,
+                granted=True,
+                stored_termination=termination,
+                same_result_seq=True,
+                already_confirmed=already_confirmed,
+                closed_by_server=closed_by_server,
+                open_assignment=True,
+            )
+            == expected
+        )
+    assert (
+        actions.termination_update_outcome(
+            known_assignment=True,
+            granted=True,
+            stored_termination='unconfirmed',
+            same_result_seq=True,
+            already_confirmed=False,
+            closed_by_server=False,
+            open_assignment=True,
+        )
+        == 'end_run'
+    )
+
+
+@pytest.mark.parametrize(
+    ('status', 'granted', 'connection', 'unsettled', 'after_result', 'expected'),
+    ACTIONS['evidence_recovery_views'],
+)
+def test_evidence_recovery_views(
+    status: str,
+    *,
+    granted: bool,
+    connection: str,
+    unsettled: int,
+    after_result: bool,
+    expected: str,
+) -> None:
+    """Recovery shows in progress only in a connected new session with files still to come."""
+    assert (
+        stop.evidence_recovery(
+            run_status=status,
+            granted=granted,
+            connection=connection,
+            unsettled_files=unsettled,
+            session_started_after_result=after_result,
+        )
+        == expected
+    )

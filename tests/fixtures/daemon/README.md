@@ -1,11 +1,11 @@
 # Daemon contract fixtures
 
-Copied unchanged from `qarness-bmad` at commit `1251e83`: the PC control contract (1.7.0) and the examples
+Copied unchanged from `qarness-bmad` at commit `d77ff92`: the PC control contract (1.7.0) and the examples
 the tests read.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
-| `daemon-control.yaml` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-control.yaml` | `bbcbb8fea1ca9c2e0a069c70cc1d618ac093ec948d2130334e195e758e7329f8` |
+| `daemon-control.yaml` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-control.yaml` | `3fff63347584635c2151c54c8240e40bfbe0ab40cfef64993ab552d0cf55cd6a` |
 | `registration-browser.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-browser.json` | `f533a717537164b5561857bf8bed5f933cfff72eac5da244fcd1b1c1c3d4adb4` |
 | `registration-conflict.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-conflict.json` | `05b3486587ec1864e892bec64137ea65c720b40dba5004faebbab383a54fd9a3` |
 | `registration-denied.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-denied.json` | `5fd99e9b83a9e9fc06687614a8778c1b2df5a1e4dab24c2505fbc64ba97fb3f1` |
@@ -18,3 +18,4 @@ the tests read.
 | `task-cancel.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-cancel.json` | `88d4151939000af4045802b5380e5727452c1324049b5f83afe1d6e84ce4fc3d` |
 | `task-start-recovery.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-start-recovery.json` | `c75fbdc9ee772736df66c4b287fb2e993a79ec82afdfe5a2d2d04fdf90ad06f1` |
 | `task-success.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-success.json` | `e92b6990190531041bfc93007d4a602618fe2e0bbcf385ec8d586cefa3e21e60` |
+| `task-unknown.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/task-unknown.json` | `9f442f3d2854af4e8644c93c4c60fff8a51d53cd84ddfdf1d5cc85619cac49bc` |

@@ -838,7 +838,13 @@ def upgrade() -> None:
     CREATE TABLE launch (
       id uuid PRIMARY KEY, job_id uuid NOT NULL UNIQUE, assignment_no integer NOT NULL,
       approved_at timestamptz NOT NULL, started_at timestamptz, cli_version text,
-      FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no)
+      exit_state text, exit_confirmed_at timestamptz,
+      FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no),
+      CONSTRAINT ck_launch_exit_state CHECK(exit_state IS NULL OR exit_state IN ('confirmed','unconfirmed')),
+      CONSTRAINT ck_launch_exit CHECK(
+        (exit_state IS NULL AND exit_confirmed_at IS NULL) OR
+        (exit_state IS NOT NULL AND exit_state = 'unconfirmed' AND exit_confirmed_at IS NULL) OR
+        (exit_state IS NOT NULL AND exit_state = 'confirmed' AND exit_confirmed_at IS NOT NULL))
     );
     """)
     op.execute("""

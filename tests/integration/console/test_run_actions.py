@@ -1,6 +1,7 @@
 """Cancel a waiting attempt or stop a running one, with replay, notifications and races."""
 
 import asyncio
+import hashlib
 
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -11,6 +12,7 @@ from sqlalchemy import select, update
 
 from backend.app.execution.domain import job_spec
 from backend.app.execution.model import dispatch as dispatch_model
+from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round
 from backend.app.user.model import AccountProject
@@ -38,6 +40,7 @@ from tests.support.console_execution import (
 )
 from tests.support.contract_tables import ACTIONS
 from tests.support.daemon_control import WebSocketClient, request_payload
+from tests.support.daemon_owner import Owner
 from tests.support.daemon_pairing import example_step
 from tests.support.evidence_uploads import (
     begin_upload,
@@ -53,6 +56,7 @@ from tests.support.execution_reports import (
     finalize_rounds,
     given_offer,
     granted_run,
+    late_confirmation,
     progress_report,
     project_signals,
     ran_report,
@@ -60,6 +64,7 @@ from tests.support.execution_reports import (
     run_state,
     seal_records,
     start_task,
+    unconfirmed_report,
 )
 from tests.support.project_locks import ordered_behind_row_lock
 
@@ -861,6 +866,20 @@ async def test_assignment_closers_are_recorded_by_each_closing_path(
         report = await send_control(person, 'tasks.result', ended_report(given, state='canceled', reason='cancel'))
         assert report['ok'] is True, report
         assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '중단 뒤 보고')]
+    elif closer == 'termination_update':
+        _world, given = await granted_run(person, project)
+        assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+        answer = await send_control(
+            person,
+            'tasks.reconcile',
+            {
+                'held_task_ids': [],
+                'held': [],
+                'termination_updates': [late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')],
+            },
+        )
+        assert answer['ok'] is True, answer
+        assert answer['body']['decisions'][0]['termination_update_accepted'] is True
     elif closer == 'replacement':
         _world, given = await given_offer(person, project)
         cancelled = await cancel_run(person.client, person.headers, given['attempt_id'], 1, key='cancel-replacement')
@@ -878,3 +897,129 @@ async def test_assignment_closers_are_recorded_by_each_closing_path(
         answer = await send_control(person, 'tasks.reconcile', {'held_task_ids': [], 'held': []})
         assert answer['ok'] is True, answer
     assert await assignment_closers(isolated_db) == [(expected, True)]
+
+
+@pytest.mark.parametrize('confirm_first', [True, False], ids=['confirmation-first', 'stop-first'])
+async def test_a_late_confirmation_and_a_stop_leave_one_outcome(
+    person: Person, project: UUID, isolated_db: Factory, *, confirm_first: bool
+) -> None:
+    """Let either commit first: one closure, one seal, no deadlock and the matching answer."""
+    world, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+    update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
+
+    async def confirm() -> Any:
+        return await send_control(
+            person,
+            'tasks.reconcile',
+            {'held_task_ids': [], 'held': [], 'termination_updates': [update]},
+        )
+
+    async def stop() -> Any:
+        return await stop_run(person.client, person.headers, run_id, 1, reason='경합 중단', key='race-stop')
+
+    if confirm_first:
+        confirm_answer, stop_answer = await ordered_behind_row_lock(
+            isolated_db, 'qa_round', UUID(world.round_id), confirm, stop
+        )
+    else:
+        stop_answer, confirm_answer = await ordered_behind_row_lock(
+            isolated_db, 'qa_round', UUID(world.round_id), stop, confirm
+        )
+
+    assert confirm_answer['ok'] is True, confirm_answer
+    [decision] = confirm_answer['body']['decisions']
+    assert decision['termination_update_accepted'] is True
+    assert decision['accepted_result_seq'] == 4
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await assignment_closers(isolated_db) == [('result', True)]
+    assert len(await closure_rows(isolated_db)) == 1
+    assert len(await seal_records(isolated_db)) == 1
+    if confirm_first:
+        assert_contract_error(stop_answer, 409, 'ALREADY_ENDED')
+        assert decision['cancel_requested'] is False
+        assert await closure_rows(isolated_db) == [('outcome_unknown', None, None)]
+        assert await stop_rows(isolated_db) == []
+    else:
+        assert stop_answer.status_code == 202, stop_answer.text
+        assert decision['cancel_requested'] is True
+        assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '경합 중단')]
+        [(stored_run, reason, _, received)] = await stop_rows(isolated_db)
+        assert (stored_run, reason, received is not None) == (UUID(run_id), '경합 중단', True)
+
+
+async def test_a_late_confirmation_and_its_resend_end_the_run_once(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Answer both copies the same way and write one closure, seal and run version."""
+    world, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+    update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
+    body = {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+    signals = await project_signals(isolated_db)
+
+    async def resend() -> dict[str, Any]:
+        return await send_control(person, 'tasks.reconcile', body, request_id='resend')
+
+    first, second = await ordered_behind_row_lock(isolated_db, 'qa_round', UUID(world.round_id), resend, resend)
+
+    assert (first['ok'], second['ok']) == (True, True)
+    assert first['body'] == second['body']
+    assert [item['termination_update_accepted'] for item in first['body']['decisions']] == [True]
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('outcome_unknown', None, None)]
+    assert await seal_records(isolated_db) == [([], hashlib.sha256(b'[]').digest())]
+    assert await assignment_closers(isolated_db) == [('result', True)]
+    assert await job_rows(isolated_db) == [('terminal', None, 5)]
+    assert sorted((await project_signals(isolated_db))[len(signals) :]) == ['round.changed', 'run.changed']
+
+
+@pytest.mark.parametrize('change', ['replacement', 'disconnect'])
+async def test_a_late_confirmation_from_another_registration_changes_nothing(
+    person: Person, project: UUID, isolated_db: Factory, change: str
+) -> None:
+    """A replacement or a disconnect leaves another registration's run untouched by its confirmation."""
+    _, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+    owner = Owner(person.client, person.sessions, person.owner_id, person.clock)
+    owner.headers = person.headers
+    update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
+    body = {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+
+    if change == 'replacement':
+        request = await owner.approve('D3', 'replace')
+        next_pc = await owner.exchange(request)
+    else:
+        assert (await owner.revoke(person.device_id, person.generation)).status_code == 204
+        stale = await send_control(person, 'tasks.reconcile', body)
+        assert stale['error']['code'] == 'stale_epoch'
+        next_pc = await owner.connect('D3')
+    await owner.hello(next_pc)
+
+    async with isolated_db() as db:
+        before = await _snapshot(db, person)
+    signals = await project_signals(isolated_db)
+
+    answer = await owner.send(next_pc, 'tasks.reconcile', body)
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == []
+    async with isolated_db() as db:
+        after = await _snapshot(db, person)
+    assert after == before
+    assert await project_signals(isolated_db) == signals
+
+
+async def _snapshot(db: Any, person: Person) -> tuple[Any, ...]:
+    run = (await db.scalars(select(run_model.Run))).one()
+    launch = (await db.scalars(select(dispatch_model.Launch))).one()
+    offer = (await db.scalars(select(dispatch_model.Assignment))).one()
+    closure = list(await db.scalars(select(run_model.Closure)))
+    return (
+        (run.status, run.version, run.ended_at is not None),
+        (launch.exit_state, launch.exit_confirmed_at),
+        (offer.closed_at is not None, offer.closed_by, offer.result_seq),
+        [(item.cause, item.actor_id, item.reason) for item in closure],
+        len(list(await db.scalars(select(result_model.Seal)))),
+    )

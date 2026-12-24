@@ -80,7 +80,10 @@ x-open:
     read_size:
       interim: ReadResult.size_bytes는 조각이 아니라 파일 전체 크기다.
     closed_assignment:
-      interim: "닫힌 배정의 요청은 x-closed-assignments로 처리한다. resolved를 받은 뒤에도 대몬이 실제 종료를 확인하면 termination_updates를 한 번 보낸다."
+      interim: "닫힌 배정의 요청은 x-closed-assignments로 처리한다. resolved를 받은 뒤에도 대몬이 실제 종료를 확인하면 termination_updates로 알린다."
+    termination_updates:
+      interim: "기동한 배정 가운데 종료 결과를 termination=unconfirmed로 보냈거나 resolved를 받은 것만 싣는다. not_started나 confirmed로 보고한 배정에는 싣지 않는다. 배정마다 한 건만 싣고, termination_update_accepted를 받을 때까지 다음 대조에 다시 싣는다. 답에 그 배정이 없어도 버리지 않는다. 서버는 같은 배정이 되풀이되면 처음 것만 보고, 서로 다른 배정을 앞에서 x-qarness-values.termination_updates_per_reconcile개까지 처리한다. 넘은 것은 오류로 답하지 않고 싣지 않은 것으로 본다."
+      why: 대조 전체를 거절하면 PC가 새 배정을 받지 못한 채 같은 요청을 되풀이한다.
     isolation_reasons:
       interim: [work_dir_unavailable, ledger_unavailable, process_control_unavailable]
       why: 확정 목록이 없다. 모르는 코드는 웹에서 undetermined로 바꾼다. ledger_unavailable만 대몬 설계에 나온다.
@@ -103,6 +106,8 @@ x-qarness-values:
   account_ref: account.id
   controller_id: instance.instance_id
   recent_requests_per_session: 32
+  # tasks.reconcile 한 번에 처리하는 termination_updates의 배정 수. PC가 한꺼번에 가질 수 있는 작업보다 훨씬 크다.
+  termination_updates_per_reconcile: 50
   # idle_seconds 동안 조각도 finish도 오지 않은 회차는 다른 begin이 자리를 찾을 때 버린다. 버린 회차는 임시 파일을 잃은 회차와 같다.
   upload_temp: {max_concurrent: 4, max_total_bytes: 41943040, idle_seconds: 300}
   step_artifact_slots: {png: 2, txt: 1}
@@ -206,7 +211,7 @@ x-operations:
   tasks.reconcile:
     {from: daemon, story: '2.3', basis: daemon, body: ReconcileBody, result: ReconcileResult, errors: [invalid_request, conflict],
      replay: 현재 상태로 다시 계산,
-     rule: '허가를 새로 내주지 않는다. 1.1부터 2.3 전까지는 빈 목록으로 답한다. termination_updates와 resolved는 2.5에서 더한다. decisions에는 held와 termination_updates의 배정을 합쳐 한 번씩 답한다. 저장한 결과가 없거나 순번이 다른 확인에는 termination_update_accepted를 싣지 않으며, 대몬은 결과를 보낸 뒤 다음 대조에 다시 싣는다.'}
+     rule: '허가를 새로 내주지 않는다. 1.1부터 2.3 전까지는 빈 목록으로 답한다. termination_updates와 resolved는 2.5에서 더한다. decisions에는 held와 termination_updates의 배정을 합쳐 한 번씩 답한다. 저장한 결과가 없거나, 순번이 다르거나, 저장한 결과가 unconfirmed가 아닌 확인에는 termination_update_accepted를 싣지 않고 나머지 대조를 그대로 처리한다. 대몬이 결과를 아직 보내지 않았으면 보낸 뒤 다음 대조에 다시 싣는다. 받는 건수와 되풀이는 x-open.formats.termination_updates를 따른다.'}
   tasks.cancel:
     {from: server, story: '2.5', basis: daemon, body: TaskKey, result: CancelResult, errors: [stale_dispatch],
      replay: request_id,
@@ -267,7 +272,7 @@ x-closed-assignments:
   tasks.result: 이미 수락한 것과 같은 결과면 같은 수락 응답. 다른 결과는 결과로 닫힌 배정이면 result_conflict, 서버가 닫은 배정이면 stale_dispatch
   artifacts: stale_dispatch. 완료 직전에도 다시 확인한다. 결과로 닫힌 배정은 x-artifact-slots를 따른다
   tasks.reconcile: 서버가 닫은 배정은 resolved=true로 답한다. 결과를 받지 않고 닫았어도 같다
-  termination_updates: 실제 종료 확인만 한 번 저장하고 termination_update_accepted와 resolved로 답한다. 결과를 받기 전에 닫았으면 result_seq를 비교하지 않는다. Run과 점유는 바꾸지 않는다
+  termination_updates: 서버가 닫은 배정은 실제 종료 확인만 한 번 저장하고 termination_update_accepted와 resolved로 답한다. 결과를 받기 전에 닫았으면 result_seq를 비교하지 않는다. 결과로 닫힌 배정은 이미 확인한 것의 재전송만 수락으로 답하고 나머지는 반영하지 않는다. Run과 점유는 바꾸지 않는다
   canceled_before_grant: 취소하면 Run은 바로 끝난다. 배정은 cancel_requested를 알리고 tasks.result(canceled, not_started) 한 건을 받은 뒤 닫는다. 대조의 held에 없으면 PC가 받지 못한 배정이므로 그때 닫는다. 그사이 tasks.start는 granted=false, reason=canceled다
 
 # JobSpec.artifacts는 쓸 수 있는 자리다. 서버는 그중 종료 결과에 적힌 자리만 기다린다.
