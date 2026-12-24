@@ -106,8 +106,7 @@ export function RunPanel({
     }
   }, [attempt.runId, halt])
 
-  const dataUpdates = client.getQueryState(config.queryKey)?.dataUpdateCount ?? 0
-  const freshNotice = haltNotice?.runId === attempt.runId && dataUpdates > haltNotice.since ? haltNotice : null
+  const freshNotice = haltNotice?.runId === attempt.runId && query.dataUpdatedAt > haltNotice.since ? haltNotice : null
   const refused = freshNotice ? haltRefusal(freshNotice.kind, freshNotice.code, detail?.attempt.verdict != null) : null
   const noticeShown = !!refused
 
@@ -286,7 +285,7 @@ export function RunPanel({
             void reread()
           }}
           rejected={(rejection) => {
-            setHaltNotice({ ...rejection, since: client.getQueryState(config.queryKey)?.dataUpdateCount ?? 0 })
+            setHaltNotice({ ...rejection, since: query.dataUpdatedAt })
             focusAfter.current = 'notice'
             setHalt(null)
             void reread()

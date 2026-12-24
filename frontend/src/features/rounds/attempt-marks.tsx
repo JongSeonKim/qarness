@@ -37,7 +37,7 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
   const Icon = mark.icon
   return (
     <span className={`inline-flex items-center gap-1 text-xs leading-4 font-medium whitespace-nowrap ${mark.tone}`}>
-      <Icon className="size-3.5" aria-hidden="true" fill={mark.filled ? 'currentColor' : undefined} />
+      <Icon className="size-3.5" aria-hidden="true" fill={mark.filled ? 'currentColor' : 'none'} />
       {stateLabels[state]}
     </span>
   )

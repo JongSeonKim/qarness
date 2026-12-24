@@ -1133,6 +1133,39 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
   expect(box).toHaveClass('bg-muted')
 })
 
+test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같아도 안내한다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  const held = holdRequest()
+  let holdRead = false
+  server.use(
+    http.get(path + '/execution-view', async ({ request }) => {
+      if (holdRead && new URL(request.url).searchParams.get('screen') === 'S7') {
+        holdRead = false
+        await held.waitForRelease()
+      }
+      return undefined
+    }),
+    http.post(stopUrl, () => {
+      holdRead = true
+      return refusal('ALREADY_ENDED', 409)
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
+  state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })]
+  state.details = { ...state.details, verdictReason: '모두 통과' }
+  refocus()
+  const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
+  await waitFor(() => expect(within(behind).getByText('판정 제출')).toBeInTheDocument())
+
+  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await held.started
+  act(() => held.release())
+  expect(await within(behind).findByText('이미 판정이 기록되어 중단하지 않았습니다.')).toBeVisible()
+})
+
 test('취소 창을 연 사이 실행 중으로 바뀐 뒤 닫으면 상세 제목에 초점을 둔다', async () => {
   const state = serve([attempt()])
   const page = show(address)
