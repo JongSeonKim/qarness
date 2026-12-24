@@ -88,7 +88,7 @@ async def submit(
             # The requester lost the session or the access; that answers the whole request.
             raise
         except Exception as exc:
-            log.warning('A run request item is left pending: {}', type(exc).__name__)
+            log.warning('A run request item is left pending: {} {}', item.item_id, type(exc).__name__)
             items.append(item)
     return BatchResult(items=[_result_item(item) for item in items])
 
@@ -202,7 +202,8 @@ def _choices(
                 revision=profile.revision if profile else None,
                 requested=ref.revision,
             ):
-                chosen[role] = runs.Choice(ref.profile_id, ref.revision, error=fault)
+                # The requested revision has no upper bound and may not fit its column; the fault is what is kept.
+                chosen[role] = runs.Choice(ref.profile_id, None, error=fault)
                 continue
         assert profile is not None
         chosen[role] = runs.Choice(profile.profile_id, profile.revision, _snapshot(profile))

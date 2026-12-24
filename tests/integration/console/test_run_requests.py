@@ -557,6 +557,43 @@ async def test_a_request_key_answers_only_its_owner_and_its_body(person: Person,
     assert_contract_error(await world.send([world.item() | {'tcId': str(uuid4())}], key='outside'), 404, 'NOT_FOUND')
 
 
+@pytest.mark.parametrize(
+    'respell', [pytest.param(lambda text: text.replace('-', ''), id='bare'), pytest.param(str.upper, id='upper')]
+)
+async def test_another_spelling_of_the_round_id_names_the_same_round(
+    person: Person, project: UUID, respell: Callable[[str], str]
+) -> None:
+    """An item key stays taken, and a resend stays a resend, however the path writes the ID."""
+    await person.connect()
+    world = await _world(person, project, case_count=2)
+    item = world.item()
+    first = await world.send([item])
+    written, world.round_id = world.round_id, respell(world.round_id)
+    assert world.round_id != written
+
+    reused = await world.send([world.item(1) | {'itemKey': item['itemKey']}], key='other')
+    resent = await world.send([item])
+
+    assert_contract_error(reused, 409, 'REQUEST_CHANGED')
+    assert (resent.status_code, resent.json()) == (202, first.json())
+    assert len(await world.runs()) == 1
+
+
+async def test_a_number_too_large_to_store_refuses_only_its_item(person: Person, project: UUID) -> None:
+    """The contract bounds neither a profile revision nor an expected attempt number."""
+    await person.connect()
+    world = await _world(person, project, case_count=3)
+    huge = 2**31
+    items = [world.item(0), world.item(1), world.item(2, expected=huge)]
+    items[0]['profiles'] = {'tc': {'profileId': str(world.profiles['C']), 'revision': huge}}
+
+    response = await world.send(items)
+
+    assert response.status_code == 202, response.text
+    assert _codes(response) == ['PROFILE_CHANGED', None, 'ATTEMPT_CHANGED']
+    assert (await world.lookup()).json() == response.json()
+
+
 async def _enter(person: Person, state: str) -> None:
     """Put the registration in force into this connection state."""
     silence = {'unconfirmed': 45, 'offline': 90}.get(state)

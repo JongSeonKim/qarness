@@ -208,6 +208,34 @@ async def test_profile_selection(project: UUID, administrator: UUID, isolated_db
         assert not any('myProfiles' in item for item in listing.json()['rounds'])
 
 
+async def test_round_writes_replay_under_any_spelling_of_the_path(
+    project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """The same key and body are a resend even when the path writes the ID differently."""
+    async with isolated_db.begin() as db:
+        content = test_cases.CaseContent('Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), ())
+        tc = await test_cases.create_case(db, project, content, actor_id=administrator)
+    headers = await issue_session_headers(isolated_db, administrator)
+    async with client_for_console() as client:
+
+        async def twice(method: str, paths: tuple[str, str], key: str, body: dict) -> dict:
+            first, again = [
+                await client.request(method, path, headers=headers | {'Idempotency-Key': key}, json=body)
+                for path in paths
+            ]
+            assert first.is_success, first.text
+            assert (again.status_code, again.json()) == (first.status_code, first.json())
+            return first.json()
+
+        projects_path = (f'{API}/projects/{project}/rounds', f'{API}/projects/{project.hex.upper()}/rounds')
+        created = await twice('POST', projects_path, 'create', BODY)
+        key = UUID(created['roundId'])
+        written, respelled = f'{API}/rounds/{key}', f'{API}/rounds/{key.hex.upper()}'
+        await twice('POST', (f'{written}/cases', f'{respelled}/cases'), 'add', {'tcIds': [str(tc.id)]})
+        team = {'assigneeIds': [str(administrator)], 'expectedAssigneeVersion': 1}
+        await twice('PUT', (f'{written}/assignees', f'{respelled}/assignees'), 'team', team)
+
+
 @pytest.mark.fresh_db
 @pytest.mark.parametrize(('write', 'code'), [('edit', 'PROFILE_CHANGED'), ('archive', 'PROFILE_UNAVAILABLE')])
 async def test_profile_edit_race(
