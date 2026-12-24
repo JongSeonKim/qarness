@@ -122,16 +122,18 @@ async def participants(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID, U
     return [(p, c, u) for p, c, u in rows]
 
 
-def insert_profiles(db: AsyncSession, round_id: UUID, owner: UUID, choices: dict[str, tuple[UUID, int] | None]) -> None:
+def insert_profiles(db: AsyncSession, round_id: UUID, owner: UUID, choices: dict[str, UUID]) -> None:
     db.add_all(
-        RoundProfile(
-            round_id=round_id,
-            owner_id=owner,
-            role=role,
-            profile_id=ref[0] if ref else None,
-            revision=ref[1] if ref else None,
+        RoundProfile(round_id=round_id, owner_id=owner, role=role, profile_id=profile_id)
+        for role, profile_id in choices.items()
+    )
+
+
+async def delete_profile(db: AsyncSession, round_id: UUID, owner: UUID, role: str) -> None:
+    await db.execute(
+        delete(RoundProfile).where(
+            RoundProfile.round_id == round_id, RoundProfile.owner_id == owner, RoundProfile.role == role
         )
-        for role, ref in choices.items()
     )
 
 

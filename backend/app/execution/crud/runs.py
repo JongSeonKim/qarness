@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select
 
 from backend.app.execution.model.rounds import RoundCase
-from backend.app.execution.model.runs import Job, RequestProfile, Run, RunProfile, RunStep, Snapshot
+from backend.app.execution.model.runs import Job, Run, RunProfile, RunStep, Snapshot
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -55,12 +55,3 @@ async def round_runs(db: AsyncSession, round_id: UUID) -> list[tuple[UUID, UUID,
         .order_by(Run.attempt)
     )
     return [(tc_id, run_id, attempt, status) for tc_id, run_id, attempt, status in rows]
-
-
-async def insert_request_profiles(db: AsyncSession, rows: list[RequestProfile]) -> None:
-    db.add_all(rows)
-    await db.flush()
-
-
-async def request_profiles(db: AsyncSession, item_id: UUID) -> list[RequestProfile]:
-    return list(await db.scalars(select(RequestProfile).where(RequestProfile.item_id == item_id)))

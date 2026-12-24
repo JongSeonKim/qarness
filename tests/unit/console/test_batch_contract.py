@@ -1,4 +1,4 @@
-"""The batch request the console accepts and why a connection refuses it."""
+"""The bodies the run request screens send and why a connection refuses a batch."""
 
 from pathlib import Path
 
@@ -8,22 +8,24 @@ import yaml
 from pydantic import ValidationError
 
 from backend.app.console.domain import environment as judgement
-from backend.app.console.schema.rounds import Batch
+from backend.app.console.schema.rounds import Batch, ChooseProfile, RoundCreate
 
 _TABLES = yaml.safe_load(
     (Path(__file__).resolve().parents[2] / 'fixtures/contracts/run_requests.yaml').read_text(encoding='utf-8')
 )
 
 
-@pytest.mark.parametrize(('name', 'valid', 'value'), _TABLES['batch_schema'])
-def test_batch_input(name: str, *, valid: bool, value: dict) -> None:
+_BODIES = {'Batch': Batch, 'ChooseProfile': ChooseProfile, 'RoundCreate': RoundCreate}
+
+
+@pytest.mark.parametrize(('name', 'valid', 'value'), _TABLES['schema'])
+def test_request_body(name: str, *, valid: bool, value: dict) -> None:
     """Accept and refuse the request bodies the contract lists."""
-    assert name == 'Batch'
     if valid:
-        Batch.model_validate(value)
+        _BODIES[name].model_validate(value)
         return
     with pytest.raises(ValidationError):
-        Batch.model_validate(value)
+        _BODIES[name].model_validate(value)
 
 
 @pytest.mark.parametrize(

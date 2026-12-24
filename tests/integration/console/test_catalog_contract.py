@@ -78,7 +78,11 @@ class CatalogSetup:
             'ReplaceAssignees': {'assigneeIds': [str(self.member_id)], 'expectedAssigneeVersion': 1},
             'RoundCreate': {'sutVersion': 'v1', 'tcIds': [], 'defaultsRevision': 0},
             'ProposalDecision': {'decision': 'approve'},
-            'Batch': {'items': [{'tcId': self.case_id, 'itemKey': self.case_id, 'expectedAttemptNo': 0}]},
+            'Batch': {
+                'expectedProfiles': {'tc': {'profileId': self.case_id, 'revision': 1}},
+                'items': [{'tcId': self.case_id, 'itemKey': self.case_id, 'expectedAttemptNo': 0}],
+            },
+            'ChooseProfile': {'profileId': self.case_id},
             'ToolInput': _TOOL | {'name': 'Second tool'},
             'CategoryCreate': {'name': '결제'},
             'CategoryRename': {'name': '발주', 'expectedName': '주문'},
@@ -91,7 +95,7 @@ class CatalogSetup:
             'ArchiveProfile': _CURRENT_PC | {'expectedRevision': 1},
             'ProviderChange': _CURRENT_PC | {'expectedRevision': 0, 'enabled': False},
         }.get(input_schema)
-        return method, API + path.format(projectId=self.project_id, id=item_id), body
+        return method, API + path.format(projectId=self.project_id, id=item_id, role='tc'), body
 
 
 async def _project(client: httpx.AsyncClient, headers: dict[str, str], key: str = 'QA') -> str:
@@ -725,6 +729,7 @@ _UUID_WRITE_PATHS = [
     ('POST C/rounds/{id}/cases', 'AddCases'),
     ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees'),
     ('POST C/rounds/{id}/runs', 'Batch'),
+    ('PUT C/rounds/{id}/my-profiles/{role}', 'ChooseProfile'),
     ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile'),
     ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile'),
 ]
@@ -758,7 +763,7 @@ def test_write_path_validation_vectors_cover_registered_routes() -> None:
 async def test_write_path_validation_before_session_authentication(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
-    """An invalid UUID in any path slot must return 422 before the missing session returns 401."""
+    """An invalid value in any typed path slot must return 422 before the missing session returns 401."""
     method, url, body = setup.request(operation, input_schema)
     if input_schema is None:
         body = {'expectedVersion': 1}
@@ -771,13 +776,14 @@ async def test_write_path_validation_before_session_authentication(
             'AddCases',
             'ReplaceAssignees',
             'Batch',
+            'ChooseProfile',
             'UpdateProfile',
             'ArchiveProfile',
         )
         else {}
     )
     parts = url.split('/')
-    ids = {setup.project_id, setup.tool_id, setup.case_id, setup.category_id, str(setup.member_id)}
+    ids = {setup.project_id, setup.tool_id, setup.case_id, setup.category_id, str(setup.member_id), 'tc'}
     path_slots = [index for index, part in enumerate(parts) if part in ids]
     assert len(path_slots) == len(re.findall(r'{[^}]+}', operation))
     async with client_for_console() as client:
