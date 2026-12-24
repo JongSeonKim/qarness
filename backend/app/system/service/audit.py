@@ -43,11 +43,14 @@ def record_account_event(
     subject_id: UUID | None = None,
     reason_code: str | None = None,
     outcome: str = 'success',
+    at: datetime | None = None,
 ) -> None:
     audit_crud.insert_event(
         db,
         system_model.Audit(
             id=uuid4(),
+            # Left out, the database stamps the row itself.
+            **({} if at is None else {'at': at}),
             event=event,
             source=source,
             actor_id=actor_id,
@@ -231,6 +234,7 @@ def record_daemon_connection(
     subject_id: UUID,
     request_id: UUID,
     at: datetime,
+    source: str = 'web',
 ) -> None:
     audit_crud.insert_event(
         db,
@@ -238,7 +242,7 @@ def record_daemon_connection(
             id=uuid4(),
             at=at,
             event=event,
-            source='web',
+            source=source,
             subject_type='device',
             subject_id=subject_id,
             actor_id=actor_id,

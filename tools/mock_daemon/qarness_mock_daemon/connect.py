@@ -478,8 +478,11 @@ def connect(
     open_browser: bool = True,
     device_code: bool = False,
     resume: bool = False,
+    replace: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ConnectResult:
+    if replace and resume:
+        raise MockDaemonError('replace and resume cannot be combined')
     paths = profile_paths(profile, home=home)
     controller_origin = normalize_origin(server)
     with ProfileLock(paths):
@@ -494,7 +497,7 @@ def connect(
             state.pop('previous_request_id', None)
         write_state(paths, state)
         scene = read_scene(paths)
-        intent = 'resume' if resume else 'register'
+        intent = 'resume' if resume else 'replace' if replace else 'register'
         login_method = 'device_code' if device_code else 'browser'
         known_registration = None
         previous_request_id = None

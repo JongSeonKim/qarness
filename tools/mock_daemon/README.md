@@ -1,11 +1,11 @@
 # qarness mock daemon
 
 qarness PC 제어 계약의 상대편을 맡는 독립 개발 도구입니다. 브라우저 로그인
-과 기기 코드 로그인 `connect`, 같은 PC의 재인증 `--resume`, 제어 연결 `run`,
-장면 선택, 상태 저장과 초기화를 제공합니다.
+과 기기 코드 로그인 `connect`, PC 교체 `--replace`, 같은 PC의 재인증 `--resume`,
+제어 연결 `run`, 장면 선택, 상태 저장과 초기화를 제공합니다.
 
 ```sh
-qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--resume]
+qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--replace | --resume]
 qarness-mock-daemon run [--profile NAME] [--transport wss|https]
 qarness-mock-daemon scene [NAME] [--profile NAME]
 qarness-mock-daemon reset [--profile NAME]
@@ -15,6 +15,11 @@ qarness-mock-daemon --version
 - `connect`는 로컬 시작 페이지를 열어 컨트롤러의 승인을 기다리고, 콜백을 받으면
   `303`으로 S12에 돌려보낸 뒤 토큰을 교환해 등록을 저장합니다. 취소 콜백은 토큰을
   교환하지 않고 끝납니다.
+- `--replace`는 지금 등록된 PC를 이 프로필로 바꾸겠다고 요청합니다. 교체는 승인 뒤 토큰
+  교환이 성공할 때 일어납니다. 프로필마다 다른 PC로 보이므로 한 Mac에서 두 프로필로
+  교체를 시험합니다.
+- `run`이 `stale_epoch`를 받거나 `--resume`이 `revoked`를 받으면 저장한 자격을 지웁니다.
+  서버가 교체·해제된 연결을 닫으면 다시 연결하면서 `stale_epoch`를 받습니다.
 - `--device-code`는 `/v1/auth/device`에서 받은 검증 주소와 사용자 코드를 터미널에
   보이고, 기기 코드 원문으로 토큰을 폴링합니다. 폴링 간격은 응답의 `interval`에서
   시작해 `slow_down`마다 5초 늘립니다. `--resume`은 저장한 등록을

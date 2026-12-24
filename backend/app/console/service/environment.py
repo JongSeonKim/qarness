@@ -1,19 +1,22 @@
 import asyncio
 import json
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
 from backend.app.console.schema import environment as schema
+from backend.app.execution.service import device_work as execution_work
+from backend.app.review.service import device_work as review_work
 from backend.app.user.service import daemon as user_daemon
 from backend.common.daemon_contract import VIEW_SWEEP_INTERVAL_SECONDS
 from backend.common.log import log
 from backend.database.db import begin_read_snapshot, request_transaction
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime
     from uuid import UUID
 
@@ -28,7 +31,27 @@ async def read_environment(
 ) -> schema.EnvironmentView:
     now = user_daemon.now_utc()
     facts = await user_daemon.read_environment_facts(db, actor_id, now=now)
-    return environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled)
+    return environment_view(
+        facts,
+        await _stopped_work(db, actor_id),
+        now=now,
+        review_dispatch_enabled=review_dispatch_enabled,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StoppedWork:
+    """Work stopped on each generation of the owner's PC."""
+
+    tc: Mapping[int, int]
+    review: Mapping[int, int]
+
+
+async def _stopped_work(db: AsyncSession, owner_id: UUID) -> StoppedWork:
+    return StoppedWork(
+        tc=await execution_work.stopped_by_generation(db, owner_id),
+        review=await review_work.stopped_by_generation(db, owner_id),
+    )
 
 
 def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> judgement.Surroundings:
@@ -74,7 +97,7 @@ def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> ju
 
 
 def environment_view(
-    facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool
+    facts: user_daemon.EnvironmentFacts, stopped: StoppedWork, *, now: datetime, review_dispatch_enabled: bool
 ) -> schema.EnvironmentView:
     device = facts.device
     surroundings = surroundings_of(facts, now=now)
@@ -110,8 +133,8 @@ def environment_view(
                 name=record.name,
                 approved_at=record.approved_at,
                 revoked_at=record.retired_at,
-                stopped_tc=0,
-                stopped_review=0,
+                stopped_tc=stopped.tc.get(record.generation, 0),
+                stopped_review=stopped.review.get(record.generation, 0),
                 can_disconnect=can_disconnect and record.retired_at is None,
             )
             for record in facts.history
@@ -234,7 +257,8 @@ def view_digest(view: schema.EnvironmentView) -> bytes:
 
 async def _current_digest(db: AsyncSession, owner_id: UUID, *, now: datetime, review_dispatch_enabled: bool) -> bytes:
     facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
-    return view_digest(environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled))
+    stopped = await _stopped_work(db, owner_id)
+    return view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
 
 
 def _setup_reached(facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool) -> bool:
@@ -267,7 +291,8 @@ async def publish_view(
     ):
         completed_at = now
         facts = replace(facts, setup_completed_at=now)
-    digest = view_digest(environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled))
+    stopped = await _stopped_work(db, owner_id)
+    digest = view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
     advanced = await user_daemon.advance_view(db, owner_id, digest, setup_completed_at=completed_at)
     if advanced is not None:
         generation, version = advanced

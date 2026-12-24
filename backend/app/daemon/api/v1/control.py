@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from typing import TYPE_CHECKING
@@ -7,13 +8,18 @@ from fastapi import APIRouter, Depends, Request, Response, WebSocket, WebSocketD
 from backend.app.daemon.api.errors import plain_error
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.service import control as control_service
-from backend.common.daemon_contract import DAEMON_BODY_MAX_BYTES
+from backend.common.daemon_contract import CONTROL_RETIREMENT_CHECK_SECONDS, DAEMON_BODY_MAX_BYTES
 from backend.common.response.contract_error import ContractError
 from backend.database.db import CurrentSessionFactory
 from backend.middleware.body_limit_middleware import RequestBodyLimit
 from backend.utils.serializers import MsgSpecJSONResponse
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from starlette.types import Message
+
+    from backend.app.user.service.daemon import ControlCredential
     from backend.common.recent_requests import RecentRequests
     from backend.database.db import SessionFactory
 
@@ -89,16 +95,16 @@ async def control_websocket(
     factory: CurrentSessionFactory,
 ) -> None:
     token = _bearer_token(websocket.headers.get('authorization'))
-    rejection = await control_service.authenticate_websocket(factory, token=token)
-    if rejection is not None:
-        await _deny_websocket(websocket, rejection)
+    credential = await control_service.authenticate_websocket(factory, token=token)
+    if isinstance(credential, ControlPlainError):
+        await _deny_websocket(websocket, credential)
         return
     await websocket.accept()
     review_dispatch_enabled = websocket.app.state.review_dispatch_enabled
     served: list[str] = []
     close_code: int | None = None
     try:
-        close_code = await _serve_frames(websocket, factory, token=token, served=served)
+        close_code = await _serve_frames(websocket, factory, credential=credential, token=token, served=served)
     except WebSocketDisconnect as exc:
         close_code = exc.code
     finally:
@@ -108,14 +114,44 @@ async def control_websocket(
             )
 
 
+async def _messages_while_registered(
+    websocket: WebSocket, factory: SessionFactory, credential: ControlCredential
+) -> AsyncIterator[Message]:
+    """Yield what the peer sends until the registration is ended, then stop.
+
+    The check runs between messages, so it never interrupts one being answered.
+    """
+    loop = asyncio.get_running_loop()
+    check_at = loop.time() + CONTROL_RETIREMENT_CHECK_SECONDS
+    while True:
+        if loop.time() >= check_at:
+            if await control_service.registration_ended(factory, credential):
+                return
+            check_at = loop.time() + CONTROL_RETIREMENT_CHECK_SECONDS
+        try:
+            async with asyncio.timeout_at(check_at):
+                message = await websocket.receive()
+        except TimeoutError:
+            continue
+        yield message
+
+
 async def _serve_frames(
-    websocket: WebSocket, factory: SessionFactory, *, token: str | None, served: list[str]
+    websocket: WebSocket,
+    factory: SessionFactory,
+    *,
+    credential: ControlCredential,
+    token: str | None,
+    served: list[str],
 ) -> int | None:
-    """Answer frames until either side ends the connection, and return the code the peer closed with."""
+    """Answer frames until either side ends the connection, and return the code the peer closed with.
+
+    A connection whose registration was ended is closed within one check, wherever that happened. The PC learns
+    why when it reconnects.
+    """
     memory = websocket.app.state.daemon_recent_requests
     review_dispatch_enabled = websocket.app.state.review_dispatch_enabled
-    while True:
-        message = await websocket.receive()
+    async for message in _messages_while_registered(websocket, factory, credential):
         if message['type'] == 'websocket.disconnect':
             return message.get('code')
         if message['type'] != 'websocket.receive':
@@ -146,3 +182,5 @@ async def _serve_frames(
         else:
             await websocket.close(code=1008)
             return None
+    await websocket.close(code=1000)
+    return None

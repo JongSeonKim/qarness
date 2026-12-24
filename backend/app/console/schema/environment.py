@@ -1,10 +1,10 @@
 from typing import Annotated, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from pydantic import Field
+from pydantic import Field, StrictInt, StringConstraints
 from pydantic.json_schema import SkipJsonSchema  # ruff:ignore[typing-only-third-party-import]
 
-from backend.app.console.schema import WireOutput
+from backend.app.console.schema import WireModel, WireOutput
 from backend.app.console.schema.timestamps import UtcOutput  # ruff:ignore[typing-only-first-party-import]
 
 Count = Annotated[int, Field(ge=0)]
@@ -116,6 +116,11 @@ class DeviceHistory(WireOutput):
     stopped_tc: Count
     stopped_review: Count
     can_disconnect: bool
+
+
+class Revoke(WireModel):
+    device_id: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+    expected_generation: Annotated[StrictInt, Field(ge=1)]
 
 
 class AwaitingPairing(WireOutput):

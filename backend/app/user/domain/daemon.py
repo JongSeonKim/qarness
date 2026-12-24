@@ -78,6 +78,12 @@ class IssuedToken:
 
 
 @dataclass(frozen=True, slots=True)
+class RetiredDevice:
+    device_id: str
+    retired_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ControlCredential:
     owner_id: UUID
     epoch: int
@@ -192,10 +198,6 @@ class PairingPrompt:
     generation: int
     previous_device: DeviceSummary | None
     replaces: Replaces
-    running: int = 0
-    waiting: int = 0
-    reviewing: int = 0
-    waiting_review: int = 0
 
 
 @dataclass(frozen=True, slots=True)

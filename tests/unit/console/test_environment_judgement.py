@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from backend.app.console.domain import environment as judgement
 from backend.app.console.schema.environment import EnvironmentView
 from backend.app.console.schema.profile_settings import BuiltinSettings
-from backend.app.console.service.environment import environment_view, view_digest
+from backend.app.console.service.environment import StoppedWork, environment_view, view_digest
 from backend.app.user.service import daemon as user_daemon
 from backend.common.daemon_report import (
     HeartbeatReport,
@@ -186,7 +186,7 @@ def test_selectable_models_follow_the_contract_table(
         ),
         providers=(user_daemon.ProviderSetting('codex', 1, enabled=state != 'disabled'),),
     )
-    view = environment_view(facts, now=_NOW, review_dispatch_enabled=True)
+    view = environment_view(facts, StoppedWork({}, {}), now=_NOW, review_dispatch_enabled=True)
     assert [model.id for model in view.providers.codex.models] == expected
 
 

@@ -38,8 +38,7 @@ pytestmark = pytest.mark.integration
 
 _START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 
-# The replace intent rows in the contract exchange_order table are excluded
-# until the replacement flow exists; every other row is replayed below.
+# Every row of the contract exchange_order table.
 _EXCHANGE_CASES = [
     pytest.param(
         'browser',
@@ -153,6 +152,34 @@ _EXCHANGE_CASES = [
         'completed',
         id='device-register-success',
     ),
+    pytest.param(
+        'browser',
+        'replace',
+        ('generation_changed',),
+        'invalid_grant',
+        'failed',
+        id='browser-replace-generation-changed',
+    ),
+    pytest.param(
+        'browser', 'replace', ('other_device_registered',), None, 'completed', id='browser-replace-other-device'
+    ),
+    pytest.param('browser', 'replace', ('request_closed',), 'invalid_grant', 'failed', id='browser-replace-closed'),
+    pytest.param(
+        'browser',
+        'replace',
+        ('code_expired', 'generation_changed'),
+        'invalid_grant',
+        'failed',
+        id='browser-replace-expired',
+    ),
+    pytest.param(
+        'device_code',
+        'replace',
+        ('code_expired', 'generation_changed'),
+        'expired_token',
+        'failed',
+        id='device-replace-expired',
+    ),
 ]
 
 
@@ -225,8 +252,11 @@ async def _seed_exchange_case(
             approved_epoch = 7 if 'generation_changed' in conditions_set else 8
             resume_epoch: int | None = 8
         else:
-            approved_epoch = 0
+            # A replacement approved against the current generation passes the last check.
+            current = intent == 'replace' and 'generation_changed' not in conditions_set
+            approved_epoch = owner.last_epoch if current else 0
             resume_epoch = None
+        expired = _START + timedelta(seconds=10) if 'code_expired' in conditions_set else None
         pairing = DaemonPairing(
             id=uuid4(),
             intent=intent,
@@ -236,7 +266,7 @@ async def _seed_exchange_case(
             os='macos',
             arch='arm64',
             checked_at=_START,
-            expires_at=_START + timedelta(seconds=300),
+            expires_at=expired or _START + timedelta(seconds=300),
             owner_id=owner_id,
             state=state,
             approved_epoch=approved_epoch,
@@ -250,7 +280,7 @@ async def _seed_exchange_case(
             state_value=STATE if login_method == 'browser' else None,
             code_challenge=pkce_challenge(VERIFIER) if login_method == 'browser' else None,
             code_hash=daemon_domain.secret_digest(raw_code) if login_method == 'browser' else None,
-            code_expires_at=_START + timedelta(seconds=70) if login_method == 'browser' else None,
+            code_expires_at=(expired or _START + timedelta(seconds=70)) if login_method == 'browser' else None,
             device_code_hash=(daemon_domain.secret_digest(raw_device_code) if login_method == 'device_code' else None),
             poll_interval=5,
             last_poll_at=_START + timedelta(seconds=1) if login_method == 'device_code' else None,
@@ -299,7 +329,7 @@ async def test_exchange_order_matches_the_contract_table(
         pairing = await db.get_one(DaemonPairing, pairing_id)
         assert pairing.state == expected_state
         if expected_state == 'failed':
-            assert pairing.fail_reason == 'changed'
+            assert pairing.fail_reason == ('expired' if 'code_expired' in conditions else 'changed')
         if expected_state == 'completed' and expected_error is None:
             assert pairing.epoch is not None
             assert pairing.fail_reason is None

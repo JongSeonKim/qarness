@@ -150,8 +150,10 @@ def _validated_request(envelope: RawControlEnvelope) -> ParsedControlRequest | N
         return None
 
 
-async def authenticate_websocket(factory: SessionFactory, *, token: object) -> ControlPlainError | None:
-    """Reject a control WebSocket upgrade before accepting the connection."""
+async def authenticate_websocket(
+    factory: SessionFactory, *, token: object
+) -> user_daemon.ControlCredential | ControlPlainError:
+    """Reject a control WebSocket upgrade before accepting the connection, or return whose connection it is."""
     now = user_daemon.now_utc()
     async with request_transaction(factory) as db:
         credential = await user_daemon.resolve_control_credential(db, token)
@@ -159,7 +161,18 @@ async def authenticate_websocket(factory: SessionFactory, *, token: object) -> C
             return ControlPlainError(401, 'auth_expired', False)
         if credential.retired_at is not None:
             return ControlPlainError(401, 'stale_epoch', False)
-    return None
+    return credential
+
+
+async def registration_ended(factory: SessionFactory, credential: user_daemon.ControlCredential) -> bool:
+    """Whether the registration behind an open connection was replaced or disconnected."""
+    try:
+        async with request_transaction(factory) as db:
+            return await user_daemon.registration_retired(db, credential.owner_id, credential.epoch)
+    except Exception as exc:
+        # The next check decides; until then every frame is still judged against the database.
+        log.warning('A control connection check will be retried: {}', type(exc).__name__)
+        return False
 
 
 async def _handle_http_message(
