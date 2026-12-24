@@ -128,7 +128,7 @@ const isolationCopy = {
   },
 }
 
-/** 연결된 PC의 실행 환경 상태가 실패했거나 확인되지 않았을 때의 안내다. */
+/** 연결된 PC의 실행 환경에 문제가 있거나 상태를 확인하지 못했을 때의 안내다. */
 export function isolationIssue(view: EnvironmentView) {
   const isolation = isolationProblem(view)
   if (!isolation) return null
