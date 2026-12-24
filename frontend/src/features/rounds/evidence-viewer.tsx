@@ -198,7 +198,11 @@ export function EvidenceViewer({
               box={body}
               large={large}
               original={original}
-              measured={setLarge}
+              measured={(next) => {
+                setLarge(next)
+                // 창이 넓어져 다 들어가면 버튼과 함께 원래 크기 상태도 푼다.
+                if (!next) setOriginal(false)
+              }}
               zoom={zoom}
               broken={() => setBroken(true)}
             />
@@ -237,17 +241,16 @@ function Picture({
   function measure() {
     const node = image.current
     const area = box.current
-    // 원래 크기로 보는 동안에는 스크롤 막대가 생겨 창이 좁아지므로 다시 재지 않는다.
-    if (original || !node?.naturalWidth || !area) return
-    measured(node.naturalWidth > area.clientWidth || node.naturalHeight > area.clientHeight)
+    if (!node?.naturalWidth || !area) return
+    // 스크롤 막대가 있어도 같은 값인 바깥 크기로 재야 원래 크기로 보는 동안에도 잴 수 있다.
+    measured(node.naturalWidth > area.offsetWidth || node.naturalHeight > area.offsetHeight)
   }
   const resized = useEffectEvent(measure)
-  // 창에 맞춤으로 돌아오면 다시 잰다. 관측을 새로 시작하면 지금 크기를 바로 알린다.
   useEffect(() => {
     const observer = new ResizeObserver(() => resized())
     observer.observe(box.current!)
     return () => observer.disconnect()
-  }, [box, original])
+  }, [box])
 
   function click(event: MouseEvent<HTMLImageElement>) {
     if (!large) return
