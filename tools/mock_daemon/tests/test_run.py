@@ -863,6 +863,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(new_chunks, list(range(len(new_chunks))))
         first_size = next(p['body']['size_bytes'] for p in requests if p['op'] == 'artifacts.begin')
         expected_chunks = (first_size + constants.UPLOAD_CHUNK_BYTES - 1) // constants.UPLOAD_CHUNK_BYTES
+        self.assertGreater(expected_chunks, 1)
         self.assertEqual(len(new_chunks), expected_chunks)
         self.assertEqual(len([p for p in requests if p['op'] == 'artifacts.finish']), 6)
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})

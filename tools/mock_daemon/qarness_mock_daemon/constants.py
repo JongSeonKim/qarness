@@ -61,4 +61,4 @@ MOCK_PREFIX = '[모의]'
 CLI_ERROR_REASON = 'cli_error'
 MISMATCHED_MODEL = 'mock-other'
 MOCK_FILE_NOTICE = '모의 결과 · 실제 실행 아님'
-UPLOAD_CHUNK_BYTES = 16
+UPLOAD_CHUNK_BYTES = 2048
