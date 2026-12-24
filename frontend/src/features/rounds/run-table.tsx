@@ -12,11 +12,13 @@ import { runLink } from './run-route'
 import { latestAttempt } from './run-rules'
 import { toggle } from './search'
 
+// 칸을 붙여 두면 표의 테두리가 따라오지 않아 구분선을 칸 안에 그린다.
+const columnLine = "after:bg-border after:absolute after:inset-y-0 after:right-0 after:w-px after:content-['']"
+const headLine = "before:bg-border before:absolute before:inset-x-0 before:bottom-0 before:h-px before:content-['']"
 // 상세가 열려 목록이 좁아지면 TC 열을 두고 나머지를 가로로 넘긴다.
-const fixed =
-  'sticky left-0 z-[1] shadow-[1px_0_var(--border)] bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted'
+const fixed = `sticky left-0 z-[1] bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted ${columnLine}`
 // 세로로 넘겨도 열 이름이 남는다.
-const head = 'sticky top-0 z-[2] bg-card shadow-[0_1px_var(--border)]'
+const head = `sticky top-0 z-[2] bg-card ${headLine}`
 
 export function RunTable({
   no,
@@ -39,11 +41,9 @@ export function RunTable({
   const navigate = useNavigate()
   return (
     <Table aria-label="TC 목록">
-      <TableHeader>
+      <TableHeader className="[&_tr]:border-b-0">
         <TableRow>
-          <TableHead className="bg-card sticky top-0 left-0 z-[3] shadow-[1px_0_var(--border),0_1px_var(--border)]">
-            TC
-          </TableHead>
+          <TableHead className={`bg-card sticky top-0 left-0 z-[3] ${columnLine} ${headLine}`}>TC</TableHead>
           <TableHead className={head}>시도 수</TableHead>
           <TableHead className={head}>실행 상태</TableHead>
           <TableHead className={head}>1차 판정</TableHead>

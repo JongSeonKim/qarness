@@ -139,11 +139,7 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   return { ...notice, next }
 }
 
-/**
- * 표의 대기 사유다. `act`는 기다려도 시작되지 않는 사유다.
- * 표의 응답에는 프로바이더가 없어 「{프로바이더} 확인 대기」(`not_ready`)는 아직 적지 못한다.
- */
-export const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>> = {
+const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>> = {
   person_limit: { text: '동시 실행 한도 대기' },
   exclusive: { text: '단독 실행 대기' },
   slot: { text: '슬롯 대기' },
@@ -155,6 +151,14 @@ export const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: bool
   role_unsupported: { text: 'TC 실행 미지원', act: true },
   model_unavailable: { text: '모델 사용 불가', act: true },
   effort_unsupported: { text: '추론 강도 미지원', act: true },
+}
+
+/** 표의 대기 사유다. `act`는 기다려도 시작되지 않는 사유다. */
+export function shortWait({ waitReason, waitProvider }: Attempt) {
+  if (waitReason === 'not_ready') {
+    return waitProvider && { text: `${providerLabels[waitProvider]} 확인 대기`, act: false }
+  }
+  return waitReason && shortWaits[waitReason]
 }
 
 interface Wait {

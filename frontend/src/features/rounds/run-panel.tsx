@@ -1,7 +1,7 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
 import { useQuery } from '@tanstack/react-query'
 import { Maximize2, Minimize2, X } from 'lucide-react'
-import { type ReactNode, type RefObject, useEffect, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
@@ -97,7 +97,7 @@ export function RunPanel({
           <span>실행자 {attempt.requesterName}</span>
           {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
           <Elapsed startedAt={attempt.startedAt} endedAt={detail?.endedAt} ended={ended} />
-          {ended && latest && execute && <div className="ml-auto">{execute}</div>}
+          {ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
         </div>
         {ended && latest && blockReason}
         <Announcement attempt={attempt} name={tc.tcKey} />
@@ -132,6 +132,27 @@ export function RunPanel({
         )}
       </div>
     </>
+  )
+}
+
+/** 「이 TC 실행」이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
+function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
+  const slot = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const active = document.activeElement
+    if (slot.current!.contains(active) && active!.matches(':disabled')) fallback.current?.focus()
+  })
+  useLayoutEffect(() => {
+    const node = slot.current!
+    const target = fallback.current
+    return () => {
+      if (node.contains(document.activeElement)) target?.focus()
+    }
+  }, [fallback])
+  return (
+    <div ref={slot} className="ml-auto">
+      {children}
+    </div>
   )
 }
 

@@ -138,6 +138,13 @@ const title = () => screen.getByRole('heading', { name: 'QA-001 로그인 검사
 const name = () => screen.getByRole('link', { name: 'QA-001 로그인 검사' })
 const tab = (label: string) => screen.getByRole('tab', { name: label })
 
+test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이더를 적는다', async () => {
+  // 지금 고른 프로필은 Claude Code다.
+  serve([attempt({ waitReason: 'not_ready', waitProvider: 'codex' })])
+  show('/rounds/12?project=QA')
+  expect(await screen.findByRole('cell', { name: /Codex CLI 확인 대기/ })).toBeVisible()
+})
+
 test('TC 이름을 누르면 최신 시도를 열고 닫으면 그 이름으로 초점이 돌아온다', async () => {
   serve([aborted('timeout'), second()])
   const page = show('/rounds/12?project=QA')
@@ -292,4 +299,31 @@ test('목록이 상세에 덮이면 접수 결과를 상세가 보이고, 나누
   await page.input.click(screen.getByRole('button', { name: '닫기 · 회차 표로 돌아가기' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: '실행 상세' })).not.toBeInTheDocument())
   expect(within(list()).getByText(refused)).toBeVisible()
+})
+
+test('그사이 새 시도가 생겨 「이 TC 실행」이 사라지면 초점은 상세 제목에 남는다', async () => {
+  const state = serve([aborted('timeout')])
+  server.use(
+    http.post(endpoint(`/rounds/${project.id}/runs`), async ({ request }) => {
+      const body = (await request.json()) as Batch
+      state.attempts = [aborted('timeout'), second()]
+      return HttpResponse.json<BatchResult>({
+        items: body.items.map((entry) => ({
+          tcId: entry.tcId,
+          itemKey: entry.itemKey,
+          state: 'rejected',
+          error: { code: 'ATTEMPT_CHANGED', reason: 'ATTEMPT_CHANGED', retryable: false },
+        })),
+      })
+    }),
+  )
+  const page = show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
+  await page.input.click(await within(dialog).findByRole('button', { name: '1개 실행' }))
+
+  await waitFor(() => expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument())
+  expect(title()).toHaveFocus()
 })

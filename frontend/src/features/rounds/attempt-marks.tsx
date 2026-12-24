@@ -4,7 +4,7 @@ import { CircleCheck, Clock, Play, TriangleAlert } from 'lucide-react'
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
 import { Badge } from '@/ui/badge'
 
-import { type AttemptState, attemptState, shortWaits, stateLabels } from './attempt-rules'
+import { type AttemptState, attemptState, shortWait, stateLabels } from './attempt-rules'
 
 const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string }>> = {
   waiting: { icon: Clock, tone: 'text-muted-foreground' },
@@ -28,7 +28,7 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
 
 /** 표의 상태 아래에 두는 대기 사유다. */
 export function WaitLine({ attempt }: { attempt: Attempt }) {
-  const item = attempt.status === 'waiting' && attempt.waitReason ? shortWaits[attempt.waitReason] : undefined
+  const item = attempt.status === 'waiting' ? shortWait(attempt) : undefined
   if (!item) return null
   if (!item.act) return <p className="text-muted-foreground text-xs leading-4">{item.text}</p>
   return (
