@@ -38,3 +38,15 @@ export function clearPcMarks(userId: string) {
   write(waitingKey(userId), null)
   write(signInKey(userId), null)
 }
+
+// 요청마다의 기록이다. 새로 고치거나 주소를 다시 열어도 탭에 남는다.
+const requestKey = (userId: string, request: string) => `qarness-web:pairing:${userId}:${request}`
+
+/** `sent`는 이 탭이 승인을 보낸 요청, `left`는 결과를 읽고 연결 화면을 떠난 요청이다. */
+export function readRequestMark(userId: string, request: string) {
+  return read(requestKey(userId, request)) as 'sent' | 'left' | null
+}
+
+export function markRequest(userId: string, request: string, mark: 'sent' | 'left') {
+  write(requestKey(userId, request), mark)
+}

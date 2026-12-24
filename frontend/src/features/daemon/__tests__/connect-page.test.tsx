@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 
 import { tabUser } from '@/api/accounts'
+import { pairingQuery } from '@/api/daemon'
 import type {
   ApprovalCancelled,
   ApprovalConflict,
@@ -1329,4 +1330,99 @@ test.each([
   expect(await screen.findByRole('heading', { name: '시작 체크리스트' })).toBeVisible()
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
   expect(screen.queryByText(message)).not.toBeInTheDocument()
+})
+
+test('자동 승인의 응답을 잃은 뒤 새로 고침해도 다시 자동으로 보내지 않고 확인 화면을 보인다', async () => {
+  server.use(http.get(pairingPath, () => HttpResponse.json(unasked)))
+  const bodies = approvals(() => HttpResponse.error())
+  const first = showRoute(`/daemon/connect?request=${requestId}`)
+  expect(await screen.findByText('이 PC에 다시 로그인할까요?')).toBeVisible()
+  first.view.unmount()
+
+  // 새 문서다. 탭의 저장소만 남는다.
+  showRoute(`/daemon/connect?request=${requestId}`)
+  expect(await screen.findByText('이 PC에 다시 로그인할까요?')).toBeVisible()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(bodies).toHaveLength(1)
+})
+
+test('캐시에 남은 상태로는 떠나지 않고 다시 읽은 끝난 연결은 연결 화면에 남는다', async () => {
+  const gone = holdResponse()
+  server.use(
+    http.get(pairingPath, async () => {
+      await gone.pending
+      return HttpResponse.json(progress({ phase: 'disconnected', expiresAt: null, generation: 1 }))
+    }),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(
+    pairingQuery(user.id, requestId).queryKey,
+    progress({ phase: 'activated', expiresAt: null, generation: 1 }),
+  )
+  sessionStorage.setItem('qarness-web:tab-user', user.id)
+  const { router } = renderRoute(`/daemon/connect?request=${requestId}`, client)
+
+  expect(await screen.findByText('연결 요청을 확인하는 중')).toBeVisible()
+  gone.release()
+  expect(await screen.findByText('이 PC의 연결은 끝났습니다')).toBeVisible()
+  expect(router.state.location.pathname).toBe('/daemon/connect')
+})
+
+test('끝난 요청의 주소를 다시 열면 화면만 옮기고 연결 알림과 닫은 안내를 되살리지 않는다', async () => {
+  captureForms()
+  onTestFinished(() => {
+    toast.dismiss()
+  })
+  let finished = false
+  server.use(
+    http.get(pairingPath, () =>
+      HttpResponse.json(
+        finished
+          ? progress({
+              phase: 'activated',
+              kind: 'replacement',
+              replaces: 'other_device',
+              previousName: 'QA-MacBook',
+              expiresAt: null,
+              generation: 2,
+            })
+          : prompt({
+              kind: 'replacement',
+              replaces: 'other_device',
+              previousDevice: previousDevice('QA-MacBook'),
+              generation: 1,
+            }),
+      ),
+    ),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    http.get(endpoint('/me/daemon'), () => HttpResponse.json(connectedEnvironment)),
+  )
+  const forms = approvals(() => HttpResponse.json(approvedResult))
+  const approving = showRoute(`/daemon/connect?request=${requestId}`)
+  await approving.input.click(await screen.findByRole('button', { name: '바꾸기' }))
+  await waitFor(() => expect(forms).toHaveLength(1))
+  approving.view.unmount()
+
+  // 콜백에서 돌아온 새 문서가 곧바로 연결 완료를 읽는다.
+  finished = true
+  const returned = showRoute(`/daemon/connect?request=${requestId}`)
+  expect(await screen.findByText('PC가 연결됐습니다.')).toBeVisible()
+  await returned.input.click(screen.getByRole('button', { name: '이전 PC 안내 닫기' }))
+  returned.view.unmount()
+  act(() => {
+    toast.dismiss()
+  })
+
+  // 같은 탭에서 다시 열고, 저장소가 빈 새 탭처럼 한 번 더 연다.
+  for (const newTab of [false, true]) {
+    if (newTab) sessionStorage.clear()
+    const again = showRoute(`/daemon/connect?request=${requestId}`)
+    await waitFor(() => expect(again.router.state.location.pathname).toBe('/'))
+    expect(await screen.findByRole('button', { name: '실행 환경 · 슬롯 미확인' })).toBeVisible()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.queryByText('PC가 연결됐습니다.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '이전 PC 안내 닫기' })).not.toBeInTheDocument()
+    again.view.unmount()
+  }
 })

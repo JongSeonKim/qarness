@@ -26,7 +26,7 @@ import {
   unavailableCopy,
   waitingWork,
 } from './pairing-copy'
-import { noteAutoSignIn, noteAwaitingPc } from './pc-arrival-marks'
+import { markRequest, noteAutoSignIn, noteAwaitingPc, readRequestMark } from './pc-arrival-marks'
 
 const loopbackCallback =
   /^http:\/\/127\.0\.0\.1:(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\/callback$/
@@ -118,9 +118,11 @@ export function ConnectPage({
   const [changed, setChanged] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [formSent, setFormSent] = useState(false)
-  // 확인을 건너뛰는 승인은 한 화면에서 한 번이다. 콜백을 보내지 못하고 끝나면 확인 화면을 보인다.
-  const [unaskedFailed, setUnaskedFailed] = useState(false)
-  const unaskedTried = useRef(false)
+  // 확인을 건너뛰는 승인은 요청마다 한 번이다. 콜백을 보내지 못했거나 새로 고친 화면에는 확인 화면을 보인다.
+  // 저장이 막힌 브라우저에서는 한 화면에 한 번이다.
+  const [sentBefore] = useState(() => readRequestMark(user.id, request) !== null)
+  const [unaskedFailed, setUnaskedFailed] = useState(sentBefore)
+  const unaskedTried = useRef(sentBefore)
   const navigate = useNavigate()
   const busyRef = useRef(false)
   const focusAfterAction = useRef(false)
@@ -159,6 +161,7 @@ export function ConnectPage({
     setChanged(false)
     // 사람이 확인한 연결은 알림에 PC 이름을 적지 않는다.
     noteAutoSignIn(user.id, unasked?.name ?? null)
+    if (kind === 'approve') markRequest(user.id, request, 'sent')
     let sent = false
     // 자동 승인의 실패에는 오류 문장을 더하지 않고 확인 화면만 보인다.
     const fail = () => {
@@ -211,11 +214,9 @@ export function ConnectPage({
     }
   }
 
-  // 캐시에 남은 값이 아니라 이 화면이 방금 읽은 요청으로만 묻지 않고 승인한다.
-  const unaskedPrompt =
-    view.isFetchedAfterMount && !view.isError && view.data?.phase === 'awaiting_approval' && view.data.autoApprove
-      ? view.data
-      : null
+  // 캐시에 남은 값이 아니라 이 화면이 방금 읽은 값으로만 묻지 않고 승인하거나 화면을 떠난다.
+  const justRead = view.isFetchedAfterMount && !view.isError
+  const unaskedPrompt = justRead && view.data?.phase === 'awaiting_approval' && view.data.autoApprove ? view.data : null
   const approveUnasked = useEffectEvent((prompt: ApprovalPrompt) => {
     if (unaskedTried.current) return
     unaskedTried.current = true
@@ -225,15 +226,20 @@ export function ConnectPage({
     if (unaskedPrompt) approveUnasked(unaskedPrompt)
   }, [unaskedPrompt])
 
-  const leaveTo = sessionLost ? null : leaveTarget(view.data?.phase)
+  const target = leaveTarget(view.data?.phase)
+  const leaveTo = justRead && !sessionLost ? target : null
+  const connecting = view.data?.phase === 'connecting'
   const previousPc =
     view.data && 'previousName' in view.data && view.data.replaces === 'other_device' ? view.data.previousName : null
   useEffect(() => {
     if (!leaveTo) return
-    if (previousPc) rememberPreviousPc(user.id, previousPc)
-    if (leaveTo === '/') noteAwaitingPc(user.id)
+    if (previousPc) rememberPreviousPc(user.id, request, previousPc)
+    // 이 탭이 승인했거나 「연결 중」을 본 요청만 처음 떠날 때 연결을 기다린다. 다시 연 주소는 옮기기만 한다.
+    const mark = readRequestMark(user.id, request)
+    if (leaveTo === '/' && mark !== 'left' && (mark === 'sent' || connecting)) noteAwaitingPc(user.id)
+    markRequest(user.id, request, 'left')
     void navigate({ to: leaveTo, replace: true })
-  }, [leaveTo, previousPc, user.id, navigate])
+  }, [leaveTo, previousPc, connecting, user.id, request, navigate])
 
   useEffect(() => {
     if (busy || !focusAfterAction.current) return
@@ -312,8 +318,11 @@ export function ConnectPage({
     }
   }
 
-  // 떠나는 상태는 그리지 않고 다음 화면으로 넘어간다.
-  if (!data || leaveTo) return card(<p role="status">연결 요청을 확인하는 중</p>)
+  // 떠나는 상태는 그리지 않는다. 다시 읽은 뒤에 다음 화면으로 넘어간다.
+  if (!data || target) {
+    if (target && view.isError) return retryCard('연결 요청을 불러오지 못했습니다.')
+    return card(<p role="status">연결 요청을 확인하는 중</p>)
+  }
 
   if (data.phase === 'awaiting_approval') {
     // 읽지 못했으면 아직 승인 전인지 알 수 없다. 버튼 없는 화면에 머물지 않는다.
