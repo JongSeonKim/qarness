@@ -265,9 +265,9 @@ test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유�
   expect(await screen.findByText('실행 1건을 대기열에 추가했습니다. 1건은 추가하지 못했습니다.')).toBeVisible()
   expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).not.toBeChecked()
   expect(screen.getByRole('checkbox', { name: 'QA-002 로그아웃' })).toBeChecked()
-  // 남은 선택을 실행할 수 없게 되면 「실행」에 돌려준 초점은 목록 제목으로 간다.
   await waitFor(() => expect(screen.getByRole('button', { name: '실행' })).toBeDisabled())
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())
+  // 초점은 새로 대기열에 들어간 TC의 이름으로 간다.
+  await waitFor(() => expect(screen.getByRole('link', { name: 'QA-001 로그인 검사' })).toHaveFocus())
 })
 
 test('고른 프로필을 쓸 수 있으면 기본 프로필이 막혀 있어도 실행한다', async () => {

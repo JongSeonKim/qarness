@@ -358,7 +358,7 @@ function RoundForm({
       </div>
       {needsAccount && (
         <p className="muted text-right text-xs">
-          테스트 계정이 필요한 실행은 아직 지원하지 않습니다. 대상: {data.accountTargets.join(', ')}
+          테스트 계정이 필요한 대상({data.accountTargets.join(', ')})에서는 아직 TC 실행을 지원하지 않습니다.
         </p>
       )}
       {runReason && (

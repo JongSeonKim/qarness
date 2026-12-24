@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { InboxIcon, Play } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, InboxIcon, Play } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
@@ -13,7 +13,6 @@ import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { Input } from '@/ui/input'
-import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import { RoundAction } from './action'
@@ -181,7 +180,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
   )
 }
 
-export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; id?: string; q?: string }) {
+export function RoundDetail({ user, project, no, id, run }: Scope & { no: string; id?: string; run?: boolean }) {
   const config = detail(user, project.id, no, id)
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
@@ -190,96 +189,103 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
   const refusal = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const lockFocus = useLockFocus(`${row?.phase}/${row?.canWriteRounds}`, heading)
+  // 실행 상세의 주소로 바로 열었으면 초점은 상세 제목이 받는다.
+  const [openedRun] = useState(run)
   useEffect(() => {
-    if (row?.roundId) heading.current?.focus()
+    if (row?.roundId && !openedRun) heading.current?.focus()
     if (blocked && document.activeElement === document.body) refusal.current?.focus()
-  }, [blocked, row?.roundId])
+  }, [blocked, openedRun, row?.roundId])
+  const message = blocked ? (
+    <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
+      <Refusal error={query.error} />
+    </div>
+  ) : query.isError ? (
+    <Failure area="detail" retry={() => void query.refetch()} />
+  ) : !row ? (
+    <Loading area="detail" />
+  ) : null
   return (
     <>
-      <Link
-        className="self-start"
-        to="/rounds"
-        search={{ project: project.key, q }}
-        state={{ catalogFocus: row?.roundId }}
-      >
-        회차 목록
-      </Link>
-      {blocked ? (
-        <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
-          <Refusal error={query.error} />
-        </div>
-      ) : query.isError ? (
-        <Failure area="detail" retry={() => void query.refetch()} />
-      ) : !row ? (
-        <Loading area="detail" />
-      ) : null}
+      {message && <div className="stack px-6 py-6">{message}</div>}
       {row && (
-        <>
-          <div className="flex flex-wrap items-center gap-3" {...lockFocus}>
-            <h1 className="min-w-0 outline-none focus-visible:outline-none" tabIndex={-1} ref={heading}>
-              {title(row)}
-            </h1>
-            <Phase row={row} />
+        <RoundRuns
+          key={row.roundId}
+          row={row}
+          user={user}
+          project={project}
+          config={config}
+          roundHeading={heading}
+          refresh={query.refetch}
+          head={
+            <>
+              <div>
+                <Phase row={row} />
+              </div>
+              <h1
+                className="min-w-0 text-xl leading-7 outline-none focus-visible:outline-none"
+                tabIndex={-1}
+                ref={heading}
+              >
+                {row.name ?? `${row.roundNo}회차`}
+              </h1>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" {...lockFocus}>
+                <p className="min-w-0 text-xs leading-4">
+                  <strong>담당자</strong> {row.assignees.map((a) => a.email).join(', ')}
+                </p>
+                <RoundAction
+                  key={row.roundId + 'team'}
+                  row={row}
+                  user={user}
+                  project={project}
+                  kind="team"
+                  frozen={frozenId === row.roundId}
+                  freeze={() => setFrozenId(row.roundId)}
+                  refresh={query.refetch}
+                />
+              </div>
+              {row.assigneeReplacement && (
+                <p role="status" className="text-sm">
+                  {row.assigneeReplacement === 'account_disabled'
+                    ? '기존 담당자 계정이 비활성화되어'
+                    : '기존 담당자의 접근 권한이 회수되어'}{' '}
+                  {row.assignees[0]?.email}님이 담당자로 자동 지정됐습니다.
+                </p>
+              )}
+              <details className="group text-muted-foreground text-xs leading-4">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+                  <ChevronDown className="size-3.5 -rotate-90 group-open:rotate-0" aria-hidden="true" />
+                  회차 정보 · SUT 주소
+                </summary>
+                <dl className="[&_dd]:text-foreground mt-1 grid max-w-2xl grid-cols-[minmax(82px,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+                  <dt>SUT 버전</dt>
+                  <dd>{row.sutVersion}</dd>
+                  <dt>TC</dt>
+                  <dd>{row.tcCount}개</dd>
+                  <dt>생성자</dt>
+                  <dd>{row.createdByEmail}</dd>
+                  {Object.entries(row.sutUrls).map(([name, url]) => (
+                    <Fragment key={name}>
+                      <dt>{name}</dt>
+                      <dd className="font-mono">{url}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              </details>
+            </>
+          }
+          add={
             <RoundAction
-              key={row.roundId + 'team'}
+              key={row.roundId + 'cases'}
               row={row}
               user={user}
               project={project}
-              kind="team"
+              kind="cases"
               frozen={frozenId === row.roundId}
               freeze={() => setFrozenId(row.roundId)}
               refresh={query.refetch}
             />
-          </div>
-          {row.assigneeReplacement && (
-            <p role="status" className="[overflow-wrap:anywhere]">
-              {row.assigneeReplacement === 'account_disabled'
-                ? '기존 담당자 계정이 비활성화되어'
-                : '기존 담당자의 접근 권한이 회수되어'}{' '}
-              {row.assignees[0]?.email}님이 담당자로 자동 지정됐습니다.
-            </p>
-          )}
-          <SectionCard>
-            <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm [overflow-wrap:anywhere]">
-              <dt>SUT</dt>
-              <dd>
-                {Object.entries(row.sutUrls).map(([name, url]) => (
-                  <p key={name}>
-                    <strong>{name}</strong> · {url}
-                  </p>
-                ))}
-              </dd>
-              <dt>SUT 버전</dt>
-              <dd>{row.sutVersion}</dd>
-              <dt>생성자</dt>
-              <dd>{row.createdByEmail}</dd>
-              <dt>회차 담당자</dt>
-              <dd>{row.assignees.map((a) => a.email).join(', ')}</dd>
-              <dt>TC</dt>
-              <dd>{row.tcCount}개</dd>
-            </dl>
-          </SectionCard>
-          <RoundRuns
-            key={row.roundId}
-            row={row}
-            user={user}
-            project={project}
-            config={config}
-            refresh={query.refetch}
-            add={
-              <RoundAction
-                key={row.roundId + 'cases'}
-                row={row}
-                user={user}
-                project={project}
-                kind="cases"
-                frozen={frozenId === row.roundId}
-                freeze={() => setFrozenId(row.roundId)}
-                refresh={query.refetch}
-              />
-            }
-          />
-        </>
+          }
+        />
       )}
     </>
   )

@@ -140,14 +140,14 @@ export function accountBlock(targets: string[]): RunBlock | null {
   if (!targets.length) return null
   return {
     code: 'SUT_ACCOUNT_UNSUPPORTED',
-    text: `테스트 계정이 필요한 실행은 아직 지원하지 않습니다. 대상: ${targets.join(', ')}`,
+    text: `테스트 계정이 필요한 대상(${targets.join(', ')})에서는 아직 TC 실행을 지원하지 않습니다.`,
     link: null,
     profile: false,
   }
 }
 
 /** 영문과 숫자는 읽는 소리로 받침을 가린다. */
-function objectParticle(word: string) {
+export function objectParticle(word: string) {
   const last = word.slice(-1)
   const code = last.charCodeAt(0)
   const closed = code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 > 0 : /[lmnr013678]/i.test(last)
@@ -282,7 +282,9 @@ export function itemReason(
     case 'ROUND_FROZEN':
       return sentence(frozenNotice)
     case 'SUT_ACCOUNT_UNSUPPORTED':
-      return sentence(accountBlock(accountTargets)?.text ?? '테스트 계정이 필요한 실행은 아직 지원하지 않습니다.')
+      return sentence(
+        accountBlock(accountTargets)?.text ?? '테스트 계정이 필요한 대상에서는 아직 TC 실행을 지원하지 않습니다.',
+      )
     case 'ATTEMPT_CHANGED':
       return sentence('그사이 이 TC의 새 시도가 생겼습니다. 확인한 뒤 필요하면 다시 실행하세요.')
     case 'STALE_GENERATION':
@@ -294,6 +296,6 @@ export function itemReason(
     return sentence('PC 연결 상태를 확인하는 중이라 실행할 수 없습니다.')
   }
   const reason = profileReason(code, profile)
-  if (!reason) return sentence('실행하지 않았습니다.')
+  if (!reason) return sentence('실행하지 못했습니다. 다시 시도하세요.')
   return code === 'MODEL_UNAVAILABLE' ? { ...reason, text: `${reason.text} 다른 모델을 고르세요.` } : reason
 }

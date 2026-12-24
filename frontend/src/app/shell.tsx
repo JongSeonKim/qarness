@@ -1,4 +1,4 @@
-import { Link, Outlet } from '@tanstack/react-router'
+import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
   Check,
@@ -23,7 +23,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { EnvironmentChip } from '@/app/environment-chip'
@@ -301,9 +301,15 @@ function ProjectSwitcher({
 }
 
 function LocationSwitcher({ pathname, label, items }: { pathname: string; label: string; items: MenuItem[] }) {
+  // 회차 상세에서는 경로에 회차 번호를 더하고, 「회차」가 보던 검색과 그 행으로 돌아간다.
+  const location = useLocation()
+  const roundNo = /^\/rounds\/(\d+)(\/|$)/i.exec(pathname)?.[1]
+  const { project, q } = location.search as { project?: string; q?: string }
+  // 목록의 행에 둘 초점을 메뉴가 닫히며 가져가지 않게 한다.
+  const returning = useRef(false)
   const accessibleName = label ? `현재 위치 ${label} · 화면 전환` : '화면 전환'
   return (
-    <nav aria-label="현재 위치" className="flex items-center">
+    <nav aria-label="현재 위치" className="flex items-center gap-2">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -315,7 +321,17 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="bottom" sideOffset={5} collisionPadding={8} className={menuBoxClass}>
+        <DropdownMenuContent
+          align="start"
+          side="bottom"
+          sideOffset={5}
+          collisionPadding={8}
+          className={menuBoxClass}
+          onCloseAutoFocus={(event) => {
+            if (returning.current) event.preventDefault()
+            returning.current = false
+          }}
+        >
           {items.map((item) => {
             const current = isCurrent(pathname, item.to)
             return (
@@ -327,7 +343,17 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
                   current && 'bg-muted focus:bg-sidebar-accent data-[highlighted]:bg-sidebar-accent font-semibold',
                 )}
               >
-                <Link to={item.to} aria-current={current ? 'page' : undefined}>
+                <Link
+                  to={item.to}
+                  aria-current={current ? 'page' : undefined}
+                  {...(roundNo && item.to === '/rounds'
+                    ? {
+                        search: { project, q },
+                        state: { catalogFocus: location.state.roundId },
+                        onClick: () => (returning.current = true),
+                      }
+                    : null)}
+                >
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   {current && <Check aria-hidden="true" className="size-4 shrink-0" />}
                 </Link>
@@ -336,6 +362,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
           })}
         </DropdownMenuContent>
       </DropdownMenu>
+      {roundNo && <span className="text-sm leading-5 font-medium whitespace-nowrap">{roundNo}회차</span>}
     </nav>
   )
 }
@@ -461,7 +488,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
                   )}
                   <main
                     data-scroll-restoration-id={mainScrollId}
-                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6"
+                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6 has-[[data-flush]]:p-0"
                   >
                     <Outlet />
                   </main>

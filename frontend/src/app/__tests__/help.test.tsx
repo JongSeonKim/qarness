@@ -178,6 +178,7 @@ test('세션 확인이 끝나도 고른 설치 주제를 유지한다', async ()
 
 test.each([
   ['s-install', '설치와 업데이트', 2],
+  ['s-update', '업데이트', 3],
   ['update-recovery', '실행 환경 갱신 실패', 3],
 ] as const)('로그인 전 공개 도움말을 떠났다가 다시 열어도 %s 제목에 초점을 준다', async (hash, heading, level) => {
   anonymous()
@@ -194,6 +195,26 @@ test.each([
     await router.navigate({ to: '/settings/help', hash })
   })
   expect(await screen.findByRole('heading', { level, name: heading })).toHaveFocus()
+})
+
+test.each([
+  ['공개 도움말', false],
+  ['앱 안 도움말', true],
+])('%s에서 #s-update로 들어가면 「설치와 업데이트」의 업데이트 절을 연다', async (_, signedIn) => {
+  if (signedIn) sessionStorage.setItem('qarness-web:tab-user', admin.id)
+  else anonymous()
+  const { router } = renderAt('/settings/help#s-update')
+  if (signedIn) await screen.findByRole('navigation', { name: '사이드바' })
+  expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toBeVisible()
+  const update = await screen.findByRole('heading', { level: 3, name: '업데이트' })
+  await waitFor(() => expect(update).toHaveFocus())
+  expect(screen.getByRole('link', { name: '설치와 업데이트' })).toHaveAttribute('aria-current', 'true')
+  expect(
+    screen.getByText(
+      '업데이트는 PC에서 직접 합니다. 웹이 PC를 업데이트하지 않습니다. 「업데이트 필요」가 보이면 실행 환경을 새 버전으로 바꾸고 다시 켜세요.',
+    ),
+  ).toBeVisible()
+  expect(router.state.location.hash).toBe('s-update')
 })
 
 test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대소문자와 앞뒤 공백을 무시한다', async () => {

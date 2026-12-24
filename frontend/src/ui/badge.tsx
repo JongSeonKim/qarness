@@ -10,6 +10,7 @@ const badgeVariants = cva(
         success: 'border-success-border bg-success text-success-foreground',
         danger: 'border-danger-border bg-danger text-danger-foreground',
         warning: 'border-warning-border bg-warning text-warning-foreground',
+        inconclusive: 'border-inconclusive-border bg-inconclusive text-inconclusive-foreground',
         neutral: 'border-neutral-border bg-neutral text-neutral-foreground',
         outline: 'border-border bg-card text-foreground',
       },
