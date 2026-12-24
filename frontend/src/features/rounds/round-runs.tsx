@@ -20,9 +20,10 @@ import { MyProfileField } from './my-profile'
 import { RunDialog } from './run-dialog'
 import { Reason } from './run-parts'
 import { sendAndPresent, useRunState } from './run-request'
-import { hasOtherProfile, inFlight, latestAttempt, profileBlock, type RunBlock, runBlock } from './run-rules'
+import { hasOtherProfile, inFlight, latestAttempt, noChange, profileBlock, type RunBlock, runBlock } from './run-rules'
 import type { Scope } from './screen'
 import { toggle } from './search'
+import { useLockFocus } from './use-lock-focus'
 import { useProfileSave } from './use-profile-save'
 
 type Row = RoundView & { canWriteRounds: boolean }
@@ -70,6 +71,7 @@ export function RoundRuns({
   const trigger = useRef<HTMLButtonElement>(null)
 
   const finalized = row.phase === 'finalized'
+  const lockFocus = useLockFocus(`${row.phase}/${row.canWriteRounds}`, heading)
   const cases = row.cases ?? []
   const selected = run.selected.filter((id) => cases.some((tc) => tc.tcId === id))
   const barShown = !finalized && (selected.length > 0 || !!run.pending)
@@ -77,10 +79,10 @@ export function RoundRuns({
   let reason: RunBlock | { text: string; link: null; code?: string; profile: false } | null = null
   let held = false
   const note = (text: string) => ({ text, link: null, profile: false as const })
-  if (!row.canWriteRounds) reason = note('프로젝트 QA 쓰기 권한이 필요합니다.')
+  if (!row.canWriteRounds) reason = note(noChange)
   else if (disconnected || run.pending) held = true
   else if (!cases.some((tc) => selected.includes(tc.tcId) && !inFlight(tc)))
-    reason = note('선택한 TC가 모두 실행 대기 또는 실행 중입니다.')
+    reason = note('선택한 TC가 모두 대기 중이거나 실행 중입니다.')
   else if (saving) reason = note('프로필을 저장하는 중입니다.')
   else if (!view) {
     if (loading) held = true
@@ -94,7 +96,7 @@ export function RoundRuns({
   const spoken = barShown && !!reason?.profile
 
   return (
-    <>
+    <div className="contents" {...lockFocus}>
       {!finalized && row.canWriteRounds && (
         <MyProfileField
           view={view}
@@ -149,7 +151,7 @@ export function RoundRuns({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label="실행 결과 닫기"
+                aria-label="추가하지 못한 TC 안내 닫기"
                 onClick={() => {
                   heading.current?.focus()
                   run.update({ notice: null })
@@ -230,7 +232,7 @@ export function RoundRuns({
           }}
         />
       )}
-    </>
+    </div>
   )
 }
 

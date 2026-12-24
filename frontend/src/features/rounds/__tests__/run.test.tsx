@@ -9,6 +9,7 @@ import type {
   Batch,
   BatchResult,
   ContractError,
+  CurrentUser,
   EnvironmentView,
   ExecutionView,
   RoundCreated,
@@ -17,6 +18,7 @@ import type {
   SavedProfile,
 } from '@/api/schema.gen'
 import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { connectedEnvironment } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
 
@@ -304,7 +306,7 @@ test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 �
   await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
   await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
   const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
-  await waitFor(() => expect(run).toBeEnabled())
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
   await page.input.click(run)
   const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
   await within(dialog).findByRole('table')
@@ -335,4 +337,105 @@ test('PC 상태 때문에 하나도 받지 않으면 창에 남기고 사유를 
   expect(await within(dialog).findByText('실행 1건을 대기열에 추가하지 못했습니다.')).toBeVisible()
   await waitFor(() => expect(within(dialog).getAllByText(/PC가 오프라인이라/)).toHaveLength(1))
   expect(within(dialog).getByRole('button', { name: '1개 실행' })).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('만들고 실행의 생성 결과를 모르면 새 요청으로는 만들지 않는다', async () => {
+  const creations: (string | null)[] = []
+  serve()
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(options)),
+    http.post(path + '/rounds', ({ request }) => {
+      creations.push(request.headers.get('Idempotency-Key'))
+      return creations.length > 1 ? HttpResponse.json(created, { status: 201 }) : HttpResponse.error()
+    }),
+  )
+  const sent = receive()
+  const page = show('/rounds/new?project=QA')
+  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+  await within(dialog).findByRole('table')
+  await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+  const retry = await screen.findByRole('button', { name: '다시 시도' })
+  expect(run).toHaveAttribute('aria-disabled', 'true')
+  await page.input.click(run)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await page.input.click(retry)
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(creations).toHaveLength(2)
+  expect(creations[1]).toBe(creations[0])
+})
+
+test('프로필이 바뀌었다는 거절 뒤 다시 읽지 못하면 옛 프로필로 실행할 수 없다', async () => {
+  const state = serve()
+  receive(() => {
+    state.view = environment([{ ...builtin, revision: 2, value: { ...builtin.value, model: 'sonnet' } }])
+    server.use(http.get(path + '/execution-view', () => refusal(500, 'INTERNAL'), { once: true }))
+    return refusal(409, 'PROFILE_CHANGED')
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  const run = within(dialog).getByRole('button', { name: '1개 실행' })
+  await page.input.click(run)
+  const failure = await within(dialog).findByText(/최신 정보를 불러오지 못했습니다/)
+  expect(run).toHaveAttribute('aria-disabled', 'true')
+  expect(within(dialog).queryByText(/위 프로필로 실행하려면/)).not.toBeInTheDocument()
+  await page.input.click(within(failure).getByRole('button', { name: '다시 시도' }))
+  expect(await within(dialog).findByText(/위 프로필로 실행하려면/)).toBeVisible()
+  expect(within(dialog).getByText(/프로필 · .*sonnet/)).toBeVisible()
+  expect(run).toHaveAttribute('aria-disabled', 'false')
+})
+
+test.each([
+  ['다른 계정의 세션이면', 403, 'FORBIDDEN'],
+  ['로그인이 끝났으면', 401, 'SESSION_EXPIRED'],
+])('프로필을 저장할 때 %s 저장 중에 머물지 않고 로그인 화면을 보인다', async (_, status, code) => {
+  const other = { ...user, id: '9d1f4f0a-1111-4111-8111-111111111111', email: 'second@example.org' }
+  serve()
+  server.use(
+    http.put(myProfile, () => {
+      server.use(
+        code === 'FORBIDDEN'
+          ? http.get(endpoint('/me'), () => HttpResponse.json<CurrentUser>(other))
+          : http.get(endpoint('/me'), () => refusal(status, code)),
+      )
+      return refusal(status, code)
+    }),
+  )
+  const page = await openRound()
+  await choose(page, /빠른 확인/)
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+})
+
+test('결과 다시 확인을 연달아 눌러도 한 번만 보낸다', async () => {
+  const hold = holdRequest()
+  serve()
+  const sent = receive(async (body, index) => {
+    if (!index) return HttpResponse.error()
+    await hold.waitForRelease()
+    return json(accept(body))
+  })
+  server.use(http.get(endpoint('/me/requests/:key'), () => refusal(404, 'NOT_FOUND')))
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  clickTwiceBeforeRender(await screen.findByRole('button', { name: '결과 다시 확인' }))
+  await hold.started
+  hold.release()
+  expect(await screen.findByText('실행 1건을 대기열에 추가했습니다.')).toBeVisible()
+  expect(sent).toHaveLength(2)
+})
+
+test('TC를 고른 채 회차가 확정되면 초점을 목록 제목에 둔다', async () => {
+  const state = serve()
+  const page = await openRound()
+  const box = screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })
+  await page.input.click(box)
+  expect(box).toHaveFocus()
+  state.row = { ...round, phase: 'finalized' }
+  refocus()
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())
 })

@@ -9,7 +9,15 @@ import { requestResult, requestRuns, roundKey, uncertain } from '@/api/rounds'
 import type { Batch, BatchResultItem } from '@/api/schema.gen'
 import type { EnvironmentLink } from '@/domain/environment'
 
-import { connectionBlock, environmentRefusals, itemReason, type RejectedProfile } from './run-rules'
+import {
+  connectionBlock,
+  environmentRefusals,
+  frozenNotice,
+  itemReason,
+  noChange,
+  profileRefusals,
+  type RejectedProfile,
+} from './run-rules'
 
 export interface RunRequest {
   roundId: string
@@ -116,7 +124,13 @@ export async function sendRun(
   }
   set({ pending: outcome.kind === 'unknown' ? request : null, sending: false })
   reread()
+  if (outcome.kind === 'refused' && profileRefusals.has(outcome.code)) rereadEnvironment(client, user)
   return outcome
+}
+
+/** 프로필 때문에 거절되면 다음 주기를 기다리지 않고 실행 환경을 다시 읽는다. */
+export function rereadEnvironment(client: QueryClient, user: string) {
+  if (tabUser() === user) void client.invalidateQueries({ queryKey: environmentQuery(user).queryKey })
 }
 
 /** 거절을 받은 뒤의 PC 상태다. 읽지 못하면 없다. */
@@ -177,10 +191,10 @@ export function presentRefusal(client: QueryClient, user: string, request: RunRe
       : code === 'PROFILE_UNAVAILABLE'
         ? '이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」을 확인한 뒤 다시 실행하세요.'
         : code === 'ROUND_FROZEN'
-          ? '실행을 만들지 않았습니다. 확정된 회차는 변경할 수 없습니다.'
+          ? frozenNotice
           : code === 'SCOPE_DENIED'
-            ? '실행을 만들지 않았습니다. 프로젝트 QA 쓰기 권한이 필요합니다.'
-            : '실행을 만들지 않았습니다. 다시 시도하세요.'
+            ? `실행하지 않았습니다. ${noChange}`
+            : '실행하지 않았습니다. 다시 시도하세요.'
   updateRunState(client, user, request.roundId, {
     selected: keptSelection(
       client,
@@ -194,6 +208,8 @@ export function presentRefusal(client: QueryClient, user: string, request: RunRe
 
 /** 확인 창이 아닌 곳에서 보낸 요청의 결과를 알린다. */
 export async function sendAndPresent(client: QueryClient, user: string, request: RunRequest, resend = false) {
+  // 화면이 다시 그려지기 전의 두 번째 누름은 캐시의 값으로 거른다.
+  if (resend && client.getQueryData<RunState>(runKey(user, request.roundId))?.sending) return
   const outcome = await sendRun(client, user, request, resend)
   if (outcome.kind === 'settled') await presentResult(client, user, request, outcome.items)
   else if (outcome.kind === 'refused') presentRefusal(client, user, request, outcome.code)

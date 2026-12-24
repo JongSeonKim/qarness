@@ -15,6 +15,11 @@ export type Profile = SavedProfile | UnsetProfile
 /** 「TC 실행 기본」을 고른 선택지의 값이다. 서버에는 null로 보낸다. */
 export const builtinValue = 'default'
 
+export const noChange = '회차를 변경할 권한이 없습니다.'
+export const frozenNotice = '그사이 회차가 확정되어 실행하지 않았습니다.'
+/** 다시 읽으면 새 프로필 값을 보게 되는 거절이다. */
+export const profileRefusals = new Set(['PROFILE_CHANGED', 'PROFILE_UNAVAILABLE', 'PROFILE_REQUIRED'])
+
 export function latestAttempt(tc: RoundViewCase) {
   return tc.attempts.at(-1)
 }
@@ -212,7 +217,7 @@ export function profileBlock(view: EnvironmentView, choice: string | null): RunB
     return {
       code: 'NOT_READY',
       text: `${profileName(profile)}의 지원 상태를 확인하는 중입니다.`,
-      link: null,
+      link: help('tc-unknown'),
       profile: true,
     }
   }
@@ -275,13 +280,13 @@ export function itemReason(
   const sentence = (text: string) => ({ text, link: null })
   switch (code) {
     case 'ROUND_FROZEN':
-      return sentence('확정된 회차는 변경할 수 없습니다.')
+      return sentence(frozenNotice)
     case 'SUT_ACCOUNT_UNSUPPORTED':
       return sentence(accountBlock(accountTargets)?.text ?? '테스트 계정이 필요한 실행은 아직 지원하지 않습니다.')
     case 'ATTEMPT_CHANGED':
       return sentence('그사이 이 TC의 새 시도가 생겼습니다. 확인한 뒤 필요하면 다시 실행하세요.')
     case 'STALE_GENERATION':
-      return sentence('연결된 PC가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.')
+      return sentence('그사이 연결된 PC가 바뀌어 실행하지 않았습니다. 실행 환경을 확인한 뒤 다시 시도하세요.')
   }
   if (environmentRefusals.has(code)) {
     if (current?.code === code) return current
@@ -289,6 +294,6 @@ export function itemReason(
     return sentence('PC 연결 상태를 확인하는 중이라 실행할 수 없습니다.')
   }
   const reason = profileReason(code, profile)
-  if (!reason) return sentence('실행을 만들지 않았습니다.')
+  if (!reason) return sentence('실행하지 않았습니다.')
   return code === 'MODEL_UNAVAILABLE' ? { ...reason, text: `${reason.text} 다른 모델을 고르세요.` } : reason
 }

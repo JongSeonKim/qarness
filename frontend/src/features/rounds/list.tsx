@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { RoundAction } from './action'
 import { RoundRuns } from './round-runs'
 import { Failure, Loading, Refusal, type Scope } from './screen'
+import { useLockFocus } from './use-lock-focus'
 
 function title(row: RoundView) {
   return [row.roundNo + '회차', row.name].filter(Boolean).join(' · ')
@@ -188,6 +189,7 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
   const row = blocked ? undefined : query.data
   const refusal = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const lockFocus = useLockFocus(`${row?.phase}/${row?.canWriteRounds}`, heading)
   useEffect(() => {
     if (row?.roundId) heading.current?.focus()
     if (blocked && document.activeElement === document.body) refusal.current?.focus()
@@ -213,7 +215,7 @@ export function RoundDetail({ user, project, no, id, q }: Scope & { no: string; 
       ) : null}
       {row && (
         <>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3" {...lockFocus}>
             <h1 className="min-w-0 outline-none focus-visible:outline-none" tabIndex={-1} ref={heading}>
               {title(row)}
             </h1>

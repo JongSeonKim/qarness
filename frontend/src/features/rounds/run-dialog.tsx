@@ -19,10 +19,13 @@ import {
   connectionBlock,
   counts,
   environmentRefusals,
+  frozenNotice,
   inFlight,
   itemReason,
   latestAttempt,
+  noChange,
   profileBlock,
+  profileRefusals,
   type SeenProfile,
   seenProfile,
   waitSentence,
@@ -44,8 +47,6 @@ interface Refusal {
   text: string
   link: EnvironmentLink | null
 }
-
-const profileRefusals = new Set(['PROFILE_CHANGED', 'PROFILE_UNAVAILABLE', 'PROFILE_REQUIRED'])
 
 export function RunDialog({
   row,
@@ -125,7 +126,7 @@ export function RunDialog({
     : null
   const wait = snapshot && !block ? waitSentence(snapshot.view, snapshot.choice) : null
   const writable = row.canWriteRounds
-  const disabled = !snapshot?.seen || !!block || !included.length || disconnected || !writable
+  const disabled = failed || !snapshot?.seen || !!block || !included.length || disconnected || !writable
   // 거절 안내가 같은 사유를 말하면 한 번만 적는다.
   const repeated = !!block && block.text === refusal?.text
   const blockId = repeated ? 'run-dialog-refusal' : 'run-dialog-block'
@@ -179,14 +180,14 @@ export function RunDialog({
           return
         }
         if (outcome.code === 'ROUND_FROZEN') {
-          toast('실행을 만들지 않았습니다. 확정된 회차는 변경할 수 없습니다.')
+          toast(frozenNotice)
           void refresh()
         } else {
           if (outcome.status === 403) void refresh()
           if (active.current) {
             setRefusal({
               title: refused,
-              text: outcome.status === 403 ? '프로젝트 QA 쓰기 권한이 필요합니다.' : '다시 시도하세요.',
+              text: outcome.status === 403 ? noChange : '다시 시도하세요.',
               link: null,
             })
           }
@@ -227,14 +228,13 @@ export function RunDialog({
         <ConnectionNotice id="run-dialog-connection" />
         <DialogBody>
           {failed && (
-            <p role="alert">
+            <p role="alert" id="run-dialog-failed">
               최신 정보를 불러오지 못했습니다.{' '}
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => {
                   title.current?.focus()
-                  setFailed(false)
                   void load()
                 }}
               >
@@ -256,7 +256,7 @@ export function RunDialog({
               </p>
               {wait && <p className="text-muted-foreground text-xs leading-4">{wait}</p>}
               {snapshot.seen && !block?.profile && <p className="text-sm">프로필 · {snapshot.seen.line}</p>}
-              {changed && (
+              {changed && !failed && (
                 <p role="alert" className="text-destructive text-sm">
                   그사이 프로필이나 모델이 바뀌어 아직 실행하지 않았습니다.{' '}
                   {block || !snapshot.seen
@@ -269,7 +269,11 @@ export function RunDialog({
                   <Reason text={block.text} link={block.link} />
                 </p>
               )}
-              {!writable && <p className="text-destructive text-sm">프로젝트 QA 쓰기 권한이 필요합니다.</p>}
+              {!writable && (
+                <p id="run-dialog-write" className="text-destructive text-sm">
+                  {noChange}
+                </p>
+              )}
               {refusal && (
                 <div id="run-dialog-refusal" role="alert" className="text-destructive text-sm">
                   <p>{refusal.title}</p>
@@ -289,7 +293,17 @@ export function RunDialog({
             type="button"
             className={lockedButtonClass}
             aria-disabled={submitting || disabled}
-            aria-describedby={disconnected ? 'run-dialog-connection' : block ? blockId : undefined}
+            aria-describedby={
+              disconnected
+                ? 'run-dialog-connection'
+                : failed
+                  ? 'run-dialog-failed'
+                  : !writable
+                    ? 'run-dialog-write'
+                    : block
+                      ? blockId
+                      : undefined
+            }
             onClick={() => void submit()}
           >
             {submitting ? '처리 중' : `${included.length}개 실행`}

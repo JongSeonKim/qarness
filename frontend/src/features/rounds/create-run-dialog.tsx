@@ -86,7 +86,7 @@ export function CreateRunDialog({
   const skipped = cases.length - included.length
   const blockOf = (value: Snapshot, live = value.view) => connectionBlock(live) ?? profileBlock(value.view, choice)
   const block = snapshot ? blockOf(snapshot, liveView) : null
-  const disabled = !snapshot?.seen || !!block || !included.length || disconnected
+  const disabled = failed || !snapshot?.seen || !!block || !included.length || disconnected
 
   async function submit() {
     if (disabled || busy.current || !snapshot?.seen || tabUser() !== user) return
@@ -141,14 +141,13 @@ export function CreateRunDialog({
         <ConnectionNotice id="create-run-connection" />
         <DialogBody>
           {failed && (
-            <p role="alert">
+            <p role="alert" id="create-run-failed">
               최신 정보를 불러오지 못했습니다.{' '}
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => {
                   title.current?.focus()
-                  setFailed(false)
                   void load()
                 }}
               >
@@ -189,7 +188,7 @@ export function CreateRunDialog({
                 </label>
               )}
               {snapshot.seen && !block?.profile && <p className="text-sm">프로필 · {snapshot.seen.line}</p>}
-              {changed && (
+              {changed && !failed && (
                 <p role="alert" className="text-destructive text-sm">
                   그사이 프로필이나 모델이 바뀌어 아직 회차를 만들지 않았습니다.{' '}
                   {block || !snapshot.seen
@@ -213,7 +212,15 @@ export function CreateRunDialog({
             type="button"
             className={lockedButtonClass}
             aria-disabled={checking || disabled}
-            aria-describedby={disconnected ? 'create-run-connection' : block ? 'create-run-block' : undefined}
+            aria-describedby={
+              disconnected
+                ? 'create-run-connection'
+                : failed
+                  ? 'create-run-failed'
+                  : block
+                    ? 'create-run-block'
+                    : undefined
+            }
             onClick={() => void submit()}
           >
             만들고 실행

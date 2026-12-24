@@ -20,7 +20,7 @@ import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectVa
 import { CreateRunDialog } from './create-run-dialog'
 import { Picker } from './picker'
 import { Reason } from './run-parts'
-import { sendAndPresent, updateRunState } from './run-request'
+import { rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
 import {
   builtinValue,
   chosenProfile,
@@ -249,6 +249,7 @@ function RoundForm({
         setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
         await refresh()
       } else if (error.code === 'PROFILE_UNAVAILABLE') {
+        rereadEnvironment(client, user)
         setMessage('이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」에서 다른 프로필을 고르세요.')
       } else if (error.code === 'INVALID_PAYLOAD') {
         setMessage('입력한 SUT와 버전, 담당자를 확인하세요.')
@@ -267,8 +268,9 @@ function RoundForm({
   const fault = view ? profileBlock(view, choice) : null
   const others = !!view && hasOtherProfile(view, choice)
   let runReason: ReactNode = null
-  let runHeld = pending || failed || !canWrite || !users.length || disconnected
-  if (!needsAccount && canWrite && !disconnected) {
+  // 생성 결과를 모르는 동안에는 「다시 시도」로만 보낸다. 새 키로 보내면 회차가 두 번 만들어질 수 있다.
+  let runHeld = pending || failed || !canWrite || !users.length || disconnected || !!retryWrite
+  if (!needsAccount && canWrite && !disconnected && !retryWrite) {
     if (!view) {
       runHeld = true
       runReason = loadingEnvironment ? null : unknownValue
@@ -333,10 +335,21 @@ function RoundForm({
           <Button
             ref={runButton}
             type="button"
-            disabled={runHeld || !cases.length}
-            aria-describedby={disconnected ? connectionNoticeId : runReason ? 'run-info' : undefined}
+            className={lockedButtonClass}
+            aria-disabled={runHeld || !cases.length}
+            aria-describedby={
+              disconnected
+                ? connectionNoticeId
+                : !canWrite
+                  ? 'write-info'
+                  : retryWrite && !failed
+                    ? 'create-unknown'
+                    : runReason
+                      ? 'run-info'
+                      : undefined
+            }
             onClick={() => {
-              if (writable() && newRound()) setConfirming(true)
+              if (!runHeld && cases.length && writable() && newRound()) setConfirming(true)
             }}
           >
             만들고 실행 ({cases.length})
@@ -362,7 +375,9 @@ function RoundForm({
       {canWrite && message && <p role="alert">{message}</p>}
       {retryWrite && canWrite && !failed && (
         <>
-          <p role="alert">회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.</p>
+          <p role="alert" id="create-unknown">
+            회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
+          </p>
           <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
             다시 시도
           </Button>
@@ -570,10 +585,7 @@ function RoundForm({
           choice={choice}
           cases={data.cases.filter((tc) => cases.includes(tc.tcId))}
           close={() => setConfirming(false)}
-          restore={() => {
-            const button = runButton.current
-            ;(button && !button.disabled ? button : heading.current)?.focus()
-          }}
+          restore={() => (runButton.current ?? heading.current)?.focus()}
           confirm={(run) => {
             setConfirming(false)
             const body = newRound()

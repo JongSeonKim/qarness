@@ -74,6 +74,7 @@ export function MyProfileField({
     bad = true
   } else if (status === 'saved') note = '저장했습니다. 다음 실행부터 적용됩니다.'
   else if (!view) note = ''
+  const result = !disconnected && !saving && (status === 'failed' || (status === 'saved' && !block))
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
@@ -88,7 +89,13 @@ export function MyProfileField({
           change(next === builtinValue ? null : next)
         }}
       >
-        <SelectTrigger ref={trigger} id={id} size="sm" aria-describedby={noteId} className="max-[900px]:w-full">
+        <SelectTrigger
+          ref={trigger}
+          id={id}
+          size="sm"
+          aria-describedby={result ? undefined : noteId}
+          className="max-[900px]:w-full"
+        >
           <SelectValue placeholder={unknownValue} />
         </SelectTrigger>
         <SelectContent position="popper" align="start">
