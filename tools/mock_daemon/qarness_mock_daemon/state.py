@@ -123,8 +123,10 @@ class Assignments:
         saved = state.get('assignments')
         kept = saved if isinstance(saved, dict) and saved.get('owner') == owner else None
         tasks = kept.get('tasks') if kept is not None else None
+        finished = kept.get('finished') if kept is not None else None
         self._owner = owner
         self._tasks: dict[str, dict[str, Any]] = dict(tasks) if isinstance(tasks, dict) else {}
+        self._finished: dict[str, dict[str, object]] = dict(finished) if isinstance(finished, dict) else {}
 
     def held(self) -> list[dict[str, object]]:
         """Each task as a claim or a reconcile reports it."""
@@ -147,10 +149,15 @@ class Assignments:
     def task(self, task_id: str) -> dict[str, Any]:
         return dict(self._tasks[task_id])
 
+    def finished(self, task_id: str) -> dict[str, object] | None:
+        entry = self._finished.get(task_id)
+        return dict(entry) if isinstance(entry, dict) else None
+
     def keep(self, assignment: dict[str, Any]) -> None:
         """Store a task that was given and has not been asked to start."""
         task = {key: assignment[key] for key in ('attempt_id', 'dispatch_gen', 'job_spec')}
         self._tasks[assignment['task_id']] = task | {'state': 'waiting', 'seq': 1}
+        self._finished.pop(assignment['task_id'], None)
         self._save()
 
     def update(self, task_id: str, **changes: object) -> None:
@@ -158,11 +165,15 @@ class Assignments:
         self._save()
 
     def drop(self, task_id: str) -> None:
-        del self._tasks[task_id]
+        task = self._tasks.pop(task_id)
+        self._finished[task_id] = {
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+        }
         self._save()
 
     def _save(self) -> None:
-        self._state['assignments'] = {'owner': self._owner, 'tasks': self._tasks}
+        self._state['assignments'] = {'owner': self._owner, 'tasks': self._tasks, 'finished': self._finished}
         write_state(self._paths, self._state)
 
 

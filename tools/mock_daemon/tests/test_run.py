@@ -12,12 +12,12 @@ from unittest.mock import patch
 
 import websockets.sync.server
 
-from fake_controller import FakeController, control_response, load_fixture
+from fake_controller import FakeController, check_control_request, control_response, load_fixture
 from qarness_mock_daemon import constants
 from qarness_mock_daemon import run as run_module
 from qarness_mock_daemon.errors import MockDaemonError
 from qarness_mock_daemon.run import run
-from qarness_mock_daemon.state import load_state, profile_paths, write_scene, write_state
+from qarness_mock_daemon.state import Assignments, load_state, profile_paths, write_scene, write_state
 
 _TOKEN = 'secret-device-token'
 # The first heartbeat comes before the first claim, so that a PC just registered can be given work at once.
@@ -124,6 +124,7 @@ class _FakeWebSocketServer:
                 with self._lock:
                     self.requests.append(payload)
                     self.authorizations.append(authorization)
+                check_control_request(payload)
                 outcome = self.handler(payload) if self.handler is not None else control_response(payload)
                 if isinstance(outcome, tuple):
                     response, pushed = outcome
@@ -199,13 +200,35 @@ class RunTest(unittest.TestCase):
         thread.start()
         return thread, errors
 
+    def _direct_tasks(
+        self,
+        request: Any,
+        *,
+        incoming: list[dict[str, Any]] | None = None,
+        replies: list[dict[str, Any]] | None = None,
+    ) -> tuple[Assignments, Any]:
+        paths = profile_paths('direct', home=self.home)
+        assignments = Assignments(paths, {}, ['C1', 'U1', 8])
+        registration = run_module._Registration('http://127.0.0.1:1', 'tok', 'D2', 8)
+        tasks = run_module._Tasks(
+            request,
+            registration,
+            'S1',
+            paths,
+            assignments,
+            None,
+            [] if incoming is None else incoming,
+            replies.append if replies is not None else None,
+        )
+        return assignments, tasks
+
     def test_accepted_false_keeps_the_connection_and_sends_more_heartbeats_https(self) -> None:
         """Keep sending heartbeats and headers after an accepted false HTTP response."""
         stop = threading.Event()
         with (
             FakeController() as controller,
             patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
-            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.2),
+            patch.object(constants, 'HTTPS_POLL_SECONDS', 0.2),
         ):
             self._write_profile(controller.origin)
             thread, errors = self._run_in_thread(stop, transport='https')
@@ -438,7 +461,7 @@ class RunTest(unittest.TestCase):
                 answer['body'] = restore['response']['body']
             return 200, answer
 
-        with FakeController() as controller, patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.1):
+        with FakeController() as controller, patch.object(constants, 'HTTPS_POLL_SECONDS', 0.1):
             controller.control_handler = handler
             self._write_profile(controller.origin, scene='claim-lost')
             first, second, third = self._requests(controller, 'tasks.claim', 3)[:3]
@@ -554,7 +577,7 @@ class RunTest(unittest.TestCase):
                 answer |= {'ok': False, 'error': {'code': 'stale_dispatch', 'retryable': False}}
             return 200, answer
 
-        with FakeController() as controller, patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.1):
+        with FakeController() as controller, patch.object(constants, 'HTTPS_POLL_SECONDS', 0.1):
             controller.control_handler = handler
             self._write_profile(controller.origin)
             claim = self._requests(controller, 'tasks.claim', 2)[1]
@@ -1321,7 +1344,7 @@ class RunTest(unittest.TestCase):
             FakeController() as controller,
             patch.object(constants, 'SLOW_SECONDS', 5),
             patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
-            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'HTTPS_POLL_SECONDS', 0.05),
         ):
             controller.control_handler = handler
             self._write_profile(controller.origin, scene='slow')
@@ -1673,7 +1696,7 @@ class RunTest(unittest.TestCase):
             patch.object(constants, 'SLOW_SECONDS', 5),
             patch.object(constants, 'STOP_RESULT_SECONDS', 0.02),
             patch.object(constants, 'STOP_UNCONFIRMED_SECONDS', 0.08),
-            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.02),
+            patch.object(constants, 'HTTPS_POLL_SECONDS', 0.02),
             patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
         ):
             controller.control_handler = first_handler
@@ -1786,6 +1809,141 @@ class RunTest(unittest.TestCase):
             ('T1', 5, 'confirmed'),
         )
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_claim_body_has_only_claim_fields_while_reconcile_carries_termination_updates(self) -> None:
+        """Keep termination_updates out of tasks.claim and send them only in tasks.reconcile."""
+        requests: list[dict[str, Any]] = []
+
+        def request(payload: dict[str, Any]) -> dict[str, Any]:
+            requests.append(payload)
+            return control_response(payload)
+
+        assignments, tasks = self._direct_tasks(request)
+        assignments.keep(_two_steps('T1'))
+        assignments.update(
+            'T1',
+            state='canceled',
+            seq=5,
+            result={'seq': 5, 'state': 'canceled', 'termination': 'unconfirmed'},
+            result_accepted=True,
+            confirmed_at=run_module._now_text(),
+        )
+        tasks.reconcile_and_claim()
+
+        reconciles = [p for p in requests if p['op'] == 'tasks.reconcile']
+        claims = [p for p in requests if p['op'] == 'tasks.claim']
+        self.assertTrue(reconciles)
+        self.assertIn('termination_updates', reconciles[0]['body'])
+        self.assertTrue(claims)
+        self.assertEqual(set(claims[0]['body']), {'limit', 'held_task_ids', 'held'})
+        self.assertNotIn('termination_updates', claims[0]['body'])
+
+    def test_cancel_during_upload_and_after_end_is_already_terminal(self) -> None:
+        """Answer already_terminal for an ended task, and stale_dispatch only for an unseen assignment."""
+        incoming: list[dict[str, Any]] = []
+        replies: list[dict[str, Any]] = []
+        queued = [False]
+
+        def request(payload: dict[str, Any]) -> dict[str, Any]:
+            if payload['op'] == 'artifacts.chunk' and not queued[0]:
+                queued[0] = True
+                incoming.append(_cancel_frame('T1'))
+            return control_response(payload)
+
+        assignments, tasks = self._direct_tasks(request, incoming=incoming, replies=replies)
+        assignments.keep(_two_steps('T1'))
+        assignments.update('T1', state='running', seq=3, started_at=run_module._now_text())
+        tasks._finish('T1')
+        tasks.handle_incoming()
+        self.assertEqual(
+            replies,
+            [
+                {
+                    'protocol_version': 1,
+                    'op': 'tasks.cancel',
+                    'request_id': 'cancel-1',
+                    'device_id': 'D2',
+                    'device_epoch': 8,
+                    'session_id': 'S1',
+                    'ok': True,
+                    'body': {'received': True, 'status': 'already_terminal'},
+                }
+            ],
+        )
+
+        replies.clear()
+        incoming.append(_cancel_frame('T1', request_id='cancel-2'))
+        tasks.handle_incoming()
+        self.assertEqual(replies[0]['body'], {'received': True, 'status': 'already_terminal'})
+
+        replies.clear()
+        incoming.append(_cancel_frame('UNSEEN', request_id='cancel-3', attempt_id='UNSEEN-A'))
+        tasks.handle_incoming()
+        self.assertEqual(replies[0]['ok'], False)
+        self.assertEqual(replies[0]['error'], {'code': 'stale_dispatch', 'retryable': False})
+
+    def test_a_never_started_task_resolved_true_is_dropped_without_slot_or_confirmation(self) -> None:
+        """Drop a waiting task resolved by the server at once so it never takes a slot or confirms termination."""
+        requests: list[dict[str, Any]] = []
+        offered = [_two_steps('N')]
+
+        def request(payload: dict[str, Any]) -> dict[str, Any]:
+            requests.append(payload)
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.reconcile':
+                answer['body'] = {
+                    'decisions': [
+                        {
+                            'task_id': held['task_id'],
+                            'attempt_id': held['attempt_id'],
+                            'dispatch_gen': held['dispatch_gen'],
+                            'start_request_id': None,
+                            'start_decision': 'not_seen',
+                            'cancel_requested': False,
+                            'accepted_result_seq': None,
+                            'resolved': True,
+                        }
+                        for held in payload['body']['held']
+                    ],
+                    'missing': [],
+                }
+            elif payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            return answer
+
+        assignments, tasks = self._direct_tasks(request)
+        assignments.keep(_two_steps('W'))
+        tasks.reconcile_and_claim()
+
+        self.assertNotIn('W', assignments.ids())
+        new_task = assignments.task('N')
+        self.assertEqual((new_task['state'], new_task.get('wait_reason')), ('running', None))
+        self.assertTrue(all('termination_updates' not in p['body'] for p in requests))
+        self.assertEqual(tasks.running(), ['claude_code'])
+
+    def test_https_reconciles_at_the_https_poll_interval(self) -> None:
+        """Reconcile every https_poll_seconds over HTTPS while keeping the WebSocket interval separate."""
+        with (
+            FakeController() as controller,
+            patch.object(constants, 'HTTPS_POLL_SECONDS', 0.05),
+            patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 5),
+        ):
+            self._write_profile(controller.origin)
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop, transport='https')
+            deadline = time.monotonic() + 1.0
+            reconciles: list[dict[str, Any]] = []
+            while time.monotonic() < deadline:
+                with controller._lock:
+                    reconciles = [p for p in controller.control_requests if p['op'] == 'tasks.reconcile']
+                if len(reconciles) >= 2:
+                    break
+                time.sleep(0.01)
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+            self.assertGreaterEqual(len(reconciles), 2)
 
 
 if __name__ == '__main__':

@@ -341,7 +341,7 @@ class _Tasks:
     def claim_and_start(self) -> None:
         """Take new work while a slot is free, and start what may be started."""
         while True:
-            keys = self._keys()
+            keys = self._claim_keys()
             # Work waiting for a slot counts, so the daemon takes no more than it could run at once.
             limit = 1 if len(keys['held']) < constants.SLOTS_PER_OS_USER else 0
             result = self._send('tasks.claim', {'limit': limit} | keys)
@@ -626,12 +626,15 @@ class _Tasks:
         return updates
 
     def _keys(self) -> dict[str, object]:
-        held = self.assignments.held()
-        body: dict[str, object] = {'held_task_ids': [task['task_id'] for task in held], 'held': held}
+        body = self._claim_keys()
         updates = self._termination_updates()
         if updates:
             body['termination_updates'] = updates
         return body
+
+    def _claim_keys(self) -> dict[str, object]:
+        held = self.assignments.held()
+        return {'held_task_ids': [task['task_id'] for task in held], 'held': held}
 
     def _follow(self, answer: dict[str, object]) -> None:
         """Act on what the controller recorded about each task the daemon holds."""
@@ -707,6 +710,10 @@ class _Tasks:
 
     def _resolve(self, task_id: str, decision: dict[str, object]) -> None:
         task = self.assignments.task(task_id)
+        if task.get('started_at') is None:
+            # A task that was never started has no process to confirm.
+            self.assignments.drop(task_id)
+            return
         changes: dict[str, object] = {'resolved': True, 'crash_pending': False}
         if not task.get('confirmed_at'):
             changes['confirm_due_at'] = _time_after(constants.RESOLVED_CONFIRM_SECONDS)
@@ -760,12 +767,16 @@ class _Tasks:
         ):
             self._reply_cancel(frame, error='invalid_request')
             return
-        if task_id not in self.assignments.ids():
-            self._reply_cancel(frame, error='stale_dispatch')
-            return
-        task = self.assignments.task(task_id)
-        if (task['attempt_id'], task['dispatch_gen']) != (attempt_id, dispatch_gen):
-            self._reply_cancel(frame, error='stale_dispatch')
+        task = self.assignments.task(task_id) if task_id in self.assignments.ids() else None
+        if task is None or (task['attempt_id'], task['dispatch_gen']) != (attempt_id, dispatch_gen):
+            finished = self.assignments.finished(task_id)
+            if finished is not None and (finished.get('attempt_id'), finished.get('dispatch_gen')) == (
+                attempt_id,
+                dispatch_gen,
+            ):
+                self._reply_cancel(frame, body={'received': True, 'status': 'already_terminal'})
+            else:
+                self._reply_cancel(frame, error='stale_dispatch')
             return
         terminal = bool(task.get('resolved')) or 'result' in task or task['state'] in _TERMINAL_STATES
         reply: dict[str, object] = {'received': True}
@@ -1150,6 +1161,7 @@ def _run_session(
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
     pause: Callable[[float], None],
+    reconcile_interval: float,
     incoming: list[dict[str, object]],
     respond: Callable[[dict[str, object]], None] | None,
 ) -> None:
@@ -1179,7 +1191,7 @@ def _run_session(
     tasks.handle_incoming()
     tasks.report_restart_pending()
     tasks.reconcile_and_claim()
-    next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
+    next_reconcile = time.monotonic() + reconcile_interval
     on_acknowledged()
     while not _stopping(stop_event):
         tasks.handle_incoming()
@@ -1189,7 +1201,7 @@ def _run_session(
             next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
         if time.monotonic() >= next_reconcile:
             tasks.reconcile_and_claim()
-            next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
+            next_reconcile = time.monotonic() + reconcile_interval
         tasks.finish_due()
         tasks.handle_incoming()
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
@@ -1215,7 +1227,19 @@ def _run_https_session(
     def pause(remaining: float) -> None:
         _wait(min(remaining, constants.HTTPS_POLL_SECONDS if stop_event is None else 0.2), stop_event)
 
-    _run_session(request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause, [], None)
+    _run_session(
+        request,
+        registration,
+        paths,
+        assignments,
+        stop_event,
+        on_acknowledged,
+        falls_silent,
+        pause,
+        constants.HTTPS_POLL_SECONDS,
+        [],
+        None,
+    )
 
 
 def _connection_error(exc: ConnectionClosed | OSError) -> Exception:
@@ -1335,7 +1359,17 @@ def _run_wss_session(
             raise _connection_error(exc) from exc
 
     _run_session(
-        request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause, incoming, respond
+        request,
+        registration,
+        paths,
+        assignments,
+        stop_event,
+        on_acknowledged,
+        falls_silent,
+        pause,
+        constants.RECONCILE_INTERVAL_SECONDS,
+        incoming,
+        respond,
     )
 
 
