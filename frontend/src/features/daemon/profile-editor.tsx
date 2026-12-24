@@ -31,7 +31,7 @@ import { missingProfileSheet, missingProfileText } from './missing-profile'
 import { profileLabel } from './profile-label'
 import { SheetBody, SheetFooter, SheetHead } from './settings-sheet'
 import { confirmNoticeId, sheetNoticeId, type useSheetRoute } from './sheet-route'
-import { refusalCode, unansweredWrite, useSettingsWrite, writeProblem } from './use-settings-write'
+import { refusalCode, useSettingsWrite, writeProblem } from './use-settings-write'
 
 interface Values {
   name: string
@@ -223,7 +223,7 @@ export function ProfileEditor({
   }
 
   /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
-  async function refuse(error: unknown, rebase: boolean) {
+  async function refuse(error: unknown) {
     const code = refusalCode(error)
     const reload = code !== null && code !== 'PROFILE_NAME_TAKEN' && code !== 'WRONG_OWNER'
     const next = reload ? await reread() : undefined
@@ -238,7 +238,7 @@ export function ProfileEditor({
     const overtaken = code === 'STALE_GENERATION' && (current?.revision ?? 0) > base.revision
     const conflict = code === 'STALE_REVISION' || overtaken
     // 최신 값을 보인 뒤에 다시 누르면 지금 리비전과 PC를 보고 저장한다.
-    if (rebase && next && (conflict || code === 'STALE_GENERATION')) {
+    if (next && (conflict || code === 'STALE_GENERATION')) {
       setDraft({
         values,
         base: {
@@ -277,8 +277,6 @@ export function ProfileEditor({
         return missingProfileText
       case 'BUILTIN_PROFILE':
         return '기본 프로필은 삭제할 수 없습니다.'
-      case null:
-        return unansweredWrite
       default:
         return writeProblem(code)
     }
@@ -328,7 +326,7 @@ export function ProfileEditor({
       onSaved(saved.profileId)
       status.current?.focus()
     } catch (error) {
-      await refuse(error, true)
+      await refuse(error)
     } finally {
       mark(false)
       if (mounted.current) setSaving(false)

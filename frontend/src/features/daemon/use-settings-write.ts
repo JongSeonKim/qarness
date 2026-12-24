@@ -5,7 +5,7 @@ import { AccountError, isUnreachable, tabUser } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
 import { useEnvironment } from '@/domain/environment-context'
 
-export const unansweredWrite = '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.'
+const unansweredWrite = '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.'
 
 const messages: Record<string, string> = {
   STALE_GENERATION: '연결된 PC가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.',

@@ -23,16 +23,16 @@ export function SettingsSheet({
   fallbackFocusId: string
   children: ReactNode
 }) {
-  const title = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
-        ref={title}
+        ref={content}
         aria-describedby={undefined}
         className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[640px] min-[641px]:data-[side=right]:sm:max-w-[512px]"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          title.current?.querySelector<HTMLElement>('[data-sheet-title]')?.focus()
+          content.current?.querySelector<HTMLElement>('[data-sheet-title]')?.focus()
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
