@@ -1,4 +1,4 @@
-# qarness-bmad 9dc4b88 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
+# qarness-bmad ab1e91a Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 title: E01 실행 환경·연결 승인·개인 프로필 웹 계약
 description: 웹이 소비하는 상태와 승인·편집 규칙이다. PC와 주고받는 메시지는 daemon-control.yaml이 맡는다.
@@ -124,12 +124,14 @@ x-console-daemon:
     same_generation_replay: 204
     stale_error: STALE_GENERATION
     stale_generation: 409
+    # 확인 창의 진행 중인 작업 수. 승인 화면의 running + reviewing과 같은 작업을 센다. 조회 시점의 안내이며 해제할 때 비교하지 않는다.
+    impact: {field: ConsoleView.activeJobs, since: '2.2', sum: [running, reviewing], missing: 0, reread_on_open: true}
     # 계정을 비활성화할 때도 같은 일을 한다. 유효한 등록이 있었으면 account_disabled와 함께 daemon_revoked를 남긴다.
     on_account_disabled: {effects: [close_connection_requests, revoke_entire_generation, block_writes, preserve_occupancy, preserve_evidence, audit, invalidate_view], retire_reason: account_disabled, after_reactivation: connect_again}
   # daemon_owner.view_digest로 마지막에 알린 값과 비교한다. 다르면 같은 커밋에서 지문과 view_version을 바꾸고 신호를 한 건 남긴다.
   view_change:
     value: ConsoleView
-    omit: [version, slots.observedAt]
+    omit: [version, slots.observedAt, activeJobs]
     presence_only: [lastSeenAt, 'providers.*.checkedAt']  # 시각은 빼고 있는지만 비교한다.
     type: {save_profile: daemon.profiles_changed, save_provider: daemon.profiles_changed, otherwise: daemon.readiness_changed}
     lock_order: [daemon_owner, stream_head]
@@ -244,7 +246,7 @@ x-request-validation:
     initial_provider_policy: {enabled: true, revision: 0}
     builtins:
       create: human_account_commit
-      kinds: {tc_default: 실행 기본, review_default: 검토 기본}
+      kinds: {tc_default: TC 실행 기본, review_default: AI 검토 기본}
       initial: {revision: 0, value: null}
       identity: [owner_id, kind]
       fixed: [profile_id, owner_id, kind, name]
@@ -616,12 +618,12 @@ $defs:
       - if: {properties: {kind: {const: review_default}}}
         then:
           not: {required: [tcExecution]}
-          properties: {value: {properties: {name: {const: 검토 기본}, memo: {const: ''}}}}
+          properties: {value: {properties: {name: {const: AI 검토 기본}, memo: {const: ''}}}}
         else: {required: [tcExecution]}
       - if: {properties: {kind: {const: tc_default}}}
         then:
           not: {required: [reviewReadiness]}
-          properties: {value: {properties: {name: {const: 실행 기본}, memo: {const: ''}}}}
+          properties: {value: {properties: {name: {const: TC 실행 기본}, memo: {const: ''}}}}
         else: {required: [reviewReadiness]}
   ModelOption:
     type: object
@@ -726,6 +728,7 @@ $defs:
         description: 초기 설정을 처음 마친 시각이다. AI 검토를 보류한 배포에서는 검토 조건을 뺀다. 이후 연결이나 준비 상태가 바뀌어도 지우지 않는다.
         oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]
       reviewHeld: {type: boolean, description: AI 검토를 보류한 배포이면 true다. 연결과 프로필에 관계없이 배포 설정을 그대로 알린다.}
+      activeJobs: {$ref: '#/$defs/Count', description: 본인 작업 가운데 기동을 허가했고 아직 끝나지 않은 TC 실행과 검토의 수다. 2.2부터 항상 보낸다. 그 전에는 없으며 0건으로 본다.}
       isolation: {$ref: '#/$defs/IsolationReadiness'}
       slots: {oneOf: [{$ref: '#/$defs/Slots'}, {type: 'null'}]}
       tcExecution: {$ref: '#/$defs/TcExecution'}
