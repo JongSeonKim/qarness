@@ -4,7 +4,7 @@ import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { tabUser } from '@/api/accounts'
-import { roundKey, runDetail } from '@/api/rounds'
+import { acceptedRun, roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
@@ -90,6 +90,9 @@ export function RunPanel({
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
   const data = blocked ? undefined : query.data
   const detail = data?.detail
+  const acceptedAt = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
+  // 접수한 요청이 아직 상세에 없다. 새로 읽기 전에는 옛 화면의 버튼으로 다시 요청하지 않는다.
+  const unread = acceptedAt !== undefined && query.dataUpdatedAt <= acceptedAt
   // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
   const attempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts ?? tc.attempts
   const attempt = detail?.attempt ?? listed
@@ -178,7 +181,7 @@ export function RunPanel({
         type="button"
         variant="outline"
         size="sm"
-        disabled={disconnected || !detail.cleanupAllowed}
+        disabled={disconnected || unread || !detail.cleanupAllowed}
         aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : disconnected ? connectionNoticeId : undefined}
         onClick={(event) => openHalt('cleanup', event.currentTarget)}
       >
@@ -235,7 +238,7 @@ export function RunPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={disconnected}
+                disabled={disconnected || unread}
                 aria-describedby={disconnected ? connectionNoticeId : undefined}
                 onClick={(event) => openHalt('cancel', event.currentTarget)}
               >
@@ -249,7 +252,7 @@ export function RunPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={disconnected}
+                disabled={disconnected || unread}
                 aria-describedby={disconnected ? connectionNoticeId : undefined}
                 onClick={(event) => openHalt('stop', event.currentTarget)}
               >
@@ -309,7 +312,13 @@ export function RunPanel({
             focusAfter.current = 'opener'
             setHalt(null)
           }}
+          succeeded={(runId) => {
+            const read = client.getQueryState(runDetail(user, project, roundId, runId).queryKey)
+            client.setQueryData(acceptedRun(user, project, roundId, runId).queryKey, read?.dataUpdatedAt ?? 0)
+          }}
           accepted={() => {
+            // 앞서 거절된 안내는 접수한 결과와 어긋난다.
+            setHaltNotice(null)
             focusAfter.current = 'title'
             setHalt(null)
             void reread()

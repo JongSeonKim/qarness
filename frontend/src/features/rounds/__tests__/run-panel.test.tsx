@@ -1387,6 +1387,85 @@ test.each([
   expect(screen.queryByRole('button', { name: '기록만 중단으로 바꾸기' })).not.toBeInTheDocument()
 })
 
+test.each([
+  ['실행 취소', 'cancel', attempt()],
+  ['실행 중단', 'stop', attempt({ status: 'running', startedAt })],
+  ['기록만 중단으로 바꾸기', 'cleanup', cutRun],
+])('%s: 접수한 뒤 상세를 새로 읽기 전에는 그 시도에서 다시 요청할 수 없다', async (label, action, open) => {
+  const state = serve([open], cutDetail)
+  let failing = false
+  let sent = 0
+  server.use(
+    http.get(path + '/execution-view', ({ request }) => {
+      const failed = failing && new URL(request.url).searchParams.get('runId') === open.runId
+      return failed ? refusal('UNAVAILABLE', 503) : undefined
+    }),
+    http.post(`*/api/v1/console/runs/:runId/${action}`, () => {
+      sent += 1
+      failing = true
+      // 그사이 다른 시도가 생겼다.
+      state.attempts = [open, second({ status: 'running', startedAt })]
+      return HttpResponse.json({ runId: open.runId })
+    }),
+  )
+  const page = show(address)
+  const button = () => within(screen.getByRole('region', { name: '실행 상세' })).getByRole('button', { name: label })
+  await page.input.click(await screen.findByRole('button', { name: label }))
+  await page.input.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: label }))
+  expect(await within(await panel()).findByText('불러오지 못했습니다.')).toBeVisible()
+  expect(button()).toBeDisabled()
+
+  // 다른 시도의 버튼은 막지 않고, 닫았다가 돌아와도 접수한 시도는 막혀 있다.
+  await page.input.click(screen.getByRole('button', { name: '닫기 · 회차 표로 돌아가기' }))
+  await page.input.click(await screen.findByRole('link', { name: 'QA-001 로그인 검사' }))
+  const picker = await screen.findByRole('group', { name: '시도' })
+  await waitFor(() => expect(screen.getByRole('button', { name: '실행 중단' })).toBeEnabled())
+  await page.input.click(within(picker).getByRole('button', { name: /^#1/ }))
+  await waitFor(() => expect(button()).toBeDisabled())
+  expect(sent).toBe(1)
+
+  failing = false
+  state.attempts = [aborted('timeout', { startedAt }), second({ status: 'running', startedAt })]
+  refocus()
+  await waitFor(() => expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument())
+})
+
+test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지운다', async () => {
+  const state = serve([cutRun], cutDetail)
+  let sent = 0
+  server.use(
+    http.post(cleanupUrl, () => {
+      sent += 1
+      if (sent === 1) return refusal('USE_STOP', 409)
+      state.attempts = [aborted('cleanup', { startedAt })]
+      state.details = {
+        cleanup: {
+          runId: cutRun.runId,
+          status: 'aborted',
+          recordedBy: user.id,
+          recordedAt: '2026-12-24T05:20:00Z',
+          reason: null,
+          preservedCount: 0,
+          exitConfirmedAt: null,
+        },
+      }
+      return HttpResponse.json(state.details.cleanup)
+    }),
+  )
+  const page = show(address)
+  const confirm = async () => {
+    await page.input.click(await cleanupButton())
+    const dialog = await screen.findByRole('alertdialog')
+    await page.input.click(within(dialog).getByRole('button', { name: '기록만 중단으로 바꾸기' }))
+  }
+  await confirm()
+  expect(await screen.findByText(/기록을 바꾸지 않았습니다/)).toBeVisible()
+
+  await confirm()
+  expect(await screen.findByText('기록만 중단으로 바꿨습니다')).toBeVisible()
+  expect(screen.queryByText(/기록을 바꾸지 않았습니다/)).not.toBeInTheDocument()
+})
+
 describe('증거 창', () => {
   let made: string[]
   let revoked: string[]

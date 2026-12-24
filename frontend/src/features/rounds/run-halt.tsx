@@ -42,6 +42,7 @@ export function HaltDialog({
   target,
   user,
   close,
+  succeeded,
   accepted,
   rejected,
 }: {
@@ -49,6 +50,8 @@ export function HaltDialog({
   target: HaltTarget
   user: string
   close: () => void
+  /** 서버가 접수했다. 창이 이미 지워졌어도 부른다. */
+  succeeded: (runId: string) => void
   accepted: () => void
   rejected: (rejection: HaltRejection) => void
 }) {
@@ -92,8 +95,9 @@ export function HaltDialog({
       if (kind === 'cancel') await cancelRun(target.runId, body, key)
       else if (kind === 'stop') await stopRun(target.runId, body, key)
       else await cleanUpRun(target.runId, body, key)
-      if (!active.current || tabUser() !== user) return
-      accepted()
+      if (tabUser() !== user) return
+      succeeded(target.runId)
+      if (active.current) accepted()
     } catch (error) {
       if (!active.current) return
       if (isSessionFailure(error) || (error instanceof AccountError && error.status === 401)) {
