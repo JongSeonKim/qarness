@@ -23,6 +23,7 @@ import { SectionCard } from '@/ui/section-card'
 
 import { DeviceHistory } from './device-history'
 import { EnvironmentFrame } from './environment-frame'
+import { useInterruptedDisconnect } from './interrupted-disconnect'
 
 const offlineVerdict = '서버 연결이 복구되면 새 실행 여부를 확인할 수 있습니다.'
 
@@ -106,7 +107,9 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
 }
 
 export function EnvironmentPage() {
-  const { disconnected } = useEnvironment()
+  const { disconnected, userId } = useEnvironment()
+  // PC가 없는 계정으로 들어와도 표시를 지우도록 화면에서 읽는다.
+  const interrupted = useInterruptedDisconnect(userId)
   return (
     <EnvironmentFrame heading="실행 환경">
       {(view) =>
@@ -115,7 +118,7 @@ export function EnvironmentPage() {
         ) : (
           <>
             <Status view={view} disconnected={disconnected} />
-            <DeviceHistory view={view} />
+            <DeviceHistory view={view} returned={interrupted.returned} onReopen={interrupted.dismiss} />
           </>
         )
       }

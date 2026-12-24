@@ -149,6 +149,7 @@ export function ConnectPage({
     focusAfterAction.current = true
     setBusy(true)
     setActionError(null)
+    setChanged(false)
     try {
       const result =
         kind === 'approve'
@@ -173,8 +174,9 @@ export function ConnectPage({
         return
       }
       if (caught instanceof AccountError && caught.code === 'STALE_GENERATION') {
-        await refetch()
-        setChanged(true)
+        // 다시 읽은 내용 위에서만 바뀌었다고 알린다. 못 읽었으면 화면은 옛 PC의 것이다.
+        if ((await refetch()).isSuccess) setChanged(true)
+        else setActionError(actionFailedMessage)
         return
       }
       if (

@@ -468,6 +468,22 @@ test('승인 직전 PC가 바뀌면 다시 읽은 확인 화면 위에 안내를
   expect(forms.at(0)?.fields).toEqual({ state: 'after-reload', code: 'new-code' })
 })
 
+test('승인 직전 PC가 바뀌었는데 다시 읽지 못하면 바뀌었다고 알리지 않고 오류를 보인다', async () => {
+  let reads = 0
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      return reads === 1 ? HttpResponse.json(prompt({ generation: 3 })) : HttpResponse.error()
+    }),
+    http.post(`${pairingPath}/approve`, () => refusal('STALE_GENERATION', 409)),
+  )
+  const { input } = showRoute(`/daemon/connect?request=${requestId}`)
+
+  await input.click(await screen.findByRole('button', { name: '연결' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다')
+  expect(screen.queryByText(/연결된 PC가 바뀌었습니다/)).not.toBeInTheDocument()
+})
+
 test('이미 처리한 요청을 승인하면 실패로 보이지 않고 다시 읽은 결과를 보인다', async () => {
   const reread = holdRequest()
   let reads = 0

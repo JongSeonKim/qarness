@@ -1,9 +1,7 @@
-import type {} from '@tanstack/history'
-import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { type RefObject, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { isSessionFailure } from '@/api/accounts'
+import { isSessionFailure, tabUser } from '@/api/accounts'
 import { revokeDevice } from '@/api/daemon'
 import type { DeviceHistory as Device, EnvironmentView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
@@ -16,24 +14,28 @@ import { lockedButtonClass } from '@/ui/form'
 import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
-import { actionFailedMessage } from './pairing-copy'
+import { noteInterruptedDisconnect } from './interrupted-disconnect'
 import { confirmNoticeId } from './sheet-route'
-import { refusalCode, useSettingsWrite, writeProblem } from './use-settings-write'
+import { refusalCode, useSettingsWrite } from './use-settings-write'
 
-declare module '@tanstack/history' {
-  interface HistoryState {
-    /** 연결 해제 창을 연 계정이다. 창을 닫기 전에 세션이 끝났으면 로그인하고 돌아와도 남아 있다. */
-    disconnectingBy?: string
-  }
-}
-
-const changedMessage = '연결 상태가 바뀌었습니다. 최신 기기 기록을 확인하세요.'
+const failedMessage = '연결을 해제하지 못했습니다. 다시 시도하세요.'
+const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
+const changedMessage = '그사이 PC 연결이 바뀌어 해제하지 않았습니다. 기기 기록을 다시 확인하세요.'
 
 function Time({ value }: { value: string | null }) {
   return value ? <time dateTime={value}>{formatDateTime(value)}</time> : unknownValue
 }
 
-export function DeviceHistory({ view }: { view: EnvironmentView }) {
+export function DeviceHistory({
+  view,
+  returned,
+  onReopen,
+}: {
+  view: EnvironmentView
+  /** 해제 창을 연 채 세션이 끝났다가 로그인하고 돌아왔다. */
+  returned: boolean
+  onReopen: () => void
+}) {
   // 연결 상태 카드가 말하는 세대의 PC는 해제해도 윗줄에 남는다.
   const current = view.history.find((device) => device.generation === view.generation)
   const previous = view.history
@@ -50,7 +52,7 @@ export function DeviceHistory({ view }: { view: EnvironmentView }) {
           {current.name} · 연결 시각 <Time value={current.approvedAt} />
         </p>
       )}
-      <Disconnect view={view} device={current} fallback={heading} />
+      <Disconnect view={view} device={current} fallback={heading} returned={returned} onReopen={onReopen} />
       {previous.length === 0 ? (
         <p className="text-muted-foreground text-sm leading-5">이전 기기가 없습니다.</p>
       ) : (
@@ -114,19 +116,19 @@ function Disconnect({
   view,
   device,
   fallback,
+  returned,
+  onReopen,
 }: {
   view: EnvironmentView
   device: Device | undefined
+  returned: boolean
+  onReopen: () => void
   /** 창을 닫은 뒤 버튼도 결과 안내도 없으면 초점을 둔다. */
   fallback: RefObject<HTMLHeadingElement | null>
 }) {
   const { userId, reloadSession } = useEnvironment()
   const { writeBlocked, describedBy } = useServerConnection()
   const { send, reread, stale } = useSettingsWrite()
-  const navigate = useNavigate()
-  const leftBy = useRouterState({ select: (state) => state.location.state.disconnectingBy })
-  // 창을 연 채 세션이 끝나 로그인하고 돌아왔다. 대신 해제하지 않고 다시 누르게 한다.
-  const [returned, setReturned] = useState(() => leftBy === userId)
   // 창에 보이는 PC다. 열어 둔 사이 조회가 바뀌어도 사용자가 확인한 PC와 세대로 보낸다.
   const [target, setTarget] = useState<Device | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -138,34 +140,35 @@ function Disconnect({
   const cancel = useRef<HTMLButtonElement>(null)
   const focusResult = useRef(false)
   const impactId = useId()
+  const openRef = useRef(false)
 
   const disconnected = view.connection === 'disconnected' || revoked === device?.generation
   const canDisconnect = !disconnected && device?.canDisconnect === true
 
+  // 대신 해제하지 않고 다시 누르게 한다.
   useEffect(() => {
     if (returned) trigger.current?.focus()
   }, [returned])
 
-  function remember(disconnectingBy: string | undefined) {
-    void navigate({
-      to: '.',
-      replace: true,
-      resetScroll: false,
-      state: (state) => ({ ...state, disconnectingBy }),
-    })
-  }
+  // 창이 열린 채 화면이 내려갔고 서버가 이 탭의 세션을 끝냈다고 답한 뒤면, 로그인하고 돌아온 화면이 알린다.
+  useEffect(
+    () => () => {
+      if (openRef.current && tabUser() === null) noteInterruptedDisconnect(userId)
+    },
+    [userId],
+  )
 
   function open(shown: Device) {
-    setReturned(false)
+    onReopen()
     setProblem(null)
+    openRef.current = true
     setTarget(shown)
-    remember(userId)
   }
 
   function close(to: 'trigger' | 'result' = 'trigger') {
+    openRef.current = false
     focusResult.current = to === 'result'
     setTarget(null)
-    remember(undefined)
   }
 
   async function disconnect() {
@@ -180,6 +183,8 @@ function Disconnect({
     const { deviceId, generation } = target
     try {
       await send(['revoke', deviceId, generation], () => revokeDevice({ deviceId, expectedGeneration: generation }))
+      // 해제했으므로 다시 누를 것이 없다.
+      openRef.current = false
       await reread()
       if (stale()) return close()
       setRevoked(generation)
@@ -187,6 +192,8 @@ function Disconnect({
     } catch (error) {
       if (stale()) return close()
       if (isSessionFailure(error)) {
+        // 로그인 화면으로 바뀌지 않으면 창에 남는다.
+        setProblem(loginLostMessage)
         await reloadSession().catch(() => null)
         return
       }
@@ -197,7 +204,7 @@ function Disconnect({
         toast(changedMessage)
         return
       }
-      setProblem(code === 'WRONG_OWNER' ? writeProblem(code) : actionFailedMessage)
+      setProblem(code === 'WRONG_OWNER' ? loginLostMessage : failedMessage)
     } finally {
       sending.current = false
       setSaving(false)
@@ -206,16 +213,16 @@ function Disconnect({
 
   return (
     <>
-      {disconnected && (
-        <p ref={result} role="status" tabIndex={-1} className="text-sm leading-5">
-          <strong className="font-semibold">연결 해제 완료</strong>
+      {disconnected && device && (
+        <p ref={result} role="status" tabIndex={-1} className="text-sm leading-5 [overflow-wrap:anywhere]">
+          <strong className="font-semibold">{device.name}의 연결을 해제했습니다.</strong>
         </p>
       )}
       {canDisconnect && (
         <div className="flex flex-col items-start gap-2">
           {returned && (
             <p role="status" className="text-sm leading-5">
-              로그인 확인됨
+              아직 연결을 해제하지 않았습니다. 계속하려면 「연결 해제」를 다시 누르세요.
             </p>
           )}
           <Button
@@ -256,8 +263,8 @@ function Disconnect({
               <ConnectionNotice id={confirmNoticeId} className="m-0" />
               {problem && <p role="alert">{problem}</p>}
               <div id={impactId} className="flex flex-col gap-3">
-                <p>이 PC는 새 작업을 받지 못하며 설정 변경도 차단됩니다.</p>
-                <p>다시 쓰려면 이 PC에서 새로 연결하세요.</p>
+                <p>해제하면 새 작업을 시작할 수 없고, 프로바이더와 Agent 프로필 설정도 바꿀 수 없습니다.</p>
+                <p className="[overflow-wrap:anywhere]">다시 쓰려면 {target.name}에서 새로 연결하세요.</p>
               </div>
             </DialogBody>
             <DialogFooter>
