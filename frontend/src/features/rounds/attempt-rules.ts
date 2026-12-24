@@ -1,7 +1,14 @@
 // 시도의 상태 이름, 대기 사유, 판정 없이 끝난 사유를 문장으로 옮긴다.
 // 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다. 표에 없는 값이 와도 문장을 비울 뿐이다.
 import type { Attempt, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
-import { effortName, type EnvironmentLink, providerLabels } from '@/domain/environment'
+import {
+  effortName,
+  type EnvironmentLink,
+  helpLink,
+  profilesLink,
+  providerLabels,
+  providersLink,
+} from '@/domain/environment'
 
 import { objectParticle } from './run-rules'
 
@@ -37,21 +44,12 @@ export function stepCounts(steps: Step[]) {
     .join(' · ')
 }
 
-const help = (hash: string): EnvironmentLink => ({ to: 'help', hash, label: '도움말 보기' })
 const environmentLink: EnvironmentLink = { to: 'environment', label: '실행 환경 보기' }
 
 type Profile = RunDetail['profiles']['tc']
 
-const providers = (profile: Profile): EnvironmentLink => ({
-  to: 'providers',
-  provider: profile.provider,
-  label: '프로바이더 열기',
-})
-const profiles = (profile: Profile): EnvironmentLink => ({
-  to: 'profiles',
-  profile: profile.profileId,
-  label: 'Agent 프로필 열기',
-})
+const providers = (profile: Profile) => providersLink(profile.provider)
+const profiles = (profile: Profile) => profilesLink(profile.profileId)
 
 interface Cause {
   /** TC를 시작하지 않은 것이 확실하다. */
@@ -69,7 +67,7 @@ const causes: Partial<Record<RunAbortCause, Cause>> = {
     neverStarted: true,
     what: () => 'PC가 실행 요청을 거절했습니다.',
     first: () => 'PC의 실행 환경이 최신인지 확인한 뒤',
-    link: () => help('s-update'),
+    link: () => helpLink('s-update'),
   },
   not_permitted: { neverStarted: true, what: () => '실행 권한이나 회차 상태가 바뀌어 시작하지 않았습니다.' },
   grant_lost: {
@@ -234,13 +232,13 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | nul
       return {
         what: `${environmentOf}에 문제가 있습니다.`,
         start: '도움말을 보고 문제를 해결하면 시작합니다.',
-        link: help('isolation'),
+        link: helpLink('isolation'),
       }
     case 'isolation_unknown':
       return {
         what: `${environmentOf} 상태를 확인하지 못했습니다.`,
         start: '도움말에서 해결 방법을 확인하세요. 상태가 확인되면 시작합니다.',
-        link: help('isolation-unknown'),
+        link: helpLink('isolation-unknown'),
       }
     case 'provider_not_installed':
       return {

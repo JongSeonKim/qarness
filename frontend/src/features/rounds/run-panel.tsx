@@ -6,7 +6,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, use
 import { runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { effortName, hostLabel, osLabel, providerLabels } from '@/domain/environment'
+import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
 import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -433,7 +433,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
               </>
             )}
             다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.
-            {link(mine ? { to: 'help', hash: 'offline', label: '도움말 보기' } : null)}
+            {link(mine ? helpLink('offline') : null)}
           </p>
         </Alert>
       )
