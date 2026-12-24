@@ -1315,3 +1315,50 @@ async def test_settled_answers_remove_the_remaining_temp_file(
     assert repeated['body'] == {'artifact_id': 's2-t', 'upload_id': 'UP2', 'state': 'complete'}
     assert not uploads.matches(key('s2-t'), round_no=1, upload_id='UP2')
     assert _temp_files(app) == []
+
+
+async def test_cancelled_begins_release_their_temp_slots(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Remove the temp file of a cancelled begin so it does not hold one of the four upload slots."""
+    _, given = await _granted(person, project)
+    artifacts_list = ['s1-1', 's1-2', 's1-t', 's2-1', 's2-2']
+    assert (await _send(person, 'tasks.result', _result_with(given, artifacts_list)))['ok'] is True
+    uploads = app.state.evidence_uploads
+    original_begin = uploads.begin
+    for number, artifact_id in enumerate(artifacts_list[:4], start=1):
+        started = threading.Event()
+        release = threading.Event()
+
+        def delayed_begin(
+            key: tuple[UUID, int, str],
+            *,
+            _started: threading.Event = started,
+            _release: threading.Event = release,
+            **kwargs: object,
+        ) -> bool:
+            _started.set()
+            if not _release.wait(5):
+                raise OSError('test did not release the begin')
+            return original_begin(key, **kwargs)
+
+        monkeypatch.setattr(uploads, 'begin', delayed_begin)
+        task = asyncio.create_task(
+            _begin(person, given, artifact_id, _data(given, artifact_id), upload_id=f'UP{number}')
+        )
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert _temp_files(app) == []
+    async with isolated_db() as db:
+        rows = await _artifact_rows(db)
+    assert [row['state'] for row in rows if row['artifact_id'] in artifacts_list[:4]] == ['declared'] * 4
+    fifth = await _begin(person, given, 's2-2', _data(given, 's2-2'), upload_id='UP5')
+    assert fifth['ok'] is True, fifth
+    assert fifth['body'] == {'artifact_id': 's2-2', 'upload_id': 'UP5', 'state': 'uploading'}

@@ -20,6 +20,7 @@ from backend.app.execution.service.launches import Changes, Key, RoundChange
 from backend.common.daemon_contract import EVIDENCE_LOOKUP_LOCK_TIMEOUT_MS
 from backend.common.log import log
 from backend.core import storage
+from backend.database.rollback_cleanup import undo_if_rolled_back
 from backend.utils.concurrency import run_to_completion
 
 if TYPE_CHECKING:
@@ -80,6 +81,15 @@ def _upload_state(artifact_id: str, upload_id: str | None, state: str) -> dict[s
 def _declared(spec: dict[str, object]) -> dict[str, str]:
     entries = cast('list[dict[str, object]]', spec.get('artifacts', []))
     return {str(entry['artifact_id']): str(entry['path']) for entry in entries}
+
+
+def _discard_upload_round(
+    uploads: EvidenceUploads,
+    upload_key: tuple[UUID, int, str],
+    round_no: int,
+    upload_id: str,
+) -> None:
+    uploads.discard(upload_key, round_no=round_no, upload_id=upload_id)
 
 
 async def _discard_temp(
@@ -192,6 +202,7 @@ async def begin(
             return Outcome(body=_upload_state(artifact_id, upload_id, 'uploading'))
         return Outcome(error='conflict')
     round_no = (row.upload_round or 0) + 1
+    undo_if_rolled_back(db, lambda: _discard_upload_round(uploads, upload_key, round_no, upload_id))
     if not await run_to_completion(
         asyncio.to_thread(
             uploads.begin,
