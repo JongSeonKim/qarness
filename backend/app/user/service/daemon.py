@@ -1067,11 +1067,6 @@ async def retire_for_disabled_account(db: AsyncSession, owner_id: UUID) -> daemo
     return daemon_domain.RetiredDevice(device_id=active.device_id, retired_at=now)
 
 
-async def registration_retired(db: AsyncSession, owner_id: UUID, epoch: int) -> bool:
-    registration = await daemon_crud.read_registration(db, owner_id, epoch)
-    return registration is None or registration.retired_at is not None
-
-
 def new_session_secret() -> str:
     """Create an unpredictable control session identifier."""
     return daemon_domain.new_secret()

@@ -772,64 +772,38 @@ async def test_invalid_session_id_surrogate_returns_invalid_request_without_echo
     assert 'session_id' not in data
 
 
-async def _retire_elsewhere(sessions: async_sessionmaker[AsyncSession], owner_id: UUID, reason: str) -> None:
-    """End the registration as another server process would, without telling this one."""
-    async with sessions.begin() as db:
-        registration = await db.get_one(DaemonRegistration, (owner_id, 8))
-        registration.retired_at = _START
-        registration.retire_reason = reason
+async def _control_records(sessions: async_sessionmaker[AsyncSession], owner_id: UUID) -> list[object]:
+    """Read what a control request of generation 8 could change."""
+    async with sessions() as db:
+        rows = [await db.get(model, (owner_id, 8)) for model in (DaemonRegistration, DaemonSession, DaemonObservation)]
+        return [row and {column.key: getattr(row, column.key) for column in row.__table__.columns} for row in rows]
 
 
 @pytest.mark.parametrize('reason', ['replaced', 'revoked'])
-async def test_open_websocket_of_an_ended_registration_is_closed(
+@pytest.mark.parametrize('transport', ['wss', 'https'])
+async def test_next_request_of_an_ended_registration_is_stale_and_changes_nothing(
+    transport: Literal['https', 'wss'],
     reason: str,
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Close an idle connection, and refuse the reconnection with the reason the PC acts on."""
-    monkeypatch.setattr('backend.app.daemon.api.v1.control.CONTROL_RETIREMENT_CHECK_SECONDS', 0.05)
-    await _seed_registration(isolated_db, administrator)
-    headers = {'Authorization': f'Bearer {_TOKEN}'}
-    with worker_console_app.borrow() as app:
-        ws = await WebSocketClient.connect(app, headers=headers)
-        assert isinstance(ws, WebSocketClient)
-        async with ws:
-            hello = await ws.request(_hello_payload('registration-browser.json', 'hello'))
-            assert isinstance(hello, dict)
-            assert hello['ok'] is True
-
-            await _retire_elsewhere(isolated_db, administrator, reason)
-
-            assert (await ws.closed_by_server()).code == 1000
-        rejected = await WebSocketClient.connect(app, headers=headers)
-    assert isinstance(rejected, WebSocketRejected)
-    assert rejected.status == 401
-    assert rejected.json() == {'error': {'code': 'stale_epoch', 'retryable': False}}
-
-
-@pytest.mark.parametrize('transport', ['wss', 'https'])
-async def test_replaced_example_refuses_the_old_generations_heartbeat(
-    transport: Literal['https', 'wss'],
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    worker_console_app: WorkerConsoleApp,
-    clock: list[datetime],
-) -> None:
-    """Answer the registration-replaced example's old heartbeat without recording that the PC is alive."""
+    """A PC whose registration ended learns it from its next request, over a connection that was already open."""
     await _seed_registration(isolated_db, administrator)
     steps = {step['id']: step for step in _fixture('registration-replaced.json')['steps']}
     async with _control(worker_console_app, transport, _TOKEN) as control:
         _, hello = await control.send(steps['hello']['request'])
         session_id = hello['body']['session_id']
-        await _retire_elsewhere(isolated_db, administrator, 'replaced')
+        # Written straight to the database, so nothing tells the serving process.
+        async with isolated_db.begin() as db:
+            registration = await db.get_one(DaemonRegistration, (administrator, 8))
+            registration.retired_at = _START
+            registration.retire_reason = reason
+        before = await _control_records(isolated_db, administrator)
 
         status, answer = await control.send(steps['old-beat']['request'] | {'session_id': session_id})
 
-    assert status == 200
-    assert answer == steps['old-beat']['response'] | {'session_id': session_id}
-    async with isolated_db() as db:
-        assert await db.get(DaemonObservation, (administrator, 8)) is None
-        assert (await db.get_one(DaemonSession, (administrator, 8))).closed_at is None
+        assert status == 200
+        assert answer == steps['old-beat']['response'] | {'session_id': session_id}
+        assert await _control_records(isolated_db, administrator) == before

@@ -19,7 +19,7 @@ qarness-mock-daemon --version
   교환이 성공할 때 일어납니다. 프로필마다 다른 PC로 보이므로 한 Mac에서 두 프로필로
   교체를 시험합니다.
 - `run`이 `stale_epoch`를 받거나 `--resume`이 `revoked`를 받으면 저장한 자격을 지웁니다.
-  서버가 교체·해제된 연결을 닫으면 다시 연결하면서 `stale_epoch`를 받습니다.
+  교체·해제된 PC의 `run`은 다음 요청(늦어도 다음 신호)에서 `stale_epoch`를 받습니다.
 - `--device-code`는 `/v1/auth/device`에서 받은 검증 주소와 사용자 코드를 터미널에
   보이고, 기기 코드 원문으로 토큰을 폴링합니다. 폴링 간격은 응답의 `interval`에서
   시작해 `slow_down`마다 5초 늘립니다. `--resume`은 저장한 등록을

@@ -154,14 +154,6 @@ class WebSocketClient:
             return WebSocketClosed(message['code'])
         return WebSocketClosed(1006)
 
-    async def closed_by_server(self) -> WebSocketClosed:
-        """Wait, without sending anything, for the app to close the connection."""
-        message = await self._next()
-        assert message['type'] == 'websocket.close', message
-        self._closed = True
-        await self._finish()
-        return WebSocketClosed(message['code'])
-
     def bearer_headers(self, token: str) -> dict[str, str]:
         return {'Authorization': f'Bearer {token}'}
 
