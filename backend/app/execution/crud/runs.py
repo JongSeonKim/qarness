@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, func, or_, select
 
+from backend.app.execution.domain.runs import OPEN_STATUSES
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, ModelObservation
 from backend.app.execution.model.rounds import RoundCase
@@ -11,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
     from uuid import UUID
 
-    from sqlalchemy import Row
+    from sqlalchemy import Row, ScalarSelect
 
     from backend.database import AsyncSession
 
@@ -149,13 +150,8 @@ async def shown_offer(db: AsyncSession, job_id: UUID) -> Assignment | None:
     )
 
 
-async def waiting_count(db: AsyncSession, requester_id: UUID) -> int:
-    query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == 'waiting')
-    return await db.scalar(query) or 0
-
-
-async def running_count(db: AsyncSession, requester_id: UUID) -> int:
-    query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == 'running')
+async def count_runs(db: AsyncSession, requester_id: UUID, status: str) -> int:
+    query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == status)
     return await db.scalar(query) or 0
 
 
@@ -165,7 +161,7 @@ async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles
         select(Run.id)
         .join(RunProfile, RunProfile.run_id == Run.id)
         .where(
-            Run.status.in_(('waiting', 'running')),
+            Run.status.in_(OPEN_STATUSES),
             RunProfile.owner_id == owner_id,
             RunProfile.role.in_(roles),
             RunProfile.snapshot['provider'].astext == provider,
@@ -177,24 +173,21 @@ async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles
 
 async def step_results(db: AsyncSession, run_id: UUID, job_id: UUID) -> Sequence[Row]:
     """What is kept of each step of the run, with the counts of its quarantined and missing files."""
-    quarantined = (
-        select(func.count())
-        .select_from(Artifact)
-        .where(Artifact.job_id == job_id, Artifact.step_id == RunStep.step_id, Artifact.state == 'quarantined')
-        .scalar_subquery()
-    )
-    missing = (
-        select(func.count())
-        .select_from(Artifact)
-        .where(Artifact.job_id == job_id, Artifact.step_id == RunStep.step_id, Artifact.state == 'missing')
-        .scalar_subquery()
-    )
+
+    def files(state: str) -> ScalarSelect:
+        return (
+            select(func.count())
+            .select_from(Artifact)
+            .where(Artifact.job_id == job_id, Artifact.step_id == RunStep.step_id, Artifact.state == state)
+            .scalar_subquery()
+        )
+
     query = select(
         RunStep.step_id,
         RunStep.result,
         RunStep.criteria_version,
-        quarantined.label('quarantined'),
-        missing.label('missing'),
+        files('quarantined').label('quarantined'),
+        files('missing').label('missing'),
     ).where(RunStep.run_id == run_id)
     return (await db.execute(query)).all()
 

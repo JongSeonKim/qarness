@@ -18,7 +18,6 @@ from backend.app.execution.domain import results as rules
 from backend.app.execution.domain.results import Output as Output  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.results import Step as Step
 from backend.app.execution.model import results as result_model
-from backend.app.execution.model import runs as run_model
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -127,8 +126,7 @@ async def _conclude(db: AsyncSession, ran: Ran, judgment: rules.Judgment, *, now
         )
         return Taken(version, ended=True, judged=Judged(ran.run_id, ran.requester_id, seal_hash))
     assert judgment.cause is not None
-    version = await launches_crud.end_run(db, ran.run_id, now)
-    await launches_crud.insert_closure(db, run_model.Closure(run_id=ran.run_id, at=now, cause=judgment.cause))
+    version = await launches_crud.abort_run(db, ran.run_id, cause=judgment.cause, now=now)
     return Taken(version, ended=True, judged=None)
 
 

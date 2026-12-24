@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 # Stopping, cleanup and review are not recorded yet. Until they are, the fields that say them carry the values the
 # contract sends before that.
 _NO_CLEANUP = '정리 기록은 아직 사용할 수 없습니다.'
-_OPEN = ('waiting', 'running')
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +83,7 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
     record = await runs.read_record(db, item.run_id)
     offer = record.offer
     # The PC of a run that has ended is not followed any more.
-    link = reading.links.get(item.requester_id) if offer is not None and item.status in _OPEN else None
+    link = reading.links.get(item.requester_id) if offer is not None and item.status in runs.OPEN_STATUSES else None
     detail = RunDetail(
         attempt=attempt,
         tc_revision=record.tc_revision,
@@ -140,7 +139,7 @@ async def read(
     """
     selected = next((item for items in found.values() for item in items if item.run_id == run_id), None)
     followed = {item.requester_id for items in found.values() for item in items if item.status == 'waiting'}
-    if selected is not None and selected.status in _OPEN:
+    if selected is not None and selected.status in runs.OPEN_STATUSES:
         followed.add(selected.requester_id)
     reading = _Reading(emails, await user_daemon.read_links(db, followed, now=now) if followed else {})
     attempts = {tc: [_attempt(item, reading) for item in items] for tc, items in found.items()}

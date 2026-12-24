@@ -12,6 +12,7 @@ from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import runs as runs_crud
 from backend.app.execution.domain import evidence, job_spec, results
 from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[typing-only-first-party-import]
+from backend.app.execution.domain.runs import OPEN_STATUSES as OPEN_STATUSES
 from backend.app.execution.domain.runs import Latest as Latest
 from backend.app.execution.domain.runs import next_attempt as next_attempt
 from backend.app.execution.model import runs as run_model
