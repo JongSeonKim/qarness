@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type {
   Attempt,
@@ -20,6 +20,7 @@ import type {
 } from '@/api/schema.gen'
 import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { connectedEnvironment } from '@/test/environment'
+import { holdRequest } from '@/test/hold-response'
 
 const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
@@ -386,14 +387,16 @@ test.each([
   },
 )
 
-test('실행 상세가 회차보다 먼저 404를 받으면 실행 버튼과 막힌 이유를 숨기고 회차를 바로 다시 읽는다', async () => {
+test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거절 안내는 상세 자리에만 남긴다', async () => {
   let roundReads = 0
+  let runReads = 0
   server.use(
     http.get('*/api/v1/console/me/daemon', () => HttpResponse.json({ ...connectedEnvironment, profiles: [builtin] })),
     http.get(path + '/execution-view', ({ request }): Response => {
       const query = new URL(request.url).searchParams
       const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
       if (screenName === 'S7') {
+        runReads += 1
         return HttpResponse.json<ContractError>(
           { code: 'NOT_FOUND', reason: 'NOT_FOUND', retryable: false },
           { status: 404 },
@@ -408,11 +411,25 @@ test('실행 상세가 회차보다 먼저 404를 받으면 실행 버튼과 막
     }),
   )
   show(address)
-  expect(await within(await panel()).findByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible()
+  await waitFor(() => expect(roundReads).toBeGreaterThan(1))
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible(),
+  )
   expect(within(await panel()).getByText('중단')).toBeVisible()
   expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument()
   expect(document.getElementById('run-panel-block')).toBeNull()
-  await waitFor(() => expect(roundReads).toBeGreaterThan(1))
+
+  // 다시 읽기가 되풀이되지 않고, 상세가 또 거절돼도 회차를 다시 가리지 않는다.
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  await settle()
+  const link = name()
+  const [roundsRead, runsRead] = [roundReads, runReads]
+  await settle()
+  expect([roundReads, runReads]).toEqual([roundsRead, runsRead])
+  refocus()
+  await waitFor(() => expect(runReads).toBeGreaterThan(runsRead))
+  await settle()
+  expect(link).toBeInTheDocument()
 })
 
 test.each([
@@ -698,4 +715,209 @@ test('올리는 파일 수를 모를 때는 개수를 빼고 결과를 받은 �
     expect(within(await panel()).getByText('실행이 끝나 증거 파일을 올리고 있습니다.')).toBeVisible(),
   )
   expect(within(await panel()).queryByText(/증거 파일 \d+개/)).not.toBeInTheDocument()
+})
+
+const evidence = (id: string, mediaType: 'image/png' | 'text/plain' = 'text/plain'): Step['evidence'][number] => ({
+  evidenceId: id,
+  name: mediaType === 'image/png' ? 's1-1.png' : 's1-t.txt',
+  mediaType,
+  registeredAt: item.updatedAt,
+  bytes: 4,
+  sha256: '0'.repeat(64),
+})
+const recorded = () => attempt({ status: 'recorded', verdict: 'FAIL', startedAt: '2026-12-24T05:03:00Z' })
+const withFiles = (...files: Step['evidence']): Partial<RunDetail> => ({
+  steps: [step(1, '주문 조회', { outcome: 'failed', observation: '다르다', evidence: files })],
+})
+const originals = '*/api/v1/console/runs/:runId/evidence/:evidenceId'
+const text = (body: string) => new HttpResponse(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+const refused = (status: number, code: ContractError['code']) =>
+  HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status })
+const viewer = () => screen.findByRole('dialog')
+
+describe('증거 창', () => {
+  let made: string[]
+  let revoked: string[]
+  beforeEach(() => {
+    made = []
+    revoked = []
+    // jsdom에는 객체 주소가 없다.
+    Object.assign(URL, {
+      createObjectURL: () => {
+        made.push(`blob:${made.length + 1}`)
+        return made.at(-1)!
+      },
+      revokeObjectURL: (url: string) => revoked.push(url),
+    })
+  })
+  afterEach(() => {
+    Reflect.deleteProperty(URL, 'createObjectURL')
+    Reflect.deleteProperty(URL, 'revokeObjectURL')
+  })
+
+  test('닫은 창의 늦은 응답은 다른 파일의 창에 보이지 않고 객체 주소를 만들지 않는다', async () => {
+    serve([recorded()], withFiles(evidence('slow'), evidence('fast', 'image/png')))
+    const held = holdRequest()
+    let aborted = false
+    server.use(
+      http.get(originals, async ({ params, request }) => {
+        if (params.evidenceId === 'fast') return text('두 번째')
+        request.signal.addEventListener('abort', () => (aborted = true))
+        await held.waitForRelease()
+        return text('첫 번째')
+      }),
+    )
+    const page = show(address + '&tab=evidence')
+    await page.input.click(await screen.findByRole('button', { name: '1단계 텍스트' }))
+    await held.started
+    await page.input.click(within(await viewer()).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(aborted).toBe(true))
+
+    await page.input.click(screen.getByRole('button', { name: '1단계 이미지' }))
+    const shown = await viewer()
+    await waitFor(() => expect(within(shown).getByRole('img')).toHaveAttribute('src', 'blob:1'))
+    await act(async () => {
+      held.release()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(within(shown).queryByText('첫 번째')).not.toBeInTheDocument()
+    expect(made).toEqual(['blob:1'])
+  })
+
+  test('받은 파일을 내려받기에도 쓰고, 창을 닫으면 객체 주소를 해제하고 연 버튼으로 돌아간다', async () => {
+    serve([recorded()], withFiles(evidence('log')))
+    let reads = 0
+    server.use(
+      http.get(originals, () => {
+        reads += 1
+        return text('<b>원문</b>')
+      }),
+    )
+    const page = show(address + '&tab=evidence')
+    const opener = await screen.findByRole('button', { name: '1단계 텍스트' })
+    await page.input.click(opener)
+    const shown = await viewer()
+    expect(await within(shown).findByText('<b>원문</b>')).toBeVisible()
+    const download = within(shown).getByRole('link', { name: '내려받기' })
+    expect(download).toHaveAttribute('href', 'blob:1')
+    expect(download).toHaveAttribute('download', 's1-t.txt')
+    // StrictMode는 처음 요청을 한 번 취소하고 다시 보낸다.
+    const first = reads
+    expect(revoked).toEqual([])
+    await page.input.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(revoked).toEqual(['blob:1'])
+    expect(reads).toBe(first)
+    await waitFor(() => expect(opener).toHaveFocus())
+    expect(screen.getByRole('region', { name: '실행 상세' })).toBeVisible()
+  })
+
+  test('5초마다 다시 읽어 값이 바뀌어도 연 창을 두고 파일을 다시 받지 않는다', async () => {
+    const state = serve([recorded()], { ...withFiles(evidence('log')), verdictReason: '처음 이유' })
+    let reads = 0
+    server.use(
+      http.get(originals, () => {
+        reads += 1
+        return text('원문')
+      }),
+    )
+    const page = show(address + '&tab=evidence')
+    await page.input.click(await screen.findByRole('button', { name: '1단계 텍스트' }))
+    const shown = await viewer()
+    const content = await within(shown).findByText('원문')
+    const first = reads
+
+    state.details = { ...state.details, verdictReason: '바뀐 이유' }
+    refocus()
+    await waitFor(() => expect(screen.getByText('바뀐 이유')).toBeInTheDocument())
+    expect(content).toBeInTheDocument()
+    expect(reads).toBe(first)
+    expect(revoked).toEqual([])
+  })
+
+  test('다시 시도하면 본문에 초점을 두고, 다시 실패하면 「다시 시도」로 옮긴다', async () => {
+    serve([recorded()], withFiles(evidence('log')))
+    const held = holdRequest()
+    let retried = false
+    server.use(
+      http.get(originals, async () => {
+        if (retried) await held.waitForRelease()
+        return refused(503, 'STORAGE_UNAVAILABLE')
+      }),
+    )
+    const page = show(address + '&tab=evidence')
+    await page.input.click(await screen.findByRole('button', { name: '1단계 텍스트' }))
+    const shown = await viewer()
+    const retry = await within(shown).findByRole('button', { name: '다시 시도' })
+    expect(within(shown).getByRole('button', { name: '내려받기' })).toBeDisabled()
+
+    retried = true
+    await page.input.click(retry)
+    await held.started
+    expect(within(shown).getByRole('region', { name: '1단계 텍스트 내용' })).toHaveFocus()
+    held.release()
+    await waitFor(() => expect(within(shown).getByRole('button', { name: '다시 시도' })).toHaveFocus())
+  })
+
+  test.each([
+    [403, 'FORBIDDEN'],
+    [404, 'NOT_FOUND'],
+  ] as const)('원본 조회가 %i이면 창을 닫고 실행 상세를 다시 읽어, 거절되면 값을 지운다', async (status, code) => {
+    serve([recorded()], { ...withFiles(evidence('log')), verdictReason: '지워질 이유' })
+    server.use(
+      http.get(originals, () => {
+        server.use(http.get(path + '/execution-view', () => refused(status, code)))
+        return refused(status, code)
+      }),
+    )
+    const page = show(address + '&tab=evidence')
+    await page.input.click(await screen.findByRole('button', { name: '1단계 텍스트' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('지워질 이유')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'QA-001 로그인 검사' })).not.toBeInTheDocument())
+    expect(made).toEqual([])
+  })
+})
+
+test('판정 아래 건수는 모든 단계의 격리와 누락을 합치고, 받은 파일이 없어도 저장된 증거가 없다고 하지 않는다', async () => {
+  serve([recorded()], {
+    steps: [
+      step(1, '주문 조회', { outcome: 'failed', observation: '', quarantinedCount: 2, missingCount: 0 }),
+      step(2, '응답 확인', { outcome: 'failed', observation: '', quarantinedCount: 0, missingCount: 3 }),
+    ],
+  })
+  show(address + '&tab=evidence')
+  const region = await panel()
+  expect(await within(region).findByText(/^증거 파일 5개를 볼 수 없습니다/)).toBeVisible()
+  expect(within(region).getAllByText(/비밀값이 들어 있을 수 있어/)).toHaveLength(2)
+  expect(within(region).getByText('서버가 PC에서 파일 3개를 받지 못했습니다.')).toBeVisible()
+  expect(within(region).queryByText('저장된 증거가 없습니다.')).not.toBeInTheDocument()
+})
+
+test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회차의 값을 가리고, 읽으면 다시 보인다', async () => {
+  serve([recorded()], { verdictReason: '가려질 이유' })
+  show(address)
+  expect(await screen.findByText('가려질 이유')).toBeVisible()
+
+  let readable = false
+  let failed = 0
+  server.use(
+    http.get(path + '/execution-view', ({ request }) => {
+      if (new URL(request.url).searchParams.get('screen') === 'S7') return refused(403, 'FORBIDDEN')
+      if (readable) return undefined
+      failed += 1
+      return refused(503, 'UNAVAILABLE')
+    }),
+  )
+  refocus()
+  await waitFor(() => expect(screen.queryByText('가려질 이유')).not.toBeInTheDocument())
+  await waitFor(() => expect(failed).toBeGreaterThan(0))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(screen.getByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+  expect(screen.queryByRole('link', { name: 'QA-001 로그인 검사' })).not.toBeInTheDocument()
+  expect(screen.queryByText(user.email, { exact: false, selector: 'td, span' })).not.toBeInTheDocument()
+
+  readable = true
+  refocus()
+  expect(await screen.findByRole('link', { name: 'QA-001 로그인 검사' })).toBeVisible()
 })

@@ -113,13 +113,13 @@ export function isSessionFailure(error: unknown) {
   )
 }
 
-export async function consoleRequest<T>(
+async function send(
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,
-): Promise<T> {
+): Promise<Response> {
   const headers = new Headers()
   if (body) headers.set('Content-Type', 'application/json')
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
@@ -159,8 +159,24 @@ export async function consoleRequest<T>(
       typeof error?.code === 'string',
     )
   }
+  return response
+}
 
+export async function consoleRequest<T>(
+  path: string,
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  body?: object,
+  signal?: AbortSignal,
+  idempotencyKey?: string,
+): Promise<T> {
+  const response = await send(path, method, body, signal, idempotencyKey)
   return (response.status === 204 ? undefined : await response.json()) as T
+}
+
+/** 파일 원본을 읽는다. 세션과 실패는 JSON 조회와 같게 처리한다. */
+export async function consoleFile(path: string, signal: AbortSignal) {
+  const response = await send(path, 'GET', undefined, signal)
+  return response.blob()
 }
 
 export async function login(input: Login) {

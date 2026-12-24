@@ -183,7 +183,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
 export function RoundDetail({ user, project, no, id, run }: Scope & { no: string; id?: string; run?: boolean }) {
   const config = detail(user, project.id, no, id)
   const query = useQuery(config)
-  const { blocked } = useAccessBlocked(config.queryKey, query)
+  const { blocked, refusal: refused } = useAccessBlocked(config.queryKey, query)
   const [frozenId, setFrozenId] = useState<string>()
   const row = blocked ? undefined : query.data
   const refusal = useRef<HTMLDivElement>(null)
@@ -197,7 +197,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
   }, [blocked, openedRun, row?.roundId])
   const message = blocked ? (
     <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
-      <Refusal error={query.error} />
+      <Refusal error={refused} />
     </div>
   ) : query.isError ? (
     <Failure area="detail" retry={() => void query.refetch()} />
