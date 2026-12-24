@@ -1,3 +1,4 @@
+import { cn } from 'cn'
 import { useCallback, useEffect, useRef } from 'react'
 
 import { clockLabel } from '@/domain/environment'
@@ -6,8 +7,10 @@ import { Alert } from '@/ui/alert'
 import { formatDateTime } from '@/ui/date-time'
 import { lockedButtonClass } from '@/ui/form'
 
-/** 상단 막대 아래의 서버 연결 끊김 띠다. */
-export function ConnectionNotice() {
+/**
+ * 서버 연결 끊김 띠다. 상단 막대 아래에 두고, 열린 시트와 확인 창은 `id`를 달리해 안에도 둔다.
+ */
+export function ConnectionNotice({ id = connectionNoticeId, className }: { id?: string; className?: string }) {
   const { disconnected, reconnecting, asOf, retry } = useEnvironment()
   const leftFocus = useRef(false)
 
@@ -37,9 +40,9 @@ export function ConnectionNotice() {
     <Alert
       variant="warning"
       role="status"
-      className="mx-4 mt-3 flex w-auto shrink-0 flex-wrap items-center justify-between gap-x-4"
+      className={cn('mx-4 mt-3 flex w-auto shrink-0 flex-wrap items-center justify-between gap-x-4', className)}
     >
-      <p id={connectionNoticeId} className="font-semibold">
+      <p id={id} tabIndex={-1} className="font-semibold">
         {reconnecting ? (
           '서버에 다시 연결 중'
         ) : (

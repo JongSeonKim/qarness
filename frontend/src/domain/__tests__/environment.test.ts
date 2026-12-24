@@ -140,13 +140,14 @@ describe('역할 준비와 검토 보류', () => {
     expect(runVerdict(withReview('unknown')).link).toMatchObject({ to: 'help', hash: 'tc-unknown' })
   })
 
-  test('다시 로그인의 첫 신호를 기다리는 동안에는 앞선 확인 시각을 내놓지 않는다', () => {
+  test('다시 로그인의 첫 신호를 기다리는 동안에도 서버가 준 확인 시각을 보인다', () => {
     const view: EnvironmentView = {
       ...connected,
       connection: 'unconfirmed',
       pendingPairing: { kind: 'resume', phase: 'connecting' },
     }
-    expect(lastSeenLabel(view)).toBe('확인할 수 없음')
+    expect(lastSeenLabel(view)).toBe(lastSeenLabel(connected))
+    expect(lastSeenLabel({ ...view, lastSeenAt: null })).toBe('확인할 수 없음')
   })
 })
 

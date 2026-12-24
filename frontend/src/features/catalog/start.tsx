@@ -127,7 +127,10 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
         ? unknownValue
         : view.connection === 'connected'
           ? (setupNote(view) ?? unknownValue)
-          : 'PC 연결 필요'
+          : // 등록한 PC가 없거나 연결이 확인되지 않을 때만 연결을 말하고, 나머지는 「실행 환경」 줄과 같은 사유다.
+            none || view.connection === 'offline' || (view.connection === 'unconfirmed' && !view.pendingPairing)
+            ? 'PC 연결 필요'
+            : setupNote(view)
   const roundNote = blocked ?? waiting ?? (rounds.target ? null : noWrite)
   return (
     <section className="stack">

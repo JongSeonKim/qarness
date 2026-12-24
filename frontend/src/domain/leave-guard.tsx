@@ -4,7 +4,7 @@ import { useRef } from 'react'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 
-export function LeaveGuard({ dirty }: { dirty: boolean }) {
+export function LeaveGuard({ dirty, onStay }: { dirty: boolean; onStay?: () => void }) {
   const previous = useRef<HTMLElement | null>(null)
   const blocker = useBlocker({
     withResolver: true,
@@ -14,11 +14,16 @@ export function LeaveGuard({ dirty }: { dirty: boolean }) {
       current.pathname !== next.pathname || JSON.stringify(current.search) !== JSON.stringify(next.search),
   })
   if (blocker.status !== 'blocked') return null
+  const reset = blocker.reset
+  function stay() {
+    reset()
+    onStay?.()
+  }
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) blocker.reset()
+        if (!open) stay()
       }}
     >
       <DialogContent
@@ -35,7 +40,7 @@ export function LeaveGuard({ dirty }: { dirty: boolean }) {
           <DialogDescription>이 화면을 떠나면 저장하지 않은 편집이 사라집니다.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" onClick={blocker.reset}>
+          <Button variant="outline" onClick={stay}>
             머무르기
           </Button>
           <Button onClick={blocker.proceed}>떠나기</Button>

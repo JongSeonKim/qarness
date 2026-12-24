@@ -1,14 +1,15 @@
 // 실행 환경 응답을 화면의 문구·점 색·링크로 바꾸는 순수 함수다. 현황, 상단 칩, 홈이 같이 쓴다.
 // 서버가 판정한 사유를 그대로 옮기며 시각이나 다른 값으로 다시 판정하지 않는다.
 import type { EnvironmentView, SavedProfile, UnsetProfile } from '@/api/schema.gen'
+import { effortSupported, modelOptions, profileRoles } from '@/domain/model-options'
 import { formatDateTime } from '@/ui/date-time'
 
 export type EnvironmentTone = 'success' | 'warning' | 'danger' | 'neutral'
 
 export type EnvironmentLink =
   | { to: 'help'; hash: string; reason?: string; label: string }
-  | { to: 'providers'; label: string }
-  | { to: 'profiles'; label: string }
+  | { to: 'providers'; label: string; provider?: ProviderName }
+  | { to: 'profiles'; label: string; profile?: string }
 
 export interface EnvironmentState {
   label: string
@@ -21,12 +22,12 @@ export const newRunBlocked = '새 실행 불가'
 
 type TcReason = NonNullable<EnvironmentView['tcExecution']['reason']>
 type ReviewReadiness = NonNullable<SavedProfile['reviewReadiness']>
-type ProviderName = 'codex' | 'claude'
+export type ProviderName = 'codex' | 'claude'
 type Profile = SavedProfile | UnsetProfile
 
-const providerLabels: Record<ProviderName, string> = { codex: 'Codex CLI', claude: 'Claude Code' }
+export const providerLabels: Record<ProviderName, string> = { claude: 'Claude Code', codex: 'Codex CLI' }
 const roleObject = { 실행: '실행을', 검토: '검토를' }
-const effortLabels = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' }
+export const effortLabels = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' }
 const osLabels: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 
 export function connectionState(view: EnvironmentView): EnvironmentState {
@@ -142,6 +143,46 @@ function profileFault(
   }
 }
 
+/**
+ * 프로필 목록의 행에 덧붙이는 상태다. 서버의 판정만 옮기며, 연결과 점검이 확인되지 않으면 지원 여부를 말하지 않는다.
+ */
+export function profileStatus(view: EnvironmentView, profile: Profile): string | null {
+  if (!profile.value) return '모델 미선택'
+  if (profile.kind === 'review_default' && view.reviewHeld) return reviewHeldLabel
+  if (view.connection !== 'connected' || isolationProblem(view)) return null
+  const execution = profile.tcExecution
+  const reason =
+    profile.kind === 'review_default'
+      ? profile.reviewReadiness
+      : execution?.state === 'blocked'
+        ? execution.reason
+        : null
+  const role = profile.kind === 'review_default' ? '검토' : '실행'
+  switch (reason) {
+    case 'effort_unsupported':
+      return '추론 강도 미지원'
+    case 'role_unsupported':
+      return `${role} 미지원`
+    case 'model_unavailable': {
+      // 추가 프로필은 검토에만 쓸 수 있는 모델일 수 있다.
+      const { provider, model, reasoningEffort } = profile.value
+      const offered = modelOptions(view.providers[provider], profileRoles(profile.kind)).find(
+        (item) => item.id === model,
+      )
+      return offered && effortSupported(offered, reasoningEffort) ? `${role} 미지원` : '현재 사용 불가'
+    }
+    case 'provider_disabled':
+    case 'provider_not_installed':
+    case 'login_required':
+      return '현재 사용 불가'
+    case 'tc_unknown':
+    case 'unknown':
+      return '지원 상태 확인 중'
+    default:
+      return null
+  }
+}
+
 /** 현황의 「실행 기본」 칸이다. 연결과 점검이 확인되지 않으면 지원 여부를 말하지 않는다. */
 export function tcRoleLabel(view: EnvironmentView) {
   if (view.connection !== 'connected' || isolationProblem(view)) return unknownValue
@@ -173,8 +214,17 @@ const providerReasons = new Set<TcReason | ReviewReadiness>([
   'provider_not_installed',
   'login_required',
 ])
-const openProviders: EnvironmentLink = { to: 'providers', label: '프로바이더 열기' }
-const openProfiles: EnvironmentLink = { to: 'profiles', label: 'Agent 프로필 열기' }
+// 문제가 있는 항목의 시트를 바로 연다.
+const openProviders = (profile: Profile | undefined): EnvironmentLink => ({
+  to: 'providers',
+  label: '프로바이더 열기',
+  provider: profile?.value?.provider,
+})
+const openProfiles = (profile: Profile | undefined): EnvironmentLink => ({
+  to: 'profiles',
+  label: 'Agent 프로필 열기',
+  profile: profile?.profileId,
+})
 const help = (hash: string, label = '도움말 보기'): EnvironmentLink => ({ to: 'help', hash, label })
 
 function effortMessage(view: EnvironmentView) {
@@ -189,6 +239,7 @@ function blockedVerdict(
   view: EnvironmentView,
 ): { text: string; link: EnvironmentLink | null } {
   const cannot = (message: string) => `실행할 수 없습니다. ${message}`
+  const tc = defaultProfile(view, 'tc_default')
   switch (reason) {
     case 'not_connected':
       return { text: '연결된 PC가 없습니다.', link: help('s-install', '설치 안내') }
@@ -205,21 +256,21 @@ function blockedVerdict(
     case 'unconfirmed':
       return { text: cannot('연결 상태 확인 중'), link: help('unconfirmed') }
     case 'tc_unset':
-      return { text: '실행 기본 모델을 고르세요.', link: openProfiles }
+      return { text: '실행 기본 모델을 고르세요.', link: openProfiles(tc) }
     case 'provider_disabled':
-      return { text: cannot('실행 기본 프로필의 프로바이더 사용이 꺼져 있습니다.'), link: openProviders }
+      return { text: cannot('실행 기본 프로필의 프로바이더 사용이 꺼져 있습니다.'), link: openProviders(tc) }
     case 'provider_not_installed':
-      return { text: cannot('실행 기본 프로필의 프로바이더가 설치되지 않았습니다.'), link: openProviders }
+      return { text: cannot('실행 기본 프로필의 프로바이더가 설치되지 않았습니다.'), link: openProviders(tc) }
     case 'role_unsupported':
-      return { text: cannot('실행 기본 프로필의 프로바이더가 실행을 지원하지 않습니다.'), link: openProviders }
+      return { text: cannot('실행 기본 프로필의 프로바이더가 실행을 지원하지 않습니다.'), link: openProviders(tc) }
     case 'login_required':
-      return { text: cannot('실행 Agent 로그인 필요'), link: openProviders }
+      return { text: cannot('실행 Agent 로그인 필요'), link: openProviders(tc) }
     case 'tc_unknown':
       return { text: cannot('실행 Agent 지원 상태 확인 중'), link: help('tc-unknown') }
     case 'model_unavailable':
-      return { text: '실행 기본 모델을 사용할 수 없습니다.', link: openProfiles }
+      return { text: '실행 기본 모델을 사용할 수 없습니다.', link: openProfiles(tc) }
     case 'effort_unsupported':
-      return { text: effortMessage(view), link: openProfiles }
+      return { text: effortMessage(view), link: openProfiles(tc) }
     default:
       return { text: newRunBlocked, link: null }
   }
@@ -237,13 +288,13 @@ function reviewWait(view: EnvironmentView) {
   if (view.reviewHeld) return null
   const profile = defaultProfile(view, 'review_default')
   if (!profile) return null
-  if (!profile.value) return { cause: '검토 기본 모델 미선택', link: openProfiles }
+  if (!profile.value) return { cause: '검토 기본 모델 미선택', link: openProfiles(profile) }
   const readiness = profile.reviewReadiness
   if (!readiness || readiness === 'ready') return null
   const cause = profileFault(readiness, profile, '검토')
   if (!cause) return null
   if (readiness === 'unknown') return { cause, link: help('tc-unknown') }
-  return { cause, link: providerReasons.has(readiness) ? openProviders : openProfiles }
+  return { cause, link: providerReasons.has(readiness) ? openProviders(profile) : openProfiles(profile) }
 }
 
 /** 현황 첫 줄의 새 실행 판정이다. 해결 링크는 하나만 돌려준다. PC 점검 안내는 `isolationIssue`가 맡는다. */
@@ -298,10 +349,8 @@ export function versionLabel(view: EnvironmentView) {
   return connecting || mismatched ? unknownValue : (view.environmentVersion ?? unknownValue)
 }
 
-/** 첫 신호를 기다리는 동안에는 앞선 로그인의 시각을 내놓지 않는다. */
 export function lastSeenLabel(view: EnvironmentView) {
-  const connecting = connectionState(view).label === '연결 중'
-  return !connecting && view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue
+  return view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue
 }
 
 export function platformLabel(view: EnvironmentView) {

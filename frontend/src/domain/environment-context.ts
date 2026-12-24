@@ -6,6 +6,8 @@ import type { EnvironmentView } from '@/api/schema.gen'
 export const connectionNoticeId = 'server-connection-notice'
 
 export interface EnvironmentStore {
+  /** 이 상태를 읽은 계정이다. 쓰기 뒤에 같은 조회를 다시 읽는다. */
+  userId: string
   /** 읽기가 거절됐거나 서버가 상태를 알 수 없다고 답하면 앞서 읽은 값도 내놓지 않는다. */
   view: EnvironmentView | undefined
   error: unknown

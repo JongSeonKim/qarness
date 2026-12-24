@@ -1,0 +1,411 @@
+import '@testing-library/jest-dom/vitest'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { StrictMode } from 'react'
+import { toast } from 'sonner'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
+
+import type {
+  ContractError,
+  CurrentUser,
+  EnvironmentView,
+  ProfileSaved,
+  ProviderView,
+  SavedProfile,
+} from '@/api/schema.gen'
+import { makeRouter } from '@/app/router'
+import { noEnvironment } from '@/test/environment'
+
+const endpoint = (path: string) => `*/api/v1/console${path}`
+const user: CurrentUser = {
+  id: '2bfb72c0-e61f-434a-b00a-afc512a1c1c9',
+  email: 'owner@example.org',
+  role: 'admin',
+  isAdmin: true,
+  allProjectsAccess: true,
+  accessibleProjects: [],
+  adminCounts: { activeAdminCount: 1 },
+}
+const ids = {
+  tc: '01010101-0101-4101-8101-010101010101',
+  review: '02020202-0202-4202-8202-020202020202',
+  custom: '03030303-0303-4303-8303-030303030303',
+}
+
+const codex: ProviderView = {
+  installation: 'installed',
+  cliVersion: '1.0.0',
+  enabled: true,
+  revision: 0,
+  login: 'authenticated',
+  quota: 'unknown',
+  roles: { tc: 'ready', review: 'ready' },
+  models: [{ id: 'mock-exec', roles: ['tc', 'review'], efforts: ['low', 'high'], defaultEffort: 'low' }],
+  checkedAt: '2026-12-24T05:00:00Z',
+}
+
+const custom = (change: Partial<SavedProfile['value']> = {}, revision = 1): SavedProfile => ({
+  profileId: ids.custom,
+  kind: 'custom',
+  revision,
+  value: {
+    name: '결제 재현',
+    provider: 'codex',
+    model: 'mock-exec',
+    reasoningEffort: null,
+    memo: '결제 오류',
+    ...change,
+  },
+  tcExecution: { state: 'ready', reason: null },
+  reviewReadiness: 'review_held',
+})
+
+const connected: EnvironmentView = {
+  ...noEnvironment,
+  connection: 'connected',
+  deviceId: 'device',
+  deviceName: '모의 · dev',
+  os: 'macos',
+  arch: 'arm64',
+  environmentVersion: '0.1.0+mock',
+  generation: 2,
+  lastSeenAt: '2026-12-24T05:02:31Z',
+  isolation: { state: 'ready', reason: null },
+  tcExecution: { state: 'blocked', reason: 'tc_unset' },
+  providers: { codex, claude: { ...codex, login: 'login_required', models: [] } },
+  profiles: [
+    { profileId: ids.tc, kind: 'tc_default', revision: 0, value: null },
+    { profileId: ids.review, kind: 'review_default', revision: 0, value: null },
+    custom(),
+  ],
+}
+
+let view = connected
+let reads = 0
+const server = setupServer(
+  http.get(endpoint('/me'), () => HttpResponse.json(user)),
+  http.get(endpoint('/me/daemon'), () => {
+    reads += 1
+    return HttpResponse.json(view)
+  }),
+  http.get(endpoint('/projects'), () => HttpResponse.json([])),
+)
+
+beforeAll(() => {
+  vi.stubGlobal('scrollTo', vi.fn())
+  server.listen({ onUnhandledFrame: 'error' })
+})
+beforeEach(() => {
+  view = connected
+  reads = 0
+})
+afterEach(() => {
+  cleanup()
+  toast.dismiss()
+  vi.useRealTimers()
+  sessionStorage.clear()
+  localStorage.clear()
+  server.resetHandlers()
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+  server.close()
+})
+
+function show(path: string) {
+  const client = new QueryClient()
+  const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
+  render(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
+  )
+  return { input: userEvent.setup(), router }
+}
+
+const refused = (code: string) =>
+  HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status: 409 })
+
+const sheet = async (name: string) => within(await screen.findByRole('dialog', { name }))
+
+async function choose(
+  input: ReturnType<typeof userEvent.setup>,
+  panel: Awaited<ReturnType<typeof sheet>>,
+  label: string,
+  option: string | RegExp,
+) {
+  await input.click(panel.getByRole('combobox', { name: label }))
+  await input.click(await screen.findByRole('option', { name: option }))
+}
+
+interface Sent {
+  key: string | null
+  body: unknown
+}
+
+/** 프로필 저장 요청을 모으고 차례로 답한다. */
+function saves(...answers: (() => Response)[]) {
+  const sent: Sent[] = []
+  server.use(
+    http.put(endpoint('/me/daemon/profiles/:id'), async ({ request }) => {
+      sent.push({ key: request.headers.get('Idempotency-Key'), body: await request.json() })
+      return answers[Math.min(sent.length, answers.length) - 1]!()
+    }),
+  )
+  return sent
+}
+
+const saved = (revision: number) => () => HttpResponse.json<ProfileSaved>({ profileId: ids.custom, revision })
+
+test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다시 읽어 목록을 바꾼다', async () => {
+  const sent: Sent[] = []
+  server.use(
+    http.put(endpoint('/me/daemon/profiles/:id'), async ({ request }) => {
+      sent.push({ key: request.headers.get('Idempotency-Key'), body: await request.json() })
+      view = {
+        ...connected,
+        profiles: [
+          {
+            profileId: ids.tc,
+            kind: 'tc_default',
+            revision: 1,
+            value: { name: '실행 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
+            tcExecution: { state: 'ready', reason: null },
+          },
+          ...connected.profiles.slice(1),
+        ],
+      }
+      return HttpResponse.json<ProfileSaved>({ profileId: ids.tc, revision: 1 })
+    }),
+  )
+  const { input } = show(`/environment/profiles?profile=${ids.tc}`)
+  const panel = await sheet('실행 기본 편집')
+  await choose(input, panel, '프로바이더', 'Codex CLI')
+  await choose(input, panel, '모델', 'mock-exec')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+
+  expect(await panel.findByText(/^저장됨 · /)).toHaveFocus()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.body).toEqual({
+    deviceId: 'device',
+    generation: 2,
+    expectedRevision: 0,
+    value: { provider: 'codex', model: 'mock-exec', reasoningEffort: null },
+  })
+  expect(await screen.findByText('저장했습니다.')).toBeInTheDocument()
+  await input.click(panel.getByRole('button', { name: '닫기' }))
+  const row = await screen.findByRole('link', { name: '실행 기본 편집' })
+  expect(row).toHaveFocus()
+  expect(within(row.closest('tr')!).getByText('mock-exec')).toBeVisible()
+})
+
+test('답을 잃으면 같은 키로 다시 보내고 내용을 바꾸면 새 키를 쓴다', async () => {
+  const sent = saves(
+    () => HttpResponse.error(),
+    () => HttpResponse.error(),
+    saved(2),
+  )
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const save = panel.getByRole('button', { name: '저장' })
+
+  await input.click(save)
+  expect(await panel.findByRole('alert')).toBeVisible()
+  await input.click(save)
+  await waitFor(() => expect(sent).toHaveLength(2))
+  await input.type(panel.getByRole('textbox', { name: /사용 시점/ }), ' 재현')
+  await input.click(save)
+  await waitFor(() => expect(sent).toHaveLength(3))
+
+  expect(sent[1]!.key).toBe(sent[0]!.key)
+  expect(sent[2]!.key).not.toBe(sent[0]!.key)
+})
+
+test('다른 곳에서 먼저 저장하면 입력을 두고 최신 값을 보인 뒤 다시 누를 때 그 리비전으로 저장한다', async () => {
+  const sent = saves(() => {
+    view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({ name: '다른 탭 이름' }, 2)] }
+    return refused('STALE_REVISION')
+  }, saved(3))
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const name = panel.getByRole('textbox', { name: '프로필 이름' })
+  await input.clear(name)
+  await input.type(name, '내 이름')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+
+  expect(await panel.findByText(/^최신 저장값: 다른 탭 이름/)).toBeVisible()
+  expect(name).toHaveValue('내 이름')
+  expect(sent).toHaveLength(1)
+
+  await input.click(panel.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(sent).toHaveLength(2))
+  expect(sent[1]!.body).toMatchObject({ expectedRevision: 2, value: { name: '내 이름' } })
+})
+
+test('이름이 겹치면 이름 칸에 붙인다', async () => {
+  saves(() => refused('PROFILE_NAME_TAKEN'))
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+
+  const name = panel.getByRole('textbox', { name: '프로필 이름' })
+  await waitFor(() => expect(name).toHaveAccessibleDescription('같은 이름의 프로필이 있습니다.'))
+  expect(name).toHaveFocus()
+})
+
+test('편집 중 PC가 끊기면 입력과 초점을 두고 저장을 막으며 이유를 저장 버튼에 잇는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const sent = saves(saved(2))
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const memo = panel.getByRole('textbox', { name: /사용 시점/ })
+  await input.type(memo, ' 추가')
+
+  const offline = { ...codex, installation: 'unknown' as const, cliVersion: null, login: 'unknown' as const }
+  view = {
+    ...connected,
+    connection: 'offline',
+    isolation: undefined,
+    providers: { codex: { ...offline, models: [] }, claude: { ...offline, models: [] } },
+  }
+  const before = reads
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  await waitFor(() => expect(reads).toBeGreaterThan(before))
+
+  const save = panel.getByRole('button', { name: '저장' })
+  await waitFor(() => expect(save).toHaveAccessibleDescription('실행 환경이 연결되면 저장할 수 있습니다.'))
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(memo).toHaveValue('결제 오류 추가')
+  expect(memo).toHaveFocus()
+  // 마지막으로 받은 값은 「현재 사용 불가」로 바꾸지 않는다.
+  expect(panel.getByRole('combobox', { name: '모델' })).toHaveTextContent(/^mock-exec$/)
+  await input.click(save)
+  expect(sent).toHaveLength(0)
+})
+
+test('저장한 모델이 후보에서 빠지면 값을 두고 저장을 막는다', async () => {
+  view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({ model: 'mock-gone' })] }
+  const sent = saves(saved(2))
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+
+  expect(panel.getByRole('combobox', { name: '모델' })).toHaveTextContent('mock-gone · 현재 사용 불가')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+  expect(sent).toHaveLength(0)
+})
+
+test('저장하지 않은 편집이 있으면 닫기 전에 확인하고 머무르면 입력을 둔다', async () => {
+  // 메모리 기록은 뒤로 가기를 막지 않으므로 주소로 바로 연 시트로 확인한다.
+  const { input, router } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  await input.type(panel.getByRole('textbox', { name: /사용 시점/ }), ' 추가')
+
+  await input.keyboard('{Escape}')
+  await input.click(await screen.findByRole('button', { name: '머무르기' }))
+  expect(panel.getByRole('textbox', { name: /사용 시점/ })).toHaveValue('결제 오류 추가')
+
+  await input.click(panel.getByRole('button', { name: '취소' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(router.state.location.search).toEqual({})
+  await waitFor(() => expect(screen.getByRole('link', { name: '결제 재현 편집' })).toHaveFocus())
+})
+
+test('삭제하면 확인한 리비전을 보내고 시트를 닫아 검색 칸에 초점을 둔다', async () => {
+  const sent: unknown[] = []
+  server.use(
+    http.post(endpoint('/me/daemon/profiles/:id/archive'), async ({ request }) => {
+      sent.push(await request.json())
+      view = { ...connected, profiles: connected.profiles.slice(0, 2) }
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  const confirm = await sheet('결제 재현 프로필을 삭제할까요?')
+  await input.click(confirm.getByRole('button', { name: '삭제' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(sent).toEqual([{ deviceId: 'device', generation: 2, expectedRevision: 1 }])
+  await waitFor(() => expect(screen.getByRole('searchbox', { name: '프로필 검색' })).toHaveFocus())
+})
+
+const usingCodex: EnvironmentView = {
+  ...connected,
+  profiles: [
+    {
+      profileId: ids.tc,
+      kind: 'tc_default',
+      revision: 1,
+      value: { name: '실행 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
+      tcExecution: { state: 'ready', reason: null },
+    },
+    connected.profiles[1]!,
+  ],
+}
+
+test('기본 프로필이 쓰는 프로바이더는 확인한 뒤 끄고, 그사이 대상이 바뀌면 다시 확인한다', async () => {
+  view = usingCodex
+  const sent: unknown[] = []
+  server.use(
+    http.put(endpoint('/me/daemon/providers/codex'), async ({ request }) => {
+      sent.push(await request.json())
+      if (sent.length > 1) return new HttpResponse(null, { status: 204 })
+      view = {
+        ...usingCodex,
+        profiles: [
+          usingCodex.profiles[0]!,
+          {
+            profileId: ids.review,
+            kind: 'review_default',
+            revision: 1,
+            value: { name: '검토 기본', provider: 'codex', model: 'mock-exec', reasoningEffort: null, memo: '' },
+            reviewReadiness: 'review_held',
+          },
+        ],
+      }
+      return refused('STALE_REVISION')
+    }),
+  )
+  const { input } = show('/environment/providers')
+  await input.click(await screen.findByRole('switch', { name: 'Codex CLI 사용' }))
+  const confirm = await sheet('Codex CLI 사용을 끌까요?')
+  expect(sent).toHaveLength(0)
+  await input.click(confirm.getByRole('button', { name: '사용 끄기' }))
+
+  expect(await confirm.findByText(/검토 기본입니다/)).toBeVisible()
+  expect(sent).toHaveLength(1)
+  await input.click(confirm.getByRole('button', { name: '사용 끄기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+  expect(sent).toEqual([
+    { deviceId: 'device', generation: 2, expectedRevision: 0, enabled: false, acknowledgedDefaults: ['tc'] },
+    { deviceId: 'device', generation: 2, expectedRevision: 0, enabled: false, acknowledgedDefaults: ['tc', 'review'] },
+  ])
+})
+
+test('작업이 쓰는 프로바이더는 거절을 알리고 다시 누르지 못하게 한다', async () => {
+  server.use(http.put(endpoint('/me/daemon/providers/codex'), () => refused('PROVIDER_IN_USE')))
+  const { input } = show('/environment/providers')
+  await input.click(await screen.findByRole('switch', { name: 'Codex CLI 사용' }))
+
+  const dialog = await sheet('프로바이더 사용을 끌 수 없습니다')
+  expect(dialog.getByRole('alert')).toBeVisible()
+  expect(dialog.queryByRole('button', { name: '사용 끄기' })).not.toBeInTheDocument()
+})
+
+test('로그인이 필요한 프로바이더는 역할을 미지원으로 적지 않는다', async () => {
+  show('/environment/providers?provider=claude')
+  const panel = await sheet('Claude Code')
+  expect(panel.getByText('로그인한 뒤 확인할 수 있습니다.')).toBeVisible()
+  expect(panel.queryByText(/미지원/)).not.toBeInTheDocument()
+  expect(panel.getByRole('link', { name: '로그인 방법' })).toHaveAttribute('href', '/settings/help#login-required')
+})

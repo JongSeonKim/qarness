@@ -8,14 +8,14 @@ const linkClass = 'text-link text-sm leading-5 whitespace-nowrap underline under
 export function EnvironmentLinkView({ link }: { link: EnvironmentLink }) {
   if (link.to === 'providers') {
     return (
-      <Link to="/environment/providers" className={linkClass}>
+      <Link to="/environment/providers" search={{ provider: link.provider }} className={linkClass}>
         {link.label}
       </Link>
     )
   }
   if (link.to === 'profiles') {
     return (
-      <Link to="/environment/profiles" className={linkClass}>
+      <Link to="/environment/profiles" search={{ profile: link.profile }} className={linkClass}>
         {link.label}
       </Link>
     )

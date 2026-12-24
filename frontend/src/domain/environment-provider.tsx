@@ -98,6 +98,7 @@ export function EnvironmentProvider({
   return (
     <EnvironmentContext
       value={{
+        userId,
         view: hidden ? undefined : query.data,
         error,
         pending: query.isPending && !rereading,

@@ -1,0 +1,698 @@
+import { Link } from '@tanstack/react-router'
+import { SlidersHorizontalIcon } from 'lucide-react'
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { toast } from 'sonner'
+
+import { archiveProfile, createProfile, updateProfile } from '@/api/daemon'
+import type { EnvironmentView, ProfileValue, SavedProfile, UnsetProfile } from '@/api/schema.gen'
+import { ConnectionNotice } from '@/domain/connection-notice'
+import { effortLabels, providerLabels, type ProviderName } from '@/domain/environment'
+import { useEnvironment } from '@/domain/environment-context'
+import { LeaveGuard } from '@/domain/leave-guard'
+import {
+  type Effort,
+  effortFor,
+  effortSupported,
+  modelOptions,
+  offeredRoles,
+  profileRoles,
+} from '@/domain/model-options'
+import { Button } from '@/ui/button'
+import { formatDateTime } from '@/ui/date-time'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { lockedButtonClass } from '@/ui/form'
+import { Input } from '@/ui/input'
+import { useSaveShortcut } from '@/ui/save-shortcut'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/ui/select'
+import { Textarea } from '@/ui/textarea'
+
+import { profileLabel } from './profile-label'
+import { SheetBody, SheetFooter, SheetHead } from './settings-sheet'
+import { sheetNoticeId, type useSheetRoute } from './sheet-route'
+import { refusalCode, unansweredWrite, useSettingsWrite, writeProblem } from './use-settings-write'
+
+interface Values {
+  name: string
+  provider: ProviderName | ''
+  model: string
+  /** null은 「기본」, undefined는 아직 고르지 않은 것이다. */
+  effort: Effort | null | undefined
+  memo: string
+}
+
+/** 입력을 시작할 때의 저장값이다. 저장은 이 리비전과 PC를 보고 요청한다. */
+interface Base {
+  revision: number
+  values: Values
+  deviceId: string | null
+  generation: number
+}
+
+const empty: Values = { name: '', provider: '', model: '', effort: null, memo: '' }
+const providerIds: ProviderName[] = ['claude', 'codex']
+const effortDescriptions = {
+  low: '빠른 응답, 가벼운 추론',
+  medium: '속도와 추론 깊이의 균형, 일상 작업',
+  high: '복잡한 문제에 더 깊은 추론',
+  xhigh: '가장 어려운 문제에 최대한 깊은 추론',
+}
+const roleObjects = { tc: '실행을', review: '검토를' }
+const note = 'text-muted-foreground text-xs leading-4'
+const linkClass = 'text-link underline underline-offset-4'
+
+function valuesOf(value: ProfileValue): Values {
+  return {
+    name: value.name,
+    provider: value.provider,
+    model: value.model,
+    effort: value.reasoningEffort,
+    memo: value.memo,
+  }
+}
+
+const same = (left: Values, right: Values) =>
+  (Object.keys(empty) as (keyof Values)[]).every((key) => left[key] === right[key])
+
+const effortName = (effort: Effort | null) => (effort ? effortLabels[effort] : '기본')
+
+function helpLink(hash: string, label: string) {
+  return (
+    <Link to="/settings/help" hash={hash} className={linkClass}>
+      {label}
+    </Link>
+  )
+}
+
+interface Failure {
+  text: string
+  /** 다른 곳에서 먼저 저장해 최신 값을 함께 보인다. */
+  conflict?: boolean
+}
+
+export function ProfileEditor({
+  view,
+  profile,
+  gone,
+  savedAt,
+  focusStatus,
+  route,
+  onSaved,
+}: {
+  view: EnvironmentView
+  profile: SavedProfile | UnsetProfile | undefined
+  /** 다른 곳에서 지워졌다. */
+  gone: boolean
+  savedAt: string | undefined
+  focusStatus: boolean
+  route: ReturnType<typeof useSheetRoute>
+  onSaved: (profileId: string) => void
+}) {
+  const { disconnected } = useEnvironment()
+  const { send, reread, stale } = useSettingsWrite()
+  const id = useId()
+  const formId = `${id}-form`
+  const reasonId = `${id}-reason`
+  const nameErrorId = `${id}-name-error`
+  const effortNoteId = `${id}-effort-note`
+  const kind = profile?.kind ?? 'custom'
+  const custom = kind === 'custom'
+  const connected = view.connection === 'connected'
+
+  const server = profile?.value ? valuesOf(profile.value) : empty
+  const latest: Base = {
+    revision: profile?.revision ?? 0,
+    values: server,
+    deviceId: view.deviceId,
+    generation: view.generation,
+  }
+  const [draft, setDraft] = useState<{ values: Values; base: Base } | null>(null)
+  const dirty = draft !== null && !same(draft.values, draft.base.values)
+  // 손대지 않은 칸은 다시 읽은 값을 따르고, 고친 입력은 다시 읽어도 그대로 둔다.
+  const held = draft !== null && (dirty || latest.revision < draft.base.revision)
+  const values = held ? draft.values : server
+  const base = held ? draft.base : latest
+
+  // PC 연결이 끊기면 서버가 목록을 비워 보내므로 마지막으로 받은 목록으로 편집한다.
+  const [reported, setReported] = useState(view.providers)
+  if (connected && reported !== view.providers) setReported(view.providers)
+  const providers = connected ? view.providers : reported
+
+  const [saving, setSaving] = useState(false)
+  const sending = useRef(false)
+  const [failure, setFailure] = useState<Failure | null>(null)
+  const [nameError, setNameError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<(Omit<Base, 'values'> & { message: string | null }) | null>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+  const failureBox = useRef<HTMLDivElement>(null)
+  const status = useRef<HTMLParagraphElement>(null)
+  const deleteButton = useRef<HTMLButtonElement>(null)
+  const open = useRef(false)
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  useEffect(() => {
+    if (focusStatus) status.current?.focus()
+  }, [focusStatus])
+  useEffect(() => {
+    if (failure) failureBox.current?.focus()
+  }, [failure])
+
+  function edit(change: Partial<Values>) {
+    if (sending.current) return
+    setDraft({ values: { ...values, ...change }, base })
+  }
+
+  const provider = values.provider ? providers[values.provider] : null
+  const roles = profileRoles(kind)
+  const options = provider ? modelOptions(provider, roles) : []
+  const chosen = options.find((model) => model.id === values.model)
+  const roleBlocked =
+    provider !== null && provider.login === 'authenticated' && offeredRoles(provider, roles).length === 0
+  const label = values.provider ? providerLabels[values.provider] : ''
+  const effortInvalid = chosen !== undefined && !effortSupported(chosen, values.effort)
+  const effortUnsupported = effortInvalid && values.effort !== undefined
+
+  function blockReason(): ReactNode {
+    if (!connected) return '실행 환경이 연결되면 저장할 수 있습니다.'
+    if (!provider) return '프로바이더를 먼저 고르세요.'
+    if (!provider.enabled)
+      return (
+        <>
+          {label} 사용이 꺼져 있습니다.{' '}
+          <Link to="/environment/providers" search={{ provider: values.provider || undefined }} className={linkClass}>
+            프로바이더 열기
+          </Link>
+        </>
+      )
+    if (provider.installation === 'missing') return `PC에 ${label}를 설치하세요.`
+    if (provider.installation === 'unknown' || provider.login === 'unknown') return `${label} 지원 상태 확인 중입니다.`
+    if (provider.login === 'login_required')
+      return (
+        <>
+          {label}에 로그인하세요. {helpLink('login-required', '로그인 방법')}
+        </>
+      )
+    if (roleBlocked) {
+      const object = custom ? '실행과 검토를' : roleObjects[roles[0]!]
+      return `${label}는 ${object} 지원하지 않습니다. 다른 프로바이더를 고르세요.`
+    }
+    if (options.length === 0)
+      return (
+        <>
+          {values.model ? '저장된 모델을 사용할 수 없습니다.' : '고를 수 있는 모델이 없습니다.'}{' '}
+          {helpLink('model-unavailable', '모델 확인 방법')}
+        </>
+      )
+    if (!values.model) return '모델을 고르세요.'
+    if (!chosen) return '다른 모델을 선택하세요.'
+    if (effortInvalid) return '추론 강도를 고르세요.'
+    return null
+  }
+  const reason = blockReason()
+  const blocked = reason !== null
+  const handleKeyDown = useSaveShortcut(saving || blocked)
+
+  /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
+  async function refuse(error: unknown, rebase: boolean) {
+    const code = refusalCode(error)
+    const reload = code !== null && code !== 'PROFILE_NAME_TAKEN' && code !== 'WRONG_OWNER'
+    const next = reload ? await reread() : undefined
+    if (!open.current || stale()) return
+    if (code === 'PROFILE_NAME_TAKEN') {
+      setNameError('같은 이름의 프로필이 있습니다.')
+      nameInput.current?.focus()
+      return
+    }
+    const conflict = code === 'STALE_REVISION'
+    // 최신 값을 보인 뒤에 다시 누르면 지금 리비전과 PC를 보고 저장한다.
+    if (rebase && next && (conflict || code === 'STALE_GENERATION')) {
+      const current = next.profiles.find((item) => item.profileId === profile?.profileId)
+      setDraft({
+        values,
+        base: {
+          revision: current?.revision ?? base.revision,
+          values: current?.value ? valuesOf(current.value) : empty,
+          deviceId: next.deviceId,
+          generation: next.generation,
+        },
+      })
+    }
+    setFailure({ text: problemText(code), conflict })
+  }
+
+  function problemText(code: string | null) {
+    switch (code) {
+      case 'STALE_REVISION':
+        return '다른 곳에서 먼저 저장했습니다. 입력은 그대로 있습니다. 최신 값을 확인한 뒤 다시 저장하세요.'
+      case 'STALE_GENERATION':
+        return '연결된 PC가 바뀌었습니다. 내용을 확인하고 다시 저장하세요.'
+      case 'LOGIN_REQUIRED':
+        return `${label}에 로그인한 뒤 다시 저장하세요.`
+      case 'PROVIDER_DISABLED':
+        return `${label} 사용이 꺼져 있습니다. 프로바이더에서 켜거나 다른 프로바이더를 고르세요.`
+      case 'PROVIDER_NOT_INSTALLED':
+        return `PC에 ${label}를 설치하거나 다른 프로바이더를 고르세요.`
+      case 'INVALID_MODEL':
+        return '고른 모델을 지금은 쓸 수 없습니다. 다른 모델을 고르세요.'
+      case 'INVALID_EFFORT':
+        return '고른 추론 강도를 지원하지 않습니다. 추론 강도를 다시 고르세요.'
+      case 'INVALID_PAYLOAD':
+        return '입력한 값을 확인한 뒤 다시 저장하세요.'
+      case 'NOT_FOUND':
+        return '삭제됐거나 접근할 수 없는 프로필입니다.'
+      case 'BUILTIN_PROFILE':
+        return '기본 프로필은 삭제할 수 없습니다.'
+      case null:
+        return unansweredWrite
+      default:
+        return writeProblem(code)
+    }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (sending.current) return
+    if (disconnected) {
+      document.getElementById(sheetNoticeId)?.focus()
+      return
+    }
+    if (blocked || !values.provider || values.effort === undefined || !base.deviceId) return
+    const name = values.name.trim()
+    if (custom && !name) {
+      setNameError('프로필 이름을 입력하세요.')
+      nameInput.current?.focus()
+      return
+    }
+    const settings = { provider: values.provider, model: values.model, reasoningEffort: values.effort }
+    const value = custom ? { ...settings, name, memo: values.memo } : settings
+    const target = { deviceId: base.deviceId, generation: base.generation }
+    sending.current = true
+    setSaving(true)
+    setFailure(null)
+    setNameError(null)
+    try {
+      const saved = await send([profile?.profileId ?? null, target, base.revision, value], (key) =>
+        profile
+          ? updateProfile(profile.profileId, { ...target, expectedRevision: base.revision, value }, key)
+          : createProfile({ ...target, value: { ...settings, name, memo: values.memo } }, key),
+      )
+      const sent = custom ? { ...values, name } : values
+      setDraft({ values: sent, base: { ...target, revision: saved.revision, values: sent } })
+      await reread()
+      if (stale()) return
+      toast('저장했습니다.')
+      if (!open.current) return
+      onSaved(saved.profileId)
+      status.current?.focus()
+    } catch (error) {
+      await refuse(error, true)
+    } finally {
+      sending.current = false
+      if (open.current) setSaving(false)
+    }
+  }
+
+  async function remove() {
+    if (sending.current || !deleting || !profile || !deleting.deviceId) return
+    if (disconnected) {
+      document.getElementById(sheetNoticeId)?.focus()
+      return
+    }
+    if (!connected) return
+    const body = {
+      deviceId: deleting.deviceId,
+      generation: deleting.generation,
+      expectedRevision: deleting.revision,
+    }
+    sending.current = true
+    setSaving(true)
+    try {
+      await send(['archive', profile.profileId, body], (key) => archiveProfile(profile.profileId, body, key))
+      await reread()
+      if (stale()) return
+      toast('프로필을 삭제했습니다.')
+      if (!open.current) return
+      setDeleting(null)
+      setDraft(null)
+      route.close({ ignoreBlocker: true })
+    } catch (error) {
+      const code = refusalCode(error)
+      const next = code === 'STALE_REVISION' || code === 'STALE_GENERATION' ? await reread() : undefined
+      if (!open.current || stale()) return
+      const current = next?.profiles.find((item) => item.profileId === profile.profileId)
+      if (next && current) {
+        // 확인하는 사이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
+        setDeleting({
+          revision: current.revision,
+          deviceId: next.deviceId,
+          generation: next.generation,
+          message: '프로필 또는 실행 환경이 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.',
+        })
+      } else if (code === null || code === 'UNAVAILABLE') {
+        setDeleting({ ...deleting, message: writeProblem(code) })
+      } else {
+        setDeleting(null)
+        setFailure({ text: problemText(code) })
+      }
+    } finally {
+      sending.current = false
+      if (open.current) setSaving(false)
+    }
+  }
+
+  const title = profile ? `${profileLabel(profile)} 편집` : 'Agent 프로필 추가'
+  if (gone && !dirty && !saving) {
+    return (
+      <>
+        <SheetHead icon={SlidersHorizontalIcon} title="프로필을 찾을 수 없습니다" onClose={() => route.close()} />
+        <SheetBody>
+          <p>삭제됐거나 접근할 수 없는 프로필입니다.</p>
+        </SheetBody>
+        <SheetFooter>
+          <Button variant="outline" type="button" onClick={() => route.close()}>
+            닫기
+          </Button>
+        </SheetFooter>
+      </>
+    )
+  }
+
+  // 후보에 없는 저장값은 바꾸지 않고 이유를 붙여 남긴다. 확인할 수 없으면 아무 말도 붙이지 않는다.
+  const known = connected && provider !== null && provider.installation !== 'unknown'
+  const missingSuffix = !known
+    ? ''
+    : provider.login === 'login_required'
+      ? ' · 로그인 확인 전'
+      : roleBlocked
+        ? ' · 선택 불가'
+        : ' · 현재 사용 불가'
+  const modelText = values.model && !chosen ? `${values.model}${missingSuffix}` : values.model
+  const efforts: (Effort | null)[] = chosen ? [...(chosen.defaultEffort ? [null] : []), ...chosen.efforts] : []
+  const current = gone ? undefined : profile
+  const savedValue = current?.value
+
+  return (
+    <>
+      <SheetHead icon={SlidersHorizontalIcon} title={title} onClose={() => route.close()} />
+      <SheetBody>
+        {profile && (
+          <p ref={status} tabIndex={-1} role="status" className={note}>
+            {!profile.value ? '모델 미선택' : savedAt ? `저장됨 · ${formatDateTime(savedAt)}` : '저장됨'}
+          </p>
+        )}
+        {kind === 'review_default' && view.reviewHeld && (
+          <p className={note}>
+            AI 검토 보류 중입니다. 저장한 설정은 보류가 풀리면 씁니다. {helpLink('review-held', '도움말 보기')}
+          </p>
+        )}
+        {gone && <p role="alert">삭제됐거나 접근할 수 없는 프로필입니다.</p>}
+        {failure && (
+          <div ref={failureBox} role="alert" tabIndex={-1} className="flex flex-col items-start gap-2">
+            <p>{failure.text}</p>
+            {failure.conflict && savedValue && (
+              <>
+                <p className="text-foreground [overflow-wrap:anywhere]">
+                  최신 저장값:{' '}
+                  {[
+                    custom && savedValue.name,
+                    providerLabels[savedValue.provider],
+                    savedValue.model,
+                    effortName(savedValue.reasoningEffort),
+                    savedValue.memo,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  className="text-foreground"
+                  onClick={() => {
+                    setDraft(null)
+                    setFailure(null)
+                    status.current?.focus()
+                  }}
+                >
+                  최신 프로필 불러오기
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        <form
+          id={formId}
+          noValidate
+          className="flex flex-col gap-3"
+          onSubmit={(event) => void submit(event)}
+          onKeyDown={(event) => {
+            // 조합 중의 Enter는 글자를 확정할 뿐 저장하지 않는다.
+            const composing = event.nativeEvent.isComposing || event.keyCode === 229
+            if (event.key === 'Enter' && composing && !event.ctrlKey && !event.metaKey) event.preventDefault()
+            handleKeyDown(event)
+          }}
+        >
+          {custom && (
+            <div className="flex flex-col gap-1">
+              <label>
+                <span>프로필 이름</span>
+                <Input
+                  ref={nameInput}
+                  value={values.name}
+                  maxLength={64}
+                  readOnly={saving}
+                  aria-invalid={nameError !== null}
+                  aria-describedby={nameError ? nameErrorId : undefined}
+                  onChange={(event) => {
+                    setNameError(null)
+                    edit({ name: event.target.value })
+                  }}
+                />
+              </label>
+              {nameError && (
+                <p id={nameErrorId} role="alert" className="text-xs leading-4">
+                  {nameError}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-3 max-[641px]:grid-cols-1">
+            <Choice
+              label="프로바이더"
+              placeholder="프로바이더 선택"
+              value={values.provider}
+              text={label}
+              locked={saving}
+              onChange={(next) => edit({ provider: next as ProviderName, model: '', effort: null })}
+            >
+              {providerIds.map((item) => (
+                <SelectItem key={item} value={item}>
+                  {providerLabels[item]}
+                </SelectItem>
+              ))}
+            </Choice>
+            <Choice
+              label="모델"
+              placeholder="모델 선택"
+              value={values.model}
+              text={modelText}
+              locked={saving}
+              onChange={(next) => {
+                const model = options.find((item) => item.id === next)
+                if (model) edit({ model: next, effort: effortFor(model, values.effort) })
+              }}
+            >
+              {values.model && !chosen && (
+                <SelectItem value={values.model} disabled>
+                  {modelText}
+                </SelectItem>
+              )}
+              {(roleBlocked ? [] : options).map((model) => (
+                <SelectItem key={model.id} value={model.id}>
+                  {model.id}
+                </SelectItem>
+              ))}
+            </Choice>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Choice
+              label="추론 강도"
+              placeholder="강도 선택"
+              value={!values.model || values.effort === undefined ? '' : (values.effort ?? 'default')}
+              text={!values.model || values.effort === undefined ? '' : effortName(values.effort)}
+              locked={saving || !chosen}
+              describedBy={effortUnsupported ? effortNoteId : undefined}
+              onChange={(next) => edit({ effort: next === 'default' ? null : (next as Effort) })}
+            >
+              {chosen && (
+                <SelectGroup>
+                  <SelectLabel className="max-w-80 truncate">모델 · {chosen.id}</SelectLabel>
+                  {efforts.map((effort) => (
+                    <SelectItem key={effort ?? 'default'} value={effort ?? 'default'}>
+                      <strong>{effortName(effort)}</strong>{' '}
+                      <span className="text-muted-foreground text-xs">
+                        {effort ? effortDescriptions[effort] : '모델의 기본 설정 사용'}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+            </Choice>
+            {effortUnsupported && (
+              <p id={effortNoteId} className={note}>
+                추론 강도 미지원 · 추론 강도 다시 고르기
+              </p>
+            )}
+          </div>
+          {custom && (
+            <label>
+              <span>
+                사용 시점 <span className={note}>(선택, 본인만 봄)</span>
+              </span>
+              <Textarea
+                value={values.memo}
+                maxLength={500}
+                readOnly={saving}
+                placeholder="예: 결제 오류를 재현할 때"
+                onChange={(event) => edit({ memo: event.target.value })}
+              />
+            </label>
+          )}
+          {reason !== null && (
+            <p id={reasonId} className={note}>
+              {reason}
+            </p>
+          )}
+        </form>
+        {custom && current && (
+          <div>
+            <Button
+              ref={deleteButton}
+              variant="destructive"
+              type="button"
+              className={lockedButtonClass}
+              aria-label={`${profileLabel(current)} 삭제`}
+              aria-disabled={!connected || disconnected || saving}
+              aria-describedby={disconnected ? sheetNoticeId : !connected ? reasonId : undefined}
+              onClick={() => {
+                if (disconnected) document.getElementById(sheetNoticeId)?.focus()
+                else if (connected && !sending.current)
+                  setDeleting({
+                    revision: current.revision,
+                    deviceId: view.deviceId,
+                    generation: view.generation,
+                    message: null,
+                  })
+              }}
+            >
+              프로필 삭제
+            </Button>
+          </div>
+        )}
+      </SheetBody>
+      <SheetFooter>
+        <Button variant="outline" type="button" onClick={() => route.close()}>
+          취소
+        </Button>
+        <Button
+          type="submit"
+          form={formId}
+          className={lockedButtonClass}
+          aria-disabled={blocked || disconnected || saving || gone}
+          aria-describedby={disconnected ? sheetNoticeId : blocked ? reasonId : undefined}
+        >
+          저장
+        </Button>
+      </SheetFooter>
+      <LeaveGuard dirty={dirty} onStay={route.stay} />
+      <Dialog open={deleting !== null} onOpenChange={(next) => !next && !sending.current && setDeleting(null)}>
+        {deleting && current && (
+          <DialogContent
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              deleteButton.current?.focus()
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle className="leading-5 [overflow-wrap:anywhere]">
+                {profileLabel(current)} 프로필을 삭제할까요?
+              </DialogTitle>
+            </DialogHeader>
+            <DialogBody className="text-sm leading-5">
+              <ConnectionNotice id={sheetNoticeId} className="m-0" />
+              {deleting.message && <p role="alert">{deleting.message}</p>}
+              <p>삭제하면 새 요청에서 선택할 수 없습니다. 이미 접수된 작업과 결과는 남습니다.</p>
+            </DialogBody>
+            <DialogFooter>
+              <Button variant="outline" type="button" onClick={() => !sending.current && setDeleting(null)}>
+                취소
+              </Button>
+              <Button
+                variant="destructive"
+                type="button"
+                className={lockedButtonClass}
+                aria-disabled={!connected || disconnected || saving}
+                aria-describedby={disconnected ? sheetNoticeId : undefined}
+                onClick={() => void remove()}
+              >
+                삭제
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+    </>
+  )
+}
+
+function Choice({
+  label,
+  placeholder,
+  value,
+  text,
+  locked,
+  describedBy,
+  onChange,
+  children,
+}: {
+  label: string
+  placeholder: string
+  value: string
+  text: string
+  locked: boolean
+  describedBy?: string
+  onChange: (value: string) => void
+  children: ReactNode
+}) {
+  const id = useId()
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-save-shortcut>
+      <span id={id} className="font-medium">
+        {label}
+      </span>
+      {/* Radix는 후보가 바뀌면 빈 값을 알리기도 한다. */}
+      <Select value={value} onValueChange={(next) => next && !locked && onChange(next)}>
+        <SelectTrigger
+          className={`w-full ${lockedButtonClass}`}
+          aria-labelledby={id}
+          aria-describedby={describedBy}
+          aria-disabled={locked || undefined}
+          onKeyDown={(event) => {
+            // 저장 단축키로는 목록을 열지 않는다.
+            if (locked || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) event.preventDefault()
+          }}
+          onPointerDown={(event) => {
+            if (locked) event.preventDefault()
+          }}
+        >
+          <SelectValue placeholder={placeholder}>{text}</SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper">{children}</SelectContent>
+      </Select>
+    </div>
+  )
+}
