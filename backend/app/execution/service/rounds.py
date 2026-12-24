@@ -7,6 +7,7 @@ from backend.app.execution.model import rounds as round_model
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
     from backend.database import AsyncSession
@@ -115,8 +116,9 @@ async def choose_profile(db: AsyncSession, round_id: UUID, owner: UUID, role: st
         rounds_crud.insert_profiles(db, round_id, owner, {role: profile_id})
 
 
-async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]:
-    return await rounds_crud.lock_affected(db, user)
+async def lock_affected(db: AsyncSession, user: UUID, *, shared: Collection[UUID] = ()) -> list[tuple[UUID, UUID]]:
+    """Lock for update the open rounds the user is assigned to, and in the same ID order ``shared`` for sharing."""
+    return await rounds_crud.lock_affected(db, user, shared=shared)
 
 
 async def lock_open(db: AsyncSession, project: UUID, key: UUID) -> Summary:

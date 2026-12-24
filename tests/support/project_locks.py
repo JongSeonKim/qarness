@@ -13,16 +13,17 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
-async def ordered_behind_project_lock(
+async def ordered_behind_row_lock[T](
     isolated_db: async_sessionmaker[AsyncSession],
-    project_id: str,
-    first: Callable[[], Coroutine[Any, Any, httpx.Response]],
-    second: Callable[[], Coroutine[Any, Any, httpx.Response]],
-) -> tuple[httpx.Response, httpx.Response]:
-    """Queue two writers on the project row in a known order, then let them commit."""
+    table: str,
+    row_id: UUID,
+    first: Callable[[], Coroutine[Any, Any, T]],
+    second: Callable[[], Coroutine[Any, Any, T]],
+) -> tuple[T, T]:
+    """Queue two writers on one row in a known order, then let them commit."""
     async with asyncio.timeout(20), asyncio.TaskGroup() as group:
         async with isolated_db.begin() as lock:
-            await lock.execute(text('SELECT id FROM project WHERE id = :id FOR UPDATE'), {'id': UUID(project_id)})
+            await lock.execute(text(f'SELECT id FROM {table} WHERE id = :id FOR UPDATE'), {'id': row_id})
             tasks = []
             for waiting, send in enumerate((first, second), 1):
                 tasks.append(group.create_task(send()))
@@ -39,3 +40,13 @@ async def ordered_behind_project_lock(
                         await asyncio.sleep(0.01)
                         await watch.rollback()
     return tasks[0].result(), tasks[1].result()
+
+
+async def ordered_behind_project_lock(
+    isolated_db: async_sessionmaker[AsyncSession],
+    project_id: str,
+    first: Callable[[], Coroutine[Any, Any, httpx.Response]],
+    second: Callable[[], Coroutine[Any, Any, httpx.Response]],
+) -> tuple[httpx.Response, httpx.Response]:
+    """Queue two writers on the project row in a known order, then let them commit."""
+    return await ordered_behind_row_lock(isolated_db, 'project', UUID(project_id), first, second)

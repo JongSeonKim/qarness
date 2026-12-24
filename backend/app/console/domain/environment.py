@@ -336,6 +336,36 @@ _REFUSALS: Mapping[str, str] = {
 }
 
 
+# The names a queued run waits under, where they differ from the reasons above.
+_WAIT_REASONS: Mapping[str, str] = {
+    'update_required': 'connection',
+    'not_connected': 'connection',
+    'disconnected': 'connection',
+    'reconnect_required': 'connection',
+    'offline': 'connection',
+    'pairing_pending': 'connection',
+    'unconfirmed': 'connection',
+    'tc_unknown': 'not_ready',
+    'login_required': 'login',
+}
+
+
+def _slots_full(surroundings: Surroundings, provider: WebProvider) -> bool:
+    slots = surroundings.slots
+    if slots is None:
+        return False
+    use = slots.providers[provider]
+    return slots.pc.full or (use is not None and use.full)
+
+
+def wait_reason(surroundings: Surroundings, choice: SavedChoice, role: WebRole) -> str | None:
+    """Why the PC cannot be given queued work of this profile now; ``slot`` when it only has no free slot."""
+    block = _environment_block(surroundings) or _profile_block(choice, surroundings.providers, role)
+    if block is not None:
+        return _WAIT_REASONS.get(block, block)
+    return 'slot' if _slots_full(surroundings, choice.provider) else None
+
+
 def refusal_code(execution: Execution) -> str | None:
     """The error code of a blocked execution; a ready or waiting one is accepted."""
     return _REFUSALS[execution.reason or ''] if execution.state == 'blocked' else None
@@ -403,13 +433,11 @@ def tc_execution(
     if block := _profile_block(choice, surroundings.providers, 'tc'):
         return Execution('blocked', block)
     held = occupancy or Occupancy()
-    slots = surroundings.slots
-    provider_slots = slots.providers[choice.provider] if slots is not None else None
     waits = (
         ('cleanup', held.cleanup),
         ('exclusive', held.exclusive),
         ('person_limit', held.person_limit),
-        ('slot', (slots is not None and slots.pc.full) or (provider_slots is not None and provider_slots.full)),
+        ('slot', _slots_full(surroundings, choice.provider)),
     )
     reason = next((name for name, holds in waits if holds), None)
     return Execution('ready' if reason is None else 'wait', reason)

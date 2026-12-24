@@ -23,7 +23,15 @@ from qarness_mock_daemon import constants
 from qarness_mock_daemon.connect import format_contract_time, isolation_report
 from qarness_mock_daemon.errors import MockDaemonError
 from qarness_mock_daemon.origin import normalize_origin
-from qarness_mock_daemon.state import ProfileLock, ProfilePaths, load_state, profile_paths, read_scene, write_state
+from qarness_mock_daemon.state import (
+    Assignments,
+    ProfileLock,
+    ProfilePaths,
+    load_state,
+    profile_paths,
+    read_scene,
+    write_state,
+)
 
 Transport = Literal['wss', 'https']
 
@@ -219,32 +227,52 @@ def _perform(
     return _interpret(response)
 
 
+def _send(
+    request: Callable[[dict[str, object]], dict[str, object]],
+    registration: _Registration,
+    session_id: str,
+    op: str,
+    body: dict[str, object],
+) -> dict[str, object]:
+    payload = _request_payload(
+        op=op,
+        body=body,
+        registration=registration,
+        session_id=session_id,
+        protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+    )
+    return _perform(request, payload)
+
+
 def _reconcile_and_claim(
     request: Callable[[dict[str, object]], dict[str, object]],
     registration: _Registration,
     session_id: str,
+    paths: ProfilePaths,
+    assignments: Assignments,
 ) -> None:
-    operations: tuple[tuple[str, dict[str, object]], ...] = (
-        ('tasks.reconcile', {'held_task_ids': [], 'held': []}),
-        ('tasks.claim', {'limit': 1, 'held_task_ids': [], 'held': []}),
-    )
-    for op, body in operations:
-        _perform(
-            request,
-            _request_payload(
-                op=op,
-                body=body,
-                registration=registration,
-                session_id=session_id,
-                protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-            ),
-        )
+    held = assignments.held()
+    keys: dict[str, object] = {'held_task_ids': [task['task_id'] for task in held], 'held': held}
+    _send(request, registration, session_id, 'tasks.reconcile', keys)
+    # It cannot ask to start yet, so it takes no further work while it holds one.
+    limit = 0 if held else 1
+    result = _send(request, registration, session_id, 'tasks.claim', {'limit': limit} | keys)
+    if limit and read_scene(paths) == 'claim-lost':
+        # Throw the answer away and ask for what was assigned without asking for new work.
+        result = _send(request, registration, session_id, 'tasks.claim', {'limit': 0} | keys)
+    offered = result.get('assignments')
+    if not isinstance(offered, list):
+        raise _PermanentError('invalid_response', 'the controller claim response has no assignments')
+    for assignment in offered:
+        if not isinstance(assignment, dict) or not {'task_id', 'attempt_id', 'dispatch_gen', 'job_spec'} <= set(
+            assignment
+        ):
+            raise _PermanentError('invalid_response', 'the controller claim response has an invalid assignment')
+        assignments.keep(assignment)
 
 
 def _negotiate(
-    request: Callable[[dict[str, object]], dict[str, object]],
-    registration: _Registration,
-    paths: ProfilePaths,
+    request: Callable[[dict[str, object]], dict[str, object]], registration: _Registration, paths: ProfilePaths
 ) -> str:
     scene = read_scene(paths)
     protocol_version = (
@@ -270,7 +298,6 @@ def _negotiate(
     session_id = hello_body.get('session_id')
     if not isinstance(session_id, str) or not session_id:
         raise _PermanentError('invalid_response', 'the controller hello response has no session_id')
-    _reconcile_and_claim(request, registration, session_id)
     return session_id
 
 
@@ -356,6 +383,7 @@ def _run_session(
     request: Callable[[dict[str, object]], dict[str, object]],
     registration: _Registration,
     paths: ProfilePaths,
+    assignments: Assignments,
     stop_event: threading.Event | None,
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
@@ -363,26 +391,36 @@ def _run_session(
 ) -> None:
     session_id = _negotiate(request, registration, paths)
     heartbeat_seq = 0
-    next_heartbeat = time.monotonic()
-    next_reconcile = next_heartbeat + constants.RECONCILE_INTERVAL_SECONDS
+
+    def heartbeat() -> None:
+        nonlocal heartbeat_seq
+        scene = read_scene(paths)
+        if falls_silent(scene):
+            raise _SilenceError
+        heartbeat_seq += 1
+        payload = _request_payload(
+            op='session.heartbeat',
+            body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
+            registration=registration,
+            session_id=session_id,
+            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+        )
+        _perform(request, payload)
+
+    # The first heartbeat comes before the first claim: the controller judges readiness from heartbeats only. The
+    # connection counts as working once all of them are answered.
+    heartbeat()
+    next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
+    _reconcile_and_claim(request, registration, session_id, paths, assignments)
+    next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
+    on_acknowledged()
     while not _stopping(stop_event):
         if time.monotonic() >= next_heartbeat:
-            scene = read_scene(paths)
-            if falls_silent(scene):
-                raise _SilenceError
-            heartbeat_seq += 1
-            payload = _request_payload(
-                op='session.heartbeat',
-                body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
-                registration=registration,
-                session_id=session_id,
-                protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-            )
-            _perform(request, payload)
+            heartbeat()
             on_acknowledged()
             next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
         if time.monotonic() >= next_reconcile:
-            _reconcile_and_claim(request, registration, session_id)
+            _reconcile_and_claim(request, registration, session_id, paths, assignments)
             next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
         if remaining > 0:
@@ -393,6 +431,7 @@ def _run_https_session(
     client: httpx.Client,
     registration: _Registration,
     paths: ProfilePaths,
+    assignments: Assignments,
     stop_event: threading.Event | None,
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
@@ -403,7 +442,7 @@ def _run_https_session(
     def pause(remaining: float) -> None:
         _wait(min(remaining, constants.HTTPS_POLL_SECONDS if stop_event is None else 0.2), stop_event)
 
-    _run_session(request, registration, paths, stop_event, on_acknowledged, falls_silent, pause)
+    _run_session(request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause)
 
 
 def _connection_error(exc: ConnectionClosed | OSError) -> Exception:
@@ -483,6 +522,7 @@ def _run_wss_session(
     connection: ClientConnection,
     registration: _Registration,
     paths: ProfilePaths,
+    assignments: Assignments,
     stop_event: threading.Event | None,
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
@@ -493,12 +533,13 @@ def _run_wss_session(
     def pause(remaining: float) -> None:
         _ws_wait(connection, min(remaining, 0.2) if stop_event is not None else remaining)
 
-    _run_session(request, registration, paths, stop_event, on_acknowledged, falls_silent, pause)
+    _run_session(request, registration, paths, assignments, stop_event, on_acknowledged, falls_silent, pause)
 
 
 def _run_transport(
     registration: _Registration,
     paths: ProfilePaths,
+    assignments: Assignments,
     transport: Transport,
     stop_event: threading.Event | None,
 ) -> None:
@@ -527,13 +568,15 @@ def _run_transport(
                 if transport == 'wss':
                     with _open_websocket(registration) as connection:
                         try:
-                            _run_wss_session(connection, registration, paths, stop_event, acknowledged, falls_silent)
+                            _run_wss_session(
+                                connection, registration, paths, assignments, stop_event, acknowledged, falls_silent
+                            )
                         except _SilenceError:
                             # Vanish without a close frame, as a PC that lost its network does.
                             connection.close_socket()
                             raise
                 else:
-                    _run_https_session(client, registration, paths, stop_event, acknowledged, falls_silent)
+                    _run_https_session(client, registration, paths, assignments, stop_event, acknowledged, falls_silent)
             except _SilenceError:
                 _wait(constants.SILENCE_SECONDS, stop_event)
             except _TransientError:
@@ -562,8 +605,10 @@ def run(
     with ProfileLock(paths):
         state = load_state(paths)
         registration = _load_registration(paths, state)
+        stored = state['registration']
+        owner = [stored.get('controller_id'), stored.get('account_ref'), registration.device_epoch]
         try:
-            _run_transport(registration, paths, transport, stop_event)
+            _run_transport(registration, paths, Assignments(paths, state, owner), transport, stop_event)
         except _PermanentError as exc:
             if exc.code == 'stale_epoch':
                 clear_registration(paths, state)

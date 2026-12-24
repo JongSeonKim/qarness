@@ -80,7 +80,7 @@ class RunProfile(Base):
 
 
 class Job(Base):
-    """One piece of work waiting for the requester's PC. Its specification never changes."""
+    """One piece of work for the requester's PC. Its specification never changes."""
 
     __tablename__ = 'job'
     __table_args__ = (
@@ -88,6 +88,12 @@ class Job(Base):
         UniqueConstraint('owner_id', 'queue_no'),
         CheckConstraint("role IN ('tc','review')", name='ck_job_role'),
         CheckConstraint("spec_fingerprint ~ '^[0-9a-f]{64}$'", name='ck_job_fingerprint'),
+        CheckConstraint(
+            "wait_reason IN ('person_limit','exclusive','slot','connection','login','cleanup','not_ready',"
+            "'isolation_not_ready','isolation_unknown','profile_required','provider_disabled',"
+            "'provider_not_installed','role_unsupported','model_unavailable','effort_unsupported')",
+            name='ck_job_wait_reason',
+        ),
         Index('ix_job_owner', 'owner_id', 'state', 'queue_no'),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -100,3 +106,5 @@ class Job(Base):
     queue_no: Mapped[int]
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(Text)
+    # Why the PC was not given it when it last asked.
+    wait_reason: Mapped[str | None] = mapped_column(Text)

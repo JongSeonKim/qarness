@@ -138,6 +138,7 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
     app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)
     app.state.daemon_recent_requests = RecentRequests()
     app.state.review_dispatch_enabled = settings.REVIEW_DISPATCH_ENABLED
+    app.state.person_tc_limit = settings.PERSON_TC_LIMIT
     app.state.run_system_checks = partial(
         system_checks.run_checks,
         checks,

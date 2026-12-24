@@ -19,9 +19,16 @@ from qarness_mock_daemon.run import run
 from qarness_mock_daemon.state import load_state, profile_paths, write_scene, write_state
 
 _TOKEN = 'secret-device-token'
+# The first heartbeat comes before the first claim, so that a PC just registered can be given work at once.
+_OPENING = ['session.hello', 'session.heartbeat', 'tasks.reconcile', 'tasks.claim']
 _HELLO_SAMPLES = load_fixture('registration-browser.json')['samples']
 _HEARTBEATS = {step['id']: step for step in load_fixture('session-heartbeat.json')['steps']}
 _REFUSALS = {step['id']: step for step in load_fixture('session-refused.json')['steps']}
+_TASKS = load_fixture('task-start-recovery.json')
+_RECOVERY = {
+    step['id']: step
+    for step in json.loads(json.dumps(_TASKS['steps']).replace('${account_ref}', _TASKS['samples']['account_ref']))
+}
 
 
 def _report(provider: dict[str, Any]) -> dict[str, Any]:
@@ -167,7 +174,7 @@ class RunTest(unittest.TestCase):
             with controller._lock:
                 requests_copy = list(controller.control_requests)
                 headers_copy = list(controller.control_headers)
-            self.assertEqual([p['op'] for p in requests_copy[:3]], ['session.hello', 'tasks.reconcile', 'tasks.claim'])
+            self.assertEqual([p['op'] for p in requests_copy[:4]], _OPENING)
             self.assertTrue(all(h == {'Authorization': f'Bearer {_TOKEN}'} for h in headers_copy))
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
             hello = requests_copy[0]
@@ -201,7 +208,7 @@ class RunTest(unittest.TestCase):
             with server._lock:
                 requests_copy = list(server.requests)
                 authorizations = list(server.authorizations)
-            self.assertEqual([p['op'] for p in requests_copy[:3]], ['session.hello', 'tasks.reconcile', 'tasks.claim'])
+            self.assertEqual([p['op'] for p in requests_copy[:4]], _OPENING)
             self.assertTrue(all(a == f'Bearer {_TOKEN}' for a in authorizations))
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
 
@@ -352,6 +359,77 @@ class RunTest(unittest.TestCase):
             self.assertIn('stale_epoch', str(raised.exception))
             state = load_state(self.paths)
             self.assertNotIn('registration', state)
+
+    def _claims(self, controller: FakeController, wanted: int) -> list[dict[str, Any]]:
+        """Run until this many claims arrived, then stop."""
+        stop = threading.Event()
+        thread, errors = self._run_in_thread(stop)
+        deadline = time.monotonic() + 5
+        claims: list[dict[str, Any]] = []
+        while time.monotonic() < deadline and len(claims) < wanted:
+            time.sleep(0.02)
+            with controller._lock:
+                claims = [p for p in controller.control_requests if p['op'] == 'tasks.claim']
+        stop.set()
+        thread.join(timeout=3.0)
+        self.assertEqual(errors, [])
+        self.assertGreaterEqual(len(claims), wanted)
+        with controller._lock:
+            controller.control_requests.clear()
+        return claims
+
+    def test_claim_lost_scene_recovers_the_assignment_and_takes_no_more(self) -> None:
+        """Ask again without new work after losing the answer, keep it and report it as held, also after a restart."""
+        lost, restore = _RECOVERY['claim-lost'], _RECOVERY['claim-restore']
+        assignment = restore['response']['body']['assignments'][0]
+        start = _RECOVERY['start']['request']['body']
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and not payload['body']['held_task_ids']:
+                answer['body'] = restore['response']['body']
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.1):
+            controller.control_handler = handler
+            self._write_profile(controller.origin, scene='claim-lost')
+            first, second, third = self._claims(controller, 3)[:3]
+            restarted = self._claims(controller, 1)[0]
+
+        self.assertEqual(first['body'], lost['request']['body'])
+        self.assertEqual(second['body'], restore['request']['body'])
+        held = {
+            'task_id': assignment['task_id'],
+            'attempt_id': assignment['attempt_id'],
+            'dispatch_gen': assignment['dispatch_gen'],
+            'state': 'waiting',
+            'seq': 1,
+            'spec_fingerprint': start['spec_fingerprint'],
+        }
+        holding = {'limit': 0, 'held_task_ids': [assignment['task_id']], 'held': [held]}
+        self.assertEqual(third['body'], holding)
+        self.assertEqual(restarted['body'], holding)
+
+    def test_assignments_of_an_earlier_registration_are_dropped(self) -> None:
+        """Report nothing held once the PC is registered anew."""
+        assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit']:
+                answer['body'] = {'assignments': [assignment], 'missing': []}
+            return 200, answer
+
+        with FakeController() as controller:
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            self._claims(controller, 1)
+            state = load_state(self.paths)
+            state['registration']['device_epoch'] = 9
+            write_state(self.paths, state)
+            claim = self._claims(controller, 1)[0]
+
+        self.assertEqual(claim['body'], {'limit': 1, 'held_task_ids': [], 'held': []})
 
     def test_run_requires_a_stored_registration(self) -> None:
         """Refuse to run when the profile has no stored registration."""

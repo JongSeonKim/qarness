@@ -8,6 +8,7 @@ import tempfile
 
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Self
 from uuid import UUID, uuid4
@@ -111,6 +112,47 @@ def persistent_device_id(paths: ProfilePaths, state: dict[str, Any]) -> str:
     state['device_id'] = device_id
     write_state(paths, state)
     return device_id
+
+
+class Assignments:
+    """The work one registration was given, kept across restarts until the registration changes."""
+
+    def __init__(self, paths: ProfilePaths, state: dict[str, Any], owner: list[object]) -> None:
+        self._paths = paths
+        self._state = state
+        saved = state.get('assignments')
+        kept = saved if isinstance(saved, dict) and saved.get('owner') == owner else None
+        tasks = kept.get('tasks') if kept is not None else None
+        self._owner = owner
+        self._tasks: dict[str, dict[str, Any]] = dict(tasks) if isinstance(tasks, dict) else {}
+
+    def held(self) -> list[dict[str, object]]:
+        """Each task as a claim or a reconcile reports it: stored and waiting to be allowed to start."""
+        return [
+            {
+                'task_id': task_id,
+                'attempt_id': task['attempt_id'],
+                'dispatch_gen': task['dispatch_gen'],
+                'state': 'waiting',
+                'seq': 1,
+                'spec_fingerprint': spec_fingerprint(task['job_spec']),
+            }
+            for task_id, task in self._tasks.items()
+        ]
+
+    def keep(self, assignment: dict[str, Any]) -> None:
+        self._tasks[assignment['task_id']] = {
+            key: assignment[key] for key in ('attempt_id', 'dispatch_gen', 'job_spec')
+        }
+        self._state['assignments'] = {'owner': self._owner, 'tasks': self._tasks}
+        write_state(self._paths, self._state)
+
+
+def spec_fingerprint(job_spec: dict[str, Any]) -> str:
+    """The contract's fingerprint of a specification, with the execution role filled in."""
+    spec = {'role': 'exec'} | job_spec
+    encoded = json.dumps(spec, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
+    return sha256(encoded).hexdigest()
 
 
 def read_scene(paths: ProfilePaths) -> str:
