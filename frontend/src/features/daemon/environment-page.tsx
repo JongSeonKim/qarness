@@ -19,11 +19,11 @@ import {
 import { useEnvironment } from '@/domain/environment-context'
 import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Badge } from '@/ui/badge'
-import { formatDateTime } from '@/ui/date-time'
 import { SectionCard } from '@/ui/section-card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
+import { DeviceHistory } from './device-history'
 import { EnvironmentFrame } from './environment-frame'
+import { useInterruptedDisconnect } from './interrupted-disconnect'
 
 const offlineVerdict = '서버 연결이 복구되면 새 실행 여부를 확인할 수 있습니다.'
 
@@ -106,85 +106,10 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
   )
 }
 
-function Time({ value }: { value: string | null }) {
-  return value ? <time dateTime={value}>{formatDateTime(value)}</time> : unknownValue
-}
-
-function DeviceHistory({ view }: { view: EnvironmentView }) {
-  const active = view.history.find((device) => device.revokedAt === null)
-  const previous = view.history
-    .filter((device) => device.revokedAt !== null)
-    .sort((left, right) => right.generation - left.generation)
-  return (
-    <SectionCard aria-labelledby="environment-devices">
-      <h2 id="environment-devices" className="text-base leading-6 font-semibold">
-        기기 기록
-      </h2>
-      {active && (
-        <p className="text-sm leading-5 [overflow-wrap:anywhere]">
-          {active.name} · 연결 시각 <Time value={active.approvedAt} />
-        </p>
-      )}
-      {previous.length === 0 ? (
-        <p className="text-muted-foreground text-sm leading-5">이전 기기가 없습니다.</p>
-      ) : (
-        <>
-          <div className="overflow-hidden rounded-[14px] border max-[641px]:hidden">
-            <Table aria-label="이전 기기">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>PC</TableHead>
-                  <TableHead>연결 시각</TableHead>
-                  <TableHead>비활성 시각</TableHead>
-                  <TableHead>교체로 중단</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {previous.map((device) => (
-                  <TableRow key={device.generation} className="h-10">
-                    <TableCell className="[overflow-wrap:anywhere] whitespace-normal">{device.name}</TableCell>
-                    <TableCell>
-                      <Time value={device.approvedAt} />
-                    </TableCell>
-                    <TableCell>
-                      <Time value={device.revokedAt} />
-                    </TableCell>
-                    <TableCell>{device.stoppedTc}건</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          <ul aria-label="이전 기기" className="hidden flex-col gap-4 max-[641px]:flex">
-            {previous.map((device) => (
-              <li key={device.generation} className="flex min-w-0 flex-col gap-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <strong className="text-sm leading-5 [overflow-wrap:anywhere]">{device.name}</strong>
-                  <span className="text-muted-foreground text-xs leading-4">비활성</span>
-                </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
-                  {[
-                    ['연결 시각', <Time key="approved" value={device.approvedAt} />],
-                    ['비활성 시각', <Time key="revoked" value={device.revokedAt} />],
-                    ['교체로 중단', `${device.stoppedTc}건`],
-                  ].map(([label, value], index) => (
-                    <div key={index} className="min-w-0">
-                      <dt className="text-muted-foreground text-xs leading-4">{label}</dt>
-                      <dd className="mt-0.5 text-sm leading-5">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </SectionCard>
-  )
-}
-
 export function EnvironmentPage() {
-  const { disconnected } = useEnvironment()
+  const { disconnected, userId } = useEnvironment()
+  // PC가 없는 계정으로 들어와도 표시를 지우도록 화면에서 읽는다.
+  const interrupted = useInterruptedDisconnect(userId)
   return (
     <EnvironmentFrame heading="실행 환경">
       {(view) =>
@@ -193,7 +118,7 @@ export function EnvironmentPage() {
         ) : (
           <>
             <Status view={view} disconnected={disconnected} />
-            <DeviceHistory view={view} />
+            <DeviceHistory view={view} returned={interrupted.returned} onReopen={interrupted.dismiss} />
           </>
         )
       }

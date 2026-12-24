@@ -9,20 +9,11 @@ import type {
 
 export const actionFailedMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
 
-export type ConfirmationMode = 'none' | 'same_device' | 'disconnected' | 'resume' | 'unsupported'
-
-export function confirmationMode(prompt: ApprovalPrompt): ConfirmationMode {
-  if (prompt.kind === 'resume') return 'resume'
-  if (prompt.kind === 'initial') return prompt.replaces === null ? 'none' : 'unsupported'
-  if (prompt.replaces === 'same_device') return 'same_device'
-  if (prompt.replaces === 'disconnected') return 'disconnected'
-  return 'unsupported'
-}
-
 export function confirmationCopy(prompt: ApprovalPrompt) {
-  switch (confirmationMode(prompt)) {
-    case 'resume':
-      return { question: '이 PC에 다시 로그인할까요?', approve: '다시 로그인' }
+  if (prompt.kind === 'resume') return { question: '이 PC에 다시 로그인할까요?', approve: '다시 로그인' }
+  switch (prompt.replaces) {
+    case 'other_device':
+      return { question: '이 PC로 바꿀까요?', approve: '바꾸기' }
     case 'same_device':
       return { question: '이 PC를 다시 등록할까요?', approve: '다시 등록' }
     default:
