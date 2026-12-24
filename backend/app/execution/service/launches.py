@@ -197,13 +197,14 @@ async def end_unstarted(
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
         return 'stale_dispatch', Changes()
+    await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=True)
+    # Judged only now: the server may have closed the offer while the lock was waited for.
+    found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
+    assert found is not None  # Offers are closed but never removed.
     if found.result_hash is not None:
         return ('accepted' if found.result_hash == report.digest else 'result_conflict'), Changes()
     if report.termination != 'not_started' or found.closed_at is not None:
         return 'stale_dispatch', Changes()
-    await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=True)
-    found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
-    assert found is not None  # Offers are closed but never removed.
 
     await launches_crud.record_result(
         db, found.job_id, found.no, seq=report.seq, digest=report.digest, result=report.body, at=now
@@ -240,27 +241,29 @@ async def missing(db: AsyncSession, owner_id: UUID, generation: int, *, held: Co
 async def end_replaced(db: AsyncSession, owner_id: UUID, *, before: int, now: datetime) -> Changes:
     """Abort the unjudged runs that earlier generations of the PC were allowed to start.
 
-    Every round a replacement writes to is locked here in one ID-ordered pass, those that only get unstarted work back
-    with a shared lock.
+    Every round a replacement writes to is locked here in one ID-ordered pass: those with a run to end against other
+    writers, and those that only have offers closed or work handed over with a shared lock. Which runs to end is read
+    again under the locks.
     """
-    ended = [
-        _Ended(row.id, row.run_id, row.round_id, row.project_id)
-        for row in await launches_crud.started(db, owner_id, before=before)
-        if row.run_status == 'running'
-    ]
-    changing = {item.round_id: item.project_id for item in ended}
+    kept = await launches_crud.kept_offers(db, owner_id, before=before)
+    changing = {row.round_id: row.project_id for row in kept if row.run_status == 'running'}
     offered = {row.round_id for row in await dispatch_crud.open_offers(db, owner_id, before=before)}
-    for round_id in sorted(offered | set(changing)):
+    for round_id in sorted(offered | {row.round_id for row in kept}):
         if round_id in changing:
             await rounds.lock_for_request(db, changing[round_id], round_id, changes_round=True)
         else:
             await dispatch_crud.lock_rounds(db, [round_id])
+    ended = [
+        _Ended(row.id, row.run_id, row.round_id, row.project_id)
+        for row in await launches_crud.kept_offers(db, owner_id, before=before)
+        if row.run_status == 'running'
+    ]
     return await _end_runs(db, owner_id, ended, cause='device_replaced', now=now)
 
 
 async def release_replaced(db: AsyncSession, owner_id: UUID, *, before: int, now: datetime) -> None:
-    """Close what earlier generations of the PC were allowed to start and free the slots still held for it."""
-    for row in await launches_crud.started(db, owner_id, before=before):
+    """Close the offers earlier generations of the PC can no longer report on, and free the slots still held."""
+    for row in await launches_crud.kept_offers(db, owner_id, before=before):
         await dispatch_crud.close_assignment(db, row.id, row.no, now)
 
 

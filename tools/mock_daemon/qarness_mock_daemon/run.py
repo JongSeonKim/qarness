@@ -364,7 +364,7 @@ class _Tasks:
             'applied_config_version': None,
             'output': {},
         }
-        self.assignments.update(task_id, seq=result['seq'], result=result)
+        self.assignments.update(task_id, state=state, seq=result['seq'], result=result)
         self._report(task_id)
 
     def _report(self, task_id: str) -> None:

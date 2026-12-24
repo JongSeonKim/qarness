@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.console.model.changes import Change
@@ -522,6 +522,88 @@ async def test_the_provider_of_granted_work_stays_on(person: Person, project: UU
     response = await person.switch('claude', 0, enabled=False, acknowledgedDefaults=['tc'])
 
     assert_contract_error(response, 409, 'PROVIDER_IN_USE')
+
+
+async def test_a_replacement_closes_a_refused_offer_the_pc_never_reported(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """Leave no offer open that no PC can report on any more, and keep the run's cause."""
+    _, given = await _given(person, project)
+    await _deny_permission(person)
+    await _start(person, given)
+
+    await (await _replace(person, project, administrator))()
+
+    assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
+    assert await _runs(isolated_db) == [('aborted', 3, True)]
+    assert await _closures(isolated_db) == [('not_permitted', None, None)]
+
+
+async def _while_the_round_is_held[T](
+    isolated_db: Factory,
+    round_id: str,
+    send: Callable[[], Coroutine[Any, Any, T]],
+    change: Callable[[AsyncSession], Coroutine[Any, Any, None]],
+) -> T:
+    """Let ``send`` wait for the round's lock, make ``change`` under that lock, and let both commit."""
+    blocked = text('SELECT exists(SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))')
+    async with asyncio.timeout(20):
+        async with isolated_db.begin() as holder:
+            await holder.execute(select(Round.id).where(Round.id == UUID(round_id)).with_for_update())
+            pid = await holder.scalar(text('SELECT pg_backend_pid()'))
+            sending = asyncio.ensure_future(send())
+            async with isolated_db() as watch:
+                while not await watch.scalar(blocked, {'pid': pid}):
+                    assert not sending.done()
+                    await asyncio.sleep(0.01)
+                    await watch.rollback()
+            await change(holder)
+        return await sending
+
+
+async def test_a_report_that_waited_while_the_server_closed_the_offer_is_not_taken(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Judge the offer as it is once the round is locked."""
+    world, given = await _given(person, project)
+    closed_at = person.clock[0]
+
+    async def report() -> Any:
+        return await _send(person, 'tasks.result', _ended(given))
+
+    async def close(db: AsyncSession) -> None:
+        await db.execute(update(dispatch_model.Assignment).values(closed_at=closed_at))
+
+    answer = await _while_the_round_is_held(isolated_db, world.round_id, report, close)
+
+    assert answer['error']['code'] == 'stale_dispatch'
+    async with isolated_db() as db:
+        offer = (await db.scalars(select(dispatch_model.Assignment))).one()
+        assert (offer.result, offer.closed_at) == (None, closed_at)
+    assert await _runs(isolated_db) == [('waiting', 2, False)]
+
+
+@pytest.mark.parametrize(('status', 'cause'), [('recorded', None), ('aborted', 'worker_error')])
+async def test_a_replacement_leaves_a_run_that_ended_while_it_waited(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory, status: str, cause: str | None
+) -> None:
+    """End only what is still running once the rounds are locked."""
+    world, given = await _given(person, project)
+    await _start(person, given)
+    change = await _replace(person, project, administrator)
+
+    async def end(db: AsyncSession) -> None:
+        verdict = 'PASS' if status == 'recorded' else None
+        await db.execute(update(run_model.Run).values(status=status, verdict=verdict, ended_at=person.clock[0]))
+        if cause is not None:
+            db.add(run_model.Closure(run_id=UUID(given['attempt_id']), at=person.clock[0], cause=cause))
+            await db.flush()
+
+    await _while_the_round_is_held(isolated_db, world.round_id, change, end)
+
+    assert await _runs(isolated_db) == [(status, 3, True)]
+    assert await _closures(isolated_db) == ([] if cause is None else [(cause, None, None)])
+    assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
 
 
 async def test_new_work_waits_until_the_pc_has_compared_what_it_holds(

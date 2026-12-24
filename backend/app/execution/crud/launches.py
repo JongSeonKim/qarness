@@ -127,8 +127,13 @@ async def insert_closure(db: AsyncSession, closure: Closure) -> None:
     await db.flush()
 
 
-async def started(db: AsyncSession, owner_id: UUID, *, before: int) -> Sequence[Row[UUID, int, UUID, str, UUID, UUID]]:
-    """Open offers that earlier generations of the PC were allowed to start."""
+async def kept_offers(
+    db: AsyncSession, owner_id: UUID, *, before: int
+) -> Sequence[Row[UUID, int, UUID, str, UUID, UUID]]:
+    """Open offers of earlier generations of the PC that are not waiting to be handed over.
+
+    They are those allowed to start, and those refused whose end the PC never reported.
+    """
     return (
         await db.execute(
             select(
@@ -147,7 +152,7 @@ async def started(db: AsyncSession, owner_id: UUID, *, before: int) -> Sequence[
                 Job.owner_id == owner_id,
                 Job.role == 'tc',
                 Assignment.generation < before,
-                Assignment.start_decision == 'granted',
+                Job.state != 'assigned',
                 Assignment.closed_at.is_(None),
             )
             .order_by(Job.run_id)

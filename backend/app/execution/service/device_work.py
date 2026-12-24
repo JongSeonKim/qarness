@@ -39,7 +39,7 @@ async def stop_started(db: AsyncSession, owner_id: UUID, *, generation: int, now
 
 
 async def release_started_occupancy(db: AsyncSession, owner_id: UUID, *, generation: int, now: datetime) -> None:
-    """Free the server's slots still held for runs the previous PC started."""
+    """Close what the previous PC started or was refused, and free the slots still held for it."""
     await launches.release_replaced(db, owner_id, before=generation, now=now)
 
 

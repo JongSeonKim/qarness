@@ -489,8 +489,10 @@ class RunTest(unittest.TestCase):
             controller.control_handler = handler
             self._write_profile(controller.origin)
             first, second = self._requests(controller, 'tasks.result', 2)[:2]
+            compared = [p for p in controller.control_requests if p['op'] == 'tasks.reconcile']
 
         self.assertEqual(first['body'], second['body'])
+        self.assertEqual(compared[1]['body']['held'], [_held(assignment, 'rejected', 3)])
         body = first['body']
         self.assertEqual(
             (body['state'], body['reason'], body['termination']), ('rejected', 'not_permitted', 'not_started')
