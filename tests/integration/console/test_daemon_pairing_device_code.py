@@ -6,9 +6,10 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+import yaml
 
 from sqlalchemy import func, select
 
@@ -44,6 +45,9 @@ _FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures/daemon'
 _START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 _USER_CODE_PATTERN = re.compile(r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$')
 _WRONG_USER_CODE = 'ZZZZ-ZZZZ'
+_ENTRY_ROWS = yaml.safe_load(
+    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/environment.yaml').read_text(encoding='utf-8')
+)['enter_user_code']
 
 
 def _fixture(name: str) -> dict:
@@ -893,3 +897,56 @@ async def test_concurrent_device_exchanges_register_only_one_pc(
         assert loser.state == 'failed'
         assert loser.fail_reason == 'changed'
         assert await db.scalar(select(func.count()).select_from(Audit)) == 1
+
+
+@pytest.mark.parametrize(('bound_to', 'resume_owner', 'actor', 'expected'), _ENTRY_ROWS)
+async def test_entering_a_code_follows_the_contract_table(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    bound_to: str | None,
+    resume_owner: str | None,
+    actor: str,
+    expected: str,
+) -> None:
+    """Open a code only for an unbound request or its own account, deciding the account before the deadline."""
+    accounts = {'A': administrator, 'B': await _member(isolated_db, 'other@example.org')}
+    bound_id = None if bound_to is None else accounts[bound_to]
+    pairing_id = uuid4()
+    user_code = 'BCDF-GHJK'
+    async with isolated_db.begin() as db:
+        db.add(
+            DaemonPairing(
+                id=pairing_id,
+                intent='register' if resume_owner is None else 'resume',
+                login_method='device_code',
+                owner_id=bound_id,
+                resume_owner_id=None if resume_owner is None else accounts[resume_owner],
+                resume_epoch=None if resume_owner is None else 1,
+                device_id='D-code',
+                device_name='모의 · Test',
+                os='macos',
+                arch='arm64',
+                checked_at=_START,
+                expires_at=_START + timedelta(seconds=300),
+                state='prepared' if bound_to is None else 'bound',
+                user_code_hash=sha256(user_code.encode()).digest(),
+            )
+        )
+    async with client_for_console() as client:
+        headers = await issue_session_headers(isolated_db, accounts[actor])
+        errors = {'NOT_FOUND': (404, 'NOT_FOUND'), 'WRONG_OWNER': (403, 'WRONG_OWNER')}
+
+        clock[0] = _START + timedelta(seconds=301)
+        late = await _enter_code(client, headers, user_code)
+        assert_contract_error(late, *errors.get(expected, (409, 'PAIRING_EXPIRED')))
+
+        clock[0] = _START + timedelta(seconds=1)
+        response = await _enter_code(client, headers, user_code)
+        if expected in errors:
+            assert_contract_error(response, *errors[expected])
+        else:
+            assert response.json() == {'pairingId': str(pairing_id)}
+    async with isolated_db() as db:
+        pairing = await db.get_one(DaemonPairing, pairing_id)
+        assert pairing.owner_id == (accounts[actor] if expected in ('bind', 'reopen') else bound_id)

@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 from unittest.mock import patch
@@ -19,6 +20,18 @@ from qarness_mock_daemon.state import load_state, profile_paths, write_scene, wr
 
 _TOKEN = 'secret-device-token'
 _HELLO_SAMPLES = load_fixture('registration-browser.json')['samples']
+_HEARTBEATS = {step['id']: step for step in load_fixture('session-heartbeat.json')['steps']}
+_REFUSALS = {step['id']: step for step in load_fixture('session-refused.json')['steps']}
+
+
+def _report(provider: dict[str, Any]) -> dict[str, Any]:
+    """Keep what a provider report says, apart from whose it is and when it was observed."""
+    return {key: value for key, value in provider.items() if key not in ('provider', 'observed_at')}
+
+
+def _example_report(step_id: str, provider: str) -> dict[str, Any]:
+    providers = _HEARTBEATS[step_id]['request']['body']['providers']
+    return _report(next(item for item in providers if item['provider'] == provider))
 
 
 def _registration(origin: str) -> dict[str, Any]:
@@ -37,6 +50,7 @@ class _FakeWebSocketServer:
     def __init__(self, handler: Any | None = None) -> None:
         self.requests: list[dict[str, Any]] = []
         self.authorizations: list[str | None] = []
+        self.close_codes: list[int | None] = []
         self.handler = handler
         self._lock = threading.Lock()
         self.server = websockets.sync.server.serve(
@@ -61,7 +75,9 @@ class _FakeWebSocketServer:
                 response = self.handler(payload) if self.handler is not None else control_response(payload)
                 connection.send(json.dumps(response))
         except websockets.exceptions.ConnectionClosed:
-            return
+            pass
+        with self._lock:
+            self.close_codes.append(connection.protocol.close_code)
 
     @property
     def http_origin(self) -> str:
@@ -256,6 +272,93 @@ class RunTest(unittest.TestCase):
             self.assertIn('auth_expired', str(raised.exception))
             state = load_state(self.paths)
             self.assertIn('registration', state)
+
+    def _first_heartbeat(self, scene: str) -> dict[str, Any]:
+        stop = threading.Event()
+        with FakeController() as controller:
+            self._write_profile(controller.origin, scene=scene)
+            thread, errors = self._run_in_thread(stop)
+            deadline = time.monotonic() + 5
+            heartbeats: list[dict[str, Any]] = []
+            while not heartbeats and time.monotonic() < deadline:
+                time.sleep(0.02)
+                with controller._lock:
+                    heartbeats = [p for p in controller.control_requests if p['op'] == 'session.heartbeat']
+            stop.set()
+            thread.join(timeout=3.0)
+        self.assertEqual(errors, [])
+        return heartbeats[0]['body']
+
+    def test_heartbeats_match_the_example_in_every_scene(self) -> None:
+        """Report what the example's controller expects, changing one thing per scene."""
+        example = _HEARTBEATS['beat-1']['request']['body']
+        normal = self._first_heartbeat('normal')
+        self.assertEqual(set(normal), set(example))
+        self.assertEqual(normal['isolation'], example['isolation'])
+        self.assertEqual(
+            [_report(item) for item in normal['providers']], [_report(item) for item in example['providers']]
+        )
+        self.assertEqual(normal['capacity']['pc']['limit'], example['capacity']['pc']['limit'])
+
+        claude, codex = self._first_heartbeat('review-unsupported')['providers']
+        expected = _example_report('beat-review-unavailable', 'codex')
+        self.assertEqual([_report(claude), _report(codex)], [expected, expected])
+
+        claude, codex = self._first_heartbeat('login-expired')['providers']
+        self.assertEqual(_report(claude), _example_report('beat-login-expired', 'codex'))
+        self.assertEqual(_report(codex), _example_report('beat-1', 'codex'))
+
+        for provider in self._first_heartbeat('model-gone')['providers']:
+            self.assertEqual(provider['models'], [])
+
+    def test_late_scene_sends_a_sample_a_minute_old(self) -> None:
+        body = self._first_heartbeat('late')
+        observed = [body['observed_at'], body['isolation_observed_at']]
+        observed += [provider['observed_at'] for provider in body['providers']]
+        for text in observed:
+            age = datetime.now(UTC) - datetime.fromisoformat(text)
+            self.assertGreaterEqual(age.total_seconds(), 60)
+
+    def test_silent_scene_drops_the_connection_once_and_comes_back(self) -> None:
+        """Vanish without a close frame, return while the scene stays selected and close normally on stop."""
+        stop = threading.Event()
+        with (
+            _FakeWebSocketServer() as server,
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(constants, 'SILENCE_SECONDS', 0.1),
+        ):
+            self._write_profile(server.http_origin, scene='silent')
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(lambda requests: [p['op'] for p in requests].count('session.heartbeat') >= 2)
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertTrue(server.wait_for(lambda _requests: len(server.close_codes) == 2))
+            ops = [p['op'] for p in server.requests]
+        self.assertEqual(errors, [])
+        self.assertEqual(ops.count('session.hello'), 2)
+        self.assertEqual(server.close_codes, [1006, 1000])
+
+    def test_refused_session_and_expired_credential_follow_the_example(self) -> None:
+        """Negotiate again after stale_session and stop on auth_expired."""
+        refusals = [_REFUSALS['old-session']['response']['error'], _REFUSALS['expired']['response']['error']]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if payload['op'] != 'session.heartbeat':
+                return 200, control_response(payload)
+            answer = {key: value for key, value in control_response(payload).items() if key != 'body'}
+            return 200, answer | {'ok': False, 'error': refusals.pop(0)}
+
+        with FakeController() as controller, patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            with self.assertRaises(MockDaemonError) as raised:
+                run(profile='run', transport='https', home=self.home)
+            ops = [p['op'] for p in controller.control_requests]
+        self.assertIn('auth_expired', str(raised.exception))
+        self.assertEqual(ops.count('session.hello'), 2)
+        self.assertEqual(refusals, [])
 
     def test_old_protocol_scene_fails_with_incompatible_version(self) -> None:
         """Stop permanently when the old-protocol scene is refused."""

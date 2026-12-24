@@ -1,9 +1,17 @@
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
-from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration, DaemonSession, LoginFailure
+from backend.app.user.model import (
+    DaemonObservation,
+    DaemonOwner,
+    DaemonPairing,
+    DaemonRegistration,
+    DaemonSession,
+    LoginFailure,
+    ProviderPolicy,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -102,6 +110,57 @@ async def read_session(db: AsyncSession, owner_id: UUID, epoch: int, *, lock: bo
 
 def insert_session(db: AsyncSession, session: DaemonSession) -> None:
     db.add(session)
+
+
+async def read_observation(
+    db: AsyncSession, owner_id: UUID, epoch: int, *, lock: bool = False
+) -> DaemonObservation | None:
+    query = select(DaemonObservation).where(DaemonObservation.owner_id == owner_id, DaemonObservation.epoch == epoch)
+    return await db.scalar(_lock(query) if lock else query)
+
+
+def insert_observation(db: AsyncSession, observation: DaemonObservation) -> None:
+    db.add(observation)
+
+
+async def reset_heartbeat_sequence(db: AsyncSession, owner_id: UUID, epoch: int) -> None:
+    await db.execute(
+        update(DaemonObservation)
+        .where(DaemonObservation.owner_id == owner_id, DaemonObservation.epoch == epoch)
+        .values(heartbeat_seq=0)
+    )
+
+
+async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonRegistration]:
+    return list(
+        await db.scalars(
+            select(DaemonRegistration)
+            .where(DaemonRegistration.owner_id == owner_id)
+            .order_by(DaemonRegistration.epoch.desc())
+        )
+    )
+
+
+async def read_last_exchange(db: AsyncSession, owner_id: UUID, epoch: int) -> DaemonPairing | None:
+    return await db.scalar(
+        select(DaemonPairing)
+        .where(DaemonPairing.owner_id == owner_id, DaemonPairing.epoch == epoch, DaemonPairing.state == 'completed')
+        .order_by(DaemonPairing.exchanged_at.desc())
+        .limit(1)
+    )
+
+
+async def list_provider_policies(db: AsyncSession, owner_id: UUID) -> list[ProviderPolicy]:
+    return list(await db.scalars(select(ProviderPolicy).where(ProviderPolicy.owner_id == owner_id)))
+
+
+async def list_registered_owners(db: AsyncSession) -> list[UUID]:
+    return list(await db.scalars(select(DaemonRegistration.owner_id).where(DaemonRegistration.retired_at.is_(None))))
+
+
+async def lock_owner_if_free(db: AsyncSession, owner_id: UUID) -> bool:
+    query = select(DaemonOwner).where(DaemonOwner.owner_id == owner_id).with_for_update(skip_locked=True)
+    return await db.scalar(query.execution_options(populate_existing=True)) is not None
 
 
 async def lock_rate_key(db: AsyncSession, key: int) -> None:

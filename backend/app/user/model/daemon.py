@@ -2,6 +2,7 @@ from datetime import datetime  # ruff:ignore[typing-only-standard-library-import
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -24,12 +25,15 @@ class DaemonOwner(Base):
     __table_args__ = (
         CheckConstraint('last_epoch >= 0', name='ck_daemon_owner_last_epoch'),
         CheckConstraint('view_version >= 1', name='ck_daemon_owner_view_version'),
+        CheckConstraint('octet_length(view_digest) = 32', name='ck_daemon_owner_view_digest_length'),
     )
 
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id', ondelete='CASCADE'), primary_key=True)
     last_epoch: Mapped[int] = mapped_column(Integer, server_default='0')
     view_version: Mapped[int] = mapped_column(Integer, server_default='1')
     setup_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the owner could see when the last change was recorded, so that a change is recorded once.
+    view_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
 
 
 class DaemonPairing(Base):
@@ -168,3 +172,39 @@ class DaemonSession(Base):
     compatible: Mapped[bool] = mapped_column(Boolean)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DaemonObservation(Base):
+    __tablename__ = 'daemon_observation'
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ['owner_id', 'epoch'],
+            ['daemon_registration.owner_id', 'daemon_registration.epoch'],
+            ondelete='CASCADE',
+        ),
+        CheckConstraint('heartbeat_seq >= 0', name='ck_daemon_observation_seq'),
+    )
+
+    owner_id: Mapped[UUID] = mapped_column(primary_key=True)
+    epoch: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Zero until the current session's first heartbeat is adopted.
+    heartbeat_seq: Mapped[int] = mapped_column(BigInteger)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    isolation: Mapped[dict[str, object]] = mapped_column(JSONB)
+    isolation_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    providers: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    capacity: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class ProviderPolicy(Base):
+    __tablename__ = 'provider_policy'
+    __table_args__ = (
+        CheckConstraint("provider IN ('claude', 'codex')", name='ck_provider_policy_provider'),
+        CheckConstraint('revision >= 0', name='ck_provider_policy_revision'),
+    )
+
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id', ondelete='CASCADE'), primary_key=True)
+    provider: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    enabled: Mapped[bool] = mapped_column(Boolean)

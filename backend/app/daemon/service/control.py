@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from backend.app.console.service import environment
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
@@ -19,6 +20,16 @@ from backend.app.daemon.schema.control import (
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.daemon import Refusal
 from backend.common.daemon_contract import SERVER_CAPABILITIES, SUPPORTED_PROTOCOL_VERSION, format_contract_time
+from backend.common.daemon_report import (
+    HeartbeatReport,
+    ProviderUsage,
+    ReportedCapacity,
+    ReportedModel,
+    ReportedProvider,
+    ReportedRole,
+    Usage,
+)
+from backend.common.log import log
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
@@ -102,7 +113,7 @@ def _ok_reply(
     payload = _envelope_payload(envelope, session_id=session_id)
     payload['ok'] = True
     payload['body'] = body
-    return ControlReply(payload)
+    return ControlReply(payload, session_id=session_id)
 
 
 def _envelope_error(transport: ControlTransport) -> ControlOutcome:
@@ -158,6 +169,7 @@ async def _handle_http_message(
     raw: bytes,
     memory: RecentRequests,
     now: datetime,
+    review_dispatch_enabled: bool,
 ) -> ControlOutcome:
     async with request_transaction(factory) as db:
         credential = await user_daemon.resolve_control_credential(db, token)
@@ -175,8 +187,17 @@ async def _handle_http_message(
         if error is not None:
             return error
         if envelope.op == 'session.hello':
-            return await _handle_hello(db, envelope=envelope, token=token, memory=memory)
-        return await _handle_operation(db, envelope=envelope, credential=credential, memory=memory)
+            return await _handle_hello(
+                db, envelope=envelope, token=token, memory=memory, review_dispatch_enabled=review_dispatch_enabled
+            )
+        return await _handle_operation(
+            db,
+            envelope=envelope,
+            token=token,
+            credential=credential,
+            memory=memory,
+            review_dispatch_enabled=review_dispatch_enabled,
+        )
 
 
 async def _handle_ws_message(
@@ -186,6 +207,7 @@ async def _handle_ws_message(
     raw: bytes,
     memory: RecentRequests,
     now: datetime,
+    review_dispatch_enabled: bool,
 ) -> ControlOutcome:
     try:
         envelope = parse_control_envelope(raw)
@@ -199,8 +221,17 @@ async def _handle_ws_message(
         if error is not None:
             return error
         if envelope.op == 'session.hello':
-            return await _handle_hello(db, envelope=envelope, token=token, memory=memory)
-        return await _handle_operation(db, envelope=envelope, credential=credential, memory=memory)
+            return await _handle_hello(
+                db, envelope=envelope, token=token, memory=memory, review_dispatch_enabled=review_dispatch_enabled
+            )
+        return await _handle_operation(
+            db,
+            envelope=envelope,
+            token=token,
+            credential=credential,
+            memory=memory,
+            review_dispatch_enabled=review_dispatch_enabled,
+        )
 
 
 async def handle_message(
@@ -210,12 +241,30 @@ async def handle_message(
     raw: bytes,
     memory: RecentRequests,
     transport: ControlTransport,
+    review_dispatch_enabled: bool,
 ) -> ControlOutcome:
     """Apply the control processing order to one request frame or POST body."""
     now = user_daemon.now_utc()
-    if transport == 'http':
-        return await _handle_http_message(factory, token=token, raw=raw, memory=memory, now=now)
-    return await _handle_ws_message(factory, token=token, raw=raw, memory=memory, now=now)
+    handle = _handle_http_message if transport == 'http' else _handle_ws_message
+    return await handle(
+        factory, token=token, raw=raw, memory=memory, now=now, review_dispatch_enabled=review_dispatch_enabled
+    )
+
+
+async def close_session(
+    factory: SessionFactory, *, token: object, session_id: str, review_dispatch_enabled: bool
+) -> None:
+    """Apply a normally closed WebSocket to the session it served."""
+    # The connection is already gone, so nobody is left to answer: a failure only leaves the signal to go stale.
+    try:
+        async with request_transaction(factory) as db:
+            owner_id = await user_daemon.close_control_session(db, token=token, session_id=session_id)
+            if owner_id is not None:
+                await environment.publish_view(
+                    db, owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=review_dispatch_enabled
+                )
+    except Exception as exc:
+        log.warning('A closed control connection was not recorded: {}', type(exc).__name__)
 
 
 async def _handle_hello(
@@ -224,6 +273,7 @@ async def _handle_hello(
     envelope: RawControlEnvelope,
     token: object,
     memory: RecentRequests,
+    review_dispatch_enabled: bool,
 ) -> ControlOutcome:
     locked = await user_daemon.lock_control_credential(
         db,
@@ -237,6 +287,9 @@ async def _handle_hello(
         return _error_reply(envelope, locked.code)
     if not protocol_version_supported(envelope.protocol_version):
         await user_daemon.mark_protocol_update_required(db, locked)
+        await environment.publish_view(
+            db, locked.owner_id, now=locked.now, review_dispatch_enabled=review_dispatch_enabled
+        )
         return _error_reply(envelope, 'incompatible_version')
     request = _validated_request(envelope)
     if request is None:
@@ -266,6 +319,7 @@ async def _handle_hello(
         compatible=compatible,
         now=locked.now,
     )
+    await environment.publish_view(db, locked.owner_id, now=locked.now, review_dispatch_enabled=review_dispatch_enabled)
     memory.start_session(session_id, request.request_id, digest)
     body: dict[str, object] = {
         'protocol_version': SUPPORTED_PROTOCOL_VERSION,
@@ -275,27 +329,25 @@ async def _handle_hello(
         'server_time': format_contract_time(locked.now),
         'capabilities': list(SERVER_CAPABILITIES),
     }
-    return _ok_reply(envelope, body)
+    return ControlReply(_ok_reply(envelope, body).payload, session_id=session_id)
 
 
 async def _handle_operation(
     db: AsyncSession,
     *,
     envelope: RawControlEnvelope,
+    token: object,
     credential: user_daemon.ControlCredential,
     memory: RecentRequests,
+    review_dispatch_enabled: bool,
 ) -> ControlOutcome:
     session_id = _echo_session_id(envelope)
     request = _validated_request(envelope)
     if request is None:
         return _error_reply(envelope, 'invalid_request', session_id=session_id)
     session = await user_daemon.read_control_session(db, credential.owner_id, credential.epoch)
-    if (
-        session is None
-        or session.closed_at is not None
-        or request.session_id is None
-        or session.session_id != request.session_id
-    ):
+    # A closed WebSocket does not end the session: the daemon may carry on over HTTPS until it negotiates again.
+    if session is None or request.session_id is None or session.session_id != request.session_id:
         return _error_reply(envelope, 'stale_session', session_id=request.session_id)
     if request.op.startswith('artifacts.') and 'artifacts' not in session.capabilities:
         return _error_reply(envelope, 'capability_missing', session_id=request.session_id)
@@ -309,14 +361,86 @@ async def _handle_operation(
     if request.op == 'session.heartbeat':
         heartbeat = request.body
         assert isinstance(heartbeat, HeartbeatBody)
-        body: dict[str, object] = {
-            'heartbeat_seq': heartbeat.heartbeat_seq,
-            'accepted': False,
-            'server_time': format_contract_time(user_daemon.now_utc()),
-        }
-        return _ok_reply(envelope, body, session_id=request.session_id)
+        return await _handle_heartbeat(
+            db,
+            envelope=envelope,
+            token=token,
+            session_id=request.session_id,
+            heartbeat=heartbeat,
+            review_dispatch_enabled=review_dispatch_enabled,
+        )
     if request.op == 'tasks.claim':
         return _ok_reply(envelope, {'assignments': [], 'missing': []}, session_id=request.session_id)
     if request.op == 'tasks.reconcile':
         return _ok_reply(envelope, {'decisions': [], 'missing': []}, session_id=request.session_id)
     return _error_reply(envelope, 'invalid_request', session_id=request.session_id)
+
+
+async def _handle_heartbeat(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    token: object,
+    session_id: str,
+    heartbeat: HeartbeatBody,
+    review_dispatch_enabled: bool,
+) -> ControlOutcome:
+    receipt = await user_daemon.record_heartbeat(
+        db,
+        token=token,
+        device_id=envelope.device_id,
+        device_epoch=envelope.device_epoch,
+        session_id=session_id,
+        report=_heartbeat_report(heartbeat),
+    )
+    if receipt is None:
+        return ControlPlainError(401, 'auth_expired', False)
+    if isinstance(receipt, Refusal):
+        return _error_reply(envelope, receipt.code, session_id=session_id)
+    if receipt.stored:
+        await environment.publish_view(
+            db, receipt.owner_id, now=receipt.received_at, review_dispatch_enabled=review_dispatch_enabled
+        )
+    body: dict[str, object] = {
+        'heartbeat_seq': heartbeat.heartbeat_seq,
+        'accepted': receipt.accepted,
+        'server_time': format_contract_time(receipt.received_at),
+    }
+    return _ok_reply(envelope, body, session_id=session_id)
+
+
+def _heartbeat_report(heartbeat: HeartbeatBody) -> HeartbeatReport:
+    return HeartbeatReport(
+        heartbeat_seq=heartbeat.heartbeat_seq,
+        observed_at=heartbeat.observed_at,
+        isolation_ready=heartbeat.isolation.ready,
+        isolation_reason=heartbeat.isolation.reason,
+        isolation_observed_at=heartbeat.isolation_observed_at,
+        providers=tuple(
+            ReportedProvider(
+                provider=provider.provider,
+                installed=provider.installed,
+                version=provider.version,
+                login=provider.login,
+                observed_at=provider.observed_at,
+                reason=provider.reason,
+                models=tuple(
+                    ReportedModel(
+                        id=model.id,
+                        roles=tuple(model.roles),
+                        efforts=tuple(model.efforts),
+                        default_effort=model.default_effort,
+                    )
+                    for model in provider.models
+                ),
+                roles=tuple(ReportedRole(role.role, role.ready, role.reason) for role in provider.roles),
+            )
+            for provider in heartbeat.providers
+        ),
+        capacity=ReportedCapacity(
+            pc=Usage(heartbeat.capacity.pc.used, heartbeat.capacity.pc.limit),
+            providers=tuple(
+                ProviderUsage(usage.provider, usage.used, usage.limit) for usage in heartbeat.capacity.providers
+            ),
+        ),
+    )

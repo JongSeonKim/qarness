@@ -14,7 +14,13 @@ import pytest
 from sqlalchemy import select
 
 from backend.app.system.model import Audit
-from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration, DaemonSession
+from backend.app.user.model import (
+    DaemonObservation,
+    DaemonOwner,
+    DaemonPairing,
+    DaemonRegistration,
+    DaemonSession,
+)
 from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import API, ORIGIN, client_for_console, issue_session_headers
 from tests.support.daemon_control import WebSocketClient, WebSocketRejected, request_payload
@@ -189,7 +195,8 @@ async def test_browser_registration_example_reaches_first_hello_on_both_transpor
         assert session.capabilities == ['exec']
         assert session.compatible is True
         assert session.started_at == datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
-        assert session.closed_at is None
+        # Leaving the WebSocket block closes it normally; HTTPS has nothing to close.
+        assert session.closed_at == (datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC) if transport == 'wss' else None)
         assert list(await db.scalars(select(Audit))) == []
 
 
@@ -220,26 +227,16 @@ async def test_session_refused_example_rejects_old_session_and_expired_credentia
         assert refused['error'] == {'code': 'stale_session', 'retryable': False}
         assert refused['session_id'] == session_id
 
-        clock[0] = datetime(2026, 12, 23, 1, 0, 40, tzinfo=UTC)
-        beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')
-        beat_payload = dict(beat['request'])
-        beat_payload['session_id'] = next_session_id
-        beat_payload['request_id'] = 'beat-1'
-        clock[0] = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
-        _, accepted = await control.send(beat_payload)
-        assert accepted['ok'] is True
-        assert accepted['body']['accepted'] is False
-        assert accepted['body']['heartbeat_seq'] == 1
-        assert accepted['body']['server_time'] == '2026-01-01T00:00:00.000Z'
-
         async with isolated_db.begin() as db:
             registration = await db.get_one(DaemonRegistration, (administrator, 8))
-            registration.credential_expires_at = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
-        clock[0] = datetime(2026, 1, 1, 0, 1, 0, tzinfo=UTC)
+            registration.credential_expires_at = datetime(2026, 12, 23, 1, 4, 0, tzinfo=UTC)
+        clock[0] = datetime(2026, 12, 23, 1, 4, 0, tzinfo=UTC)
         _, expired = await control.send(_hello_payload('session-refused.json', 'expired', session_id=next_session_id))
         assert expired['ok'] is False
         assert expired['error'] == {'code': 'auth_expired', 'retryable': False}
         assert expired['session_id'] == next_session_id
+    async with isolated_db() as db:
+        assert list(await db.scalars(select(DaemonObservation))) == []
 
 
 async def test_hello_protocol_mismatch_and_unimplemented_operations(
@@ -566,7 +563,7 @@ async def test_hello_protocol_version_values_and_non_hello_rejection(
         float_beat['protocol_version'] = 1.0
         _, float_response = await control.send(float_beat)
         assert float_response['ok'] is True
-        assert float_response['body']['accepted'] is False
+        assert float_response['body']['accepted'] is True
 
         long_effort = _hello_payload('registration-browser.json', 'hello')
         long_effort['request_id'] = 'hello-long-effort'

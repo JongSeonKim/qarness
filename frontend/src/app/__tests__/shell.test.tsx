@@ -42,8 +42,8 @@ const provider: EnvironmentView['providers']['codex'] = {
   installation: 'unknown',
   login: 'unknown',
   quota: 'unknown',
+  roles: { tc: 'unknown', review: 'unknown' },
   models: [],
-  efforts: {},
   checkedAt: null,
 }
 const environment: EnvironmentView = {
@@ -52,12 +52,12 @@ const environment: EnvironmentView = {
   generation: 0,
   lastSeenAt: null,
   history: [],
-  version: 0,
+  version: 1,
+  updateReason: null,
   pendingPairing: null,
-  installations: [],
+  setupCompletedAt: null,
+  slots: null,
   tcExecution: { state: 'blocked', reason: 'not_connected' },
-  update: null,
-  sourceMatch: 'unknown',
   providers: { codex: provider, claude: provider },
   profiles: [],
 }

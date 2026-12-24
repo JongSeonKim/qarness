@@ -23,7 +23,9 @@ from backend.app.user.model.accounts import (
 )
 from backend.app.user.model.accounts import WebSession as WebSession
 from backend.app.user.model.author_keys import AuthorKey as AuthorKey
+from backend.app.user.model.daemon import DaemonObservation as DaemonObservation
 from backend.app.user.model.daemon import DaemonOwner as DaemonOwner
 from backend.app.user.model.daemon import DaemonPairing as DaemonPairing
 from backend.app.user.model.daemon import DaemonRegistration as DaemonRegistration
 from backend.app.user.model.daemon import DaemonSession as DaemonSession
+from backend.app.user.model.daemon import ProviderPolicy as ProviderPolicy

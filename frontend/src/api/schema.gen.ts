@@ -1067,20 +1067,18 @@ export interface components {
             /** Nextcursor */
             nextCursor: string | null;
         };
-        /** BlockedExecution */
-        BlockedExecution: {
+        /** AwaitingPairing */
+        AwaitingPairing: {
             /**
-             * State
-             * @default blocked
+             * Kind
+             * @enum {string}
+             */
+            kind: "initial" | "replacement" | "resume";
+            /**
+             * Phase
              * @constant
              */
-            state: "blocked";
-            /**
-             * Reason
-             * @default not_connected
-             * @constant
-             */
-            reason: "not_connected";
+            phase: "connecting";
         };
         CallbackFields: components["schemas"]["ApprovedCallbackFields"] | components["schemas"]["CancelledCallbackFields"];
         /** CancelledCallbackFields */
@@ -1445,6 +1443,28 @@ export interface components {
             /** Usercode */
             userCode: string;
         };
+        /** DeviceHistory */
+        DeviceHistory: {
+            /** Deviceid */
+            deviceId: string;
+            /** Generation */
+            generation: number;
+            /** Name */
+            name: string;
+            /**
+             * Approvedat
+             * Format: date-time
+             */
+            approvedAt: string;
+            /** Revokedat */
+            revokedAt: string | null;
+            /** Stoppedtc */
+            stoppedTc: number;
+            /** Stoppedreview */
+            stoppedReview: number;
+            /** Candisconnect */
+            canDisconnect: boolean;
+        };
         /** DeviceResponse */
         DeviceResponse: {
             /** Device Code */
@@ -1467,46 +1487,39 @@ export interface components {
         EnvironmentView: {
             /**
              * Connection
-             * @default none
-             * @constant
+             * @enum {string}
              */
-            connection: "none";
+            connection: "none" | "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
             /** Deviceid */
-            deviceId?: null;
-            /**
-             * Generation
-             * @default 0
-             * @constant
-             */
-            generation: 0;
+            deviceId: string | null;
+            /** Devicename */
+            deviceName?: string;
+            /** Os */
+            os?: string;
+            /** Arch */
+            arch?: string;
+            /** Generation */
+            generation: number;
             /** Lastseenat */
-            lastSeenAt?: null;
-            /**
-             * History
-             * @default []
-             */
-            history: unknown[];
-            /**
-             * Version
-             * @default 0
-             * @constant
-             */
-            version: 0;
-            /** Pendingpairing */
-            pendingPairing?: null;
-            /** Installations */
-            installations: components["schemas"]["InstallOption"][];
-            tcExecution: components["schemas"]["BlockedExecution"];
-            update: components["schemas"]["UpdateStatus"] | null;
-            /**
-             * Sourcematch
-             * @default unknown
-             * @constant
-             */
-            sourceMatch: "unknown";
+            lastSeenAt: string | null;
+            /** History */
+            history: components["schemas"]["DeviceHistory"][];
+            /** Version */
+            version: number;
+            /** Environmentversion */
+            environmentVersion?: string;
+            /** Updatereason */
+            updateReason: ("protocol" | "capability") | null;
+            pendingPairing: components["schemas"]["AwaitingPairing"] | null;
+            /** Setupcompletedat */
+            setupCompletedAt: string | null;
+            /** Isolation */
+            isolation?: components["schemas"]["IsolationView"];
+            slots: components["schemas"]["Slots"] | null;
+            tcExecution: components["schemas"]["TcExecution"];
             providers: components["schemas"]["Providers"];
             /** Profiles */
-            profiles: components["schemas"]["UnsetProfile"][];
+            profiles: (components["schemas"]["SavedProfile"] | components["schemas"]["UnsetProfile"])[];
         };
         /** EvidenceStorageStatus */
         EvidenceStorageStatus: {
@@ -1568,21 +1581,15 @@ export interface components {
              */
             buildCommit: string;
         };
-        /** InstallOption */
-        InstallOption: {
-            /** Environmentversion */
-            environmentVersion: string;
-            /** Linuxplatform */
-            linuxPlatform: string;
+        /** IsolationView */
+        IsolationView: {
             /**
-             * Channel
+             * State
              * @enum {string}
              */
-            channel: "test" | "production";
-            /** Recordurl */
-            recordUrl: string;
-            /** Releasenotes */
-            releaseNotes: string;
+            state: "ready" | "not_ready" | "unknown";
+            /** Reason */
+            reason: ("work_dir_unavailable" | "ledger_unavailable" | "process_control_unavailable" | "undetermined") | null;
         };
         /** Issued */
         Issued: {
@@ -1650,6 +1657,17 @@ export interface components {
                 [key: string]: string;
             } | null;
         };
+        /** ModelOption */
+        ModelOption: {
+            /** Id */
+            id: string;
+            /** Roles */
+            roles: ("tc" | "review")[];
+            /** Efforts */
+            efforts: ("low" | "medium" | "high" | "xhigh")[];
+            /** Defaulteffort */
+            defaultEffort: ("low" | "medium" | "high" | "xhigh") | null;
+        };
         /** PairingRef */
         PairingRef: {
             /**
@@ -1704,6 +1722,22 @@ export interface components {
              * @enum {string}
              */
             connection: "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
+        };
+        /** ProfileValue */
+        ProfileValue: {
+            /** Name */
+            name: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "codex" | "claude";
+            /** Model */
+            model: string;
+            /** Reasoningeffort */
+            reasoningEffort: ("low" | "medium" | "high" | "xhigh") | null;
+            /** Memo */
+            memo: string;
         };
         /** ProjectAssignments */
         ProjectAssignments: {
@@ -1916,10 +1950,57 @@ export interface components {
             /** Decidedbyemail */
             decidedByEmail?: string | null;
         };
+        /** ProviderRoles */
+        ProviderRoles: {
+            /**
+             * Tc
+             * @enum {string}
+             */
+            tc: "ready" | "unsupported" | "unknown";
+            /**
+             * Review
+             * @enum {string}
+             */
+            review: "ready" | "unsupported" | "unknown";
+        };
+        /** ProviderSlots */
+        ProviderSlots: {
+            codex: components["schemas"]["SlotCapacity"] | null;
+            claude: components["schemas"]["SlotCapacity"] | null;
+        };
+        /** ProviderView */
+        ProviderView: {
+            /**
+             * Installation
+             * @enum {string}
+             */
+            installation: "installed" | "missing" | "unknown";
+            /** Cliversion */
+            cliVersion: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Revision */
+            revision: number;
+            /**
+             * Login
+             * @enum {string}
+             */
+            login: "authenticated" | "login_required" | "unknown";
+            /**
+             * Quota
+             * @constant
+             */
+            quota: "unknown";
+            roles: components["schemas"]["ProviderRoles"];
+            /** Models */
+            models: components["schemas"]["ModelOption"][];
+            /** Checkedat */
+            checkedAt: string | null;
+        };
         /** Providers */
         Providers: {
-            codex: components["schemas"]["UnobservedProvider"];
-            claude: components["schemas"]["UnobservedProvider"];
+            codex: components["schemas"]["ProviderView"];
+            claude: components["schemas"]["ProviderView"];
         };
         /**
          * ReadinessData
@@ -2125,6 +2206,49 @@ export interface components {
             /** Cases */
             cases?: components["schemas"]["RoundCaseItem"][] | null;
         };
+        /** SavedProfile */
+        SavedProfile: {
+            /**
+             * Profileid
+             * Format: uuid
+             */
+            profileId: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tc_default" | "review_default" | "custom";
+            /** Revision */
+            revision: number;
+            value: components["schemas"]["ProfileValue"];
+            /** Tcexecution */
+            tcExecution?: components["schemas"]["TcExecution"];
+            /**
+             * Reviewreadiness
+             * @enum {string}
+             */
+            reviewReadiness?: "ready" | "review_held" | "unknown" | "provider_disabled" | "provider_not_installed" | "login_required" | "role_unsupported" | "model_unavailable" | "effort_unsupported";
+        };
+        /** SlotCapacity */
+        SlotCapacity: {
+            /** Used */
+            used: number;
+            /** Total */
+            total: number;
+        };
+        /** Slots */
+        Slots: {
+            /** Used */
+            used: number;
+            /** Total */
+            total: number;
+            byProvider: components["schemas"]["ProviderSlots"];
+            /**
+             * Observedat
+             * Format: date-time
+             */
+            observedAt: string;
+        };
         /** StepInput */
         StepInput: {
             /** Title */
@@ -2202,6 +2326,16 @@ export interface components {
             kind: "none" | "account" | "api_key";
             /** Testaccountref */
             testAccountRef: string | null;
+        };
+        /** TcExecution */
+        TcExecution: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "wait" | "blocked";
+            /** Reason */
+            reason: ("cleanup" | "exclusive" | "person_limit" | "slot" | "not_connected" | "pairing_pending" | "reconnect_required" | "disconnected" | "update_required" | "unconfirmed" | "offline" | "isolation_not_ready" | "isolation_unknown" | "tc_unset" | "provider_disabled" | "provider_not_installed" | "login_required" | "role_unsupported" | "model_unavailable" | "effort_unsupported" | "tc_unknown") | null;
         };
         /** TemporaryPassword */
         TemporaryPassword: {
@@ -2341,51 +2475,6 @@ export interface components {
             bodyMarkdown: string;
         };
         ToolResult: components["schemas"]["Guide"] | components["schemas"]["ProjectResult"] | components["schemas"]["Definition"] | components["schemas"]["Results_ProjectResult_"] | components["schemas"]["Results_CategoryResult_"] | components["schemas"]["Results_Definition_"] | components["schemas"]["Pending"];
-        /** UnobservedProvider */
-        UnobservedProvider: {
-            /**
-             * Installation
-             * @default unknown
-             * @constant
-             */
-            installation: "unknown";
-            /** Cliversion */
-            cliVersion?: null;
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled: boolean;
-            /**
-             * Revision
-             * @default 0
-             * @constant
-             */
-            revision: 0;
-            /**
-             * Login
-             * @default unknown
-             * @constant
-             */
-            login: "unknown";
-            /**
-             * Quota
-             * @default unknown
-             * @constant
-             */
-            quota: "unknown";
-            /**
-             * Models
-             * @default []
-             */
-            models: unknown[];
-            /** Efforts */
-            efforts: {
-                [key: string]: string[];
-            };
-            /** Checkedat */
-            checkedAt?: null;
-        };
         /** UnsetProfile */
         UnsetProfile: {
             /**
@@ -2399,43 +2488,12 @@ export interface components {
              */
             kind: "tc_default" | "review_default";
             /**
-             * State
-             * @default unset
+             * Revision
              * @constant
              */
-            state: "unset";
-            /**
-             * Desiredrevision
-             * @default 0
-             * @constant
-             */
-            desiredRevision: 0;
-            /**
-             * Appliedrevision
-             * @default 0
-             * @constant
-             */
-            appliedRevision: 0;
-            /** Desired */
-            desired?: null;
-            /** Applied */
-            applied?: null;
-        };
-        /** UpdateProblem */
-        UpdateProblem: {
-            /** Reason */
-            reason: string;
-            /** Action */
-            action: string;
-        };
-        /** UpdateStatus */
-        UpdateStatus: {
-            /**
-             * Phase
-             * @enum {string}
-             */
-            phase: "idle" | "in_progress" | "failed";
-            error: components["schemas"]["UpdateProblem"] | null;
+            revision: 0;
+            /** Value */
+            value: null;
         };
         /** User */
         User: {
@@ -2520,7 +2578,7 @@ export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
 export type AuditPage = components['schemas']['AuditPage'];
-export type BlockedExecution = components['schemas']['BlockedExecution'];
+export type AwaitingPairing = components['schemas']['AwaitingPairing'];
 export type CallbackFields = components['schemas']['CallbackFields'];
 export type CancelledCallbackFields = components['schemas']['CancelledCallbackFields'];
 export type CaseChange = components['schemas']['CaseChange'];
@@ -2551,6 +2609,7 @@ export type DecisionResult = components['schemas']['DecisionResult'];
 export type Definition = components['schemas']['Definition'];
 export type DeploymentChannel = components['schemas']['DeploymentChannel'];
 export type DeviceCode = components['schemas']['DeviceCode'];
+export type DeviceHistory = components['schemas']['DeviceHistory'];
 export type DeviceResponse = components['schemas']['DeviceResponse'];
 export type EntryState = components['schemas']['EntryState'];
 export type EnvironmentView = components['schemas']['EnvironmentView'];
@@ -2559,16 +2618,18 @@ export type ExecutionView = components['schemas']['ExecutionView'];
 export type Guide = components['schemas']['Guide'];
 export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
-export type InstallOption = components['schemas']['InstallOption'];
+export type IsolationView = components['schemas']['IsolationView'];
 export type Issued = components['schemas']['Issued'];
 export type KeyStatus = components['schemas']['KeyStatus'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
+export type ModelOption = components['schemas']['ModelOption'];
 export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
 export type PreviousDevice = components['schemas']['PreviousDevice'];
+export type ProfileValue = components['schemas']['ProfileValue'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
 export type ProjectDetail = components['schemas']['ProjectDetail'];
 export type ProjectMember = components['schemas']['ProjectMember'];
@@ -2578,6 +2639,9 @@ export type ProjectView = components['schemas']['ProjectView'];
 export type Proposal = components['schemas']['Proposal'];
 export type ProposalList = components['schemas']['ProposalList'];
 export type ProposalSummary = components['schemas']['ProposalSummary'];
+export type ProviderRoles = components['schemas']['ProviderRoles'];
+export type ProviderSlots = components['schemas']['ProviderSlots'];
+export type ProviderView = components['schemas']['ProviderView'];
 export type Providers = components['schemas']['Providers'];
 export type ReadinessData = components['schemas']['ReadinessData'];
 export type ReferencedTool = components['schemas']['ReferencedTool'];
@@ -2594,6 +2658,9 @@ export type RoundCreated = components['schemas']['RoundCreated'];
 export type RoundOption = components['schemas']['RoundOption'];
 export type RoundOptions = components['schemas']['RoundOptions'];
 export type RoundView = components['schemas']['RoundView'];
+export type SavedProfile = components['schemas']['SavedProfile'];
+export type SlotCapacity = components['schemas']['SlotCapacity'];
+export type Slots = components['schemas']['Slots'];
 export type StepInput = components['schemas']['StepInput'];
 export type StepView = components['schemas']['StepView'];
 export type SystemInfo = components['schemas']['SystemInfo'];
@@ -2601,6 +2668,7 @@ export type TargetInput = components['schemas']['TargetInput'];
 export type TargetList = components['schemas']['TargetList'];
 export type TargetListChange = components['schemas']['TargetListChange'];
 export type TargetView = components['schemas']['TargetView'];
+export type TcExecution = components['schemas']['TcExecution'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
 export type TokenResponse = components['schemas']['TokenResponse'];
 export type ToolChange = components['schemas']['ToolChange'];
@@ -2609,10 +2677,7 @@ export type ToolInput = components['schemas']['ToolInput'];
 export type ToolListItem = components['schemas']['ToolListItem'];
 export type ToolOutput = components['schemas']['ToolOutput'];
 export type ToolResult = components['schemas']['ToolResult'];
-export type UnobservedProvider = components['schemas']['UnobservedProvider'];
 export type UnsetProfile = components['schemas']['UnsetProfile'];
-export type UpdateProblem = components['schemas']['UpdateProblem'];
-export type UpdateStatus = components['schemas']['UpdateStatus'];
 export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];

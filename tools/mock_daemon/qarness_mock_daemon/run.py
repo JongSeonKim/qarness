@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -38,6 +38,10 @@ class _Registration:
 
 class _TransientError(Exception):
     """A temporary transport or server condition that the run loop retries."""
+
+
+class _SilenceError(Exception):
+    """The scene asks to drop the connection and stay away for a while."""
 
 
 class _PermanentError(Exception):
@@ -80,38 +84,38 @@ def _isolation(scene: str) -> dict[str, object]:
     }
 
 
-def _provider_report(provider: str, observed_at: str) -> dict[str, object]:
-    models = [
-        {
-            'id': 'mock-exec',
-            'roles': ['exec'],
-            'efforts': ['low', 'medium', 'high'],
-            'default_effort': 'medium',
-        },
-        {
-            'id': 'mock-review',
-            'roles': ['review'],
-            'efforts': ['low', 'medium', 'high'],
-            'default_effort': 'medium',
-        },
-    ]
+def _provider_report(provider: str, scene: str, observed_at: str) -> dict[str, object]:
+    login_expired = scene == 'login-expired' and provider == constants.LOGIN_EXPIRED_PROVIDER
+    reasons: dict[str, str | None] = {'exec': None, 'review': None}
+    if login_expired:
+        reasons = dict.fromkeys(reasons, constants.LOGIN_EXPIRED_REASON)
+    elif scene == 'review-unsupported':
+        reasons['review'] = constants.REVIEW_UNSUPPORTED_REASON
+    model_roles = () if scene == 'model-gone' else ('exec', 'review')
+    if scene == 'review-unsupported':
+        model_roles = ('exec',)
     return {
         'provider': provider,
         'installed': True,
         'version': 'mock',
-        'login': 'authenticated',
+        'login': 'expired' if login_expired else 'authenticated',
         'observed_at': observed_at,
         'reason': None,
-        'models': models,
-        'roles': [
-            {'role': 'exec', 'ready': True, 'reason': None},
-            {'role': 'review', 'ready': True, 'reason': None},
+        'models': [
+            {
+                'id': f'mock-{role}',
+                'roles': [role],
+                'efforts': ['low', 'medium', 'high'],
+                'default_effort': 'medium',
+            }
+            for role in model_roles
         ],
+        'roles': [{'role': role, 'ready': reason is None, 'reason': reason} for role, reason in reasons.items()],
     }
 
 
-def _providers(observed_at: str) -> list[dict[str, object]]:
-    return [_provider_report('claude_code', observed_at), _provider_report('codex', observed_at)]
+def _providers(scene: str, observed_at: str) -> list[dict[str, object]]:
+    return [_provider_report(provider, scene, observed_at) for provider in ('claude_code', 'codex')]
 
 
 def _hello_body(scene: str, observed_at: str) -> dict[str, object]:
@@ -119,7 +123,7 @@ def _hello_body(scene: str, observed_at: str) -> dict[str, object]:
         'daemon_version': constants.DAEMON_VERSION,
         'capabilities': list(constants.CLIENT_CAPABILITIES),
         'isolation': _isolation(scene),
-        'providers': _providers(observed_at),
+        'providers': _providers(scene, observed_at),
         'observed_at': observed_at,
     }
 
@@ -130,7 +134,7 @@ def _heartbeat_body(seq: int, scene: str, observed_at: str) -> dict[str, object]
         'observed_at': observed_at,
         'isolation': _isolation(scene),
         'isolation_observed_at': observed_at,
-        'providers': _providers(observed_at),
+        'providers': _providers(scene, observed_at),
         'capacity': {
             'pc': {'used': 0, 'limit': constants.SLOTS_PER_OS_USER},
             'providers': [
@@ -143,6 +147,11 @@ def _heartbeat_body(seq: int, scene: str, observed_at: str) -> dict[str, object]
 
 def _now_text() -> str:
     return format_contract_time(datetime.now(UTC))
+
+
+def _sample_time(scene: str) -> str:
+    age = timedelta(seconds=constants.LATE_SAMPLE_SECONDS if scene == 'late' else 0)
+    return format_contract_time(datetime.now(UTC) - age)
 
 
 def _request_payload(
@@ -354,6 +363,7 @@ def _run_https_session(
     paths: ProfilePaths,
     stop_event: threading.Event | None,
     on_acknowledged: Callable[[], None],
+    falls_silent: Callable[[str], bool],
 ) -> None:
     def request(payload: dict[str, object]) -> dict[str, object]:
         return _http_request(client, registration, payload)
@@ -364,11 +374,13 @@ def _run_https_session(
     next_reconcile = next_heartbeat + constants.RECONCILE_INTERVAL_SECONDS
     while not _stopping(stop_event):
         if time.monotonic() >= next_heartbeat:
-            heartbeat_seq += 1
             scene = read_scene(paths)
+            if falls_silent(scene):
+                raise _SilenceError
+            heartbeat_seq += 1
             payload = _request_payload(
                 op='session.heartbeat',
-                body=_heartbeat_body(heartbeat_seq, scene, _now_text()),
+                body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
                 registration=registration,
                 session_id=session_id,
                 protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
@@ -495,6 +507,7 @@ def _run_wss_session(
     paths: ProfilePaths,
     stop_event: threading.Event | None,
     on_acknowledged: Callable[[], None],
+    falls_silent: Callable[[str], bool],
 ) -> None:
     def request(payload: dict[str, object]) -> dict[str, object]:
         return _ws_request(connection, payload)
@@ -505,11 +518,13 @@ def _run_wss_session(
     next_reconcile = next_heartbeat + constants.RECONCILE_INTERVAL_SECONDS
     while not _stopping(stop_event):
         if time.monotonic() >= next_heartbeat:
-            heartbeat_seq += 1
             scene = read_scene(paths)
+            if falls_silent(scene):
+                raise _SilenceError
+            heartbeat_seq += 1
             payload = _request_payload(
                 op='session.heartbeat',
-                body=_heartbeat_body(heartbeat_seq, scene, _now_text()),
+                body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
                 registration=registration,
                 session_id=session_id,
                 protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
@@ -552,10 +567,18 @@ def _run_transport(
     stop_event: threading.Event | None,
 ) -> None:
     attempt = 0
+    silenced = False
 
     def acknowledged() -> None:
         nonlocal attempt
         attempt = 0
+
+    def falls_silent(scene: str) -> bool:
+        # Once per selection of the scene: the daemon comes back and reports while it is still selected.
+        nonlocal silenced
+        falls = scene == 'silent' and not silenced
+        silenced = scene == 'silent'
+        return falls
 
     client = httpx.Client(
         timeout=httpx.Timeout(constants.RESPONSE_TIMEOUT_SECONDS),
@@ -567,9 +590,16 @@ def _run_transport(
             try:
                 if transport == 'wss':
                     with _open_websocket(registration) as connection:
-                        _run_wss_session(connection, registration, paths, stop_event, acknowledged)
+                        try:
+                            _run_wss_session(connection, registration, paths, stop_event, acknowledged, falls_silent)
+                        except _SilenceError:
+                            # Vanish without a close frame, as a PC that lost its network does.
+                            connection.close_socket()
+                            raise
                 else:
-                    _run_https_session(client, registration, paths, stop_event, acknowledged)
+                    _run_https_session(client, registration, paths, stop_event, acknowledged, falls_silent)
+            except _SilenceError:
+                _wait(constants.SILENCE_SECONDS, stop_event)
             except _TransientError:
                 _wait(_backoff_delay(attempt), stop_event)
                 attempt += 1

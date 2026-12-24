@@ -15,8 +15,12 @@ from backend.utils.serializers import MsgSpecJSONResponse
 
 if TYPE_CHECKING:
     from backend.common.recent_requests import RecentRequests
+    from backend.database.db import SessionFactory
 
 router = APIRouter()
+
+# Close codes of a peer that ended the connection on purpose: normal closure and going away.
+_NORMAL_CLOSE_CODES = frozenset({1000, 1001})
 
 
 def _bearer_token(value: str | None) -> str | None:
@@ -49,6 +53,7 @@ async def control_http(
         raw=raw,
         memory=_recent_requests(request),
         transport='http',
+        review_dispatch_enabled=request.app.state.review_dispatch_enabled,
     )
     if isinstance(outcome, ControlReply):
         return MsgSpecJSONResponse(outcome.payload, status_code=200)
@@ -89,34 +94,55 @@ async def control_websocket(
         await _deny_websocket(websocket, rejection)
         return
     await websocket.accept()
-    memory = websocket.app.state.daemon_recent_requests
+    review_dispatch_enabled = websocket.app.state.review_dispatch_enabled
+    served: list[str] = []
+    close_code: int | None = None
     try:
-        while True:
-            message = await websocket.receive()
-            if message['type'] == 'websocket.disconnect':
-                return
-            if message['type'] != 'websocket.receive':
-                continue
-            if message.get('bytes') is not None:
-                await websocket.close(code=1008)
-                return
-            text = message.get('text')
-            if text is None:
-                continue
-            outcome = await control_service.handle_message(
-                factory,
-                token=token,
-                raw=text.encode('utf-8'),
-                memory=memory,
-                transport='ws',
+        close_code = await _serve_frames(websocket, factory, token=token, served=served)
+    except WebSocketDisconnect as exc:
+        close_code = exc.code
+    finally:
+        if served and close_code in _NORMAL_CLOSE_CODES:
+            await control_service.close_session(
+                factory, token=token, session_id=served[-1], review_dispatch_enabled=review_dispatch_enabled
             )
-            if isinstance(outcome, ControlReply):
-                await websocket.send_text(json.dumps(outcome.payload, ensure_ascii=False, separators=(',', ':')))
-            elif isinstance(outcome, ControlClose):
-                await websocket.close(code=outcome.code)
-                return
-            else:
-                await websocket.close(code=1008)
-                return
-    except WebSocketDisconnect:
-        return
+
+
+async def _serve_frames(
+    websocket: WebSocket, factory: SessionFactory, *, token: str | None, served: list[str]
+) -> int | None:
+    """Answer frames until either side ends the connection, and return the code the peer closed with."""
+    memory = websocket.app.state.daemon_recent_requests
+    review_dispatch_enabled = websocket.app.state.review_dispatch_enabled
+    while True:
+        message = await websocket.receive()
+        if message['type'] == 'websocket.disconnect':
+            return message.get('code')
+        if message['type'] != 'websocket.receive':
+            continue
+        if message.get('bytes') is not None:
+            await websocket.close(code=1008)
+            return None
+        text = message.get('text')
+        if text is None:
+            continue
+        outcome = await control_service.handle_message(
+            factory,
+            token=token,
+            raw=text.encode('utf-8'),
+            memory=memory,
+            transport='ws',
+            review_dispatch_enabled=review_dispatch_enabled,
+        )
+        if isinstance(outcome, ControlReply):
+            # Remember the session before answering: the peer may already be closing.
+            if outcome.session_id is not None:
+                served.append(outcome.session_id)
+                del served[:-1]
+            await websocket.send_text(json.dumps(outcome.payload, ensure_ascii=False, separators=(',', ':')))
+        elif isinstance(outcome, ControlClose):
+            await websocket.close(code=outcome.code)
+            return None
+        else:
+            await websocket.close(code=1008)
+            return None

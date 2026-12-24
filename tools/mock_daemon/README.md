@@ -7,7 +7,7 @@ qarness PC 제어 계약의 상대편을 맡는 독립 개발 도구입니다. �
 ```sh
 qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--resume]
 qarness-mock-daemon run [--profile NAME] [--transport wss|https]
-qarness-mock-daemon scene [normal|token-lost|not-ready|old-protocol] [--profile NAME]
+qarness-mock-daemon scene [NAME] [--profile NAME]
 qarness-mock-daemon reset [--profile NAME]
 qarness-mock-daemon --version
 ```
@@ -29,7 +29,22 @@ qarness-mock-daemon --version
   영구 오류에서는 멈춥니다.
 - 상태는 `~/.qarness-mock-daemon/{profile}/state.json`, 장면은 같은 폴더의 `scene`
   파일에 둡니다. 폴더는 `0700`, 파일은 `0600`이며 임시 파일에 쓴 뒤 바꿉니다.
-- `old-protocol` 장면은 지원하지 않는 프로토콜 버전으로 협상합니다.
+- 장면은 실행 중인 `run`이 다음 신호부터 적용합니다. 이름 없이 `scene`을 실행하면 목록과
+  현재 장면을 보입니다.
+
+  | 장면 | 대몬이 하는 일 |
+  | --- | --- |
+  | `normal` | 두 CLI와 두 역할이 준비된 상태를 보고합니다. |
+  | `token-lost` | `connect`에서 토큰 응답을 버립니다. |
+  | `not-ready` | 실행 격리가 준비되지 않았다고 보고합니다. |
+  | `old-protocol` | 지원하지 않는 프로토콜 버전으로 협상합니다. |
+  | `review-unsupported` | 두 CLI의 검토 역할만 지원하지 않는다고 보고합니다. |
+  | `login-expired` | Claude 로그인이 만료됐다고 보고합니다. |
+  | `model-gone` | 모의 모델이 빠진 목록을 보고합니다. |
+  | `late` | 60초 지난 표본을 신호로 보냅니다. |
+  | `silent` | 종료 프레임 없이 끊고 100초 뒤 돌아옵니다. 장면이 그대로여도 다시 끊지 않습니다. |
+
+- Ctrl-C와 `SIGTERM`은 제어 연결을 정상 종료(WebSocket 1000)한 뒤 끝냅니다.
 - `--version`은 `mock`을 출력합니다. 프로필 기본값은 `default`이고 PC 이름은 항상
   `모의 · {profile}`입니다.
 - 자격 증명과 콜백 코드·state는 표준 출력·오류·주소에 쓰지 않습니다.

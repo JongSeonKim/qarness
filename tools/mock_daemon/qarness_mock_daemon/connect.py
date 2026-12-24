@@ -433,11 +433,12 @@ def _exchange_device_code(
     print(f'User code: {device.user_code}', flush=True)
     interval = device.interval
     remaining = float(device.expires_in)
+    wait = float(interval)
     while True:
-        if interval > remaining:
+        if wait > remaining:
             raise MockDaemonError('the login request expired')
-        sleep(float(interval))
-        remaining -= interval
+        sleep(wait)
+        remaining -= wait
         try:
             token_response = client.post(
                 f'{controller_origin}/v1/auth/token',
@@ -465,10 +466,8 @@ def _exchange_device_code(
             return ConnectResult(outcome='cancelled')
         if action == 'slow_down':
             interval += DEVICE_CODE_SLOW_DOWN_ADD_SECONDS
-        elif action == 'retry_after':
-            assert retry_after is not None
-            sleep(float(retry_after))
-            remaining -= retry_after
+        # A rate limit names the next poll's time, so the interval is not waited on top of it.
+        wait = float(retry_after if retry_after is not None else interval)
 
 
 def connect(

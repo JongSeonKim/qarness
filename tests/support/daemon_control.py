@@ -122,13 +122,17 @@ class WebSocketClient:
                 except asyncio.CancelledError:
                     pass
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         if self._closed:
             return
         self._closed = True
         if not self._task.done():
-            self._incoming.put_nowait({'type': 'websocket.disconnect', 'code': 1000})
+            self._incoming.put_nowait({'type': 'websocket.disconnect', 'code': code})
         await self._finish()
+
+    async def drop(self) -> None:
+        """Lose the connection without a close frame."""
+        await self.close(1006)
 
     async def __aenter__(self) -> Self:
         return self

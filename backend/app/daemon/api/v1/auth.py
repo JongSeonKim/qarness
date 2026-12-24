@@ -64,7 +64,13 @@ async def exchange_authorization_code(
         form = parse_token(await request.body(), request.headers.get('content-type', ''))
     except InvalidMessageError:
         return oauth_error('invalid_request')
-    outcome = await registration_service.exchange(factory, form=form, ip=ip, request_id=event_id)
+    outcome = await registration_service.exchange(
+        factory,
+        form=form,
+        ip=ip,
+        request_id=event_id,
+        review_dispatch_enabled=request.app.state.review_dispatch_enabled,
+    )
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':
             return plain_error('rate_limited', status=429, retryable=True, retry_after=outcome.retry_after)

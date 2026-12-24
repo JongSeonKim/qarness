@@ -1,7 +1,7 @@
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKeyConstraint, Index, Text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKeyConstraint, Index, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database.base import Base
@@ -20,6 +20,11 @@ class Change(Base):
     __table_args__ = (
         ForeignKeyConstraint(['scope', 'id'], ['stream_head.scope', 'stream_head.id']),
         Index('ix_change_at', 'at'),
+        CheckConstraint(
+            "(type IN ('daemon.readiness_changed', 'daemon.profiles_changed')) = (generation IS NOT NULL)",
+            name='ck_change_generation_kind',
+        ),
+        CheckConstraint('generation >= 1', name='ck_change_generation'),
     )
     scope: Mapped[str] = mapped_column(Text, primary_key=True)
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -27,4 +32,5 @@ class Change(Base):
     type: Mapped[str] = mapped_column(Text)
     entity_id: Mapped[UUID]
     version: Mapped[int] = mapped_column(BigInteger)
+    generation: Mapped[int | None] = mapped_column(Integer)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

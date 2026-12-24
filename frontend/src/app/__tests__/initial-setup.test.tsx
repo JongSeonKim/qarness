@@ -46,8 +46,8 @@ const provider: EnvironmentView['providers']['codex'] = {
   installation: 'unknown',
   login: 'unknown',
   quota: 'unknown',
+  roles: { tc: 'unknown', review: 'unknown' },
   models: [],
-  efforts: {},
   checkedAt: null,
 }
 const none: EnvironmentView = {
@@ -56,12 +56,12 @@ const none: EnvironmentView = {
   generation: 0,
   lastSeenAt: null,
   history: [],
-  version: 0,
+  version: 1,
+  updateReason: null,
   pendingPairing: null,
-  installations: [],
+  setupCompletedAt: null,
+  slots: null,
   tcExecution: { state: 'blocked', reason: 'not_connected' },
-  update: null,
-  sourceMatch: 'unknown',
   providers: { codex: provider, claude: provider },
   profiles: [],
 }
@@ -371,58 +371,6 @@ test('미할당 사용자의 시작 화면에는 프로젝트 이름이나 관�
   expect(screen.queryByRole('group', { name: '관리자' })).not.toBeInTheDocument()
 })
 
-test.each([
-  [none, '외부 호환 정보가 제공되지 않았습니다.', '정보가 제공되지 않았습니다.'],
-  [
-    {
-      ...none,
-      installations: [
-        {
-          linuxPlatform: 'platform-a',
-          channel: 'test',
-          environmentVersion: 'v1',
-          recordUrl: 'https://release.example.org/v1',
-          releaseNotes: '시험 버전 안내',
-        },
-      ],
-      update: { phase: 'in_progress', error: null },
-    },
-    '시험 버전 안내',
-    '갱신 중',
-  ],
-  [
-    {
-      ...none,
-      update: { phase: 'failed', error: { reason: '설치가 중단되었습니다.', action: '운영자에게 문의하세요.' } },
-    },
-    '외부 호환 정보가 제공되지 않았습니다.',
-    '갱신 실패',
-  ],
-] satisfies [EnvironmentView, string, string][])(
-  '외부 정보는 관측된 값과 미제공을 구분한다 (%#)',
-  async (result, installation, update) => {
-    server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.json(result)))
-    show('/environment')
-    expect(await screen.findByText(installation)).toBeVisible()
-    expect(screen.getByText(update)).toBeVisible()
-    expect(screen.getByRole('link', { name: '설치 안내' })).toHaveAttribute('href', '/settings/help#s-install')
-    if (result.installations.length > 0) {
-      expect(screen.getByText('platform-a · v1')).toBeVisible()
-    }
-    if (result.update?.phase === 'failed') {
-      const updateCard = screen
-        .getByRole('heading', { level: 2, name: '갱신과 복구 정보' })
-        .closest<HTMLElement>('section')
-      expect(updateCard).not.toBeNull()
-      expect(within(updateCard!).getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
-        'href',
-        '/settings/help#update-recovery',
-      )
-    }
-    expect(screen.getByText('연결된 PC가 없습니다.')).toBeVisible()
-  },
-)
-
 test('연결되지 않은 실행 환경은 연결 상태 카드와 설치 도움말을 보여 준다', async () => {
   server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.json(none)))
   show('/environment')
@@ -435,42 +383,26 @@ test('연결되지 않은 실행 환경은 연결 상태 카드와 설치 도움
 
 test('실행 환경 도움말 링크는 같은 화면에서 열고 다시 들어와도 제목에 초점을 준다', async () => {
   server.use(
-    http.get(endpoint('/me/daemon'), () =>
-      HttpResponse.json({
-        ...none,
-        update: { phase: 'failed', error: { reason: '설치가 중단되었습니다.', action: '운영자에게 문의하세요.' } },
-      } satisfies EnvironmentView),
-    ),
+    http.get(endpoint('/me/daemon'), () => HttpResponse.json(none)),
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
     http.get('*/settings/help', () => HttpResponse.html(helpHtml)),
   )
   const { input, router } = show('/environment')
-  const card = async (name: string) => {
-    const section = (await screen.findByRole('heading', { level: 2, name })).closest<HTMLElement>('section')
-    if (!section) throw new Error(`${name} 카드를 찾지 못했습니다.`)
-    return section
+  const helpLink = async () => {
+    const card = (await screen.findByRole('heading', { level: 2, name: '연결 상태' })).closest<HTMLElement>('section')
+    if (!card) throw new Error('연결 상태 카드를 찾지 못했습니다.')
+    return within(card).getByRole('link', { name: '도움말 보기' })
   }
-  const installCard = await card('설치 대상과 호환 정보')
 
-  await input.click(within(installCard).getByRole('link', { name: '설치 안내' }))
+  await input.click(await helpLink())
   expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
   expect(router.state.location.pathname).toBe('/settings/help')
   expect(router.state.location.hash).toBe('s-install')
   expect(screen.getByRole('navigation', { name: '사이드바' })).toBeVisible()
 
   act(() => router.history.back())
-  await input.click(within(await card('설치 대상과 호환 정보')).getByRole('link', { name: '설치 안내' }))
+  await input.click(await helpLink())
   expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
-
-  act(() => router.history.back())
-  await input.click(within(await card('갱신과 복구 정보')).getByRole('link', { name: '도움말 보기' }))
-  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 갱신 실패' })).toHaveFocus()
-  expect(router.state.location.hash).toBe('update-recovery')
-
-  act(() => router.history.back())
-  await input.click(within(await card('연결 상태')).getByRole('link', { name: '도움말 보기' }))
-  expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toHaveFocus()
-  expect(router.state.location.hash).toBe('s-install')
 })
 
 test('상단바 도움말은 같은 공개 본문을 일반 세션의 앱 틀 안에서 연다', async () => {

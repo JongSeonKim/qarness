@@ -15,6 +15,7 @@ from starlette_context.middleware import RawContextMiddleware
 from starlette_context.plugins import RequestIdPlugin
 
 from backend import __version__
+from backend.app.console.service import environment
 from backend.app.router import include_routers
 from backend.app.system.service import install_guide
 from backend.common.exception.exception_handler import register_exception
@@ -57,6 +58,9 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     from backend.database.db import async_db_session, async_engine
 
     task = asyncio.create_task(app.state.run_system_checks())
+    view_task = asyncio.create_task(
+        environment.watch_views(async_db_session, review_dispatch_enabled=app.state.review_dispatch_enabled)
+    )
     audit_file = settings.INSTALL_GUIDE_AUDIT_FILE
     audit_task = (
         None
@@ -75,7 +79,7 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     try:
         yield
     finally:
-        for worker in (audit_task, task):
+        for worker in (view_task, audit_task, task):
             if worker is not None:
                 worker.cancel()
                 with suppress(asyncio.CancelledError):
@@ -133,6 +137,7 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
     )
     app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)
     app.state.daemon_recent_requests = RecentRequests()
+    app.state.review_dispatch_enabled = settings.REVIEW_DISPATCH_ENABLED
     app.state.run_system_checks = partial(
         system_checks.run_checks,
         checks,

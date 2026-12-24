@@ -4,20 +4,27 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
 from secrets import choice, token_urlsafe
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid5
 
 from backend.common.daemon_contract import (
     AUTHORIZATION_CODE_TTL_SECONDS,
     CLOCK_SKEW_SECONDS,
     FIRST_HELLO_SECONDS,
+    OFFLINE_AFTER_SECONDS,
     PREFLIGHT_MAX_AGE_SECONDS,
+    STALE_AFTER_SECONDS,
     USER_CODE_ALPHABET,
     USER_CODE_LENGTH,
 )
 
+if TYPE_CHECKING:
+    from backend.app.user.domain.accounts import ProfileRecord
+    from backend.common.daemon_report import HeartbeatReport
+
 type PairingKind = Literal['initial', 'replacement', 'resume']
 type Replaces = Literal['other_device', 'same_device', 'disconnected'] | None
+type HeartbeatVerdict = Literal['adopt', 'replay', 'reject']
 type ConnectionState = Literal[
     'connected', 'unconfirmed', 'offline', 'update_required', 'reconnect_required', 'disconnected'
 ]
@@ -92,6 +99,55 @@ class SessionSnapshot:
     capabilities: tuple[str, ...]
     compatible: bool
     closed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class HeartbeatReceipt:
+    accepted: bool
+    stored: bool
+    owner_id: UUID
+    received_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceRecord:
+    generation: int
+    device_id: str
+    name: str
+    approved_at: datetime
+    retired_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderSetting:
+    provider: str
+    revision: int
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentDevice:
+    device_id: str
+    name: str
+    os: str
+    arch: str
+    connection: ConnectionState
+    awaiting_kind: PairingKind | None
+    update_reason: str | None
+    daemon_version: str | None
+    last_seen_at: datetime | None
+    report: HeartbeatReport | None
+
+
+@dataclass(frozen=True, slots=True)
+class EnvironmentFacts:
+    last_epoch: int
+    view_version: int
+    setup_completed_at: datetime | None
+    device: CurrentDevice | None
+    history: tuple[DeviceRecord, ...]
+    profiles: tuple[ProfileRecord, ...]
+    providers: tuple[ProviderSetting, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +337,7 @@ def after_exchange_phase(
     return 'reconnect_required'
 
 
-def registration_connection(
+def awaiting_first_hello(
     *,
     retired_at: datetime | None,
     update_reason: str | None,
@@ -289,18 +345,61 @@ def registration_connection(
     approved_at: datetime,
     first_hello_at: datetime | None,
     now: datetime,
+) -> bool:
+    """Whether the last sign-in of a live registration still waits for its first negotiation."""
+    return (
+        retired_at is None
+        and update_reason is None
+        and first_hello_at is None
+        and now < credential_expires_at
+        and (now - approved_at).total_seconds() < FIRST_HELLO_SECONDS
+    )
+
+
+def registration_connection(
+    *,
+    retired_at: datetime | None,
+    update_reason: str | None,
+    credential_expires_at: datetime,
+    approved_at: datetime,
+    first_hello_at: datetime | None,
+    last_seen_at: datetime | None,
+    closed_at: datetime | None,
+    now: datetime,
 ) -> ConnectionState:
+    """Judge a registration from its sign-in, the last adopted heartbeat and a normally closed WebSocket.
+
+    While a sign-in waits for its first negotiation the earlier heartbeats are not looked at.
+    """
     if retired_at is not None:
         return 'disconnected'
-    if update_reason is not None:
-        return 'update_required'
     if now >= credential_expires_at:
         return 'reconnect_required'
-    if first_hello_at is not None:
-        return 'connected'
-    if (now - approved_at).total_seconds() < FIRST_HELLO_SECONDS:
+    if update_reason is not None:
+        return 'update_required'
+    if first_hello_at is None:
+        if (now - approved_at).total_seconds() < FIRST_HELLO_SECONDS:
+            return 'unconfirmed'
+        return 'reconnect_required'
+    if closed_at is not None and (last_seen_at is None or last_seen_at <= closed_at):
+        return 'offline'
+    if last_seen_at is None:
         return 'unconfirmed'
-    return 'reconnect_required'
+    silent_for = (now - last_seen_at).total_seconds()
+    if silent_for >= OFFLINE_AFTER_SECONDS:
+        return 'offline'
+    if silent_for >= STALE_AFTER_SECONDS:
+        return 'unconfirmed'
+    return 'connected'
+
+
+def heartbeat_verdict(*, sequence: int, stored_sequence: int, observed_at: datetime, now: datetime) -> HeartbeatVerdict:
+    """Decide what one heartbeat of the current session changes. A stored sequence of zero means none yet."""
+    if sequence == stored_sequence:
+        return 'replay'
+    if sequence < stored_sequence or (now - observed_at).total_seconds() >= STALE_AFTER_SECONDS:
+        return 'reject'
+    return 'adopt'
 
 
 def decide_exchange(facts: ExchangeFacts) -> ExchangeDecision:

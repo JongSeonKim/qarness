@@ -1,0 +1,317 @@
+"""Judge what the signed-in person's PC can do from what it last reported.
+
+Nothing here reads a database or a clock: the connection is already judged and every time is passed in.
+"""
+
+import re
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+from backend.common.daemon_contract import CLOCK_SKEW_SECONDS, READINESS_MAX_AGE_SECONDS
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from datetime import datetime
+
+    from backend.common.daemon_report import HeartbeatReport, ReportedModel, ReportedProvider
+
+type Connection = Literal[
+    'none', 'connected', 'unconfirmed', 'offline', 'update_required', 'reconnect_required', 'disconnected'
+]
+type WebProvider = Literal['codex', 'claude']
+type WebRole = Literal['tc', 'review']
+type Effort = Literal['low', 'medium', 'high', 'xhigh']
+type Installation = Literal['installed', 'missing', 'unknown']
+type Login = Literal['authenticated', 'login_required', 'unknown']
+type RoleSupport = Literal['ready', 'unsupported', 'unknown']
+type IsolationReason = Literal[
+    'work_dir_unavailable', 'ledger_unavailable', 'process_control_unavailable', 'undetermined'
+]
+type ConnectionBlock = Literal[
+    'disconnected',
+    'reconnect_required',
+    'pairing_pending',
+    'not_connected',
+    'update_required',
+    'offline',
+    'unconfirmed',
+]
+type ProfileFault = Literal[
+    'provider_disabled',
+    'provider_not_installed',
+    'tc_unknown',
+    'login_required',
+    'role_unsupported',
+    'model_unavailable',
+    'effort_unsupported',
+]
+type ExecutionState = Literal['ready', 'wait', 'blocked']
+type ReviewReadiness = Literal[
+    'ready',
+    'review_held',
+    'unknown',
+    'provider_disabled',
+    'provider_not_installed',
+    'login_required',
+    'role_unsupported',
+    'model_unavailable',
+    'effort_unsupported',
+]
+
+WEB_PROVIDERS: Mapping[WebProvider, str] = {'codex': 'codex', 'claude': 'claude_code'}
+_DAEMON_ROLES: Mapping[WebRole, str] = {'tc': 'exec', 'review': 'review'}
+_EFFORTS: tuple[Effort, ...] = ('low', 'medium', 'high', 'xhigh')
+_ISOLATION_REASONS: Mapping[str, IsolationReason] = {
+    'work_dir_unavailable': 'work_dir_unavailable',
+    'ledger_unavailable': 'ledger_unavailable',
+    'process_control_unavailable': 'process_control_unavailable',
+}
+_LOGINS: Mapping[str, Login] = {
+    'authenticated': 'authenticated',
+    'expired': 'login_required',
+    'signed_out': 'login_required',
+    'unknown': 'unknown',
+}
+_MODEL_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
+
+
+@dataclass(frozen=True, slots=True)
+class ModelChoice:
+    id: str
+    roles: tuple[WebRole, ...]
+    efforts: tuple[Effort, ...]
+    default_effort: Effort | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderState:
+    installation: Installation
+    cli_version: str | None
+    enabled: bool
+    revision: int
+    login: Login
+    roles: Mapping[WebRole, RoleSupport]
+    models: tuple[ModelChoice, ...]
+    checked_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class IsolationState:
+    state: Literal['ready', 'not_ready', 'unknown']
+    reason: IsolationReason | None
+
+
+@dataclass(frozen=True, slots=True)
+class SlotUse:
+    used: int
+    total: int
+
+    @property
+    def full(self) -> bool:
+        return self.used >= self.total
+
+
+@dataclass(frozen=True, slots=True)
+class SlotState:
+    pc: SlotUse
+    providers: Mapping[WebProvider, SlotUse | None]
+    observed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SavedChoice:
+    provider: WebProvider
+    model: str
+    effort: Effort | None
+
+
+@dataclass(frozen=True, slots=True)
+class Occupancy:
+    """What the server itself holds against a new run."""
+
+    cleanup: bool = False
+    exclusive: bool = False
+    person_limit: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Execution:
+    state: ExecutionState
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Surroundings:
+    """Everything a profile is judged against."""
+
+    connection: Connection
+    awaiting_first_hello: bool
+    isolation: IsolationState | None
+    providers: Mapping[WebProvider, ProviderState]
+    slots: SlotState | None
+
+
+def _ahead(observed_at: datetime, received_at: datetime) -> bool:
+    return (observed_at - received_at).total_seconds() > CLOCK_SKEW_SECONDS
+
+
+def is_current(observed_at: datetime, *, signal_observed_at: datetime, received_at: datetime, now: datetime) -> bool:
+    """Whether one observation may still be trusted.
+
+    A PC clock running ahead is judged against when the heartbeat arrived, so that waiting does not turn it current.
+    """
+    return (
+        (now - observed_at).total_seconds() < READINESS_MAX_AGE_SECONDS
+        and not _ahead(observed_at, received_at)
+        and not _ahead(signal_observed_at, received_at)
+    )
+
+
+def isolation_state(report: HeartbeatReport, *, received_at: datetime, now: datetime) -> IsolationState:
+    if not is_current(
+        report.isolation_observed_at, signal_observed_at=report.observed_at, received_at=received_at, now=now
+    ):
+        return IsolationState('unknown', None)
+    if report.isolation_ready:
+        return IsolationState('ready', None)
+    return IsolationState('not_ready', _ISOLATION_REASONS.get(report.isolation_reason or '', 'undetermined'))
+
+
+def model_choice(model: ReportedModel) -> ModelChoice | None:
+    """The model as the console may offer it, or nothing when no task could be specified for it."""
+    roles = tuple(role for role, daemon_role in _DAEMON_ROLES.items() if daemon_role in model.roles)
+    efforts = tuple(effort for effort in _EFFORTS if effort in model.efforts)
+    if not roles or not efforts or not _MODEL_PATTERN.fullmatch(model.id):
+        return None
+    default = next((effort for effort in efforts if effort == model.default_effort), None)
+    return ModelChoice(model.id, roles, efforts, default)
+
+
+def unobserved_provider(*, enabled: bool, revision: int, checked_at: datetime | None = None) -> ProviderState:
+    return ProviderState(
+        installation='unknown',
+        cli_version=None,
+        enabled=enabled,
+        revision=revision,
+        login='unknown',
+        roles={'tc': 'unknown', 'review': 'unknown'},
+        models=(),
+        checked_at=checked_at,
+    )
+
+
+def _role_support(report: ReportedProvider, role: WebRole) -> RoleSupport:
+    reported = next((item for item in report.roles if item.role == _DAEMON_ROLES[role]), None)
+    if reported is None:
+        return 'unknown'
+    return 'ready' if reported.ready else 'unsupported'
+
+
+def provider_state(report: ReportedProvider, *, current: bool, enabled: bool, revision: int) -> ProviderState:
+    # An installed CLI without a version cannot be shown as installed, so it stays unknown.
+    if not current or (report.installed and report.version is None):
+        return unobserved_provider(enabled=enabled, revision=revision, checked_at=report.observed_at)
+    login: Login = _LOGINS.get(report.login, 'unknown') if report.installed else 'unknown'
+    models: dict[str, ModelChoice] = {}
+    if report.installed and enabled and login == 'authenticated':
+        for model in report.models:
+            if (choice := model_choice(model)) is not None:
+                models.setdefault(choice.id, choice)
+    return ProviderState(
+        installation='installed' if report.installed else 'missing',
+        cli_version=report.version if report.installed else None,
+        enabled=enabled,
+        revision=revision,
+        login=login,
+        roles={'tc': _role_support(report, 'tc'), 'review': _role_support(report, 'review')},
+        models=tuple(models.values()),
+        checked_at=report.observed_at,
+    )
+
+
+def slot_state(report: HeartbeatReport, *, received_at: datetime, now: datetime) -> SlotState | None:
+    """The PC-wide slots, or nothing when the capacity observation is no longer current."""
+    if not is_current(report.observed_at, signal_observed_at=report.observed_at, received_at=received_at, now=now):
+        return None
+    reported = {usage.provider: SlotUse(usage.used, usage.limit) for usage in reversed(report.capacity.providers)}
+    return SlotState(
+        pc=SlotUse(report.capacity.pc.used, report.capacity.pc.limit),
+        providers={web: reported.get(daemon) for web, daemon in WEB_PROVIDERS.items()},
+        observed_at=report.observed_at,
+    )
+
+
+def connection_block(connection: Connection, *, awaiting_first_hello: bool) -> ConnectionBlock | None:
+    if connection == 'connected':
+        return None
+    if connection == 'none':
+        return 'not_connected'
+    if connection == 'unconfirmed' and awaiting_first_hello:
+        return 'pairing_pending'
+    return connection
+
+
+def _environment_block(surroundings: Surroundings) -> str | None:
+    if block := connection_block(surroundings.connection, awaiting_first_hello=surroundings.awaiting_first_hello):
+        return block
+    if surroundings.isolation is None or surroundings.isolation.state == 'unknown':
+        return 'isolation_unknown'
+    if surroundings.isolation.state == 'not_ready':
+        return 'isolation_not_ready'
+    return None
+
+
+def _profile_block(
+    choice: SavedChoice, providers: Mapping[WebProvider, ProviderState], role: WebRole
+) -> ProfileFault | None:
+    provider = providers[choice.provider]
+    if not provider.enabled:
+        return 'provider_disabled'
+    if provider.installation == 'missing':
+        return 'provider_not_installed'
+    if provider.installation == 'unknown' or provider.login == 'unknown' or provider.roles[role] == 'unknown':
+        return 'tc_unknown'
+    if provider.login == 'login_required':
+        return 'login_required'
+    if provider.roles[role] == 'unsupported':
+        return 'role_unsupported'
+    model = next((item for item in provider.models if item.id == choice.model and role in item.roles), None)
+    if model is None:
+        return 'model_unavailable'
+    supported = model.default_effort is not None if choice.effort is None else choice.effort in model.efforts
+    return None if supported else 'effort_unsupported'
+
+
+def tc_execution(
+    surroundings: Surroundings, choice: SavedChoice | None, occupancy: Occupancy | None = None
+) -> Execution:
+    """Whether a new TC run may be requested with this profile now. The order of the reasons is the contract's."""
+    if block := _environment_block(surroundings):
+        return Execution('blocked', block)
+    if choice is None:
+        return Execution('blocked', 'tc_unset')
+    if block := _profile_block(choice, surroundings.providers, 'tc'):
+        return Execution('blocked', block)
+    held = occupancy or Occupancy()
+    slots = surroundings.slots
+    provider_slots = slots.providers[choice.provider] if slots is not None else None
+    waits = (
+        ('cleanup', held.cleanup),
+        ('exclusive', held.exclusive),
+        ('person_limit', held.person_limit),
+        ('slot', (slots is not None and slots.pc.full) or (provider_slots is not None and provider_slots.full)),
+    )
+    reason = next((name for name, holds in waits if holds), None)
+    return Execution('ready' if reason is None else 'wait', reason)
+
+
+def review_readiness(surroundings: Surroundings, choice: SavedChoice, *, dispatch_enabled: bool) -> ReviewReadiness:
+    if not dispatch_enabled:
+        return 'review_held'
+    if _environment_block(surroundings):
+        return 'unknown'
+    block = _profile_block(choice, surroundings.providers, 'review')
+    if block is None:
+        return 'ready'
+    return 'unknown' if block == 'tc_unknown' else block
