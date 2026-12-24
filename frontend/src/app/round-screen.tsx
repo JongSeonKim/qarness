@@ -9,7 +9,14 @@ declare module '@tanstack/react-router' {
     roundId?: string
   }
 }
-export function RoundScreen({ children }: { children: (scope: Scope) => ReactNode }) {
+export function RoundScreen({
+  split,
+  children,
+}: {
+  /** 본문 여백 없이 남은 높이를 채우는 화면이다(회차 상세). */
+  split?: boolean
+  children: (scope: Scope) => ReactNode
+}) {
   const { project, projectsError, projectsLoading, refetchProjects, missingProject } = useProject()
   const {
     query: { data },
@@ -29,10 +36,16 @@ export function RoundScreen({ children }: { children: (scope: Scope) => ReactNod
     <section
       key={data.user.id + project.id}
       data-round-screen=""
+      data-flush={split ? '' : undefined}
       tabIndex={-1}
-      className="stack min-w-0 [overflow-wrap:anywhere] outline-none focus-visible:outline-none"
+      // 분할 화면은 본문보다 작아지지 않아, 창이 낮으면 본문이 함께 스크롤된다.
+      className={`min-w-0 [overflow-wrap:anywhere] outline-none focus-visible:outline-none ${split ? 'flex flex-[1_0_auto] flex-col' : 'stack'}`}
     >
-      {!!projectsError && <Failure area="projects" retry={refetchProjects} />}
+      {!!projectsError && (
+        <div className={split ? 'px-6 pt-4' : 'contents'}>
+          <Failure area="projects" retry={refetchProjects} />
+        </div>
+      )}
       {children({ user: data.user.id, project })}
     </section>
   )

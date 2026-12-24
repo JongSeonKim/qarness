@@ -36,6 +36,7 @@ export function RunPanel({
   changeTab,
   toggleFull,
   close,
+  notices,
   execute,
   blocked: blockReason,
 }: {
@@ -51,6 +52,8 @@ export function RunPanel({
   changeTab: (tab: RunTab) => void
   toggleFull: () => void
   close: () => void
+  /** 목록이 덮였을 때 목록 대신 보이는 접수 안내다. */
+  notices: ReactNode
   /** 끝난 최신 시도에 두는 「이 TC 실행」과 그것이 막힌 사유다. */
   execute: ReactNode
   blocked: ReactNode
@@ -70,7 +73,7 @@ export function RunPanel({
 
   return (
     <>
-      <header className="bg-card sticky top-0 z-10 flex flex-col gap-2 border-b p-[15px]">
+      <header className="bg-card sticky top-0 z-10 flex flex-col gap-1.5 border-b px-4 py-3 [@media(height<600px)]:static">
         <div className="flex items-start justify-between gap-2">
           <h2
             ref={title}
@@ -99,7 +102,8 @@ export function RunPanel({
         {ended && latest && blockReason}
         <Announcement attempt={attempt} name={tc.tcKey} />
       </header>
-      <div className="flex flex-col gap-4 p-[15px] text-sm [overflow-wrap:anywhere]">
+      <div className="flex flex-col gap-4 px-4 py-3 text-sm [overflow-wrap:anywhere]">
+        {notices}
         {blocked ? (
           <Refusal error={query.error} />
         ) : (

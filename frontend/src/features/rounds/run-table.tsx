@@ -13,7 +13,10 @@ import { latestAttempt } from './run-rules'
 import { toggle } from './search'
 
 // 상세가 열려 목록이 좁아지면 TC 열을 두고 나머지를 가로로 넘긴다.
-const fixed = 'sticky -left-1 z-[1] border-r bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted'
+const fixed =
+  'sticky left-0 z-[1] shadow-[1px_0_var(--border)] bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted'
+// 세로로 넘겨도 열 이름이 남는다.
+const head = 'sticky top-0 z-[2] bg-card shadow-[0_1px_var(--border)]'
 
 export function RunTable({
   no,
@@ -35,14 +38,16 @@ export function RunTable({
 }) {
   const navigate = useNavigate()
   return (
-    <Table flush aria-label="TC 목록">
+    <Table aria-label="TC 목록">
       <TableHeader>
         <TableRow>
-          <TableHead className={fixed}>TC</TableHead>
-          <TableHead>시도 수</TableHead>
-          <TableHead>실행 상태</TableHead>
-          <TableHead>1차 판정</TableHead>
-          <TableHead>실행자</TableHead>
+          <TableHead className="bg-card sticky top-0 left-0 z-[3] shadow-[1px_0_var(--border),0_1px_var(--border)]">
+            TC
+          </TableHead>
+          <TableHead className={head}>시도 수</TableHead>
+          <TableHead className={head}>실행 상태</TableHead>
+          <TableHead className={head}>1차 판정</TableHead>
+          <TableHead className={head}>실행자</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -66,7 +71,7 @@ export function RunTable({
               }}
             >
               <TableCell className={fixed}>
-                <div className="flex w-60 items-start gap-2 whitespace-normal">
+                <div className="flex w-54 items-start gap-2 whitespace-normal">
                   {select && (
                     <Checkbox
                       className="relative mt-0.5 shrink-0 before:absolute before:-inset-1 before:content-['']"

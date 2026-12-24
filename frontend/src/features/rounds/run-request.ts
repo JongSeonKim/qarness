@@ -212,13 +212,13 @@ export async function sendAndPresent(
   user: string,
   request: RunRequest,
   resend = false,
-): Promise<string[] | undefined> {
+): Promise<BatchResultItem[] | undefined> {
   // 화면이 다시 그려지기 전의 두 번째 누름은 캐시의 값으로 거른다.
   if (resend && client.getQueryData<RunState>(runKey(user, request.roundId))?.sending) return undefined
   const outcome = await sendRun(client, user, request, resend)
   if (outcome.kind === 'settled') {
     await presentResult(client, user, request, outcome.items)
-    return outcome.items.filter((item) => item.state === 'accepted').map((item) => item.tcId)
+    return outcome.items.filter((item) => item.state === 'accepted')
   }
   if (outcome.kind === 'refused') presentRefusal(client, user, request, outcome.code)
   return undefined

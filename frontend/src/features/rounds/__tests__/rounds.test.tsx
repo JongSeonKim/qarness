@@ -123,7 +123,7 @@ test('분류와 검색으로 가린 선택을 유지하고 바뀐 기본 SUT를 
   expect(await screen.findByText(/example.org\/2/)).toBeVisible()
   expect(bodies).toHaveLength(1)
   await input.click(submit())
-  await waitFor(() => expect(screen.getByRole('heading', { name: '12회차 · 배포' })).toHaveFocus())
+  await waitFor(() => expect(screen.getByRole('heading', { name: '배포' })).toHaveFocus())
   expect(bodies).toEqual(
     [1, 2].map((defaultsRevision) => ({
       name: '배포',
@@ -247,9 +247,10 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
       })
     }),
   )
-  show('/rounds/12')
+  const { input } = show('/rounds/12')
   expect(await screen.findByText('회차에 추가된 TC가 없습니다.')).toBeVisible()
   expect(calls.slice(-2)).toEqual(['12', row.roundId])
+  await input.click(screen.getByText('회차 정보 · SUT 주소'))
   expect(screen.getByText('owner@example.org')).toBeVisible()
   expect(screen.getByText(user.email)).toBeVisible()
 })
@@ -277,18 +278,24 @@ test('조회에 실패한 뒤 재시도하면 읽기 전용 목록과 생성 제
   expect(create).toHaveAccessibleDescription('회차를 만들 권한이 없습니다.')
 })
 
+/** 상단 경로의 「회차」에서 회차 목록으로 돌아간다. */
+async function backToList(input: ReturnType<typeof show>['input']) {
+  await input.click(await screen.findByRole('button', { name: '현재 위치 회차 · 화면 전환' }))
+  await input.click(await screen.findByRole('menuitem', { name: '회차' }))
+}
+
 function failure(status: number, code: string) {
   return HttpResponse.json<ContractError>({ code, reason: code, retryable: status === 503 }, { status })
 }
 
-test('숫자 검색 주소로 들어가 상세의 회차 목록 링크로 돌아와도 검색과 행 초점이 남는다', async () => {
+test('숫자 검색 주소로 들어가 상단 경로의 「회차」로 돌아와도 검색과 행 초점이 남는다', async () => {
   server.use(views())
   const { input } = show('/rounds?q=12')
   const link = await screen.findByRole('link', { name: '12회차 · 배포' })
   expect(screen.getByRole('searchbox')).toHaveValue('12')
   await input.click(link)
   await screen.findByText(tc.name)
-  await input.click(screen.getByRole('link', { name: '회차 목록' }))
+  await backToList(input)
   await waitFor(() => expect(screen.getByRole('link', { name: '12회차 · 배포' })).toHaveFocus())
   expect(screen.getByRole('searchbox')).toHaveValue('12')
 })
@@ -637,7 +644,7 @@ test('본인이 후보에 없으면 직접 지정해야 하고 생성 후 기존
   expect(saved).toBe(false)
   await input.click(other)
   await input.click(submit())
-  await input.click(await screen.findByRole('link', { name: '회차 목록' }))
+  await backToList(input)
   await screen.findByRole('link', { name: '12회차 · 배포' })
   await input.click(screen.getByRole('link', { name: '새 회차' }))
   try {
@@ -911,7 +918,7 @@ test('결과를 모르는 요청 후 선택을 바꾸고 닫아도 상세와 돌
   await input.click(dialog.getByRole('button', { name: '취소' }))
   await screen.findByText('로그아웃')
   expect(listReads).toBe(before)
-  await input.click(screen.getByRole('link', { name: '회차 목록' }))
+  await backToList(input)
   expect(await screen.findByRole('cell', { name: '2' })).toBeVisible()
 })
 

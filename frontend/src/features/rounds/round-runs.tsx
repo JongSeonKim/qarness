@@ -1,4 +1,4 @@
-// S6의 「내 회차 프로필」, 선택 도구줄, 접수 안내, TC 표와 실행 상세(S7)를 둔다.
+// S6의 회차 머리, 선택 도구줄, 접수 안내, TC 표와 실행 상세(S7)를 둔다.
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
@@ -14,14 +14,13 @@ import {
 } from 'react'
 
 import type { detail } from '@/api/rounds'
-import type { RoundView } from '@/api/schema.gen'
+import type { BatchResultItem, RoundView } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
-import { SectionCard } from '@/ui/section-card'
 
 import { MyProfileField } from './my-profile'
 import { RunDialog } from './run-dialog'
@@ -39,6 +38,7 @@ import { useProfileSave } from './use-profile-save'
 type Row = RoundView & { canWriteRounds: boolean }
 
 export function RoundRuns({
+  head,
   row,
   user,
   project,
@@ -46,6 +46,8 @@ export function RoundRuns({
   refresh,
   add,
 }: Scope & {
+  /** 회차 머리의 상태·이름·담당자·회차 정보다. 「내 회차 프로필」이 그 아래에 온다. */
+  head: ReactNode
   row: Row
   config: ReturnType<typeof detail>
   refresh: () => Promise<{ data?: Row; isError: boolean }>
@@ -64,7 +66,13 @@ export function RoundRuns({
   const panelTrigger = useRef<HTMLButtonElement>(null)
   const panelTitle = useRef<HTMLHeadingElement>(null)
   const links = useRef(new Map<string, HTMLAnchorElement>())
-  const covering = useRef(false)
+  /** 상세가 목록을 덮었는지다. 덮였으면 접수 안내를 상세가 보인다. */
+  const [covering, setCovering] = useState(false)
+  // 확인 창을 닫은 뒤의 처리가 그때의 화면을 보게 한다.
+  const latestCovering = useRef(covering)
+  useLayoutEffect(() => {
+    latestCovering.current = covering
+  }, [covering])
   /** 접수한 뒤 초점을 둘 TC다. 첫 시도의 이름은 다시 읽어야 누를 수 있다. */
   const accepted = useRef<string | null>(null)
   const waitingLink = useRef<string | null>(null)
@@ -113,11 +121,24 @@ export function RoundRuns({
 
   /** 새로 대기열에 들어간 TC 이름으로 초점을 옮긴다. 목록이 상세에 덮였으면 상세 제목으로 옮긴다. */
   function focusAccepted(id: string) {
-    if (covering.current) return panelTitle.current?.focus()
+    if (latestCovering.current) return panelTitle.current?.focus()
     const link = links.current.get(id)
     if (link) return link.focus()
     waitingLink.current = id
     heading.current?.focus()
+  }
+
+  /** 상세를 연 TC가 대기열에 들어갔으면 새 시도를 읽은 뒤 그 시도를 보인다. */
+  function showAccepted(items: BatchResultItem[]) {
+    const item = items.find((entry) => entry.tcId === latestShown.current?.tcId)
+    const attempt = item?.attemptNo
+    if (!attempt) return
+    void refresh().then((result) => {
+      const tc = latestShown.current
+      const read = result.data?.cases?.find((entry) => entry.tcId === item.tcId)
+      if (tc?.tcId !== item.tcId || !read?.attempts.some((entry) => entry.attemptNo === attempt)) return
+      void navigate({ ...runLink(row.roundNo, tc.tcKey, attempt), replace: true })
+    })
   }
 
   const closePanel = () => void navigate(roundLink(row.roundNo))
@@ -160,113 +181,134 @@ export function RoundRuns({
   const inNotice = !!reason && !!run.notice?.groups.some((group) => group.code === reason.code)
   const spoken = barShown && !!reason?.profile
 
-  const list = (
-    <SectionCard>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 ref={heading} tabIndex={-1} className="text-sm leading-5 font-semibold">
-          TC 목록
-        </h2>
-        {add}
-      </div>
-      {barShown && (
-        <Toolbar
-          count={selected.length}
-          reason={inNotice ? null : reason}
-          suffix={reason?.profile && others ? otherHint : ''}
-          disabled={!!reason || held}
-          describedBy={disconnected ? connectionNoticeId : inNotice ? 'run-notice' : undefined}
-          trigger={trigger}
-          fallback={heading}
-          status={run.pending ? (run.sending ? '처리 중' : '요청 결과를 확인하는 중입니다.') : ''}
-          recheck={
-            run.pending && !run.sending
-              ? () => {
-                  heading.current?.focus()
-                  void sendAndPresent(client, user, run.pending!, true).then((ids) => {
-                    if (ids?.length) focusAccepted(ids[0]!)
-                  })
-                }
-              : undefined
-          }
-          offline={disconnected}
-          execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
-          clear={() => {
-            heading.current?.focus()
-            run.update({ selected: [] })
+  // 안내와 「결과 다시 확인」은 목록 위에 두고, 목록이 덮였으면 상세의 머리 아래에 둔다.
+  const focusNoticeFallback = () => (covering ? panelTitle : heading).current?.focus()
+  const status = run.pending ? (run.sending ? '처리 중' : '요청 결과를 확인하는 중입니다.') : ''
+  const recheck =
+    run.pending && !run.sending
+      ? () => {
+          focusNoticeFallback()
+          void sendAndPresent(client, user, run.pending!, true).then((items) => {
+            if (!items?.length) return
+            const order = cases.map((tc) => tc.tcId).filter((id) => items.some((item) => item.tcId === id))
+            if (order[0]) focusAccepted(order[0])
+            showAccepted(items)
+          })
+        }
+      : undefined
+  const notice = run.notice && (
+    <Alert id="run-notice" variant="warning">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-medium">{run.notice.title}</p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="추가하지 못한 TC 안내 닫기"
+          onClick={() => {
+            focusNoticeFallback()
+            run.update({ notice: null })
           }}
-        />
+        >
+          <X aria-hidden="true" />
+        </Button>
+      </div>
+      {run.notice.groups.length > 0 && (
+        <ul className="flex max-h-[30dvh] flex-col gap-1.5 overflow-auto">
+          {run.notice.groups.map((group) => (
+            <li key={group.text} className="flex flex-col gap-0.5">
+              <span className="font-mono">{group.keys.join(', ')}</span>
+              <span>
+                <Reason text={group.text} link={group.link} />
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
-      {run.notice && (
-        <Alert id="run-notice" variant="warning">
-          <div className="flex items-start justify-between gap-2">
-            <p className="font-medium">{run.notice.title}</p>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="추가하지 못한 TC 안내 닫기"
-              onClick={() => {
-                heading.current?.focus()
-                run.update({ notice: null })
-              }}
-            >
-              <X aria-hidden="true" />
-            </Button>
-          </div>
-          {run.notice.groups.length > 0 && (
-            <ul className="flex max-h-[30dvh] flex-col gap-1.5 overflow-auto">
-              {run.notice.groups.map((group) => (
-                <li key={group.text} className="flex flex-col gap-0.5">
-                  <span className="font-mono">{group.keys.join(', ')}</span>
-                  <span>
-                    <Reason text={group.text} link={group.link} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Alert>
-      )}
-      {cases.length ? (
-        <RunTable
-          no={row.roundNo}
-          cases={cases}
-          selected={selected}
-          select={finalized ? undefined : (next) => run.update({ selected: next })}
-          opened={shownId}
-          links={links}
-        />
-      ) : (
-        <EmptyNotice
-          icon={InboxIcon}
-          title="회차에 추가된 TC가 없습니다."
-          description="테스트할 TC를 추가하세요."
-          bordered={false}
-        />
-      )}
-    </SectionCard>
+    </Alert>
+  )
+  // 「이 TC 실행」이 막힌 사유를 안내가 이미 말하면 되풀이하지 않는다.
+  const gateNoticed = !!gate && !!run.notice?.groups.some((group) => group.code === gate.code)
+
+  const list = (
+    <section aria-label="회차 TC" className="bg-card flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex flex-col gap-1 border-b px-4 py-1">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+          <h2 ref={heading} tabIndex={-1} className="text-sm leading-5 font-semibold">
+            TC 목록
+          </h2>
+          {add}
+        </div>
+        {barShown && (
+          <Toolbar
+            count={selected.length}
+            reason={inNotice ? null : reason}
+            suffix={reason?.profile && others ? otherHint : ''}
+            disabled={!!reason || held}
+            describedBy={disconnected ? connectionNoticeId : inNotice ? 'run-notice' : undefined}
+            trigger={trigger}
+            fallback={heading}
+            status={covering ? '' : status}
+            recheck={covering ? undefined : recheck}
+            offline={disconnected}
+            execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
+            clear={() => {
+              heading.current?.focus()
+              run.update({ selected: [] })
+            }}
+          />
+        )}
+      </header>
+      {!covering && notice && <div className="px-4 py-2">{notice}</div>}
+      <div
+        // 이전 방문의 목록 위치를 라우터가 되살린다.
+        data-scroll-restoration-id="round-cases"
+        className="min-h-0 flex-1 scroll-pt-10 overflow-auto [&_[data-slot=table-container]]:overflow-visible"
+      >
+        {cases.length ? (
+          <RunTable
+            no={row.roundNo}
+            cases={cases}
+            selected={selected}
+            select={finalized ? undefined : (next) => run.update({ selected: next })}
+            opened={shownId}
+            links={links}
+          />
+        ) : (
+          <EmptyNotice
+            icon={InboxIcon}
+            title="회차에 추가된 TC가 없습니다."
+            description="테스트할 TC를 추가하세요."
+            bordered={false}
+          />
+        )}
+      </div>
+    </section>
   )
 
   return (
     <div className="contents" {...lockFocus}>
-      {!finalized && row.canWriteRounds && (
-        <MyProfileField
-          view={view}
-          choice={choice}
-          disconnected={disconnected}
-          saving={saving}
-          status={profile.state.status}
-          block={fieldBlock?.profile ? fieldBlock : null}
-          spoken={spoken}
-          others={others}
-          change={(value) => void profile.save(value)}
-        />
-      )}
+      <header className="bg-card flex min-w-0 flex-col gap-1.5 border-b px-6 py-4">
+        {head}
+        {!finalized && row.canWriteRounds && (
+          <MyProfileField
+            view={view}
+            choice={choice}
+            disconnected={disconnected}
+            saving={saving}
+            status={profile.state.status}
+            block={fieldBlock?.profile ? fieldBlock : null}
+            spoken={spoken}
+            others={others}
+            change={(value) => void profile.save(value)}
+          />
+        )}
+      </header>
       <SplitView
         user={user}
         full={full}
         list={list}
-        coveringRef={covering}
+        onCovering={setCovering}
         detail={
           shown && (
             <RunPanel
@@ -289,6 +331,18 @@ export function RoundRuns({
               }
               toggleFull={() => setFull(!full)}
               close={closePanel}
+              notices={
+                covering && (status || notice) ? (
+                  <>
+                    {status && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <PendingResult status={status} recheck={recheck} offline={disconnected} />
+                      </div>
+                    )}
+                    {notice}
+                  </>
+                ) : null
+              }
               execute={
                 finalized ? null : (
                   <Button
@@ -297,7 +351,15 @@ export function RoundRuns({
                     size="sm"
                     ref={panelTrigger}
                     disabled={!!gate || held}
-                    aria-describedby={gate ? 'run-panel-block' : disconnected ? connectionNoticeId : undefined}
+                    aria-describedby={
+                      gateNoticed
+                        ? 'run-notice'
+                        : gate
+                          ? 'run-panel-block'
+                          : disconnected
+                            ? connectionNoticeId
+                            : undefined
+                    }
                     onClick={() => setTargets({ ids: [shown.tcId], invoker: 'panel' })}
                   >
                     이 TC 실행
@@ -305,7 +367,7 @@ export function RoundRuns({
                 )
               }
               blocked={
-                finalized || !gate ? null : (
+                finalized || !gate || gateNoticed ? null : (
                   <p id="run-panel-block" className="text-muted-foreground text-xs leading-4">
                     <Reason text={gate.text + (gate.profile && others ? otherHint : '')} link={gate.link} />
                   </p>
@@ -326,28 +388,35 @@ export function RoundRuns({
           accept={(items) => {
             const order = cases.map((tc) => tc.tcId).filter((id) => items.some((item) => item.tcId === id))
             accepted.current = order[0] ?? null
-            // 상세를 연 TC를 실행했으면 새 시도를 읽은 뒤 그 시도를 보인다.
-            const item = items.find((entry) => entry.tcId === latestShown.current?.tcId)
-            const attempt = item?.attemptNo
-            if (!attempt) return
-            void refresh().then((result) => {
-              const tc = latestShown.current
-              const read = result.data?.cases?.find((entry) => entry.tcId === item.tcId)
-              if (tc?.tcId !== item.tcId || !read?.attempts.some((entry) => entry.attemptNo === attempt)) return
-              void navigate({ ...runLink(row.roundNo, tc.tcKey, attempt), replace: true })
-            })
+            showAccepted(items)
           }}
           restore={() => {
             const id = accepted.current
             accepted.current = null
             if (id) return focusAccepted(id)
             const button = targets.invoker === 'panel' ? panelTrigger.current : trigger.current
-            const fallback = targets.invoker === 'panel' ? panelTitle.current : heading.current
-            ;(button && !button.disabled ? button : fallback)?.focus()
+            const next = targets.invoker === 'panel' ? panelTitle.current : heading.current
+            ;(button && !button.disabled ? button : next)?.focus()
           }}
         />
       )}
     </div>
+  )
+}
+
+/** 접수 결과를 모르는 동안의 낭독과 「결과 다시 확인」이다. */
+function PendingResult({ status, recheck, offline }: { status: string; recheck?: () => void; offline: boolean }) {
+  return (
+    <>
+      <span role="status" className="text-muted-foreground text-xs">
+        {status}
+      </span>
+      {recheck && (
+        <Button type="button" variant="ghost" disabled={offline} onClick={recheck}>
+          결과 다시 확인
+        </Button>
+      )}
+    </>
   )
 }
 
@@ -408,14 +477,7 @@ function Toolbar({
         <Button type="button" variant="ghost" onClick={clear}>
           선택 해제
         </Button>
-        <span role="status" className="text-muted-foreground text-xs">
-          {status}
-        </span>
-        {recheck && (
-          <Button type="button" variant="ghost" disabled={offline} onClick={recheck}>
-            결과 다시 확인
-          </Button>
-        )}
+        <PendingResult status={status} recheck={recheck} offline={offline} />
       </div>
       {reason && (
         <p id={id} role="status" className="text-muted-foreground text-xs leading-4">

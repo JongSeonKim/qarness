@@ -244,3 +244,52 @@ test('「이 TC 실행」은 다음 시도를 요청하고 접수한 새 시도�
   expect(sent[0]!.items).toMatchObject([{ tcId: item.id, expectedAttemptNo: 1 }])
   await waitFor(() => expect(name()).toHaveFocus())
 })
+
+const list = () => screen.getByRole('region', { name: '회차 TC' })
+
+test('목록이 상세에 덮이면 접수 결과를 상세가 보이고, 나누어 보기로 돌아오면 목록이 이어받는다', async () => {
+  serve([aborted('timeout')])
+  let sends = 0
+  server.use(
+    http.get(endpoint('/me/requests/:key'), () =>
+      HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'NOT_FOUND', retryable: false }, { status: 404 }),
+    ),
+    http.post(endpoint(`/rounds/${project.id}/runs`), async ({ request }) => {
+      sends += 1
+      if (sends === 1) return HttpResponse.error()
+      const body = (await request.json()) as Batch
+      return HttpResponse.json<BatchResult>({
+        items: body.items.map((entry) => ({
+          tcId: entry.tcId,
+          itemKey: entry.itemKey,
+          state: 'rejected',
+          error: { code: 'RUN_ALREADY_ACTIVE', reason: 'RUN_ALREADY_ACTIVE', retryable: false },
+        })),
+      })
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await screen.findByRole('button', { name: '전체 화면' }))
+  const run = screen.getByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
+  await page.input.click(await within(dialog).findByRole('button', { name: '1개 실행' }))
+
+  // 결과를 모르는 동안의 확인 동작은 덮인 목록이 아니라 상세에 하나만 있다.
+  const recheck = await within(await panel()).findByRole('button', { name: '결과 다시 확인' })
+  expect(screen.getAllByRole('button', { name: '결과 다시 확인' })).toHaveLength(1)
+  await page.input.click(recheck)
+  const refused = '실행 1건을 대기열에 추가하지 못했습니다.'
+  await waitFor(async () => expect(within(await panel()).getByText(refused)).toBeVisible())
+  expect(screen.getAllByText(refused)).toHaveLength(1)
+  expect(title()).toHaveFocus()
+
+  await page.input.click(screen.getByRole('button', { name: '나누어 보기' }))
+  expect(within(list()).getByText(refused)).toBeVisible()
+  expect(screen.getAllByText(refused)).toHaveLength(1)
+
+  await page.input.click(screen.getByRole('button', { name: '닫기 · 회차 표로 돌아가기' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: '실행 상세' })).not.toBeInTheDocument())
+  expect(within(list()).getByText(refused)).toBeVisible()
+})
