@@ -189,7 +189,6 @@ test('다시 읽어 상태가 바뀌어도 고른 탭과 초점을 지키고, �
 test.each([
   ['대기', attempt({ waitReason: 'login' }), attempt({ waitReason: 'login', ...other })],
   ['시작 못 함', aborted('spawn_failed'), aborted('spawn_failed', other)],
-  ['연결 끊김', attempt({ status: 'running' }), attempt({ status: 'running', ...other })],
 ])('%s 안내의 해결 링크는 실행자 본인에게만 둔다', async (_, mine, theirs) => {
   const state = serve([mine], { daemonConnection: 'offline' })
   show(address)
@@ -1080,12 +1079,17 @@ test('서버 연결이 끊긴 동안 취소·중단 버튼과 확인을 막고 �
   const confirm = within(dialog).getByRole('button', { name: '실행 중단' })
   await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'true'))
   expect(confirm).toHaveAccessibleDescription(/^서버 연결 끊김/)
-  await page.input.click(confirm)
+  confirm.focus()
+  await page.input.keyboard('{Enter}')
   expect(sent).toHaveLength(0)
   expect(reason).toHaveValue('점검')
+  expect(within(dialog).getByText(/^서버 연결 끊김/)).toHaveFocus()
 
+  const retry = within(dialog).getByRole('button', { name: '다시 시도' })
+  retry.focus()
   act(() => onlineManager.setOnline(true))
   await waitFor(() => expect(within(dialog).queryByText(/^서버 연결 끊김/)).not.toBeInTheDocument())
+  await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
   await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'false'))
   await page.input.click(confirm)
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
@@ -1131,6 +1135,33 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
   const box = notice.closest('[data-slot="alert"]')!
   await waitFor(() => expect(box).toHaveFocus())
   expect(box).toHaveClass('bg-muted')
+})
+
+test('보내는 사이 주기 읽기가 끼고 거절 뒤 다시 읽지 못하면 옛 화면에 문장을 두지 않는다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  const held = holdRequest()
+  server.use(
+    http.post(stopUrl, async () => {
+      await held.waitForRelease()
+      state.fail = true
+      return refusal('ALREADY_ENDED', 409)
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
+  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
+  await held.started
+
+  const behind = screen.getByRole('region', { name: '실행 상세', hidden: true })
+  state.details = { ...state.details, deviceName: '새로 읽은 PC' }
+  refocus()
+  await waitFor(() => expect(within(behind).getByText('담당 PC 새로 읽은 PC')).toBeInTheDocument())
+
+  act(() => held.release())
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  expect(await within(await panel()).findByText('불러오지 못했습니다.')).toBeVisible()
+  expect(screen.queryByText('이미 끝난 실행이라 중단하지 않았습니다.')).not.toBeInTheDocument()
 })
 
 test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같아도 안내한다', async () => {
@@ -1196,6 +1227,47 @@ test('확인 창을 연 채 다른 시도로 돌아가면 창을 닫는다', asy
   act(() => page.router.history.back())
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1'))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+})
+
+test('PC 확인 필요는 표에 보이고, 상세는 끊김을 먼저 알리다가 다시 연결되면 원인을 바꾼다', async () => {
+  const running = attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z', exitUnconfirmed: true })
+  const state = serve([running], {
+    exitUnconfirmed: true,
+    daemonConnection: 'offline',
+    lastSeenAt: '2026-12-24T05:10:00Z',
+    deviceName: '모의 · dev',
+  })
+  const page = show('/rounds/12?project=QA')
+  expect(await screen.findByRole('cell', { name: /실행 중.*조치 필요.*PC 확인 필요/ })).toBeVisible()
+
+  await page.input.click(name())
+  const region = await panel()
+  expect(await within(region).findByText('PC와 연결이 끊겼습니다')).toBeVisible()
+  expect(within(region).queryByText('실행이 끝났는지 확인하지 못했습니다')).not.toBeInTheDocument()
+  expect(within(region).getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
+    'href',
+    '/settings/help#exit-unconfirmed',
+  )
+
+  state.details = { ...state.details, daemonConnection: 'connected' }
+  refocus()
+  expect(await within(region).findByText('실행이 끝났는지 확인하지 못했습니다')).toBeVisible()
+  expect(within(region).queryByText('PC와 연결이 끊겼습니다')).not.toBeInTheDocument()
+})
+
+test('같은 TC의 새 시도는 이전 PC를 알리며 기다리고, 남이 봐도 도움말을 두며 취소할 수 있다', async () => {
+  serve([attempt({ waitReason: 'cleanup', waitDeviceName: 'QA-Laptop', ...other })])
+  const page = show('/rounds/12?project=QA')
+  expect(await screen.findByRole('cell', { name: /조치 필요.*이전 실행 종료 대기/ })).toBeVisible()
+
+  await page.input.click(name())
+  const region = await panel()
+  expect(await within(region).findByText(/QA-Laptop을 켜고 연결해야 합니다/)).toBeVisible()
+  expect(within(region).getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
+    'href',
+    '/settings/help#exit-unconfirmed',
+  )
+  expect(within(region).getByRole('button', { name: '실행 취소' })).toBeEnabled()
 })
 
 describe('증거 창', () => {

@@ -43,9 +43,13 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
   )
 }
 
-/** 표의 상태 아래에 두는 대기 사유다. */
+/** 표의 상태 아래에 두는 대기 사유와 「PC 확인 필요」다. */
 export function WaitLine({ attempt }: { attempt: Attempt }) {
-  const item = attempt.status === 'waiting' ? shortWait(attempt) : undefined
+  const item = attempt.exitUnconfirmed
+    ? { text: 'PC 확인 필요', act: true }
+    : attempt.status === 'waiting'
+      ? shortWait(attempt)
+      : undefined
   if (!item) return null
   if (!item.act) return <p className="text-muted-foreground text-xs leading-4">{item.text}</p>
   return (

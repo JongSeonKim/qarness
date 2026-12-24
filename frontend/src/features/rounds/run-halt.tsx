@@ -44,7 +44,11 @@ export function HaltDialog({
   const other = target.requesterId !== user
 
   async function submit() {
-    if (busy.current || disconnected) return
+    if (busy.current) return
+    if (disconnected) {
+      document.getElementById('run-halt-connection')?.focus()
+      return
+    }
     if (tabUser() !== user) {
       setProblem(loginLostMessage)
       void reloadSession().catch(() => null)

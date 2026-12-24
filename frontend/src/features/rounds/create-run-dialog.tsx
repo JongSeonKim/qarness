@@ -84,6 +84,10 @@ export function CreateRunDialog({
   const disabled = failed || !snapshot?.seen || !!block || !included.length || disconnected
 
   async function submit() {
+    if (disconnected) {
+      document.getElementById('create-run-connection')?.focus()
+      return
+    }
     if (disabled || busy.current || !snapshot?.seen || tabUser() !== user) return
     busy.current = true
     setChecking(true)

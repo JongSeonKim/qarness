@@ -155,6 +155,11 @@ export function objectParticle(word: string) {
   return closed ? '을' : '를'
 }
 
+/** PC 이름 뒤의 조사다. MacBook(맥북)·Laptop(랩톱)처럼 k·p·t로 끝나는 영문 이름은 받침으로 읽는다. */
+export function deviceParticle(name: string) {
+  return /[kpt]$/i.test(name) ? '을' : objectParticle(name)
+}
+
 /** 거절 사유를 쓸 때의 프로필이다. 접수 요청에 보낸 값을 그대로 쓴다. */
 export interface RejectedProfile {
   profileId: string

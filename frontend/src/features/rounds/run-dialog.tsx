@@ -129,6 +129,10 @@ export function RunDialog({
   const blockId = repeated ? 'run-dialog-refusal' : 'run-dialog-block'
 
   async function submit() {
+    if (disconnected) {
+      document.getElementById('run-dialog-connection')?.focus()
+      return
+    }
     if (disabled || busy.current || !snapshot?.seen || tabUser() !== user) return
     const request = newRunRequest({
       roundId: row.roundId,

@@ -18,10 +18,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { OutcomeMark, StatusMark, VerdictMark } from './attempt-marks'
-import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMark, waitNotice } from './attempt-rules'
+import {
+  attemptState,
+  elapsedLabel,
+  endNotice,
+  exitNotice,
+  stateLabels,
+  stepCounts,
+  stepMark,
+  waitNotice,
+} from './attempt-rules'
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
+import { ExitBox } from './run-exit'
 import { HaltDialog } from './run-halt'
 import { type HaltKind, haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { Reason } from './run-parts'
@@ -285,7 +295,8 @@ export function RunPanel({
             void reread()
           }}
           rejected={(rejection) => {
-            setHaltNotice({ ...rejection, since: query.dataUpdatedAt })
+            // 보내는 동안 주기 읽기가 끼었을 수 있어 거절을 받은 때의 마지막 읽기를 기준으로 삼는다.
+            setHaltNotice({ ...rejection, since: client.getQueryState(config.queryKey)?.dataUpdatedAt ?? 0 })
             focusAfter.current = 'notice'
             setHalt(null)
             void reread()
@@ -553,6 +564,8 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
   }
   if (attempt.status === 'running') {
     const stop = attempt.stop
+    const exit = exitNotice(detail, mine)
+    if (exit) return <ExitBox notice={exit} />
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
       return (
         <Alert variant="warning">
