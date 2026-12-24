@@ -4,7 +4,14 @@ import { CircleCheck, Clock, Play, TriangleAlert } from 'lucide-react'
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
 import { Badge } from '@/ui/badge'
 
-import { type AttemptState, attemptState, shortWait, stateLabels } from './attempt-rules'
+import {
+  type AttemptState,
+  attemptState,
+  shortWait,
+  stateLabels,
+  type StepOutcome,
+  stepOutcomeLabels,
+} from './attempt-rules'
 
 const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string }>> = {
   waiting: { icon: Clock, tone: 'text-muted-foreground' },
@@ -50,4 +57,13 @@ const verdicts = {
 export function VerdictMark({ verdict }: { verdict: VerdictCode }) {
   const { label, variant } = verdicts[verdict]
   return <Badge variant={variant}>{label}</Badge>
+}
+
+const outcomeTones = { passed: 'success', failed: 'danger', blocked: 'neutral' } as const
+
+export function OutcomeMark({ outcome }: { outcome: StepOutcome }) {
+  if (outcome === 'not_run') {
+    return <span className="text-muted-foreground text-xs leading-4">{stepOutcomeLabels[outcome]}</span>
+  }
+  return <Badge variant={outcomeTones[outcome]}>{stepOutcomeLabels[outcome]}</Badge>
 }

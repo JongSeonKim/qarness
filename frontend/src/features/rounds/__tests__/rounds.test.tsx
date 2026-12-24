@@ -460,6 +460,12 @@ test.each([
       const beforeFocus = reads
       refocus()
       await waitFor(() => expect(reads).toBeGreaterThan(beforeFocus))
+      failing = null
+      const beforeRecovery = reads
+      refocus()
+      await waitFor(() => expect(reads).toBeGreaterThan(beforeRecovery))
+      await waitFor(() => expect(screen.getByText(tc.name)).toBeVisible())
+      expect(screen.queryByText(message)).not.toBeInTheDocument()
     }
   } finally {
     vi.useRealTimers()

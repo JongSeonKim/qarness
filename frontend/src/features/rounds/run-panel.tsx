@@ -1,22 +1,23 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Maximize2, Minimize2, X } from 'lucide-react'
+import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { effortName, hostLabel, osLabel } from '@/domain/environment'
+import { effortName, hostLabel, osLabel, providerLabels } from '@/domain/environment'
 import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
-import { StatusMark, VerdictMark } from './attempt-marks'
-import { attemptState, elapsedLabel, endNotice, stateLabels, stepMark, waitNotice } from './attempt-rules'
+import { OutcomeMark, StatusMark, VerdictMark } from './attempt-marks'
+import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMark, waitNotice } from './attempt-rules'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
 
@@ -77,6 +78,7 @@ export function RunPanel({
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   const latest = attempts.at(-1)?.attemptNo === attemptNo
+  const summary = ended && detail ? stepCounts(detail.steps) : ''
 
   return (
     <>
@@ -107,6 +109,7 @@ export function RunPanel({
           <StatusMark attempt={attempt} />
           <span>실행자 {attempt.requesterName}</span>
           {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
+          {summary && <span>{summary}</span>}
           <Elapsed
             key={`${attempt.runId}/${attempt.attemptNo}/${attempt.startedAt ?? ''}/${detail?.endedAt ?? ''}/${ended}`}
             startedAt={attempt.startedAt}
@@ -142,7 +145,7 @@ export function RunPanel({
             {!detail ? (
               !query.isError && <p role="status">불러오는 중</p>
             ) : (
-              <Body detail={detail} mine={mine} tab={tab} changeTab={changeTab} />
+              <Body key={detail.attempt.runId} detail={detail} mine={mine} tab={tab} changeTab={changeTab} />
             )}
           </>
         )}
@@ -171,19 +174,41 @@ function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElemen
 /** 「이 TC 실행」이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
 function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
   const slot = useRef<HTMLDivElement>(null)
+  // Safari에서 버튼이 꺼지며 초점이 먼저 문서로 빠질 수 있어 직전에 초점을 둔 요소를 기억한다.
+  const focused = useRef<Element>(null)
   useLayoutEffect(() => {
-    const active = document.activeElement
-    if (slot.current!.contains(active) && active!.matches(':disabled')) fallback.current?.focus()
+    const last = focused.current
+    if (!last || (last.isConnected && !last.matches(':disabled'))) return
+    focused.current = null
+    if (document.activeElement === last || document.activeElement === document.body) {
+      fallback.current?.focus()
+    }
   })
   useLayoutEffect(() => {
     const node = slot.current!
     const target = fallback.current
     return () => {
-      if (node.contains(document.activeElement)) target?.focus()
+      const last = focused.current
+      if (
+        node.contains(document.activeElement) ||
+        (last && node.contains(last) && (document.activeElement === last || document.activeElement === document.body))
+      ) {
+        target?.focus()
+      }
+      focused.current = null
     }
   }, [fallback])
   return (
-    <div ref={slot} className="ml-auto">
+    <div
+      ref={slot}
+      className="ml-auto"
+      onFocus={(event) => {
+        focused.current = event.target
+      }}
+      onBlur={() => {
+        focused.current = null
+      }}
+    >
       {children}
     </div>
   )
@@ -313,9 +338,19 @@ function Body({
   tab: RunTab
   changeTab: (tab: RunTab) => void
 }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const toggle = (stepId: string, open: boolean) => {
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (open) next.add(stepId)
+      else next.delete(stepId)
+      return next
+    })
+  }
   return (
     <>
       <Notice detail={detail} mine={mine} />
+      {detail.attempt.verdict && <Verdict detail={detail} />}
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
         <TabsList aria-label="실행 상세 보기">
           {runTabs.map((item) => (
@@ -325,7 +360,7 @@ function Body({
           ))}
         </TabsList>
         <TabsContent value="steps">
-          <Steps detail={detail} />
+          <Steps detail={detail} expanded={expanded} toggle={toggle} />
         </TabsContent>
         <TabsContent value="evidence">
           <Evidence detail={detail} />
@@ -375,6 +410,12 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
         </Alert>
       )
     }
+    if (detail.pendingEvidence && detail.pendingEvidence > 0) {
+      return <p>실행이 끝나 증거 파일 {detail.pendingEvidence}개를 올리고 있습니다.</p>
+    }
+    if (detail.pendingEvidence === null && detail.steps.some((step) => step.outcome)) {
+      return <p>실행이 끝나 증거 파일을 올리고 있습니다.</p>
+    }
     return (
       <p>
         {attempt.startedAt
@@ -397,22 +438,116 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
   )
 }
 
-function Steps({ detail }: { detail: RunDetail }) {
+function Verdict({ detail }: { detail: RunDetail }) {
+  const verdict = detail.attempt.verdict
+  if (!verdict) return null
+  return (
+    <div className="flex flex-col gap-2">
+      <section aria-label="1차 판정" className="flex min-w-0 flex-col gap-2 rounded-[10px] border px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground text-xs leading-4">실행 Agent · 1차 판정</span>
+          <VerdictMark verdict={verdict} />
+        </div>
+        {detail.verdictReason && (
+          <p className="min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
+            {detail.verdictReason}
+          </p>
+        )}
+      </section>
+      <p className="text-muted-foreground text-xs leading-4">AI 검토 없음</p>
+    </div>
+  )
+}
+
+function Steps({
+  detail,
+  expanded,
+  toggle,
+}: {
+  detail: RunDetail
+  expanded: Set<string>
+  toggle: (stepId: string, open: boolean) => void
+}) {
   if (attemptState(detail.attempt) === 'not_started') {
     return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
+  return <StepResults detail={detail} mark={mark} expanded={expanded} toggle={toggle} />
+}
+
+function StepResults({
+  detail,
+  mark,
+  expanded,
+  toggle,
+}: {
+  detail: RunDetail
+  mark: string | null
+  expanded: Set<string>
+  toggle: (stepId: string, open: boolean) => void
+}) {
+  const rowClass = 'flex min-h-9 w-full min-w-0 items-center gap-2 py-[7px] text-left'
   return (
     <ol className="flex flex-col">
-      {detail.steps.map((step) => (
-        <li key={step.stepId} className="flex items-start justify-between gap-2 border-b py-2 last:border-b-0">
-          <span className="flex min-w-0 gap-2">
-            <span className="text-muted-foreground font-mono">{step.position}</span>
-            {step.title}
-          </span>
-          <span className="text-muted-foreground shrink-0 text-xs leading-5">{mark}</span>
-        </li>
-      ))}
+      {detail.steps.map((step) => {
+        if (!step.outcome) {
+          return (
+            <li key={step.stepId} className="flex items-center justify-between gap-2 border-b py-2 last:border-b-0">
+              <span className="flex min-w-0 gap-2">
+                <span className="text-muted-foreground font-mono">{step.position}</span>
+                <span className="min-w-0">{step.title}</span>
+              </span>
+              {mark && <span className="text-muted-foreground shrink-0 text-xs leading-4">{mark}</span>}
+            </li>
+          )
+        }
+        const observation = step.observation?.trim() ? step.observation : null
+        const reason = step.reason?.trim() ? step.reason : null
+        if (!observation && !reason) {
+          return (
+            <li key={step.stepId} className="border-b last:border-b-0">
+              <div className={`${rowClass} pr-2 pl-[30px]`}>
+                <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
+                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
+                <span className="shrink-0">
+                  <OutcomeMark outcome={step.outcome} />
+                </span>
+              </div>
+            </li>
+          )
+        }
+        return (
+          <li key={step.stepId} className="border-b last:border-b-0">
+            <Collapsible open={expanded.has(step.stepId)} onOpenChange={(open) => toggle(step.stepId, open)}>
+              <CollapsibleTrigger className={`${rowClass} px-2`}>
+                <ChevronRight
+                  className={`text-muted-foreground size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded.has(step.stepId) ? 'rotate-90' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
+                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
+                <span className="shrink-0">
+                  <OutcomeMark outcome={step.outcome} />
+                </span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="flex flex-col gap-2 px-3 pt-2 pb-3">
+                  {observation && (
+                    <p className="min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
+                      {step.observation}
+                    </p>
+                  )}
+                  {reason && (
+                    <p className="text-muted-foreground min-w-0 text-sm leading-5 [overflow-wrap:anywhere] break-words whitespace-pre-wrap">
+                      {step.reason}
+                    </p>
+                  )}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </li>
+        )
+      })}
     </ol>
   )
 }
@@ -434,6 +569,7 @@ function Evidence({ detail }: { detail: RunDetail }) {
 function Environment({ detail }: { detail: RunDetail }) {
   const { assignment, profiles } = detail
   const { name, revision, requestedModel, reasoningEffort } = profiles.tc
+  const observed = detail.observations.find((item) => item.observedModel)
   const rows: [string, string | null | undefined][] = [
     ['실행자', detail.attempt.requesterName],
     ['담당 PC', detail.deviceName],
@@ -445,6 +581,7 @@ function Environment({ detail }: { detail: RunDetail }) {
       '프로필',
       `${name} · 저장 버전 ${revision} · 요청 모델 ${requestedModel} · 요청 추론 강도 ${effortName(reasoningEffort)}`,
     ],
+    ['실제 모델', observed?.observedModel && `${providerLabels[observed.provider]} · ${observed.observedModel}`],
   ]
   return (
     <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">

@@ -11,10 +11,12 @@ import type {
   BatchResult,
   ContractError,
   ExecutionView,
+  Observation,
   RoundView,
   RunAbortCause,
   RunDetail,
   SavedProfile,
+  Step,
 } from '@/api/schema.gen'
 import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { connectedEnvironment } from '@/test/environment'
@@ -54,6 +56,22 @@ const aborted = (abortCause: RunAbortCause, over: Partial<Attempt> = {}) =>
 const second = (over: Partial<Attempt> = {}) =>
   attempt({ runId: 'dddddddd-0000-4000-8000-000000000002', attemptNo: 2, ...over })
 const other = { requesterId: 'eeeeeeee-0000-4000-8000-000000000001', requesterName: 'other@example.org' }
+const step = (position: number, title: string, over: Partial<Step> = {}): Step => ({
+  stepId: String(position),
+  position,
+  title,
+  evidence: [],
+  ...over,
+})
+const seen = (over: Partial<Observation> = {}): Observation => ({
+  launchId: 'dddddddd-0000-4000-8000-000000000001',
+  provider: 'claude',
+  cliVersion: '1.0.0',
+  appliedRevision: 1,
+  observedModel: 'mock-exec',
+  source: 'provider_event',
+  ...over,
+})
 
 function detailOf(shown: Attempt, over: Partial<RunDetail> = {}): RunDetail {
   return {
@@ -430,4 +448,254 @@ test('시도의 상태가 바뀌면 경과 시간을 기다리지 않고 지금 
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('판정과 이유, 끝난 실행의 단계 결과별 건수와 펼친 관찰·사유를 보인다', async () => {
+  const reason = '<b>위험</b>\n둘째 줄'
+  serve([attempt({ status: 'recorded', verdict: 'FAIL', startedAt: '2026-12-24T05:03:00Z' })], {
+    verdictReason: reason,
+    endedAt: '2026-12-24T05:05:00Z',
+    steps: [
+      step(1, '주문 조회', { outcome: 'passed', observation: '첫 줄\n둘째 줄' }),
+      step(2, '응답 확인', { outcome: 'failed', observation: '<i>다른 응답</i>\n자세히' }),
+      step(3, '재시도', { outcome: 'not_run', reason: '앞 단계가 실패해 실행하지 않았습니다.' }),
+    ],
+  })
+  const page = show(address)
+  await waitFor(async () => expect(within(await panel()).getByRole('region', { name: '1차 판정' })).toBeVisible())
+  const region = await panel()
+  const verdict = within(region).getByRole('region', { name: '1차 판정' })
+  expect(within(verdict).getByText('FAIL')).toBeVisible()
+  expect(within(verdict).getByText((_, node) => node?.tagName === 'P' && node.textContent === reason)).toBeVisible()
+  expect(verdict.querySelector('b')).toBeNull()
+  expect(within(region).getByText('AI 검토 없음')).toBeVisible()
+  expect(within(region).getByText('통과 1 · 실패 1 · 실행 안 함 1')).toBeVisible()
+
+  const passed = within(region).getByRole('button', { name: /주문 조회/ })
+  await page.input.click(passed)
+  expect(passed).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    within(region).getByText((_, node) => node?.tagName === 'P' && node.textContent === '첫 줄\n둘째 줄'),
+  ).toBeVisible()
+
+  const failed = within(region).getByRole('button', { name: /응답 확인/ })
+  await page.input.click(failed)
+  expect(region.querySelector('i')).toBeNull()
+  expect(
+    within(region).getByText((_, node) => node?.tagName === 'P' && node.textContent === '<i>다른 응답</i>\n자세히'),
+  ).toBeVisible()
+
+  const notRun = within(region).getByRole('button', { name: /재시도/ })
+  await page.input.click(notRun)
+  expect(within(region).getByText('앞 단계가 실패해 실행하지 않았습니다.')).toBeVisible()
+})
+
+test('증거를 올리는 동안에도 실행 중으로 보이고 받은 단계 결과를 보인다', async () => {
+  serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
+    pendingEvidence: 2,
+    steps: [
+      step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' }),
+      step(2, '응답 확인', { outcome: 'failed', observation: '다르다' }),
+    ],
+  })
+  show(address)
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('실행이 끝나 증거 파일 2개를 올리고 있습니다.')).toBeVisible(),
+  )
+  const region = await panel()
+  expect(within(region).getByText('실행 중')).toBeVisible()
+  expect(within(region).getByText('통과')).toBeVisible()
+  expect(within(region).getByText('실패')).toBeVisible()
+  expect(within(region).getByRole('button', { name: /응답 확인/ })).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('시작 뒤 중단된 실행은 기록된 단계 결과를 보이고 나머지에만 기록 없음을 보인다', async () => {
+  serve([aborted('model_mismatch', { startedAt: '2026-12-24T05:03:00Z' })], {
+    steps: [step(1, '주문 조회', { outcome: 'passed' }), step(2, '응답 확인')],
+  })
+  show(address)
+  await waitFor(async () => expect(within(await panel()).getByText('통과')).toBeVisible())
+  const region = await panel()
+  expect(within(region).getByText('중단되어 기록이 없음')).toBeVisible()
+})
+
+test('환경 탭은 실제로 관측한 모델만 적는다', async () => {
+  const state = serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
+    verdictReason: '모두 통과',
+    observations: [seen({ provider: 'codex', observedModel: 'mock-other' })],
+  })
+  show(address + '&tab=environment')
+  const region = await panel()
+  await waitFor(() => expect(within(region).getByText('실제 모델')).toBeVisible())
+  expect(within(region).getByText('Codex CLI · mock-other')).toBeVisible()
+  state.details = { ...state.details, observations: [seen({ observedModel: null, source: 'unknown' })] }
+  refocus()
+  await waitFor(() => expect(within(region).queryByText('실제 모델')).not.toBeInTheDocument())
+})
+
+test('다시 읽어도 펼친 단계와 초점을 지키고 시도를 바꾸면 처음 모습으로 돌아간다', async () => {
+  const state = serve(
+    [
+      attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' }),
+      second({ status: 'recorded', verdict: 'FAIL', startedAt: '2026-12-24T05:03:00Z' }),
+    ],
+    {
+      verdictReason: '처음 이유',
+      steps: [
+        step(1, '주문 조회', { outcome: 'passed', observation: '조회 관찰' }),
+        step(2, '응답 확인', { outcome: 'failed', observation: '다른 관찰' }),
+      ],
+    },
+  )
+  const page = show(address)
+  await waitFor(() =>
+    expect(within(screen.getByRole('region', { name: '실행 상세' })).getByText('처음 이유')).toBeVisible(),
+  )
+  const trigger = within(await panel()).getByRole('button', { name: /주문 조회/ })
+  await page.input.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(within(await panel()).getByText('조회 관찰')).toBeVisible()
+
+  state.details = { ...state.details, verdictReason: '바뀐 이유' }
+  refocus()
+  await waitFor(() =>
+    expect(within(screen.getByRole('region', { name: '실행 상세' })).getByText('바뀐 이유')).toBeVisible(),
+  )
+  const kept = within(await panel()).getByRole('button', { name: /주문 조회/ })
+  expect(kept).toHaveAttribute('aria-expanded', 'true')
+  expect(kept).toHaveFocus()
+  expect(within(await panel()).getByText('조회 관찰')).toBeVisible()
+
+  await page.input.click(within(await panel()).getByRole('button', { name: /^#2/ }))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole('region', { name: '실행 상세' })).getByRole('button', { name: /주문 조회/ }),
+    ).toHaveAttribute('aria-expanded', 'false'),
+  )
+  expect(within(await panel()).queryByText('조회 관찰')).not.toBeInTheDocument()
+})
+
+test('「이 TC 실행」이 꺼지는 순간 초점이 문서로 빠져도 상세 제목으로 옮긴다', async () => {
+  serve([aborted('timeout')])
+  show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  act(() => run.focus())
+  expect(run).toHaveFocus()
+
+  // Safari에서 버튼이 꺼질 때 초점이 먼저 문서로 빠지고 blur를 받지 않는 경우를 만든다.
+  Object.defineProperty(document, 'activeElement', { configurable: true, get: () => document.body })
+  try {
+    server.use(
+      http.get('*/api/v1/console/me/daemon', () =>
+        HttpResponse.json({ ...connectedEnvironment, connection: 'offline', profiles: [builtin] }),
+      ),
+    )
+    refocus()
+    await waitFor(() => expect(run).toBeDisabled())
+  } finally {
+    Reflect.deleteProperty(document, 'activeElement')
+  }
+  await waitFor(() => expect(title()).toHaveFocus())
+})
+
+test('관찰과 사유가 비어 있는 단계는 펼침 버튼과 빈 문단을 두지 않는다', async () => {
+  serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
+    verdictReason: '모두 통과',
+    steps: [
+      step(1, '빈 단계', { outcome: 'passed', observation: '   ', reason: '\n\t' }),
+      step(2, '관찰만 있는 단계', { outcome: 'failed', observation: '관찰 내용', reason: '  ' }),
+    ],
+  })
+  const page = show(address)
+  const region = await panel()
+  await waitFor(() => expect(within(region).getByText('빈 단계')).toBeVisible())
+  const emptyRow = within(region).getByText('빈 단계').closest('li')!
+  expect(within(emptyRow).queryByRole('button')).not.toBeInTheDocument()
+  expect(emptyRow.querySelector('svg')).toBeNull()
+  expect(emptyRow.querySelector('p')).toBeNull()
+  expect(within(emptyRow).getByText('통과')).toBeVisible()
+
+  const onlyObservation = within(region).getByRole('button', { name: /관찰만 있는 단계/ })
+  await page.input.click(onlyObservation)
+  const paragraphs = onlyObservation.closest('li')!.querySelectorAll('p')
+  expect(paragraphs).toHaveLength(1)
+  expect(paragraphs[0]).toHaveTextContent('관찰 내용')
+})
+
+test('꺼진 실행 버튼 밖으로 초점이 옮겨진 뒤 바탕을 눌러 다시 그려도 제목이 초점을 받지 않는다', async () => {
+  const state = serve([aborted('timeout')])
+  show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+  act(() => run.focus())
+  const elsewhere = screen.getByRole('tab', { name: '단계' })
+  // Safari처럼 버튼이 꺼지며 초점이 다른 요소로 옮겨질 때 blur가 오지 않는 상황을 만든다.
+  const noBlur = (event: FocusEvent) => event.stopPropagation()
+  run.addEventListener('focusout', noBlur)
+
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () =>
+      HttpResponse.json({ ...connectedEnvironment, connection: 'offline', profiles: [builtin] }),
+    ),
+  )
+  try {
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => elsewhere })
+    refocus()
+    await waitFor(() => expect(run).toBeDisabled())
+
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => document.body })
+    state.details = { ...state.details, deviceName: '다른 PC' }
+    refocus()
+    await waitFor(async () => expect(within(await panel()).getByText('담당 PC 다른 PC')).toBeVisible())
+  } finally {
+    run.removeEventListener('focusout', noBlur)
+    Reflect.deleteProperty(document, 'activeElement')
+  }
+  expect(title()).not.toHaveFocus()
+})
+
+test('같은 시도에서 단계와 환경 탭을 오가도 펼친 단계를 유지한다', async () => {
+  serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
+    verdictReason: '모두 통과',
+    steps: [step(1, '주문 조회', { outcome: 'passed', observation: '조회 관찰' })],
+  })
+  const page = show(address)
+  const region = await panel()
+  await waitFor(() => expect(within(region).getByText('통과', { exact: true })).toBeVisible())
+  const trigger = within(region).getByRole('button', { name: /주문 조회/ })
+  await page.input.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+  await page.input.click(tab('환경'))
+  await waitFor(() => expect(within(region).getByText('TC 저장 버전')).toBeVisible())
+  expect(tab('환경')).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByText('조회 관찰')).not.toBeInTheDocument()
+
+  await page.input.click(tab('단계'))
+  await waitFor(() => expect(tab('단계')).toHaveAttribute('aria-selected', 'true'))
+  const kept = within(await panel()).getByRole('button', { name: /주문 조회/ })
+  expect(kept).toHaveAttribute('aria-expanded', 'true')
+  expect(within(await panel()).getByText('조회 관찰')).toBeVisible()
+})
+
+test('올리는 파일 수를 모를 때는 개수를 빼고 결과를 받은 뒤의 문구를 보인다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
+    pendingEvidence: null,
+  })
+  show(address)
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('단계 결과와 증거는 실행이 끝나면 확인할 수 있습니다.')).toBeVisible(),
+  )
+
+  state.details = {
+    ...state.details,
+    steps: [step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' })],
+  }
+  refocus()
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('실행이 끝나 증거 파일을 올리고 있습니다.')).toBeVisible(),
+  )
+  expect(within(await panel()).queryByText(/증거 파일 \d+개/)).not.toBeInTheDocument()
 })

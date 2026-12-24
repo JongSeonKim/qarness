@@ -1,6 +1,6 @@
 // 시도의 상태 이름, 대기 사유, 판정 없이 끝난 사유를 문장으로 옮긴다.
 // 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다. 표에 없는 값이 와도 문장을 비울 뿐이다.
-import type { Attempt, RunAbortCause, RunDetail, TcWaitReason } from '@/api/schema.gen'
+import type { Attempt, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
 import { effortName, type EnvironmentLink, providerLabels } from '@/domain/environment'
 
 import { objectParticle } from './run-rules'
@@ -14,6 +14,27 @@ export const stateLabels: Record<AttemptState, string> = {
   recorded: '판정 제출',
   not_started: '시작 못 함',
   aborted: '중단',
+}
+
+export type StepOutcome = NonNullable<Step['outcome']>
+
+/** 단계 결과의 화면 문구다. */
+export const stepOutcomeLabels: Record<StepOutcome, string> = {
+  passed: '통과',
+  failed: '실패',
+  blocked: '진행 불가',
+  not_run: '실행 안 함',
+}
+
+const stepOutcomeOrder: StepOutcome[] = ['passed', 'failed', 'blocked', 'not_run']
+
+/** 끝난 실행의 머리에 쓰는 단계 결과별 건수다. 0건인 결과는 적지 않는다. */
+export function stepCounts(steps: Step[]) {
+  return stepOutcomeOrder
+    .map((outcome) => [stepOutcomeLabels[outcome], steps.filter((step) => step.outcome === outcome).length] as const)
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) => `${label} ${count}`)
+    .join(' · ')
 }
 
 const help = (hash: string): EnvironmentLink => ({ to: 'help', hash, label: '도움말 보기' })
