@@ -257,8 +257,7 @@ async def test_disconnected_environment_has_no_current_or_required_version(
     assert response.status_code == 200
     payload = response.json()
     assert payload['connection'] == 'none'
-    assert payload['installations'] == []
-    assert {'environmentVersion', 'requiredVersion'}.isdisjoint(payload)
+    assert {'environmentVersion', 'deviceName', 'os', 'arch', 'isolation', 'installations'}.isdisjoint(payload)
 
 
 async def test_managed_project_list_includes_default_target_urls(

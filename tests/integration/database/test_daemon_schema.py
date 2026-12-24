@@ -1,14 +1,24 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration, DaemonSession
+from backend.app.console.crud import changes as changes_crud
+from backend.app.console.model.changes import Change
+from backend.app.user.model import (
+    AgentProfile,
+    DaemonObservation,
+    DaemonOwner,
+    DaemonPairing,
+    DaemonRegistration,
+    DaemonSession,
+    ProviderPolicy,
+)
 from backend.app.user.service import add_human
 
 if TYPE_CHECKING:
@@ -17,7 +27,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
-async def _owner(db: AsyncSession) -> tuple[object, object]:
+async def _owner(db: AsyncSession) -> tuple[UUID, DaemonOwner]:
     owner_id = await add_human(db, email=f'{uuid4()}@example.org', hashed_password='fixture', role='user')
     owner = await db.get_one(DaemonOwner, owner_id)
     return owner_id, owner
@@ -234,5 +244,112 @@ async def test_daemon_session_requires_its_registration(
                     capabilities=[],
                     compatible=True,
                     started_at=now,
+                )
+            )
+
+
+@pytest.mark.parametrize(
+    'values',
+    [
+        {'kind': 'custom', 'revision': 0, 'name_key': 'a'},
+        {'kind': 'custom', 'revision': 1, 'name_key': None, 'provider': 'codex', 'model': 'a'},
+        {'kind': 'custom', 'revision': 1, 'name_key': 'taken', 'provider': 'codex', 'model': 'a'},
+        {'kind': 'custom', 'revision': 1, 'name_key': 'a', 'provider': 'codex'},
+        {'kind': 'custom', 'revision': 1, 'name_key': 'a', 'provider': 'claude_code', 'model': 'a'},
+        {'kind': 'custom', 'revision': 1, 'name_key': 'a', 'provider': 'codex', 'model': 'a', 'effort': 'max'},
+        {'kind': 'tc_default', 'revision': 0},
+    ],
+)
+async def test_profile_values_and_names_are_constrained(
+    isolated_db: async_sessionmaker[AsyncSession], values: dict[str, object]
+) -> None:
+    """Require a complete value once saved, and one built-in and one live custom name each."""
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+    custom = {'kind': 'custom', 'revision': 1, 'name_key': 'taken', 'provider': 'codex', 'model': 'a'}
+    async with isolated_db.begin() as db:
+        db.add(AgentProfile(id=uuid4(), owner_id=owner_id, name='old', archived_at=datetime.now(UTC), **custom))
+        db.add(AgentProfile(id=uuid4(), owner_id=owner_id, name='live', **custom))
+
+    with pytest.raises(IntegrityError):
+        async with isolated_db.begin() as db:
+            db.add(AgentProfile(id=uuid4(), owner_id=owner_id, name='new', **values))
+
+
+@pytest.mark.parametrize(('provider', 'revision'), [('claude_code', 0), ('codex', -1)])
+async def test_provider_policy_uses_web_provider_names_and_counts_up(
+    isolated_db: async_sessionmaker[AsyncSession], provider: str, revision: int
+) -> None:
+    """Store a policy per web provider with a non-negative revision."""
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+        db.add(ProviderPolicy(owner_id=owner_id, provider='claude', revision=0, enabled=False))
+
+    with pytest.raises(IntegrityError):
+        async with isolated_db.begin() as db:
+            db.add(ProviderPolicy(owner_id=owner_id, provider=provider, revision=revision, enabled=True))
+
+
+async def test_observation_sequence_cannot_be_negative(isolated_db: async_sessionmaker[AsyncSession]) -> None:
+    """Keep zero for a session without an adopted heartbeat."""
+    now = datetime.now(UTC)
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+        db.add(
+            DaemonRegistration(
+                owner_id=owner_id,
+                epoch=1,
+                device_id='D-1',
+                device_name='모의 · Test',
+                os='macos',
+                arch='arm64',
+                approved_at=now,
+                credential_hash=sha256(b'credential').digest(),
+                credential_expires_at=now,
+            )
+        )
+
+    with pytest.raises(IntegrityError):
+        async with isolated_db.begin() as db:
+            db.add(
+                DaemonObservation(
+                    owner_id=owner_id,
+                    epoch=1,
+                    heartbeat_seq=-1,
+                    last_seen_at=now,
+                    observed_at=now,
+                    isolation={},
+                    isolation_observed_at=now,
+                    providers=[],
+                    capacity={},
+                )
+            )
+
+
+@pytest.mark.parametrize(
+    ('change_type', 'generation'),
+    [('daemon.readiness_changed', None), ('daemon.readiness_changed', 0), ('round.changed', 1)],
+)
+async def test_only_pc_changes_carry_a_generation(
+    isolated_db: async_sessionmaker[AsyncSession], change_type: str, generation: int | None
+) -> None:
+    """Require a positive generation on PC changes and none on the others."""
+    now = datetime.now(UTC)
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+        await changes_crud.record_daemon_change(db, owner_id, 'daemon.profiles_changed', 1, 2, now)
+
+    with pytest.raises(IntegrityError):
+        async with isolated_db.begin() as db:
+            db.add(
+                Change(
+                    scope='self',
+                    id=owner_id,
+                    seq=100,
+                    type=change_type,
+                    entity_id=owner_id,
+                    version=1,
+                    generation=generation,
+                    at=now,
                 )
             )

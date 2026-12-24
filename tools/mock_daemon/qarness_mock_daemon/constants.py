@@ -24,7 +24,22 @@ CALLBACK_HEADERS = {
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
 }
-SCENES = ('normal', 'token-lost', 'not-ready', 'old-protocol')
+SCENES = (
+    'normal',
+    'token-lost',
+    'not-ready',
+    'old-protocol',
+    'review-unsupported',
+    'login-expired',
+    'model-gone',
+    'late',
+    'silent',
+)
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'
+REVIEW_UNSUPPORTED_REASON = 'review_unavailable'
+LOGIN_EXPIRED_REASON = 'login_required'
+LOGIN_EXPIRED_PROVIDER = 'claude_code'
+LATE_SAMPLE_SECONDS = 60
+SILENCE_SECONDS = 100
 DEVICE_NAME_PREFIX = '모의 · '

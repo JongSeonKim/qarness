@@ -1,6 +1,6 @@
 # Daemon contract fixtures
 
-Copied unchanged from `qarness-bmad` at commit `2ddac1c`.
+Copied unchanged from `qarness-bmad` at commit `b5951ae`.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |

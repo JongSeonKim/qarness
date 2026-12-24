@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 
+from backend.app.console.service import environment
 from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
 from backend.app.system.service import audit
 from backend.app.system.service import instance as instance_service
@@ -87,6 +88,7 @@ async def exchange(
     form: TokenForm,
     ip: str,
     request_id: UUID,
+    review_dispatch_enabled: bool,
 ) -> IssuedToken | TokenRefused | Refusal:
     async with request_transaction(factory) as db:
         instance_id = await _instance_id(db)
@@ -115,6 +117,9 @@ async def exchange(
                 subject_id=user_daemon.device_subject_id(outcome.owner_id, outcome.device_id),
                 request_id=request_id,
                 at=outcome.exchanged_at,
+            )
+            await environment.publish_view(
+                db, outcome.owner_id, now=outcome.exchanged_at, review_dispatch_enabled=review_dispatch_enabled
             )
         return outcome
 

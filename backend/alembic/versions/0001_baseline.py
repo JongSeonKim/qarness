@@ -143,12 +143,50 @@ def upgrade() -> None:
         sa.Column('owner_id', sa.Uuid(), nullable=False),
         sa.Column('kind', sa.Text(), nullable=False),
         sa.Column('name', sa.Text(), nullable=False),
+        sa.Column('name_key', sa.Text(), nullable=True),
         sa.Column('revision', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('provider', sa.Text(), nullable=True),
         sa.Column('model', sa.Text(), nullable=True),
+        sa.Column('effort', sa.Text(), nullable=True),
+        sa.Column('memo', sa.Text(), server_default='', nullable=False),
+        sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint("kind IN ('tc_default', 'review_default', 'custom')", name='ck_agent_profile_kind'),
         sa.CheckConstraint('revision >= 0', name='ck_agent_profile_revision'),
+        sa.CheckConstraint(
+            "(revision = 0 AND kind <> 'custom' AND provider IS NULL AND model IS NULL AND effort IS NULL)"
+            ' OR (revision >= 1 AND provider IS NOT NULL AND model IS NOT NULL)',
+            name='ck_agent_profile_value',
+        ),
+        sa.CheckConstraint("provider IN ('claude', 'codex')", name='ck_agent_profile_provider'),
+        sa.CheckConstraint("effort IN ('low', 'medium', 'high', 'xhigh')", name='ck_agent_profile_effort'),
+        sa.CheckConstraint("kind <> 'custom' OR name_key IS NOT NULL", name='ck_agent_profile_name_key'),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id'),
-        sa.UniqueConstraint('owner_id', 'kind'),
+    )
+    op.create_index(
+        'uq_agent_profile_builtin',
+        'agent_profile',
+        ['owner_id', 'kind'],
+        unique=True,
+        postgresql_where=sa.text("kind <> 'custom'"),
+    )
+    op.create_index(
+        'uq_agent_profile_custom_name',
+        'agent_profile',
+        ['owner_id', 'name_key'],
+        unique=True,
+        postgresql_where=sa.text("kind = 'custom' AND archived_at IS NULL"),
+    )
+    op.create_table(
+        'provider_policy',
+        sa.Column('owner_id', sa.Uuid(), nullable=False),
+        sa.Column('provider', sa.Text(), nullable=False),
+        sa.Column('revision', sa.Integer(), nullable=False),
+        sa.Column('enabled', sa.Boolean(), nullable=False),
+        sa.CheckConstraint("provider IN ('claude', 'codex')", name='ck_provider_policy_provider'),
+        sa.CheckConstraint('revision >= 0', name='ck_provider_policy_revision'),
+        sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('owner_id', 'provider'),
     )
     op.create_table(
         'role_permission',
@@ -211,6 +249,8 @@ def upgrade() -> None:
         sa.Column('last_epoch', sa.Integer(), server_default='0', nullable=False),
         sa.Column('view_version', sa.Integer(), server_default='1', nullable=False),
         sa.Column('setup_completed_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('view_digest', sa.LargeBinary(32), nullable=True),
+        sa.CheckConstraint('octet_length(view_digest) = 32', name='ck_daemon_owner_view_digest_length'),
         sa.CheckConstraint('last_epoch >= 0', name='ck_daemon_owner_last_epoch'),
         sa.CheckConstraint('view_version >= 1', name='ck_daemon_owner_view_version'),
         sa.ForeignKeyConstraint(['owner_id'], ['account.id'], ondelete='CASCADE'),
@@ -353,6 +393,23 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint('owner_id', 'epoch'),
         sa.UniqueConstraint('session_id'),
+    )
+    op.create_table(
+        'daemon_observation',
+        sa.Column('owner_id', sa.Uuid(), nullable=False),
+        sa.Column('epoch', sa.Integer(), nullable=False),
+        sa.Column('heartbeat_seq', sa.BigInteger(), nullable=False),
+        sa.Column('last_seen_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('observed_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('isolation', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column('isolation_observed_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('providers', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column('capacity', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.CheckConstraint('heartbeat_seq >= 0', name='ck_daemon_observation_seq'),
+        sa.ForeignKeyConstraint(
+            ['owner_id', 'epoch'], ['daemon_registration.owner_id', 'daemon_registration.epoch'], ondelete='CASCADE'
+        ),
+        sa.PrimaryKeyConstraint('owner_id', 'epoch'),
     )
     op.create_table(
         'project_deletion',
@@ -634,7 +691,12 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE change (
       scope text, id uuid, seq bigint, type text NOT NULL, entity_id uuid NOT NULL, version bigint NOT NULL,
-      at timestamptz NOT NULL, PRIMARY KEY(scope,id,seq), FOREIGN KEY(scope,id) REFERENCES stream_head(scope,id)
+      generation integer, at timestamptz NOT NULL, PRIMARY KEY(scope,id,seq),
+      FOREIGN KEY(scope,id) REFERENCES stream_head(scope,id),
+      CONSTRAINT ck_change_generation_kind CHECK(
+        (type IN ('daemon.readiness_changed', 'daemon.profiles_changed')) = (generation IS NOT NULL)
+      ),
+      CONSTRAINT ck_change_generation CHECK(generation >= 1)
     );
     """)
     op.execute("""
@@ -705,7 +767,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for table in ('daemon_session', 'daemon_registration', 'daemon_pairing', 'daemon_owner'):
+    for table in (
+        'daemon_observation',
+        'daemon_session',
+        'daemon_registration',
+        'daemon_pairing',
+        'daemon_owner',
+        'provider_policy',
+    ):
         op.drop_table(table)
     op.drop_table('request_replay')
     for table in ('change', 'stream_head', 'round_assignee', 'round_case', 'qa_round'):

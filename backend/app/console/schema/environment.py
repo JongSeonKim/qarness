@@ -1,72 +1,170 @@
 from typing import Annotated, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from pydantic import StringConstraints
+from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema  # ruff:ignore[typing-only-third-party-import]
 
 from backend.app.console.schema import WireOutput
+from backend.app.console.schema.timestamps import UtcOutput  # ruff:ignore[typing-only-first-party-import]
+
+Count = Annotated[int, Field(ge=0)]
+ProfileKind = Literal['tc_default', 'review_default', 'custom']
+ProviderName = Literal['codex', 'claude']
+ProfileEffort = Literal['low', 'medium', 'high', 'xhigh']
+ProfileRole = Literal['tc', 'review']
+RoleSupport = Literal['ready', 'unsupported', 'unknown']
+ReviewReadiness = Literal[
+    'ready',
+    'review_held',
+    'unknown',
+    'provider_disabled',
+    'provider_not_installed',
+    'login_required',
+    'role_unsupported',
+    'model_unavailable',
+    'effort_unsupported',
+]
+TcReason = Literal[
+    'cleanup',
+    'exclusive',
+    'person_limit',
+    'slot',
+    'not_connected',
+    'pairing_pending',
+    'reconnect_required',
+    'disconnected',
+    'update_required',
+    'unconfirmed',
+    'offline',
+    'isolation_not_ready',
+    'isolation_unknown',
+    'tc_unset',
+    'provider_disabled',
+    'provider_not_installed',
+    'login_required',
+    'role_unsupported',
+    'model_unavailable',
+    'effort_unsupported',
+    'tc_unknown',
+]
+
+# Optional fields have a default and are left out of the response when not given.
 
 
-class InstallOption(WireOutput):
-    environment_version: Annotated[str, StringConstraints(min_length=1, max_length=80)]
-    linux_platform: Annotated[str, StringConstraints(pattern=r'\S')]
-    channel: Literal['test', 'production']
-    record_url: Annotated[str, StringConstraints(pattern=r'^https://[^/?#@\s]+(?:/[^\s]*)?$')]
-    release_notes: Annotated[str, StringConstraints(pattern=r'\S')]
+class TcExecution(WireOutput):
+    state: Literal['ready', 'wait', 'blocked']
+    reason: TcReason | None
 
 
-class UpdateProblem(WireOutput):
-    reason: str
-    action: str
+class IsolationView(WireOutput):
+    state: Literal['ready', 'not_ready', 'unknown']
+    reason: Literal['work_dir_unavailable', 'ledger_unavailable', 'process_control_unavailable', 'undetermined'] | None
 
 
-class UpdateStatus(WireOutput):
-    phase: Literal['idle', 'in_progress', 'failed']
-    error: UpdateProblem | None
+class SlotCapacity(WireOutput):
+    used: Count
+    total: Count
+
+
+class ProviderSlots(WireOutput):
+    codex: SlotCapacity | None
+    claude: SlotCapacity | None
+
+
+class Slots(WireOutput):
+    used: Count
+    total: Count
+    by_provider: ProviderSlots
+    observed_at: UtcOutput
+
+
+class ModelOption(WireOutput):
+    id: str
+    roles: list[ProfileRole]
+    efforts: list[ProfileEffort]
+    default_effort: ProfileEffort | None
+
+
+class ProviderRoles(WireOutput):
+    tc: RoleSupport
+    review: RoleSupport
+
+
+class ProviderView(WireOutput):
+    installation: Literal['installed', 'missing', 'unknown']
+    cli_version: str | None
+    enabled: bool
+    revision: Count
+    login: Literal['authenticated', 'login_required', 'unknown']
+    quota: Literal['unknown']
+    roles: ProviderRoles
+    models: list[ModelOption]
+    checked_at: UtcOutput | None
+
+
+class Providers(WireOutput):
+    codex: ProviderView
+    claude: ProviderView
+
+
+class DeviceHistory(WireOutput):
+    device_id: str
+    generation: int
+    name: str
+    approved_at: UtcOutput
+    revoked_at: UtcOutput | None
+    stopped_tc: Count
+    stopped_review: Count
+    can_disconnect: bool
+
+
+class AwaitingPairing(WireOutput):
+    kind: Literal['initial', 'replacement', 'resume']
+    phase: Literal['connecting']
+
+
+class ProfileValue(WireOutput):
+    name: str
+    provider: ProviderName
+    model: str
+    reasoning_effort: ProfileEffort | None
+    memo: str
 
 
 class UnsetProfile(WireOutput):
     profile_id: UUID
     kind: Literal['tc_default', 'review_default']
-    state: Literal['unset'] = 'unset'
-    desired_revision: Literal[0] = 0
-    applied_revision: Literal[0] = 0
-    desired: None = None
-    applied: None = None
+    revision: Literal[0]
+    value: None
 
 
-class UnobservedProvider(WireOutput):
-    installation: Literal['unknown'] = 'unknown'
-    cli_version: None = None
-    enabled: bool = True
-    revision: Literal[0] = 0
-    login: Literal['unknown'] = 'unknown'
-    quota: Literal['unknown'] = 'unknown'
-    models: tuple[()] = ()
-    efforts: dict[str, list[str]]
-    checked_at: None = None
-
-
-class Providers(WireOutput):
-    codex: UnobservedProvider
-    claude: UnobservedProvider
-
-
-class BlockedExecution(WireOutput):
-    state: Literal['blocked'] = 'blocked'
-    reason: Literal['not_connected'] = 'not_connected'
+class SavedProfile(WireOutput):
+    profile_id: UUID
+    kind: ProfileKind
+    revision: Annotated[int, Field(ge=1)]
+    value: ProfileValue
+    tc_execution: TcExecution | SkipJsonSchema[None] = None
+    review_readiness: ReviewReadiness | SkipJsonSchema[None] = None
 
 
 class EnvironmentView(WireOutput):
-    connection: Literal['none'] = 'none'
-    device_id: None = None
-    generation: Literal[0] = 0
-    last_seen_at: None = None
-    history: tuple[()] = ()
-    version: Literal[0] = 0
-    pending_pairing: None = None
-    installations: list[InstallOption]
-    tc_execution: BlockedExecution
-    update: UpdateStatus | None
-    source_match: Literal['unknown'] = 'unknown'
+    connection: Literal[
+        'none', 'connected', 'unconfirmed', 'offline', 'update_required', 'reconnect_required', 'disconnected'
+    ]
+    device_id: str | None
+    device_name: str | SkipJsonSchema[None] = None
+    os: str | SkipJsonSchema[None] = None
+    arch: str | SkipJsonSchema[None] = None
+    generation: Count
+    last_seen_at: UtcOutput | None
+    history: list[DeviceHistory]
+    version: Count
+    environment_version: str | SkipJsonSchema[None] = None
+    update_reason: Literal['protocol', 'capability'] | None
+    pending_pairing: AwaitingPairing | None
+    setup_completed_at: UtcOutput | None
+    isolation: IsolationView | SkipJsonSchema[None] = None
+    slots: Slots | None
+    tc_execution: TcExecution
     providers: Providers
-    profiles: list[UnsetProfile]
+    profiles: list[SavedProfile | UnsetProfile]

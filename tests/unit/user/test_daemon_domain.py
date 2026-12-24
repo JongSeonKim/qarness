@@ -1,14 +1,19 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 import pytest
+import yaml
 
 from backend.app.user.domain import daemon
 
 pytestmark = pytest.mark.unit
 
 _NOW = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
+_TABLES = yaml.safe_load(
+    (Path(__file__).parents[2] / 'fixtures/contracts/environment.yaml').read_text(encoding='utf-8')
+)
 _VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 _CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
 
@@ -122,7 +127,8 @@ def test_after_exchange_phase_prefers_contract_conditions_in_order(
     ('retired_at', 'update_reason', 'expired', 'hello', 'age_seconds', 'expected'),
     [
         (_NOW, 'capability', True, True, 100, 'disconnected'),
-        (None, 'capability', True, True, 100, 'update_required'),
+        (None, 'capability', True, True, 100, 'reconnect_required'),
+        (None, 'capability', False, False, 100, 'update_required'),
         (None, None, True, True, 100, 'reconnect_required'),
         (None, None, False, True, 100, 'connected'),
         (None, None, False, False, 59.999, 'unconfirmed'),
@@ -137,7 +143,7 @@ def test_registration_connection_reports_the_first_matching_state(
     age_seconds: float,
     expected: str,
 ) -> None:
-    """Describe an approved device registration for approval and conflict views."""
+    """Judge the sign-in before the heartbeats, which here are recent."""
     approved_at = _NOW - timedelta(seconds=age_seconds)
     assert (
         daemon.registration_connection(
@@ -146,10 +152,89 @@ def test_registration_connection_reports_the_first_matching_state(
             credential_expires_at=_NOW - timedelta(days=1) if expired else _NOW + timedelta(days=30),
             approved_at=approved_at,
             first_hello_at=_NOW if hello else None,
+            heard_at=_NOW,
+            closed_at=None,
             now=_NOW,
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(('seconds', 'closed', 'valid', 'compatible', 'expected'), _TABLES['connection_state'])
+def test_connection_follows_the_contract_table(
+    seconds: float | None,
+    closed: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    valid: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    compatible: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    expected: str,
+) -> None:
+    """Compute the connection from when the PC was last heard, a closed WebSocket and the sign-in."""
+    # The table's missing time is a sign-in that has not negotiated yet.
+    heard_at = None if seconds is None else _NOW - timedelta(seconds=seconds)
+    assert (
+        daemon.registration_connection(
+            retired_at=None,
+            update_reason=None if compatible else 'capability',
+            credential_expires_at=_NOW + timedelta(days=1) if valid else _NOW,
+            approved_at=_NOW - timedelta(seconds=10),
+            first_hello_at=heard_at,
+            heard_at=heard_at,
+            closed_at=_NOW if closed else None,
+            now=_NOW,
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(('started', 'signal', 'closed', 'seen', 'expected'), _TABLES['last_heard'])
+def test_a_negotiation_counts_as_hearing_from_the_pc(
+    started: float,
+    signal: float | None,
+    closed: float | None,
+    seen: float,
+    expected: str,
+) -> None:
+    """Judge from the later of the session's start and the last heartbeat; a new session forgets the close."""
+
+    def ago(seconds: float | None) -> datetime | None:
+        return None if seconds is None else _NOW - timedelta(seconds=seconds)
+
+    heard_at = daemon.last_heard(ago(started), ago(signal))
+    assert heard_at == ago(seen)
+    # A close older than the current session belongs to an earlier one, which the negotiation replaced.
+    closed_at = None if closed is None or closed > started else ago(closed)
+    connection = daemon.registration_connection(
+        retired_at=None,
+        update_reason=None,
+        credential_expires_at=_NOW + timedelta(days=1),
+        approved_at=_NOW - timedelta(days=1),
+        first_hello_at=_NOW - timedelta(days=1),
+        heard_at=heard_at,
+        closed_at=closed_at,
+        now=_NOW,
+    )
+    assert connection == expected
+
+
+@pytest.mark.parametrize(
+    ('sequence', 'stored', 'age', 'expected'),
+    [
+        (1, 0, 0, 'adopt'),
+        (4, 3, 44.999, 'adopt'),
+        (4, 3, 45, 'reject'),
+        (4, 3, -30, 'adopt'),
+        (3, 3, 0, 'replay'),
+        (3, 3, 120, 'replay'),
+        (2, 3, 0, 'reject'),
+    ],
+)
+def test_heartbeat_verdict_separates_replays_from_old_samples(
+    sequence: int, stored: int, age: float, expected: str
+) -> None:
+    """Adopt only a later, fresh sample and answer a repeated sequence without changing anything."""
+    observed_at = _NOW - timedelta(seconds=age)
+    verdict = daemon.heartbeat_verdict(sequence=sequence, stored_sequence=stored, observed_at=observed_at, now=_NOW)
+    assert verdict == expected
 
 
 def test_exchange_checks_follow_the_contract_order() -> None:

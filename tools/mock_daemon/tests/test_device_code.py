@@ -303,8 +303,19 @@ class DeviceCodeConnectTest(unittest.TestCase):
             controller.token_headers = [{'Retry-After': '7'}]
             outcome, _ = self._connect(controller, 'retry-after', device_code=True, sleeps=sleeps)
             self.assertEqual(outcome, 'connected')
-            self.assertEqual(sleeps, [5, 7, 5, 5])
+            self.assertEqual(sleeps, [5, 7, 5])
             self.assertEqual(len(controller.token_requests), 3)
+
+    def test_device_polling_expires_without_waiting_past_the_deadline(self) -> None:
+        sleeps: list[float] = []
+        with FakeController() as controller:
+            controller.token_responses = [(429, {'error': 'rate_limited'})]
+            controller.token_headers = [{'Retry-After': '900'}]
+            with self.assertRaises(MockDaemonError) as raised:
+                self._connect(controller, 'retry-too-long', device_code=True, sleeps=sleeps)
+            self.assertIn('expired', str(raised.exception))
+            self.assertEqual(sleeps, [5])
+            self.assertEqual(len(controller.token_requests), 1)
 
     def test_resume_revoked_clears_the_stored_registration(self) -> None:
         paths = profile_paths('revoked', home=self.home)

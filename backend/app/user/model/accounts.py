@@ -1,7 +1,7 @@
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database.base import Base
@@ -80,16 +80,37 @@ class AccountPermission(Base):
 class AgentProfile(Base):
     __tablename__ = 'agent_profile'
     __table_args__ = (
+        CheckConstraint("kind IN ('tc_default', 'review_default', 'custom')", name='ck_agent_profile_kind'),
         CheckConstraint('revision >= 0', name='ck_agent_profile_revision'),
-        UniqueConstraint('owner_id', 'kind'),
+        CheckConstraint(
+            "(revision = 0 AND kind <> 'custom' AND provider IS NULL AND model IS NULL AND effort IS NULL)"
+            ' OR (revision >= 1 AND provider IS NOT NULL AND model IS NOT NULL)',
+            name='ck_agent_profile_value',
+        ),
+        CheckConstraint("provider IN ('claude', 'codex')", name='ck_agent_profile_provider'),
+        CheckConstraint("effort IN ('low', 'medium', 'high', 'xhigh')", name='ck_agent_profile_effort'),
+        CheckConstraint("kind <> 'custom' OR name_key IS NOT NULL", name='ck_agent_profile_name_key'),
+        Index('uq_agent_profile_builtin', 'owner_id', 'kind', unique=True, postgresql_where=text("kind <> 'custom'")),
+        Index(
+            'uq_agent_profile_custom_name',
+            'owner_id',
+            'name_key',
+            unique=True,
+            postgresql_where=text("kind = 'custom' AND archived_at IS NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id', ondelete='CASCADE'))
     kind: Mapped[str] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text)
+    name_key: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[int] = mapped_column(server_default='0')
+    provider: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
+    effort: Mapped[str | None] = mapped_column(Text)
+    memo: Mapped[str] = mapped_column(Text, server_default='')
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AccountProject(Base):

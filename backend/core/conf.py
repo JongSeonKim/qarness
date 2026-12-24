@@ -67,6 +67,13 @@ class Settings(BaseSettings):
     WEB_HOST: str = '127.0.0.1'
 
     ##################################################
+    # Agent execution
+    ##################################################
+
+    # While off, automatic review is held: it is judged as review_held and never dispatched.
+    REVIEW_DISPATCH_ENABLED: bool = False
+
+    ##################################################
     # Instance
     ##################################################
 

@@ -1,7 +1,9 @@
 """Command line entry point for the standalone mock daemon."""
 
 import argparse
+import signal
 import sys
+import threading
 
 from collections.abc import Sequence
 
@@ -41,6 +43,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _stop_on_signals() -> threading.Event:
+    """Stop the run loop on Ctrl-C or SIGTERM so that it closes its connection normally."""
+    stop_event = threading.Event()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda _number, _frame: stop_event.set())
+    return stop_event
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -55,10 +65,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(result.outcome)
             return 0
         if args.command == 'run':
-            try:
-                run(profile=args.profile, transport=args.transport)
-            except KeyboardInterrupt:
-                return 0
+            run(profile=args.profile, transport=args.transport, stop_event=_stop_on_signals())
             return 0
         if args.command == 'scene':
             paths = profile_paths(args.profile)

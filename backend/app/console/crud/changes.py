@@ -11,6 +11,35 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
+async def _next_seq(db: AsyncSession, scope: str, key: UUID) -> int:
+    seq = await db.scalar(
+        insert(StreamHead)
+        .values(scope=scope, id=key, seq=1)
+        .on_conflict_do_update(index_elements=['scope', 'id'], set_={'seq': StreamHead.seq + 1})
+        .returning(StreamHead.seq)
+    )
+    assert seq is not None
+    return seq
+
+
+async def record_daemon_change(
+    db: AsyncSession, user_id: UUID, kind: str, generation: int, version: int, now: datetime
+) -> None:
+    seq = await _next_seq(db, 'self', user_id)
+    db.add(
+        Change(
+            scope='self',
+            id=user_id,
+            seq=seq,
+            type=kind,
+            entity_id=user_id,
+            version=version,
+            generation=generation,
+            at=now,
+        )
+    )
+
+
 async def record_changes(
     db: AsyncSession, rounds: list[tuple[UUID, UUID, int]], users: set[UUID], now: datetime
 ) -> None:
@@ -18,12 +47,7 @@ async def record_changes(
     events = [('project', project, key, version) for project, key, version in sorted(rounds)]
     events.extend(('self', user, user, 0) for user in sorted(users))
     for scope, key, entity, version in events:
-        seq = await db.scalar(
-            insert(StreamHead)
-            .values(scope=scope, id=key, seq=1)
-            .on_conflict_do_update(index_elements=['scope', 'id'], set_={'seq': StreamHead.seq + 1})
-            .returning(StreamHead.seq)
-        )
+        seq = await _next_seq(db, scope, key)
         personal = scope == 'self'
         db.add(
             Change(

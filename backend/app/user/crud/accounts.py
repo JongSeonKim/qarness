@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
@@ -156,12 +156,14 @@ async def all_project_assignments(db: AsyncSession) -> dict[UUID, list[UUID]]:
     return result
 
 
-async def list_builtin_profiles(db: AsyncSession, account_id: UUID) -> list[AgentProfile]:
+async def list_live_profiles(db: AsyncSession, account_id: UUID) -> list[AgentProfile]:
+    """The execution default, the review default, then the added profiles by name."""
+    rank = case((AgentProfile.kind == 'tc_default', 0), (AgentProfile.kind == 'review_default', 1), else_=2)
     return list(
         await db.scalars(
             select(AgentProfile)
-            .where(AgentProfile.owner_id == account_id, AgentProfile.kind.in_(('tc_default', 'review_default')))
-            .order_by(AgentProfile.kind.desc())
+            .where(AgentProfile.owner_id == account_id, AgentProfile.archived_at.is_(None))
+            .order_by(rank, AgentProfile.name_key, AgentProfile.id)
         )
     )
 

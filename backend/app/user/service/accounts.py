@@ -1,8 +1,9 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, cast
 
 from backend.app.user.crud import accounts as accounts_crud
 from backend.app.user.domain.accounts import AccountIdentity as AccountIdentity
 from backend.app.user.domain.accounts import AccountState, AccountSummary
+from backend.app.user.domain.accounts import ProfileRecord as ProfileRecord
 from backend.app.user.domain.accounts import WebRole as WebRole
 from backend.app.user.domain.errors import AccountEmailInUseError as AccountEmailInUseError
 from backend.app.user.domain.errors import AccountLockBusyError as AccountLockBusyError
@@ -119,8 +120,21 @@ async def all_project_assignments(db: AsyncSession) -> dict[UUID, list[UUID]]:
     return await accounts_crud.all_project_assignments(db)
 
 
-async def list_builtin_profile_ids(db: AsyncSession, account_id: UUID) -> list[tuple[UUID, str]]:
-    return [(profile.id, profile.kind) for profile in await accounts_crud.list_builtin_profiles(db, account_id)]
+async def list_profiles(db: AsyncSession, account_id: UUID) -> list[ProfileRecord]:
+    """The account's profiles that were not removed, the two built-in ones first."""
+    return [
+        ProfileRecord(
+            profile_id=profile.id,
+            kind=cast("Literal['tc_default', 'review_default', 'custom']", profile.kind),
+            name=profile.name,
+            revision=profile.revision,
+            provider=profile.provider,
+            model=profile.model,
+            effort=profile.effort,
+            memo=profile.memo,
+        )
+        for profile in await accounts_crud.list_live_profiles(db, account_id)
+    ]
 
 
 async def change_human_role(db: AsyncSession, target: AccountSummary, role: str) -> bool:

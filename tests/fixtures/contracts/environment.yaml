@@ -1,21 +1,669 @@
-# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
-digest: &digest 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'
+# qarness-bmad b5951ae Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
+fixtures:
+  id: &id 01010101-0101-4101-8101-010101010101
+  request: &request 02020202-0202-4202-8202-020202020202
+  extra: &extra 03030303-0303-4303-8303-030303030303
+  time: &time '2000-01-01T00:00:00Z'
+  deadline: &deadline '2000-01-01T00:01:00Z'
+  ready: &ready {state: ready, reason: null}
+  workDir: &workDir {state: not_ready, reason: work_dir_unavailable}
+  ledger: &ledger {state: not_ready, reason: ledger_unavailable}
+  failed: &failed {state: not_ready, reason: undetermined}
+  unknown: &unknown {state: unknown, reason: null}
+  connecting: &connecting {kind: replacement, phase: connecting}
+  current: &current {deviceId: *id, generation: 1, name: laptop, approvedAt: *time, revokedAt: null, stoppedTc: 0, stoppedReview: 0, canDisconnect: true}
+  tcEmpty: &tcEmpty {profileId: *id, kind: tc_default, revision: 0, value: null}
+  reviewEmpty: &reviewEmpty {<<: *tcEmpty, profileId: *request, kind: review_default}
+  builtins: &builtins [*tcEmpty, *reviewEmpty]
+  unknownRoles: &unknownRoles {tc: unknown, review: unknown}
+  offlineLogin: &offlineLogin {installation: unknown, cliVersion: null, enabled: true, revision: 0, login: unknown, quota: unknown, roles: *unknownRoles, models: [], checkedAt: null}
+  offlineProviders: &offlineProviders {codex: *offlineLogin, claude: *offlineLogin}
+  offline: &offline
+    connection: offline
+    deviceId: *id
+    deviceName: laptop
+    os: macos
+    arch: arm64
+    generation: 1
+    lastSeenAt: *time
+    history: [*current]
+    version: 1
+    pendingPairing: null
+    setupCompletedAt: null
+    updateReason: null
+    slots: null
+    tcExecution: {state: blocked, reason: offline}
+    providers: *offlineProviders
+    profiles: *builtins
+  pending: &pending {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: pairing_pending}, generation: 2, history: [{<<: *current, generation: 2}], lastSeenAt: null, pendingPairing: *connecting}
+  empty: &empty {connection: none, deviceId: null, generation: 0, lastSeenAt: null, history: [], version: 1, pendingPairing: null, setupCompletedAt: null, updateReason: null, slots: null, tcExecution: {state: blocked, reason: not_connected}, providers: *offlineProviders, profiles: *builtins}
+  prompt: &prompt {phase: awaiting_approval, kind: initial, name: test, os: macos, arch: arm64, checkedAt: *time, createdAt: *time, expiresAt: *deadline, generation: 0, previousDevice: null, replaces: null, running: 0, waiting: 0, reviewing: 0, waitingReview: 0}
+  previous: &previous {deviceId: *id, name: old, os: linux, arch: x86_64, connection: connected}
+  replacing: &replacing {<<: *prompt, kind: replacement, generation: 1, previousDevice: *previous, replaces: other_device}
+  registered: &registered {phase: registration_conflict, name: test, os: macos, arch: arm64, expiresAt: *deadline, currentDevice: *previous}
+  loopback: &loopback 'http://127.0.0.1:49152/callback'
+  webValue: &webValue {name: smoke, provider: codex, model: example_a, reasoningEffort: medium, memo: private}
+  webCreate: &webCreate {deviceId: *id, generation: 1, value: *webValue}
+  settings: &settings {provider: claude, model: example_a, reasoningEffort: null}
+  builtinPut: &builtinPut {deviceId: *id, generation: 1, expectedRevision: 0, value: *settings}
+  disableBoth: &disableBoth {deviceId: *id, generation: 1, expectedRevision: 0, enabled: false, acknowledgedDefaults: [tc, review]}
+  option: &option {id: example_a, roles: [tc, review], efforts: [low, medium], defaultEffort: medium}
+  webLogin: &webLogin {installation: installed, cliVersion: '1.2.3', enabled: true, revision: 0, login: unknown, quota: unknown, roles: *unknownRoles, models: [], checkedAt: *time}
+  usable: &usable {<<: *webLogin, login: authenticated, roles: {tc: ready, review: ready}, models: [*option]}
+  tcReady: &tcReady {state: ready, reason: null}
+  tcCard: &tcCard {kind: tc_default, profileId: *id, revision: 1, value: {<<: *webValue, name: 실행 기본, memo: ''}, tcExecution: *tcReady}
+  reviewCard: &reviewCard {kind: review_default, profileId: *request, revision: 1, value: {<<: *webValue, name: 검토 기본, memo: ''}, reviewReadiness: ready}
+  card: &card {kind: custom, profileId: *extra, revision: 1, value: *webValue, tcExecution: *tcReady, reviewReadiness: unknown}
+  slots: &slots {used: 0, total: 2, observedAt: *time, byProvider: {codex: {used: 0, total: 1}, claude: null}}
+  connected: &connected
+    <<: *offline
+    connection: connected
+    environmentVersion: 0.1.0
+    slots: *slots
+    isolation: *ready
+    tcExecution: {state: blocked, reason: tc_unset}
+    providers: {codex: *webLogin, claude: *webLogin}
+  runnable: &runnable
+    <<: *connected
+    providers: {codex: *usable, claude: *webLogin}
+    profiles: [*tcCard, *reviewEmpty]
+    tcExecution: *tcReady
 cases:
-  - - InstallOption
-    - true
-    - &option
-      environmentVersion: candidate
-      linuxPlatform: platform-b
-      channel: test
-      recordUrl: https://downloads.example.org/notes/candidate
-      releaseNotes: 시험용 승인 릴리스
-  - [InstallOption, false, {<<: *option, channel: other}]
-  - [InstallOption, true, {<<: *option, environmentVersion: '버전 1'}]
-  - [InstallOption, true, {<<: *option, environmentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
-  - [InstallOption, false, {<<: *option, environmentVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]
-  - [InstallOption, false, {<<: *option, environmentVersion: ''}]
-  - [InstallOption, false, {<<: *option, recordUrl: 'http://other.example.org/latest'}]
-  - [InstallOption, false, {<<: *option, releaseNotes: ' '}]
-  - [InstallOption, false, {<<: *option, internal: {}}]
-  - [InstallOption, false, {<<: *option, installUrl: 'https://other.example.org/'}]
-  - [InstallOption, false, {<<: *option, manifestSha256: *digest}]
+  - [Provider, true, claude]
+  - [Provider, true, codex]
+  - [Provider, false, claude_code]
+  - [Provider, false, agy]
+  - [DeviceCode, true, {userCode: BCDF-GHJK}]
+  - [DeviceCode, false, {userCode: ABCD-EFGH}]
+  - [DeviceCode, false, {userCode: BCDFGHJK}]
+  - [PairingRef, true, {pairingId: *request}]
+  - [ApprovalView, true, *prompt]
+  - [ApprovalView, true, *replacing]
+  - [ApprovalView, true, {<<: *replacing, running: 1, reviewing: 2, waiting: 3, waitingReview: 1}]
+  - [ApprovalView, true, {<<: *replacing, previousDevice: {<<: *previous, connection: disconnected}, replaces: disconnected, running: 1}]
+  - [ApprovalView, true, {<<: *replacing, replaces: same_device}]
+  - [ApprovalView, false, {<<: *replacing, replaces: null}]
+  - [ApprovalView, false, {<<: *replacing, replaces: disconnected}]
+  - [ApprovalView, false, {<<: *replacing, previousDevice: {<<: *previous, connection: disconnected}}]
+  - [ApprovalView, false, {<<: *prompt, replaces: other_device}]
+  - [ApprovalView, true, &resume {<<: *prompt, kind: resume, generation: 1}]
+  - [ApprovalView, false, {<<: *resume, running: 1}]
+  - [ApprovalView, false, {<<: *resume, previousDevice: *previous}]
+  - [ApprovalView, false, {<<: *resume, generation: 0}]
+  - [ApprovalView, false, {<<: *prompt, previousDevice: *previous}]
+  - [ApprovalView, false, {<<: *prompt, generation: 1}]
+  - [ApprovalView, false, {<<: *replacing, previousDevice: null}]
+  - [ApprovalView, false, {<<: *prompt, arch: ' '}]
+  - [ApprovalView, false, {<<: *prompt, name: ''}]
+  - [ApprovalView, false, {<<: *prompt, userCode: BCDF-GHJK}]
+  - [ApprovalView, false, {<<: *prompt, isolation: *unknown}]
+  - [ApprovalView, true, *registered]
+  - [ApprovalView, false, {<<: *registered, generation: 1}]
+  - [ApprovalView, false, {<<: *registered, currentDevice: null}]
+  - [ApprovalView, true, &progress {<<: *connecting, name: test, replaces: other_device, previousName: old, expiresAt: null, generation: 2, reason: null}]
+  - [ApprovalView, true, {<<: *progress, phase: reconnect_required}]
+  - [ApprovalView, true, {<<: *progress, phase: update_required, replaces: same_device}]
+  - [ApprovalView, true, {<<: *progress, phase: disconnected, replaces: disconnected}]
+  - [ApprovalView, false, {<<: *progress, phase: reconnect_required, generation: null}]
+  - [ApprovalView, false, {<<: *progress, expiresAt: *deadline}]
+  - [ApprovalView, false, {<<: *progress, replaces: null}]
+  - [ApprovalView, false, {<<: *progress, previousName: null}]
+  - [ApprovalView, false, {<<: *progress, name: ''}]
+  - [ApprovalView, true, &resumed {<<: *progress, phase: activated, kind: resume, replaces: null, previousName: null}]
+  - [ApprovalView, false, {<<: *resumed, previousName: old}]
+  - [ApprovalView, true, &waiting {<<: *progress, phase: approved, expiresAt: *deadline, generation: null}]
+  - [ApprovalView, false, {<<: *waiting, expiresAt: null}]
+  - [ApprovalView, true, &closed {<<: *progress, phase: failed, replaces: null, previousName: null, generation: null, reason: expired}]
+  - [ApprovalView, false, {<<: *closed, previousName: old}]
+  - [ApprovalView, true, {<<: *closed, reason: changed}]
+  - [ApprovalView, false, {<<: *closed, generation: 2}]
+  - [ApprovalView, false, {<<: *waiting, generation: 2}]
+  - [ApprovalView, false, {<<: *progress, code: example}]
+  - [ApprovalView, true, &lost {phase: resume_unavailable, reason: revoked, name: test, expiresAt: *deadline}]
+  - [ApprovalView, false, {<<: *lost, reason: registration_conflict}]
+  - [ApprovalView, true, {phase: cancelled, name: test}]
+  - [ApprovalView, false, {phase: cancelled}]
+  - [ApprovalView, false, {phase: cancelled, name: test, callback: {action: *loopback, fields: {error: access_denied, state: s}}}]
+  - [Approval, true, {expectedGeneration: 0}]
+  - [Approval, false, {expectedGeneration: 1, replace: true}]
+  - [Approval, false, {}]
+  - [ApprovalResult, true, &approved {phase: approved, callback: {action: *loopback, fields: {code: example, state: s}}}]
+  - [ApprovalResult, true, {phase: approved, callback: null}]
+  - [ApprovalResult, true, {phase: cancelled, callback: {action: *loopback, fields: {error: access_denied, state: s}}}]
+  - [ApprovalResult, false, {phase: cancelled, callback: {action: *loopback, fields: {code: example, state: s}}}]
+  - [ApprovalResult, false, {phase: approved, callback: {action: *loopback, fields: {state: s}}}]
+  - [ApprovalResult, false, {phase: approved, callback: {action: 'https://other.example.org/callback', fields: {code: example, state: s}}}]
+  - [ApprovalResult, false, {phase: approved, callback: {action: 'http://localhost:49152/callback', fields: {code: example, state: s}}}]
+  - [ApprovalResult, false, {phase: approved, callback: {action: 'http://127.0.0.1:65536/callback', fields: {code: example, state: s}}}]
+  - [Invalidation, true, {generation: 1, version: 2}]
+  - [Invalidation, false, {generation: 0, version: 2}]
+  - [Invalidation, false, {deviceId: D2, generation: 1, version: 2}]
+  - [Revoke, true, {deviceId: *id, expectedGeneration: 1}]
+  - [Revoke, false, {deviceId: *id, expectedGeneration: 0}]
+  - [WebProfileValue, true, {<<: *webValue, provider: claude}]
+  - [WebProfileValue, false, {<<: *webValue, provider: other}]
+  - [WebProfileValue, true, {<<: *webValue, reasoningEffort: xhigh}]
+  - [WebProfileValue, true, {<<: *webValue, reasoningEffort: null}]
+  - [WebProfileValue, false, {<<: *webValue, reasoningEffort: max}]
+  - [WebProfileValue, false, {<<: *webValue, mode: unrestricted}]
+  - [WebCreateProfile, true, *webCreate]
+  - [WebCreateProfile, false, {<<: *webCreate, kind: tc_default}]
+  - [WebCreateProfile, false, {<<: *webCreate, ownerId: *request}]
+  - [WebUpdateProfile, true, *builtinPut]
+  - [WebUpdateProfile, true, {<<: *builtinPut, expectedRevision: 1}]
+  - [WebUpdateProfile, true, {<<: *webCreate, expectedRevision: 2}]
+  - [WebUpdateProfile, false, *webCreate]
+  - [WebUpdateProfile, false, {<<: *builtinPut, value: *webValue}]
+  - [WebUpdateProfile, false, {<<: *builtinPut, value: {<<: *settings, model: null}}]
+  - [WebUpdateProfile, false, {<<: *builtinPut, value: {<<: *settings, name: renamed}}]
+  - [WebArchiveProfile, true, {deviceId: *id, generation: 1, expectedRevision: 2}]
+  - [WebSaved, true, {profileId: *id, revision: 1}]
+  - [WebSaved, false, {profileId: *id, revision: 0}]
+  - [WebSaved, false, {profileId: *id, revision: 1, state: saved}]
+  - [WebProviderChange, true, *disableBoth]
+  - [WebProviderChange, true, {<<: *disableBoth, acknowledgedDefaults: [review]}]
+  - [WebProviderChange, true, {deviceId: *id, generation: 1, expectedRevision: 0, enabled: false}]
+  - [WebProviderChange, false, {<<: *disableBoth, enabled: true}]
+  - [WebProviderChange, false, {<<: *disableBoth, acknowledgedDefaults: [tc, tc]}]
+  - [WebProviderChange, false, {<<: *disableBoth, acknowledgedDefaults: [other]}]
+  - [WebUnsetProfile, true, *tcEmpty]
+  - [WebUnsetProfile, false, {<<: *tcEmpty, kind: custom}]
+  - [WebUnsetProfile, false, {<<: *tcEmpty, value: *webValue}]
+  - [WebProfile, true, *tcCard]
+  - [WebProfile, true, *reviewCard]
+  - [WebProfile, true, *card]
+  - [WebProfile, true, {<<: *card, reviewReadiness: role_unsupported}]
+  - [WebProfile, true, {<<: *reviewCard, reviewReadiness: review_held}]
+  - [WebProfile, false, {<<: *tcCard, value: *webValue}]
+  - [WebProfile, false, {<<: *reviewCard, tcExecution: *tcReady}]
+  - [WebProfile, false, {<<: *tcCard, reviewReadiness: ready}]
+  - [WebProfile, false, {<<: *card, revision: 0}]
+  - [WebProfile, false, {<<: *card, tcExecution: {state: blocked, reason: tc_unset}}]
+  - [WebProfile, false, {<<: *card, state: saved}]
+  - [ModelOption, true, *option]
+  - [ModelOption, true, {<<: *option, defaultEffort: null}]
+  - [ModelOption, false, {<<: *option, efforts: []}]
+  - [ModelOption, false, {<<: *option, efforts: [max]}]
+  - [ModelOption, false, {<<: *option, roles: []}]
+  - [WebLogin, true, *offlineLogin]
+  - [WebLogin, true, *webLogin]
+  - [WebLogin, true, *usable]
+  - [WebLogin, true, {<<: *usable, roles: {tc: ready, review: unsupported}}]
+  - [WebLogin, true, {<<: *webLogin, revision: 1, enabled: false}]
+  - [WebLogin, true, {<<: *webLogin, installation: missing, cliVersion: null}]
+  - [WebLogin, false, {<<: *offlineLogin, enabled: false}]
+  - [WebLogin, false, {<<: *usable, revision: 1, enabled: false}]
+  - [WebLogin, false, {<<: *usable, login: login_required}]
+  - [WebLogin, false, {<<: *usable, quota: limited}]
+  - [WebLogin, false, {<<: *webLogin, installation: missing}]
+  - [WebLogin, false, {<<: *webLogin, cliVersion: null}]
+  - [WebLogin, false, {<<: *webLogin, checkedAt: null}]
+  - [WebLogin, true, {<<: *webLogin, login: login_required}]
+  - [WebLogin, false, {<<: *webLogin, login: login_required, roles: {tc: unsupported, review: unsupported}}]
+  - [WebLogin, false, {<<: *webLogin, modelCount: 99}]
+  - [Slots, true, *slots]
+  - [Slots, false, {used: 0, total: 2, byProvider: {codex: null, claude: null}}]
+  - [IsolationReadiness, true, *workDir]
+  - [IsolationReadiness, false, {state: not_ready, reason: null}]
+  - [IsolationReadiness, false, {state: not_ready, reason: arbitrary}]
+  - [IsolationReadiness, false, {state: ready, reason: undetermined}]
+  - [TcExecution, false, {state: ready, reason: slot}]
+  - [TcExecution, false, {state: wait, reason: login_required}]
+  - [TcExecution, false, {state: blocked, reason: null}]
+  - [TcExecution, false, {state: blocked, reason: slot}]
+  - [TcExecution, false, {state: blocked, reason: other}]
+  - [TcExecution, false, {state: ready}]
+  - [History, false, {<<: *current, revokedAt: *time}]
+  - [History, false, {<<: *current, generation: 0}]
+  - [ConsoleView, true, *empty]
+  - [ConsoleView, false, {<<: *empty, tcExecution: *tcReady}]
+  - [ConsoleView, false, {<<: *empty, deviceName: laptop}]
+  - [ConsoleView, false, {<<: *empty, setupCompletedAt: *time}]
+  - [ConsoleView, false, {<<: *empty, installations: []}]
+  - [ConsoleView, true, *offline]
+  - [ConsoleView, true, {<<: *offline, setupCompletedAt: *time}]
+  - [ConsoleView, true, {<<: *offline, connection: unconfirmed, tcExecution: {state: blocked, reason: unconfirmed}}]
+  - [ConsoleView, false, {<<: *offline, tcExecution: {state: blocked, reason: unconfirmed}}]
+  - [ConsoleView, false, {<<: *offline, isolation: *ready}]
+  - [ConsoleView, false, {<<: *offline, slots: *slots}]
+  - [ConsoleView, false, {<<: *offline, deviceName: ''}]
+  - [ConsoleView, false, {<<: *offline, generation: 0}]
+  - [ConsoleView, false, {<<: *offline, history: []}]
+  - [ConsoleView, false, {<<: *offline, history: [*current, {<<: *current, generation: 2}]}]
+  - [ConsoleView, false, {<<: *offline, accessToken: example}]
+  - [ConsoleView, false, {<<: *offline, providers: {codex: *webLogin, claude: *webLogin}}]
+  - [ConsoleView, false, {<<: *offline, providers: {claude: *offlineLogin}}]
+  - [ConsoleView, true, {<<: *offline, providers: {codex: {<<: *offlineLogin, enabled: false, revision: 2}, claude: *offlineLogin}}]
+  - [ConsoleView, false, {<<: *offline, profiles: []}]
+  - [ConsoleView, false, {<<: *offline, profiles: [*tcEmpty, {<<: *tcEmpty, profileId: *extra}, *reviewEmpty]}]
+  - [ConsoleView, true, {<<: *offline, connection: reconnect_required, tcExecution: {state: blocked, reason: reconnect_required}}]
+  - [ConsoleView, true, &detached {<<: *offline, connection: disconnected, history: [{<<: *current, revokedAt: *time, canDisconnect: false}], tcExecution: {state: blocked, reason: disconnected}}]
+  - [ConsoleView, false, {<<: *detached, history: [*current]}]
+  - [ConsoleView, true, &outdated {<<: *offline, connection: update_required, environmentVersion: 0.0.9, updateReason: protocol, tcExecution: {state: blocked, reason: update_required}}]
+  - [ConsoleView, true, {<<: *offline, connection: update_required, updateReason: protocol, tcExecution: {state: blocked, reason: update_required}}]
+  - [ConsoleView, false, {<<: *outdated, updateReason: null}]
+  - [ConsoleView, false, {<<: *outdated, tcExecution: *tcReady}]
+  - [ConsoleView, false, {<<: *offline, updateReason: protocol}]
+  - [ConsoleView, true, &negotiated {<<: *connected, slots: null, isolation: *unknown, tcExecution: {state: blocked, reason: isolation_unknown}, providers: *offlineProviders}]  # 협상 뒤 첫 신호 전
+  - [ConsoleView, false, {<<: *offline, connection: connected, environmentVersion: 0.1.0, tcExecution: {state: blocked, reason: isolation_unknown}}]
+  - [ConsoleView, false, {<<: *negotiated, lastSeenAt: null}]
+  - [ConsoleView, true, *pending]
+  - [ConsoleView, true, {<<: *pending, history: [{<<: *current, generation: 2}, {<<: *current, revokedAt: *time, canDisconnect: false}]}]
+  - [ConsoleView, false, {<<: *pending, pendingPairing: null}]
+  - [ConsoleView, false, {<<: *pending, connection: disconnected}]
+  - [ConsoleView, false, {<<: *pending, lastSeenAt: *time}]
+  - [ConsoleView, true, {<<: *pending, lastSeenAt: *time, pendingPairing: {kind: resume, phase: connecting}}]
+  - [ConsoleView, true, {<<: *pending, pendingPairing: {kind: resume, phase: connecting}}]
+  - [ConsoleView, true, *connected]
+  - [ConsoleView, true, {<<: *connected, slots: null}]
+  - [ConsoleView, true, {<<: *connected, isolation: *workDir, tcExecution: &notReady {state: blocked, reason: isolation_not_ready}}]
+  - [ConsoleView, true, {<<: *connected, isolation: *ledger, tcExecution: *notReady}]
+  - [ConsoleView, true, {<<: *connected, isolation: *failed, tcExecution: *notReady}]
+  - [ConsoleView, true, {<<: *connected, isolation: *unknown, tcExecution: &unknownTc {state: blocked, reason: isolation_unknown}}]
+  - [ConsoleView, false, {<<: *connected, isolation: *workDir, tcExecution: *unknownTc}]
+  - [ConsoleView, false, {<<: *connected, tcExecution: *notReady}]
+  - [ConsoleView, true, {<<: *connected, providers: *offlineProviders}]
+  - [ConsoleView, true, {<<: *connected, providers: {codex: *webLogin, claude: *offlineLogin}}]
+  - [ConsoleView, true, *runnable]
+  - [ConsoleView, true, {<<: *runnable, setupCompletedAt: *time, profiles: [*tcCard, *reviewCard, *card]}]
+  - [ConsoleView, true, {<<: *runnable, slots: {<<: *slots, used: 2}, tcExecution: &slotWait {state: wait, reason: slot}, profiles: [{<<: *tcCard, tcExecution: *slotWait}, *reviewEmpty]}]
+  - [ConsoleView, true, {<<: *runnable, profiles: [*tcEmpty, *reviewEmpty, *card], tcExecution: {state: blocked, reason: tc_unset}}]
+  - [ConsoleView, false, {<<: *runnable, profiles: [*tcEmpty, *reviewEmpty, *card]}]
+  - [ConsoleView, false, {<<: *runnable, tcExecution: {state: blocked, reason: tc_unset}}]
+  - [ConsoleView, false, {<<: *runnable, isolation: *unknown}]
+  - [ConsoleView, false, {<<: *runnable, isolation: *workDir, tcExecution: *notReady}]
+  - [ConsoleView, true, {<<: *runnable, isolation: *workDir, tcExecution: *notReady, profiles: [{<<: *tcCard, tcExecution: *notReady}, *reviewEmpty]}]
+  - [Error, true, &update {code: UPDATE_REQUIRED, reason: update, retryable: false}]
+  - [Error, false, {<<: *update, retryable: true}]
+  - [Error, false, {<<: *update, diagnostics: raw}]
+# [요청, 바뀐 조건, 승인 응답, 토큰 교환 결과, 새 세대 수, 종료 수, 인계 수]
+# 기본은 이전 PC에 진행 TC 2·검토 1, 대기 TC 1·검토 2가 있다. 교환이 실패하면 아무것도 바뀌지 않는다.
+web_connect:
+  - [initial, null, 200, ok, 1, 0, 0]
+  - [replacement, null, 200, ok, 1, 3, 3]
+  - [replacement, impact_changed, 200, ok, 1, 4, 3]
+  - [replacement, previous_disconnected, 200, ok, 1, 3, 3]
+  - [resume, null, 200, ok, 0, 0, 0]
+  - [replacement, code_expired, 200, invalid_grant, 0, 0, 0]
+  - [replacement, wrong_code_or_verifier, 200, invalid_grant, 0, 0, 0]
+  - [replacement, generation_changed, 200, invalid_grant, 0, 0, 0]
+  - [initial, other_device_registered, 200, registration_conflict, 0, 0, 0]
+  - [resume, registration_retired, 200, revoked, 0, 0, 0]
+  - [resume, registration_missing, 200, not_registered, 0, 0, 0]
+  - [resume, other_account, WRONG_OWNER, null, 0, 0, 0]
+  - [resume, already_gone, REGISTRATION_CONFLICT, null, 0, 0, 0]
+  - [replacement, other_request_won, STALE_GENERATION, null, 0, 0, 0]
+  - [initial, other_device_active, REGISTRATION_CONFLICT, null, 0, 0, 0]
+  - [initial, code_not_entered, NOT_FOUND, null, 0, 0, 0]
+  - [replacement, request_expired, PAIRING_EXPIRED, null, 0, 0, 0]
+  - [replacement, duplicate, PAIRING_USED, null, 0, 0, 0]
+  - [initial, cancelled, PAIRING_USED, null, 0, 0, 0]
+# [로그인 방식, 거친 단계, 묶인 계정, 되찾을 등록의 소유자(resume), 여는 계정, 조회·승인·취소의 답]
+pairing_access:
+  - [browser, null, null, null, A, NOT_FOUND]  # prepare만 한 요청
+  - [browser, null, null, A, A, NOT_FOUND]
+  - [browser, null, null, B, A, NOT_FOUND]
+  - [browser, authorize, null, null, A, open]
+  - [browser, authorize, null, A, A, open]
+  - [browser, authorize, null, B, A, WRONG_OWNER]
+  - [browser, authorize, A, A, A, open]
+  - [browser, authorize, A, null, A, open]
+  - [browser, authorize, B, null, A, NOT_FOUND]  # 다른 계정이 이미 승인하거나 취소함
+  - [browser, authorize, B, B, A, NOT_FOUND]
+  - [device_code, null, null, null, A, NOT_FOUND]
+  - [device_code, null, null, B, A, NOT_FOUND]  # 다른 계정이 코드를 넣어 WRONG_OWNER를 받은 뒤에도 묶이지 않음
+  - [device_code, user_code_entered, B, null, A, NOT_FOUND]
+  - [device_code, user_code_entered, B, B, A, NOT_FOUND]
+  - [device_code, user_code_entered, A, null, A, open]
+  - [device_code, user_code_entered, A, A, A, open]
+# [prepare가 받은 값, 성립한 조건, 되찾을 등록을 저장함]. 저장하지 않으면 not_registered다.
+resume_target:
+  - [known_registration, [same_controller, registration_exists, same_device_id], true]
+  - [known_registration, [registration_exists, same_device_id], false]  # 다른 서버의 등록
+  - [known_registration, [same_controller, same_device_id], false]
+  - [known_registration, [same_controller, registration_exists], false]
+  - [previous_request_id, [request_completed, registration_exists, same_device_id], true]
+  - [previous_request_id, [], false]  # 없거나 지워진 요청
+  - [previous_request_id, [same_device_id], false]  # 이전 요청의 교환이 아직 커밋되지 않음
+  - [previous_request_id, [registration_exists, same_device_id], false]  # 위와 같고 이 PC의 이전 세대만 있음
+# [prepare의 값, 내용, 받음]. 두 계약이 같은 답을 내야 한다.
+prepare_text:
+  - [device_name, ' ', false]
+  - [os, ' ', false]
+  - [arch, "\t", false]
+  - [os, '', false]
+  - [arch, aarch64, true]
+  - [os, macOS 27, true]
+  - [device_id, D2, true]
+  - [device_id, '', false]
+# [소유자, device_id, 감사 대상 ID]
+audit_subject:
+  - [11111111-1111-4111-8111-111111111111, D2, 57cd43f9-a212-5f11-bebc-e8a0e95da1cb]
+  - [11111111-1111-4111-8111-111111111111, 6f1c2a9e-0d5b-4c7e-9a43-2f0b8e7d1c55, 6b5cd79b-8e34-51a1-ba8f-b37cb057b17a]
+  - [22222222-2222-4222-8222-222222222222, D2, 939852a8-5dd5-5536-bb6c-630ff1215744]
+# [일어난 일, 유효한 등록, 감사 사건과 대상]
+audit_events:
+  - [initial, false, [[daemon_approved, device]]]
+  - [resume, true, [[daemon_approved, device]]]
+  - [replacement, true, [[daemon_replaced, device]]]
+  - [revoke, true, [[daemon_revoked, device]]]
+  - [account_disabled, true, [[account_disabled, user], [daemon_revoked, device]]]
+  - [account_disabled, false, [[account_disabled, user]]]
+# [코드를 이미 묶은 계정, 의도의 원래 소유자(resume), 입력한 계정, 결과]
+enter_user_code:
+  - [null, null, A, bind]
+  - [A, null, A, reopen]
+  - [B, null, A, NOT_FOUND]
+  - [null, A, A, bind]
+  - [null, B, A, WRONG_OWNER]
+  - [A, A, A, reopen]
+  - [B, B, A, WRONG_OWNER]
+# [로그인 방식, 의도, 교환할 때 함께 성립한 조건, 오류, 요청 상태]
+exchange_order:
+  - [browser, register, [other_device_registered, generation_changed], registration_conflict, failed]  # 두 PC를 승인했고 다른 PC가 먼저 교환함
+  - [browser, register, [generation_changed], invalid_grant, failed]
+  - [browser, resume, [registration_retired, generation_changed], revoked, failed]  # 승인 뒤 다른 PC로 교체됨
+  - [browser, resume, [registration_retired], revoked, failed]  # 승인 뒤 S11에서 해제함
+  - [browser, resume, [registration_missing], not_registered, failed]
+  - [browser, resume, [generation_changed], null, completed]
+  - [browser, replace, [generation_changed], invalid_grant, failed]
+  - [browser, replace, [other_device_registered], null, completed]
+  - [browser, replace, [request_closed], invalid_grant, failed]  # 승인 뒤 해제하면 세대가 같아도 교체하지 않음
+  - [browser, register, [owner_disabled, request_closed], access_denied, failed]
+  - [device_code, resume, [owner_disabled, registration_retired], access_denied, failed]
+  - [device_code, register, [other_device_registered, request_closed], registration_conflict, failed]  # 거절 응답을 잃고 다시 물음
+  - [device_code, resume, [registration_retired, request_closed], revoked, failed]
+  - [device_code, register, [request_closed], invalid_grant, failed]  # 비활성화했다가 기한 안에 다시 활성화함
+  - [browser, register, [wrong_code_or_verifier, owner_disabled], invalid_grant, kept]
+  - [browser, resume, [code_used, registration_retired], invalid_grant, kept]
+  - [browser, replace, [code_expired, generation_changed], invalid_grant, failed]
+  - [device_code, replace, [code_expired, generation_changed], expired_token, failed]
+  - [device_code, register, [], null, completed]
+# [일어난 일, 의도, 이전 요청 상태, 다음 요청 상태]
+before_exchange:
+  - [device_revoked, register, approved, failed]
+  - [device_revoked, replace, approved, failed]
+  - [device_revoked, replace, bound, bound]
+  - [device_revoked, resume, approved, approved]
+  - [account_disabled, register, approved, failed]
+  - [account_disabled, replace, bound, failed]
+  - [account_disabled, resume, approved, failed]
+  - [account_disabled, replace, completed, completed]
+# [관측 뒤 지난 초(음수는 서버보다 앞섬), ready, prepare 결과]
+preflight:
+  - [0, true, accepted]
+  - [59.9, true, accepted]
+  - [60, true, preflight_stale]
+  - [-5, true, accepted]
+  - [-5.1, true, preflight_stale]
+  - [10, false, preflight_not_ready]
+# [요청을 받은 뒤 지난 초, 승인할 수 있음]. 받아 둔 점검은 요청 기한까지 인정한다.
+approval_window:
+  - [61, true]
+  - [299.9, true]
+  - [300, false]
+# [이전 등록이 같은 PC인가, 해제 시점(승인 기준, null은 해제되지 않음), S12의 replaces, 이전 PC를 끄라는 안내]
+replaced_device:
+  - [false, null, other_device, true]
+  - [true, null, same_device, false]
+  - [false, before, disconnected, false]
+  - [true, before, disconnected, false]
+  - [false, after, other_device, true]  # 교환이 이전 등록을 폐기한 뒤에도 같은 값
+  - [true, after, same_device, false]
+# [로그인 방식, 요청 뒤 승인까지 지난 초, 승인한 요청의 기한(요청 기준 초)]
+approved_deadline:
+  - [browser, 10, 70]
+  - [browser, 270, 300]
+  - [device_code, 10, 300]
+# [요청 기한이 지난 요청의 상태, 조회 결과]
+read_after_deadline:
+  - [prepared, PAIRING_EXPIRED]
+  - [bound, PAIRING_EXPIRED]
+  - [approved, failed]
+  - [completed, by_after_exchange]
+  - [canceled, cancelled]
+  - [failed, failed]
+# [교환 뒤 지난 초, 함께 성립한 조건, S12의 phase]
+after_exchange:
+  - [0, [], connecting]
+  - [59.9, [], connecting]
+  - [60, [], reconnect_required]
+  - [61, [hello_accepted_since_exchange], activated]  # 늦게 연결돼도 완료로 바뀜
+  - [5, [hello_incompatible], update_required]
+  - [90, [hello_incompatible], update_required]
+  - [5, [registration_retired], disconnected]
+  - [90, [registration_retired, hello_accepted_since_exchange], disconnected]
+# [최근 60초 안의 코드 입력이 지난 초 목록, 응답, Retry-After 초]
+user_code_attempts:
+  - [[50, 40, 30, 20], 200, null]
+  - [[50, 40, 30, 20, 10], RATE_LIMITED, 10]
+  - [[60, 40, 30, 20, 10], 200, null]
+# [상태, 해제 응답, 이 세대의 신규 쓰기 허용, 점유·증거 보존, 해제 감사 증가]
+web_disconnect:
+  - [active, 204, false, true, 1]
+  - [offline, 204, false, true, 1]
+  - [connecting, 204, false, true, 1]
+  - [unconfirmed, 204, false, true, 1]
+  - [update_required, 204, false, true, 1]
+  - [reconnect_required, 204, false, true, 1]
+  - [repeat, 204, false, true, 0]
+  - [later_generation, STALE_GENERATION, false, true, 0]
+  - [other_owner, WRONG_OWNER, true, true, 0]
+# [생존 시각 뒤 지난 초 또는 null, 명시 종료, 자격 유효, 호환, 화면 연결 상태]. null은 첫 협상 전이다.
+connection_state:
+  - [0, false, true, true, connected]
+  - [44.9, false, true, true, connected]
+  - [45, false, true, true, unconfirmed]
+  - [89.9, false, true, true, unconfirmed]
+  - [90, false, true, true, offline]
+  - [null, false, true, true, unconfirmed]
+  - [10, true, true, true, offline]
+  - [10, false, false, true, reconnect_required]
+  - [10, false, true, false, update_required]
+  - [10, false, false, false, reconnect_required]
+  - [90, true, true, false, update_required]
+# [현재 세션 시작 뒤 지난 초, 마지막 신호 뒤 지난 초, 정상 종료 뒤 지난 초, lastSeenAt 뒤 지난 초, 연결 상태]. 새 협상은 정상 종료를 지운다.
+last_heard:
+  - [0, null, null, 0, connected]  # 첫 협상
+  - [0, 3600, null, 0, connected]  # 오래 껐다 켬
+  - [0, 50, null, 0, connected]  # 짧은 끊김 뒤 재협상
+  - [600, 5, null, 5, connected]
+  - [44.9, null, null, 44.9, connected]
+  - [45, null, null, 45, unconfirmed]  # 협상 뒤 신호가 없음
+  - [90, 200, null, 90, offline]
+  - [600, 10, 5, 10, offline]
+  - [600, 5, 10, 5, connected]  # 정상 종료 뒤 HTTPS 신호
+  - [20, null, 5, 20, offline]
+# [이전 화면 값, 새 화면 값, 알릴 변화]
+view_change:
+  - [*connected, {<<: *connected, lastSeenAt: *deadline}, false]
+  - [*connected, {<<: *connected, version: 2}, false]
+  - [*connected, {<<: *connected, slots: {<<: *slots, observedAt: *deadline}}, false]
+  - [*connected, {<<: *connected, providers: {codex: *webLogin, claude: {<<: *webLogin, checkedAt: *deadline}}}, false]
+  - [*connected, {<<: *connected, slots: {<<: *slots, used: 1}}, true]
+  - [*connected, {<<: *connected, slots: null}, true]
+  - [*connected, {<<: *connected, providers: {codex: *webLogin, claude: {<<: *webLogin, revision: 1}}}, true]
+  - [*negotiated, *connected, true]
+  - [*connected, *offline, true]
+  - [*connected, {<<: *connected, setupCompletedAt: *time}, true]
+# [일어난 일, 남는 신호]. sweep은 5초 점검이고 time_passed는 커밋 없이 시간만 지나 화면 값이 바뀐 것이다.
+view_signals:
+  - [[save_profile, sweep], [daemon.profiles_changed]]
+  - [[save_provider, sweep], [daemon.profiles_changed]]
+  - [[time_passed, sweep, sweep], [daemon.readiness_changed]]
+  - [[time_passed, save_profile, sweep], [daemon.profiles_changed]]
+  - [[save_profile, time_passed, sweep], [daemon.profiles_changed, daemon.readiness_changed]]
+  - [[report_changed, sweep], [daemon.readiness_changed]]
+# [점검 뒤 지난 초, 대몬의 ready, 화면 상태]
+isolation_state:
+  - [0, true, ready]
+  - [59.9, true, ready]
+  - [60, true, unknown]
+  - [10, false, not_ready]
+  - [60, false, unknown]
+  - [-5, true, ready]
+  - [-5.1, true, unknown]
+# [검토 허용 설정, 연결, 실행 기본 저장, 검토 기본 저장, 실행 지원, 검토 지원, 이전 완료 기록, 완료 기록]
+setup_completed:
+  - [true, connected, true, true, true, true, false, true]
+  - [true, connected, true, false, true, true, false, false]
+  - [true, connected, true, true, true, false, false, false]
+  - [true, offline, true, true, true, true, false, false]
+  - [true, offline, true, true, false, false, true, true]
+  - [false, connected, true, false, true, false, false, true]
+  - [false, connected, false, true, true, true, false, false]
+# [대몬의 모델 보고, 화면 후보]. 네 단계 밖의 강도는 무시하고 남는 강도가 없으면 후보에서 뺀다.
+model_report:
+  - [{id: a, roles: [exec, review], efforts: [max, xhigh, low], default_effort: low}, {id: a, roles: [tc, review], efforts: [low, xhigh], defaultEffort: low}]
+  - [{id: a, roles: [exec], efforts: [high], default_effort: max}, {id: a, roles: [tc], efforts: [high], defaultEffort: null}]
+  - [{id: a, roles: [review], efforts: [medium]}, {id: a, roles: [review], efforts: [medium], defaultEffort: null}]
+  - [{id: a, roles: [exec], efforts: [max]}, null]
+  - [{id: a, roles: [exec], efforts: []}, null]
+  - [{id: a, roles: [], efforts: [low]}, null]
+# [선택 역할, 모델, 저장 요청 강도, 결과, 접수 때 고정할 강도]
+effort_selection:
+  - [&byModel {a: {roles: [tc, review], efforts: [low, xhigh], defaultEffort: low}, b: {roles: [review], efforts: [medium], defaultEffort: null}}, tc, a, xhigh, saved, xhigh]
+  - [*byModel, tc, a, null, saved, low]
+  - [*byModel, tc, a, high, INVALID_EFFORT, null]
+  - [*byModel, tc, a, max, INVALID_PAYLOAD, null]
+  - [*byModel, review, b, medium, saved, medium]
+  - [*byModel, review, b, null, INVALID_EFFORT, null]
+  - [*byModel, tc, b, medium, INVALID_MODEL, null]
+  - [*byModel, tc, c, low, INVALID_MODEL, null]
+# [모델 보고, 관측 유효 여부, 상태, 화면 후보]
+web_models:
+  - [[b, a], true, connected, [b, a]]
+  - [[], true, connected, []]
+  - [[a], false, connected, []]
+  - [[a], true, login_required, []]
+  - [[a], true, reconnect_required, []]
+  - [[a], true, update_required, []]
+  - [[a], true, disabled, []]
+  - [[a], true, missing, []]
+  - [[a], true, offline, []]
+
+# [정상 관측에서 달라진 입력, tcExecution.state, reason, 웹에서 환경 조건 통과]
+# slot은 [used, total]이다. 전체 사용 수는 다른 서비스의 작업도 포함하므로 두 프로바이더의 합과 다를 수 있다.
+web_tc_execution:
+  - [{}, ready, null, true]
+  - [{connection: none}, blocked, not_connected, false]
+  - [{connection: unconfirmed, pairing: true}, blocked, pairing_pending, false]
+  - [{connection: reconnect_required}, blocked, reconnect_required, false]
+  - [{connection: disconnected}, blocked, disconnected, false]
+  - [{connection: unconfirmed}, blocked, unconfirmed, false]
+  - [{connection: offline, pc: [2, 2]}, blocked, offline, false]
+  - [{connection: update_required}, blocked, update_required, false]
+  - [{isolation: not_ready, login: login_required}, blocked, isolation_not_ready, false]
+  - [{isolation: unknown}, blocked, isolation_unknown, false]
+  - [{builtinUnset: true}, blocked, tc_unset, false]
+  - [{explicit: true, builtinUnset: true, provider: claude}, ready, null, true]
+  - [{enabled: false}, blocked, provider_disabled, false]
+  - [{installation: missing}, blocked, provider_not_installed, false]
+  - [{installation: unknown}, blocked, tc_unknown, false]
+  - [{probeFresh: false}, blocked, tc_unknown, false]
+  - [{login: unknown}, blocked, tc_unknown, false]
+  - [{login: login_required, modelListed: false}, blocked, login_required, false]
+  - [{role: unsupported}, blocked, role_unsupported, false]
+  - [{role: unknown}, blocked, tc_unknown, false]
+  - [{login: login_required, role: unknown}, blocked, login_required, false]
+  - [{login: unknown, role: unknown}, blocked, tc_unknown, false]
+  - [{installation: missing, login: unknown, role: unknown}, blocked, provider_not_installed, false]
+  - [{modelListed: false}, blocked, model_unavailable, false]
+  - [{effortSupported: false}, blocked, effort_unsupported, false]
+  - [{review: role_unsupported}, ready, null, true]
+  - [{pc: [2, 2], codex: [1, 1]}, wait, slot, true]
+  - [{pc: [2, 2]}, wait, slot, true]
+  - [{pc: [1, 2], codex: [1, 1]}, wait, slot, true]
+  - [{pc: [1, 2], claude: [1, 1]}, ready, null, true]
+  - [{provider: claude, pc: [1, 2], claude: [1, 1]}, wait, slot, true]
+  - [{pc: null, codex: null}, ready, null, true]
+  - [{person_limit: true}, wait, person_limit, true]
+  - [{exclusive: true, person_limit: true}, wait, exclusive, true]
+  - [{cleanup: true, exclusive: true}, wait, cleanup, true]
+  - [{web: offline}, ready, null, false]
+  - [{web: resync, pc: [2, 2]}, wait, slot, false]
+  - [{webSilence: 9}, ready, null, true]
+  - [{webSilence: 10}, ready, null, false]
+
+# [대몬의 installed, version, login, exec의 ready, review의 ready, [설치, 로그인, 실행 역할, 검토 역할], 다른 조건이 맞을 때의 실행 판정 사유]
+provider_report:
+  - [true, '1.2.3', authenticated, true, true, [installed, authenticated, ready, ready], null]
+  - [true, '1.2.3', authenticated, true, false, [installed, authenticated, ready, unsupported], null]
+  - [true, '1.2.3', authenticated, false, true, [installed, authenticated, unsupported, ready], role_unsupported]
+  - [true, '1.2.3', authenticated, null, true, [installed, authenticated, unknown, ready], tc_unknown]  # 역할을 보고하지 않음
+  - [true, '1.2.3', expired, false, false, [installed, login_required, unknown, unknown], login_required]
+  - [true, '1.2.3', signed_out, true, true, [installed, login_required, ready, ready], login_required]
+  - [true, '1.2.3', unknown, false, false, [installed, unknown, unknown, unknown], tc_unknown]
+  - [false, null, signed_out, false, false, [missing, unknown, unknown, unknown], provider_not_installed]
+  - [true, null, authenticated, true, true, [unknown, unknown, unknown, unknown], tc_unknown]
+
+# 웹에서 개인 설정을 변경할 때의 조건과 결과
+profile_write:
+  - [{}, saved]
+  - [{writer: admin_other}, NOT_FOUND]
+  - [{writer: daemon}, WRONG_OWNER]
+  - [{writer: author}, WRONG_OWNER]
+  - [{wrong_generation: true}, STALE_GENERATION]
+  - [{replay: true, stale: true}, replay]
+  - [{replay: true, changed: true}, REQUEST_CHANGED]
+  - [{stale: true}, STALE_REVISION]
+  - [{other_profile_saved: true}, saved]
+  - [{connected: false}, NOT_CONNECTED]
+  - [{compatible: false}, UPDATE_REQUIRED]
+  - [{name_taken: true}, PROFILE_NAME_TAKEN]
+  - [{operation: archive, kind: tc_default}, BUILTIN_PROFILE]
+  - [{operation: archive, kind: review_default}, BUILTIN_PROFILE]
+  - [{operation: archive, pinned: true}, archived]
+  - [{operation: disable, pinned: true}, PROVIDER_IN_USE]
+  - [{operation: disable}, disabled]
+  - [{enabled: false}, PROVIDER_DISABLED]
+  - [{installed: false}, PROVIDER_NOT_INSTALLED]
+  - [{login: false}, LOGIN_REQUIRED]
+  - [{probeFresh: false}, LOGIN_REQUIRED]
+  - [{model: false}, INVALID_MODEL]
+  - [{kind: tc_default, model: false}, INVALID_MODEL]
+  - [{kind: review_default, model: false}, INVALID_MODEL]
+  - [{kind: tc_default, wrong_shape: true}, INVALID_PAYLOAD]
+  - [{kind: custom, wrong_shape: true}, INVALID_PAYLOAD]
+  - [{effort: false}, INVALID_EFFORT]
+# [경로의 프로바이더, 이 구독을 참조 중인 상태, 요청 결과]
+provider_switch:
+  - [other, [], NOT_FOUND]
+  - [claude, [batch_unresolved], PROVIDER_IN_USE]
+  - [codex, [waiting], PROVIDER_IN_USE]
+  - [claude, [assigned], PROVIDER_IN_USE]
+  - [claude, [running], PROVIDER_IN_USE]
+  - [codex, [pending_review], PROVIDER_IN_USE]
+  - [claude, [reviewing], PROVIDER_IN_USE]
+  - [claude, [default, waiting], PROVIDER_IN_USE]
+  - [codex, [default, archived_history], disabled]
+  - [claude, [round_selection, idle_profile], disabled]
+  - [codex, [], disabled]
+# [현재 기본 역할, 웹에서 확인한 역할 또는 생략, 결과]
+web_default_confirmation:
+  - [[], null, disabled]
+  - [[tc], null, STALE_REVISION]
+  - [[review], [review], disabled]
+  - [[tc, review], [tc], STALE_REVISION]
+  - [[tc, review], [review, tc], disabled]
+  - [[], [tc], STALE_REVISION]
+# [대상, 저장 버전, 기대 버전, 새 버전 또는 오류]. 첫 저장도 동시성 검사를 한다.
+builtin_write:
+  - [tc_default, 0, 0, 1]
+  - [review_default, 0, 0, 1]
+  - [tc_default, 1, 0, STALE_REVISION]
+  - [review_default, 2, 2, 3]
+  - [custom, 2, 1, STALE_REVISION]
+  - [custom, 1, 1, 2]
+# [끄려는 프로바이더, 실행 기본의 저장값, 검토 기본의 저장값, 끄기 확인 역할]
+web_builtin_impact:
+  - [claude, null, null, []]
+  - [codex, codex, claude, [tc]]
+  - [claude, claude, claude, [tc, review]]
+  - [codex, claude, codex, [review]]
+# [현재 후보, 저장한 모델, 판정]
+web_model_membership:
+  - [[a, b], a, ready]
+  - [[b], a, model_unavailable]
+  - [[], a, model_unavailable]

@@ -36,6 +36,18 @@ class AccountState(AccountSummary):
 
 
 @dataclass(frozen=True, slots=True)
+class ProfileRecord:
+    profile_id: UUID
+    kind: Literal['tc_default', 'review_default', 'custom']
+    name: str
+    revision: int
+    provider: str | None
+    model: str | None
+    effort: str | None
+    memo: str
+
+
+@dataclass(frozen=True, slots=True)
 class SessionIdentity:
     account_id: UUID
     session_id: UUID
