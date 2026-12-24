@@ -143,7 +143,7 @@ export function Picker({
                       <TableCell className="border-b whitespace-normal">
                         <div className="flex min-h-[26px] min-w-0 flex-col justify-center">
                           <div className="min-w-0">
-                            <span className="muted mr-1 font-mono text-xs leading-4">{tc.key}</span>
+                            <span className="muted font-mono text-xs leading-4 whitespace-nowrap">{tc.key}</span>{' '}
                             <span className="text-sm leading-5 font-medium">{tc.name}</span>
                           </div>
                           {included?.has(tc.tcId) && (
