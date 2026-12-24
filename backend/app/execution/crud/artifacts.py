@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, select, text
 
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, Evidence
@@ -94,6 +94,27 @@ async def evidence_for_run(db: AsyncSession, run_id: UUID) -> dict[str, Evidence
 
 async def evidence_key(db: AsyncSession, evidence_id: UUID) -> str | None:
     return await db.scalar(select(Evidence.object_key).where(Evidence.id == evidence_id))
+
+
+async def evidence_original(db: AsyncSession, run_id: UUID, evidence_id: UUID) -> Row | None:
+    """A registered evidence row with the project of its run and the job specification listing its name."""
+    query = (
+        select(
+            Evidence.artifact_id,
+            Evidence.object_key,
+            Evidence.bytes,
+            Evidence.sha256,
+            Round.project_id,
+            Job.spec,
+        )
+        .select_from(Evidence)
+        .join(Run, Run.id == Evidence.run_id)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .join(Job, and_(Job.run_id == Run.id, Job.role == 'tc'))
+        .where(Evidence.run_id == run_id, Evidence.id == evidence_id)
+    )
+    return (await db.execute(query)).one_or_none()
 
 
 async def insert_evidence(db: AsyncSession, row: Evidence) -> None:

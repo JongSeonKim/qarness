@@ -23,14 +23,16 @@ from backend.app.console.schema.rounds import (
     RoundOptions,
     RoundQuery,
 )
-from backend.app.console.service import rounds, run_requests
+from backend.app.console.service import evidence_download, rounds, run_requests
 from backend.app.user.security.session import (
     CurrentActor,
+    ReadActor,
     RequireOrigin,
     require_human_credential,
 )
 from backend.common.http import RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
+from backend.middleware.concurrency_limit_middleware import ExternalIoRoute
 
 router = APIRouter(dependencies=[Depends(require_human_credential)], responses=CATALOG_ERRORS)
 
@@ -53,6 +55,51 @@ async def execution_view(
     query: Annotated[RoundQuery, Query()],
 ) -> ExecutionView:
     return await rounds.view(db, actor, project_id, query)
+
+
+@router.get(
+    '/runs/{run_id}/evidence/{evidence_id}',
+    dependencies=[Depends(ExternalIoRoute())],
+    response_class=Response,
+    responses={
+        200: {
+            'description': '원본 증거 파일',
+            'content': {
+                'image/png': {'schema': {'type': 'string', 'format': 'binary'}},
+                'text/plain; charset=utf-8': {'schema': {'type': 'string', 'format': 'binary'}},
+            },
+            'headers': {
+                'Content-Disposition': {'schema': {'type': 'string'}},
+                'X-Content-Type-Options': {'schema': {'type': 'string'}},
+                'Cache-Control': {'schema': {'type': 'string'}},
+            },
+        }
+    },
+)
+async def read_evidence(
+    request: Request,
+    actor: ReadActor,
+    factory: CurrentSessionFactory,
+    run_id: UUID,
+    evidence_id: UUID,
+) -> Response:
+    file = await evidence_download.read(
+        factory,
+        actor,
+        run_id,
+        evidence_id,
+        storage_client=request.app.state.evidence_upload_client,
+        bucket=request.app.state.evidence_bucket,
+    )
+    return Response(
+        content=file.content,
+        media_type=file.content_type,
+        headers={
+            'Content-Disposition': f'attachment; filename="{file.name}"',
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store',
+        },
+    )
 
 
 @router.get('/me/requests/{key}', response_model_exclude_unset=True)

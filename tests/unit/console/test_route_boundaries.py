@@ -24,6 +24,7 @@ _HTTP_IMPORTS = {
     'backend.core.conf.settings',
     'backend.core.sut_secrets.CurrentSutResolver',
     'backend.core.system_checks.CurrentSystemContext',
+    'backend.middleware.concurrency_limit_middleware.ExternalIoRoute',
 }
 _SECURITY_PREFIX = 'backend.app.user.security.'
 _SECURITY_DEPENDENCIES = {
@@ -35,6 +36,7 @@ _SECURITY_DEPENDENCIES = {
     'session.ProjectManager',
     'session.ProjectReader',
     'session.QAReader',
+    'session.ReadActor',
     'session.RequireOrigin',
     'session.SystemReader',
     'session.UserManager',

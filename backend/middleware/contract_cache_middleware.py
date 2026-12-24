@@ -37,7 +37,8 @@ class ContractCacheMiddleware:
 
         async def send_no_store(message: Message) -> None:
             if message['type'] == 'http.response.start' and (is_v1 or ('route' in scope and message['status'] != 405)):
-                MutableHeaders(scope=message)['Cache-Control'] = 'no-store'
+                headers = MutableHeaders(scope=message)
+                headers.setdefault('Cache-Control', 'no-store')
             await send(message)
 
         await self.app(scope, receive, send_no_store)

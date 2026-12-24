@@ -1,5 +1,6 @@
 """Read a round's attempts and one run of it, as they stand in real PostgreSQL."""
 
+import hashlib
 import json
 import operator
 
@@ -469,11 +470,13 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
     status: str,
     received: str,
     outcomes: list[str],
-    files: list[str],
+    files: list[list[str]],
     expected: dict[str, Any],
 ) -> None:
     """Show the steps as soon as a result is taken, and the verdict only once it is recorded."""
     world, run_id = await _run_of(person, project, isolated_db, len(outcomes) or 2)
+    listed: dict[str, str] = {}
+    step_ids: dict[str, str] = {}
     if status != 'waiting':
         [given] = await _claim(person)
         assert (await _start(person, given))['body'] == {'granted': True}
@@ -482,16 +485,17 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
     elif received == 'invalid':
         assert (await _send(person, 'tasks.result', _ran(given, output={})))['ok'] is True
     elif received == 'valid':
-        slots = [slot for step in given['job_spec']['input']['steps'] for slot in step['artifact_ids']]
-        listed = dict(zip(slots, files, strict=False))
-        steps = [
-            _step(
-                step['step_id'],
-                outcome,
-                artifact_ids=[slot for slot in step['artifact_ids'] if slot in listed],
-            )
-            for step, outcome in zip(given['job_spec']['input']['steps'], outcomes, strict=True)
-        ]
+        spec_steps = given['job_spec']['input']['steps']
+        steps = []
+        for step, outcome, states in zip(spec_steps, outcomes, files, strict=True):
+            selected = []
+            for slot, state in zip(step['artifact_ids'], states, strict=False):
+                if state == 'unused':
+                    continue
+                listed[slot] = state
+                step_ids[slot] = step['step_id']
+                selected.append(slot)
+            steps.append(_step(step['step_id'], outcome, artifact_ids=selected))
         assert (await _send(person, 'tasks.result', _ran(given, output=_output(*steps))))['ok'] is True
         # Files are not received yet, so their states and the end that follows them are written as they will be.
         async with isolated_db.begin() as db:
@@ -506,13 +510,27 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
                     .where(result_model.Artifact.artifact_id == artifact_id)
                     .values(**values)
                 )
-            if files and status == 'recorded':
+                if state == 'registered':
+                    evidence_id = uuid4()
+                    db.add(
+                        result_model.Evidence(
+                            id=evidence_id,
+                            run_id=UUID(run_id),
+                            step_id=step_ids[artifact_id],
+                            artifact_id=artifact_id,
+                            object_key=f'evidence/{run_id}/{evidence_id}',
+                            bytes=12,
+                            sha256=hashlib.sha256(b'evidence').digest(),
+                            registered_at=person.clock[0],
+                        )
+                    )
+            if listed and status == 'recorded':
                 await db.execute(
                     update(run_model.Run).values(
                         status='recorded', verdict='PASS', reason='done', ended_at=person.clock[0]
                     )
                 )
-            if files and status == 'aborted':
+            if listed and status == 'aborted':
                 await db.execute(update(run_model.Run).values(status='aborted', ended_at=person.clock[0]))
                 db.add(run_model.Closure(run_id=UUID(run_id), at=person.clock[0], cause='model_mismatch'))
 
@@ -527,16 +545,33 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
         'observations': len(detail['observations']),
         'steps': any(with_outcome),
         'verdict': attempt['verdict'] is not None,
-    } == expected
+    } == {name: expected[name] for name in ('stepDone', 'pendingEvidence', 'observations', 'steps', 'verdict')}
     assert ('verdictReason' in detail) is expected['verdict']
     if expected['steps']:
         assert with_outcome == outcomes
-        assert [step['quarantinedCount'] for step in detail['steps']] == [
-            sum(state == 'quarantined' and slot.startswith(f's{step["stepId"]}-') for slot, state in listed.items())
-            for step in detail['steps']
+        assert [step['quarantinedCount'] for step in detail['steps']] == expected['quarantinedCount']
+        assert [step['missingCount'] for step in detail['steps']] == expected['missingCount']
+        paths = {entry['artifact_id']: entry['path'] for entry in given['job_spec']['artifacts']}
+        assert [[item['name'] for item in step['evidence']] for step in detail['steps']] == [
+            [
+                paths[slot].rsplit('/', 1)[-1]
+                for slot, state in zip(step['artifact_ids'], states, strict=False)
+                if state == 'registered'
+            ]
+            for step, states in zip(given['job_spec']['input']['steps'], files, strict=True)
         ]
+        for step in detail['steps']:
+            for item in step['evidence']:
+                assert set(item) == {'evidenceId', 'name', 'mediaType', 'registeredAt', 'bytes', 'sha256'}
+                assert item['bytes'] == 12
+                assert item['sha256'] == hashlib.sha256(b'evidence').hexdigest()
+                assert datetime.fromisoformat(item['registeredAt']) == person.clock[0]
+                assert item['mediaType'] == ('image/png' if item['name'].endswith('.png') else 'text/plain')
     else:
-        assert all(set(step) == {'stepId', 'position', 'title', 'evidence'} for step in detail['steps'])
+        assert all(
+            set(step) == {'stepId', 'position', 'title', 'evidence'} and step['evidence'] == []
+            for step in detail['steps']
+        )
 
 
 async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
@@ -567,7 +602,7 @@ async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
     attempt = detail['attempt']
     assert (attempt['status'], attempt['verdict'], attempt['stepDone']) == ('recorded', 'FAIL', 2)
     assert detail['verdictReason'] == 'The second step differs.'
-    kept = {'criteriaVersion': 1, 'quarantinedCount': 0, 'evidence': []}
+    kept = {'criteriaVersion': 1, 'quarantinedCount': 0, 'missingCount': 0, 'evidence': []}
     assert detail['steps'] == [
         {'stepId': '1', 'position': 1, 'title': 'Open', 'outcome': 'passed', 'observation': 'seen 1'}
         | {'evidenceKinds': ['presence']}

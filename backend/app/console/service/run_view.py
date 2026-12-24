@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     from backend.app.console.schema.runs import Provider, RunAbortCause, TcWaitReason
     from backend.database import AsyncSession
 
-# Registered evidence, stopping, cleanup and review are not recorded yet. Until they are, the fields that say them
-# carry the values the contract sends before that.
+# Stopping, cleanup and review are not recorded yet. Until they are, the fields that say them carry the values the
+# contract sends before that.
 _NO_CLEANUP = '정리 기록은 아직 사용할 수 없습니다.'
 _OPEN = ('waiting', 'running')
 
@@ -65,12 +65,19 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
     return shown
 
 
-def _step(step_id: str, position: int, title: str, result: runs.StepResult | None) -> Step:
+def _step(
+    step_id: str,
+    position: int,
+    title: str,
+    result: runs.StepResult | None,
+    evidence: tuple[runs.EvidenceItem, ...],
+) -> Step:
     """A step with the fields of its result only once there is one, and then only those it has."""
     said: dict[str, object] = {}
     if result is not None:
         said = {name: value for name, value in asdict(result).items() if value is not None}
-    return Step.model_validate({'step_id': step_id, 'position': position, 'title': title, 'evidence': []} | said)
+    files = [asdict(item) for item in evidence]
+    return Step.model_validate({'step_id': step_id, 'position': position, 'title': title, 'evidence': files} | said)
 
 
 async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, reading: _Reading) -> RunDetail:
@@ -84,7 +91,13 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         profiles=RunProfiles.model_validate({'tc': record.profiles['tc'], 'review': record.profiles.get('review')}),
         review_profiles=[],
         steps=[
-            _step(str(number), position, title, record.step_results.get(str(number)))
+            _step(
+                str(number),
+                position,
+                title,
+                record.step_results.get(str(number)),
+                record.step_evidence.get(str(number), ()),
+            )
             for position, (number, title) in enumerate(record.step_titles, start=1)
         ],
         observations=[Observation.model_validate(seen, from_attributes=True) for seen in record.observations],

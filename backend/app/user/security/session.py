@@ -11,7 +11,7 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.common.http import COOKIE_NAME
 from backend.core.conf import settings
 from backend.core.origin import normalized_origin
-from backend.database.db import CurrentReadSession, open_request_session
+from backend.database.db import CurrentReadSession, CurrentSessionFactory, open_request_session
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -54,6 +54,18 @@ async def _current_actor(request: Request, db: CurrentReadSession) -> Principal:
 
 
 CurrentActor = Annotated[Principal, Depends(_current_actor)]
+
+
+async def _read_actor(request: Request, db_sessions: CurrentSessionFactory) -> Principal:
+    """Authenticate a console read whose handler releases the database before external I/O."""
+    async with open_request_session(db_sessions) as db:
+        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
+    if request.method in ('GET', 'HEAD'):
+        _refuse_other_tab_user(request, actor.account.id)
+    return actor
+
+
+ReadActor = Annotated[Principal, Depends(_read_actor)]
 
 
 def _permitted(code: str, *, admin: bool = False) -> Callable[[Principal, AsyncSession], Awaitable[Principal]]:

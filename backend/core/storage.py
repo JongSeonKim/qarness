@@ -68,6 +68,15 @@ def delete_object(storage: S3Client, bucket: str, key: str) -> None:
     storage.delete_object(Bucket=bucket, Key=key)
 
 
+def get_object(storage: S3Client, bucket: str, key: str) -> bytes:
+    response = storage.get_object(Bucket=bucket, Key=key)
+    body = response['Body']
+    try:
+        return body.read()
+    finally:
+        body.close()
+
+
 def _check_evidence_marker(storage: S3Client, bucket: str, instance_id: str) -> None:
     response = storage.get_object(Bucket=bucket, Key=EVIDENCE_INSTANCE_MARKER)
     body = response['Body']

@@ -45,6 +45,7 @@ _STATUS: dict[str, int] = {
     'RATE_LIMITED': 429,
     'INTERNAL': 500,
     'UNAVAILABLE': 503,
+    'STORAGE_UNAVAILABLE': 503,
 }
 
 
