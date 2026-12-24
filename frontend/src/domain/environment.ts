@@ -118,17 +118,17 @@ const isolationCopy = {
   },
   undetermined: {
     label: '원인 확인 불가',
-    message: (pc: string) => `${pc}의 PC 점검에 실패했습니다. 실행 환경을 다시 시작하세요.`,
-    action: '점검 방법',
+    message: (pc: string) => `${pc}의 실행 환경에 문제가 있습니다. 실행 환경을 다시 시작하세요.`,
+    action: '해결 방법',
   },
   unknown: {
     label: '미확인',
-    message: (pc: string) => `${pc}의 PC 점검 결과를 확인하지 못했습니다. PC의 시계가 맞는지 확인하세요.`,
-    action: '점검 방법',
+    message: (pc: string) => `${pc}의 실행 환경 상태를 확인하지 못했습니다. PC의 시계가 맞는지 확인하세요.`,
+    action: '해결 방법',
   },
 }
 
-/** 연결된 PC의 점검이 실패했거나 확인되지 않았을 때의 안내다. */
+/** 연결된 PC의 실행 환경에 문제가 있거나 상태를 확인하지 못했을 때의 안내다. */
 export function isolationIssue(view: EnvironmentView) {
   const isolation = isolationProblem(view)
   if (!isolation) return null
@@ -349,7 +349,7 @@ function reviewWait(view: EnvironmentView) {
   return { cause, link: providerReasons.has(readiness) ? openProviders(profile) : openProfiles(profile) }
 }
 
-/** 현황 첫 줄의 새 실행 판정이다. 해결 링크는 하나만 돌려준다. PC 점검 안내는 `isolationIssue`가 맡는다. */
+/** 현황 첫 줄의 새 실행 판정이다. 해결 링크는 하나만 돌려준다. 실행 환경 상태 안내는 `isolationIssue`가 맡는다. */
 export function runVerdict(view: EnvironmentView): { text: string; link: EnvironmentLink | null } {
   const { state, reason } = view.tcExecution
   if (state === 'blocked') return blockedVerdict(reason, view)

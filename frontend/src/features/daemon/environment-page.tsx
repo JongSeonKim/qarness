@@ -113,7 +113,7 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
     ['마지막 확인', lastSeenLabel(view)],
     ['운영체제', platformLabel(view)],
     ['버전', versionLabel(view)],
-    ['PC 점검', isolationLabel(view)],
+    ['실행 환경 상태', isolationLabel(view)],
     ['TC 실행 기본 모델', tcRoleLabel(view, disconnected)],
     ['AI 검토 기본 모델', reviewRoleLabel(view, disconnected), view.reviewHeld && <ReviewHelp />],
   ]

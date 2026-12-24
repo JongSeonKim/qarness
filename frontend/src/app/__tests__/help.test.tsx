@@ -146,7 +146,7 @@ test('세션 확인이 끝나 앱 틀 안으로 바뀌어도 주제와 증상, �
   const search = await screen.findByLabelText('증상 검색')
   await input.type(search, '작업 폴더')
   await input.click(screen.getByRole('combobox', { name: '주제' }))
-  await input.click(await screen.findByRole('option', { name: 'PC 점검' }))
+  await input.click(await screen.findByRole('option', { name: '실행 환경 상태' }))
   await input.click(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' }))
   expect(await screen.findByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })).toHaveFocus()
   expect(screen.queryByRole('navigation', { name: '사이드바' })).not.toBeInTheDocument()
@@ -154,7 +154,7 @@ test('세션 확인이 끝나 앱 틀 안으로 바뀌어도 주제와 증상, �
   response.release()
   expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
   expect(await screen.findByLabelText('증상 검색')).toHaveValue('작업 폴더')
-  expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('PC 점검')
+  expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('실행 환경 상태')
   expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toHaveAttribute('aria-current', 'true')
   expect(screen.getByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })).toBeVisible()
   expect(router.state.location.hash).toBe('isolation-work_dir_unavailable')
@@ -226,12 +226,16 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   await input.clear(search)
   await input.type(search, 'isolation_not_ready')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '실행 환경 문제로 새 실행이 막혔습니다' })).toBeVisible()
 
   await input.clear(search)
   await input.type(search, '격리 공간')
   expect(screen.getByRole('status')).toHaveTextContent('6개 결과')
-  expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '실행 환경 문제로 새 실행이 막혔습니다' })).toBeVisible()
+
+  await input.clear(search)
+  await input.type(search, 'PC 점검')
+  expect(screen.getByRole('status')).toHaveTextContent('6개 결과')
 
   await input.clear(search)
   await input.type(search, '연결 요청의 기한이 지났습니다')
@@ -259,8 +263,8 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
     within(listbox)
       .getAllByRole('option')
       .map((option) => option.textContent?.trim()),
-  ).toEqual(['모든 주제', 'PC 점검', '연결', '로그인', '모델', '실행 환경 업데이트', '업데이트'])
-  await input.click(within(listbox).getByRole('option', { name: 'PC 점검' }))
+  ).toEqual(['모든 주제', '실행 환경 상태', '연결', '로그인', '모델', '실행 환경 업데이트', '업데이트'])
+  await input.click(within(listbox).getByRole('option', { name: '실행 환경 상태' }))
   expect(screen.getByRole('status')).toHaveTextContent('6개 결과')
   expect(screen.queryByRole('link', { name: '실행 환경 갱신 실패' })).not.toBeInTheDocument()
 
@@ -290,7 +294,7 @@ test('행을 고르면 주소가 바뀌고 상세 제목에 초점을 주며 고
   expect(router.state.location.hash).toBe('isolation-work_dir_unavailable')
   expect(screen.getByText('디스크 공간과 폴더 권한을 확인하세요.')).toBeVisible()
   expect(
-    screen.queryByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' }),
+    screen.queryByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' }),
   ).not.toBeInTheDocument()
   expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toHaveAttribute('aria-current', 'true')
   expect(search).toHaveValue('격리')
@@ -312,11 +316,11 @@ test('다른 화면에서 온 증상 바로가기는 검색과 주제를 풀고 
   cleanup()
 
   const isolation = renderAt('/settings/help#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' })).toHaveFocus()
   expect(isolation.router.state.location.hash).toBe('isolation')
   expect(
     screen.getByText(
-      '실행 환경은 작업 폴더, 실행 기록 저장, 실행 제어를 점검합니다. 하나라도 안 되면 새 작업을 시작하지 않습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.',
+      '실행 환경은 작업 폴더, 실행 기록 저장, 실행 제어를 확인합니다. 하나라도 안 되면 새 작업을 시작하지 않습니다. PC의 다른 파일을 막는 기능은 아닙니다.',
     ),
   ).toBeVisible()
   expect(screen.getByRole('link', { name: '실행 환경' })).toHaveAttribute('href', '/environment')
@@ -342,7 +346,7 @@ test('다른 화면에서 온 증상 바로가기는 검색과 주제를 풀고 
   cleanup()
 
   renderAt('/settings/help?reason=unknown_code#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' })).toHaveFocus()
 })
 
 test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커는 목록과 안내를 보인다', async () => {
@@ -357,7 +361,7 @@ test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커�
   expect(await screen.findByRole('status')).toHaveTextContent('20개 결과')
   const notice = screen.getByText('항목을 찾을 수 없습니다.')
   expect(notice).toHaveFocus()
-  expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '실행 환경 문제로 새 실행이 막혔습니다' })).toBeVisible()
 })
 
 test('연결 화면과 실행 환경의 도움말 링크가 실제 증상 항목을 연다', async () => {
@@ -531,14 +535,14 @@ test('아는 reason으로 들어온 뒤 isolation을 고르면 주소에 reason�
   await waitFor(() => expect(first.router.state.location.searchStr).not.toContain('reason'))
   expect(first.router.state.location.hash).toBe('isolation-ledger_unavailable')
 
-  await first.input.click(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' }))
-  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  await first.input.click(screen.getByRole('link', { name: '실행 환경 문제로 새 실행이 막혔습니다' }))
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' })).toHaveFocus()
   expect(first.router.state.location.hash).toBe('isolation')
   expect(first.router.state.location.searchStr).not.toContain('reason')
   cleanup()
 
   const reopened = renderAt('/settings/help#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' })).toHaveFocus()
   expect(reopened.router.state.location.hash).toBe('isolation')
   expect(reopened.router.state.location.searchStr).toBe('')
 })
@@ -701,11 +705,11 @@ test.each([
   ['작업 폴더', '작업 폴더를 쓸 수 없습니다', 'isolation-work_dir_unavailable'],
   ['실행 기록 저장', '실행 기록을 저장할 수 없습니다', 'isolation-ledger_unavailable'],
   ['실행 제어', '실행을 시작하거나 멈출 수 없습니다', 'isolation-process_control_unavailable'],
-  ['원인 확인 불가', 'PC 점검에 실패했습니다', 'isolation-undetermined'],
-])('PC 점검 본문의 사유 링크 %s를 누르면 그 증상이 열린다', async (label, heading, hash) => {
+  ['원인 확인 불가', '실행 환경 문제의 원인을 알 수 없습니다', 'isolation-undetermined'],
+])('실행 환경 상태 본문의 사유 링크 %s를 누르면 그 증상이 열린다', async (label, heading, hash) => {
   anonymous()
   const { input, router } = renderAt('/settings/help#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' })).toHaveFocus()
   await input.click(screen.getByRole('link', { name: label }))
   expect(await screen.findByRole('heading', { level: 3, name: heading })).toHaveFocus()
   expect(router.state.location.hash).toBe(hash)
@@ -718,7 +722,7 @@ test('주소 앵커가 바뀐 뒤 브라우저가 초점을 지우고 hashchange
   await act(async () => {
     await router.navigate({ hash: 'isolation' })
   })
-  const isolation = await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })
+  const isolation = await screen.findByRole('heading', { level: 3, name: '실행 환경 문제로 새 실행이 막혔습니다' })
   expect(isolation).toHaveFocus()
   act(() => {
     isolation.blur()
