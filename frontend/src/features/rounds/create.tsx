@@ -20,7 +20,7 @@ import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CreateRunDialog } from './create-run-dialog'
 import { Picker } from './picker'
-import { Reason } from './run-parts'
+import { ProfileOptions, Reason } from './run-parts'
 import { newRunRequest, rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
 import {
   builtinValue,
@@ -29,10 +29,7 @@ import {
   hasOtherProfile,
   otherProfileHint,
   profileBlock,
-  profileSummary,
-  runProfiles,
   type SeenProfile,
-  usable,
   waitSentence,
 } from './run-rules'
 import { Failure, Loading, Refusal, type Scope } from './screen'
@@ -546,15 +543,7 @@ function RoundForm({
                       삭제된 프로필
                     </SelectItem>
                   )}
-                  {runProfiles(view).map((item) => {
-                    const value = item.kind === 'tc_default' ? builtinValue : item.profileId
-                    return (
-                      <SelectItem key={value} value={value} disabled={!usable(item) && value !== profile}>
-                        {profileSummary(item)}
-                        {!usable(item) && ' · 사용할 수 없음'}
-                      </SelectItem>
-                    )
-                  })}
+                  <ProfileOptions view={view} selected={profile} />
                 </SelectContent>
               </Select>
             </SelectField>

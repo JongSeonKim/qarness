@@ -17,7 +17,6 @@ import type { detail, RoundDetailRow } from '@/api/rounds'
 import type { BatchResultItem } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
-import { EnvironmentLinkView } from '@/domain/environment-link'
 import { noChange } from '@/domain/round-messages'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -72,11 +71,6 @@ export function RoundRuns({
   const [covering, setCovering] = useState(false)
   /** 폭이 좁아 상세가 목록을 덮었는지다. 이때는 전체 화면 버튼을 숨긴다. */
   const [narrowCovered, setNarrowCovered] = useState(false)
-  // 확인 창을 닫은 뒤의 처리가 그때의 화면을 보게 한다.
-  const latestCovering = useRef(covering)
-  useLayoutEffect(() => {
-    latestCovering.current = covering
-  }, [covering])
   /** 접수한 뒤 초점을 둘 TC다. 첫 시도의 이름은 다시 읽어야 누를 수 있다. */
   const accepted = useRef<string | null>(null)
   const waitingLink = useRef<string | null>(null)
@@ -97,10 +91,10 @@ export function RoundRuns({
   const attemptNo = attemptParam && /^[1-9]\d*$/.test(attemptParam) ? Number(attemptParam) : Number.NaN
   const shown = cases.find((tc) => tc.tcKey === params.tc && tc.attempts.some((item) => item.attemptNo === attemptNo))
   const shownId = shown?.tcId ?? null
-  // 확인 창을 닫은 뒤의 처리가 그때의 화면을 보게 한다.
-  const latestShown = useRef(shown)
+  // 확인 창을 닫거나 접수 결과를 받은 뒤의 처리가 그때의 화면을 보게 한다.
+  const latest = useRef({ covering, shown })
   useLayoutEffect(() => {
-    latestShown.current = shown
+    latest.current = { covering, shown }
   })
   const invalidRun = typeof params.tc === 'string' && attemptParam !== null && !shown
   const invalidKey = `${params.tc}/${attemptParam}`
@@ -148,23 +142,27 @@ export function RoundRuns({
 
   /** 새로 대기열에 들어간 TC 이름으로 초점을 옮긴다. 목록이 상세에 덮였으면 상세 제목으로 옮긴다. */
   function focusAccepted(id: string) {
-    if (latestCovering.current) return panelTitle.current?.focus()
+    if (latest.current.covering) return panelTitle.current?.focus()
     const link = links.current.get(id)
     if (link) return link.focus()
     waitingLink.current = id
     heading.current?.focus()
   }
 
+  /** 접수한 TC 가운데 표에서 가장 위의 것이다. */
+  const firstAccepted = (items: BatchResultItem[]) =>
+    cases.find((tc) => items.some((item) => item.tcId === tc.tcId))?.tcId
+
   /** 상세를 연 TC가 대기열에 들어갔으면 새 시도를 읽은 뒤 그 시도를 보인다. */
   function showAccepted(items: BatchResultItem[]) {
-    const item = items.find((entry) => entry.tcId === latestShown.current?.tcId)
+    const opened = latest.current.shown
+    const item = items.find((entry) => entry.tcId === opened?.tcId)
     const attempt = item?.attemptNo
-    const target =
-      item && attempt && latestShown.current ? { tcKey: latestShown.current.tcKey, attempt: String(attempt) } : null
-    if (!item || !attempt || !target) return
+    if (!opened || !item || !attempt) return
+    const target = { tcKey: opened.tcKey, attempt: String(attempt) }
     acceptedRun.current = target
     void refresh().then((result) => {
-      const tc = latestShown.current
+      const tc = latest.current.shown
       const read = result.data?.cases?.find((entry) => entry.tcId === item.tcId)
       if (tc?.tcId !== item.tcId || !read?.attempts.some((entry) => entry.attemptNo === attempt)) {
         if (acceptedRun.current === target) acceptedRun.current = null
@@ -222,8 +220,8 @@ export function RoundRuns({
           focusNoticeFallback()
           void sendAndPresent(client, user, run.pending!, true).then((items) => {
             if (!items?.length) return
-            const order = cases.map((tc) => tc.tcId).filter((id) => items.some((item) => item.tcId === id))
-            if (order[0]) focusAccepted(order[0])
+            const first = firstAccepted(items)
+            if (first) focusAccepted(first)
             showAccepted(items)
           })
         }
@@ -423,8 +421,7 @@ export function RoundRuns({
           refresh={refresh}
           close={() => setTargets(null)}
           accept={(items) => {
-            const order = cases.map((tc) => tc.tcId).filter((id) => items.some((item) => item.tcId === id))
-            accepted.current = order[0] ?? null
+            accepted.current = firstAccepted(items) ?? null
             showAccepted(items)
           }}
           restore={() => {
@@ -518,14 +515,7 @@ function Toolbar({
       </div>
       {reason && (
         <p id={id} role="status" className="text-muted-foreground text-xs leading-4">
-          {reason.text}
-          {suffix}
-          {reason.link && (
-            <>
-              {' '}
-              <EnvironmentLinkView link={reason.link} />
-            </>
-          )}
+          <Reason text={reason.text + suffix} link={reason.link} />
         </p>
       )}
     </div>

@@ -15,7 +15,7 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTi
 import { lockedButtonClass } from '@/ui/form'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
-import { ImpactTable, Reason } from './run-parts'
+import { ImpactTable, LoadFailed, Reason } from './run-parts'
 import { freshEnvironment, newRunRequest, presentResult, sendRun } from './run-request'
 import {
   accountBlock,
@@ -218,19 +218,13 @@ export function RunDialog({
         <ConnectionNotice id="run-dialog-connection" />
         <DialogBody>
           {failed && (
-            <p role="alert" id="run-dialog-failed">
-              최신 정보를 불러오지 못했습니다.{' '}
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  title.current?.focus()
-                  void load()
-                }}
-              >
-                다시 시도
-              </Button>
-            </p>
+            <LoadFailed
+              id="run-dialog-failed"
+              retry={() => {
+                title.current?.focus()
+                void load()
+              }}
+            />
           )}
           {!snapshot ? (
             !failed && <Loading area="options" />

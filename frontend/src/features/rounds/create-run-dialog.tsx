@@ -13,7 +13,7 @@ import { lockedButtonClass } from '@/ui/form'
 import { Switch } from '@/ui/switch'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
-import { ImpactTable, Reason } from './run-parts'
+import { ImpactTable, LoadFailed, Reason } from './run-parts'
 import { freshEnvironment } from './run-request'
 import { connectionBlock, counts, profileBlock, type SeenProfile, seenProfile } from './run-rules'
 import { Loading } from './screen'
@@ -136,19 +136,13 @@ export function CreateRunDialog({
         <ConnectionNotice id="create-run-connection" />
         <DialogBody>
           {failed && (
-            <p role="alert" id="create-run-failed">
-              최신 정보를 불러오지 못했습니다.{' '}
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  title.current?.focus()
-                  void load()
-                }}
-              >
-                다시 시도
-              </Button>
-            </p>
+            <LoadFailed
+              id="create-run-failed"
+              retry={() => {
+                title.current?.focus()
+                void load()
+              }}
+            />
           )}
           {!snapshot ? (
             !failed && <Loading area="options" />

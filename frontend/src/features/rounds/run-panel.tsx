@@ -4,10 +4,9 @@ import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { runDetail } from '@/api/rounds'
-import type { Attempt, RoundViewCase, RunDetail } from '@/api/schema.gen'
+import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
-import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
@@ -21,6 +20,7 @@ import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMar
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
+import { Reason } from './run-parts'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
 
@@ -364,7 +364,7 @@ function Body({
   return (
     <>
       <Notice detail={detail} mine={mine} />
-      {detail.attempt.verdict && <Verdict detail={detail} />}
+      <Verdict detail={detail} />
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
         <TabsList aria-label="실행 상세 보기">
           {runTabs.map((item) => (
@@ -403,20 +403,12 @@ function Body({
 
 function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
   const { attempt } = detail
-  const link = (value: Parameters<typeof EnvironmentLinkView>[0]['link'] | null) =>
-    value && (
-      <>
-        {' '}
-        <EnvironmentLinkView link={value} />
-      </>
-    )
   if (attempt.status === 'waiting') {
     const notice = waitNotice(detail, mine)
     return (
       notice && (
         <p>
-          {notice.text}
-          {link(notice.link)}
+          <Reason text={notice.text} link={notice.link} />
         </p>
       )
     )
@@ -432,8 +424,10 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
                 <ClockTime value={detail.lastSeenAt} /> 이후로 PC의 상태를 확인하지 못했습니다.{' '}
               </>
             )}
-            다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.
-            {link(mine ? helpLink('offline') : null)}
+            <Reason
+              text="다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다."
+              link={mine ? helpLink('offline') : null}
+            />
           </p>
         </Alert>
       )
@@ -459,8 +453,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
       <AlertTitle>{notice.title}</AlertTitle>
       {notice.what && <p>{notice.what}</p>}
       <p>
-        {notice.next}
-        {link(notice.link)}
+        <Reason text={notice.next} link={notice.link} />
       </p>
     </Alert>
   )
@@ -508,22 +501,6 @@ function Steps({
     return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
-  return <StepResults detail={detail} mark={mark} expanded={expanded} toggle={toggle} open={open} />
-}
-
-function StepResults({
-  detail,
-  mark,
-  expanded,
-  toggle,
-  open,
-}: {
-  detail: RunDetail
-  mark: string | null
-  expanded: Set<string>
-  toggle: (stepId: string, open: boolean) => void
-  open: (evidenceId: string) => void
-}) {
   const rowClass = 'flex min-h-9 w-full min-w-0 items-center gap-2 py-[7px] text-left'
   return (
     <ol className="flex flex-col">
@@ -546,11 +523,7 @@ function StepResults({
           return (
             <li key={step.stepId} className="border-b last:border-b-0">
               <div className={`${rowClass} pr-2 pl-[30px]`}>
-                <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
-                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
-                <span className="shrink-0">
-                  <OutcomeMark outcome={step.outcome} />
-                </span>
+                <StepHead step={step} outcome={step.outcome} />
               </div>
             </li>
           )
@@ -563,11 +536,7 @@ function StepResults({
                   className={`text-muted-foreground size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded.has(step.stepId) ? 'rotate-90' : ''}`}
                   aria-hidden="true"
                 />
-                <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
-                <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
-                <span className="shrink-0">
-                  <OutcomeMark outcome={step.outcome} />
-                </span>
+                <StepHead step={step} outcome={step.outcome} />
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="flex flex-col gap-2 px-3 pt-2 pb-3">
@@ -589,6 +558,19 @@ function StepResults({
         )
       })}
     </ol>
+  )
+}
+
+/** 결과를 받은 단계 줄의 번호, 제목, 결과다. */
+function StepHead({ step, outcome }: { step: Step; outcome: NonNullable<Step['outcome']> }) {
+  return (
+    <>
+      <span className="text-muted-foreground shrink-0 font-mono text-xs leading-4">{step.position}</span>{' '}
+      <span className="min-w-0 text-sm leading-5 font-medium">{step.title}</span>{' '}
+      <span className="shrink-0">
+        <OutcomeMark outcome={outcome} />
+      </span>
+    </>
   )
 }
 
