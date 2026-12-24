@@ -1,4 +1,4 @@
-from typing import Annotated, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 from fastapi import Depends, Header, Request
@@ -23,7 +23,7 @@ from backend.app.console.schema.daemon_pairing import Approval, DeviceCode
 from backend.app.console.schema.environment import Revoke
 from backend.app.console.schema.profile_settings import ArchiveProfile, CreateProfile, ProviderChange, UpdateProfile
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
-from backend.app.console.schema.rounds import AddCases, Batch, ReplaceAssignees, RoundCreate
+from backend.app.console.schema.rounds import AddCases, Batch, ChooseProfile, ReplaceAssignees, RoundCreate
 from backend.app.user.security.session import AuthorizedWrite, authorize_write
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
@@ -227,6 +227,22 @@ async def _request_runs(
 
 
 RequestRunsWrite = Annotated[AuthorizedWrite[tuple[Batch, str]], Depends(_request_runs)]
+
+
+async def _choose_profile(
+    request: Request,
+    factory: CurrentSessionFactory,
+    round_id: UUID,
+    role: Literal['tc', 'review'],
+    body: ChooseProfile,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[ChooseProfile, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+ChooseProfileWrite = Annotated[AuthorizedWrite[tuple[ChooseProfile, str]], Depends(_choose_profile)]
 
 
 async def _replace_assignees(

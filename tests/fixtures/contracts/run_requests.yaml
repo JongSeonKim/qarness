@@ -1,58 +1,83 @@
-# qarness-bmad 857c870 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
-# 일괄 접수의 표와 Batch 입력 사례. PC 통신 예시는 daemon-examples/에 있다.
+# qarness-bmad f3d0b4d Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# 일괄 접수의 표와 프로필 선택의 입력 사례. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
   key: &key 02020202-0202-4202-8202-020202020202
   choice: &choice {profileId: *id, revision: 1}
+  seen: &seen {tc: *choice}
   item: &item {tcId: *id, itemKey: *key, expectedAttemptNo: 0}
+  create: &create {sutVersion: v1, sutUrls: {web: 'https://sut.example'}, tcIds: []}
 # [자료형, 유효, 값]
-batch_schema:
-  - [Batch, true, {profiles: {tc: *choice}, items: [{<<: *item, profiles: {tc: null, review: *choice}}]}]
-  - [Batch, false, {profiles: {tc: {<<: *choice, ownerId: *id}}, items: [*item]}]
-  - [Batch, false, {items: [{<<: *item, profiles: {review: {<<: *choice, revision: 0}}}]}]
-  - [Batch, false, {items: [{<<: *item, profiles: {tc: {<<: *choice, model: other}}}]}]
-  - [Batch, true, {items: [*item]}]
-  - [Batch, false, {items: [*item], deviceId: *id}]
-  - [Batch, false, {items: [{<<: *item, reasoningEffort: xhigh}]}]
-  - [Batch, false, {items: [{<<: *item, model: alpha}]}]
-  - [Batch, false, {items: [*item, *item]}]
-# 2.2 실행 접수부터 검증한다. 고정 기본 A·B, 생성자의 회차 선택 C·D, 추가 프로필 C~G. null 결과는 기본 프로필의 모델을 아직 고르지 않은 상태다.
-# [입력 변경, 실행, 검토, 접수 결과]. 기본값과 다른 명시 선택도 같은 준비 검사를 한다.
+schema:
+  - [RoundCreate, true, {<<: *create, profiles: {tc: *id, review: null}}]
+  - [RoundCreate, false, {<<: *create, profiles: {tc: *choice}}]
+  - [ChooseProfile, true, {profileId: *id}]
+  - [ChooseProfile, true, {profileId: null}]
+  - [ChooseProfile, false, {}]
+  - [ChooseProfile, false, {profileId: *id, revision: 1}]
+  - [Batch, true, {expectedProfiles: {tc: *choice, review: null}, items: [*item]}]
+  - [Batch, false, {items: [*item]}]
+  - [Batch, false, {expectedProfiles: {review: *choice}, items: [*item]}]
+  - [Batch, false, {expectedProfiles: {tc: null}, items: [*item]}]
+  - [Batch, false, {expectedProfiles: {tc: {<<: *choice, revision: 0}}, items: [*item]}]
+  - [Batch, false, {expectedProfiles: {tc: {<<: *choice, model: other}}, items: [*item]}]
+  - [Batch, false, {expectedProfiles: *seen, items: [{<<: *item, profiles: {tc: *choice}}]}]
+  - [Batch, true, {expectedProfiles: *seen, items: [*item]}]
+  - [Batch, false, {expectedProfiles: *seen, items: [*item], deviceId: *id}]
+  - [Batch, false, {expectedProfiles: *seen, items: [{<<: *item, reasoningEffort: xhigh}]}]
+  - [Batch, false, {expectedProfiles: *seen, items: [{<<: *item, model: alpha}]}]
+  - [Batch, false, {expectedProfiles: *seen, items: [*item, *item]}]
+# 현재 버전은 고정 기본 A7(실행)·B4(검토), 추가 프로필 C2·D3이다.
+# [본인의 회차 선택, 창을 연 뒤의 상태, 창에서 본 값, 결과, 원장에 고정한 실행·검토]. 요청 전체를 거절하면 고정하지 않는다.
 profile_selection:
-  - [{}, C, D, accepted]
-  - [{creator: false}, A, B, accepted]
-  - [{batch: {tc: E}}, E, D, accepted]
-  - [{batch: {tc: E, review: F}, item: {review: G}}, E, G, accepted]
-  - [{batch: {tc: E}, item: {tc: null}}, A, D, accepted]
-  - [{item: {tc: G, review: null}}, G, B, accepted]
-  - [{creator: false, tc_unset: true}, null, B, PROFILE_REQUIRED]
-  - [{creator: false, review_unset: true}, A, null, accepted]
-  - [{creator: false, tc_unset: true, item: {tc: E}}, E, B, accepted]
-  - [{item: {tc: E, review: E}}, E, E, accepted]
-  - [{item: {tc: B}}, B, D, PROFILE_UNAVAILABLE]
-  - [{item: {review: A}}, C, A, PROFILE_UNAVAILABLE]
-  - [{creator: false, tc_block: model_unavailable}, A, B, MODEL_UNAVAILABLE]
-  - [{creator: false, review_block: model_unavailable}, A, B, accepted]
-  - [{creator: false, review_block: effort_unsupported}, A, B, accepted]
-  - [{creator: false, review_block: provider_disabled}, A, B, accepted]
-  - [{stale: tc}, C, D, PROFILE_CHANGED]
-  - [{archived: review}, C, D, PROFILE_UNAVAILABLE]
-  - [{foreign: tc}, C, D, PROFILE_UNAVAILABLE]
-  - [{tc_block: role_unsupported}, C, D, ROLE_UNSUPPORTED]
-  - [{tc_block: isolation_not_ready}, C, D, NOT_READY]
-  - [{tc_block: isolation_unknown}, C, D, NOT_READY]
-  - [{tc_block: login_required}, C, D, LOGIN_REQUIRED]
-  - [{tc_block: provider_disabled}, C, D, PROVIDER_DISABLED]
-  - [{tc_block: provider_not_installed}, C, D, PROVIDER_NOT_INSTALLED]
-  - [{tc_block: model_unavailable}, C, D, MODEL_UNAVAILABLE]
-  - [{tc_block: effort_unsupported}, C, D, EFFORT_UNSUPPORTED]
-  - [{tc_block: tc_unknown}, C, D, NOT_READY]
-  - [{tc_wait: slot}, C, D, accepted]
-  - [{review_block: login_required}, C, D, accepted]
-  - [{review_block: model_unavailable}, C, D, accepted]
-# 접수한 실행 7·검토 4, 변경 뒤 기본 8·5, 수동 재요청자 기본 9.
-# [사건, 사용 버전, 결과]
-# [처리한 뒤의 항목 상태, 응답 코드]
+  - [{}, {}, {tc: [A, 7]}, accepted, [A7, B4]]
+  - [{tc: C}, {}, {tc: [C, 2]}, accepted, [C2, B4]]
+  - [{tc: C, review: C}, {}, {tc: [C, 2], review: [C, 2]}, accepted, [C2, C2]]
+  - [{review: D}, {}, {tc: [A, 7], review: [D, 3]}, accepted, [A7, D3]]
+  # 창을 연 뒤 다른 탭에서 선택이나 프로필을 바꿨다.
+  - [{tc: D}, {}, {tc: [C, 2]}, PROFILE_CHANGED, null]
+  - [{}, {}, {tc: [C, 2]}, PROFILE_CHANGED, null]
+  - [{tc: C}, {revision: {C: 3}}, {tc: [C, 2]}, PROFILE_CHANGED, null]
+  - [{tc: C}, {revision: {C: 3}}, {tc: [C, 3]}, accepted, [C3, B4]]
+  - [{}, {revision: {A: 8}}, {tc: [A, 7]}, PROFILE_CHANGED, null]
+  - [{review: D}, {}, {tc: [A, 7], review: [B, 4]}, PROFILE_CHANGED, null]
+  # 보내지 않은 검토는 비교하지 않는다. 쓸 수 없는 선택이면 사본만 비운다.
+  - [{review: D}, {}, {tc: [A, 7]}, accepted, [A7, D3]]
+  - [{review: D}, {archived: [D]}, {tc: [A, 7]}, accepted, [A7, null]]
+  - [{review: D}, {archived: [D]}, {tc: [A, 7], review: [D, 3]}, PROFILE_UNAVAILABLE, null]
+  - [{tc: C}, {archived: [C]}, {tc: [C, 2]}, PROFILE_UNAVAILABLE, null]
+  - [{tc: C}, {archived: [C]}, {tc: [A, 7]}, PROFILE_UNAVAILABLE, null]
+  - [{}, {unset: [A]}, {tc: [A, 7]}, PROFILE_REQUIRED, null]
+  - [{tc: C}, {unset: [A]}, {tc: [C, 2]}, accepted, [C2, B4]]
+  - [{}, {unset: [B]}, {tc: [A, 7], review: null}, accepted, [A7, null]]
+  - [{}, {}, {tc: [A, 7], review: null}, PROFILE_CHANGED, null]
+  # 원장을 저장한 뒤에는 고정한 실행 프로필의 준비를 항목마다 본다.
+  - [{tc: C}, {tc_block: role_unsupported}, {tc: [C, 2]}, ROLE_UNSUPPORTED, [C2, B4]]
+  - [{tc: C}, {tc_block: isolation_not_ready}, {tc: [C, 2]}, NOT_READY, [C2, B4]]
+  - [{tc: C}, {tc_block: isolation_unknown}, {tc: [C, 2]}, NOT_READY, [C2, B4]]
+  - [{tc: C}, {tc_block: login_required}, {tc: [C, 2]}, LOGIN_REQUIRED, [C2, B4]]
+  - [{tc: C}, {tc_block: provider_disabled}, {tc: [C, 2]}, PROVIDER_DISABLED, [C2, B4]]
+  - [{tc: C}, {tc_block: provider_not_installed}, {tc: [C, 2]}, PROVIDER_NOT_INSTALLED, [C2, B4]]
+  - [{}, {tc_block: model_unavailable}, {tc: [A, 7]}, MODEL_UNAVAILABLE, [A7, B4]]
+  - [{tc: C}, {tc_block: effort_unsupported}, {tc: [C, 2]}, EFFORT_UNSUPPORTED, [C2, B4]]
+  - [{tc: C}, {tc_block: tc_unknown}, {tc: [C, 2]}, NOT_READY, [C2, B4]]
+  - [{tc: C}, {tc_wait: slot}, {tc: [C, 2]}, accepted, [C2, B4]]
+  - [{}, {review_block: login_required}, {tc: [A, 7], review: [B, 4]}, accepted, [A7, B4]]
+  - [{}, {review_block: model_unavailable}, {tc: [A, 7], review: [B, 4]}, accepted, [A7, B4]]
+  - [{}, {review_block: effort_unsupported}, {tc: [A, 7]}, accepted, [A7, B4]]
+  - [{}, {review_block: provider_disabled}, {tc: [A, 7]}, accepted, [A7, B4]]
+# [저장하려는 값, 걸린 조건, 결과]. saved는 행을 저장하고 cleared는 행을 지운다.
+round_choice:
+  - [custom, [], saved]
+  - [null, [], cleared]
+  - [custom, [foreign], PROFILE_UNAVAILABLE]
+  - [custom, [archived], PROFILE_UNAVAILABLE]
+  - [custom, [missing], PROFILE_UNAVAILABLE]
+  - [tc_default, [], PROFILE_UNAVAILABLE]
+  - [review_default, [], PROFILE_UNAVAILABLE]
+  - [custom, [round_finalized], ROUND_FROZEN]
+  - [null, [round_finalized], ROUND_FROZEN]
+  - [custom, [round_finalized, archived], ROUND_FROZEN]
 batch_status:
   - [[accepted], 202]
   - [[pending], 202]
@@ -89,11 +114,20 @@ batch_request:
 batch_item_order:
   - [[round_finalized, generation], round_finalized]
   - [[account_target, connection], account_target]
-  - [[attempt_changed, profile_reference], attempt_changed]
-  - [[profile_reference, generation], profile_reference]
+  - [[attempt_changed, generation], attempt_changed]
   - [[generation, connection, isolation], generation]
   - [[connection, isolation, tc_profile], connection]
   - [[isolation, tc_profile], isolation]
+# 미결 항목의 처리와 프로바이더 끄기가 겹칠 때. 먼저 커밋한 쪽은 switch(끄기)나 item(항목)이다.
+# [끄는 프로바이더를 쓰는 역할, AI 검토 보류, 먼저 커밋한 쪽, 끄기의 결과, 항목의 결과]
+batch_provider_switch:
+  - [tc, false, switch, disabled, PROVIDER_DISABLED]
+  - [tc, false, item, PROVIDER_IN_USE, accepted]
+  - [tc, true, switch, disabled, PROVIDER_DISABLED]
+  - [tc, true, item, PROVIDER_IN_USE, accepted]
+  - [review, false, switch, disabled, accepted]
+  - [review, false, item, PROVIDER_IN_USE, accepted]
+  - [review, true, item, disabled, accepted]
 # [항목별 결과, 회차 버전의 증가, 남는 신호 수]
 batch_changes:
   - [[accepted], 1, 2]

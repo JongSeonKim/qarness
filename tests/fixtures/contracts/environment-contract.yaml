@@ -1,4 +1,4 @@
-# qarness-bmad 24f993e Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
+# qarness-bmad f3d0b4d Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 title: E01 실행 환경·연결 승인·개인 프로필 웹 계약
 description: 웹이 소비하는 상태와 승인·편집 규칙이다. PC와 주고받는 메시지는 daemon-control.yaml이 맡는다.
@@ -283,8 +283,9 @@ x-request-validation:
     create_update_requires: [connected, installed, enabled, fresh_login, reported_model, supported_effort]
     retain_pinned_on: [edit, archive, model_loss, replacement, reassign]
     provider_disable:
-      # 앞의 네 값은 실행이 고정한 TC 프로필, pending_review는 그 실행의 뒤에 예정된 자동 검토의 프로필이다.
-      reject_if_referenced_by: [batch_unresolved, waiting, assigned, running, pending_review, reviewing]
+      # 앞의 세 값은 실행이 고정한 TC 프로필, pending_review는 그 실행의 뒤에 예정된 자동 검토의 프로필이다.
+      # 일괄 접수의 미결 항목은 세지 않는다. 접수할 때 같은 소유자 잠금에서 사용 여부를 다시 검사한다.
+      reject_if_referenced_by: [waiting, assigned, running, pending_review, reviewing]
       ignore_when_review_held: [pending_review]
       conflict: PROVIDER_IN_USE
       default_only: preserve_builtin_values

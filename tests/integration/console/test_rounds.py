@@ -1,11 +1,13 @@
 import asyncio
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
+import yaml
 
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -13,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.catalog.model.projects import SutTarget
 from backend.app.catalog.service import categories, projects, test_cases
-from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase
+from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase, RoundProfile
 from backend.app.execution.service import rounds
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.model.accounts import WebSession
@@ -21,11 +23,16 @@ from backend.app.user.service import accounts, add_human
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     import httpx
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
 BODY = {'sutVersion': 'v1', 'tcIds': [], 'sutUrls': {'web': 'https://example.org'}}
+_CHOICES = yaml.safe_load(
+    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/run_requests.yaml').read_text(encoding='utf-8')
+)['round_choice']
 
 
 @pytest.fixture
@@ -128,7 +135,9 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
         detail = await client.get(path + '/execution-view', params=params, headers=headers)
         assert detail.json()['canWriteRounds'] is True
         case = {'tcId': str(tc.id), 'tcKey': tc.key, 'name': 'Login', 'attempts': []}
-        assert detail.json()['rounds'] == [row | {'cases': [case], 'myProfiles': {}, 'accountTargets': ['web']}]
+        assert detail.json()['rounds'] == [
+            row | {'cases': [case], 'myProfiles': {'tc': None, 'review': None}, 'accountTargets': ['web']}
+        ]
         assert_contract_error(
             await client.get(f'{API}/projects/{other.id}/execution-view', params=params, headers=headers),
             404,
@@ -160,9 +169,6 @@ async def test_profile_selection(project: UUID, administrator: UUID, isolated_db
             )
         await accounts.archive_profile(db, administrator, added['removed'], now=datetime.now(UTC))
 
-    def ref(profile: UUID, revision: int = 1) -> dict:
-        return {'profileId': str(profile), 'revision': revision}
-
     path = f'{API}/projects/{project}'
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
@@ -171,41 +177,168 @@ async def test_profile_selection(project: UUID, administrator: UUID, isolated_db
             body = BODY if profiles is None else BODY | {'profiles': profiles}
             return await client.post(f'{path}/rounds', headers=headers | {'Idempotency-Key': key}, json=body)
 
-        review = builtins['review_default']
-        for code, profiles in [
-            ('PROFILE_UNAVAILABLE', {'tc': ref(uuid4())}),
-            ('PROFILE_UNAVAILABLE', {'tc': ref(added['removed'])}),
-            ('PROFILE_UNAVAILABLE', {'tc': ref(added['theirs'])}),
-            ('PROFILE_UNAVAILABLE', {'tc': ref(review)}),
-            ('PROFILE_CHANGED', {'review': ref(review, 2)}),
-            ('PROFILE_CHANGED', {'tc': ref(added['mine']), 'review': ref(added['mine'], 2)}),
+        review = str(builtins['review_default'])
+        mine = str(added['mine'])
+        for refused in [
+            {'tc': str(uuid4())},
+            {'tc': str(added['removed'])},
+            {'tc': str(added['theirs'])},
+            {'tc': str(builtins['tc_default'])},
+            {'review': review},
+            {'tc': mine, 'review': review},
         ]:
-            assert_contract_error(await create('rejected', profiles), 409, code)
+            assert_contract_error(await create('rejected', refused), 409, 'PROFILE_UNAVAILABLE')
         async with isolated_db() as db:
             assert not await db.scalar(text('select count(*) from qa_round'))
+        unchosen = {'tc': None, 'review': None}
         for key, profiles in [
             ('omitted', None),
             ('null', {'tc': None}),
-            ('both', {'tc': ref(added['mine']), 'review': ref(added['mine'])}),
-            ('builtin', {'review': ref(review)}),
+            ('both', {'tc': mine, 'review': mine}),
         ]:
             created = await create(key, profiles)
             assert created.status_code == 201
-            assert created.json()['myProfiles'] == (profiles or {})
+            expected = unchosen | (profiles or {})
+            assert created.json()['myProfiles'] == expected
             params = {'screen': 'S6', 'roundId': created.json()['roundId']}
-            for viewer, expected in [(administrator, profiles or {}), (other, {})]:
+            for viewer, seen in [(administrator, expected), (other, unchosen)]:
                 detail = await client.get(
                     f'{path}/execution-view', params=params, headers=await issue_session_headers(isolated_db, viewer)
                 )
-                assert detail.json()['rounds'][0]['myProfiles'] == expected
+                assert detail.json()['rounds'][0]['myProfiles'] == seen
             replayed = await client.get(f'{API}/me/requests/{key}', headers=headers)
             assert replayed.json() == created.json()
-        # Leaving a role out and sending null are different requests.
-        assert_contract_error(await create('omitted', {'tc': None}), 409, 'REQUEST_CHANGED')
-        assert (await create('empty', {})).status_code == 201
-        assert_contract_error(await create('empty', {'tc': None}), 409, 'REQUEST_CHANGED')
         listing = await client.get(f'{path}/execution-view', params={'screen': 'S4'}, headers=headers)
         assert not any('myProfiles' in item for item in listing.json()['rounds'])
+
+
+@dataclass
+class Chooser:
+    """A writer of the project who neither created the round nor is assigned to it, and their profiles."""
+
+    client: httpx.AsyncClient
+    sessions: Factory
+    user_id: UUID
+    headers: dict[str, str]
+    round_id: str
+    profiles: dict[str, str]
+
+    async def choose(self, role: str, profile: str | None, *, key: str | None = None) -> httpx.Response:
+        return await self.client.put(
+            f'{API}/rounds/{self.round_id}/my-profiles/{role}',
+            json={'profileId': profile},
+            headers=self.headers | {'Idempotency-Key': key or str(uuid4())},
+        )
+
+    async def rows(self) -> set[tuple[UUID, str, str]]:
+        async with self.sessions() as db:
+            return {(row.owner_id, row.role, str(row.profile_id)) for row in await db.scalars(select(RoundProfile))}
+
+    async def footprint(self) -> tuple[object, ...]:
+        """What a change to the round itself would move."""
+        async with self.sessions() as db:
+            row = await db.get_one(Round, UUID(self.round_id))
+            return (
+                row.version,
+                row.last_activity_at,
+                await db.scalar(text('select count(*) from change')),
+                await db.scalar(text('select count(*) from audit')),
+            )
+
+
+@pytest.fixture
+async def chooser(project: UUID, administrator: UUID, isolated_db: Factory) -> AsyncGenerator[Chooser]:
+    """A round of the administrator, seen by another person who may write."""
+    async with isolated_db.begin() as db:
+        user = await add_human(db, email='writer@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=user, project_id=project))
+        profiles = {}
+        for name, owner in [('custom', user), ('kept', user), ('archived', user), ('foreign', administrator)]:
+            profiles[name] = str(
+                await accounts.add_profile(db, owner, name=name, provider='codex', model='alpha', effort=None, memo='')
+            )
+        await accounts.archive_profile(db, user, UUID(profiles['archived']), now=datetime.now(UTC))
+        for item in await accounts.list_profiles(db, user):
+            if item.kind != 'custom':
+                profiles[item.kind] = str(item.profile_id)
+    profiles['missing'] = str(uuid4())
+    async with client_for_console() as client:
+        created = await client.post(
+            f'{API}/projects/{project}/rounds',
+            headers=await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'round'},
+            json=BODY,
+        )
+        assert created.status_code == 201, created.text
+        headers = await issue_session_headers(isolated_db, user)
+        yield Chooser(client, isolated_db, user, headers, created.json()['roundId'], profiles)
+
+
+@pytest.mark.parametrize(('value', 'faults', 'outcome'), _CHOICES)
+async def test_round_choice(chooser: Chooser, value: str | None, faults: list[str], outcome: str) -> None:
+    """Store only one's own live added profile, without changing anything about the round itself."""
+    role = 'review' if value == 'review_default' else 'tc'
+    assert (await chooser.choose(role, chooser.profiles['kept'])).status_code == 200
+    fault = next((name for name in faults if name != 'round_finalized'), None)
+    profile = None if value is None else chooser.profiles[fault or value]
+    if 'round_finalized' in faults:
+        async with chooser.sessions.begin() as db:
+            await db.execute(update(Round).values(status='finalized'))
+    before = await chooser.footprint()
+
+    response = await chooser.choose(role, profile, key='choice')
+
+    looked_up = await chooser.client.get(f'{API}/me/requests/choice', headers=chooser.headers)
+    assert await chooser.footprint() == before
+    if outcome in ('saved', 'cleared'):
+        answer = {'roundId': chooser.round_id, 'role': role, 'profileId': profile}
+        assert (response.status_code, response.json()) == (200, answer)
+        assert looked_up.json() == answer
+        assert await chooser.rows() == ({(chooser.user_id, role, profile)} if profile else set())
+    else:
+        assert_contract_error(response, 409, outcome)
+        assert_contract_error(looked_up, 404, 'NOT_FOUND')
+        assert await chooser.rows() == {(chooser.user_id, role, chooser.profiles['kept'])}
+
+
+async def test_a_late_resend_does_not_undo_a_newer_choice(chooser: Chooser, project: UUID) -> None:
+    """Each role is kept on its own, the last write wins, and a key answers only the request it was used for."""
+    first, second = chooser.profiles['custom'], chooser.profiles['kept']
+    answered = await chooser.choose('tc', first, key='first')
+    assert (await chooser.choose('review', first)).status_code == 200
+    assert (await chooser.choose('tc', second)).status_code == 200
+
+    resent = await chooser.choose('tc', first, key='first')
+
+    assert (resent.status_code, resent.json()) == (200, answered.json())
+    assert await chooser.rows() == {(chooser.user_id, 'tc', second), (chooser.user_id, 'review', first)}
+    for role, profile in [('tc', second), ('review', first)]:
+        assert_contract_error(await chooser.choose(role, profile, key='first'), 409, 'REQUEST_CHANGED')
+    view = await chooser.client.get(
+        f'{API}/projects/{project}/execution-view',
+        params={'screen': 'S6', 'roundId': chooser.round_id},
+        headers=chooser.headers,
+    )
+    assert view.json()['rounds'][0]['myProfiles'] == {'tc': second, 'review': first}
+
+
+@pytest.mark.parametrize(('loss', 'status', 'code'), [('write', 403, 'SCOPE_DENIED'), ('project', 404, 'NOT_FOUND')])
+async def test_choosing_requires_write_access(chooser: Chooser, loss: str, status: int, code: str) -> None:
+    """Without write access or the project, nothing is stored."""
+    async with chooser.sessions.begin() as db:
+        if loss == 'write':
+            db.add(AccountPermission(account_id=chooser.user_id, code='console.qa.write', effect='deny'))
+        else:
+            await db.execute(delete(AccountProject).where(AccountProject.account_id == chooser.user_id))
+
+    response = await chooser.choose('tc', chooser.profiles['custom'])
+
+    assert_contract_error(response, status, code)
+    assert await chooser.rows() == set()
+
+
+async def test_only_the_two_roles_can_be_chosen(chooser: Chooser) -> None:
+    """Any other role in the path is an invalid request."""
+    assert_contract_error(await chooser.choose('judge', chooser.profiles['custom']), 422, 'INVALID_PAYLOAD')
 
 
 async def test_round_writes_replay_under_any_spelling_of_the_path(
@@ -237,24 +370,18 @@ async def test_round_writes_replay_under_any_spelling_of_the_path(
 
 
 @pytest.mark.fresh_db
-@pytest.mark.parametrize(('write', 'code'), [('edit', 'PROFILE_CHANGED'), ('archive', 'PROFILE_UNAVAILABLE')])
-async def test_profile_edit_race(
-    project: UUID, administrator: UUID, isolated_db: Factory, write: str, code: str
-) -> None:
-    """A creation that waits for a profile write is judged against what that write committed."""
+async def test_profile_removal_race(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+    """A creation that waits for a profile removal is judged against what that write committed."""
     async with isolated_db.begin() as db:
         profile = await accounts.add_profile(
             db, administrator, name='mine', provider='codex', model='alpha', effort=None, memo=''
         )
     headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'edit'}
-    body = BODY | {'profiles': {'tc': {'profileId': str(profile), 'revision': 1}}}
+    body = BODY | {'profiles': {'tc': str(profile)}}
     async with client_for_console() as client, asyncio.timeout(10):
         async with isolated_db.begin() as db:
             await accounts.lock_accounts(db, [administrator])
-            if write == 'edit':
-                await accounts.update_profile(db, administrator, profile, provider='codex', model='beta', effort=None)
-            else:
-                await accounts.archive_profile(db, administrator, profile, now=datetime.now(UTC))
+            await accounts.archive_profile(db, administrator, profile, now=datetime.now(UTC))
             pending = asyncio.create_task(client.post(f'{API}/projects/{project}/rounds', headers=headers, json=body))
             waiting = (
                 "select count(*) from pg_stat_activity where datname=current_database() and wait_event_type='Lock'"
@@ -263,7 +390,7 @@ async def test_profile_edit_race(
                 while not await watcher.scalar(text(waiting)):
                     await asyncio.sleep(0.02)
                     await watcher.rollback()
-        assert_contract_error(await pending, 409, code)
+        assert_contract_error(await pending, 409, 'PROFILE_UNAVAILABLE')
 
 
 async def test_concurrent_rounds(project: UUID, administrator: UUID, isolated_db: Factory) -> None:

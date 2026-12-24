@@ -14,7 +14,6 @@ from sqlalchemy import select, text
 from backend.app.console.model.changes import Change
 from backend.app.console.service import environment as console_environment
 from backend.app.execution.service import provider_use as run_provider_use
-from backend.app.review.service import provider_use as review_provider_use
 from backend.app.system.model import Audit
 from backend.app.system.service import replay
 from backend.app.user.model import Account, AgentProfile, DaemonOwner, DaemonRegistration
@@ -363,40 +362,6 @@ async def test_only_saved_defaults_of_the_provider_are_affected(
     assert response.status_code == 204, response.text
 
 
-@pytest.mark.parametrize(('provider', 'references', 'outcome'), _TABLES['provider_switch'])
-async def test_a_provider_that_work_still_needs_stays_on(
-    person: Person, monkeypatch: pytest.MonkeyPatch, provider: str, references: list[str], outcome: str
-) -> None:
-    """Ask the run and review services, standing in for work that does not exist yet."""
-    held = {
-        run_provider_use: {'batch_unresolved', 'waiting', 'assigned', 'running'},
-        review_provider_use: {'pending_review', 'reviewing'},
-    }
-    for service, states in held.items():
-        answer = bool(states & set(references))
-
-        async def in_use(db: AsyncSession, owner_id: UUID, name: str, *, answer: bool = answer) -> bool:  # ruff:ignore[unused-async]
-            assert (owner_id, name) == (person.owner_id, provider)
-            return answer
-
-        monkeypatch.setattr(service, 'provider_in_use', in_use)
-    await person.connect()
-    confirmed: list[str] = []
-    if 'default' in references:
-        value = {'provider': provider, 'model': 'mock-exec', 'reasoningEffort': None}
-        assert (await person.save_default('tc_default', value)).status_code == 200
-        confirmed = ['tc']
-    before = (await person.stored(), await person.recorded())
-
-    response = await person.switch(provider, 0, enabled=False, acknowledgedDefaults=confirmed)
-
-    if outcome == 'disabled':
-        assert response.status_code == 204, response.text
-        return
-    assert_contract_error(response, 404 if outcome == 'NOT_FOUND' else 409, outcome)
-    assert (await person.stored(), await person.recorded()) == before
-
-
 async def test_a_switched_off_provider_keeps_the_saved_values(person: Person) -> None:
     """Block new runs and saves for the provider while its profiles stay as they were."""
     await person.connect()
@@ -569,7 +534,7 @@ async def test_personal_settings_writes_follow_the_contract_table(
         profile_id = await _foreign_profile(person, kind)
     if operation == 'disable' and change.get('pinned'):
 
-        async def in_use(db: AsyncSession, owner_id: UUID, name: str) -> bool:  # ruff:ignore[unused-async]
+        async def in_use(*_: object, review_scheduled: bool) -> bool:  # ruff:ignore[unused-async]
             return True
 
         monkeypatch.setattr(run_provider_use, 'provider_in_use', in_use)
@@ -655,7 +620,7 @@ async def test_settings_writes_are_audited_as_the_contract_table_says(
         assert (await person.save(profile_id, 0, _SETTINGS, key='sent')).status_code == 200
     if result == 'PROVIDER_IN_USE':
 
-        async def in_use(db: AsyncSession, owner_id: UUID, name: str) -> bool:  # ruff:ignore[unused-async]
+        async def in_use(*_: object, review_scheduled: bool) -> bool:  # ruff:ignore[unused-async]
             return True
 
         monkeypatch.setattr(run_provider_use, 'provider_in_use', in_use)

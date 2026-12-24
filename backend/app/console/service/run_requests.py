@@ -1,8 +1,9 @@
 """Accept a batch of TC runs into the requester's queue.
 
-The request is first recorded with every item pending and the profiles each item chose. Each item is then accepted or
-refused in its own transaction, so a failure part way leaves the rest pending for a resend of the same request. Rows
-are locked in the order account, daemon owner, round, round case, run, catalog; the stream head is last.
+The request is first recorded with every item pending and the one profile per role that all of them run with, after
+checking that these are the profiles the person saw. Each item is then accepted or refused in its own transaction, so a
+failure part way leaves the rest pending for a resend of the same request. Rows are locked in the order account, daemon
+owner, round, round case, run, catalog; the stream head is last.
 """
 
 from collections.abc import Mapping  # ruff:ignore[typing-only-standard-library-import]
@@ -17,10 +18,9 @@ from backend.app.console.schema.rounds import (
     BatchItem,
     BatchResult,
     BatchResultItem,
-    ProfileChoices,
-    ProfileRef,
     ProfileSnapshot,
     RunProfiles,
+    StoredBatch,
 )
 from backend.app.console.service import environment, project_access
 from backend.app.execution.service import rounds, runs
@@ -48,8 +48,7 @@ _BUILTIN_KINDS: Mapping[runs.Role, Literal['tc_default', 'review_default']] = {
 @dataclass(frozen=True, slots=True)
 class _Recorded:
     request: replay.Request
-    # The requester's registration generation when the request was first recorded.
-    generation: int | None
+    stored: StoredBatch
     items: list[replay.Item]
 
 
@@ -130,8 +129,7 @@ async def _record(
             )
             if previous.request != request:
                 raise ContractFailureError('REQUEST_CHANGED')
-            generation = cast('int | None', previous.result['generation'])
-            return _Recorded(request, generation, await replay.read_items(db, request))
+            return _Recorded(request, StoredBatch.model_validate(previous.result), await replay.read_items(db, request))
 
         await user_daemon.lock_view(db, owner)
         project_id = await _project(db, actor, round_id)
@@ -144,8 +142,9 @@ async def _record(
             raise ContractFailureError('REQUEST_CHANGED')
 
         facts = await user_daemon.read_environment_facts(db, owner, now=user_daemon.now_utc())
-        generation = _generation(facts)
-        replay.save(db, request, round_id=round_id, result={'generation': generation})
+        own = await rounds.profile_choices(db, round_id, owner)
+        stored = StoredBatch(generation=_generation(facts), profiles=_profiles(body, own, facts.profiles))
+        replay.save(db, request, round_id=round_id, result=stored.model_dump(mode='json', by_alias=True))
         items = [
             replay.NewItem(
                 uuid4(), item.item_key, item.tc_id, item.model_dump(mode='json', by_alias=True, exclude_unset=True)
@@ -153,10 +152,7 @@ async def _record(
             for item in body.items
         ]
         await replay.record_items(db, request, items)
-        own = await rounds.profile_choices(db, round_id, owner)
-        for item, recorded in zip(body.items, items, strict=True):
-            await runs.save_choices(db, recorded.item_id, owner, _choices(body, item, own, facts.profiles))
-        return _Recorded(request, generation, await replay.read_items(db, request))
+        return _Recorded(request, stored, await replay.read_items(db, request))
 
 
 def _generation(facts: user_daemon.EnvironmentFacts) -> int | None:
@@ -166,51 +162,37 @@ def _generation(facts: user_daemon.EnvironmentFacts) -> int | None:
     return facts.history[0].generation
 
 
-def _sent_refs(choices: ProfileChoices | None) -> Mapping[runs.Role, ProfileRef | None]:
-    return choices.chosen() if choices is not None else {}
+def _profiles(batch: Batch, own: dict[str, UUID], profiles: tuple[user_daemon.ProfileRecord, ...]) -> RunProfiles:
+    """The profile each role runs with: the person's choice for the round, else the built-in one.
 
-
-def _choices(
-    batch: Batch,
-    item: BatchItem,
-    own: dict[str, tuple[UUID, int] | None],
-    profiles: tuple[user_daemon.ProfileRecord, ...],
-) -> dict[runs.Role, runs.Choice]:
-    """Resolve each role from the item, the batch, the person's choice for the round, then the built-in profile."""
-    levels: list[Mapping[runs.Role, ProfileRef | None]] = [
-        _sent_refs(item.profiles),
-        _sent_refs(batch.profiles),
-        {
-            cast('runs.Role', role): ProfileRef.model_validate({'profileId': ref[0], 'revision': ref[1]})
-            if ref
-            else None
-            for role, ref in own.items()
-        },
-    ]
+    The whole request is refused when these are not what the person saw. A review that was not compared is left empty
+    when its chosen profile was removed, so that a choice the confirmation does not show cannot block the run.
+    """
     live = {profile.profile_id: profile for profile in profiles}
     builtins = {profile.kind: profile for profile in profiles if profile.kind != 'custom'}
-    chosen: dict[runs.Role, runs.Choice] = {}
+    chosen: dict[runs.Role, ProfileSnapshot | None] = {}
+    removed: set[runs.Role] = set()
     for role in _ROLES:
-        ref = next((level[role] for level in levels if role in level), None)
-        if ref is None:
-            profile = builtins[_BUILTIN_KINDS[role]]
-        else:
-            profile = live.get(ref.profile_id)
-            if fault := judgement.reference_fault(
-                role,
-                kind=profile.kind if profile else None,
-                revision=profile.revision if profile else None,
-                requested=ref.revision,
-            ):
-                # The requested revision has no upper bound and may not fit its column; the fault is what is kept.
-                chosen[role] = runs.Choice(ref.profile_id, None, error=fault)
-                continue
-        assert profile is not None
-        chosen[role] = runs.Choice(profile.profile_id, profile.revision, _snapshot(profile))
-    return chosen
+        profile = live.get(own[role]) if role in own else builtins[_BUILTIN_KINDS[role]]
+        if profile is None:
+            removed.add(role)
+        chosen[role] = _snapshot(profile) if profile else None
+
+    expected = batch.expected_profiles
+    seen = {
+        role: (ref.profile_id, ref.revision) if (ref := getattr(expected, role)) else None
+        for role in _ROLES
+        if role in expected.model_fields_set
+    }
+    used = {role: (copy.profile_id, copy.revision) if copy else None for role, copy in chosen.items()}
+    if code := judgement.profile_refusal(used, removed, seen):
+        raise ContractFailureError(code)
+    tc = chosen['tc']
+    assert tc is not None  # An unset or removed execution profile is refused above.
+    return RunProfiles(tc=tc, review=chosen['review'])
 
 
-def _snapshot(profile: user_daemon.ProfileRecord) -> dict[str, object] | None:
+def _snapshot(profile: user_daemon.ProfileRecord) -> ProfileSnapshot | None:
     """The copy to keep, or nothing while a built-in profile has no model."""
     if profile.provider is None or profile.model is None:
         return None
@@ -222,7 +204,7 @@ def _snapshot(profile: user_daemon.ProfileRecord) -> dict[str, object] | None:
         provider=cast('judgement.WebProvider', profile.provider),
         requested_model=profile.model,
         reasoning_effort=cast('judgement.Effort | None', profile.effort),
-    ).model_dump(mode='json', by_alias=True)
+    )
 
 
 async def _settle(
@@ -286,33 +268,21 @@ async def _accept(
     attempt_no = runs.next_attempt(await runs.lock_latest(db, case_id), sent.expected_attempt_no)
     if attempt_no is None:
         return 'ATTEMPT_CHANGED'
-    choices = await runs.read_choices(db, item.item_id)
-    if error := next((choices[role].error for role in _ROLES if choices[role].error), None):
-        return error
-
     facts = await user_daemon.read_environment_facts(db, owner, now=now)
     generation = _generation(facts)
     if generation is None:
         return 'NOT_CONNECTED'
-    if generation != recorded.generation:
+    if generation != recorded.stored.generation:
         return 'STALE_GENERATION'
     surroundings = environment.surroundings_of(facts, now=now)
-    tc = choices['tc'].snapshot
-    requested = ProfileSnapshot.model_validate(tc) if tc is not None else None
-    saved = (
-        judgement.SavedChoice(requested.provider, requested.requested_model, requested.reasoning_effort)
-        if requested
-        else None
-    )
+    requested, review = recorded.stored.profiles.tc, recorded.stored.profiles.review
+    saved = judgement.SavedChoice(requested.provider, requested.requested_model, requested.reasoning_effort)
     if code := judgement.refusal_code(judgement.tc_execution(surroundings, saved)):
         return code
-    assert requested is not None  # An unset profile is refused above.
 
     profiles = RunProfiles(
         tc=_with_effort(requested, surroundings, 'tc'),
-        review=_with_effort(ProfileSnapshot.model_validate(review), surroundings, 'review')
-        if (review := choices['review'].snapshot) is not None
-        else None,
+        review=_with_effort(review, surroundings, 'review') if review else None,
     )
     stored = profiles.model_dump(mode='json', by_alias=True)
     effort = profiles.tc.reasoning_effort

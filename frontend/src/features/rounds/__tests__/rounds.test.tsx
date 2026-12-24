@@ -28,7 +28,13 @@ const data: RoundOptions = {
   defaultsRevision: 1,
   sutUrls: { web: 'https://example.org' },
 }
-const created: RoundCreated = { roundNo: 12, roundId: project.id, assignees: team, assigneeVersion: 1, myProfiles: {} }
+const created: RoundCreated = {
+  roundNo: 12,
+  roundId: project.id,
+  assignees: team,
+  assigneeVersion: 1,
+  myProfiles: { tc: null, review: null },
+}
 const row: RoundView = {
   ...created,
   createdByEmail: user.email,

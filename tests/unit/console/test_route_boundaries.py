@@ -73,6 +73,7 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.UpdateProfileWrite',
     'backend.app.console.api.authorized_writes.ArchiveProfileWrite',
     'backend.app.console.api.authorized_writes.ProviderChangeWrite',
+    'backend.app.console.api.authorized_writes.ChooseProfileWrite',
     'backend.app.console.api.authorized_writes.RevokeDeviceWrite',
 }
 _CONSOLE_IMPORTS = (
