@@ -394,7 +394,7 @@ test('로그인이 필요한 프로바이더는 역할을 미지원으로 적지
   expect(panel.getByRole('link', { name: '로그인 방법' })).toHaveAttribute('href', '/settings/help#login-required')
 })
 
-test('다른 탭에서 계정이 바뀐 뒤 저장하면 그 계정의 환경을 이 계정에 섞지 않는다', async () => {
+test('다른 탭에서 계정이 바뀐 뒤 저장하면 로그인 화면을 보이고 그 계정의 환경을 섞지 않는다', async () => {
   const other = { ...user, id: '9d1f4f0a-1111-4111-8111-111111111111', email: 'second@example.org' }
   saves(() => {
     server.use(http.get(endpoint('/me'), () => HttpResponse.json<CurrentUser>(other)))
@@ -405,7 +405,8 @@ test('다른 탭에서 계정이 바뀐 뒤 저장하면 그 계정의 환경을
   const panel = await sheet('결제 재현 편집')
   await input.click(panel.getByRole('button', { name: '저장' }))
 
-  await waitFor(() => expect(client.getQueryData(['daemon-environment', other.id])).toBeDefined())
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByText('남의 프로필')).not.toBeInTheDocument()
   expect(JSON.stringify(client.getQueryData(['daemon-environment', user.id]) ?? null)).not.toContain('남의 프로필')
 })
 

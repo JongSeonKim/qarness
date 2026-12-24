@@ -25,7 +25,6 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 
-import { tabUser } from '@/api/accounts'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { EnvironmentChip } from '@/app/environment-chip'
 import { ProjectProvider } from '@/app/project'
@@ -442,22 +441,13 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
                           >
                             <Link to="/account">계정 설정</Link>
                           </DropdownMenuItem>
-                          {tabUser() === user.id ? (
-                            <DropdownMenuItem
-                              className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
-                              disabled={logoutPending}
-                              onSelect={() => void endSession()}
-                            >
-                              로그아웃
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem
-                              asChild
-                              className="text-foreground h-8 px-2.5 py-0 text-sm leading-5 font-medium no-underline hover:no-underline"
-                            >
-                              <Link to="/login">다시 로그인</Link>
-                            </DropdownMenuItem>
-                          )}
+                          <DropdownMenuItem
+                            className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
+                            disabled={logoutPending}
+                            onSelect={() => void endSession()}
+                          >
+                            로그아웃
+                          </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>

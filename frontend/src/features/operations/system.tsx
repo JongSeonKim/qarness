@@ -191,10 +191,7 @@ function SystemCards({ info }: { info: SystemInfo }) {
 }
 
 function errorMessage(error: Error) {
-  if (error instanceof AccountError) {
-    if (error.code === 'FORBIDDEN') return '시스템 정보를 볼 권한이 없습니다.'
-    if (error.code === 'SESSION_EXPIRED') return '로그인 세션이 만료되었습니다.'
-  }
+  if (error instanceof AccountError && error.code === 'FORBIDDEN') return '시스템 정보를 볼 권한이 없습니다.'
   return '시스템 정보를 확인할 수 없습니다.'
 }
 

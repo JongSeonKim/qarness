@@ -151,8 +151,12 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-function show(path: string, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
-  sessionStorage.setItem('qarness-web:tab-user', member.id)
+function show(
+  path: string,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  userId = member.id,
+) {
+  sessionStorage.setItem('qarness-web:tab-user', userId)
   const router = makeRouter(createMemoryHistory({ initialEntries: [path] }))
   const input = userEvent.setup()
   const view = render(
@@ -308,7 +312,7 @@ test('다시 그려도 마지막 프로젝트를 유지하고 다른 사용자�
   const other: CurrentUser = { ...member, id: '66666666-6666-4666-8666-666666666666', email: 'other@example.org' }
   server.use(http.get(endpoint('/me'), () => HttpResponse.json(other)))
   requested.length = 0
-  const third = show('/tcs')
+  const third = show('/tcs', undefined, other.id)
   await waitForProjects(third.queryClient, other.id)
   expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
   expect(requested).toEqual([projectA.id])
@@ -487,7 +491,7 @@ test('프로젝트 목록을 불러오지 못하면 다시 시도는 목록만 �
     http.get(endpoint('/me'), () => HttpResponse.json(admin)),
     http.get(endpoint('/projects'), () => HttpResponse.json([])),
   )
-  const manager = show('/inbox')
+  const manager = show('/inbox', undefined, admin.id)
   await waitForProjects(manager.queryClient, admin.id)
   await manager.input.click(await screen.findByRole('button', { name: '프로젝트 선택' }))
   const managerMenu = await screen.findByRole('menu')
@@ -554,7 +558,7 @@ test('상단 화면 전환 목록은 사이드바와 같은 순서로 링크를 
   cleanup()
 
   server.use(http.get(endpoint('/me'), () => HttpResponse.json(admin)))
-  const second = show('/inbox')
+  const second = show('/inbox', undefined, admin.id)
   await waitForProjects(second.queryClient, admin.id)
   await second.input.click(await screen.findByRole('button', { name: '현재 위치 받은 일 · 화면 전환' }))
   const adminMenu = await screen.findByRole('menu')
