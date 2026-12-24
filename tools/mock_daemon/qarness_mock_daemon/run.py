@@ -272,10 +272,7 @@ def _reconcile_and_claim(
 
 
 def _negotiate(
-    request: Callable[[dict[str, object]], dict[str, object]],
-    registration: _Registration,
-    paths: ProfilePaths,
-    assignments: Assignments,
+    request: Callable[[dict[str, object]], dict[str, object]], registration: _Registration, paths: ProfilePaths
 ) -> str:
     scene = read_scene(paths)
     protocol_version = (
@@ -301,7 +298,6 @@ def _negotiate(
     session_id = hello_body.get('session_id')
     if not isinstance(session_id, str) or not session_id:
         raise _PermanentError('invalid_response', 'the controller hello response has no session_id')
-    _reconcile_and_claim(request, registration, session_id, paths, assignments)
     return session_id
 
 
@@ -393,24 +389,34 @@ def _run_session(
     falls_silent: Callable[[str], bool],
     pause: Callable[[float], None],
 ) -> None:
-    session_id = _negotiate(request, registration, paths, assignments)
+    session_id = _negotiate(request, registration, paths)
     heartbeat_seq = 0
-    next_heartbeat = time.monotonic()
-    next_reconcile = next_heartbeat + constants.RECONCILE_INTERVAL_SECONDS
+
+    def heartbeat() -> None:
+        nonlocal heartbeat_seq
+        scene = read_scene(paths)
+        if falls_silent(scene):
+            raise _SilenceError
+        heartbeat_seq += 1
+        payload = _request_payload(
+            op='session.heartbeat',
+            body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
+            registration=registration,
+            session_id=session_id,
+            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+        )
+        _perform(request, payload)
+
+    # The first heartbeat comes before the first claim: the controller judges readiness from heartbeats only. The
+    # connection counts as working once all of them are answered.
+    heartbeat()
+    next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
+    _reconcile_and_claim(request, registration, session_id, paths, assignments)
+    next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
+    on_acknowledged()
     while not _stopping(stop_event):
         if time.monotonic() >= next_heartbeat:
-            scene = read_scene(paths)
-            if falls_silent(scene):
-                raise _SilenceError
-            heartbeat_seq += 1
-            payload = _request_payload(
-                op='session.heartbeat',
-                body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
-                registration=registration,
-                session_id=session_id,
-                protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-            )
-            _perform(request, payload)
+            heartbeat()
             on_acknowledged()
             next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
         if time.monotonic() >= next_reconcile:

@@ -19,6 +19,8 @@ from qarness_mock_daemon.run import run
 from qarness_mock_daemon.state import load_state, profile_paths, write_scene, write_state
 
 _TOKEN = 'secret-device-token'
+# The first heartbeat comes before the first claim, so that a PC just registered can be given work at once.
+_OPENING = ['session.hello', 'session.heartbeat', 'tasks.reconcile', 'tasks.claim']
 _HELLO_SAMPLES = load_fixture('registration-browser.json')['samples']
 _HEARTBEATS = {step['id']: step for step in load_fixture('session-heartbeat.json')['steps']}
 _REFUSALS = {step['id']: step for step in load_fixture('session-refused.json')['steps']}
@@ -172,7 +174,7 @@ class RunTest(unittest.TestCase):
             with controller._lock:
                 requests_copy = list(controller.control_requests)
                 headers_copy = list(controller.control_headers)
-            self.assertEqual([p['op'] for p in requests_copy[:3]], ['session.hello', 'tasks.reconcile', 'tasks.claim'])
+            self.assertEqual([p['op'] for p in requests_copy[:4]], _OPENING)
             self.assertTrue(all(h == {'Authorization': f'Bearer {_TOKEN}'} for h in headers_copy))
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
             hello = requests_copy[0]
@@ -206,7 +208,7 @@ class RunTest(unittest.TestCase):
             with server._lock:
                 requests_copy = list(server.requests)
                 authorizations = list(server.authorizations)
-            self.assertEqual([p['op'] for p in requests_copy[:3]], ['session.hello', 'tasks.reconcile', 'tasks.claim'])
+            self.assertEqual([p['op'] for p in requests_copy[:4]], _OPENING)
             self.assertTrue(all(a == f'Bearer {_TOKEN}' for a in authorizations))
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
 
