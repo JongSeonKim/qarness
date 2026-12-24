@@ -252,6 +252,41 @@ test('만든 회차가 있으면 첫 회차 줄을 완료로 표시한다', asyn
   expect(screen.getAllByRole('img', { name: '완료' })).toHaveLength(4)
 })
 
+test('AI 검토 설명은 눌러서 열고, Esc나 바깥을 눌러 닫으면 초점이 아이콘에 돌아온다', async () => {
+  const { input } = show('/environment')
+  const icon = await screen.findByRole('button', { name: 'AI 검토 설명' })
+  const popover = () => screen.queryByRole('dialog', { name: 'AI 검토 설명' })
+  await input.hover(icon)
+  expect(popover()).not.toBeInTheDocument()
+
+  icon.focus()
+  await input.keyboard('{Enter}')
+  expect(popover()).toHaveFocus()
+  await input.tab()
+  expect(within(popover()!).getByRole('link', { name: '도움말 보기' })).toHaveFocus()
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(icon).toHaveFocus())
+
+  await input.click(icon)
+  await input.click(screen.getByRole('heading', { name: '연결 상태' }))
+  expect(popover()).not.toBeInTheDocument()
+  await waitFor(() => expect(icon).toHaveFocus())
+
+  // 다른 조작을 눌러 닫으면 초점을 빼앗지 않는다.
+  await input.click(icon)
+  await input.click(await chip('실행 환경 · 슬롯 0/2'))
+  expect(popover()).not.toBeInTheDocument()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(icon).not.toHaveFocus()
+})
+
+test('AI 검토를 제공하면 설명 아이콘을 두지 않는다', async () => {
+  view = { ...connected, reviewHeld: false }
+  show('/environment')
+  expect(await screen.findByText('AI 검토 기본 모델')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'AI 검토 설명' })).not.toBeInTheDocument()
+})
+
 test.each(['work_dir_unavailable', 'ledger_unavailable', 'process_control_unavailable', 'undetermined'] as const)(
   '점검 사유 %s의 링크는 해당 도움말 항목을 연다',
   async (reason) => {

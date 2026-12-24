@@ -89,21 +89,22 @@ describe('역할 준비와 검토 보류', () => {
         saved('review_default', { reviewReadiness: 'login_required' }),
       ],
     }
-    expect(tcRoleLabel(view)).toBe('Claude Code 로그인 필요')
-    expect(reviewRoleLabel(view)).toBe('Claude Code 로그인 필요')
+    expect(tcRoleLabel(view)).toBe('mock · Claude Code 로그인 필요')
+    expect(reviewRoleLabel(view)).toBe('mock · Claude Code 로그인 필요')
     expect(runVerdict(view).link).toMatchObject({ to: 'providers' })
   })
 
-  test('연결이 확인되지 않으면 실행 기본의 준비 여부를 말하지 않는다', () => {
-    expect(tcRoleLabel({ ...connected, connection: 'offline' })).toBe('확인할 수 없음')
+  test('서버나 PC 연결이 확인되지 않으면 고른 모델만 알리고 준비 여부를 말하지 않는다', () => {
+    expect(tcRoleLabel({ ...connected, connection: 'offline' })).toBe('mock · 확인할 수 없음')
+    expect(tcRoleLabel(connected, true)).toBe('mock · 확인할 수 없음')
   })
 
-  test('검토를 보류한 서버에서는 연결이 끊겨도 보류를 보이고 검토 대기를 말하지 않는다', () => {
-    expect(reviewRoleLabel({ ...connected, connection: 'offline' })).toBe('AI 검토 보류')
+  test('AI 검토 제공 전에는 연결이 끊겨도 제공 전임을 보이고 검토 대기를 말하지 않는다', () => {
+    expect(reviewRoleLabel({ ...connected, connection: 'offline' })).toBe('아직 제공하지 않음')
     expect(runVerdict(connected)).toEqual({ text: '실행 가능', link: null })
   })
 
-  test('검토를 보류하지 않는 서버에서 검토 기본만 준비되지 않으면 원인을 덧붙인다', () => {
+  test('AI 검토를 제공하는 서버에서 AI 검토 기본만 준비되지 않으면 원인을 덧붙인다', () => {
     expect(runVerdict(withReview('role_unsupported'))).toMatchObject({
       text: '실행 가능 · 검토 대기: Claude Code는 검토를 지원하지 않습니다',
       link: { to: 'profiles' },
@@ -111,9 +112,9 @@ describe('역할 준비와 검토 보류', () => {
     expect(runVerdict(withReview('ready'))).toEqual({ text: '실행 가능', link: null })
   })
 
-  test('검토를 보류한 서버에서는 검토 기본이 비어 있어도 보류를 보인다', () => {
+  test('AI 검토 제공 전에는 모델을 고르지 않았어도 모델 미선택을 말하지 않는다', () => {
     const view = { ...connected, profiles: [connected.profiles[0]!, unsetReview] }
-    expect(reviewRoleLabel(view)).toBe('AI 검토 보류')
+    expect(reviewRoleLabel(view)).toBe('아직 제공하지 않음')
     expect(reviewRoleLabel({ ...view, reviewHeld: false })).toBe('모델 미선택')
   })
 
@@ -127,7 +128,7 @@ describe('역할 준비와 검토 보류', () => {
       saved('review_default', { reviewReadiness: 'role_unsupported' }),
     ]
     const label = kind === 'tc_default' ? tcRoleLabel(view) : reviewRoleLabel(view)
-    expect(label).toBe(`Claude Code는 ${object} 지원하지 않습니다`)
+    expect(label).toBe(`mock · Claude Code는 ${object} 지원하지 않습니다`)
   })
 
   test('검토의 지원 상태를 확인하는 중이면 지원 상태 도움말로 연결한다', () => {
@@ -155,7 +156,7 @@ describe('홈의 실행 환경 줄', () => {
     expect(setupNote(view)).toBe('오프라인 · 실행 환경 연결을 확인하세요.')
   })
 
-  test('실행을 막는 사유가 검토 기본 미선택보다 먼저다', () => {
+  test('실행을 막는 사유가 AI 검토 기본 미선택보다 먼저다', () => {
     const view: EnvironmentView = {
       ...withReview('ready'),
       tcExecution: { state: 'blocked', reason: 'login_required' },
@@ -165,9 +166,9 @@ describe('홈의 실행 환경 줄', () => {
   })
 
   test('검토만 준비되지 않았으면 검토 사유를 적는다', () => {
-    expect(setupNote(withReview('login_required'))).toBe('검토 기본 · Claude Code 로그인 필요')
+    expect(setupNote(withReview('login_required'))).toBe('AI 검토 기본 · Claude Code 로그인 필요')
     expect(setupNote({ ...withReview('ready'), profiles: [connected.profiles[0]!, unsetReview] })).toBe(
-      '검토 기본 모델을 고르세요.',
+      'AI 검토 기본 모델을 고르세요.',
     )
   })
 })

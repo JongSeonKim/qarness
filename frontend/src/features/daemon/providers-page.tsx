@@ -219,10 +219,14 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
                 <>
                   <p>이 프로바이더의 프로필은 보존되지만 새 요청에 사용할 수 없습니다.</p>
                   {dialog.affected.includes('tc') && (
-                    <p>이 프로바이더가 실행 기본입니다. 해당 기본값을 쓰는 새 실행은 막힙니다.</p>
+                    <p>TC 실행 기본 프로필이 이 프로바이더를 씁니다. 끄면 이 프로필을 쓰는 새 TC 실행이 막힙니다.</p>
                   )}
                   {dialog.affected.includes('review') && (
-                    <p>이 프로바이더가 검토 기본입니다. 이 기본값을 쓰는 새 검토는 준비될 때까지 대기합니다.</p>
+                    <p>
+                      {view.reviewHeld
+                        ? `AI 검토 기본 프로필${dialog.affected.includes('tc') ? '도' : '이'} 이 프로바이더를 쓰지만, AI 검토는 아직 제공하지 않아 지금은 영향이 없습니다.`
+                        : 'AI 검토 기본 프로필이 이 프로바이더를 씁니다. 끄면 이 프로필을 쓰는 새 검토는 준비될 때까지 대기합니다.'}
+                    </p>
                   )}
                 </>
               )}

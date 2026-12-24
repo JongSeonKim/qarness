@@ -24,7 +24,7 @@ export const toneDotClass: Record<EnvironmentTone, string> = {
 }
 
 export const unknownValue = '확인할 수 없음'
-const reviewHeldLabel = 'AI 검토 보류'
+const defaultNames = { 실행: 'TC 실행 기본', 검토: 'AI 검토 기본' }
 const newRunBlocked = '새 실행 불가'
 
 type TcReason = NonNullable<EnvironmentView['tcExecution']['reason']>
@@ -141,7 +141,7 @@ function profileFault(
     case 'role_unsupported':
       return `${provider}는 ${roleObject[role]} 지원하지 않습니다`
     case 'model_unavailable':
-      return `${role} 기본 모델 사용 불가`
+      return `${defaultNames[role]} 모델 사용 불가`
     case 'effort_unsupported':
       return '추론 강도 미지원'
     case 'tc_unknown':
@@ -156,8 +156,9 @@ function profileFault(
  * 프로필 목록의 행에 덧붙이는 상태다. 서버의 판정만 옮기며, 연결과 점검이 확인되지 않으면 지원 여부를 말하지 않는다.
  */
 export function profileStatus(view: EnvironmentView, profile: Profile): string | null {
+  // 제공 전의 AI 검토 기본은 모델을 고르지 않았어도 할 일로 읽히지 않게 적는다.
+  if (profile.kind === 'review_default' && view.reviewHeld) return 'AI 검토는 아직 제공하지 않음'
   if (!profile.value) return '모델 미선택'
-  if (profile.kind === 'review_default' && view.reviewHeld) return reviewHeldLabel
   if (view.connection !== 'connected' || isolationProblem(view)) return null
   const execution = profile.tcExecution
   const reason =
@@ -192,30 +193,39 @@ export function profileStatus(view: EnvironmentView, profile: Profile): string |
   }
 }
 
-/** 현황의 「실행 기본」 칸이다. 연결과 점검이 확인되지 않으면 지원 여부를 말하지 않는다. */
-export function tcRoleLabel(view: EnvironmentView) {
-  if (view.connection !== 'connected' || isolationProblem(view)) return unknownValue
-  const profile = defaultProfile(view, 'tc_default')
+/** 현황의 기본 모델 칸이다. 고른 모델은 PC가 끊겨도 저장값으로 알 수 있어 앞에 두고 상태를 붙인다. */
+function modelCell(profile: Profile | undefined, state: (saved: SavedProfile) => string) {
   if (!profile) return unknownValue
   if (!profile.value) return '모델 미선택'
-  const execution = profile.tcExecution
-  if (!execution) return unknownValue
-  if (execution.state !== 'blocked') return '준비됨'
-  const fault = execution.reason ? profileFault(execution.reason, profile, '실행') : null
-  return fault ?? unknownValue
+  return `${profile.value.model} · ${state(profile)}`
 }
 
-/** 현황의 「검토 기본」 칸이다. 검토 보류는 연결 상태와 무관하게 보인다. */
-export function reviewRoleLabel(view: EnvironmentView) {
-  if (view.reviewHeld) return reviewHeldLabel
-  if (view.connection !== 'connected' || isolationProblem(view)) return unknownValue
-  const profile = defaultProfile(view, 'review_default')
-  if (!profile) return unknownValue
-  if (!profile.value) return '모델 미선택'
-  const readiness = profile.reviewReadiness
-  if (!readiness) return unknownValue
-  if (readiness === 'ready') return '준비됨'
-  return profileFault(readiness, profile, '검토') ?? unknownValue
+// 칸에는 모델 이름이 앞에 있으므로 모델 사용 불가를 짧게 적는다.
+function cellFault(reason: TcReason | ReviewReadiness, profile: Profile, role: '실행' | '검토') {
+  return reason === 'model_unavailable' ? '사용 불가' : profileFault(reason, profile, role)
+}
+
+/** 현황의 「TC 실행 기본 모델」 칸이다. 서버·PC 연결과 점검이 확인되지 않으면 지원 여부를 말하지 않는다. */
+export function tcRoleLabel(view: EnvironmentView, disconnected = false) {
+  return modelCell(defaultProfile(view, 'tc_default'), (profile) => {
+    if (disconnected || view.connection !== 'connected' || isolationProblem(view)) return unknownValue
+    const execution = profile.tcExecution
+    if (!execution) return unknownValue
+    if (execution.state !== 'blocked') return '준비됨'
+    return (execution.reason && cellFault(execution.reason, profile, '실행')) ?? unknownValue
+  })
+}
+
+/** 현황의 「AI 검토 기본 모델」 칸이다. AI 검토 제공 전이라는 안내는 연결 상태와 무관하게 보인다. */
+export function reviewRoleLabel(view: EnvironmentView, disconnected = false) {
+  if (view.reviewHeld) return '아직 제공하지 않음'
+  return modelCell(defaultProfile(view, 'review_default'), (profile) => {
+    if (disconnected || view.connection !== 'connected' || isolationProblem(view)) return unknownValue
+    const readiness = profile.reviewReadiness
+    if (!readiness) return unknownValue
+    if (readiness === 'ready') return '준비됨'
+    return cellFault(readiness, profile, '검토') ?? unknownValue
+  })
 }
 
 const providerReasons = new Set<TcReason | ReviewReadiness>([
@@ -238,9 +248,9 @@ const help = (hash: string, label = '도움말 보기'): EnvironmentLink => ({ t
 
 function effortMessage(view: EnvironmentView) {
   const value = defaultProfile(view, 'tc_default')?.value
-  if (!value) return '실행 기본의 추론 강도를 지원하지 않습니다.'
+  if (!value) return 'TC 실행 기본의 추론 강도를 지원하지 않습니다.'
   const effort = effortName(value.reasoningEffort)
-  return `실행 기본의 ${effort} 단계를 ${value.model}에서 지원하지 않습니다.`
+  return `TC 실행 기본의 ${effort} 단계를 ${value.model}에서 지원하지 않습니다.`
 }
 
 function blockedVerdict(
@@ -265,19 +275,19 @@ function blockedVerdict(
     case 'unconfirmed':
       return { text: cannot('연결 상태 확인 중'), link: help('unconfirmed') }
     case 'tc_unset':
-      return { text: '실행 기본 모델을 고르세요.', link: openProfiles(tc) }
+      return { text: 'TC 실행 기본 모델을 고르세요.', link: openProfiles(tc) }
     case 'provider_disabled':
-      return { text: cannot('실행 기본 프로필의 프로바이더 사용이 꺼져 있습니다.'), link: openProviders(tc) }
+      return { text: cannot('TC 실행 기본 프로필의 프로바이더 사용이 꺼져 있습니다.'), link: openProviders(tc) }
     case 'provider_not_installed':
-      return { text: cannot('실행 기본 프로필의 프로바이더가 설치되지 않았습니다.'), link: openProviders(tc) }
+      return { text: cannot('TC 실행 기본 프로필의 프로바이더가 설치되지 않았습니다.'), link: openProviders(tc) }
     case 'role_unsupported':
-      return { text: cannot('실행 기본 프로필의 프로바이더가 실행을 지원하지 않습니다.'), link: openProviders(tc) }
+      return { text: cannot('TC 실행 기본 프로필의 프로바이더가 실행을 지원하지 않습니다.'), link: openProviders(tc) }
     case 'login_required':
       return { text: cannot('실행 Agent 로그인 필요'), link: openProviders(tc) }
     case 'tc_unknown':
       return { text: cannot('실행 Agent 지원 상태 확인 중'), link: help('tc-unknown') }
     case 'model_unavailable':
-      return { text: '실행 기본 모델을 사용할 수 없습니다.', link: openProfiles(tc) }
+      return { text: 'TC 실행 기본 모델을 사용할 수 없습니다.', link: openProfiles(tc) }
     case 'effort_unsupported':
       return { text: effortMessage(view), link: openProfiles(tc) }
     default:
@@ -292,12 +302,12 @@ const waitCopy: Partial<Record<TcReason, string>> = {
   person_limit: '개인 실행 한도 도달 · 대기',
 }
 
-/** 검토를 보류하지 않는 서버에서 검토 기본만 준비되지 않았을 때의 원인이다. */
+/** AI 검토를 제공하는 서버에서 AI 검토 기본만 준비되지 않았을 때의 원인이다. */
 function reviewWait(view: EnvironmentView) {
   if (view.reviewHeld) return null
   const profile = defaultProfile(view, 'review_default')
   if (!profile) return null
-  if (!profile.value) return { cause: '검토 기본 모델 미선택', link: openProfiles(profile) }
+  if (!profile.value) return { cause: 'AI 검토 기본 모델 미선택', link: openProfiles(profile) }
   const readiness = profile.reviewReadiness
   if (!readiness || readiness === 'ready') return null
   const cause = profileFault(readiness, profile, '검토')
@@ -340,9 +350,9 @@ export function setupNote(view: EnvironmentView): string | null {
   if (view.tcExecution.state === 'blocked') return runVerdict(view).text
   if (complete) return null
   const review = defaultProfile(view, 'review_default')
-  if (review && !review.value && !view.reviewHeld) return '검토 기본 모델을 고르세요.'
+  if (review && !review.value && !view.reviewHeld) return 'AI 검토 기본 모델을 고르세요.'
   const wait = reviewWait(view)
-  return wait ? `검토 기본 · ${wait.cause}` : null
+  return wait ? `AI 검토 기본 · ${wait.cause}` : null
 }
 
 export function updateNotice(view: EnvironmentView) {
