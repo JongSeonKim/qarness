@@ -11,14 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.catalog.model.projects import SutTarget
 from backend.app.catalog.service import categories, projects, test_cases
-from backend.app.console.service import user_access
 from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase
 from backend.app.execution.service import rounds
 from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.model.accounts import WebSession
 from backend.app.user.service import add_human
-from backend.app.user.service.sessions import SessionIdentity
-from backend.common.exception.contract_failure import ContractFailureError
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 
 pytestmark = pytest.mark.integration
@@ -434,14 +431,8 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
         )
         if loss != 'role':
             db.add(AccountProject(account_id=user, project_id=project))
-        sid = (await db.scalars(select(WebSession.id).where(WebSession.account_id == administrator))).one()
     if loss == 'disabled':
         await issue_session_headers(isolated_db, user)
-        with pytest.raises(ContractFailureError, match=r'^LAST_ADMIN_REQUIRED$') as rejected:
-            await user_access.disable_user(
-                SessionIdentity(administrator, sid), isolated_db, administrator, uuid4(), review_dispatch_enabled=True
-            )
-        assert rejected.value.status == 409
     async with client_for_console() as client, asyncio.timeout(12):
         created = await client.post(
             f'{API}/projects/{project}/rounds', headers=admin | {'Idempotency-Key': 'start'}, json=BODY
@@ -471,9 +462,7 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
                 await db.execute(update(Round).where(Round.id == key).values(status='finalized'))
             elif loss == 'disabled':
                 disable = asyncio.create_task(
-                    user_access.disable_user(
-                        SessionIdentity(administrator, sid), isolated_db, user, uuid4(), review_dispatch_enabled=True
-                    )
+                    client.post(f'{API}/users/{user}/disable', headers=admin, json={'expectedVersion': 1})
                 )
             else:
                 change = asyncio.create_task(
@@ -489,7 +478,7 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
         else:
             assert result.status_code == 200
             if loss == 'disabled':
-                await disable
+                assert (await disable).status_code == 204
             else:
                 assert (await change).is_success
         async with isolated_db() as db:

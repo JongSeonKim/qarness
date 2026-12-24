@@ -107,6 +107,8 @@ restricted_session:
   - [GET /api/v1/console/me/password, true, 403, PASSWORD_CHANGE_REQUIRED]
   - [GET /api/v1/console/users, true, 403, PASSWORD_CHANGE_REQUIRED]
   - ["POST /api/v1/console/users/{id}/temporary-password", true, 403, PASSWORD_CHANGE_REQUIRED]
+  # qarness-bmad e971652
+  - ["POST /api/v1/console/users/{id}/disable", true, 403, PASSWORD_CHANGE_REQUIRED]
   - ["POST /api/v1/console/users/{id}/reactivate", true, 403, PASSWORD_CHANGE_REQUIRED]
   - [GET /api/v1/console/me/daemon, true, 403, PASSWORD_CHANGE_REQUIRED]
   - [POST /api/v1/console/me/author-key, true, 403, PASSWORD_CHANGE_REQUIRED]
@@ -120,3 +122,33 @@ own_password_change:
   - [admin_reset, valid, 401, SESSION_EXPIRED, false]
 temporary_use:
   - [[disable, reactivate, login], [401], 0]
+# qarness-bmad e971652: disable, disable_races
+# [행위자, 대상, 본인, 상태, 버전, 요청 버전, 미확정 회차의 담당자, 실패 지점, HTTP, 코드, 최종 버전]
+# 담당자의 null은 맡은 회차 없음, replaced는 남은 담당자나 대체자가 있음, no_candidate는 대체자가 없음이다.
+disable:
+  - [admin, user, false, active, 4, 4, null, null, 204, null, 5]
+  - [admin, admin, false, active, 4, 4, null, null, 204, null, 5]
+  - [admin, user, false, active, 4, 4, replaced, null, 204, null, 5]
+  - [admin, user, false, active, 4, 4, no_candidate, null, 409, ROUND_ASSIGNEE_REQUIRED, 4]
+  - [admin, admin, true, active, 4, 4, null, null, 403, FORBIDDEN, 4]  # 마지막 관리자도 본인이므로 여기서 거절한다
+  - [admin, admin, true, active, 4, 3, no_candidate, null, 403, FORBIDDEN, 4]
+  - [admin, user, false, disabled, 5, 5, null, null, 409, STALE_REVISION, 5]
+  - [admin, user, false, disabled, 5, 4, null, null, 409, STALE_REVISION, 5]  # 응답을 잃고 같은 요청을 다시 보냄
+  - [admin, user, false, active, 4, 3, no_candidate, null, 409, STALE_REVISION, 4]
+  - [admin, author, false, active, 4, 4, null, null, 404, NOT_FOUND, 4]
+  - [admin, daemon, false, active, 4, 4, null, null, 404, NOT_FOUND, 4]
+  - [admin, missing, false, active, 4, 4, null, null, 404, NOT_FOUND, 4]
+  - [user, user, false, active, 4, 4, null, null, 403, FORBIDDEN, 4]
+  - [restricted, user, false, active, 4, 4, null, null, 403, PASSWORD_CHANGE_REQUIRED, 4]
+  - [revoked, user, false, active, 4, 4, null, null, 401, SESSION_EXPIRED, 4]
+  - [admin, user, false, active, 4, 0, null, null, 422, INVALID_PAYLOAD, 4]
+  - [admin, user, false, active, 4, 4, null, device_registration, 503, UNAVAILABLE, 4]
+  - [admin, user, false, active, 4, 4, replaced, success_audit, 503, UNAVAILABLE, 4]
+  - [admin, user, false, active, 4, 4, null, commit, 503, UNAVAILABLE, 4]
+# 관리자 A가 B를 버전 4에서 비활성화한다. [먼저 커밋한 동작, HTTP, 코드]
+disable_races:
+  - [other_admin_disables_target, 409, STALE_REVISION]
+  - [target_password_reset, 409, STALE_REVISION]
+  - [target_changes_password, 409, STALE_REVISION]
+  - [target_disables_actor, 401, SESSION_EXPIRED]
+  - [target_demotes_actor, 403, FORBIDDEN]

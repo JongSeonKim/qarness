@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from backend.app.system.model import Audit
 from backend.app.user.model import (
@@ -801,9 +801,15 @@ async def test_next_request_of_an_ended_registration_is_stale_and_changes_nothin
             registration.retired_at = _START
             registration.retire_reason = reason
         before = await _control_records(isolated_db, administrator)
+        async with isolated_db() as db:
+            signals = await db.scalar(text('select count(*) from change'))
 
         status, answer = await control.send(steps['old-beat']['request'] | {'session_id': session_id})
 
         assert status == 200
         assert answer == steps['old-beat']['response'] | {'session_id': session_id}
         assert await _control_records(isolated_db, administrator) == before
+    # Closing the connection that was already open records nothing for the ended registration either.
+    assert await _control_records(isolated_db, administrator) == before
+    async with isolated_db() as db:
+        assert await db.scalar(text('select count(*) from change')) == signals

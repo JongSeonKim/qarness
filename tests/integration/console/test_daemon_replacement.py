@@ -14,15 +14,13 @@ import pytest
 from sqlalchemy import func, select, text
 
 from backend.app.console.model.changes import Change
-from backend.app.console.service import user_access
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
 from backend.app.system.model import Audit
 from backend.app.user.domain import daemon as daemon_domain
-from backend.app.user.model import Account, DaemonPairing, DaemonRegistration, ProviderPolicy, WebSession
+from backend.app.user.model import Account, DaemonPairing, DaemonRegistration, ProviderPolicy
 from backend.app.user.service import add_human
 from backend.app.user.service import daemon as user_daemon
-from backend.app.user.service.sessions import SessionIdentity
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 from tests.support.daemon_control import request_payload
 from tests.support.daemon_pairing import (
@@ -473,16 +471,14 @@ async def test_disconnect_is_only_for_the_owners_current_pc(
     assert [event for event, _ in await owner.audits()] == ['daemon_approved']
 
 
-async def _disable(sessions: async_sessionmaker[AsyncSession], admin_id: UUID, target: UUID) -> UUID:
-    await issue_session_headers(sessions, admin_id)
-    async with sessions() as db:
-        session_id = (await db.scalars(select(WebSession.id).where(WebSession.account_id == admin_id))).first()
-    assert session_id is not None
-    event = uuid4()
-    await user_access.disable_user(
-        SessionIdentity(admin_id, session_id), sessions, target, event, review_dispatch_enabled=True
+async def _disable(admin: Owner, target: Owner) -> UUID:
+    async with admin.sessions() as db:
+        version = (await db.get_one(Account, target.owner_id)).session_epoch
+    response = await admin.client.post(
+        f'{API}/users/{target.owner_id}/disable', headers=admin.headers, json={'expectedVersion': version}
     )
-    return event
+    assert response.status_code == 204, response.text
+    return UUID(response.headers['x-request-id'])
 
 
 async def _reactivate(person: Owner) -> None:
@@ -514,7 +510,7 @@ async def test_disabling_an_account_ends_its_pc_and_open_requests(owner: Owner, 
     assert entered.status_code == 200, entered.text
     signals = await member.signals()
 
-    event = await _disable(member.sessions, owner.owner_id, member.owner_id)
+    event = await _disable(owner, member)
 
     assert await member.retirements() == [(1, 'D2', 'account_disabled')]
     assert await member.signals() == signals + 1
@@ -548,7 +544,7 @@ async def test_disabling_an_account_after_a_disconnect_records_no_second_pc_even
     await member.connect('D2')
     assert (await member.revoke('D2', 1)).status_code == 204
 
-    event = await _disable(member.sessions, owner.owner_id, member.owner_id)
+    event = await _disable(owner, member)
 
     assert await member.retirements() == [(1, 'D2', 'revoked')]
     async with member.sessions() as db:
@@ -562,7 +558,7 @@ async def test_disabling_an_account_without_a_pc_records_one_event(owner: Owner,
     """Close the approved request, which stays closed even within its deadline after reactivation."""
     request = await member.approve('D2', 'register')
 
-    event = await _disable(member.sessions, owner.owner_id, member.owner_id)
+    event = await _disable(owner, member)
 
     async with member.sessions() as db:
         events = list(await db.scalars(select(Audit.event).where(Audit.request_id == event)))
