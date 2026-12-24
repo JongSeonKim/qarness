@@ -403,7 +403,7 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   expect(selfCells[1]).toHaveTextContent('활성')
   expect(selfCells[2]).toHaveAccessibleName('없음')
   expect(selfCells[3]).toHaveAccessibleName('없음')
-  expect(within(selfRow!).queryByRole('button', { name: /암호 재설정/ })).toBeNull()
+  expect(within(selfRow!).queryByRole('button')).toBeNull()
 
   const activeRow = table.getByRole('rowheader', { name: 'active-member@example.org' }).closest('tr')
   expect(activeRow).not.toBeNull()
@@ -414,6 +414,7 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   expect(time.tagName).toBe('TIME')
   expect(time).toHaveAttribute('dateTime', expiresAt)
   expect(within(activeRow!).getByRole('button', { name: 'active-member@example.org 암호 재설정' })).toBeVisible()
+  expect(within(activeRow!).getByRole('button', { name: 'active-member@example.org 비활성화' })).toBeVisible()
 
   const activeNoExpiryRow = table.getByRole('rowheader', { name: 'observer@example.org' }).closest('tr')
   expect(activeNoExpiryRow).not.toBeNull()
@@ -546,7 +547,6 @@ test('목록을 본 뒤 재조회가 FORBIDDEN이면 사용자 행을 치우고 
   expect(screen.getByText('접근이 필요하면 관리자에게 문의하세요.')).toBeInTheDocument()
   expect(screen.queryByText('사용자 만들기')).toBeNull()
   expect(resultDialog).toBeVisible()
-  await input.click(within(resultDialog).getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(within(resultDialog).getByRole('button', { name: '닫기' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
   expect(screen.queryByRole('table')).toBeNull()
@@ -677,7 +677,7 @@ test('사용자 만들기 요청은 이메일과 고른 프로젝트를 보내�
   expect(requests[1]).toEqual({ email: 'fresh@example.org', projectIds: ['project-b'] })
 })
 
-test('암호 재설정이 겹치면 최신 역할과 버전을 보여 주고 다시 누를 때만 새 버전으로 요청한다', async () => {
+test('암호 재설정이 겹치면 최신 역할을 보여 주고 다시 누를 때만 새 버전으로 요청한다', async () => {
   const held = holdResponse()
   const issued: TemporaryPassword = {
     userId: memberId,
@@ -735,10 +735,8 @@ test('암호 재설정이 겹치면 최신 역할과 버전을 보여 주고 다
 
   held.release()
   const stale = await dialog.findByRole('alert')
-  expect(stale).toHaveTextContent('다른 변경이 먼저 저장됐습니다. 최신 정보를 확인하고 다시 시도하세요.')
-  expect(dialog.getByText(/최신 버전 2/).closest('p')).toHaveTextContent(
-    'reset-target@example.org · 관리자 · 최신 버전 2',
-  )
+  await waitFor(() => expect(stale).toHaveFocus())
+  expect(dialog.getByText('reset-target@example.org').closest('p')).toHaveTextContent('관리자')
   expect(bodies).toEqual([{ expectedVersion: 1 }])
   await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'false'))
   await input.click(submit)
@@ -748,12 +746,6 @@ test('암호 재설정이 겹치면 최신 역할과 버전을 보여 주고 다
 
 test('암호 재설정 경합 뒤에는 409 이후에 시작한 목록 조회 결과만 쓴다', async () => {
   const oldHeld = holdResponse()
-  const issued: TemporaryPassword = {
-    userId: memberId,
-    temporaryPassword: 'Q'.repeat(15) + '2',
-    expiresAt: '2026-12-18T00:00:00Z',
-    version: 2,
-  }
   let target: User = {
     userId: memberId,
     email: 'reset-target@example.org',
@@ -801,22 +793,17 @@ test('암호 재설정 경합 뒤에는 409 이후에 시작한 목록 조회 �
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
   await waitFor(() => expect(listCalls).toBe(3))
-  const stale = await dialog.findByRole('alert')
-  expect(stale).toHaveTextContent('다른 변경이 먼저 저장됐습니다. 최신 정보를 확인하고 다시 시도하세요.')
-  expect(dialog.getByText(/최신 버전 2/).closest('p')).toHaveTextContent(
-    'reset-target@example.org · 관리자 · 최신 버전 2',
-  )
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  const targetLine = dialog.getByText('reset-target@example.org').closest('p')
+  expect(targetLine).toHaveTextContent('관리자')
   oldHeld.release()
   await act(async () => {
     await Promise.resolve()
   })
-  expect(dialog.getByText(/최신 버전 2/).closest('p')).toHaveTextContent(
-    'reset-target@example.org · 관리자 · 최신 버전 2',
-  )
-  expect(issued.version).toBe(2)
+  expect(targetLine).toHaveTextContent('관리자')
 })
 
-test('암호 재설정 경합 뒤 대상이 비활성이면 창을 닫고 안내를 보인다', async () => {
+test('암호 재설정 경합 뒤 대상이 비활성이면 창에 남아 더 보낼 수 없다', async () => {
   let target: User = {
     userId: memberId,
     email: 'reset-target@example.org',
@@ -852,7 +839,9 @@ test('암호 재설정 경합 뒤 대상이 비활성이면 창을 닫고 안내
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
-  expect(await screen.findByText(staleNotice)).toBeVisible()
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  expect(dialog.getByRole('button', { name: '암호 재설정' })).toBeDisabled()
+  await input.click(dialog.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(posts).toBe(1)
   const updatedRow = screen.getByRole('rowheader', { name: 'reset-target@example.org' }).closest('tr')
@@ -996,7 +985,7 @@ test('계정이 없어져 창을 닫아야 하면 목록을 다시 읽은 뒤 �
   await waitFor(() => expect(screen.getByRole('heading', { name: '사용자' })).toHaveFocus())
 })
 
-test('결과 창은 확인 전에는 닫히지 않고 닫은 뒤 임시 암호를 버리며 만들기 알림을 한 번 띄운다', async () => {
+test('결과 창은 바깥을 눌러서는 닫히지 않고 Esc로 바로 닫아 임시 암호를 버리며 만들기 알림을 한 번 띄운다', async () => {
   const issued: TemporaryPassword = {
     userId: memberId,
     temporaryPassword: 'Q'.repeat(15) + '2',
@@ -1020,55 +1009,23 @@ test('결과 창은 확인 전에는 닫히지 않고 닫은 뒤 임시 암호�
   await input.type(create.getByLabelText('이메일'), 'new-user@example.org')
   await input.click(create.getByRole('button', { name: '만들기' }))
 
-  const dialog = within(await screen.findByRole('dialog', { name: '사용자를 만들었습니다' }))
+  const element = await screen.findByRole('dialog', { name: '사용자를 만들었습니다' })
+  const dialog = within(element)
   expect(dialog.getByText(issued.temporaryPassword)).toBeVisible()
-  expect(dialog.getAllByRole('status').length).toBeGreaterThan(0)
-  const close = dialog.getByRole('button', { name: '닫기' })
-  const acknowledgement = dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' })
-  expect(close).toBeDisabled()
-  await input.click(dialog.getByRole('button', { name: '임시 암호 복사' }))
+  expect(element).toHaveAccessibleDescription(/한 번만/)
+  const copy = dialog.getByRole('button', { name: '임시 암호 복사' })
+  await waitFor(() => expect(copy).toHaveFocus())
+  await input.click(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!)
+  expect(element).toBeVisible()
+  await input.click(copy)
   expect(await dialog.findByText('임시 암호를 복사했습니다.')).toBeVisible()
-  expect(acknowledgement).not.toBeChecked()
-  expect(close).toBeDisabled()
-
-  const hint = '닫으려면 복사했거나 전달했는지 확인하세요.'
-  const clearHint = async () => {
-    await input.click(acknowledgement)
-    await input.click(acknowledgement)
-    expect(dialog.queryByText(hint)).toBeNull()
-    expect(close).toBeDisabled()
-  }
-
-  await input.click(dialog.getByRole('button', { name: '결과 창 닫기' }))
-  expect(dialog.getByText(hint)).toHaveAttribute('role', 'status')
-  expect(acknowledgement).toHaveFocus()
-  expect(screen.getByRole('dialog', { name: '사용자를 만들었습니다' })).toBeVisible()
-  await clearHint()
 
   await input.keyboard('{Escape}')
-  expect(dialog.getByText(hint)).toBeVisible()
-  expect(acknowledgement).toHaveFocus()
-  expect(close).toBeDisabled()
-  await clearHint()
-
-  const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')
-  expect(overlay).not.toBeNull()
-  await input.click(overlay!)
-  expect(dialog.getByText(hint)).toBeVisible()
-  expect(acknowledgement).toHaveFocus()
-  expect(close).toBeDisabled()
-
-  await input.click(acknowledgement)
-  expect(dialog.queryByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeNull()
-  await waitFor(() => expect(close).toBeEnabled())
-  await input.click(close)
-  expect(screen.queryByText(issued.temporaryPassword)).toBeNull()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(document.body.innerHTML).not.toContain(issued.temporaryPassword)
   await waitFor(() => expect(screen.getByRole('button', { name: '사용자 만들기' })).toHaveFocus())
   const toastItem = await screen.findByText('사용자를 만들었습니다.')
   expect(screen.getAllByText('사용자를 만들었습니다.')).toHaveLength(1)
-  expect(screen.getByRole('region', { name: '알림' })).toBeInTheDocument()
-  expect(toastItem.closest('[data-sonner-toast]')).toHaveTextContent('사용자를 만들었습니다.')
   expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain(issued.temporaryPassword)
 })
 
@@ -1106,7 +1063,6 @@ test('암호 재설정 결과를 닫으면 알림을 띄우지 않는다', async
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
   const result = within(await screen.findByRole('dialog', { name: '암호를 재설정했습니다' }))
-  await input.click(result.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(result.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText('사용자를 만들었습니다.')).toBeNull()
@@ -1177,7 +1133,6 @@ test('마지막 복사 결과만 남고 닫은 창의 늦은 복사는 다음 �
   writeText.mockImplementationOnce(() => third)
   await input.click(firstDialog.getByRole('button', { name: '임시 암호 복사' }))
   await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3))
-  await input.click(firstDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(firstDialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
@@ -1237,13 +1192,10 @@ test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결�
   const row = (await screen.findByRole('rowheader', { name: 'disabled@example.org' })).closest('tr')
   expect(row).not.toBeNull()
   await input.click(within(row!).getByRole('button', { name: 'disabled@example.org 재활성화' }))
-  const dialog = within(await screen.findByRole('dialog', { name: '계정을 재활성화할까요?' }))
-  expect(dialog.getByText(/이 계정으로 다시 로그인/).closest('p')).toHaveTextContent(
-    '이 계정으로 다시 로그인할 수 있게 하고 새 임시 암호를 발급합니다. 이전 세션과 작성 키는 다시 쓸 수 없습니다.',
-  )
-  expect(dialog.getByText(/· 사용자/).closest('p')).toHaveTextContent('disabled@example.org · 사용자')
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자를 재활성화할까요?' }))
+  expect(dialog.getByText('disabled@example.org').closest('p')).toHaveTextContent('disabled@example.org · 사용자')
   await input.click(dialog.getByRole('button', { name: '재활성화' }))
-  const result = within(await screen.findByRole('dialog', { name: '계정을 재활성화했습니다' }))
+  const result = within(await screen.findByRole('dialog', { name: '사용자를 재활성화했습니다' }))
   expect(result.getByText(issued.temporaryPassword)).toBeVisible()
   await waitFor(() => {
     const updatedRow = screen.getByRole('rowheader', { name: 'disabled@example.org', hidden: true }).closest('tr')
@@ -1251,21 +1203,20 @@ test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결�
     expect(
       within(updatedRow!).getByRole('button', { name: 'disabled@example.org 암호 재설정', hidden: true }),
     ).toBeVisible()
-    expect(within(updatedRow!).queryByRole('button', { name: /재활성화/, hidden: true })).toBeNull()
+    expect(within(updatedRow!).queryByRole('button', { name: / 재활성화$/, hidden: true })).toBeNull()
   })
   expect(bodies).toEqual([{ expectedVersion: 1 }])
 
-  await input.click(result.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(result.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText('사용자를 만들었습니다.')).toBeNull()
   const convertedRow = screen.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(convertedRow).not.toBeNull()
-  const resetButton = within(convertedRow!).getByRole('button', { name: 'disabled@example.org 암호 재설정' })
-  await waitFor(() => expect(resetButton).toHaveFocus())
+  const disableButton = within(convertedRow!).getByRole('button', { name: 'disabled@example.org 비활성화' })
+  await waitFor(() => expect(disableButton).toHaveFocus())
 })
 
-test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 안내를 보인다', async () => {
+test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 알린 뒤 같은 자리 버튼에 초점을 둔다', async () => {
   const disabledId = '6f47fd18-4b27-4aa8-a4a4-93e2a8f9d111'
   let listed: User[] = [
     ...roster,
@@ -1298,15 +1249,115 @@ test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 안내
   const row = (await screen.findByRole('rowheader', { name: 'disabled@example.org' })).closest('tr')
   expect(row).not.toBeNull()
   await input.click(within(row!).getByRole('button', { name: 'disabled@example.org 재활성화' }))
-  const dialog = within(await screen.findByRole('dialog', { name: '계정을 재활성화할까요?' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자를 재활성화할까요?' }))
   await input.click(dialog.getByRole('button', { name: '재활성화' }))
 
-  expect(await screen.findByText(staleNotice)).toBeVisible()
+  expect(await screen.findByText('이미 활성화된 사용자입니다.')).toBeVisible()
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const updatedRow = screen.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(updatedRow).not.toBeNull()
   expect(within(updatedRow!).getByText('암호 변경 필요')).toBeVisible()
-  expect(within(updatedRow!).getByRole('button', { name: 'disabled@example.org 암호 재설정' })).toBeVisible()
+  await waitFor(() =>
+    expect(within(updatedRow!).getByRole('button', { name: 'disabled@example.org 비활성화' })).toHaveFocus(),
+  )
+})
+
+const disableTarget: User = {
+  userId: memberId,
+  email: 'leaving@example.org',
+  role: 'user',
+  status: 'active',
+  mustChangePassword: false,
+  expiresAt: null,
+  version: 4,
+}
+
+/** 비활성화 요청마다 `respond`가 정한 대로 목록을 바꾸고 답한다. */
+async function openDisable(respond: (attempt: number) => { target: User; code?: string }) {
+  let target = disableTarget
+  const bodies: unknown[] = []
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json([...roster, target])),
+    http.post(endpoint(`/users/${memberId}/disable`), async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(adminId)
+      bodies.push(await request.json())
+      const answer = respond(bodies.length)
+      target = answer.target
+      return answer.code
+        ? HttpResponse.json<ContractError>(
+            { code: answer.code, reason: answer.code, retryable: false },
+            { status: 409 },
+          )
+        : new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: 'leaving@example.org 비활성화' }))
+  const element = await screen.findByRole('alertdialog', { name: '사용자를 비활성화할까요?' })
+  return { input, bodies, element, dialog: within(element) }
+}
+
+const disabledTarget: User = { ...disableTarget, status: 'disabled', version: 5 }
+
+test('비활성화 확인 창은 취소에 초점을 두고, 성공하면 닫은 뒤 같은 행의 재활성화에 초점을 둔다', async () => {
+  const { input, bodies, element, dialog } = await openDisable(() => ({ target: disabledTarget }))
+  await waitFor(() => expect(dialog.getByRole('button', { name: '취소' })).toHaveFocus())
+  expect(element).toHaveAccessibleDescription(/leaving@example\.org · 사용자.*로그아웃.*확정 전 회차/)
+  await input.click(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!)
+  expect(element).toBeVisible()
+
+  await input.click(dialog.getByRole('button', { name: '비활성화' }))
+
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(bodies).toEqual([{ expectedVersion: 4 }])
+  await waitFor(() => expect(screen.getByRole('button', { name: 'leaving@example.org 재활성화' })).toHaveFocus())
+  expect(screen.queryByRole('button', { name: 'leaving@example.org 암호 재설정' })).toBeNull()
+  expect(await screen.findByText('사용자를 비활성화했습니다.')).toBeVisible()
+})
+
+test('비활성화가 겹쳤는데 대상이 아직 활성이면 다시 누를 때만 새 버전으로 보낸다', async () => {
+  const { input, bodies, dialog } = await openDisable((attempt) =>
+    attempt === 1
+      ? { target: { ...disableTarget, version: 5 }, code: 'STALE_REVISION' }
+      : { target: { ...disabledTarget, version: 6 } },
+  )
+  await input.click(dialog.getByRole('button', { name: '비활성화' }))
+  const message = await dialog.findByRole('alert')
+  await waitFor(() => expect(message).toHaveFocus())
+  expect(bodies).toEqual([{ expectedVersion: 4 }])
+
+  await input.click(dialog.getByRole('button', { name: '비활성화' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(bodies).toEqual([{ expectedVersion: 4 }, { expectedVersion: 5 }])
+})
+
+test.each([
+  {
+    when: '담당을 맡을 사람이 없으면',
+    code: 'ROUND_ASSIGNEE_REQUIRED',
+    after: disableTarget,
+    title: '비활성화하지 못했습니다',
+    returnsTo: 'leaving@example.org 비활성화',
+  },
+  {
+    when: '대상이 이미 비활성이면',
+    code: 'STALE_REVISION',
+    after: disabledTarget,
+    title: '이미 비활성화된 사용자입니다',
+    returnsTo: 'leaving@example.org 재활성화',
+  },
+])('비활성화를 $when 닫기만 남기고, 닫으면 누른 행의 같은 자리 버튼에 초점을 둔다', async (scenario) => {
+  const { input, dialog } = await openDisable(() => ({ target: scenario.after, code: scenario.code }))
+  await input.click(dialog.getByRole('button', { name: '비활성화' }))
+
+  await waitFor(() => expect(dialog.getByRole('heading', { name: scenario.title })).toHaveFocus())
+  expect(dialog.getAllByRole('button').map((button) => button.textContent)).toEqual(['닫기'])
+  await input.click(dialog.getByRole('button', { name: '닫기' }))
+
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  await waitFor(() => expect(screen.getByRole('button', { name: scenario.returnsTo })).toHaveFocus())
 })
 
 test('요청 중에는 두 번 눌러도 한 번만 보내고 Esc로 창을 닫지 않는다', async () => {
@@ -1358,7 +1409,7 @@ test('요청 중에는 두 번 눌러도 한 번만 보내고 Esc로 창을 닫�
   expect(bodies).toEqual([{ email: 'new@example.org' }])
 })
 
-test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 뒤에만 결과를 닫는다', async () => {
+test('일반 사용자가 작성 키를 발급·교체·폐기하고 닫은 결과의 원문은 남지 않는다', async () => {
   const member: CurrentUser = {
     ...fullAdmin,
     id: memberId,
@@ -1414,16 +1465,10 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 �
   expect(issued.getByText(first.secret)).toBeVisible()
   expect(issued.getByText('한 번만 볼 수 있는 작성 키이므로 MCP 설정의 비밀값 칸에 등록하세요.')).toBeVisible()
   expect(issued.getByText('잃어버리면 작성 키를 교체하세요.')).toBeVisible()
-  expect(issued.getAllByRole('status').length).toBeGreaterThanOrEqual(2)
-  const acknowledgement = issued.getByRole('checkbox', { name: '복사했거나 전달했습니다' })
   const close = issued.getByRole('button', { name: '닫기' })
-  expect(close).toBeDisabled()
   await input.click(issued.getByRole('button', { name: '작성 키 복사' }))
   expect(await navigator.clipboard.readText()).toBe(first.secret)
   expect(await issued.findByText('작성 키를 복사했습니다.')).toBeVisible()
-  expect(acknowledgement).not.toBeChecked()
-  await input.click(acknowledgement)
-  await waitFor(() => expect(close).toBeEnabled())
   await input.click(close)
   expect(screen.queryByText(first.secret)).not.toBeInTheDocument()
   expect(document.body.innerHTML).not.toContain(first.secret)
@@ -1449,9 +1494,7 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 확인한 �
   expect(rotated.getByText('한 번만 볼 수 있는 작성 키이므로 MCP 설정의 비밀값 칸에 등록하세요.')).toBeVisible()
   expect(rotated.getByText('작성 Agent MCP를 다시 연결하세요.')).toBeVisible()
   expect(rotated.getByText('잃어버리면 작성 키를 교체하세요.')).toBeVisible()
-  await input.click(rotated.getByRole('checkbox'))
   const closeRotated = rotated.getByRole('button', { name: '닫기' })
-  await waitFor(() => expect(closeRotated).toBeEnabled())
   await input.click(closeRotated)
   expect(screen.queryByText(second.secret)).not.toBeInTheDocument()
   expect(document.body.innerHTML).not.toContain(second.secret)
@@ -2601,7 +2644,6 @@ test('작성 키 결과 창을 닫고 다시 들어와도 원문이 문서와 �
   await input.click(await within(panel).findByRole('button', { name: '작성 키 발급' }))
   const dialog = within(await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' }))
   expect(dialog.getByText(issued.secret)).toBeVisible()
-  await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(dialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(document.body.innerHTML).not.toContain(issued.secret)
@@ -2779,7 +2821,6 @@ test('작성 키 결과의 복사 실패와 늦게 끝난 복사는 다음 창�
   writeText.mockImplementationOnce(() => late)
   await input.click(firstDialog.getByRole('button', { name: '작성 키 복사' }))
   await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
-  await input.click(firstDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(firstDialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
@@ -2833,60 +2874,15 @@ async function openDelayedIssue() {
   const dialogElement = await screen.findByRole('dialog', { name: '작성 키를 발급했습니다' })
   const dialog = within(dialogElement)
   await waitFor(() => expect(setup.gets()).toBe(2))
-  const copy = dialog.getByRole('button', { name: '작성 키 복사' })
-  copy.focus()
-  expect(copy).toHaveFocus()
+  await waitFor(() => expect(dialog.getByRole('button', { name: '작성 키 복사' })).toHaveFocus())
   return { ...setup, input, panel, dialog, dialogElement }
 }
 
-function expectBlockedResultClose(element: HTMLElement, secret: string) {
-  const dialog = within(element)
-  expect(dialog.getByText(secret)).toBeVisible()
-  expect(dialog.getByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toHaveAttribute('role', 'status')
-  expect(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' })).toHaveFocus()
-  expect(dialog.getByRole('button', { name: '닫기' })).toBeDisabled()
-}
-
-test('작성 키 결과 창은 확인 전 닫기 아이콘을 눌러도 지연된 재조회와 관계없이 확인란으로 초점을 둔다', async () => {
-  const { issued, refetch, input, panel, dialog, dialogElement } = await openDelayedIssue()
-  await input.click(dialog.getByRole('button', { name: '결과 창 닫기' }))
-  expectBlockedResultClose(dialogElement, issued.secret)
-  await act(async () => {
-    refetch.release()
-    await Promise.resolve()
-  })
-  await waitFor(() => expect(within(panel).getByText(/키 ID/)).toBeVisible())
-})
-
-test('작성 키 결과 창은 확인 전 Escape에도 지연된 재조회와 관계없이 확인란으로 초점을 둔다', async () => {
+test('작성 키 발급 결과 창은 바깥을 눌러서는 닫히지 않고, 재조회가 끝나지 않아도 Esc로 닫아 원문을 버린다', async () => {
   const { issued, refetch, input, panel, dialogElement } = await openDelayedIssue()
+  await input.click(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!)
+  expect(dialogElement).toBeVisible()
   await input.keyboard('{Escape}')
-  expectBlockedResultClose(dialogElement, issued.secret)
-  await act(async () => {
-    refetch.release()
-    await Promise.resolve()
-  })
-  await waitFor(() => expect(within(panel).getByText(/키 ID/)).toBeVisible())
-})
-
-test('작성 키 결과 창은 확인 전 창 밖을 눌러도 지연된 재조회와 관계없이 확인란으로 초점을 둔다', async () => {
-  const { issued, refetch, input, panel, dialogElement } = await openDelayedIssue()
-  const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')
-  expect(overlay).not.toBeNull()
-  await input.click(overlay!)
-  expectBlockedResultClose(dialogElement, issued.secret)
-  await act(async () => {
-    refetch.release()
-    await Promise.resolve()
-  })
-  await waitFor(() => expect(within(panel).getByText(/키 ID/)).toBeVisible())
-})
-
-test('작성 키 발급 결과 창은 재조회가 끝나지 않아도 확인 후 닫고 원문을 버린다', async () => {
-  const { issued, refetch, input, panel, dialog } = await openDelayedIssue()
-  expect(screen.queryByText('닫으려면 복사했거나 전달했는지 확인하세요.')).toBeNull()
-  await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
-  await input.click(dialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(document.body.innerHTML).not.toContain(issued.secret)
   expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
@@ -2932,18 +2928,13 @@ test('작성 키 교체 결과 창은 재조회가 실패해도 원문을 유지
   const dialogElement = await screen.findByRole('dialog', { name: '작성 키를 교체했습니다' })
   const dialog = within(dialogElement)
   await waitFor(() => expect(gets).toBe(2))
-  const copy = dialog.getByRole('button', { name: '작성 키 복사' })
-  copy.focus()
-  await input.keyboard('{Escape}')
-  expectBlockedResultClose(dialogElement, rotated.secret)
   await act(async () => {
     refetch.release()
     await Promise.resolve()
   })
   expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
   expect(dialog.getByText(rotated.secret)).toBeVisible()
-  await input.click(dialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
-  await input.click(dialog.getByRole('button', { name: '닫기' }))
+  await input.click(dialog.getByRole('button', { name: '결과 창 닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(document.body.innerHTML).not.toContain(rotated.secret)
   expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
@@ -3378,7 +3369,6 @@ test('작성 키 쓰기 성공은 재조회를 기다리지 않고 상태 캐시
   expect(within(panel).queryByText('발급한 작성 키가 없습니다.')).toBeNull()
   issueGate.release()
   await waitFor(() => expect(client.getQueryState(['author-key-status', adminId])?.fetchStatus).toBe('idle'))
-  await input.click(issueDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(issueDialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
@@ -3410,7 +3400,6 @@ test('작성 키 쓰기 성공은 재조회를 기다리지 않고 상태 캐시
     keyId: rotated.keyId,
     issuedAt: rotated.issuedAt,
   })
-  await input.click(rotateDialog.getByRole('checkbox', { name: '복사했거나 전달했습니다' }))
   await input.click(rotateDialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await input.click(await within(panel).findByRole('button', { name: '다시 시도' }))

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, createUser, reactivateUser, reissuePassword, users } from '@/api/accounts'
+import { AccountError, createUser, disableUser, reactivateUser, reissuePassword, users } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { roleLabel } from '@/domain/role-label'
@@ -20,30 +20,79 @@ import { ConfirmFooter } from './confirm-footer'
 import { SecretResult } from './secret-result'
 import { useSecretResult } from './use-secret-result'
 
-type ConfirmAction = 'reset' | 'reactivate'
+type ConfirmAction = 'disable' | 'reset' | 'reactivate'
+/** 확인 창에서 거절된 까닭이다. `assignee`와 `alreadyDisabled`는 더 보낼 수 없다. */
+type Rejection = 'changed' | 'targetDisabled' | 'alreadyDisabled' | 'assignee'
+interface ConfirmIntent {
+  type: 'confirm'
+  action: ConfirmAction
+  user: User
+  rejection: Rejection | null
+}
 type Intent =
   | { type: 'create' }
-  | { type: 'confirm'; action: ConfirmAction; user: User; stale: boolean }
-  | { type: 'result'; action: 'create' | ConfirmAction; value: TemporaryPassword; email: string }
+  | ConfirmIntent
+  | { type: 'result'; action: 'create' | 'reset' | 'reactivate'; value: TemporaryPassword; email: string }
 
 const staleNotice = '사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.'
 
 const confirmMeta = {
+  disable: {
+    title: '사용자를 비활성화할까요?',
+    submit: '비활성화',
+    changed: '그사이 계정 정보가 바뀌어 비활성화하지 않았습니다. 계속하려면 「비활성화」를 다시 누르세요.',
+  },
   reset: {
     title: '암호를 재설정할까요?',
-    description:
-      '기존 암호를 사용할 수 없고, 모든 세션이 즉시 종료됩니다. 새 임시 암호로 로그인하면 암호를 바꿔야 합니다.',
     submit: '암호 재설정',
-    resultTitle: '암호를 재설정했습니다',
+    changed: '그사이 계정 정보가 바뀌어 암호를 재설정하지 않았습니다. 계속하려면 「암호 재설정」을 다시 누르세요.',
   },
   reactivate: {
-    title: '계정을 재활성화할까요?',
-    description:
-      '이 계정으로 다시 로그인할 수 있게 하고 새 임시 암호를 발급합니다. 이전 세션과 작성 키는 다시 쓸 수 없습니다.',
+    title: '사용자를 재활성화할까요?',
     submit: '재활성화',
-    resultTitle: '계정을 재활성화했습니다',
+    changed: '그사이 계정 정보가 바뀌어 재활성화하지 않았습니다. 계속하려면 「재활성화」를 다시 누르세요.',
   },
 } as const
+
+const resultTitles = {
+  create: '사용자를 만들었습니다',
+  reset: '암호를 재설정했습니다',
+  reactivate: '사용자를 재활성화했습니다',
+} as const
+
+function ConfirmDescription({ intent: { action, user, rejection } }: { intent: ConfirmIntent }) {
+  return (
+    <DialogDescription asChild>
+      <div className="flex flex-col gap-4">
+        <p className="text-foreground break-words">
+          <span className="font-bold break-all">{user.email}</span>
+          {' · '}
+          {roleLabel(user.role)}
+        </p>
+        {rejection === 'assignee' ? (
+          <p>
+            이 사용자만 담당하는 확정 전 회차를 맡을 사람이 없습니다. 회차에서 담당자를 추가한 뒤 다시 비활성화하세요.
+          </p>
+        ) : action === 'disable' && rejection !== 'alreadyDisabled' ? (
+          <>
+            <p>
+              이 사용자는 바로 로그아웃되고 다시 로그인할 수 없습니다. PC와 작성 Agent 연결도 끊기며, 다시 활성화해도
+              새로 연결해야 합니다.
+            </p>
+            <p>
+              진행 중인 실행은 PC에서 계속 돌 수 있습니다. 끝나지 않은 실행은 다른 사람이 정리하거나 취소해야 합니다. 이
+              사용자만 담당하던 확정 전 회차는 만든 사람이나 관리자가 맡습니다.
+            </p>
+          </>
+        ) : action === 'reset' ? (
+          <p>이 사용자는 바로 로그아웃되고 기존 암호를 쓸 수 없습니다. 새 임시 암호로 로그인해 암호를 바꿔야 합니다.</p>
+        ) : action === 'reactivate' ? (
+          <p>새 임시 암호를 발급합니다. 이 사용자는 그 암호로 로그인한 뒤 PC와 작성 Agent를 새로 연결해야 합니다.</p>
+        ) : null}
+      </div>
+    </DialogDescription>
+  )
+}
 
 function errorCode(error: unknown) {
   return error instanceof AccountError ? error.code : 'UNAVAILABLE'
@@ -61,16 +110,28 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
   const resultClosingRef = useRef(false)
-  const trigger = useRef<HTMLButtonElement>(null)
+  const section = useRef<HTMLElement>(null)
+  // 목록을 다시 그려도 같은 자리를 찾도록 누른 버튼을 `data-focus` 값으로 기억한다.
+  const returnFocus = useRef('')
+  const title = useRef<HTMLHeadingElement>(null)
+  const rejectionMessage = useRef<HTMLParagraphElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
   const emailErrorId = useId()
-  const { resetResult, allowClose, result } = useSecretResult(intent?.type === 'result', pendingRef)
+  const { resetResult, allowClose, onInteractOutside, result } = useSecretResult(intent?.type === 'result', pendingRef)
   const projectPrefix = useId()
 
   useEffect(() => {
     if (emailError) emailInput.current?.focus()
   }, [emailError])
+
+  // 거절되면 누른 버튼이 잠기거나 사라질 수 있어 바뀐 내용으로 초점을 옮긴다.
+  const rejection = intent?.type === 'confirm' ? intent.rejection : null
+  useEffect(() => {
+    if (!rejection) return
+    const changed = rejection === 'changed' || rejection === 'targetDisabled'
+    ;(changed ? rejectionMessage : title).current?.focus()
+  }, [rejection])
 
   function open(next: Intent | null) {
     resetResult()
@@ -80,8 +141,14 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     setEmailError('')
   }
 
+  function openFrom(focus: string, next: Intent) {
+    returnFocus.current = focus
+    open(next)
+  }
+
   function restoreFocus(event: Event) {
-    const target = trigger.current?.isConnected ? trigger.current : heading.current
+    const target =
+      section.current?.querySelector<HTMLElement>(`[data-focus="${returnFocus.current}"]`) ?? heading.current
     if (!target) return
     event.preventDefault()
     target.focus()
@@ -113,53 +180,73 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     return null
   }
 
-  async function reloadAfterConflict(current: Exclude<Intent, { type: 'result' }>, stale: boolean) {
-    const reloaded = await reloadRoster()
-    if (reloaded === 'session') return
-    if (stale && current.type === 'confirm' && reloaded) {
-      const latest = reloaded.find((user) => user.userId === current.user.userId)
-      const eligible =
-        latest && (current.action === 'reset' ? latest.status === 'active' : latest.status === 'disabled')
-      if (latest && eligible) {
-        setIntent({ type: 'confirm', action: current.action, user: latest, stale: true })
-        return
-      }
-    }
+  function closeAsStale() {
     open(null)
     setNotice(staleNotice)
+  }
+
+  async function reloadAfterConflict(current: ConfirmIntent) {
+    const reloaded = await reloadRoster()
+    if (reloaded === 'session') return
+    const latest = reloaded?.find((user) => user.userId === current.user.userId)
+    if (!latest) return closeAsStale()
+    if ((latest.status === 'disabled') === (current.action === 'reactivate')) {
+      setIntent({ ...current, user: latest, rejection: 'changed' })
+    } else if (current.action === 'reactivate') {
+      open(null)
+      toast('이미 활성화된 사용자입니다.')
+    } else {
+      const rejection = current.action === 'reset' ? 'targetDisabled' : 'alreadyDisabled'
+      setIntent({ ...current, user: latest, rejection })
+    }
+  }
+
+  async function send(current: Exclude<Intent, { type: 'result' }>, form: FormData) {
+    if (current.type === 'create') {
+      const email = formText(form, 'email')
+      const projectIds = form.getAll('project').map(String)
+      const value = await createUser(projectIds.length ? { email, projectIds } : { email })
+      open({ type: 'result', action: 'create', value, email })
+    } else {
+      const { action, user } = current
+      const version = { expectedVersion: user.version }
+      if (action === 'disable') {
+        await disableUser(user.userId, version)
+        // 행의 버튼이 바뀐 뒤에 닫아야 그 버튼으로 초점이 간다.
+        if ((await reloadRoster()) === 'session') return
+        returnFocus.current = `status:${user.userId}`
+        open(null)
+        toast('사용자를 비활성화했습니다.')
+        return
+      }
+      const value = await (action === 'reset' ? reissuePassword : reactivateUser)(user.userId, version)
+      open({ type: 'result', action, value, email: user.email })
+    }
+    void queryClient.invalidateQueries({ queryKey })
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!intent || intent.type === 'result' || pendingRef.current) return
     const current = intent
-    const form = new FormData(event.currentTarget)
-    const email = current.type === 'create' ? formText(form, 'email') : current.user.email
-    const projectIds = current.type === 'create' ? form.getAll('project').map(String) : []
-    if (current.type === 'confirm' && current.stale) setIntent({ ...current, stale: false })
+    if (current.type === 'confirm' && current.rejection) setIntent({ ...current, rejection: null })
     pendingRef.current = true
     setPending(true)
     setError('')
     setEmailError('')
     setNotice('')
     try {
-      const value =
-        current.type === 'create'
-          ? await createUser(projectIds.length ? { email, projectIds } : { email })
-          : current.action === 'reset'
-            ? await reissuePassword(current.user.userId, { expectedVersion: current.user.version })
-            : await reactivateUser(current.user.userId, { expectedVersion: current.user.version })
-      const action = current.type === 'create' ? 'create' : current.action
-      open({ type: 'result', action, value, email })
-      void queryClient.invalidateQueries({ queryKey })
+      await send(current, new FormData(event.currentTarget))
     } catch (error) {
       const code = errorCode(error)
       if (current.type === 'create' && code === 'EMAIL_IN_USE') {
         setEmailError('이미 사용 중인 이메일입니다.')
-      } else if (current.type === 'confirm' && code === 'STALE_REVISION') {
-        await reloadAfterConflict(current, true)
-      } else if (code === 'ACCOUNT_DISABLED' || code === 'NOT_FOUND') {
-        await reloadAfterConflict(current, false)
+      } else if (current.type === 'confirm' && (code === 'STALE_REVISION' || code === 'ACCOUNT_DISABLED')) {
+        await reloadAfterConflict(current)
+      } else if (current.type === 'confirm' && code === 'ROUND_ASSIGNEE_REQUIRED') {
+        if ((await reloadRoster()) !== 'session') setIntent({ ...current, rejection: 'assignee' })
+      } else if (code === 'NOT_FOUND') {
+        if ((await reloadRoster()) !== 'session') closeAsStale()
       } else if (await handleSessionEnd(code)) {
         return
       } else if (code === 'FORBIDDEN') {
@@ -173,21 +260,18 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     }
   }
 
+  const final = rejection === 'assignee' || rejection === 'alreadyDisabled'
+  const dangerous = intent?.type === 'confirm' && intent.action === 'disable'
   const forbidden = roster.error instanceof AccountError && roster.error.code === 'FORBIDDEN'
 
   return (
-    <section className="stack">
+    <section ref={section} className="stack">
       <div className="flex items-center justify-between gap-4">
         <h1 id="users-title" ref={heading} tabIndex={-1}>
           사용자
         </h1>
         {roster.isSuccess && (
-          <Button
-            onClick={(event) => {
-              trigger.current = event.currentTarget
-              open({ type: 'create' })
-            }}
-          >
+          <Button data-focus="create" onClick={() => openFrom('create', { type: 'create' })}>
             사용자 만들기
           </Button>
         )}
@@ -233,32 +317,46 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     )}
                   </TableCell>
                   <TableCell>
-                    {user.userId !== userId && user.status === 'active' ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`${user.email} 암호 재설정`}
-                        onClick={(event) => {
-                          trigger.current = event.currentTarget
-                          open({ type: 'confirm', action: 'reset', user, stale: false })
-                        }}
-                      >
-                        암호 재설정
-                      </Button>
-                    ) : user.userId !== userId && user.status === 'disabled' ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`${user.email} 재활성화`}
-                        onClick={(event) => {
-                          trigger.current = event.currentTarget
-                          open({ type: 'confirm', action: 'reactivate', user, stale: false })
-                        }}
-                      >
-                        재활성화
-                      </Button>
-                    ) : (
+                    {user.userId === userId ? (
                       <EmptyValue />
+                    ) : (
+                      <div className="flex gap-2">
+                        {user.status === 'active' && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`${user.email} 암호 재설정`}
+                            data-focus={`reset:${user.userId}`}
+                            onClick={() =>
+                              openFrom(`reset:${user.userId}`, {
+                                type: 'confirm',
+                                action: 'reset',
+                                user,
+                                rejection: null,
+                              })
+                            }
+                          >
+                            암호 재설정
+                          </Button>
+                        )}
+                        {/* 상태가 바뀌어도 같은 버튼으로 남아 초점이 유지된다. */}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label={`${user.email} ${user.status === 'active' ? '비활성화' : '재활성화'}`}
+                          data-focus={`status:${user.userId}`}
+                          onClick={() =>
+                            openFrom(`status:${user.userId}`, {
+                              type: 'confirm',
+                              action: user.status === 'active' ? 'disable' : 'reactivate',
+                              user,
+                              rejection: null,
+                            })
+                          }
+                        >
+                          {user.status === 'active' ? '비활성화' : '재활성화'}
+                        </Button>
+                      </div>
                     )}
                   </TableCell>
                 </TableRow>
@@ -269,11 +367,16 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       )}
       <Dialog open={intent !== null} onOpenChange={handleOpenChange}>
         {intent && (
-          <DialogContent onCloseAutoFocus={restoreFocus} onEscapeKeyDown={allowClose} onInteractOutside={allowClose}>
+          <DialogContent
+            {...(dangerous && { role: 'alertdialog' })}
+            onCloseAutoFocus={restoreFocus}
+            onEscapeKeyDown={allowClose}
+            onInteractOutside={dangerous ? (event) => event.preventDefault() : onInteractOutside}
+          >
             {intent.type === 'result' ? (
               <SecretResult
                 state={result}
-                title={intent.action === 'create' ? '사용자를 만들었습니다' : confirmMeta[intent.action].resultTitle}
+                title={resultTitles[intent.action]}
                 description="이 임시 암호는 지금 한 번만 볼 수 있습니다. 사용자에게 안전하게 전달하세요."
                 value={intent.value.temporaryPassword}
                 copyLabel="임시 암호 복사"
@@ -284,7 +387,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   <p className="text-sm leading-5 break-all">{intent.email}</p>
                   <p className="font-mono text-sm leading-5 break-all">{intent.value.temporaryPassword}</p>
                   <p className="text-muted-foreground text-xs leading-4">
-                    만료 · <time dateTime={intent.value.expiresAt}>{formatDateTime(intent.value.expiresAt)}</time>
+                    <time dateTime={intent.value.expiresAt}>{formatDateTime(intent.value.expiresAt)}</time>까지
+                    로그인해야 합니다.
                   </p>
                 </div>
               </SecretResult>
@@ -352,25 +456,38 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             ) : (
               <>
                 <DialogHeader>
-                  <DialogTitle>{confirmMeta[intent.action].title}</DialogTitle>
+                  <DialogTitle ref={title} tabIndex={-1}>
+                    {rejection === 'assignee'
+                      ? '비활성화하지 못했습니다'
+                      : rejection === 'alreadyDisabled'
+                        ? '이미 비활성화된 사용자입니다'
+                        : confirmMeta[intent.action].title}
+                  </DialogTitle>
                 </DialogHeader>
                 <form onSubmit={submit}>
                   <DialogBody>
-                    <p className="text-sm leading-5 break-words">
-                      <span className="font-bold break-all">{intent.user.email}</span>
-                      {' · '}
-                      {roleLabel(intent.user.role)}
-                      {intent.stale && ` · 최신 버전 ${intent.user.version}`}
-                    </p>
-                    <DialogDescription>{confirmMeta[intent.action].description}</DialogDescription>
-                    {intent.stale && (
-                      <p role="alert" className="text-danger-foreground text-xs leading-4">
-                        다른 변경이 먼저 저장됐습니다. 최신 정보를 확인하고 다시 시도하세요.
+                    <ConfirmDescription intent={intent} />
+                    {(rejection === 'changed' || rejection === 'targetDisabled') && (
+                      <p
+                        ref={rejectionMessage}
+                        tabIndex={-1}
+                        role="alert"
+                        className="text-danger-foreground text-xs leading-4"
+                      >
+                        {rejection === 'changed'
+                          ? confirmMeta[intent.action].changed
+                          : '그사이 비활성화된 사용자라 암호를 재설정하지 않았습니다. 재활성화하면 새 임시 암호가 발급됩니다.'}
                       </p>
                     )}
                     {error && <p role="alert">{error}</p>}
                   </DialogBody>
-                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label={confirmMeta[intent.action].submit} />
+                  <ConfirmFooter
+                    pending={pending}
+                    pendingRef={pendingRef}
+                    label={final ? undefined : confirmMeta[intent.action].submit}
+                    destructive={intent.action === 'disable'}
+                    disabled={rejection === 'targetDisabled'}
+                  />
                 </form>
               </>
             )}
