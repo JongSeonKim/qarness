@@ -146,8 +146,8 @@ const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>>
   slot: { text: '슬롯 대기' },
   connection: { text: 'PC 연결 대기', act: true },
   login: { text: '로그인 필요', act: true },
-  isolation_not_ready: { text: 'PC 점검 실패', act: true },
-  isolation_unknown: { text: 'PC 점검 미확인', act: true },
+  isolation_not_ready: { text: '실행 환경 문제', act: true },
+  isolation_unknown: { text: '실행 환경 상태 미확인', act: true },
   provider_not_installed: { text: '프로바이더 미설치', act: true },
   role_unsupported: { text: 'TC 실행 미지원', act: true },
   model_unavailable: { text: '모델 사용 불가', act: true },
@@ -181,6 +181,7 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | nul
   // 문제가 있는 쪽을 밝힌다.
   const thisPc = mine ? '이 PC' : '실행자의 PC'
   const pc = mine ? 'PC' : '실행자의 PC'
+  const environmentOf = mine ? 'PC의 실행 환경' : '실행자 PC의 실행 환경'
   const fixed = '이미 요청한 실행의 모델과 추론 강도는 바꿀 수 없습니다.'
   const again = '다시 사용할 수 있게 되면 시작합니다.'
   switch (reason) {
@@ -199,7 +200,7 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | nul
     case 'connection':
       return {
         what: `${pc}가 연결돼 있지 않습니다.`,
-        start: '실행 환경에서 상태를 확인하세요. 연결되면 시작합니다.',
+        start: '실행 환경에서 연결 상태를 확인하세요. 연결되면 시작합니다.',
         link: environmentLink,
       }
     case 'login':
@@ -210,14 +211,14 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | nul
       }
     case 'isolation_not_ready':
       return {
-        what: `${pc} 점검에 실패했습니다.`,
+        what: `${environmentOf}에 문제가 있습니다.`,
         start: '도움말을 보고 문제를 해결하면 시작합니다.',
         link: help('isolation'),
       }
     case 'isolation_unknown':
       return {
-        what: `${pc} 점검 결과를 확인하지 못했습니다.`,
-        start: '도움말에서 해결 방법을 확인하세요. 결과가 확인되면 시작합니다.',
+        what: `${environmentOf} 상태를 확인하지 못했습니다.`,
+        start: '도움말에서 해결 방법을 확인하세요. 상태가 확인되면 시작합니다.',
         link: help('isolation-unknown'),
       }
     case 'provider_not_installed':
