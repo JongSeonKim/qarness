@@ -201,11 +201,14 @@ def unobserved_provider(*, enabled: bool, revision: int, checked_at: datetime | 
     )
 
 
-def _role_support(report: ReportedProvider, role: WebRole) -> RoleSupport:
+def _role_support(report: ReportedProvider, role: WebRole, login: Login) -> RoleSupport:
     reported = next((item for item in report.roles if item.role == _DAEMON_ROLES[role]), None)
-    if reported is None:
+    if not report.installed or reported is None:
         return 'unknown'
-    return 'ready' if reported.ready else 'unsupported'
+    if reported.ready:
+        return 'ready'
+    # A CLI that is not signed in refuses every role, which says nothing about what it supports.
+    return 'unsupported' if login == 'authenticated' else 'unknown'
 
 
 def provider_state(report: ReportedProvider, *, current: bool, enabled: bool, revision: int) -> ProviderState:
@@ -224,7 +227,7 @@ def provider_state(report: ReportedProvider, *, current: bool, enabled: bool, re
         enabled=enabled,
         revision=revision,
         login=login,
-        roles={'tc': _role_support(report, 'tc'), 'review': _role_support(report, 'review')},
+        roles={'tc': _role_support(report, 'tc', login), 'review': _role_support(report, 'review', login)},
         models=tuple(models.values()),
         checked_at=report.observed_at,
     )
@@ -270,10 +273,12 @@ def _profile_block(
         return 'provider_disabled'
     if provider.installation == 'missing':
         return 'provider_not_installed'
-    if provider.installation == 'unknown' or provider.login == 'unknown' or provider.roles[role] == 'unknown':
+    if provider.installation == 'unknown' or provider.login == 'unknown':
         return 'tc_unknown'
     if provider.login == 'login_required':
         return 'login_required'
+    if provider.roles[role] == 'unknown':
+        return 'tc_unknown'
     if provider.roles[role] == 'unsupported':
         return 'role_unsupported'
     model = next((item for item in provider.models if item.id == choice.model and role in item.roles), None)

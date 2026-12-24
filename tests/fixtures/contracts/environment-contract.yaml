@@ -1,4 +1,4 @@
-# qarness-bmad 3125db5 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
+# qarness-bmad b5951ae Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 title: E01 실행 환경·연결 승인·개인 프로필 웹 계약
 description: 웹이 소비하는 상태와 승인·편집 규칙이다. PC와 주고받는 메시지는 daemon-control.yaml이 맡는다.
@@ -125,6 +125,13 @@ x-console-daemon:
     stale_generation: 409
     # 계정을 비활성화할 때도 같은 일을 한다. 유효한 등록이 있었으면 account_disabled와 함께 daemon_revoked를 남긴다.
     on_account_disabled: {effects: [close_connection_requests, revoke_entire_generation, block_writes, preserve_occupancy, preserve_evidence, audit, invalidate_view], retire_reason: account_disabled, after_reactivation: connect_again}
+  # daemon_owner.view_digest로 마지막에 알린 값과 비교한다. 다르면 같은 커밋에서 지문과 view_version을 바꾸고 신호를 한 건 남긴다.
+  view_change:
+    value: ConsoleView
+    omit: [version, slots.observedAt]
+    presence_only: [lastSeenAt, 'providers.*.checkedAt']  # 시각은 빼고 있는지만 비교한다.
+    type: {save_profile: daemon.profiles_changed, save_provider: daemon.profiles_changed, otherwise: daemon.readiness_changed}
+    lock_order: [daemon_owner, stream_head]
   setup:
     field: ConsoleView.setupCompletedAt
     record_when: [connected, tc_builtin_saved, tc_role_supported]
@@ -631,8 +638,8 @@ $defs:
         additionalProperties: false
         required: [tc, review]
         properties:
-          tc: {enum: [ready, unsupported, unknown]}
-          review: {enum: [ready, unsupported, unknown]}
+          tc: &roleState {enum: [ready, unsupported, unknown], description: unsupported는 설치되고 로그인된 CLI가 할 수 없다고 보고한 역할이다.}
+          review: *roleState
       models:
         description: 현재 실행 환경에서 선택할 수 있는 모델이다. 실제 관측 이력과 분리한다.
         type: array
@@ -650,6 +657,8 @@ $defs:
         then: {properties: {installation: {const: unknown}, roles: {properties: {tc: {const: unknown}, review: {const: unknown}}}}}
       - if: {anyOf: [{properties: {enabled: {const: false}}}, {properties: {login: {not: {const: authenticated}}}}]}
         then: {properties: {models: {maxItems: 0}}}
+      - if: {properties: {login: {not: {const: authenticated}}}}
+        then: {properties: {roles: {additionalProperties: {not: {const: unsupported}}}}}
   History:
     type: object
     additionalProperties: false
@@ -693,7 +702,7 @@ $defs:
       os: {$ref: '#/$defs/Host/properties/os'}
       arch: {$ref: '#/$defs/Host/properties/arch'}
       generation: {$ref: '#/$defs/Count'}
-      lastSeenAt: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}]}
+      lastSeenAt: {oneOf: [{$ref: '#/$defs/Time'}, {type: 'null'}], description: 현재 세션의 시작과 마지막으로 채택한 신호의 수신 시각 가운데 늦은 것}
       version: {$ref: '#/$defs/Count'}
       history: {type: array, items: {$ref: '#/$defs/History'}}
       environmentVersion: {$ref: '#/$defs/Version', description: 실행 환경이 보고한 버전. 프로토콜이 달라 읽지 못했으면 없다.}

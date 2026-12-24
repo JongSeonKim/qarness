@@ -36,7 +36,13 @@ from backend.common.exception.contract_failure import ContractFailureError
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from backend.app.user.model import DaemonObservation, DaemonOwner, DaemonPairing, DaemonRegistration
+    from backend.app.user.model import (
+        DaemonObservation,
+        DaemonOwner,
+        DaemonPairing,
+        DaemonRegistration,
+        DaemonSession,
+    )
     from backend.database import AsyncSession
 
 from backend.app.user.domain.daemon import ApprovalOutcome as ApprovalOutcome
@@ -257,10 +263,17 @@ async def authorize_browser(
     return daemon_domain.AuthorizationRedirect(f'/daemon/connect?request={pairing.id}')
 
 
+def _last_heard(session: DaemonSession | None, observation: DaemonObservation | None) -> datetime | None:
+    return daemon_domain.last_heard(
+        session.started_at if session is not None else None,
+        observation.last_seen_at if observation is not None else None,
+    )
+
+
 def _connection(
     registration: DaemonRegistration,
+    session: DaemonSession | None,
     observation: DaemonObservation | None,
-    closed_at: datetime | None,
     now: datetime,
 ) -> daemon_domain.ConnectionState:
     return daemon_domain.registration_connection(
@@ -269,8 +282,8 @@ def _connection(
         credential_expires_at=registration.credential_expires_at,
         approved_at=registration.approved_at,
         first_hello_at=registration.first_hello_at,
-        last_seen_at=observation.last_seen_at if observation is not None else None,
-        closed_at=closed_at,
+        heard_at=_last_heard(session, observation),
+        closed_at=session.closed_at if session is not None else None,
         now=now,
     )
 
@@ -285,7 +298,7 @@ async def _device_summary(
         name=registration.device_name,
         os=registration.os,
         arch=registration.arch,
-        connection=_connection(registration, observation, session.closed_at if session is not None else None, now),
+        connection=_connection(registration, session, observation, now),
     )
 
 
@@ -1303,12 +1316,13 @@ async def _current_device(
         name=registration.device_name,
         os=registration.os,
         arch=registration.arch,
-        connection=_connection(registration, observation, session.closed_at if session else None, now),
+        connection=_connection(registration, session, observation, now),
         awaiting_kind=awaiting_kind,
         update_reason=registration.update_reason,
         daemon_version=session.daemon_version if session is not None and version_read else None,
-        last_seen_at=observation.last_seen_at if observation is not None else None,
+        last_seen_at=_last_heard(session, observation),
         report=_stored_report(observation) if observation is not None else None,
+        report_received_at=observation.last_seen_at if observation is not None else None,
     )
 
 

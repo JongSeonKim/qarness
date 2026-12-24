@@ -152,7 +152,7 @@ def test_registration_connection_reports_the_first_matching_state(
             credential_expires_at=_NOW - timedelta(days=1) if expired else _NOW + timedelta(days=30),
             approved_at=approved_at,
             first_hello_at=_NOW if hello else None,
-            last_seen_at=_NOW,
+            heard_at=_NOW,
             closed_at=None,
             now=_NOW,
         )
@@ -168,16 +168,17 @@ def test_connection_follows_the_contract_table(
     compatible: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str,
 ) -> None:
-    """Compute the connection from the last heartbeat's age, a closed WebSocket and the sign-in."""
-    last_seen_at = None if seconds is None else _NOW - timedelta(seconds=seconds)
+    """Compute the connection from when the PC was last heard, a closed WebSocket and the sign-in."""
+    # The table's missing time is a sign-in that has not negotiated yet.
+    heard_at = None if seconds is None else _NOW - timedelta(seconds=seconds)
     assert (
         daemon.registration_connection(
             retired_at=None,
             update_reason=None if compatible else 'capability',
             credential_expires_at=_NOW + timedelta(days=1) if valid else _NOW,
-            approved_at=_NOW - timedelta(days=1),
-            first_hello_at=_NOW - timedelta(days=1),
-            last_seen_at=last_seen_at,
+            approved_at=_NOW - timedelta(seconds=10),
+            first_hello_at=heard_at,
+            heard_at=heard_at,
             closed_at=_NOW if closed else None,
             now=_NOW,
         )
@@ -185,21 +186,34 @@ def test_connection_follows_the_contract_table(
     )
 
 
-def test_a_heartbeat_after_a_closed_websocket_counts_again() -> None:
-    """Only the lack of a later HTTPS heartbeat keeps a normally closed connection offline."""
-    assert (
-        daemon.registration_connection(
-            retired_at=None,
-            update_reason=None,
-            credential_expires_at=_NOW + timedelta(days=1),
-            approved_at=_NOW - timedelta(days=1),
-            first_hello_at=_NOW - timedelta(days=1),
-            last_seen_at=_NOW,
-            closed_at=_NOW - timedelta(seconds=1),
-            now=_NOW,
-        )
-        == 'connected'
+@pytest.mark.parametrize(('started', 'signal', 'closed', 'seen', 'expected'), _TABLES['last_heard'])
+def test_a_negotiation_counts_as_hearing_from_the_pc(
+    started: float,
+    signal: float | None,
+    closed: float | None,
+    seen: float,
+    expected: str,
+) -> None:
+    """Judge from the later of the session's start and the last heartbeat; a new session forgets the close."""
+
+    def ago(seconds: float | None) -> datetime | None:
+        return None if seconds is None else _NOW - timedelta(seconds=seconds)
+
+    heard_at = daemon.last_heard(ago(started), ago(signal))
+    assert heard_at == ago(seen)
+    # A close older than the current session belongs to an earlier one, which the negotiation replaced.
+    closed_at = None if closed is None or closed > started else ago(closed)
+    connection = daemon.registration_connection(
+        retired_at=None,
+        update_reason=None,
+        credential_expires_at=_NOW + timedelta(days=1),
+        approved_at=_NOW - timedelta(days=1),
+        first_hello_at=_NOW - timedelta(days=1),
+        heard_at=heard_at,
+        closed_at=closed_at,
+        now=_NOW,
     )
+    assert connection == expected
 
 
 @pytest.mark.parametrize(

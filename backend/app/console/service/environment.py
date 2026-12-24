@@ -39,7 +39,7 @@ def environment_view(
     # Reports are judged only while connected; otherwise nothing about the PC's readiness is current.
     live = device if device is not None and connection == 'connected' else None
     report = live.report if live is not None else None
-    received_at = live.last_seen_at if live is not None else None
+    received_at = live.report_received_at if live is not None else None
 
     settings = {setting.provider: setting for setting in facts.providers}
     providers: dict[judgement.WebProvider, judgement.ProviderState] = {}
@@ -58,7 +58,9 @@ def environment_view(
         )
         providers[web] = judgement.provider_state(reported, current=current, enabled=enabled, revision=revision)
 
-    isolation = slots = None
+    # A connected PC that has not reported yet has an isolation nobody knows, not one to leave out.
+    isolation = judgement.IsolationState('unknown', None) if live is not None else None
+    slots = None
     if report is not None and received_at is not None:
         isolation = judgement.isolation_state(report, received_at=received_at, now=now)
         slots = judgement.slot_state(report, received_at=received_at, now=now)
@@ -207,7 +209,7 @@ def _slots(slots: judgement.SlotState | None) -> schema.Slots | None:
     )
 
 
-def _view_digest(view: schema.EnvironmentView) -> bytes:
+def view_digest(view: schema.EnvironmentView) -> bytes:
     """Fingerprint what the screens show, leaving out the version and how recent an observation is."""
     shown = view.model_dump(mode='json', by_alias=True, exclude_unset=True)
     del shown['version']
@@ -221,7 +223,7 @@ def _view_digest(view: schema.EnvironmentView) -> bytes:
 
 async def _current_digest(db: AsyncSession, owner_id: UUID, *, now: datetime, review_dispatch_enabled: bool) -> bytes:
     facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
-    return _view_digest(environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled))
+    return view_digest(environment_view(facts, now=now, review_dispatch_enabled=review_dispatch_enabled))
 
 
 async def publish_view(db: AsyncSession, owner_id: UUID, *, now: datetime, review_dispatch_enabled: bool) -> None:

@@ -8,7 +8,8 @@ import pytest
 import yaml
 
 from backend.app.console.domain import environment as judgement
-from backend.app.console.service.environment import environment_view
+from backend.app.console.schema.environment import EnvironmentView
+from backend.app.console.service.environment import environment_view, view_digest
 from backend.app.user.service import daemon as user_daemon
 from backend.common.daemon_report import (
     HeartbeatReport,
@@ -173,6 +174,7 @@ def test_selectable_models_follow_the_contract_table(
             daemon_version='0.1.0',
             last_seen_at=_NOW,
             report=report,
+            report_received_at=_NOW,
         ),
         history=(),
         profiles=(
@@ -289,3 +291,47 @@ def test_an_installed_cli_without_a_version_stays_unknown() -> None:
     """Treat an installation without a version as not yet known."""
     state = judgement.provider_state(_provider(version=None), current=True, enabled=True, revision=0)
     assert (state.installation, state.cli_version, state.models) == ('unknown', None, ())
+
+
+@pytest.mark.parametrize(
+    ('installed', 'version', 'login', 'exec_ready', 'review_ready', 'shown', 'reason'), _TABLES['provider_report']
+)
+def test_provider_reports_follow_the_contract_table(
+    installed: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    version: str | None,
+    login: str,
+    exec_ready: bool | None,  # ruff:ignore[boolean-type-hint-positional-argument]
+    review_ready: bool | None,  # ruff:ignore[boolean-type-hint-positional-argument]
+    shown: list[str],
+    reason: str | None,
+) -> None:
+    """Show a role as unsupported only when a signed-in CLI says so, and block with the matching reason."""
+    reported = ReportedProvider(
+        provider='codex',
+        installed=installed,
+        version=version,
+        login=login,
+        observed_at=_NOW,
+        reason=None,
+        models=(_model(),) if installed else (),
+        roles=tuple(
+            ReportedRole(role, ready, None if ready else 'unavailable')
+            for role, ready in (('exec', exec_ready), ('review', review_ready))
+            if ready is not None
+        ),
+    )
+    state = judgement.provider_state(reported, current=True, enabled=True, revision=0)
+    assert [state.installation, state.login, state.roles['tc'], state.roles['review']] == shown
+    surroundings = _surroundings(providers={'codex': state, 'claude': state})
+    assert judgement.tc_execution(surroundings, judgement.SavedChoice('codex', 'a', None)).reason == reason
+
+
+@pytest.mark.parametrize(('before', 'after', 'changed'), _TABLES['view_change'])
+def test_a_view_change_is_signalled_as_the_contract_table_says(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    changed: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+) -> None:
+    """Compare what the screens show, ignoring the version and how recent an observation is."""
+    digests = [view_digest(EnvironmentView.model_validate(view)) for view in (before, after)]
+    assert (digests[0] != digests[1]) is changed

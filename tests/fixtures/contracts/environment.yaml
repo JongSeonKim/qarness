@@ -1,4 +1,4 @@
-# qarness-bmad 3125db5 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# qarness-bmad b5951ae Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
 # E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -199,6 +199,8 @@ cases:
   - [WebLogin, false, {<<: *webLogin, installation: missing}]
   - [WebLogin, false, {<<: *webLogin, cliVersion: null}]
   - [WebLogin, false, {<<: *webLogin, checkedAt: null}]
+  - [WebLogin, true, {<<: *webLogin, login: login_required}]
+  - [WebLogin, false, {<<: *webLogin, login: login_required, roles: {tc: unsupported, review: unsupported}}]
   - [WebLogin, false, {<<: *webLogin, modelCount: 99}]
   - [Slots, true, *slots]
   - [Slots, false, {used: 0, total: 2, byProvider: {codex: null, claude: null}}]
@@ -243,6 +245,9 @@ cases:
   - [ConsoleView, false, {<<: *outdated, updateReason: null}]
   - [ConsoleView, false, {<<: *outdated, tcExecution: *tcReady}]
   - [ConsoleView, false, {<<: *offline, updateReason: protocol}]
+  - [ConsoleView, true, &negotiated {<<: *connected, slots: null, isolation: *unknown, tcExecution: {state: blocked, reason: isolation_unknown}, providers: *offlineProviders}]  # 협상 뒤 첫 신호 전
+  - [ConsoleView, false, {<<: *offline, connection: connected, environmentVersion: 0.1.0, tcExecution: {state: blocked, reason: isolation_unknown}}]
+  - [ConsoleView, false, {<<: *negotiated, lastSeenAt: null}]
   - [ConsoleView, true, *pending]
   - [ConsoleView, true, {<<: *pending, history: [{<<: *current, generation: 2}, {<<: *current, revokedAt: *time, canDisconnect: false}]}]
   - [ConsoleView, false, {<<: *pending, pendingPairing: null}]
@@ -445,7 +450,7 @@ web_disconnect:
   - [repeat, 204, false, true, 0]
   - [later_generation, STALE_GENERATION, false, true, 0]
   - [other_owner, WRONG_OWNER, true, true, 0]
-# [마지막 유효 관측 뒤 지난 초 또는 null, 명시 종료, 자격 유효, 호환, 화면 연결 상태]
+# [생존 시각 뒤 지난 초 또는 null, 명시 종료, 자격 유효, 호환, 화면 연결 상태]. null은 첫 협상 전이다.
 connection_state:
   - [0, false, true, true, connected]
   - [44.9, false, true, true, connected]
@@ -456,6 +461,40 @@ connection_state:
   - [10, true, true, true, offline]
   - [10, false, false, true, reconnect_required]
   - [10, false, true, false, update_required]
+  - [10, false, false, false, reconnect_required]
+  - [90, true, true, false, update_required]
+# [현재 세션 시작 뒤 지난 초, 마지막 신호 뒤 지난 초, 정상 종료 뒤 지난 초, lastSeenAt 뒤 지난 초, 연결 상태]. 새 협상은 정상 종료를 지운다.
+last_heard:
+  - [0, null, null, 0, connected]  # 첫 협상
+  - [0, 3600, null, 0, connected]  # 오래 껐다 켬
+  - [0, 50, null, 0, connected]  # 짧은 끊김 뒤 재협상
+  - [600, 5, null, 5, connected]
+  - [44.9, null, null, 44.9, connected]
+  - [45, null, null, 45, unconfirmed]  # 협상 뒤 신호가 없음
+  - [90, 200, null, 90, offline]
+  - [600, 10, 5, 10, offline]
+  - [600, 5, 10, 5, connected]  # 정상 종료 뒤 HTTPS 신호
+  - [20, null, 5, 20, offline]
+# [이전 화면 값, 새 화면 값, 알릴 변화]
+view_change:
+  - [*connected, {<<: *connected, lastSeenAt: *deadline}, false]
+  - [*connected, {<<: *connected, version: 2}, false]
+  - [*connected, {<<: *connected, slots: {<<: *slots, observedAt: *deadline}}, false]
+  - [*connected, {<<: *connected, providers: {codex: *webLogin, claude: {<<: *webLogin, checkedAt: *deadline}}}, false]
+  - [*connected, {<<: *connected, slots: {<<: *slots, used: 1}}, true]
+  - [*connected, {<<: *connected, slots: null}, true]
+  - [*connected, {<<: *connected, providers: {codex: *webLogin, claude: {<<: *webLogin, revision: 1}}}, true]
+  - [*negotiated, *connected, true]
+  - [*connected, *offline, true]
+  - [*connected, {<<: *connected, setupCompletedAt: *time}, true]
+# [일어난 일, 남는 신호]. sweep은 5초 점검이고 time_passed는 커밋 없이 시간만 지나 화면 값이 바뀐 것이다.
+view_signals:
+  - [[save_profile, sweep], [daemon.profiles_changed]]
+  - [[save_provider, sweep], [daemon.profiles_changed]]
+  - [[time_passed, sweep, sweep], [daemon.readiness_changed]]
+  - [[time_passed, save_profile, sweep], [daemon.profiles_changed]]
+  - [[save_profile, time_passed, sweep], [daemon.profiles_changed, daemon.readiness_changed]]
+  - [[report_changed, sweep], [daemon.readiness_changed]]
 # [점검 뒤 지난 초, 대몬의 ready, 화면 상태]
 isolation_state:
   - [0, true, ready]
@@ -527,6 +566,9 @@ web_tc_execution:
   - [{login: login_required, modelListed: false}, blocked, login_required, false]
   - [{role: unsupported}, blocked, role_unsupported, false]
   - [{role: unknown}, blocked, tc_unknown, false]
+  - [{login: login_required, role: unknown}, blocked, login_required, false]
+  - [{login: unknown, role: unknown}, blocked, tc_unknown, false]
+  - [{installation: missing, login: unknown, role: unknown}, blocked, provider_not_installed, false]
   - [{modelListed: false}, blocked, model_unavailable, false]
   - [{effortSupported: false}, blocked, effort_unsupported, false]
   - [{review: role_unsupported}, ready, null, true]
@@ -543,6 +585,18 @@ web_tc_execution:
   - [{web: resync, pc: [2, 2]}, wait, slot, false]
   - [{webSilence: 9}, ready, null, true]
   - [{webSilence: 10}, ready, null, false]
+
+# [대몬의 installed, version, login, exec의 ready, review의 ready, [설치, 로그인, 실행 역할, 검토 역할], 다른 조건이 맞을 때의 실행 판정 사유]
+provider_report:
+  - [true, '1.2.3', authenticated, true, true, [installed, authenticated, ready, ready], null]
+  - [true, '1.2.3', authenticated, true, false, [installed, authenticated, ready, unsupported], null]
+  - [true, '1.2.3', authenticated, false, true, [installed, authenticated, unsupported, ready], role_unsupported]
+  - [true, '1.2.3', authenticated, null, true, [installed, authenticated, unknown, ready], tc_unknown]  # 역할을 보고하지 않음
+  - [true, '1.2.3', expired, false, false, [installed, login_required, unknown, unknown], login_required]
+  - [true, '1.2.3', signed_out, true, true, [installed, login_required, ready, ready], login_required]
+  - [true, '1.2.3', unknown, false, false, [installed, unknown, unknown, unknown], tc_unknown]
+  - [false, null, signed_out, false, false, [missing, unknown, unknown, unknown], provider_not_installed]
+  - [true, null, authenticated, true, true, [unknown, unknown, unknown, unknown], tc_unknown]
 
 # 웹에서 개인 설정을 변경할 때의 조건과 결과
 profile_write:

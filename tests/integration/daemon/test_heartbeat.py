@@ -274,9 +274,16 @@ async def test_each_visible_change_is_signalled_once(
             )
             assert answer['body']['accepted'] is True
         assert await _changes(isolated_db) == first
+        clock[0] += timedelta(seconds=1)
+        changed = _request('beat-login-expired', session_id)
+        observed_at = clock[0].isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        body = json.loads(json.dumps(changed['body']).replace(_STEPS['beat-login-expired']['at'], observed_at))
+        await send(changed | {'request_id': 'expired-login', 'body': body | {'heartbeat_seq': 6}})
+        await console_environment.sweep_views(isolated_db, review_dispatch_enabled=False)
+        assert [version for _, _, version in await _changes(isolated_db)] == [2, 3, 4]
 
     # Silent for 45 s, then 90 s, then long after: two changes made by time alone.
-    for silence, latest in ((45, 4), (45, 5), (600, 5)):
+    for silence, latest in ((45, 5), (45, 6), (600, 6)):
         clock[0] += timedelta(seconds=silence)
         # Two server processes sweeping together must not record the same change twice.
         await asyncio.gather(
@@ -285,7 +292,7 @@ async def test_each_visible_change_is_signalled_once(
         )
         assert [version for _, _, version in await _changes(isolated_db)] == list(range(2, latest + 1))
     async with isolated_db() as db:
-        assert (await db.get_one(DaemonOwner, registered)).view_version == 5
+        assert (await db.get_one(DaemonOwner, registered)).view_version == 6
 
 
 async def test_signing_in_again_is_connecting_until_the_first_hello(
@@ -295,29 +302,77 @@ async def test_signing_in_again_is_connecting_until_the_first_hello(
     registered: UUID,
     clock: list[datetime],
 ) -> None:
-    """Ignore the previous sign-in's recent heartbeat and ask for a sign-in after a minute without hello."""
+    """Ignore the previous sign-in's recent heartbeat, then count the negotiation itself as connected."""
     headers = await issue_session_headers(isolated_db, registered)
     async with _control(app, web, 'https') as send:
         session_id = await _exchange(send, clock, 'hello')
         await _exchange(send, clock, 'beat-1', session_id)
+    heard = (await _view(web, headers))['lastSeenAt']
     async with isolated_db.begin() as db:
-        previous = await db.get_one(DaemonRegistration, (registered, 8))
-        previous.retired_at = clock[0]
-        previous.retire_reason = 'replaced'
-        (await db.get_one(DaemonOwner, registered)).last_epoch = 9
-        db.add(_registration(registered, epoch=9, token='next-device-token', approved_at=clock[0]))
+        # What exchanging a new sign-in of the same generation leaves behind.
+        registration = await db.get_one(DaemonRegistration, (registered, 8))
+        registration.credential_hash = sha256(b'next-device-token').digest()
+        registration.approved_at = clock[0]
+        registration.first_hello_at = None
     view = await _view(web, headers)
-    assert (view['connection'], view['generation'], view['lastSeenAt']) == ('unconfirmed', 9, None)
+    assert (view['connection'], view['lastSeenAt']) == ('unconfirmed', heard)
     assert view['pendingPairing'] == {'kind': 'resume', 'phase': 'connecting'}
 
     clock[0] += timedelta(seconds=60)
     view = await _view(web, headers)
     assert (view['connection'], view['pendingPairing']) == ('reconnect_required', None)
 
-    hello = request_payload(
-        op='session.hello', body=_STEPS['hello']['request']['body'], request_id='again', device_epoch=9
-    )
+    hello = request_payload(op='session.hello', body=_STEPS['hello']['request']['body'], request_id='again')
     response = await web.post('/v1/control', json=hello, headers={'Authorization': 'Bearer next-device-token'})
     assert response.json()['ok'] is True
-    # Connected only once the new session reports a heartbeat.
-    assert (await _view(web, headers))['connection'] == 'unconfirmed'
+    assert (await _view(web, headers))['connection'] == 'connected'
+
+
+async def test_a_negotiation_alone_connects_without_making_old_observations_current(
+    app: FastAPI,
+    web: httpx.AsyncClient,
+    isolated_db: async_sessionmaker[AsyncSession],
+    registered: UUID,
+    clock: list[datetime],
+) -> None:
+    """Show a PC switched on again as connected while nothing about its readiness is known yet."""
+    headers = await issue_session_headers(isolated_db, registered)
+    async with _control(app, web, 'wss') as send:
+        session_id = await _exchange(send, clock, 'hello')
+        await _exchange(send, clock, 'beat-1', session_id)
+    clock[0] += timedelta(hours=1)
+    assert (await _view(web, headers))['connection'] == 'offline'
+
+    async with _control(app, web, 'https') as send:
+        answer = await send(_request('hello') | {'request_id': 'switched-on'})
+        assert answer['ok'] is True
+    view = await _view(web, headers)
+    assert (view['connection'], view['slots']) == ('connected', None)
+    assert view['isolation'] == {'state': 'unknown', 'reason': None}
+    assert view['tcExecution'] == {'state': 'blocked', 'reason': 'isolation_unknown'}
+    assert {provider['installation'] for provider in view['providers'].values()} == {'unknown'}
+    assert datetime.fromisoformat(view['lastSeenAt']) == clock[0]
+    for silence, expected in ((45, 'unconfirmed'), (45, 'offline')):
+        clock[0] += timedelta(seconds=silence)
+        assert (await _view(web, headers))['connection'] == expected
+
+
+async def test_renegotiating_does_not_forgive_a_clock_running_ahead(
+    app: FastAPI,
+    web: httpx.AsyncClient,
+    isolated_db: async_sessionmaker[AsyncSession],
+    registered: UUID,
+    clock: list[datetime],
+) -> None:
+    """Judge the clock difference against when the heartbeat arrived, not against a later negotiation."""
+    headers = await issue_session_headers(isolated_db, registered)
+    async with _control(app, web, 'https') as send:
+        session_id = await _exchange(send, clock, 'hello')
+        _at(clock, 'beat-1')
+        clock[0] -= timedelta(seconds=10)
+        answer = await send(_request('beat-1', session_id))
+        assert answer['body']['accepted'] is True
+        clock[0] += timedelta(seconds=30)
+        await send(_request('hello') | {'request_id': 'again'})
+    view = await _view(web, headers)
+    assert (view['connection'], view['isolation']['state'], view['slots']) == ('connected', 'unknown', None)

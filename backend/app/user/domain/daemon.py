@@ -136,6 +136,8 @@ class CurrentDevice:
     update_reason: str | None
     daemon_version: str | None
     last_seen_at: datetime | None
+    # When the report arrived. Its observation times are judged against this, not against a later negotiation.
+    report_received_at: datetime | None
     report: HeartbeatReport | None
 
 
@@ -356,6 +358,11 @@ def awaiting_first_hello(
     )
 
 
+def last_heard(started_at: datetime | None, last_seen_at: datetime | None) -> datetime | None:
+    """When the PC was last known to be alive: the current session's start or a later adopted heartbeat."""
+    return max((time for time in (started_at, last_seen_at) if time is not None), default=None)
+
+
 def registration_connection(
     *,
     retired_at: datetime | None,
@@ -363,13 +370,13 @@ def registration_connection(
     credential_expires_at: datetime,
     approved_at: datetime,
     first_hello_at: datetime | None,
-    last_seen_at: datetime | None,
+    heard_at: datetime | None,
     closed_at: datetime | None,
     now: datetime,
 ) -> ConnectionState:
-    """Judge a registration from its sign-in, the last adopted heartbeat and a normally closed WebSocket.
+    """Judge a registration from its sign-in, when the PC was last heard and a normally closed WebSocket.
 
-    While a sign-in waits for its first negotiation the earlier heartbeats are not looked at.
+    While a sign-in waits for its first negotiation the earlier times are not looked at.
     """
     if retired_at is not None:
         return 'disconnected'
@@ -381,11 +388,11 @@ def registration_connection(
         if (now - approved_at).total_seconds() < FIRST_HELLO_SECONDS:
             return 'unconfirmed'
         return 'reconnect_required'
-    if closed_at is not None and (last_seen_at is None or last_seen_at <= closed_at):
+    if closed_at is not None and (heard_at is None or heard_at <= closed_at):
         return 'offline'
-    if last_seen_at is None:
+    if heard_at is None:
         return 'unconfirmed'
-    silent_for = (now - last_seen_at).total_seconds()
+    silent_for = (now - heard_at).total_seconds()
     if silent_for >= OFFLINE_AFTER_SECONDS:
         return 'offline'
     if silent_for >= STALE_AFTER_SECONDS:
