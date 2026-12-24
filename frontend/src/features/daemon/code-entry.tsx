@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure } from '@/api/accounts'
 import { enterDeviceCode } from '@/api/daemon'
@@ -6,14 +6,15 @@ import type { CurrentUser } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
 import { ConnectCard, HelpLink, SwitchAccountLink } from './connect-card'
+import { actionFailedMessage } from './pairing-copy'
 
 // 서버가 받는 형식이다. 맞지 않는 코드는 보내지 않아 입력 횟수에 들지 않는다.
 const userCodePattern = /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/
 const notFoundMessage = '연결 요청을 찾을 수 없습니다. 코드를 확인하거나 PC에서 다시 시작하세요.'
-const failureMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
 
 type Notice =
   { kind: 'error'; message: string; invalid: boolean; otherAccount?: boolean } | { kind: 'limited'; retryAfter: number }
@@ -44,7 +45,7 @@ function refusalNotice(error: unknown, email: string): Notice {
     return { kind: 'error', message: '입력 횟수를 넘었습니다. 잠시 뒤 다시 입력하세요.', invalid: false }
   if (code === 'PAIRING_EXPIRED') return invalid('연결 요청의 기한이 지났습니다. PC에서 연결을 다시 시작하세요.')
   if (code === 'UNAVAILABLE') return { kind: 'error', message: '서버 상태를 확인할 수 없습니다', invalid: false }
-  return { kind: 'error', message: failureMessage, invalid: false }
+  return { kind: 'error', message: actionFailedMessage, invalid: false }
 }
 
 export function CodeEntry({
@@ -67,16 +68,9 @@ export function CodeEntry({
   const input = useRef<HTMLInputElement>(null)
   const pendingRef = useRef(false)
   const composing = useRef(false)
-  const shown = useRef(false)
+  const mounted = useMountedRef()
   const waiting = notice?.kind === 'limited' && remaining > 0
   const invalid = notice?.kind === 'error' && notice.invalid
-
-  useEffect(() => {
-    shown.current = true
-    return () => {
-      shown.current = false
-    }
-  }, [])
 
   function show(next: Notice) {
     setNotice(next)
@@ -98,14 +92,14 @@ export function CodeEntry({
     try {
       const { pairingId } = await enterDeviceCode({ userCode })
       // 응답을 기다리는 사이 다른 화면으로 옮겼으면 끌어오지 않는다.
-      if (shown.current) await onOpen(pairingId)
+      if (mounted.current) await onOpen(pairingId)
     } catch (error) {
       if (isSessionFailure(error)) {
         await refresh()
         return
       }
       if (error instanceof AccountError && error.code === 'FORBIDDEN') {
-        if ((await reload()) === user.id) show({ kind: 'error', message: failureMessage, invalid: false })
+        if ((await reload()) === user.id) show({ kind: 'error', message: actionFailedMessage, invalid: false })
         return
       }
       if (error instanceof AccountError && error.code === 'RATE_LIMITED' && error.retryAfter > 0) {

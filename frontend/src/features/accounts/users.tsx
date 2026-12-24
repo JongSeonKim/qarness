@@ -21,7 +21,7 @@ import { SecretResult } from './secret-result'
 import { useSecretResult } from './use-secret-result'
 
 type ConfirmAction = 'disable' | 'reset' | 'reactivate'
-/** 확인 창에서 거절된 까닭이다. `assignee`와 `alreadyDisabled`는 더 보낼 수 없다. */
+/** 확인 창에서 거절된 까닭이다. */
 type Rejection = 'changed' | 'targetDisabled' | 'alreadyDisabled' | 'assignee'
 interface ConfirmIntent {
   type: 'confirm'
@@ -125,13 +125,13 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     if (emailError) emailInput.current?.focus()
   }, [emailError])
 
-  // 거절되면 누른 버튼이 잠기거나 사라질 수 있어 바뀐 내용으로 초점을 옮긴다.
   const rejection = intent?.type === 'confirm' ? intent.rejection : null
+  // 이 거절은 제목이 바뀌고 더 보낼 수 없다. 나머지 거절은 본문에 까닭을 덧붙인다.
+  const final = rejection === 'assignee' || rejection === 'alreadyDisabled'
+  // 거절되면 누른 버튼이 잠기거나 사라질 수 있어 바뀐 내용으로 초점을 옮긴다.
   useEffect(() => {
-    if (!rejection) return
-    const changed = rejection === 'changed' || rejection === 'targetDisabled'
-    ;(changed ? rejectionMessage : title).current?.focus()
-  }, [rejection])
+    if (rejection) (final ? title : rejectionMessage).current?.focus()
+  }, [rejection, final])
 
   function open(next: Intent | null) {
     resetResult()
@@ -263,7 +263,6 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     }
   }
 
-  const final = rejection === 'assignee' || rejection === 'alreadyDisabled'
   const dangerous = intent?.type === 'confirm' && intent.action === 'disable'
   const forbidden = roster.error instanceof AccountError && roster.error.code === 'FORBIDDEN'
 
@@ -471,7 +470,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                 <form onSubmit={submit}>
                   <DialogBody className="[overflow-wrap:anywhere] break-keep">
                     <ConfirmDescription intent={intent} />
-                    {(rejection === 'changed' || rejection === 'targetDisabled') && (
+                    {rejection && !final && (
                       <p ref={rejectionMessage} tabIndex={-1} className="text-danger-foreground text-xs leading-4">
                         {rejection === 'changed'
                           ? confirmMeta[intent.action].changed

@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router'
 import type { EnvironmentView } from '@/api/schema.gen'
 import {
   connectionState,
-  type EnvironmentTone,
   isolationIssue,
   isolationLabel,
   lastSeenLabel,
@@ -12,6 +11,7 @@ import {
   runState,
   runVerdict,
   tcRoleLabel,
+  toneDotClass,
   unknownValue,
   updateNotice,
   versionLabel,
@@ -25,13 +25,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import { EnvironmentFrame } from './environment-frame'
 
-const dot: Record<EnvironmentTone, string> = {
-  success: 'bg-[var(--success-dot)]',
-  warning: 'bg-[var(--warning-dot)]',
-  danger: 'bg-[var(--danger-dot)]',
-  neutral: 'bg-[var(--neutral-dot)]',
-}
-
 const offlineVerdict = '서버 연결이 복구되면 새 실행 여부를 확인할 수 있습니다.'
 
 function NotConnected({ view }: { view: EnvironmentView }) {
@@ -42,7 +35,7 @@ function NotConnected({ view }: { view: EnvironmentView }) {
         연결 상태
       </h2>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot[state.tone]}`} />
+        <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${toneDotClass[state.tone]}`} />
         <span className="text-sm leading-5 font-normal">{state.label}</span>
         <span className="min-w-0 grow text-sm leading-5 font-semibold">연결된 PC가 없습니다.</span>
         <Link
@@ -190,7 +183,6 @@ function DeviceHistory({ view }: { view: EnvironmentView }) {
   )
 }
 
-/** 실행 환경 현황이다. 연결 상태와 기기 기록을 보인다. */
 export function EnvironmentPage() {
   const { disconnected } = useEnvironment()
   return (

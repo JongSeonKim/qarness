@@ -1,9 +1,9 @@
 import { Link } from '@tanstack/react-router'
-import { ChevronRightIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { ChevronRightIcon } from 'lucide-react'
 import { type MouseEvent, useRef, useState } from 'react'
 
 import type { EnvironmentView, SavedProfile, UnsetProfile } from '@/api/schema.gen'
-import { effortLabels, profileStatus, providerLabels } from '@/domain/environment'
+import { effortName, profileStatus, providerLabels } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -11,10 +11,11 @@ import { Input } from '@/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import { EnvironmentFrame } from './environment-frame'
+import { missingProfileSheet } from './missing-profile'
 import { ProfileEditor } from './profile-editor'
 import { profileLabel } from './profile-label'
 import { ProviderMark } from './provider-sheet'
-import { SettingsSheet, SheetBody, SheetFooter, SheetHead } from './settings-sheet'
+import { SettingsSheet } from './settings-sheet'
 import { sheetState, useSheetRoute } from './sheet-route'
 
 type Profile = SavedProfile | UnsetProfile
@@ -111,8 +112,7 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
                         <>
                           <strong className="[overflow-wrap:anywhere]">{value.model}</strong>
                           <div className="text-muted-foreground text-xs leading-4">
-                            {providerLabels[value.provider]} ·{' '}
-                            {value.reasoningEffort ? effortLabels[value.reasoningEffort] : '기본'}
+                            {providerLabels[value.provider]} · {effortName(value.reasoningEffort)}
                           </div>
                         </>
                       ) : (
@@ -192,17 +192,7 @@ function ProfileSheet({ view, selected }: { view: EnvironmentView; selected?: st
           }}
         />
       ) : (
-        <>
-          <SheetHead icon={SlidersHorizontalIcon} title="프로필을 찾을 수 없습니다" onClose={() => route.close()} />
-          <SheetBody>
-            <p>삭제됐거나 접근할 수 없는 프로필입니다.</p>
-          </SheetBody>
-          <SheetFooter>
-            <Button variant="outline" type="button" onClick={() => route.close()}>
-              닫기
-            </Button>
-          </SheetFooter>
-        </>
+        missingProfileSheet(() => route.close())
       )}
     </SettingsSheet>
   )

@@ -1,10 +1,9 @@
 import { cn } from 'cn'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 
-import { clockLabel } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { Alert } from '@/ui/alert'
-import { formatDateTime } from '@/ui/date-time'
+import { ClockTime } from '@/ui/clock-time'
 import { lockedButtonClass } from '@/ui/form'
 
 // 열린 시트와 확인 창에 둔 안내의 수다. 하나라도 있으면 본문의 안내는 읽지 않는다.
@@ -85,14 +84,7 @@ export function ConnectionNotice({
             {asOf > 0 && (
               <>
                 {' · '}
-                <time
-                  dateTime={new Date(asOf).toISOString()}
-                  title={formatDateTime(new Date(asOf).toISOString())}
-                  aria-label={formatDateTime(new Date(asOf).toISOString())}
-                >
-                  {clockLabel(asOf)}
-                </time>{' '}
-                기준
+                <ClockTime value={new Date(asOf).toISOString()} /> 기준
               </>
             )}
           </>

@@ -1,5 +1,4 @@
 import type {
-  ApprovalCancelled,
   ApprovalConflict,
   ApprovalProgress,
   ApprovalPrompt,
@@ -7,6 +6,8 @@ import type {
   ApprovalView,
   PreviousDevice,
 } from '@/api/schema.gen'
+
+export const actionFailedMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
 
 export type ConfirmationMode = 'none' | 'same_device' | 'disconnected' | 'resume' | 'unsupported'
 
@@ -24,8 +25,6 @@ export function confirmationCopy(prompt: ApprovalPrompt) {
       return { question: '이 PC에 다시 로그인할까요?', approve: '다시 로그인' }
     case 'same_device':
       return { question: '이 PC를 다시 등록할까요?', approve: '다시 등록' }
-    case 'disconnected':
-      return { question: '이 PC를 연결할까요?', approve: '연결' }
     default:
       return { question: '이 PC를 연결할까요?', approve: '연결' }
   }
@@ -62,23 +61,15 @@ export function unavailableCopy(view: ApprovalUnavailable) {
     return {
       title: '이 PC의 연결은 끝났습니다',
       body: '연결을 해제했거나, 다른 PC로 바꿨거나, 계정이 비활성화됐던 PC입니다. 계정을 다시 활성화했어도 PC에서 새로 연결해야 합니다.',
-      action: '닫기',
     }
   }
   return {
     title: '다시 로그인할 연결이 없습니다',
     body: 'PC에서 새 연결로 다시 시작하세요.',
-    action: '닫기',
   }
 }
 
-export function cancelledCopy(view: ApprovalCancelled) {
-  return {
-    title: '연결을 취소했습니다',
-    body: '기존 연결과 작업은 그대로입니다.',
-    name: view.name,
-  }
-}
+export const cancelledCopy = { title: '연결을 취소했습니다', body: '기존 연결과 작업은 그대로입니다.' }
 
 export function pollInterval(phase: ApprovalView['phase'] | undefined) {
   if (phase === 'approved' || phase === 'connecting') return 2000

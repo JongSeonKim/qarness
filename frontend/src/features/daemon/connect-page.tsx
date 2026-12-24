@@ -4,22 +4,15 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure } from '@/api/accounts'
 import { approvePairing, cancelPairing, pairingQuery } from '@/api/daemon'
-import type {
-  ApprovalCallback,
-  ApprovalCancelled,
-  ApprovalConflict,
-  ApprovalProgress,
-  ApprovalPrompt,
-  ApprovalUnavailable,
-  CurrentUser,
-} from '@/api/schema.gen'
+import type { ApprovalCallback, ApprovalProgress, ApprovalPrompt, CurrentUser } from '@/api/schema.gen'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
-import { formatDateTime } from '@/ui/date-time'
+import { ClockTime } from '@/ui/clock-time'
 import { lockedButtonClass } from '@/ui/form'
 
 import { ConnectCard, HelpLink, SwitchAccountLink } from './connect-card'
 import {
+  actionFailedMessage,
   cancelledCopy,
   confirmationCopy,
   confirmationMode,
@@ -40,24 +33,6 @@ const checks = [
   '연결하면 이 PC가 내 TC를 실행합니다.',
   '직접 시작하지 않았거나 다른 사람이 보낸 코드라면 취소하세요.',
 ]
-
-function two(value: number) {
-  return value.toString().padStart(2, '0')
-}
-
-function clock(value: string, withSeconds = false) {
-  const date = new Date(value)
-  const base = `${two(date.getHours())}:${two(date.getMinutes())}`
-  return withSeconds ? `${base}:${two(date.getSeconds())}` : base
-}
-
-function Clock({ value, seconds = false }: { value: string; seconds?: boolean }) {
-  return (
-    <time dateTime={value} title={formatDateTime(value)} aria-label={formatDateTime(value)}>
-      {clock(value, seconds)}
-    </time>
-  )
-}
 
 function StatusTitle({ children }: { children: ReactNode }) {
   return (
@@ -89,6 +64,13 @@ function EnvironmentLink() {
 function LinkLine({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-2">{children}</div>
 }
+
+const troubleLinks = (
+  <LinkLine>
+    <EnvironmentLink />
+    <HelpLink hash="connect-failed" label="연결이 안 될 때" />
+  </LinkLine>
+)
 
 function isTransientFailure(error: unknown) {
   return !(error instanceof AccountError) || error.status === 0 || error.status >= 500
@@ -175,15 +157,10 @@ export function ConnectPage({
           ? await approvePairing(request, { expectedGeneration: generation ?? 0 })
           : await cancelPairing(request)
       if (result.callback) {
-        if (!submitCallback(result.callback)) {
-          setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
-        } else {
-          setFormSent(true)
-        }
-        // 폼을 보낸 뒤 이동하지 못한 경우(PC 꺼짐 등)에도 서버에 저장된 상태를 다시 읽는다.
-        await refetch()
-        return
+        if (submitCallback(result.callback)) setFormSent(true)
+        else setActionError(actionFailedMessage)
       }
+      // 폼을 보낸 뒤 이동하지 못한 경우(PC 꺼짐 등)에도 서버에 저장된 상태를 다시 읽는다.
       await refetch()
     } catch (caught) {
       if (isSessionFailure(caught)) {
@@ -192,7 +169,7 @@ export function ConnectPage({
       }
       if (caught instanceof AccountError && caught.code === 'FORBIDDEN') {
         if ((await reload()) === user.id) {
-          setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
+          setActionError(actionFailedMessage)
           await refetch()
         }
         return
@@ -210,7 +187,7 @@ export function ConnectPage({
         return
       }
       // 승인 응답을 받지 못했습니다. 성공으로 보이지 않고 요청 상태를 다시 읽습니다.
-      setActionError('요청을 완료하지 못했습니다. 다시 시도하세요.')
+      setActionError(actionFailedMessage)
       await refetch()
     } finally {
       busyRef.current = false
@@ -264,8 +241,6 @@ export function ConnectPage({
   }
 
   if (sessionLost) return card(<p role="status">세션 확인 중</p>)
-  if (view.isPending) return card(<p role="status">연결 요청을 확인하는 중</p>)
-
   const data = view.data
   if (view.isError) {
     const code = view.error instanceof AccountError ? view.error.code : null
@@ -275,10 +250,7 @@ export function ConnectPage({
         <>
           <StatusTitle>연결 요청의 기한이 지났습니다</StatusTitle>
           <p>PC에서 연결을 다시 시작하세요.</p>
-          <LinkLine>
-            <EnvironmentLink />
-            <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-          </LinkLine>
+          {troubleLinks}
         </>,
       )
     }
@@ -290,10 +262,7 @@ export function ConnectPage({
             지금 {user.email} 계정으로 로그인했습니다. 이 PC를 연결한 계정으로 로그인하세요.
           </p>
           <SwitchAccountLink signOut={signOut} />
-          <LinkLine>
-            <EnvironmentLink />
-            <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-          </LinkLine>
+          {troubleLinks}
         </>,
       )
     }
@@ -319,16 +288,28 @@ export function ConnectPage({
   }
   if (data.phase === 'registration_conflict') {
     return card(
-      <ConflictView view={data} busy={busy} actionError={actionError} onCancel={() => void handleAction('cancel')} />,
+      <BlockedView
+        {...conflictCopy(data)}
+        action="취소"
+        busy={busy}
+        actionError={actionError}
+        onAction={() => void handleAction('cancel')}
+      />,
     )
   }
   if (data.phase === 'resume_unavailable') {
     return card(
-      <UnavailableView view={data} busy={busy} actionError={actionError} onClose={() => void handleAction('cancel')} />,
+      <BlockedView
+        {...unavailableCopy(data)}
+        action="닫기"
+        busy={busy}
+        actionError={actionError}
+        onAction={() => void handleAction('cancel')}
+      />,
     )
   }
   if (data.phase === 'cancelled') {
-    return card(<CancelledView view={data} />)
+    return card(<CancelledView />)
   }
   return card(<ProgressView view={data} />)
 }
@@ -389,7 +370,7 @@ function PromptView({
         </section>
       )}
       <p className="text-muted-foreground text-xs leading-4">
-        <Clock value={prompt.expiresAt} />
+        <ClockTime value={prompt.expiresAt} />
         까지 승인할 수 있습니다.
       </p>
       <ul className="list-disc space-y-1 pl-[18px] text-sm leading-5">
@@ -422,92 +403,59 @@ function PromptView({
   )
 }
 
-function ConflictView({
-  view,
+function BlockedView({
+  title,
+  body,
+  action,
   busy,
   actionError,
-  onCancel,
+  onAction,
 }: {
-  view: ApprovalConflict
+  title: string
+  body: string
+  action: string
   busy: boolean
   actionError: string | null
-  onCancel: () => void
+  onAction: () => void
 }) {
-  const copy = conflictCopy(view)
   return (
     <>
-      <StatusTitle>{copy.title}</StatusTitle>
+      <StatusTitle>{title}</StatusTitle>
       {actionError && <Alert variant="danger">{actionError}</Alert>}
-      <p>{copy.body}</p>
+      <p>{body}</p>
       <LinkLine>
-        <Button type="button" variant="outline" aria-disabled={busy} className={lockedButtonClass} onClick={onCancel}>
-          취소
+        <Button type="button" variant="outline" aria-disabled={busy} className={lockedButtonClass} onClick={onAction}>
+          {action}
         </Button>
       </LinkLine>
-      <LinkLine>
-        <EnvironmentLink />
-        <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-      </LinkLine>
+      {troubleLinks}
     </>
   )
 }
 
-function UnavailableView({
-  view,
-  busy,
-  actionError,
-  onClose,
-}: {
-  view: ApprovalUnavailable
-  busy: boolean
-  actionError: string | null
-  onClose: () => void
-}) {
-  const copy = unavailableCopy(view)
+function CancelledView() {
   return (
     <>
-      <StatusTitle>{copy.title}</StatusTitle>
-      {actionError && <Alert variant="danger">{actionError}</Alert>}
-      <p>{copy.body}</p>
-      <LinkLine>
-        <Button type="button" variant="outline" aria-disabled={busy} className={lockedButtonClass} onClick={onClose}>
-          {copy.action}
-        </Button>
-      </LinkLine>
-      <LinkLine>
-        <EnvironmentLink />
-        <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-      </LinkLine>
-    </>
-  )
-}
-
-function CancelledView({ view }: { view: ApprovalCancelled }) {
-  const copy = cancelledCopy(view)
-  return (
-    <>
-      <StatusTitle>{copy.title}</StatusTitle>
-      <p>{copy.body}</p>
-      <LinkLine>
-        <EnvironmentLink />
-        <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-      </LinkLine>
+      <StatusTitle>{cancelledCopy.title}</StatusTitle>
+      <p>{cancelledCopy.body}</p>
+      {troubleLinks}
     </>
   )
 }
 
 function ProgressView({ view }: { view: ApprovalProgress }) {
+  const previous = view.replaces === 'other_device' ? view.previousName : null
+  const cut = previous && <p>이전 PC {previous}의 연결을 끊었습니다. 이전 PC를 끄세요.</p>
+  const ended = previous && <p>이전 PC {previous}의 연결은 끝났습니다.</p>
   if (view.phase === 'approved') {
     return (
       <>
         <StatusTitle>PC가 연결을 마무리하고 있습니다</StatusTitle>
         <p className="[overflow-wrap:anywhere]">{view.name} · 따로 할 일은 없습니다.</p>
-        {view.replaces === 'other_device' && view.previousName && (
-          <p>이전 PC {view.previousName}은 아직 연결돼 있습니다. 새 PC의 연결이 끝나면 끊깁니다.</p>
-        )}
+        {previous && <p>이전 PC {previous}은 아직 연결돼 있습니다. 새 PC의 연결이 끝나면 끊깁니다.</p>}
         {view.expiresAt && (
           <p className="text-muted-foreground text-xs leading-4">
-            <Clock value={view.expiresAt} seconds />
+            <ClockTime value={view.expiresAt} seconds />
             까지 마치지 못하면 PC에서 다시 시작해야 합니다.
           </p>
         )}
@@ -519,9 +467,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
       <>
         <StatusTitle>연결 중</StatusTitle>
         <p className="[overflow-wrap:anywhere]">{view.name}의 첫 신호를 기다리고 있습니다.</p>
-        {view.replaces === 'other_device' && view.previousName && (
-          <p>이전 PC {view.previousName}의 연결을 끊었습니다. 이전 PC를 끄세요.</p>
-        )}
+        {cut}
         <LinkLine>
           <EnvironmentLink />
         </LinkLine>
@@ -533,9 +479,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
       <>
         <StatusTitle>연결 완료</StatusTitle>
         <p className="[overflow-wrap:anywhere]">{view.name}이 연결됐습니다.</p>
-        {view.replaces === 'other_device' && view.previousName && (
-          <p>이전 PC {view.previousName}의 연결을 끊었습니다. 이전 PC를 끄세요.</p>
-        )}
+        {cut}
         <LinkLine>
           <EnvironmentLink />
         </LinkLine>
@@ -547,9 +491,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
       <>
         <StatusTitle>PC의 신호가 없습니다</StatusTitle>
         <p className="[overflow-wrap:anywhere]">{view.name}은 등록됐습니다. PC에서 다시 로그인하세요.</p>
-        {view.replaces === 'other_device' && view.previousName && (
-          <p>이전 PC {view.previousName}의 연결은 끝났습니다.</p>
-        )}
+        {ended}
         <LinkLine>
           <EnvironmentLink />
           <HelpLink hash="reconnect-device" />
@@ -564,9 +506,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
         <p className="[overflow-wrap:anywhere]">
           {view.name}은 등록됐습니다. PC에서 업데이트해야 새 실행을 시작할 수 있습니다.
         </p>
-        {view.replaces === 'other_device' && view.previousName && (
-          <p>이전 PC {view.previousName}의 연결은 끝났습니다.</p>
-        )}
+        {ended}
         <LinkLine>
           <EnvironmentLink />
           <HelpLink hash="update-required" />
@@ -579,10 +519,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
       <>
         <StatusTitle>이 PC의 연결은 끝났습니다</StatusTitle>
         <p className="[overflow-wrap:anywhere]">{view.name}을 다시 쓰려면 PC에서 새로 연결하세요.</p>
-        <LinkLine>
-          <EnvironmentLink />
-          <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-        </LinkLine>
+        {troubleLinks}
       </>
     )
   }
@@ -590,10 +527,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
     <>
       <StatusTitle>연결하지 못했습니다</StatusTitle>
       <p>{failedCopy(view.reason)}</p>
-      <LinkLine>
-        <EnvironmentLink />
-        <HelpLink hash="connect-failed" label="연결이 안 될 때" />
-      </LinkLine>
+      {troubleLinks}
     </>
   )
 }

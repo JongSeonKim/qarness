@@ -6,7 +6,7 @@ import type { ReactElement, ReactNode } from 'react'
 import { isUnreachable } from '@/api/accounts'
 import { catalogError, projectList } from '@/api/catalog'
 import { roundList } from '@/api/rounds'
-import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import type { CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
 import { setupNote, unknownValue } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { noWrite } from '@/domain/round-messages'
@@ -86,6 +86,18 @@ function useRounds(userId: string, projects: ProjectView[]) {
   }
 }
 
+/** 실행 환경이 준비되지 않아 첫 회차를 만들 수 없는 까닭이다. */
+function environmentWait(view: EnvironmentView | undefined) {
+  if (!view) return unknownValue
+  if (view.connection === 'connected') return setupNote(view) ?? unknownValue
+  // 등록한 PC가 없거나 연결이 확인되지 않을 때만 연결을 말하고, 나머지는 「실행 환경」 줄과 같은 사유다.
+  const unlinked =
+    view.connection === 'none' ||
+    view.connection === 'offline' ||
+    (view.connection === 'unconfirmed' && !view.pendingPairing)
+  return unlinked ? 'PC 연결 필요' : setupNote(view)
+}
+
 export function StartChecklist({ user }: { user: CurrentUser }) {
   const query = useQuery(projectList(user.id))
   const projects = query.data ?? []
@@ -120,17 +132,7 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
   const environmentNote = environmentBlocked ?? (view ? setupNote(view) : unknownValue)
   const connect = !setup && none
   const environmentLabel = none ? '실행 환경 연결하기' : '실행 환경 열기'
-  const waiting =
-    setup || rounds.created
-      ? null
-      : !view
-        ? unknownValue
-        : view.connection === 'connected'
-          ? (setupNote(view) ?? unknownValue)
-          : // 등록한 PC가 없거나 연결이 확인되지 않을 때만 연결을 말하고, 나머지는 「실행 환경」 줄과 같은 사유다.
-            none || view.connection === 'offline' || (view.connection === 'unconfirmed' && !view.pendingPairing)
-            ? 'PC 연결 필요'
-            : setupNote(view)
+  const waiting = setup || rounds.created ? null : environmentWait(view)
   const roundNote = blocked ?? waiting ?? (rounds.target ? null : noWrite)
   return (
     <section className="stack">
