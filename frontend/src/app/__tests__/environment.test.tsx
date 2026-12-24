@@ -466,6 +466,23 @@ test('설정을 마치기 전에는 실행을 막는 사유를 두 줄에 함께
   )
 })
 
+test.each([
+  [
+    { connection: 'unconfirmed', pendingPairing: { kind: 'initial', phase: 'connecting' } },
+    'PC의 첫 신호를 기다리고 있습니다.',
+  ],
+  [{ connection: 'update_required' }, '업데이트 필요'],
+  [{ connection: 'reconnect_required' }, '사용할 PC에서 다시 로그인하세요.'],
+  [{ connection: 'disconnected' }, '사용할 PC에서 새로 연결하세요.'],
+  [{ connection: 'offline' }, 'PC 연결 필요'],
+  [{ connection: 'unconfirmed' }, 'PC 연결 필요'],
+] as const)('첫 회차 줄은 연결 상태 %o에서 이유를 「%s」로 적는다', async (change, reason) => {
+  view = { ...connected, ...change, isolation: undefined }
+  show('/')
+  const create = await screen.findByRole('button', { name: '새 회차' })
+  expect(create).toHaveAccessibleDescription(reason)
+})
+
 test('회차를 볼 수만 있는 프로젝트에서는 첫 회차를 열지 않는다', async () => {
   view = { ...connected, setupCompletedAt: '2026-12-24T04:00:00Z' }
   server.use(

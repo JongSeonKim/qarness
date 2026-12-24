@@ -2,7 +2,19 @@ import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
 import { consoleRequest } from './accounts'
-import type { Approval, ApprovalResult, ApprovalView, DeviceCode, EnvironmentView, PairingRef } from './schema.gen'
+import type {
+  Approval,
+  ApprovalResult,
+  ApprovalView,
+  ArchiveProfile,
+  CreateProfile,
+  DeviceCode,
+  EnvironmentView,
+  PairingRef,
+  ProfileSaved,
+  ProviderChange,
+  UpdateProfile,
+} from './schema.gen'
 
 /** 이 시간 안에 답이 없으면 서버에 닿지 않는 것으로 본다. */
 const environmentTimeout = 10_000
@@ -25,6 +37,29 @@ export const environmentQuery = (userId: string) =>
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
   })
+
+// 네 저장 연산은 같은 Idempotency-Key와 본문이면 처음 응답을 돌려준다. 답이 없으면 같은 키로 다시 보낸다.
+function settingsWrite<T>(path: string, method: 'POST' | 'PUT', body: object, key: string) {
+  return consoleRequest<T>(path, method, body, AbortSignal.timeout(environmentTimeout), key)
+}
+
+const profilePath = (id: string) => `/me/daemon/profiles/${encodeURIComponent(id)}`
+
+export function createProfile(body: CreateProfile, key: string) {
+  return settingsWrite<ProfileSaved>('/me/daemon/profiles', 'POST', body, key)
+}
+
+export function updateProfile(profileId: string, body: UpdateProfile, key: string) {
+  return settingsWrite<ProfileSaved>(profilePath(profileId), 'PUT', body, key)
+}
+
+export function archiveProfile(profileId: string, body: ArchiveProfile, key: string) {
+  return settingsWrite<void>(`${profilePath(profileId)}/archive`, 'POST', body, key)
+}
+
+export function changeProvider(provider: string, body: ProviderChange, key: string) {
+  return settingsWrite<void>(`/me/daemon/providers/${encodeURIComponent(provider)}`, 'PUT', body, key)
+}
 
 const pairingPath = (id: string) => `/daemon/pairings/${encodeURIComponent(id)}`
 

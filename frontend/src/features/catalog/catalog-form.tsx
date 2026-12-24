@@ -22,11 +22,11 @@ import {
 } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
 import { revealInMain, useMainStickyHeading } from '@/ui/main-scroll'
+import { useSaveShortcut } from '@/ui/save-shortcut'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
 import { revisionSearch } from './revision-search'
-import { useSaveShortcut } from './save-shortcut'
 
 interface CatalogSavedDetail {
   savedByEmail: string

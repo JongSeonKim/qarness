@@ -292,6 +292,51 @@
               <dd>시각이 맞는데도 같으면 <a href="#isolation">PC 점검</a>을 확인하세요.</dd>
             </dl>
           </article>
+          <article class="help-symptom" id="login-required" data-symptom data-category="로그인">
+            <h3>실행 또는 검토에 로그인이 필요합니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>로그인 필요</div>
+                <div>Codex CLI 로그인 필요</div>
+                <div>Claude Code 로그인 필요</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>실행 환경을 연결한 PC에서 해당 프로바이더에 로그인해야 합니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>
+                <a href="/environment/providers">프로바이더</a> 메뉴에서 로그인이 필요한 도구가 무엇인지 확인하세요.
+              </dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>사용할 PC에서 해당 도구에 로그인하세요.</div>
+                <div>프로바이더 화면에서 로그인이 확인되는지 확인하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>계정은 맞는데 계속 로그인이 필요하면 프로바이더 이름과 오류 문구를 관리자에게 전달하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="local-commands" data-symptom data-category="로그인">
+            <h3>PC에서 연결과 로그인을 확인할 수 없습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>실행 Agent 로그인 필요</div>
+                <div>실행 환경 연결 필요</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>연결과 프로바이더 로그인은 해당 PC에서 확인합니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>실행 환경에 표시된 PC 이름과 지금 사용하는 PC 이름을 대조하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div><a href="#reconnect-device">PC에서 다시 로그인</a></div>
+                <div><a href="#login-required">PC에서 로그인하는 방법</a></div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd><a href="/environment/profiles">Agent 프로필</a>에서 사용하려는 모델을 확인하세요.</dd>
+            </dl>
+          </article>
           <article class="help-symptom" id="tc-unknown" data-symptom data-category="모델">
             <h3>프로바이더 지원 상태를 확인하고 있습니다</h3>
             <dl class="help-detail">
@@ -309,6 +354,53 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>계속 같으면 PC에서 실행 환경을 다시 시작하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="model-unavailable" data-symptom data-category="모델">
+            <h3>저장해 둔 모델이나 역할을 쓸 수 없습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>모델 사용 불가</div>
+                <div>검토 기본 모델 사용 불가</div>
+                <div>현재 사용 불가</div>
+                <div>검토를 지원하지 않습니다</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>
+                프로바이더에 로그인하지 않았거나, 이 PC의 모델 목록에서 모델이 빠졌거나, 도구가 그 역할을 지원하지
+                않습니다.
+              </dd>
+              <dt>확인 방법</dt>
+              <dd>
+                <a href="/environment/providers">프로바이더</a> 메뉴에서 로그인 상태, 지원 역할, 모델 목록을 확인하세요.
+              </dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>로그인이 필요하면 해당 PC에서 로그인하세요. <a href="#login-required">로그인 방법</a></div>
+                <div><a href="/environment/profiles">Agent 프로필</a>에서 쓸 수 있는 모델을 고르세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>쓸 수 있는 모델이 없으면 관리자에게 프로바이더와 모델 이름을 전달하세요.</dd>
+            </dl>
+          </article>
+          <article class="help-symptom" id="usage-limit" data-symptom data-category="모델" data-search="구독 한도">
+            <h3>구독 사용량은 여기서 확인할 수 없습니다</h3>
+            <dl class="help-detail">
+              <dt>증상</dt>
+              <dd>
+                <div>구독 사용량 확인할 수 없음</div>
+              </dd>
+              <dt>원인</dt>
+              <dd>실행 환경이 구독 사용량을 알려 주지 않습니다.</dd>
+              <dt>확인 방법</dt>
+              <dd>프로바이더의 사용량 화면에서 확인하세요.</dd>
+              <dt>해결 단계</dt>
+              <dd>
+                <div>실행이 구독 한도로 실패했으면 다음 사용 가능 시각 뒤에 다시 요청하세요.</div>
+              </dd>
+              <dt>그래도 안 될 때</dt>
+              <dd>한도가 남았는데 계속 실패하면 오류 문구를 관리자에게 전달하세요.</dd>
             </dl>
           </article>
           <article class="help-symptom" id="review-held" data-symptom data-category="모델">

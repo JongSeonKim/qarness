@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { isAccessBlockedQuery } from '@/api/access-blocked'
 import { AccountError, isSessionFailure, isUnreachable } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
+import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 import { EnvironmentContext } from './environment-context'
 
@@ -13,13 +14,32 @@ const refreshInterval = 15_000
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener)
 const isOnline = () => onlineManager.isOnline()
 
+interface Written {
+  profile: SavedProfile
+  /** 저장을 보낼 때 목록에 없던 프로필은 이 시각에 읽은 값에 없어도 보인다. 있던 프로필은 null이다. */
+  unlistedAt: number | null
+}
+
+function withWritten(view: EnvironmentView, written: Written[], readAt: number): EnvironmentView {
+  if (written.length === 0) return view
+  const profiles = new Map(view.profiles.map((profile) => [profile.profileId, profile]))
+  for (const { profile, unlistedAt } of written) {
+    // 읽은 리비전이 더 낮으면 저장 전 값이다. 있던 프로필이 목록에서 빠졌으면 지워진 것이다.
+    const read = profiles.get(profile.profileId)
+    if (read ? read.revision < profile.revision : unlistedAt === readAt) profiles.set(profile.profileId, profile)
+  }
+  return { ...view, profiles: [...profiles.values()] }
+}
+
 export function EnvironmentProvider({
   userId,
   onSessionLost,
+  reloadSession,
   children,
 }: {
   userId: string
   onSessionLost: () => void
+  reloadSession: () => Promise<string | null>
   children: ReactNode
 }) {
   const client = useQueryClient()
@@ -85,6 +105,21 @@ export function EnvironmentProvider({
   const unavailable = error instanceof AccountError && error.code === 'UNAVAILABLE' && error.answered
   const hidden = unavailable || isAccessBlockedQuery(client, options.queryKey)
 
+  // 저장은 됐는데 다시 읽지 못했으면 읽어 둔 값이 저장 전 것일 수 있다.
+  const [written, setWritten] = useState<Written[]>([])
+  function beforeSave() {
+    const listed = new Set(client.getQueryData(options.queryKey)?.profiles.map((profile) => profile.profileId))
+    return (profile: SavedProfile) => {
+      const readAt = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
+      const unlistedAt = listed.has(profile.profileId) ? null : readAt
+      setWritten((current) => [
+        ...current.filter((item) => item.profile.profileId !== profile.profileId),
+        { profile, unlistedAt },
+      ])
+    }
+  }
+  const view = query.data && withWritten(query.data, written, query.dataUpdatedAt)
+
   async function retry() {
     if (retrying || answered) return
     setRetrying(true)
@@ -98,7 +133,8 @@ export function EnvironmentProvider({
   return (
     <EnvironmentContext
       value={{
-        view: hidden ? undefined : query.data,
+        userId,
+        view: hidden ? undefined : view,
         error,
         pending: query.isPending && !rereading,
         disconnected,
@@ -106,6 +142,8 @@ export function EnvironmentProvider({
         reconnecting: answered || (disconnected && retrying),
         asOf: query.dataUpdatedAt,
         retry: () => void retry(),
+        reloadSession,
+        beforeSave,
       }}
     >
       {children}

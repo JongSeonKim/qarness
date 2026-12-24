@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router'
 
-import { AccountError, isAccessDenied, isUnreachable } from '@/api/accounts'
 import type { EnvironmentView } from '@/api/schema.gen'
 import {
   connectionState,
@@ -19,12 +18,12 @@ import {
 } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { EnvironmentLinkView } from '@/domain/environment-link'
-import { AccessDenied } from '@/ui/access-denied'
 import { Badge } from '@/ui/badge'
-import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+
+import { EnvironmentFrame } from './environment-frame'
 
 const dot: Record<EnvironmentTone, string> = {
   success: 'bg-[var(--success-dot)]',
@@ -44,9 +43,7 @@ function NotConnected({ view }: { view: EnvironmentView }) {
       </h2>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot[state.tone]}`} />
-        <span role="status" className="text-sm leading-5 font-normal">
-          {state.label}
-        </span>
+        <span className="text-sm leading-5 font-normal">{state.label}</span>
         <span className="min-w-0 grow text-sm leading-5 font-semibold">연결된 PC가 없습니다.</span>
         <Link
           to="/settings/help"
@@ -195,38 +192,19 @@ function DeviceHistory({ view }: { view: EnvironmentView }) {
 
 /** 실행 환경 현황이다. 연결 상태와 기기 기록을 보인다. */
 export function EnvironmentPage() {
-  const { view, error, pending, disconnected, retry } = useEnvironment()
-  // 읽은 값이 있는데 서버에 닿지 않으면 상단 띠만 알린다.
-  const failed = !!error && !(view && isUnreachable(error))
-  const failure =
-    error instanceof AccountError && error.answered && error.code === 'UNAVAILABLE'
-      ? '서버 상태를 확인할 수 없습니다'
-      : '실행 환경 화면을 불러오지 못했습니다.'
+  const { disconnected } = useEnvironment()
   return (
-    <section className="stack min-w-0">
-      <h1>실행 환경</h1>
-      {pending && <p role="status">실행 환경을 확인하는 중</p>}
-      {isAccessDenied(error) ? (
-        <AccessDenied />
-      ) : (
-        failed && (
+    <EnvironmentFrame heading="실행 환경">
+      {(view) =>
+        view.connection === 'none' ? (
+          <NotConnected view={view} />
+        ) : (
           <>
-            <p role="alert">{failure}</p>
-            <div>
-              <Button variant="outline" type="button" onClick={retry}>
-                다시 시도
-              </Button>
-            </div>
+            <Status view={view} disconnected={disconnected} />
+            <DeviceHistory view={view} />
           </>
         )
-      )}
-      {view?.connection === 'none' && <NotConnected view={view} />}
-      {view && view.connection !== 'none' && (
-        <>
-          <Status view={view} disconnected={disconnected} />
-          <DeviceHistory view={view} />
-        </>
-      )}
-    </section>
+      }
+    </EnvironmentFrame>
   )
 }

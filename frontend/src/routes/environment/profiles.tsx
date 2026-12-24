@@ -1,9 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { Environment } from '@/features/catalog/environment'
+import { ProfilesPage } from '@/features/daemon/profiles-page'
 
 export const Route = createFileRoute('/environment/profiles')({
+  validateSearch: (search: Record<string, unknown>): { profile?: string } => ({
+    profile: typeof search.profile === 'string' ? search.profile : undefined,
+  }),
   component: function Screen() {
-    return <Environment heading="Agent 프로필" />
+    return <ProfilesPage selected={Route.useSearch().profile} />
   },
 })

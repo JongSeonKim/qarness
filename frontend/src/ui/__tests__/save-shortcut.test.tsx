@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createPortal } from 'react-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { useSaveShortcut } from '@/features/catalog/save-shortcut'
+import { useSaveShortcut } from '@/ui/save-shortcut'
 
 afterEach(cleanup)
 

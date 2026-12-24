@@ -27,11 +27,11 @@ import { useState } from 'react'
 
 import { tabUser } from '@/api/accounts'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
-import { ConnectionNotice } from '@/app/connection-notice'
 import { EnvironmentChip } from '@/app/environment-chip'
 import { ProjectProvider } from '@/app/project'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
+import { ConnectionNotice } from '@/domain/connection-notice'
 import { EnvironmentProvider } from '@/domain/environment-provider'
 import { noProject } from '@/features/catalog/project-messages'
 import { Button } from '@/ui/button'
@@ -341,7 +341,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
 }
 
 export function Shell({ user, pathname }: { user: CurrentUser; pathname: string }) {
-  const { signOut, reload } = useSession()
+  const { signOut, reload, confirmUserId } = useSession()
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
 
@@ -367,7 +367,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
 
   return (
     <ProjectProvider key={user.id} user={user}>
-      <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()}>
+      <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={confirmUserId}>
         <SidebarProvider>
           <TooltipProvider>
             <div className="bg-sidebar flex h-dvh w-full overflow-hidden">
