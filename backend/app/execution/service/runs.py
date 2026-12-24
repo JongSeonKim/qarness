@@ -291,10 +291,7 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
     """The record of a run the caller found in a round it may read."""
     row = await runs_crud.run_record(db, run_id)
     offer = await runs_crud.shown_offer(db, row.job_id)
-    paths = {
-        str(entry['artifact_id']): str(entry['path'])
-        for entry in cast('list[dict[str, object]]', cast('dict[str, object]', row.spec).get('artifacts', []))
-    }
+    paths = job_spec.declared_paths(cast('dict[str, object]', row.spec))
     evidence_by_step: dict[str, list[EvidenceItem]] = {}
     for artifact_id, stored in sorted((await artifacts_crud.evidence_for_run(db, run_id)).items()):
         path = paths[artifact_id]

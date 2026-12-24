@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import and_, func, select, text
 
 from backend.app.execution.crud import launches as launches_crud
+from backend.app.execution.domain.results import FILES_PENDING
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, Evidence
 from backend.app.execution.model.rounds import Round, RoundCase
@@ -56,9 +57,9 @@ async def artifact(
     return await db.scalar(query.with_for_update() if lock else query)
 
 
-async def artifacts(db: AsyncSession, job_id: UUID, assignment_no: int, *, lock: bool = False) -> Sequence[Artifact]:
+async def artifacts(db: AsyncSession, job_id: UUID, assignment_no: int) -> Sequence[Artifact]:
     query = select(Artifact).where(Artifact.job_id == job_id, Artifact.assignment_no == assignment_no)
-    return list(await db.scalars(query.with_for_update() if lock else query))
+    return list(await db.scalars(query))
 
 
 async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> int:
@@ -68,7 +69,7 @@ async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> i
         .where(
             Artifact.job_id == job_id,
             Artifact.assignment_no == assignment_no,
-            Artifact.state.in_(('declared', 'uploading')),
+            Artifact.state.in_(FILES_PENDING),
         )
     )
     return await db.scalar(query) or 0

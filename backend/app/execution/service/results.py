@@ -38,7 +38,6 @@ class Ran:
     # The requested CLI's version as the PC had reported it when the start was allowed.
     cli_version: str | None
     profile_id: UUID
-    provider: str
     requested_model: str
 
 
@@ -84,7 +83,7 @@ def _applied_revision(config_version: str | None, profile_id: UUID) -> int | Non
 
 async def seal_items(db: AsyncSession, ran: Ran) -> tuple[list[dict[str, object]], bytes]:
     """The files of the result in artifact ID order, and the digest of their canonical JSON."""
-    rows = sorted(await artifacts_crud.artifacts(db, ran.job_id, ran.assignment_no), key=lambda row: row.artifact_id)
+    rows = await artifacts_crud.artifacts(db, ran.job_id, ran.assignment_no)
     evidence_rows = await artifacts_crud.evidence_for_run(db, ran.run_id)
     items: list[dict[str, object]] = []
     for row in rows:
@@ -211,7 +210,9 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     return await _conclude(db, ran, judgment, now=now)
 
 
-async def conclude_files(db: AsyncSession, ran: Ran, result: dict[str, object], *, now: datetime) -> Taken:
+async def conclude_files(
+    db: AsyncSession, ran: Ran, result: dict[str, object], *, assigned_provider: str, now: datetime
+) -> Taken:
     """Conclude a run once every file its stored valid result lists is settled."""
     output = result.get('output')
     parsed = output if isinstance(output, dict) else {}
@@ -227,7 +228,7 @@ async def conclude_files(db: AsyncSession, ran: Ran, result: dict[str, object], 
     judgment = rules.judge(
         stop_requested=False,
         producer=str(result.get('producer') or ''),
-        assigned_provider=ran.provider,
+        assigned_provider=assigned_provider,
         observed_model=observed if isinstance(observed, str) else None,
         requested_model=ran.requested_model,
         state=str(result.get('state') or ''),

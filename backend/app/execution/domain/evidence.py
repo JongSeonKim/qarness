@@ -139,10 +139,14 @@ def _matches(text: str) -> list[tuple[str, int, int]]:
     return [(kind, *match.span('value')) for kind, pattern in _COMPILED_RULES for match in pattern.finditer(text)]
 
 
+def _first_kind(texts: list[str]) -> str | None:
+    found = {kind for text in texts for kind, *_ in _matches(text)}
+    return next((kind for kind in _KINDS if kind in found), None)
+
+
 def secret_kind(text: str) -> str | None:
     """The first kind of secret in the text in rule order, or nothing."""
-    found = {kind for kind, *_ in _matches(text)}
-    return next((kind for kind in _KINDS if kind in found), None)
+    return _first_kind([text])
 
 
 def mask_text(text: str) -> str:
@@ -288,8 +292,7 @@ def classify_file(form: FileForm, raw: bytes) -> FileVerdict:
         return FileVerdict('missing', 'not_text')
     if form == 'txt' and '\0' in texts[0]:
         return FileVerdict('missing', 'not_text')
-    found = {kind for text in texts for kind, *_ in _matches(text)}
-    reason = next((kind for kind in _KINDS if kind in found), None)
+    reason = _first_kind(texts)
     return FileVerdict('quarantined' if reason else 'registered', reason)
 
 

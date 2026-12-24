@@ -18,7 +18,6 @@ FILES_PENDING = ('declared', 'uploading')
 
 # The causes a PC may give for work that ran. Every other reason it gives is a worker error.
 _RAN_CAUSES = frozenset({'login_required', 'model_mismatch', 'timeout', 'output_invalid', 'outcome_unknown'})
-KNOWN_RAN_CAUSES = _RAN_CAUSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,16 +126,7 @@ def judge(
     usable = usable_output(producer=producer, assigned_provider=assigned_provider, valid_output=valid_output)
     if stop_requested:
         return Judgment(cause='human_stop')
-    if foreign:
-        return Judgment(cause='output_invalid')
-    if other_model:
-        return Judgment(cause='model_mismatch')
-    if state == 'succeeded' and usable:
-        return Judgment(verdict=verdict, verdict_reason=summary)
-    if state == 'succeeded':
-        return Judgment(cause='output_invalid')
-    if state == 'timed_out':
-        return Judgment(cause='timeout')
-    if reason is not None and reason in KNOWN_RAN_CAUSES:
-        return Judgment(cause=reason)
-    return Judgment(cause='worker_error')
+    cause = abort_cause(state, reason, foreign=foreign, mismatched=other_model, answered=usable)
+    if cause is not None:
+        return Judgment(cause=cause)
+    return Judgment(verdict=verdict, verdict_reason=summary)
