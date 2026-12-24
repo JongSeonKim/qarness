@@ -18,6 +18,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { OutcomeMark, StatusMark, VerdictMark } from './attempt-marks'
 import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMark, waitNotice } from './attempt-rules'
+import { EvidenceList } from './evidence-list'
+import { findFile, hasFiles, unavailableCount } from './evidence-rules'
+import { EvidenceViewer } from './evidence-viewer'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
 
@@ -145,7 +148,15 @@ export function RunPanel({
             {!detail ? (
               !query.isError && <p role="status">불러오는 중</p>
             ) : (
-              <Body key={detail.attempt.runId} detail={detail} mine={mine} tab={tab} changeTab={changeTab} />
+              <Body
+                key={detail.attempt.runId}
+                detail={detail}
+                mine={mine}
+                tab={tab}
+                changeTab={changeTab}
+                title={title}
+                reread={() => void query.refetch()}
+              />
             )}
           </>
         )}
@@ -332,13 +343,20 @@ function Body({
   mine,
   tab,
   changeTab,
+  title,
+  reread,
 }: {
   detail: RunDetail
   mine: boolean
   tab: RunTab
   changeTab: (tab: RunTab) => void
+  title: RefObject<HTMLHeadingElement | null>
+  reread: () => void
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  /** 증거 창에 연 파일이다. 창의 값은 지금 상세에서 읽는다. */
+  const [openedId, open] = useState<string | null>(null)
+  const opened = openedId ? findFile(detail.steps, openedId) : null
   const toggle = (stepId: string, open: boolean) => {
     setExpanded((current) => {
       const next = new Set(current)
@@ -360,15 +378,29 @@ function Body({
           ))}
         </TabsList>
         <TabsContent value="steps">
-          <Steps detail={detail} expanded={expanded} toggle={toggle} />
+          <Steps detail={detail} expanded={expanded} toggle={toggle} open={open} />
         </TabsContent>
         <TabsContent value="evidence">
-          <Evidence detail={detail} />
+          <EvidenceTab detail={detail} open={open} />
         </TabsContent>
         <TabsContent value="environment">
           <Environment detail={detail} />
         </TabsContent>
       </Tabs>
+      {opened && (
+        <EvidenceViewer
+          key={opened.file.evidenceId}
+          runId={detail.attempt.runId}
+          step={opened.step}
+          file={opened.file}
+          fallback={title}
+          close={() => open(null)}
+          denied={() => {
+            open(null)
+            reread()
+          }}
+        />
+      )}
     </>
   )
 }
@@ -441,6 +473,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
 function Verdict({ detail }: { detail: RunDetail }) {
   const verdict = detail.attempt.verdict
   if (!verdict) return null
+  const unavailable = unavailableCount(detail.steps)
   return (
     <div className="flex flex-col gap-2">
       <section aria-label="1차 판정" className="flex min-w-0 flex-col gap-2 rounded-[10px] border px-3 py-2.5">
@@ -454,6 +487,11 @@ function Verdict({ detail }: { detail: RunDetail }) {
           </p>
         )}
       </section>
+      {unavailable > 0 && (
+        <p className="text-warning-foreground">
+          증거 파일 {unavailable}개를 볼 수 없습니다. 이유는 증거 탭에서 확인할 수 있습니다.
+        </p>
+      )}
       <p className="text-muted-foreground text-xs leading-4">AI 검토 없음</p>
     </div>
   )
@@ -463,16 +501,18 @@ function Steps({
   detail,
   expanded,
   toggle,
+  open,
 }: {
   detail: RunDetail
   expanded: Set<string>
   toggle: (stepId: string, open: boolean) => void
+  open: (evidenceId: string) => void
 }) {
   if (attemptState(detail.attempt) === 'not_started') {
     return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
-  return <StepResults detail={detail} mark={mark} expanded={expanded} toggle={toggle} />
+  return <StepResults detail={detail} mark={mark} expanded={expanded} toggle={toggle} open={open} />
 }
 
 function StepResults({
@@ -480,11 +520,13 @@ function StepResults({
   mark,
   expanded,
   toggle,
+  open,
 }: {
   detail: RunDetail
   mark: string | null
   expanded: Set<string>
   toggle: (stepId: string, open: boolean) => void
+  open: (evidenceId: string) => void
 }) {
   const rowClass = 'flex min-h-9 w-full min-w-0 items-center gap-2 py-[7px] text-left'
   return (
@@ -503,7 +545,8 @@ function StepResults({
         }
         const observation = step.observation?.trim() ? step.observation : null
         const reason = step.reason?.trim() ? step.reason : null
-        if (!observation && !reason) {
+        const files = hasFiles(step)
+        if (!observation && !reason && !files) {
           return (
             <li key={step.stepId} className="border-b last:border-b-0">
               <div className={`${rowClass} pr-2 pl-[30px]`}>
@@ -542,6 +585,7 @@ function StepResults({
                       {step.reason}
                     </p>
                   )}
+                  {files && <EvidenceList steps={[step]} open={open} />}
                 </div>
               </CollapsibleContent>
             </Collapsible>
@@ -552,17 +596,16 @@ function StepResults({
   )
 }
 
-function Evidence({ detail }: { detail: RunDetail }) {
+function EvidenceTab({ detail, open }: { detail: RunDetail; open: (evidenceId: string) => void }) {
+  const note = (text: string) => <p className="text-muted-foreground">{text}</p>
+  if (attemptState(detail.attempt) === 'not_started') return note('TC를 시작하지 않아 증거가 없습니다.')
   const { status } = detail.attempt
-  return (
-    <p className="text-muted-foreground">
-      {attemptState(detail.attempt) === 'not_started'
-        ? 'TC를 시작하지 않아 증거가 없습니다.'
-        : status === 'waiting' || status === 'running'
-          ? '증거는 실행이 끝나면 확인할 수 있습니다.'
-          : '저장된 증거가 없습니다.'}
-    </p>
-  )
+  // 결과를 받은 뒤에는 파일을 올리는 중이어도 올라온 파일을 보인다.
+  if ((status === 'waiting' || status === 'running') && !detail.steps.some((step) => step.outcome)) {
+    return note('증거는 실행이 끝나면 확인할 수 있습니다.')
+  }
+  if (!detail.steps.some(hasFiles)) return note('저장된 증거가 없습니다.')
+  return <EvidenceList steps={detail.steps} numbered open={open} />
 }
 
 /** 값이 없는 줄은 두지 않는다. */

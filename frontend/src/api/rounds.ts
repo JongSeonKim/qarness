@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
-import { AccountError, consoleRequest, isAccessDenied } from './accounts'
+import { AccountError, consoleFile, consoleRequest, isAccessDenied } from './accounts'
 import type {
   AddCases,
   Batch,
@@ -102,6 +102,11 @@ export function runDetail(user: string, project: string, round: string, run: str
       return { round: row, detail: data.detail }
     }),
   })
+}
+
+/** 등록된 증거의 원본이다. 서버는 읽을 때마다 권한을 확인한다. */
+export function evidenceFile(runId: string, evidenceId: string, signal: AbortSignal) {
+  return consoleFile(`/runs/${encodeURIComponent(runId)}/evidence/${encodeURIComponent(evidenceId)}`, signal)
 }
 
 export function createRound(project: string, body: RoundCreate, key: string) {
