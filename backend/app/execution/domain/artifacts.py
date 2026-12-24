@@ -26,12 +26,10 @@ def upload_state(state: str) -> UploadState:
     return UPLOAD_ANSWERS[state]
 
 
-def phase(*, closed: bool, result_accepted: bool, has_pending: bool) -> SlotPhase:
+def phase(*, closed_by: str | None, result_accepted: bool) -> SlotPhase:
     """Whether the offer is before its result, open, closed by its result, or closed by the server."""
-    if closed:
-        if not result_accepted or has_pending:
-            return 'closed_by_server'
-        return 'closed_by_result'
+    if closed_by is not None:
+        return 'closed_by_server' if closed_by == 'server' else 'closed_by_result'
     return 'open' if result_accepted else 'before_result'
 
 

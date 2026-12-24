@@ -18,7 +18,7 @@ from backend.app.execution.model.rounds import Round
 from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
-from tests.support.console_actions import assignment_closers, cancel_run, detail, stop_rows, stop_run
+from tests.support.console_actions import assignment_closers, cancel_run, clean_up_run, detail, stop_rows, stop_run
 from tests.support.console_execution import (
     app as app,
 )
@@ -886,6 +886,11 @@ async def test_assignment_closers_are_recorded_by_each_closing_path(
         )
         assert answer['ok'] is True, answer
         assert answer['body']['decisions'][0]['termination_update_accepted'] is True
+    elif closer == 'cleanup':
+        _world, given = await granted_run(person, project)
+        assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+        cleaned = await clean_up_run(person.client, person.headers, given['attempt_id'])
+        assert cleaned.status_code == 200, cleaned.text
     elif closer == 'replacement':
         _world, given = await given_offer(person, project)
         cancelled = await cancel_run(person.client, person.headers, given['attempt_id'], 1, key='cancel-replacement')

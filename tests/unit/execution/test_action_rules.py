@@ -1,5 +1,6 @@
-"""Answers for cancelling, stopping, closed assignments, and a stop's display state."""
+"""Answers for cancelling, stopping, cleaning up, closed assignments, and a stop's display state."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import pytest
@@ -8,23 +9,83 @@ from backend.app.execution.domain import actions, stop
 from tests.support.contract_tables import ACTIONS
 
 
+def _termination(reported: bool, later: bool) -> str | None:  # ruff:ignore[boolean-type-hint-positional-argument]
+    """The stored exit state of a PC that reported an unconfirmed exit, and may have confirmed it since."""
+    if later:
+        return 'confirmed'
+    return 'unconfirmed' if reported else None
+
+
 @pytest.mark.parametrize(
-    ('action', 'status', 'attempt_matches', 'stop_requested', 'answer'),
-    # The connection, unconfirmed report and later confirmation do not change these answers.
-    [[row[0], row[1], row[2], row[3], row[7]] for row in ACTIONS['run_actions']],
+    ('action', 'status', 'attempt_matches', 'stop_requested', 'connection', 'reported', 'later', 'answer'),
+    ACTIONS['run_actions'],
 )
 def test_run_actions(
-    action: Literal['cancel', 'stop'],
+    action: Literal['cancel', 'stop', 'cleanup'],
     status: str,
     *,
     attempt_matches: bool,
     stop_requested: bool,
+    connection: str,
+    reported: bool,
+    later: bool,
     answer: str,
 ) -> None:
-    """The first objection decides whether the request is accepted."""
+    """The first objection decides whether the request is accepted; only a cleanup asks about the PC."""
     assert (
-        actions.judge_action(action, status=status, attempt_matches=attempt_matches, stop_requested=stop_requested)
+        actions.judge_action(
+            action,
+            status=status,
+            attempt_matches=attempt_matches,
+            stop_requested=stop_requested,
+            cleanable=actions.cleanup_allowed(connection=connection, termination=_termination(reported, later)),
+        )
         == answer
+    )
+
+
+@pytest.mark.parametrize(('connection', 'reported', 'later', 'accepted'), ACTIONS['cleanup_request'])
+def test_cleanup_requests(connection: str, *, reported: bool, later: bool, accepted: bool) -> None:
+    """A PC that is heard from has to have reported an exit it has not confirmed."""
+    assert actions.cleanup_allowed(connection=connection, termination=_termination(reported, later)) is accepted
+
+
+@pytest.mark.parametrize(
+    ('status', 'stop_requested', 'can_write', 'connection', 'reported', 'later', 'buttons', 'denial'),
+    ACTIONS['run_buttons'],
+)
+def test_cleanup_denials(
+    status: str,
+    *,
+    stop_requested: bool,
+    can_write: bool,
+    connection: str,
+    reported: bool,
+    later: bool,
+    buttons: list[str],
+    denial: str | None,
+) -> None:
+    """The first reason a run cannot be cleaned up is the one the screen says."""
+    assert (
+        actions.cleanup_denial(
+            status=status, connection=connection, termination=_termination(reported, later), can_write=can_write
+        )
+        == denial
+    )
+
+
+@pytest.mark.parametrize(('received', 'observed', 'used', 'empty'), ACTIONS['provider_slot_empty'])
+def test_provider_slot_empty(received: float, observed: float, *, used: int | None, empty: bool) -> None:
+    """Only a report received after the cleanup and observed beyond the clock skew shows the slot free."""
+    cleaned = datetime(2026, 1, 1, tzinfo=UTC)
+    assert (
+        actions.provider_slot_empty(
+            cleaned_at=cleaned,
+            received_at=cleaned + timedelta(seconds=received),
+            observed_at=cleaned + timedelta(seconds=observed),
+            used=used,
+        )
+        is empty
     )
 
 

@@ -86,6 +86,8 @@ class _Candidate:
     project_id: UUID
     exclusive: bool
     profile: Profile | None
+    # A cleaned attempt of the TC may still be running.
+    cleanup_held: bool
 
 
 def _profile(snapshot: dict[str, object] | None) -> Profile | None:
@@ -122,6 +124,7 @@ async def _candidates(
             project_id=row.project_id,
             exclusive=row.role == 'tc' and row.exclusive_run,
             profile=_profile(row.profile),
+            cleanup_held=row.role == 'tc' and row.cleanup_held,
         )
         for row in await dispatch_crud.queued(db, owner_id, roles=roles, projects=projects)
     ]
@@ -137,10 +140,12 @@ async def _plan(
     claim: bool,
 ) -> rules.Plan:
     count, exclusive = await dispatch_crud.held_tc(db, owner_id)
-    queue = [
-        rules.Queued(job.job_id, job.role, job.queue_no, job.exclusive, readiness(job.role, job.profile))
-        for job in found
-    ]
+    queue = []
+    for job in found:
+        ready = readiness(job.role, job.profile)
+        if job.cleanup_held:
+            ready = rules.readiness_after_cleanup(ready)
+        queue.append(rules.Queued(job.job_id, job.role, job.queue_no, job.exclusive, ready))
     return rules.plan(
         queue,
         rules.Held(count, exclusive),

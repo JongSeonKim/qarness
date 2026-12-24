@@ -1,4 +1,4 @@
-"""Replay the supported parts of the daemon-control unknown-outcome example over WSS."""
+"""Replay the daemon-control unknown-outcome example over WSS, with the web cleanup in its middle."""
 
 import json
 
@@ -12,6 +12,7 @@ from backend.app.execution.domain import job_spec
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
+from tests.support.console_actions import clean_up_run
 from tests.support.console_execution import (
     app as app,
 )
@@ -39,12 +40,13 @@ type Factory = async_sessionmaker[AsyncSession]
 
 _STEPS = {step['id']: step for step in load_example('task-unknown.json')['steps']}
 _Replay = ['claim', 'start', 'running', 'hello-restarted', 'outcome-unknown', 'still-held']
+_AfterCleanup = ['late-start', 'resolved', 'confirmed-after-cleanup']
 
 
-async def test_the_task_unknown_example_stores_an_unconfirmed_end_and_keeps_holding_it(
+async def test_the_task_unknown_example_holds_an_unconfirmed_end_until_it_is_cleaned_up(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Replay the example's unknown-outcome segment; the cleanup and later confirmation stay for that story."""
+    """Hold the unconfirmed run, then answer as the example does after a person cleans it up."""
     job, _ = await _prepare_world(person, project, isolated_db)
     names = {
         '"T1"': f'"{job.id}"',
@@ -54,7 +56,21 @@ async def test_the_task_unknown_example_stores_an_unconfirmed_end_and_keeps_hold
     async with await _socket(app, person) as runner:
         for step_id in _Replay:
             await runner.replay(step_id, names)
+        await _assert_held(isolated_db)
+        cleaned = await clean_up_run(person.client, person.headers, job.run_id)
+        assert cleaned.status_code == 200, cleaned.text
+        for step_id in _AfterCleanup:
+            await runner.replay(step_id, names)
 
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert [row[0] for row in await closure_rows(isolated_db)] == ['cleanup']
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
+    async with isolated_db() as db:
+        launch = (await db.scalars(select(dispatch_model.Launch))).one()
+        assert launch.exit_state == 'confirmed'
+
+
+async def _assert_held(isolated_db: Factory) -> None:
     assert await run_state(isolated_db) == ('running', None, None, False)
     assert await closure_rows(isolated_db) == []
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, True)]

@@ -1,7 +1,8 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from backend.app.execution.model.dispatch import Assignment, DispatchTurn, Occupancy
 from backend.app.execution.model.rounds import Round, RoundCase
@@ -21,11 +22,17 @@ if TYPE_CHECKING:
 
 async def queued(
     db: AsyncSession, owner_id: UUID, *, roles: Sequence[str], projects: Sequence[UUID] | None
-) -> Sequence[Row[UUID, str, int, str | None, UUID, UUID, UUID, bool, dict[str, object] | None]]:
+) -> Sequence[Row[UUID, str, int, str | None, UUID, UUID, UUID, bool, dict[str, object] | None, bool]]:
     """The owner's work that may be given out now, in queue order.
 
     Work of a finished round, of a round whose targets need a test account, or outside ``projects`` is no candidate.
     """
+    earlier = aliased(Run)
+    cleanup_held = exists(
+        select(Closure.run_id)
+        .join(earlier, earlier.id == Closure.run_id)
+        .where(earlier.case_id == Run.case_id, Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
+    ).correlate(Run)
     query = (
         select(
             Job.id,
@@ -37,6 +44,7 @@ async def queued(
             Round.project_id,
             Snapshot.exclusive_run,
             RunProfile.snapshot.label('profile'),
+            cleanup_held.label('cleanup_held'),
         )
         .join(Run, Run.id == Job.run_id)
         .join(Snapshot, Snapshot.id == Run.snapshot_id)

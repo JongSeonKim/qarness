@@ -1,6 +1,6 @@
 # qarness-bmad d77ff92 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 
-# 대기 취소·중단·종료 확인·증거 복구. 정리 기록이 필요한 행은 뺐다.
+# 대기 취소·중단·정리 기록·종료 확인·증거 복구.
 # [요청, Run 상태, 화면에서 본 시도와 같음, 중단 요청이 있음, PC의 연결, 종료 미확인을 보고함, 그 뒤 확인됨, 답]
 run_actions:
   - [cancel, waiting, true, false, connected, false, false, accept]
@@ -21,6 +21,16 @@ run_actions:
   - [stop, recorded, true, false, none, false, false, ALREADY_ENDED]  # 판정이 먼저다.
   - [stop, aborted, true, true, none, false, false, ALREADY_ENDED]
   - [stop, running, false, false, connected, false, false, ATTEMPT_CHANGED]
+  - [cleanup, running, true, false, offline, false, false, accept]
+  - [cleanup, running, true, true, offline, false, false, accept]
+  - [cleanup, running, true, false, connected, true, false, accept]
+  - [cleanup, running, true, false, connected, true, true, USE_STOP]  # 창을 연 사이 종료를 확인했다.
+  - [cleanup, running, true, true, connected, false, false, USE_STOP]  # 중단한 뒤 종료를 기다린다.
+  - [cleanup, running, true, false, unconfirmed, false, false, USE_STOP]
+  - [cleanup, running, true, false, disconnected, false, true, accept]  # 종료를 확인했지만 파일을 다 받지 못했다.
+  - [cleanup, waiting, true, false, offline, false, false, INVALID_STATE]
+  - [cleanup, aborted, true, false, none, false, false, ALREADY_ENDED]
+  - [cleanup, running, false, false, offline, false, false, ATTEMPT_CHANGED]
 
 # 중단 단계. [Run이 끝남, 중단을 받음, PC의 연결, 저장한 결과의 종료, 나중에 확인됨, 정리되지 않은 파일, 단계, 종료 미확인, 미등록 수]
 stop_phases:
@@ -96,6 +106,7 @@ assignment_closers:
   - [last_file_settled, result]
   - [not_started_report, result]
   - [termination_update, result]
+  - [cleanup, server]
   - [replacement, server]
   - [return_to_queue, server]
   - [reconcile_without_the_key, server]
@@ -149,3 +160,71 @@ closed_results:
   - [by_server, true, true, same_response]
   - [by_server, true, false, stale_dispatch]
   - [by_server, false, false, stale_dispatch]
+
+# 정리 기록 접수. [연결, 저장된 종료 미확인 보고, 그 뒤 확인됨, 접수]
+cleanup_request:
+  - [connected, true, false, true]
+  - [connected, true, true, false]
+  - [connected, false, false, false]  # 중단 직후 유예 시간도 여기에 든다.
+  - [unconfirmed, false, false, false]
+  - [unconfirmed, true, false, true]
+  - [update_required, false, false, false]
+  - [offline, false, false, true]
+  - [reconnect_required, false, false, true]
+  - [disconnected, false, false, true]
+
+# 버튼. [Run 상태, 중단 요청이 있음, 쓰기 권한, PC의 연결, 종료 미확인을 보고함, 그 뒤 확인됨, 보이는 버튼, 정리를 막는 이유]
+run_buttons:
+  - [waiting, false, true, connected, false, false, [cancel], waiting]
+  - [waiting, false, false, connected, false, false, [], waiting]
+  - [running, false, true, connected, false, false, [stop], use_stop]
+  - [running, false, false, connected, false, false, [], use_stop]
+  - [running, true, true, connected, false, false, [], use_stop]
+  - [running, false, true, connected, true, false, [stop, cleanup], null]
+  - [running, true, true, connected, true, false, [cleanup], null]
+  - [running, true, true, offline, false, false, [cleanup], null]
+  - [running, false, true, offline, false, true, [stop, cleanup], null]
+  - [running, true, false, offline, false, false, [cleanup], no_permission]
+  - [aborted, true, true, none, false, false, [], ended]
+  - [recorded, false, true, none, false, false, [], ended]
+
+# 정리한 배정에 뒤늦게 온 요청. [요청, 결과, Run·점유 변경]
+after_cleanup:
+  - [start, stale_dispatch, false]
+  - [progress, stale_dispatch, false]
+  - [artifacts, stale_dispatch, false]
+  - [other_result, stale_dispatch, false]
+  - [accepted_result, same_response, false]
+  - [exit_confirmation, record_only, false]
+
+# 정리한 뒤 같은 회차 TC의 새 시도. [정리 뒤 일어난 일, 배정할 수 있음]
+same_case_retry:
+  - [[], false]
+  - [[requested_by_other_person], false]
+  - [[capacity_observed_before_cleanup], false]
+  - [[provider_slot_still_used], false]
+  - [[exit_confirmed], true]
+  - [[provider_slot_empty_after_cleanup], true]
+  - [[registration_ended], true]
+
+# 정리 뒤 용량 보고. [정리부터 수신까지 초, 정리부터 관측까지 초, 해당 프로바이더 사용 수(없으면 null), 비었다고 봄]
+provider_slot_empty:
+  - [20, 20, 0, true]
+  - [6, 5.001, 0, true]
+  - [6, 5, 0, false]
+  - [1, -44, 0, false]  # 정리 전에 만든 신호가 늦게 도착했다.
+  - [0, 6, 0, false]
+  - [20, 20, 1, false]
+  - [20, 20, null, false]
+
+# 같은 TC의 새 시도를 여는 커밋. [커밋, 그때 참인 조건, retry_open_at을 씀]
+retry_opened:
+  - [cleanup, [exit_confirmed], true]  # 종료는 확인했고 파일만 남았다.
+  - [cleanup, [registration_ended], true]
+  - [cleanup, [], false]
+  - [tasks.reconcile, [exit_confirmed], true]
+  - [session.heartbeat, [provider_slot_empty_after_cleanup], true]
+  - [session.heartbeat, [], false]
+  - [replacement, [registration_ended], true]
+  - [disconnect, [registration_ended], true]
+  - [account_disabled, [registration_ended], true]
