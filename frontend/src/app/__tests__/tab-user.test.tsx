@@ -21,6 +21,7 @@ import type { ContractError, CurrentUser, KeyStatus, LoginResult } from '@/api/s
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, environmentHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
+import { holdResponse } from '@/test/hold-response'
 import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -277,6 +278,40 @@ test.each([
   expect(listener).toHaveBeenCalledTimes(1)
   unsubscribe()
 })
+
+test.each([
+  { sent: '쓰기', method: 'post', path: '/me/author-key', request: () => issueAuthorKey() },
+  { sent: '조회', method: 'get', path: '/me/author-key', request: () => authorKeyStatus(new AbortController().signal) },
+  { sent: '세션 조회', method: 'get', path: '/me', request: () => me(new AbortController().signal) },
+] as const)(
+  '$sent 응답: 다시 로그인하기 전에 보낸 요청의 만료는 지금 탭 계정을 지우지 않는다',
+  async ({ method, path, request }) => {
+    const response = holdResponse()
+    const received = vi.fn()
+    server.use(
+      http[method](endpoint(path), async () => {
+        received()
+        await response.pending
+        return refusal('SESSION_EXPIRED', 401)
+      }),
+      http.post(endpoint('/login'), () => HttpResponse.json<LoginResult>({ userId: ids.A, mustChangePassword: false })),
+    )
+    resetTabUserPage()
+    sessionStorage.setItem(tabUserKey, ids.A)
+    const listener = vi.fn()
+    const unsubscribe = onReadRefused(listener)
+    const late = expect(request()).rejects.toBeInstanceOf(AccountError)
+    await waitFor(() => expect(received).toHaveBeenCalled())
+    await login({ email: users.A.email, password: 'fixture-password' })
+
+    response.release()
+    await late
+
+    expect(tabUser()).toBe(ids.A)
+    expect(listener).not.toHaveBeenCalled()
+    unsubscribe()
+  },
+)
 
 const slots = { A: { used: 1, total: 4 }, B: { used: 3, total: 9 } } as const
 const chipName = { A: '실행 환경 · 슬롯 1/4', B: '슬롯 3/9' } as const

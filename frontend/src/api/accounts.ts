@@ -15,7 +15,13 @@ import type {
 
 const tabUserKey = 'qarness-web:tab-user'
 const knownSessionKey = 'qarness-web:session-reviewed'
-let clearedInPage = false
+/**
+ * 이 페이지에서 저장한 ID를 지웠는지다.
+ * `unannounced`는 쓰기가 만료로 거절돼 지웠고 세션을 다시 읽으라고 아직 알리지 않은 것이다.
+ */
+let cleared: false | 'announced' | 'unannounced' = false
+/** 이 탭의 계정을 새로 정한 횟수다. 그 전에 보낸 요청의 만료 응답은 지금 계정에 적용하지 않는다. */
+let generation = 0
 
 export function mayRestoreSession() {
   return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
@@ -31,25 +37,28 @@ export function tabUser() {
 }
 
 export function resetTabUserPage() {
-  clearedInPage = false
-  expiredByWrite = false
+  cleared = false
+  generation += 1
 }
 
-function forgetTabUser(markCleared: boolean) {
+function setTabUser(userId: string) {
+  sessionStorage.setItem(tabUserKey, userId)
+  cleared = false
+  generation += 1
+}
+
+function forgetTabUser(mark: typeof cleared) {
   sessionStorage.removeItem(tabUserKey)
-  if (markCleared) clearedInPage = true
+  if (mark) cleared = mark
   noteSession(false)
 }
 
 function adoptTabUser(userId: string) {
-  if (tabUser() !== null || clearedInPage) return
-  sessionStorage.setItem(tabUserKey, userId)
-  expiredByWrite = false
+  if (tabUser() !== null || cleared) return
+  setTabUser(userId)
 }
 
 let readRefused: (() => void) | null = null
-/** 쓰기가 만료로 거절돼 ID를 지웠고 아직 세션을 다시 읽으라고 알리지 않았다. */
-let expiredByWrite = false
 
 /** 이 탭의 계정으로 조회할 수 없음을 알린다. 받은 쪽이 개인 데이터를 지우고 세션을 다시 읽는다. */
 export function onReadRefused(listener: () => void) {
@@ -115,13 +124,14 @@ export async function consoleRequest<T>(
   if (body) headers.set('Content-Type', 'application/json')
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
   const user = tabUser()
+  const sentIn = generation
   // `GET /me`는 지금 세션의 계정을 알아내는 요청이라 ID 없이 보낸다.
   const identify = method === 'GET' && path === '/me'
   const read = method === 'GET' && !identify
   // ID를 지운 뒤 화면이 바뀌기 전에 나간 조회가 새 계정의 값을 받지 않게 보내지 않는다.
   if (read && !user) {
-    if (expiredByWrite) {
-      expiredByWrite = false
+    if (cleared === 'unannounced') {
+      cleared = 'announced'
       readRefused?.()
     }
     throw new AccountError('SESSION_EXPIRED', 0, 401)
@@ -137,10 +147,10 @@ export async function consoleRequest<T>(
   })
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ContractError | null
-    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && user === tabUser()) {
-      forgetTabUser(user !== null)
+    const current = sentIn === generation && user === tabUser()
+    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && current) {
+      forgetTabUser(user !== null && (method === 'GET' ? 'announced' : 'unannounced'))
       if (read) readRefused?.()
-      else if (method !== 'GET') expiredByWrite = user !== null
     }
     throw new AccountError(
       error?.code ?? 'UNAVAILABLE',
@@ -155,15 +165,13 @@ export async function consoleRequest<T>(
 
 export async function login(input: Login) {
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
-  sessionStorage.setItem(tabUserKey, result.userId)
-  clearedInPage = false
-  expiredByWrite = false
+  setTabUser(result.userId)
   return result
 }
 
 export async function logout() {
   await consoleRequest<void>('/session', 'DELETE')
-  forgetTabUser(true)
+  forgetTabUser('announced')
 }
 
 export async function me(signal: AbortSignal) {
