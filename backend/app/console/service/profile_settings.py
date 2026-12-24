@@ -199,7 +199,7 @@ async def change_provider(
         if not body.enabled:
             builtins = await accounts.lock_builtin_profiles(db, owner_id)
             if await run_provider_use.provider_in_use(
-                db, owner_id, provider
+                db, owner_id, provider, review_scheduled=request.review_dispatch_enabled
             ) or await review_provider_use.provider_in_use(db, owner_id, provider):
                 raise ContractFailureError('PROVIDER_IN_USE')
             # What the person confirmed must still be what switching off would affect.

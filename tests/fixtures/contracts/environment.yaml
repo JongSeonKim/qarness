@@ -1,4 +1,4 @@
-# qarness-bmad 24f993e Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
+# qarness-bmad f3d0b4d Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract-tests.yaml
 # E01 웹 입력·출력과 상태 판정. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -722,7 +722,8 @@ profile_write:
 # [경로의 프로바이더, 이 구독을 참조 중인 상태, 요청 결과]
 provider_switch:
   - [other, [], NOT_FOUND]
-  - [claude, [batch_unresolved], PROVIDER_IN_USE]
+  - [claude, [batch_unresolved], disabled]
+  - [claude, [batch_unresolved, waiting], PROVIDER_IN_USE]
   - [codex, [waiting], PROVIDER_IN_USE]
   - [claude, [assigned], PROVIDER_IN_USE]
   - [claude, [running], PROVIDER_IN_USE]

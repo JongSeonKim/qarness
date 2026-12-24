@@ -26,10 +26,12 @@ from backend.app.execution.model.rounds import Round
 from backend.app.execution.service import rounds as execution_rounds
 from backend.app.guide.model import EvidenceRule
 from backend.app.guide.service import guides
+from backend.app.review.service import provider_use as review_provider_use
 from backend.app.system.model import RequestReplay
 from backend.app.user.model import AccountProject, DaemonOwner, DaemonRegistration
 from backend.app.user.service import accounts, add_human
 from backend.app.user.service import daemon as user_daemon
+from tests.integration.console.test_daemon_replacement import Owner
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
 from tests.support.daemon_pairing import START
 from tests.support.daemon_person import Person, iso, login_expired, reported_provider, with_pc
@@ -49,6 +51,7 @@ type Factory = async_sessionmaker[AsyncSession]
 
 _FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures'
 _TABLES = yaml.safe_load((_FIXTURES / 'contracts/run_requests.yaml').read_text(encoding='utf-8'))
+_SWITCHES = yaml.safe_load((_FIXTURES / 'contracts/environment.yaml').read_text(encoding='utf-8'))
 _CONTROL = yaml.safe_load((_FIXTURES / 'daemon/daemon-control.yaml').read_text(encoding='utf-8'))
 _SUT = {'web': 'https://sut.example'}
 _NEW_TOKEN = 'new-device-token'
@@ -937,3 +940,225 @@ async def test_two_people_asking_for_the_same_tc_get_one_attempt(
     assert [(attempt, status) for _, attempt, status in await world.runs()] == [(1, 'waiting')]
     async with isolated_db() as db:
         assert len(list(await db.scalars(select(run_model.Snapshot)))) == 1
+
+
+# The reference states of the table that an accepted run creates.
+_ACCEPTED = {'waiting', 'assigned', 'running', 'pending_review', 'archived_history'}
+
+
+async def _request_runs(world: World, held: set[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave one item unresolved and accept one run, as the reference states ask."""
+    if 'batch_unresolved' in held:
+        with monkeypatch.context() as fault:
+            _fail_items(fault, {world.cases[1]})
+            assert _states(await world.send([world.item(1)], key='unresolved')) == ['pending']
+    if held & _ACCEPTED:
+        assert _states(await world.send([world.item()])) == ['accepted']
+
+
+@pytest.mark.parametrize(
+    ('dispatch', 'provider', 'references', 'outcome'),
+    [(True, *row) for row in _SWITCHES['provider_switch']]
+    + [(False, *row) for row in _SWITCHES['provider_switch_review_held']],
+)
+async def test_a_provider_that_work_still_needs_stays_on(
+    app: FastAPI,
+    person: Person,
+    project: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dispatch: bool,
+    provider: str,
+    references: list[str],
+    outcome: str,
+) -> None:
+    """Count unfinished runs, and their reviews only where reviews are dispatched; a pending item holds nothing.
+
+    No work is assigned yet, so an assigned run reads as a waiting one. No review attempt exists yet, so the review
+    service stands in for one in progress.
+    """
+    monkeypatch.setattr(app.state, 'review_dispatch_enabled', dispatch)
+    await person.connect()
+    if provider not in ('claude', 'codex'):
+        assert_contract_error(await person.switch(provider, 0, enabled=False), 404, outcome)
+        return
+    other = 'codex' if provider == 'claude' else 'claude'
+    held = set(references)
+    world = await _world(person, project, case_count=2, chosen={}, unset=('A', 'B'))
+    uses_it = held & {'batch_unresolved', 'waiting', 'assigned', 'running', 'archived_history', 'round_selection'}
+    async with person.sessions.begin() as db:
+        for letter, on, model in [
+            ('X', provider if uses_it else other, 'mock-exec'),
+            ('Y', provider if 'pending_review' in held else other, 'mock-review'),
+            *([('Z', provider, 'mock-exec')] if 'idle_profile' in held else []),
+        ]:
+            world.profiles[letter] = await accounts.add_profile(
+                db, person.owner_id, name=letter, provider=on, model=model, effort='low', memo=''
+            )
+    world.chosen, world.revisions = {'tc': 'X', 'review': 'Y'}, {'X': 1, 'Y': 1}
+    await world.choose('tc', 'X')
+    await world.choose('review', 'Y')
+    await _request_runs(world, held, monkeypatch)
+    async with person.sessions.begin() as db:
+        if 'running' in held:
+            await db.execute(update(run_model.Run).values(status='running'))
+        if 'archived_history' in held:
+            await db.execute(update(run_model.Run).values(status='aborted', ended_at=START))
+            await accounts.archive_profile(db, person.owner_id, world.profiles['X'], now=START)
+    if 'reviewing' in held:
+
+        async def in_use(db: AsyncSession, owner_id: UUID, name: str) -> bool:  # ruff:ignore[unused-async]
+            return name == provider
+
+        monkeypatch.setattr(review_provider_use, 'provider_in_use', in_use)
+    confirmed: list[str] = []
+    if 'default' in held:
+        value = {'provider': provider, 'model': 'mock-exec', 'reasoningEffort': None}
+        assert (await person.save_default('tc_default', value)).status_code == 200
+        confirmed = ['tc']
+    before = (await person.stored(), await person.recorded())
+
+    response = await person.switch(provider, 0, enabled=False, acknowledgedDefaults=confirmed)
+
+    if outcome == 'disabled':
+        assert response.status_code == 204, response.text
+        return
+    assert_contract_error(response, 409, outcome)
+    assert (await person.stored(), await person.recorded()) == before
+
+
+async def _left_pending(world: World, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Record a request whose item a server fault leaves pending, and return it for a resend."""
+    items = [world.item()]
+    with monkeypatch.context() as fault:
+        _fail_items(fault, set(world.cases))
+        assert _states(await world.send(items)) == ['pending']
+    return items
+
+
+@pytest.mark.parametrize(('role', 'held', 'first', 'switched', 'outcome'), _TABLES['batch_provider_switch'])
+async def test_a_pending_item_and_a_provider_being_switched_off(
+    app: FastAPI,
+    person: Person,
+    project: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    role: str,
+    held: bool,
+    first: str,
+    switched: str,
+    outcome: str,
+) -> None:
+    """A pending item holds no provider; whichever of the switch and the resend commits first decides the other."""
+    monkeypatch.setattr(app.state, 'review_dispatch_enabled', not held)
+    await person.connect()
+    world = await _world(person, project, unset=('A', 'B'))
+    items = await _left_pending(world, monkeypatch)
+
+    def switch() -> Awaitable[httpx.Response]:
+        return person.switch({'tc': 'claude', 'review': 'codex'}[role], 0, enabled=False)
+
+    if first == 'switch':
+        off, resent = await switch(), await world.send(items)
+    else:
+        resent, off = await world.send(items), await switch()
+
+    if switched == 'disabled':
+        assert off.status_code == 204, off.text
+    else:
+        assert_contract_error(off, 409, switched)
+    if outcome == 'accepted':
+        assert _states(resent) == ['accepted']
+        assert len(await world.runs()) == 1
+    else:
+        assert _codes(resent) == [outcome]
+        assert await world.runs() == []
+
+
+async def test_only_ones_own_work_holds_only_its_provider(person: Person, project: UUID, isolated_db: Factory) -> None:
+    """A run of one's own holds the provider it uses; a colleague's run holds nothing of one's own."""
+    await person.connect()
+    world = await _world(person, project, case_count=2)
+    theirs = await _colleague(world, isolated_db)
+    assert _states(await theirs.send([theirs.item(0)])) == ['accepted']
+
+    free = await person.switch('claude', 0, enabled=False, acknowledgedDefaults=['tc'])
+    assert free.status_code == 204, free.text
+    assert (await person.switch('claude', 1, enabled=True)).status_code == 204
+    assert _states(await world.send([world.item(1)])) == ['accepted']
+
+    assert_contract_error(
+        await person.switch('claude', 2, enabled=False, acknowledgedDefaults=['tc']), 409, 'PROVIDER_IN_USE'
+    )
+    free = await person.switch('codex', 0, enabled=False, acknowledgedDefaults=['review'])
+    assert free.status_code == 204, free.text
+
+
+@pytest.mark.fresh_db
+@pytest.mark.parametrize('resend', [False, True], ids=['first_send', 'resend'])
+async def test_accepting_and_switching_off_at_once_lets_only_one_through(
+    person: Person, project: UUID, monkeypatch: pytest.MonkeyPatch, *, resend: bool
+) -> None:
+    """Either the run is queued and the provider stays on, or the provider is off and nothing is queued."""
+    await person.connect()
+    world = await _world(person, project)
+    items = await _left_pending(world, monkeypatch) if resend else [world.item()]
+
+    async with asyncio.timeout(10):
+        sent, switched = await asyncio.gather(
+            world.send(items), person.switch('claude', 0, enabled=False, acknowledgedDefaults=['tc'])
+        )
+
+    if switched.status_code == 204:
+        assert _codes(sent) == ['PROVIDER_DISABLED']
+        assert await world.runs() == []
+    else:
+        assert_contract_error(switched, 409, 'PROVIDER_IN_USE')
+        assert _states(sent) == ['accepted']
+
+
+async def _queued(world: World) -> list[tuple[Any, ...]]:
+    """Everything that identifies the queued work and what it will run."""
+    async with world.person.sessions() as db:
+        rows = await db.execute(
+            select(run_model.Job, run_model.Run)
+            .join(run_model.Run, run_model.Run.id == run_model.Job.run_id)
+            .order_by(run_model.Job.queue_no)
+        )
+        return [
+            (
+                job.id,
+                job.owner_id,
+                job.queue_no,
+                job.state,
+                job.spec,
+                job.spec_fingerprint,
+                run.id,
+                run.attempt,
+                run.status,
+                run.version,
+            )
+            for job, run in rows
+        ]
+
+
+async def test_a_pc_replacement_counts_the_waiting_runs_and_keeps_them(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Queued work waits for the new PC as it was accepted; only one's own is counted."""
+    await person.connect()
+    world = await _world(person, project, case_count=3)
+    assert _states(await world.send([world.item(0), world.item(1)])) == ['accepted', 'accepted']
+    theirs = await _colleague(world, isolated_db)
+    assert _states(await theirs.send([theirs.item(2)])) == ['accepted']
+    queued = await _queued(world)
+    owner = Owner(person.client, isolated_db, person.owner_id, person.clock)
+    await owner.sign_in()
+
+    request = await owner.approve('D9', 'replace')
+
+    counts = [request.prompt[name] for name in ('running', 'waiting', 'reviewing', 'waitingReview')]
+    assert counts == [0, 2, 0, 0]
+    assert (await person.view())['activeJobs'] == 0
+    await owner.exchange(request)
+    assert await _queued(world) == queued

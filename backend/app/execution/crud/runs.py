@@ -55,3 +55,24 @@ async def round_runs(db: AsyncSession, round_id: UUID) -> list[tuple[UUID, UUID,
         .order_by(Run.attempt)
     )
     return [(tc_id, run_id, attempt, status) for tc_id, run_id, attempt, status in rows]
+
+
+async def waiting_count(db: AsyncSession, requester_id: UUID) -> int:
+    query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == 'waiting')
+    return await db.scalar(query) or 0
+
+
+async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles: tuple[str, ...]) -> bool:
+    """Whether a run that has not ended froze a profile of this provider for one of these roles."""
+    found = await db.scalar(
+        select(Run.id)
+        .join(RunProfile, RunProfile.run_id == Run.id)
+        .where(
+            Run.status.in_(('waiting', 'running')),
+            RunProfile.owner_id == owner_id,
+            RunProfile.role.in_(roles),
+            RunProfile.snapshot['provider'].astext == provider,
+        )
+        .limit(1)
+    )
+    return found is not None

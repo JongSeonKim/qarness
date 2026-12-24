@@ -1,4 +1,4 @@
-# qarness-bmad 6e95ad4 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# qarness-bmad f3d0b4d Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 # 일괄 접수의 표와 프로필 선택의 입력 사례. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -118,6 +118,16 @@ batch_item_order:
   - [[generation, connection, isolation], generation]
   - [[connection, isolation, tc_profile], connection]
   - [[isolation, tc_profile], isolation]
+# 미결 항목의 처리와 프로바이더 끄기가 겹칠 때. 먼저 커밋한 쪽은 switch(끄기)나 item(항목)이다.
+# [끄는 프로바이더를 쓰는 역할, AI 검토 보류, 먼저 커밋한 쪽, 끄기의 결과, 항목의 결과]
+batch_provider_switch:
+  - [tc, false, switch, disabled, PROVIDER_DISABLED]
+  - [tc, false, item, PROVIDER_IN_USE, accepted]
+  - [tc, true, switch, disabled, PROVIDER_DISABLED]
+  - [tc, true, item, PROVIDER_IN_USE, accepted]
+  - [review, false, switch, disabled, accepted]
+  - [review, false, item, PROVIDER_IN_USE, accepted]
+  - [review, true, item, disabled, accepted]
 # [항목별 결과, 회차 버전의 증가, 남는 신호 수]
 batch_changes:
   - [[accepted], 1, 2]
