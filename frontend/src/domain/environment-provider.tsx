@@ -26,13 +26,14 @@ export function EnvironmentProvider({
   const options = environmentQuery(userId)
   const query = useQuery({ ...options, refetchInterval: refreshInterval })
   const online = useSyncExternalStore(subscribeOnline, isOnline)
-  const [offlineAt, setOfflineAt] = useState(0)
+  // 마지막으로 끊긴 시각이다. 끊긴 적이 없거나 돌아와 다시 읽기까지 마쳤으면 null이다.
+  const [lostAt, setLostAt] = useState<number | null>(null)
   const [retrying, setRetrying] = useState(false)
 
   useEffect(
     () =>
       onlineManager.subscribe((next) => {
-        if (!next) setOfflineAt(Date.now())
+        if (!next) setLostAt(Date.now())
       }),
     [],
   )
@@ -44,20 +45,33 @@ export function EnvironmentProvider({
   const error: unknown = rereading ? settledError : query.error
 
   const unreachable = isUnreachable(error)
+  if (unreachable && query.errorUpdatedAt > (lostAt ?? 0)) setLostAt(query.errorUpdatedAt)
   // 브라우저가 다시 온라인이어도 서버에서 답을 받기 전까지는 끊긴 것으로 본다.
-  const resyncing = offlineAt > 0 && Math.max(query.dataUpdatedAt, unreachable ? 0 : query.errorUpdatedAt) < offlineAt
-  const disconnected = !online || unreachable || resyncing
+  const disconnected = !online || unreachable || lostAt !== null
+  const answered =
+    lostAt !== null && online && !unreachable && Math.max(query.dataUpdatedAt, query.errorUpdatedAt) >= lostAt
 
-  // 서버에만 닿지 않았던 경우다. 브라우저가 다시 온라인이 될 때는 조회들이 스스로 다시 읽는다.
-  const serverLost = online && unreachable && !resyncing
-  const wasServerLost = useRef(false)
+  // 끊긴 원인과 관계없이, 답을 받으면 열린 화면을 한 번 다시 읽고 나서 끊김을 거둔다.
+  const scope = options.queryKey[0]
   useEffect(() => {
-    if (serverLost) wasServerLost.current = true
-    if (disconnected || !wasServerLost.current) return
-    wasServerLost.current = false
-    // 끊긴 동안 놓친 변경이 있을 수 있으니 열린 화면을 다시 읽는다.
-    void client.invalidateQueries({ predicate: (item) => item.queryKey[0] !== options.queryKey[0] })
-  }, [serverLost, disconnected, client, options.queryKey])
+    if (!answered) return
+    let current = true
+    void client
+      .invalidateQueries(
+        {
+          // 브라우저가 온라인이 되며 이미 새로 읽은 조회는 두 번 읽지 않는다.
+          predicate: (item) =>
+            item.queryKey[0] !== scope && (item.state.status === 'error' || item.state.dataUpdatedAt <= lostAt),
+        },
+        { cancelRefetch: false },
+      )
+      .finally(() => {
+        if (current) setLostAt(null)
+      })
+    return () => {
+      current = false
+    }
+  }, [answered, lostAt, client, scope])
 
   const sessionLost = isSessionFailure(error)
   const lost = useRef(onSessionLost)
@@ -72,7 +86,7 @@ export function EnvironmentProvider({
   const hidden = unavailable || isAccessBlockedQuery(client, options.queryKey)
 
   async function retry() {
-    if (retrying) return
+    if (retrying || answered) return
     setRetrying(true)
     try {
       await query.refetch({ cancelRefetch: false })
@@ -88,7 +102,8 @@ export function EnvironmentProvider({
         error,
         pending: query.isPending && !rereading,
         disconnected,
-        reconnecting: disconnected && (retrying || (online && resyncing && query.isFetching)),
+        // 스스로 다시 읽는 동안에는 띠의 문구를 바꾸지 않는다.
+        reconnecting: answered || (disconnected && retrying),
         asOf: query.dataUpdatedAt,
         retry: () => void retry(),
       }}

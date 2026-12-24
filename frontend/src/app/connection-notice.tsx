@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import { clockLabel } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
@@ -9,13 +9,20 @@ import { lockedButtonClass } from '@/ui/form'
 /** 상단 막대 아래의 서버 연결 끊김 띠다. */
 export function ConnectionNotice() {
   const { disconnected, reconnecting, asOf, retry } = useEnvironment()
-  const button = useRef<HTMLButtonElement>(null)
-  const focused = useRef(false)
+  const leftFocus = useRef(false)
+
+  // 버튼이 지워지는 순간 초점이 거기 있었는지만 본다. 다른 곳을 누른 뒤에는 옮기지 않는다.
+  const button = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return
+    return () => {
+      leftFocus.current = document.activeElement === node
+    }
+  }, [])
 
   // 띠가 사라질 때 「다시 시도」에 있던 초점은 본문으로 옮긴다.
   useEffect(() => {
-    if (disconnected || !focused.current) return
-    focused.current = false
+    if (disconnected || !leftFocus.current) return
+    leftFocus.current = false
     if (document.activeElement !== document.body) return
     const target = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main')
     if (!target) return
@@ -59,13 +66,6 @@ export function ConnectionNotice() {
         type="button"
         aria-disabled={reconnecting}
         className={`cursor-pointer underline underline-offset-4 ${lockedButtonClass}`}
-        onFocus={() => {
-          focused.current = true
-        }}
-        onBlur={(event) => {
-          // 띠가 지워지며 생기는 blur에는 옮겨 간 곳이 없다.
-          if (event.relatedTarget) focused.current = false
-        }}
         onClick={() => {
           if (!reconnecting) retry()
         }}

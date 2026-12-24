@@ -157,25 +157,20 @@ test('세션 확인이 끝나 앱 틀 안으로 바뀌어도 주제와 증상, �
   const { input, router } = renderAt('/settings/help')
   await waitFor(() => expect(screen.getByRole('link', { name: '문제 해결' })).toBeVisible())
   const search = await screen.findByLabelText('증상 검색')
-  await input.type(search, '꺼져')
+  await input.type(search, '작업 폴더')
   await input.click(screen.getByRole('combobox', { name: '주제' }))
-  await input.click(await screen.findByRole('option', { name: '격리 공간' }))
-  await input.click(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' }))
-  expect(
-    await screen.findByRole('heading', { level: 3, name: '격리 도구가 꺼져 있어 실행할 수 없습니다' }),
-  ).toHaveFocus()
+  await input.click(await screen.findByRole('option', { name: 'PC 점검' }))
+  await input.click(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' }))
+  expect(await screen.findByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })).toHaveFocus()
   expect(screen.queryByRole('navigation', { name: '사이드바' })).not.toBeInTheDocument()
 
   response.release()
   expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
-  expect(await screen.findByLabelText('증상 검색')).toHaveValue('꺼져')
-  expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('격리 공간')
-  expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toHaveAttribute(
-    'aria-current',
-    'true',
-  )
-  expect(screen.getByRole('heading', { level: 3, name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toBeVisible()
-  expect(router.state.location.hash).toBe('isolation-runtime_stopped')
+  expect(await screen.findByLabelText('증상 검색')).toHaveValue('작업 폴더')
+  expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('PC 점검')
+  expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toHaveAttribute('aria-current', 'true')
+  expect(screen.getByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })).toBeVisible()
+  expect(router.state.location.hash).toBe('isolation-work_dir_unavailable')
 })
 
 test('세션 확인이 끝나도 고른 설치 주제를 유지한다', async () => {
@@ -220,32 +215,36 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   const search = await screen.findByLabelText('증상 검색')
   expect(search).toHaveAttribute('type', 'search')
   expect(search).toHaveAttribute('placeholder', '증상 또는 오류 문구')
-  expect(screen.getByRole('status')).toHaveTextContent('19개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('16개 결과')
 
-  await input.type(search, '격리 도구가 꺼져')
+  await input.type(search, '작업 폴더를 쓸 수')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toBeVisible()
-  expect(screen.queryByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).not.toBeInTheDocument()
-
-  await input.clear(search)
-  await input.type(search, '「준비됨」으로 표시되는지')
-  expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toBeVisible()
 
   await input.clear(search)
-  await input.type(search, '꺼져 있습니다')
+  await input.type(search, '상단 띠에서 화면이')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '서버 연결이 끊겼습니다' })).toBeVisible()
 
   await input.clear(search)
-  await input.type(search, '  RUNTIME_STOPPED  ')
+  await input.type(search, '실시간 연결 끊김')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: '서버 연결이 끊겼습니다' })).toBeVisible()
+
+  await input.clear(search)
+  await input.type(search, '  WORK_DIR_UNAVAILABLE  ')
+  expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
+  expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toBeVisible()
 
   await input.clear(search)
   await input.type(search, 'isolation_not_ready')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
-  expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
+
+  await input.clear(search)
+  await input.type(search, '격리 공간')
+  expect(screen.getByRole('status')).toHaveTextContent('6개 결과')
+  expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
 
   await input.clear(search)
   await input.type(search, '연결 요청의 기한이 지났습니다')
@@ -273,9 +272,9 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
     within(listbox)
       .getAllByRole('option')
       .map((option) => option.textContent?.trim()),
-  ).toEqual(['모든 주제', '격리 공간', 'PC 점검', '연결', '모델', '실행 환경 업데이트', '업데이트'])
-  await input.click(within(listbox).getByRole('option', { name: '격리 공간' }))
-  expect(screen.getByRole('status')).toHaveTextContent('7개 결과')
+  ).toEqual(['모든 주제', 'PC 점검', '연결', '모델', '실행 환경 업데이트', '업데이트'])
+  await input.click(within(listbox).getByRole('option', { name: 'PC 점검' }))
+  expect(screen.getByRole('status')).toHaveTextContent('6개 결과')
   expect(screen.queryByRole('link', { name: '실행 환경 갱신 실패' })).not.toBeInTheDocument()
 
   await input.click(screen.getByRole('combobox', { name: '주제' }))
@@ -290,7 +289,7 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
   expect(search).toHaveValue('')
   expect(search).toHaveFocus()
   expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('모든 주제')
-  expect(screen.getByRole('status')).toHaveTextContent('19개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('16개 결과')
 })
 
 test('행을 고르면 주소가 바뀌고 상세 제목에 초점을 주며 고른 증상만 보인다', async () => {
@@ -298,18 +297,15 @@ test('행을 고르면 주소가 바뀌고 상세 제목에 초점을 주며 고
   const { input, router } = renderAt('/settings/help')
   const search = await screen.findByLabelText('증상 검색')
   await input.type(search, '격리')
-  await input.click(await screen.findByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' }))
-  const detail = await screen.findByRole('heading', { level: 3, name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })
+  await input.click(await screen.findByRole('link', { name: '작업 폴더를 쓸 수 없습니다' }))
+  const detail = await screen.findByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })
   expect(detail).toHaveFocus()
-  expect(router.state.location.hash).toBe('isolation-runtime_stopped')
-  expect(screen.getByText('실행 환경 도구를 열어 격리 공간을 시작한 뒤 상태를 다시 확인하세요.')).toBeVisible()
+  expect(router.state.location.hash).toBe('isolation-work_dir_unavailable')
+  expect(screen.getByText('디스크 공간과 폴더 권한을 확인하세요.')).toBeVisible()
   expect(
-    screen.queryByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' }),
+    screen.queryByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' }),
   ).not.toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toHaveAttribute(
-    'aria-current',
-    'true',
-  )
+  expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toHaveAttribute('aria-current', 'true')
   expect(search).toHaveValue('격리')
   const ids = Array.from(document.querySelectorAll('[id]')).map((element) => element.id)
   expect(new Set(ids).size).toBe(ids.length)
@@ -325,45 +321,41 @@ test('다른 화면에서 온 증상 바로가기는 검색과 주제를 풀고 
       '「실행 환경」에 갱신 실패가 표시되면 마지막으로 확인된 버전과 화면의 확인 방법을 먼저 살펴보세요.',
     ),
   ).toBeVisible()
-  expect(
-    screen.queryByText('실행 환경 도구를 열어 격리 공간을 시작한 뒤 상태를 다시 확인하세요.'),
-  ).not.toBeInTheDocument()
+  expect(screen.queryByText('디스크 공간과 폴더 권한을 확인하세요.')).not.toBeInTheDocument()
   cleanup()
 
   const isolation = renderAt('/settings/help#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
   expect(isolation.router.state.location.hash).toBe('isolation')
   expect(
     screen.getByText(
-      '격리 공간은 TC 실행과 검토를 PC의 다른 파일·프로그램에서 분리합니다. 도구가 꺼졌거나 로그인 계정에 권한이 없으면 새 작업을 시작할 수 없습니다.',
+      '실행 환경은 작업 폴더, 실행 기록 저장, 실행 제어를 점검합니다. 하나라도 안 되면 새 작업을 시작하지 않습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.',
     ),
   ).toBeVisible()
   expect(screen.getByRole('link', { name: '실행 환경' })).toHaveAttribute('href', '/environment')
   cleanup()
 
-  const knownReason = renderAt('/settings/help?reason=permission_denied#isolation')
-  const reasonDetail = await screen.findByRole('heading', { level: 3, name: '격리 공간을 사용할 권한이 없습니다' })
+  const knownReason = renderAt('/settings/help?reason=ledger_unavailable#isolation')
+  const reasonDetail = await screen.findByRole('heading', { level: 3, name: '실행 기록을 저장할 수 없습니다' })
   expect(reasonDetail).toHaveFocus()
-  expect(knownReason.router.state.location.hash).toBe('isolation-permission_denied')
+  expect(knownReason.router.state.location.hash).toBe('isolation-ledger_unavailable')
   const search = screen.getByLabelText('증상 검색')
   expect(search).toHaveValue('')
   expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('모든 주제')
   cleanup()
 
-  const leftoverReason = renderAt('/settings/help?reason=permission_denied#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간을 사용할 권한이 없습니다' })).toBeVisible()
+  const leftoverReason = renderAt('/settings/help?reason=ledger_unavailable#isolation')
+  expect(await screen.findByRole('heading', { level: 3, name: '실행 기록을 저장할 수 없습니다' })).toBeVisible()
   const otherRow = screen.getByRole('link', { name: '실행 환경 갱신 실패' })
   const user = userEvent.setup()
   await user.click(otherRow)
   expect(await screen.findByRole('heading', { level: 3, name: '실행 환경 갱신 실패' })).toHaveFocus()
   expect(leftoverReason.router.state.location.hash).toBe('update-recovery')
-  expect(
-    screen.queryByRole('heading', { level: 3, name: '격리 공간을 사용할 권한이 없습니다' }),
-  ).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { level: 3, name: '실행 기록을 저장할 수 없습니다' })).not.toBeInTheDocument()
   cleanup()
 
   renderAt('/settings/help?reason=unknown_code#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
 })
 
 test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커는 목록과 안내를 보인다', async () => {
@@ -371,14 +363,14 @@ test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커�
   renderAt('/settings/help#troubleshooting')
   const search = await screen.findByLabelText('증상 검색')
   await waitFor(() => expect(search).toHaveFocus())
-  expect(screen.getByRole('status')).toHaveTextContent('19개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('16개 결과')
   cleanup()
 
   renderAt('/settings/help#missing-anchor')
-  expect(await screen.findByRole('status')).toHaveTextContent('19개 결과')
+  expect(await screen.findByRole('status')).toHaveTextContent('16개 결과')
   const notice = screen.getByText('항목을 찾을 수 없습니다.')
   expect(notice).toHaveFocus()
-  expect(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toBeVisible()
 })
 
 test('연결 화면의 도움말 링크 세 개가 실제 증상 항목을 연다', async () => {
@@ -509,50 +501,42 @@ test('좁은 화면에서는 증상 상세만 보이고 증상 목록으로 돌�
   await input.type(search, '격리')
   main!.scrollTop = 180
 
-  const row = screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })
+  const row = screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })
   await input.click(row)
-  expect(
-    await screen.findByRole('heading', { level: 3, name: '격리 도구가 꺼져 있어 실행할 수 없습니다' }),
-  ).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })).toHaveFocus()
   expect(screen.queryByLabelText('증상 검색')).not.toBeInTheDocument()
   const back = screen.getByRole('link', { name: '증상 목록' })
   expect(back).toBeVisible()
 
   await input.click(back)
   expect(await screen.findByLabelText('증상 검색')).toHaveValue('격리')
-  await waitFor(() =>
-    expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toHaveFocus(),
-  )
+  await waitFor(() => expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toHaveFocus())
   expect(main!.scrollTop).toBe(180)
 
-  await input.click(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' }))
-  expect(
-    await screen.findByRole('heading', { level: 3, name: '격리 도구가 꺼져 있어 실행할 수 없습니다' }),
-  ).toHaveFocus()
+  await input.click(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' }))
+  expect(await screen.findByRole('heading', { level: 3, name: '작업 폴더를 쓸 수 없습니다' })).toHaveFocus()
   act(() => router.history.back())
-  await waitFor(() =>
-    expect(screen.getByRole('link', { name: '격리 도구가 꺼져 있어 실행할 수 없습니다' })).toHaveFocus(),
-  )
+  await waitFor(() => expect(screen.getByRole('link', { name: '작업 폴더를 쓸 수 없습니다' })).toHaveFocus())
   expect(screen.getByLabelText('증상 검색')).toHaveValue('격리')
   expect(main!.scrollTop).toBe(180)
 })
 
 test('아는 reason으로 들어온 뒤 isolation을 고르면 주소에 reason이 없고 다시 열어도 isolation이다', async () => {
   anonymous()
-  const first = renderAt('/settings/help?reason=permission_denied#isolation')
-  const reasonDetail = await screen.findByRole('heading', { level: 3, name: '격리 공간을 사용할 권한이 없습니다' })
+  const first = renderAt('/settings/help?reason=ledger_unavailable#isolation')
+  const reasonDetail = await screen.findByRole('heading', { level: 3, name: '실행 기록을 저장할 수 없습니다' })
   expect(reasonDetail).toHaveFocus()
   await waitFor(() => expect(first.router.state.location.searchStr).not.toContain('reason'))
-  expect(first.router.state.location.hash).toBe('isolation-permission_denied')
+  expect(first.router.state.location.hash).toBe('isolation-ledger_unavailable')
 
-  await first.input.click(screen.getByRole('link', { name: '격리 공간 때문에 새 실행이 막혔습니다' }))
-  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  await first.input.click(screen.getByRole('link', { name: 'PC 점검 때문에 새 실행이 막혔습니다' }))
+  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
   expect(first.router.state.location.hash).toBe('isolation')
   expect(first.router.state.location.searchStr).not.toContain('reason')
   cleanup()
 
   const reopened = renderAt('/settings/help#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
   expect(reopened.router.state.location.hash).toBe('isolation')
   expect(reopened.router.state.location.searchStr).toBe('')
 })
@@ -712,15 +696,14 @@ test('복사가 진행되는 동안 주제를 바꾸면 늦은 결과가 새 주
 })
 
 test.each([
-  ['꺼져 있음', '격리 도구가 꺼져 있어 실행할 수 없습니다', 'isolation-runtime_stopped'],
-  ['권한 필요', '격리 공간을 사용할 권한이 없습니다', 'isolation-permission_denied'],
-  ['업데이트 필요', '격리 도구 업데이트가 필요합니다', 'isolation-runtime_outdated'],
-  ['기능 미지원', '필요한 격리 기능을 사용할 수 없습니다', 'isolation-capability_unsupported'],
-  ['원인 확인 불가', '격리 공간의 준비 여부를 판단할 수 없습니다', 'isolation-undetermined'],
-])('격리 공간 본문의 사유 링크 %s를 누르면 그 증상이 열린다', async (label, heading, hash) => {
+  ['작업 폴더', '작업 폴더를 쓸 수 없습니다', 'isolation-work_dir_unavailable'],
+  ['실행 기록 저장', '실행 기록을 저장할 수 없습니다', 'isolation-ledger_unavailable'],
+  ['실행 제어', '실행을 시작하거나 멈출 수 없습니다', 'isolation-process_control_unavailable'],
+  ['원인 확인 불가', 'PC 점검에 실패했습니다', 'isolation-undetermined'],
+])('PC 점검 본문의 사유 링크 %s를 누르면 그 증상이 열린다', async (label, heading, hash) => {
   anonymous()
   const { input, router } = renderAt('/settings/help#isolation')
-  expect(await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })).toHaveFocus()
+  expect(await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })).toHaveFocus()
   await input.click(screen.getByRole('link', { name: label }))
   expect(await screen.findByRole('heading', { level: 3, name: heading })).toHaveFocus()
   expect(router.state.location.hash).toBe(hash)
@@ -733,7 +716,7 @@ test('주소 앵커가 바뀐 뒤 브라우저가 초점을 지우고 hashchange
   await act(async () => {
     await router.navigate({ hash: 'isolation' })
   })
-  const isolation = await screen.findByRole('heading', { level: 3, name: '격리 공간 때문에 새 실행이 막혔습니다' })
+  const isolation = await screen.findByRole('heading', { level: 3, name: 'PC 점검 때문에 새 실행이 막혔습니다' })
   expect(isolation).toHaveFocus()
   act(() => {
     isolation.blur()

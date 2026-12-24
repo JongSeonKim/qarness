@@ -7,8 +7,8 @@ import {
   type EnvironmentTone,
   isolationIssue,
   isolationLabel,
+  lastSeenLabel,
   platformLabel,
-  reviewHeld,
   reviewRoleLabel,
   runState,
   runVerdict,
@@ -66,16 +66,15 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
   const issue = disconnected ? null : isolationIssue(view)
   const verdict = disconnected ? { text: offlineVerdict, link: null } : runVerdict(view)
   const update = disconnected ? null : updateNotice(view)
-  const connecting = connectionState(view).label === '연결 중'
   const properties = [
     ['PC', view.deviceName ?? unknownValue],
     ['PC 연결', connectionState(view).label],
-    ['마지막 확인', !connecting && view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue],
+    ['마지막 확인', lastSeenLabel(view)],
     ['운영체제', platformLabel(view)],
     ['버전', versionLabel(view)],
     ['PC 점검', isolationLabel(view)],
     ['실행 기본', disconnected ? unknownValue : tcRoleLabel(view)],
-    ['검토 기본', disconnected && !reviewHeld(view) ? unknownValue : reviewRoleLabel(view)],
+    ['검토 기본', disconnected && !view.reviewHeld ? unknownValue : reviewRoleLabel(view)],
   ]
   return (
     <SectionCard aria-labelledby="environment-status">
@@ -83,9 +82,7 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
         연결 상태
       </h2>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span role="status">
-          <Badge variant={state.tone}>{state.label}</Badge>
-        </span>
+        <Badge variant={state.tone}>{state.label}</Badge>
         {!issue && (
           <>
             <strong className="min-w-0 text-sm leading-5 font-semibold [overflow-wrap:anywhere]">{verdict.text}</strong>
@@ -107,7 +104,7 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
           </div>
         ))}
       </dl>
-      {reviewHeld(view) && (
+      {view.reviewHeld && (
         <p className="text-muted-foreground text-xs leading-4">
           실제 PC에서는 아직 AI 검토를 하지 않습니다. TC 실행과 사람 판단은 할 수 있습니다.{' '}
           <Link to="/settings/help" hash="review-held" className="text-link underline underline-offset-4">

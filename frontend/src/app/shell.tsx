@@ -398,7 +398,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
                       <LocationSwitcher pathname={pathname} label={locationLabel} items={menuItems} />
                     </div>
                     <div className="flex items-center gap-2">
-                      <EnvironmentChip announce={normalizePath(pathname) !== '/environment'} />
+                      <EnvironmentChip />
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button

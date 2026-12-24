@@ -8,6 +8,7 @@ import {
   connectionState,
   type EnvironmentTone,
   isolationIssue,
+  lastSeenLabel,
   reviewRoleLabel,
   runState,
   runVerdict,
@@ -16,7 +17,6 @@ import {
 } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { Button } from '@/ui/button'
-import { formatDateTime } from '@/ui/date-time'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 
 const dotClass: Record<EnvironmentTone, string> = {
@@ -40,7 +40,7 @@ function Details({ view }: { view: EnvironmentView }) {
         <dt className="text-muted-foreground">PC 연결</dt>
         <dd>{connectionState(view).label}</dd>
         <dt className="text-muted-foreground">마지막 확인</dt>
-        <dd>{view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue}</dd>
+        <dd>{lastSeenLabel(view)}</dd>
         <dt className="text-muted-foreground">실행 기본</dt>
         <dd>{tcRoleLabel(view)}</dd>
         <dt className="text-muted-foreground">검토 기본</dt>
@@ -51,12 +51,42 @@ function Details({ view }: { view: EnvironmentView }) {
   )
 }
 
-/** 상단 막대의 실행 환경 칩이다. */
-export function EnvironmentChip({ announce }: { announce: boolean }) {
-  const { view, pending, disconnected } = useEnvironment()
-  const [open, setOpen] = useState(false)
-  if (pending && !disconnected) return null
+/**
+ * 상태 이름이 바뀔 때만 읽는다. 처음 읽어 온 상태는 읽지 않고, 끊김은 띠가 알리므로 돌아왔을 때의 상태만 읽는다.
+ * `name`은 아직 읽는 중이면 undefined, 서버에 닿지 않으면 null이다.
+ */
+function useStateAnnouncement(name: string | null | undefined) {
+  const [heard, setHeard] = useState<{ name: string | null | undefined; spoken: string }>({
+    name: undefined,
+    spoken: '',
+  })
+  if (name !== undefined && name !== heard.name) {
+    setHeard({ name, spoken: heard.name === undefined ? '' : (name ?? '') })
+  }
+  return heard.spoken
+}
 
+/** 상단 막대의 실행 환경 칩이다. */
+export function EnvironmentChip() {
+  const { view, pending, disconnected } = useEnvironment()
+  const loading = pending && !disconnected
+  const spoken = useStateAnnouncement(
+    disconnected ? null : loading ? undefined : view ? runState(view).label : unknownValue,
+  )
+  return (
+    <>
+      {/* 읽는 영역은 내용이 바뀌기 전부터 있어야 하므로 칩이 없을 때도 둔다. */}
+      <span aria-live="polite" className="sr-only">
+        {spoken}
+      </span>
+      {!loading && <Chip />}
+    </>
+  )
+}
+
+function Chip() {
+  const { view, disconnected } = useEnvironment()
+  const [open, setOpen] = useState(false)
   const content = chipContent(view, disconnected)
   const inside = (
     <>
@@ -76,9 +106,6 @@ export function EnvironmentChip({ announce }: { announce: boolean }) {
 
   return (
     <>
-      <span aria-live="polite" className="sr-only">
-        {announce ? content.announcement : ''}
-      </span>
       {none ? (
         <Button asChild variant="outline" size="sm" className="text-foreground no-underline hover:no-underline">
           <Link to="/environment" aria-label={name} title={noDevice}>

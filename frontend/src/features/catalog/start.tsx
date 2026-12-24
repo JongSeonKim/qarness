@@ -115,15 +115,19 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
   const current = !first ? 0 : !hasCase ? 1 : !setup ? 2 : !rounds.created ? 3 : -1
   // 선행 조건과 막는 이유는 끝나지 않은 줄에만 건다.
   const environmentBlocked = setup ? null : blocked
+  // 상태를 읽지 못했으면 연결했는지 단정하지 않는다.
+  const none = view?.connection === 'none'
   const environmentNote = environmentBlocked ?? (view ? setupNote(view) : unknownValue)
-  const connect = !setup && (!view || view.connection === 'none')
-  const environmentLabel = !view || view.connection === 'none' ? '실행 환경 연결하기' : '실행 환경 열기'
+  const connect = !setup && none
+  const environmentLabel = none ? '실행 환경 연결하기' : '실행 환경 열기'
   const waiting =
     setup || rounds.created
       ? null
-      : view?.connection === 'connected'
-        ? (setupNote(view) ?? '실행 환경 설정을 확인하세요.')
-        : 'PC 연결 필요'
+      : !view
+        ? unknownValue
+        : view.connection === 'connected'
+          ? (setupNote(view) ?? unknownValue)
+          : 'PC 연결 필요'
   const roundNote = blocked ?? waiting ?? (rounds.target ? null : noWrite)
   return (
     <section className="stack">

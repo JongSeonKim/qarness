@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { type ReactNode, type Ref, useState } from 'react'
+import { type ReactNode, type Ref, useRef, useState } from 'react'
 
 import { EntryCard } from '@/ui/entry-card'
 
@@ -28,14 +28,18 @@ export function HelpLink({ hash, label = '도움말 보기' }: { hash: string; l
 export function SwitchAccountLink({ signOut }: { signOut: () => Promise<void> }) {
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
+  // 다시 그리기 전에 또 눌러도 로그아웃은 한 번만 보낸다.
+  const leaving = useRef(false)
 
   async function leave() {
-    if (pending) return
+    if (leaving.current) return
+    leaving.current = true
     setPending(true)
     setFailed(false)
     try {
       await signOut()
     } catch {
+      leaving.current = false
       setFailed(true)
       setPending(false)
     }

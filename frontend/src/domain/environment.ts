@@ -1,6 +1,7 @@
 // 실행 환경 응답을 화면의 문구·점 색·링크로 바꾸는 순수 함수다. 현황, 상단 칩, 홈이 같이 쓴다.
 // 서버가 판정한 사유를 그대로 옮기며 시각이나 다른 값으로 다시 판정하지 않는다.
 import type { EnvironmentView, SavedProfile, UnsetProfile } from '@/api/schema.gen'
+import { formatDateTime } from '@/ui/date-time'
 
 export type EnvironmentTone = 'success' | 'warning' | 'danger' | 'neutral'
 
@@ -24,6 +25,7 @@ type ProviderName = 'codex' | 'claude'
 type Profile = SavedProfile | UnsetProfile
 
 const providerLabels: Record<ProviderName, string> = { codex: 'Codex CLI', claude: 'Claude Code' }
+const roleObject = { 실행: '실행을', 검토: '검토를' }
 const effortLabels = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' }
 const osLabels: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 
@@ -109,16 +111,6 @@ export function defaultProfile(view: EnvironmentView, kind: 'tc_default' | 'revi
   return view.profiles.find((profile) => profile.kind === kind)
 }
 
-/**
- * 서버가 AI 검토를 보류하는지다. 값을 저장한 검토 프로필이 없으면 응답으로는 알 수 없어 null이다.
- */
-export function reviewHeld(view: EnvironmentView): boolean | null {
-  const judged = view.profiles.flatMap((profile) =>
-    profile.value && profile.reviewReadiness ? [profile.reviewReadiness] : [],
-  )
-  return judged.length ? judged.includes('review_held') : null
-}
-
 function providerOf(profile: Profile | undefined) {
   return profile?.value ? providerLabels[profile.value.provider] : ''
 }
@@ -137,7 +129,7 @@ function profileFault(
     case 'login_required':
       return `${provider} 로그인 필요`
     case 'role_unsupported':
-      return `${provider}는 ${role}를 지원하지 않습니다`
+      return `${provider}는 ${roleObject[role]} 지원하지 않습니다`
     case 'model_unavailable':
       return `${role} 기본 모델 사용 불가`
     case 'effort_unsupported':
@@ -165,7 +157,7 @@ export function tcRoleLabel(view: EnvironmentView) {
 
 /** 현황의 「검토 기본」 칸이다. 검토 보류는 연결 상태와 무관하게 보인다. */
 export function reviewRoleLabel(view: EnvironmentView) {
-  if (reviewHeld(view)) return reviewHeldLabel
+  if (view.reviewHeld) return reviewHeldLabel
   if (view.connection !== 'connected' || isolationProblem(view)) return unknownValue
   const profile = defaultProfile(view, 'review_default')
   if (!profile) return unknownValue
@@ -242,7 +234,7 @@ const waitCopy: Partial<Record<TcReason, string>> = {
 
 /** 검토를 보류하지 않는 서버에서 검토 기본만 준비되지 않았을 때의 원인이다. */
 function reviewWait(view: EnvironmentView) {
-  if (reviewHeld(view) !== false) return null
+  if (view.reviewHeld) return null
   const profile = defaultProfile(view, 'review_default')
   if (!profile) return null
   if (!profile.value) return { cause: '검토 기본 모델 미선택', link: openProfiles }
@@ -250,6 +242,7 @@ function reviewWait(view: EnvironmentView) {
   if (!readiness || readiness === 'ready') return null
   const cause = profileFault(readiness, profile, '검토')
   if (!cause) return null
+  if (readiness === 'unknown') return { cause, link: help('tc-unknown') }
   return { cause, link: providerReasons.has(readiness) ? openProviders : openProfiles }
 }
 
@@ -284,12 +277,10 @@ export function setupNote(view: EnvironmentView): string | null {
   }
   const issue = isolationIssue(view)
   if (issue) return issue.message
-  const tc = defaultProfile(view, 'tc_default')
-  if (tc && !tc.value) return '실행 기본 모델을 고르세요.'
-  const review = defaultProfile(view, 'review_default')
-  if (!complete && review && !review.value && !reviewHeld(view)) return '검토 기본 모델을 고르세요.'
   if (view.tcExecution.state === 'blocked') return runVerdict(view).text
   if (complete) return null
+  const review = defaultProfile(view, 'review_default')
+  if (review && !review.value && !view.reviewHeld) return '검토 기본 모델을 고르세요.'
   const wait = reviewWait(view)
   return wait ? `검토 기본 · ${wait.cause}` : null
 }
@@ -305,6 +296,12 @@ export function versionLabel(view: EnvironmentView) {
   const connecting = connectionState(view).label === '연결 중'
   const mismatched = view.connection === 'update_required' && view.updateReason !== 'capability'
   return connecting || mismatched ? unknownValue : (view.environmentVersion ?? unknownValue)
+}
+
+/** 첫 신호를 기다리는 동안에는 앞선 로그인의 시각을 내놓지 않는다. */
+export function lastSeenLabel(view: EnvironmentView) {
+  const connecting = connectionState(view).label === '연결 중'
+  return !connecting && view.lastSeenAt ? formatDateTime(view.lastSeenAt) : unknownValue
 }
 
 export function platformLabel(view: EnvironmentView) {
@@ -324,26 +321,14 @@ export interface ChipContent {
   /** 넓은 화면의 글자이자 낭독 이름이다. */
   long: string
   short: string
-  /** 바뀌었을 때 낭독할 상태 이름이다. 숫자만 바뀌는 상태에는 없다. */
-  announcement: string
 }
 
 export function chipContent(view: EnvironmentView | undefined, disconnected: boolean): ChipContent {
-  const same = (tone: EnvironmentTone, text: string, announcement = '') => ({
-    tone,
-    long: text,
-    short: text,
-    announcement,
-  })
+  const same = (tone: EnvironmentTone, text: string) => ({ tone, long: text, short: text })
   if (disconnected) return same('warning', '슬롯 미확인')
   if (!view) return same('neutral', unknownValue)
   const { label, tone } = runState(view)
   if (label === '연결됨') return same(tone, view.slots ? `슬롯 ${view.slots.used}/${view.slots.total}` : '슬롯 미확인')
   const timed = (view.connection === 'offline' || label === '상태 미확인') && view.lastSeenAt
-  return {
-    tone,
-    long: timed ? `${label} · ${clockLabel(view.lastSeenAt!)}` : label,
-    short: label,
-    announcement: label === newRunBlocked || view.connection === 'offline' ? label : '',
-  }
+  return { tone, long: timed ? `${label} · ${clockLabel(view.lastSeenAt!)}` : label, short: label }
 }

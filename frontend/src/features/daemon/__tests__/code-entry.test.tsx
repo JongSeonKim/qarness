@@ -384,3 +384,27 @@ test('다른 계정의 PC면 로그아웃하고 같은 주소에서 다시 로�
   await input.click(screen.getByRole('button', { name: '로그인' }))
   expect(await codeInput()).toHaveValue('')
 })
+
+test('계정 바꾸기를 연달아 눌러도 로그아웃은 한 번이고, 실패하면 알리고 다시 할 수 있다', async () => {
+  let signOuts = 0
+  let refused = true
+  server.use(
+    http.post(codePath, () => failure('WRONG_OWNER', 403)),
+    http.delete(endpoint('/session'), () => {
+      signOuts += 1
+      return refused ? failure('UNAVAILABLE', 503) : new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input } = showEntry()
+  await input.type(await codeInput(), 'bcdfghjk')
+  await input.click(nextButton())
+
+  const leave = await screen.findByRole('button', { name: '로그아웃하고 다른 계정으로 로그인' })
+  clickTwiceBeforeRender(leave)
+  expect(await screen.findByText('로그아웃하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  expect(signOuts).toBe(1)
+
+  refused = false
+  await input.click(leave)
+  await waitFor(() => expect(signOuts).toBe(2))
+})

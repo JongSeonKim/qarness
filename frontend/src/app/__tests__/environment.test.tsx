@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 import type { ContractError, CurrentUser, EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { noEnvironment } from '@/test/environment'
+import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const user: CurrentUser = {
@@ -305,7 +306,7 @@ test.each(['work_dir_unavailable', 'ledger_unavailable', 'process_control_unavai
   },
 )
 
-test.each(['offline', 'unconfirmed', 'review-held', 'tc-unknown', 'isolation-unknown'])(
+test.each(['offline', 'unconfirmed', 'review-held', 'tc-unknown', 'isolation-unknown', 'server-offline', 'clock'])(
   '도움말 %s 항목이 열린다',
   async (anchor) => {
     const { helpHtml } = await import('@/test/help-html')
@@ -315,3 +316,217 @@ test.each(['offline', 'unconfirmed', 'review-held', 'tc-unknown', 'isolation-unk
     await waitFor(() => expect(screen.getByRole('heading', { level: 3 })).toHaveFocus())
   },
 )
+
+const liveText = () => document.querySelector('[aria-live="polite"]')?.textContent
+const everyRead = (answer: () => Response) =>
+  ['/me', '/me/daemon', '/projects', '/projects/:projectId/execution-view'].map((path) =>
+    http.get(endpoint(path), answer),
+  )
+
+test('중계기가 코드 없는 503을 주면 보던 화면과 입력을 남긴다', async () => {
+  const { input } = show('/account')
+  const current = await screen.findByLabelText('현재 암호')
+  await input.type(current, 'typed-value')
+
+  let sessionReads = 0
+  server.use(
+    http.get(endpoint('/me'), () => {
+      sessionReads += 1
+      return new HttpResponse(null, { status: 503 })
+    }),
+    http.get(endpoint('/me/daemon'), () => new HttpResponse(null, { status: 503 })),
+  )
+  act(() => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  await waitFor(() => expect(sessionReads).toBeGreaterThan(0))
+  expect(screen.getByLabelText('현재 암호')).toHaveValue('typed-value')
+})
+
+test('브라우저가 먼저 돌아오고 서버가 나중에 살아나도 열린 화면을 다시 읽고, 그동안 띠 문구를 바꾸지 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  show('/')
+  expect(await screen.findByText('웹 검사', { selector: 'div' })).toBeVisible()
+
+  act(() => onlineManager.setOnline(false))
+  server.use(...everyRead(() => HttpResponse.error()))
+  act(() => onlineManager.setOnline(true))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+
+  // 서버가 아직 죽어 있는 동안의 자동 재조회는 띠 문구를 바꾸지 않는다.
+  const down = holdResponse()
+  server.use(
+    http.get(endpoint('/me/daemon'), async () => {
+      await down.pending
+      return HttpResponse.error()
+    }),
+  )
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  expect(screen.getByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(screen.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument()
+  down.release()
+
+  const projects = holdResponse()
+  server.resetHandlers()
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await projects.pending
+      return HttpResponse.json([{ ...project, name: '바뀐 이름' }])
+    }),
+  )
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  // 답을 받은 뒤 열린 화면을 다시 읽는 동안에만 다시 연결 중이다.
+  expect(await screen.findByText('서버에 다시 연결 중')).toBeVisible()
+  projects.release()
+  expect(await screen.findByText('바뀐 이름', { selector: 'div' })).toBeVisible()
+  await waitFor(() => expect(screen.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument())
+  expect(lost()).not.toBeInTheDocument()
+})
+
+test('상태 이름이 바뀔 때와 복구될 때만 읽는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const reread = () => act(() => vi.advanceTimersByTimeAsync(15_000))
+  show('/environment')
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  expect(liveText()).toBe('')
+
+  view = { ...connected, slots: { ...connected.slots!, used: 1 } }
+  await reread()
+  expect(await chip('실행 환경 · 슬롯 1/2')).toBeVisible()
+  expect(liveText()).toBe('')
+
+  view = { ...connected, connection: 'unconfirmed', slots: null }
+  await reread()
+  await waitFor(() => expect(liveText()).toBe('상태 미확인'))
+
+  view = connected
+  await reread()
+  await waitFor(() => expect(liveText()).toBe('연결됨'))
+
+  server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
+  await reread()
+  await waitFor(() => expect(liveText()).toBe(''))
+  server.resetHandlers()
+  await reread()
+  await waitFor(() => expect(liveText()).toBe('연결됨'))
+})
+
+test.each([
+  ['버튼에 둔 채', false],
+  ['빈 곳을 누른 뒤', true],
+])('초점을 「다시 시도」 %s 복구되면 있던 곳에 맞춰 옮긴다', async (_, clickedAway) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const { input } = show('/environment')
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+
+  const again = await screen.findByRole('button', { name: '다시 시도' })
+  await input.click(again)
+  await waitFor(() => expect(again).toHaveAttribute('aria-disabled', 'false'))
+  if (clickedAway) await input.click(document.body)
+  server.resetHandlers()
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  await waitFor(() => expect(lost()).not.toBeInTheDocument())
+
+  const heading = screen.getByRole('heading', { level: 1, name: '실행 환경' })
+  if (clickedAway) expect(document.body).toHaveFocus()
+  else expect(heading).toHaveFocus()
+})
+
+test.each([
+  ['서버에 닿지 않으면', () => HttpResponse.error()],
+  [
+    '서버가 상태를 알 수 없다고 답하면',
+    () => HttpResponse.json({ code: 'UNAVAILABLE', reason: 'unavailable', retryable: true }, { status: 503 }),
+  ],
+])('홈에서 상태를 %s 연결 여부를 단정하지 않는다', async (_, answer) => {
+  server.use(http.get(endpoint('/me/daemon'), answer))
+  show('/')
+
+  const open = await screen.findByRole('link', { name: '실행 환경 열기' })
+  expect(open).toHaveAttribute('href', '/environment')
+  expect(open.closest('li')).toHaveTextContent('확인할 수 없음')
+  const create = screen.getByRole('button', { name: '새 회차' })
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription('확인할 수 없음')
+  expect(screen.queryByText('PC 연결 필요')).not.toBeInTheDocument()
+})
+
+test('설정을 마치기 전에는 실행을 막는 사유를 두 줄에 함께 적는다', async () => {
+  view = { ...connected, tcExecution: { state: 'blocked', reason: 'login_required' } }
+  show('/')
+  const create = await screen.findByRole('button', { name: '새 회차' })
+  expect(create).toHaveAccessibleDescription('실행할 수 없습니다. 실행 Agent 로그인 필요')
+  expect(screen.getByRole('link', { name: '실행 환경 열기' }).closest('li')).toHaveTextContent(
+    '실행할 수 없습니다. 실행 Agent 로그인 필요',
+  )
+})
+
+test('회차를 볼 수만 있는 프로젝트에서는 첫 회차를 열지 않는다', async () => {
+  view = { ...connected, setupCompletedAt: '2026-12-24T04:00:00Z' }
+  server.use(
+    http.get(endpoint('/projects/:projectId/execution-view'), () =>
+      HttpResponse.json<ExecutionView>({ screen: 'S4', rounds: [], canWriteRounds: false }),
+    ),
+  )
+  show('/')
+  const create = await screen.findByRole('button', { name: '새 회차' })
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription('회차를 만들 권한이 없습니다.')
+})
+
+test('상태를 읽다가 세션이 끝난 것을 알면 로그인 화면으로 간다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  show('/environment')
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+
+  const expired = () =>
+    HttpResponse.json({ code: 'SESSION_EXPIRED', reason: 'expired', retryable: false }, { status: 401 })
+  server.use(http.get(endpoint('/me'), expired), http.get(endpoint('/me/daemon'), expired))
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()
+})
+
+test('계정을 바꾸면 앞 계정의 PC를 보이지 않는다', async () => {
+  const { input } = show('/environment')
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+
+  const other = { ...user, id: '3c0e9b5a-2f0e-4a53-9a43-5d2f6f7c8a10', email: 'other@example.org' }
+  const expired = () =>
+    HttpResponse.json({ code: 'SESSION_EXPIRED', reason: 'expired', retryable: false }, { status: 401 })
+  const held = holdResponse()
+  server.use(
+    http.delete(endpoint('/session'), () => {
+      server.use(http.get(endpoint('/me'), expired))
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post(endpoint('/login'), () => {
+      server.use(
+        http.get(endpoint('/me'), () => HttpResponse.json(other)),
+        http.get(endpoint('/me/daemon'), async () => {
+          await held.pending
+          return HttpResponse.json(noEnvironment)
+        }),
+      )
+      return HttpResponse.json({ userId: other.id, mustChangePassword: false })
+    }),
+  )
+  await input.click(screen.getByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '로그아웃' }))
+  await input.type(await screen.findByLabelText('이메일'), other.email)
+  await input.type(screen.getByLabelText('암호'), 'Synthetic-Other-1!')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+
+  expect(await screen.findByRole('navigation', { name: '사이드바' })).toBeVisible()
+  expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /슬롯 0\/2/ })).not.toBeInTheDocument()
+  held.release()
+  expect(await screen.findByRole('link', { name: '실행 환경 · 연결 안 됨' })).toBeVisible()
+  expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()
+})

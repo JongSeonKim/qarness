@@ -1,7 +1,7 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
-import { AccountError, isUnreachable, mayRestoreSession, resetTabUserPage, tabUser } from '@/api/accounts'
+import { isUnreachable, mayRestoreSession, resetTabUserPage, tabUser } from '@/api/accounts'
 import { HelpPage, HelpProvider } from '@/app/help'
 import { useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
@@ -59,11 +59,7 @@ export function Root() {
   }, [help, refresh, session.data, skipSession])
 
   // 서버에 닿지 않을 뿐이면 들어와 있던 화면을 두고, 끊김 안내는 셸이 보인다.
-  // 503은 서버가 상태를 알 수 없다는 답일 수 있어 아래의 전체 안내를 보인다.
-  const keepScreen =
-    session.data?.state === 'full' &&
-    isUnreachable(session.error) &&
-    !(session.error instanceof AccountError && session.error.status === 503)
+  const keepScreen = session.data?.state === 'full' && isUnreachable(session.error)
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
 
   if (help) {

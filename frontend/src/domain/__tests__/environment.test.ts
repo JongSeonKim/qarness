@@ -3,7 +3,15 @@ import { describe, expect, test } from 'vitest'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 import { noEnvironment } from '@/test/environment'
 
-import { chipContent, reviewHeld, reviewRoleLabel, runState, runVerdict, setupNote, tcRoleLabel } from '../environment'
+import {
+  chipContent,
+  lastSeenLabel,
+  reviewRoleLabel,
+  runState,
+  runVerdict,
+  setupNote,
+  tcRoleLabel,
+} from '../environment'
 
 const saved = (kind: 'tc_default' | 'review_default', extra: Partial<SavedProfile>): SavedProfile => ({
   profileId: kind,
@@ -34,8 +42,10 @@ const connected: EnvironmentView = {
   ],
 }
 
+/** AI 검토를 하는 서버다. */
 const withReview = (reviewReadiness: SavedProfile['reviewReadiness']): EnvironmentView => ({
   ...connected,
+  reviewHeld: false,
   profiles: [connected.profiles[0]!, saved('review_default', { reviewReadiness })],
 })
 
@@ -78,6 +88,7 @@ describe('역할 준비와 검토 보류', () => {
   test('로그인이 필요한 프로바이더의 역할은 미지원이 아니라 로그인 필요로 적는다', () => {
     const view: EnvironmentView = {
       ...connected,
+      reviewHeld: false,
       tcExecution: { state: 'blocked', reason: 'login_required' },
       profiles: [
         saved('tc_default', { tcExecution: { state: 'blocked', reason: 'login_required' } }),
@@ -106,11 +117,36 @@ describe('역할 준비와 검토 보류', () => {
     expect(runVerdict(withReview('ready'))).toEqual({ text: '실행 가능', link: null })
   })
 
-  test('저장한 검토 프로필이 없으면 보류인지 알 수 없어 검토 대기를 말하지 않는다', () => {
+  test('검토를 보류한 서버에서는 검토 기본이 비어 있어도 보류를 보인다', () => {
     const view = { ...connected, profiles: [connected.profiles[0]!, unsetReview] }
-    expect(reviewHeld(view)).toBeNull()
-    expect(runVerdict(view).text).toBe('실행 가능')
-    expect(reviewRoleLabel(view)).toBe('모델 미선택')
+    expect(reviewRoleLabel(view)).toBe('AI 검토 보류')
+    expect(reviewRoleLabel({ ...view, reviewHeld: false })).toBe('모델 미선택')
+  })
+
+  test.each([
+    ['tc_default', '실행을'],
+    ['review_default', '검토를'],
+  ] as const)('지원하지 않는 역할은 %s에 맞는 조사로 적는다', (kind, object) => {
+    const view = withReview('role_unsupported')
+    view.profiles = [
+      saved('tc_default', { tcExecution: { state: 'blocked', reason: 'role_unsupported' } }),
+      saved('review_default', { reviewReadiness: 'role_unsupported' }),
+    ]
+    const label = kind === 'tc_default' ? tcRoleLabel(view) : reviewRoleLabel(view)
+    expect(label).toBe(`Claude Code는 ${object} 지원하지 않습니다`)
+  })
+
+  test('검토의 지원 상태를 확인하는 중이면 지원 상태 도움말로 연결한다', () => {
+    expect(runVerdict(withReview('unknown')).link).toMatchObject({ to: 'help', hash: 'tc-unknown' })
+  })
+
+  test('다시 로그인의 첫 신호를 기다리는 동안에는 앞선 확인 시각을 내놓지 않는다', () => {
+    const view: EnvironmentView = {
+      ...connected,
+      connection: 'unconfirmed',
+      pendingPairing: { kind: 'resume', phase: 'connecting' },
+    }
+    expect(lastSeenLabel(view)).toBe('확인할 수 없음')
   })
 })
 
@@ -122,5 +158,21 @@ describe('홈의 실행 환경 줄', () => {
   test('설정을 마쳤어도 지금의 연결 문제는 알린다', () => {
     const view = { ...connected, connection: 'offline', setupCompletedAt: '2026-12-24T05:00:00Z' } as const
     expect(setupNote(view)).toBe('오프라인 · 실행 환경 연결을 확인하세요.')
+  })
+
+  test('실행을 막는 사유가 검토 기본 미선택보다 먼저다', () => {
+    const view: EnvironmentView = {
+      ...withReview('ready'),
+      tcExecution: { state: 'blocked', reason: 'login_required' },
+      profiles: [connected.profiles[0]!, unsetReview],
+    }
+    expect(setupNote(view)).toBe('실행할 수 없습니다. 실행 Agent 로그인 필요')
+  })
+
+  test('검토만 준비되지 않았으면 검토 사유를 적는다', () => {
+    expect(setupNote(withReview('login_required'))).toBe('검토 기본 · Claude Code 로그인 필요')
+    expect(setupNote({ ...withReview('ready'), profiles: [connected.profiles[0]!, unsetReview] })).toBe(
+      '검토 기본 모델을 고르세요.',
+    )
   })
 })
