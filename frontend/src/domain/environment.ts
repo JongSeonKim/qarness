@@ -375,8 +375,9 @@ export function setupNote(view: EnvironmentView): string | null {
 /** PC가 켜지기를 기다리는 상태에서 홈의 「실행 환경」 줄이 덧붙이는 조작이다. */
 export function setupWait(view: EnvironmentView): { openLabel: string; help: boolean } | null {
   const complete = view.setupCompletedAt !== null
-  if (view.pendingPairing) return { openLabel: complete ? '실행 환경 보기' : '실행 환경 열기', help: true }
-  if (noSignal(view)) return { openLabel: complete ? '실행 환경 보기' : '실행 환경 열기', help: !complete }
+  const openLabel = complete ? '실행 환경 보기' : '실행 환경 열기'
+  if (view.pendingPairing) return { openLabel, help: true }
+  if (noSignal(view)) return { openLabel, help: !complete }
   return null
 }
 
