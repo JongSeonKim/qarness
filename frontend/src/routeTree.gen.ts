@@ -38,6 +38,7 @@ import { Route as TcsCaseIdIndexRouteImport } from './routes/tcs/$caseId/index'
 import { Route as TcsCaseIdEditRouteImport } from './routes/tcs/$caseId/edit'
 import { Route as ToolsToolIdIndexRouteImport } from './routes/tools/$toolId/index'
 import { Route as ToolsToolIdEditRouteImport } from './routes/tools/$toolId/edit'
+import { Route as RoundsNoRunsTcAttemptRouteImport } from './routes/rounds/$no/runs.$tc.$attempt'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -184,6 +185,11 @@ const ToolsToolIdEditRoute = ToolsToolIdEditRouteImport.update({
   path: '/tools/$toolId/edit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RoundsNoRunsTcAttemptRoute = RoundsNoRunsTcAttemptRouteImport.update({
+  id: '/runs/$tc/$attempt',
+  path: '/runs/$tc/$attempt',
+  getParentRoute: () => RoundsNoRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -198,7 +204,7 @@ export interface FileRoutesByFullPath {
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
   '/proposals/$proposalId': typeof ProposalsProposalIdRoute
-  '/rounds/$no': typeof RoundsNoRoute
+  '/rounds/$no': typeof RoundsNoRouteWithChildren
   '/rounds/new': typeof RoundsNewRoute
   '/settings/help': typeof SettingsHelpRoute
   '/tcs/new': typeof TcsNewRoute
@@ -215,6 +221,7 @@ export interface FileRoutesByFullPath {
   '/admin/projects/': typeof AdminProjectsIndexRoute
   '/tcs/$caseId/': typeof TcsCaseIdIndexRoute
   '/tools/$toolId/': typeof ToolsToolIdIndexRoute
+  '/rounds/$no/runs/$tc/$attempt': typeof RoundsNoRunsTcAttemptRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -229,7 +236,7 @@ export interface FileRoutesByTo {
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
   '/proposals/$proposalId': typeof ProposalsProposalIdRoute
-  '/rounds/$no': typeof RoundsNoRoute
+  '/rounds/$no': typeof RoundsNoRouteWithChildren
   '/rounds/new': typeof RoundsNewRoute
   '/settings/help': typeof SettingsHelpRoute
   '/tcs/new': typeof TcsNewRoute
@@ -246,6 +253,7 @@ export interface FileRoutesByTo {
   '/admin/projects': typeof AdminProjectsIndexRoute
   '/tcs/$caseId': typeof TcsCaseIdIndexRoute
   '/tools/$toolId': typeof ToolsToolIdIndexRoute
+  '/rounds/$no/runs/$tc/$attempt': typeof RoundsNoRunsTcAttemptRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -261,7 +269,7 @@ export interface FileRoutesById {
   '/environment/profiles': typeof EnvironmentProfilesRoute
   '/environment/providers': typeof EnvironmentProvidersRoute
   '/proposals/$proposalId': typeof ProposalsProposalIdRoute
-  '/rounds/$no': typeof RoundsNoRoute
+  '/rounds/$no': typeof RoundsNoRouteWithChildren
   '/rounds/new': typeof RoundsNewRoute
   '/settings/help': typeof SettingsHelpRoute
   '/tcs/new': typeof TcsNewRoute
@@ -278,6 +286,7 @@ export interface FileRoutesById {
   '/admin/projects/': typeof AdminProjectsIndexRoute
   '/tcs/$caseId/': typeof TcsCaseIdIndexRoute
   '/tools/$toolId/': typeof ToolsToolIdIndexRoute
+  '/rounds/$no/runs/$tc/$attempt': typeof RoundsNoRunsTcAttemptRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -311,6 +320,7 @@ export interface FileRouteTypes {
     | '/admin/projects/'
     | '/tcs/$caseId/'
     | '/tools/$toolId/'
+    | '/rounds/$no/runs/$tc/$attempt'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -342,6 +352,7 @@ export interface FileRouteTypes {
     | '/admin/projects'
     | '/tcs/$caseId'
     | '/tools/$toolId'
+    | '/rounds/$no/runs/$tc/$attempt'
   id:
     | '__root__'
     | '/'
@@ -373,6 +384,7 @@ export interface FileRouteTypes {
     | '/admin/projects/'
     | '/tcs/$caseId/'
     | '/tools/$toolId/'
+    | '/rounds/$no/runs/$tc/$attempt'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -388,7 +400,7 @@ export interface RootRouteChildren {
   EnvironmentProfilesRoute: typeof EnvironmentProfilesRoute
   EnvironmentProvidersRoute: typeof EnvironmentProvidersRoute
   ProposalsProposalIdRoute: typeof ProposalsProposalIdRoute
-  RoundsNoRoute: typeof RoundsNoRoute
+  RoundsNoRoute: typeof RoundsNoRouteWithChildren
   RoundsNewRoute: typeof RoundsNewRoute
   SettingsHelpRoute: typeof SettingsHelpRoute
   TcsNewRoute: typeof TcsNewRoute
@@ -612,8 +624,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ToolsToolIdEditRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/rounds/$no/runs/$tc/$attempt': {
+      id: '/rounds/$no/runs/$tc/$attempt'
+      path: '/runs/$tc/$attempt'
+      fullPath: '/rounds/$no/runs/$tc/$attempt'
+      preLoaderRoute: typeof RoundsNoRunsTcAttemptRouteImport
+      parentRoute: typeof RoundsNoRoute
+    }
   }
 }
+
+interface RoundsNoRouteChildren {
+  RoundsNoRunsTcAttemptRoute: typeof RoundsNoRunsTcAttemptRoute
+}
+
+const RoundsNoRouteChildren: RoundsNoRouteChildren = {
+  RoundsNoRunsTcAttemptRoute: RoundsNoRunsTcAttemptRoute,
+}
+
+const RoundsNoRouteWithChildren = RoundsNoRoute._addFileChildren(
+  RoundsNoRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -628,7 +659,7 @@ const rootRouteChildren: RootRouteChildren = {
   EnvironmentProfilesRoute: EnvironmentProfilesRoute,
   EnvironmentProvidersRoute: EnvironmentProvidersRoute,
   ProposalsProposalIdRoute: ProposalsProposalIdRoute,
-  RoundsNoRoute: RoundsNoRoute,
+  RoundsNoRoute: RoundsNoRouteWithChildren,
   RoundsNewRoute: RoundsNewRoute,
   SettingsHelpRoute: SettingsHelpRoute,
   TcsNewRoute: TcsNewRoute,

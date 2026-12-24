@@ -34,7 +34,12 @@ interface Selection {
 }
 
 type AddressFocusTarget =
-  { kind: 'search' } | { kind: 'topic' } | { kind: 'detail' } | { kind: 'notice' } | { kind: 'row'; anchor: string }
+  | { kind: 'search' }
+  | { kind: 'topic' }
+  | { kind: 'detail' }
+  | { kind: 'anchor'; anchor: string }
+  | { kind: 'notice' }
+  | { kind: 'row'; anchor: string }
 
 interface HelpContextValue {
   document: HelpDocument | null
@@ -148,6 +153,15 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     () => new Map(documentModel?.topics.map((topic) => [topic.id, topic]) ?? []),
     [documentModel],
   )
+  const anchorTopicMap = useMemo(
+    () =>
+      new Map(
+        documentModel?.topics.flatMap((topic) =>
+          topic.kind === 'install' ? topic.anchors.map((anchor) => [anchor.id, topic.id] as const) : [],
+        ) ?? [],
+      ),
+    [documentModel],
+  )
   const categories = useMemo(
     () => Array.from(new Set(symptoms.map((symptom) => symptom.category).filter(Boolean))),
     [symptoms],
@@ -167,10 +181,15 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     }
     const topic = topicMap.get(addressHash)
     if (topic) return { topic, topicId: topic.id, symptom: null, unknown: false }
+    const anchorTopic = anchorTopicMap.get(addressHash)
+    if (anchorTopic) {
+      const install = topicMap.get(anchorTopic)!
+      return { topic: install, topicId: install.id, symptom: null, unknown: false }
+    }
     const symptom = symptomMap.get(addressHash)
     if (symptom) return { topic: troubleshooting, topicId: troubleshooting.id, symptom, unknown: false }
     return { topic: troubleshooting, topicId: troubleshooting.id, symptom: null, unknown: true }
-  }, [addressHash, documentModel, symptomMap, topicMap, troubleshooting])
+  }, [addressHash, anchorTopicMap, documentModel, symptomMap, topicMap, troubleshooting])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -222,6 +241,12 @@ export function HelpProvider({ children }: { children: ReactNode }) {
         heading.focus()
         return true
       }
+      if (target.kind === 'anchor') {
+        const heading = rootRef.current?.querySelector<HTMLElement>(`[id="${target.anchor}"]`)
+        if (!heading) return false
+        heading.focus()
+        return true
+      }
       if (target.kind === 'notice') {
         const notice = noticeRef.current
         if (!notice) return false
@@ -245,7 +270,11 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   )
 
   const applyPendingFocus = useCallback(() => {
-    const target = pendingFocusRef.current
+    const target =
+      pendingFocusRef.current ??
+      (document.activeElement === document.body || document.activeElement === document.documentElement
+        ? addressFocusRef.current
+        : null)
     if (!target) return
     if (applyAddressFocus(target)) pendingFocusRef.current = null
   }, [applyAddressFocus])
@@ -266,12 +295,16 @@ export function HelpProvider({ children }: { children: ReactNode }) {
           target = { kind: 'detail' }
         } else if (topicMap.has(currentHash)) {
           target = { kind: 'topic' }
+        } else if (anchorTopicMap.has(currentHash)) {
+          target = { kind: 'anchor', anchor: currentHash }
         } else {
           target = { kind: 'notice' }
         }
       }
     } else if (symptomMap.has(currentHash)) {
       target = { kind: 'detail' }
+    } else if (anchorTopicMap.has(currentHash)) {
+      target = { kind: 'anchor', anchor: currentHash }
     } else if (!currentHash || topicMap.has(currentHash)) {
       target =
         narrow && previousHash && symptomMap.has(previousHash) && selection.topicId === 'troubleshooting'
@@ -287,7 +320,17 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     }
     if (applyAddressFocus(target)) pendingFocusRef.current = null
     else pendingFocusRef.current = target
-  }, [addressHash, applyAddressFocus, documentModel, narrow, reasonTarget, selection.topicId, symptomMap, topicMap])
+  }, [
+    addressHash,
+    anchorTopicMap,
+    applyAddressFocus,
+    documentModel,
+    narrow,
+    reasonTarget,
+    selection.topicId,
+    symptomMap,
+    topicMap,
+  ])
 
   useEffect(() => {
     const onHashChange = () => {
@@ -372,6 +415,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
     const anchor = href.slice(1)
     if (symptomMap.has(anchor)) openSymptom(anchor)
     else if (topicMap.has(anchor)) openTopic(anchor)
+    else if (anchorTopicMap.has(anchor)) navigateHash(anchor)
   }
 
   return (
@@ -410,6 +454,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
 
 function ClonedNodes({ nodes, className }: { nodes: Node[]; className?: string }) {
   const host = useRef<HTMLDivElement>(null)
+  const { applyPendingFocus } = useHelp()
   useLayoutEffect(() => {
     const element = host.current
     if (!element) return
@@ -419,6 +464,9 @@ function ClonedNodes({ nodes, className }: { nodes: Node[]; className?: string }
       for (const copy of copies) copy.parentNode?.removeChild(copy)
     }
   }, [nodes])
+  useEffect(() => {
+    applyPendingFocus()
+  }, [applyPendingFocus, nodes])
   return <div ref={host} className={className} />
 }
 

@@ -42,15 +42,16 @@ export function RoundAction(props: Props) {
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
   const heading = useRef<HTMLElement | null>(null)
   return (
-    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+    <div className={`flex min-w-0 flex-wrap items-center gap-2 ${kind === 'cases' ? 'ml-auto justify-end' : ''}`}>
       <Button
         type="button"
-        variant="outline"
+        variant={kind === 'cases' ? 'outline' : 'ghost'}
+        size="sm"
         ref={trigger}
         disabled={!!lock}
         aria-describedby={lock ? id : undefined}
         onClick={(e) => {
-          heading.current = e.currentTarget.parentElement?.parentElement?.querySelector('h1,h2') ?? null
+          heading.current = e.currentTarget.closest('header')?.querySelector('h1,h2') ?? null
           setNotice('')
           setOpen(true)
         }}

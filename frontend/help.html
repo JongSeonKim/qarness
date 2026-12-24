@@ -13,23 +13,29 @@
         <h1>도움말</h1>
         <section id="troubleshooting" data-help-topic>
           <h2>문제 해결</h2>
-          <article class="help-symptom" id="isolation" data-symptom data-category="PC 점검" data-search="격리 공간">
-            <h3>PC 점검 때문에 새 실행이 막혔습니다</h3>
+          <article
+            class="help-symptom"
+            id="isolation"
+            data-symptom
+            data-category="실행 환경 상태"
+            data-search="격리 공간 PC 점검"
+          >
+            <h3>실행 환경 문제로 새 실행이 막혔습니다</h3>
             <dl class="help-detail">
               <dt>증상</dt>
               <dd>
                 <div>새 실행 불가</div>
-                <div>PC 점검 미확인</div>
+                <div>실행 환경 상태 미확인</div>
                 <div><code>isolation_not_ready</code></div>
                 <div><code>isolation_unknown</code></div>
               </dd>
               <dt>원인</dt>
               <dd>
-                실행 환경은 작업 폴더, 실행 기록 저장, 실행 제어를 점검합니다. 하나라도 안 되면 새 작업을 시작하지
-                않습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.
+                실행 환경은 작업 폴더, 실행 기록 저장, 실행 제어를 확인합니다. 하나라도 안 되면 새 작업을 시작하지
+                않습니다. PC의 다른 파일을 막는 기능은 아닙니다.
               </dd>
               <dt>확인 방법</dt>
-              <dd>실행 환경이나 회차에서 PC 점검의 사유를 확인하세요.</dd>
+              <dd>실행 환경이나 회차에서 「실행 환경 상태」의 사유를 확인하세요.</dd>
               <dt>해결 단계</dt>
               <dd>
                 <div>
@@ -41,8 +47,8 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
-                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+                <a href="/environment">실행 환경</a>의 「실행 환경 상태」가 「정상」으로 바뀌는지 확인하세요. 문제가
+                남으면 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
@@ -50,8 +56,8 @@
             class="help-symptom"
             id="isolation-work_dir_unavailable"
             data-symptom
-            data-category="PC 점검"
-            data-search="격리 공간"
+            data-category="실행 환경 상태"
+            data-search="격리 공간 PC 점검"
           >
             <h3>작업 폴더를 쓸 수 없습니다</h3>
             <dl class="help-detail">
@@ -61,9 +67,7 @@
                 <div><code>work_dir_unavailable</code></div>
               </dd>
               <dt>원인</dt>
-              <dd>
-                디스크가 가득 찼거나 폴더 권한이 없을 수 있습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.
-              </dd>
+              <dd>디스크가 가득 찼거나 폴더 권한이 없을 수 있습니다.</dd>
               <dt>확인 방법</dt>
               <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
@@ -72,8 +76,8 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
-                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+                <a href="/environment">실행 환경</a>의 「실행 환경 상태」가 「정상」으로 바뀌는지 확인하세요. 문제가
+                남으면 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
@@ -81,8 +85,8 @@
             class="help-symptom"
             id="isolation-ledger_unavailable"
             data-symptom
-            data-category="PC 점검"
-            data-search="격리 공간"
+            data-category="실행 환경 상태"
+            data-search="격리 공간 PC 점검"
           >
             <h3>실행 기록을 저장할 수 없습니다</h3>
             <dl class="help-detail">
@@ -92,10 +96,7 @@
                 <div><code>ledger_unavailable</code></div>
               </dd>
               <dt>원인</dt>
-              <dd>
-                디스크가 가득 찼거나 저장 위치의 권한이 없을 수 있습니다. 이 점검은 PC의 다른 파일을 막는 기능이
-                아닙니다.
-              </dd>
+              <dd>디스크가 가득 찼거나 저장 위치의 권한이 없을 수 있습니다.</dd>
               <dt>확인 방법</dt>
               <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
@@ -104,8 +105,8 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
-                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+                <a href="/environment">실행 환경</a>의 「실행 환경 상태」가 「정상」으로 바뀌는지 확인하세요. 문제가
+                남으면 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
@@ -113,8 +114,8 @@
             class="help-symptom"
             id="isolation-process_control_unavailable"
             data-symptom
-            data-category="PC 점검"
-            data-search="격리 공간"
+            data-category="실행 환경 상태"
+            data-search="격리 공간 PC 점검"
           >
             <h3>실행을 시작하거나 멈출 수 없습니다</h3>
             <dl class="help-detail">
@@ -124,7 +125,7 @@
                 <div><code>process_control_unavailable</code></div>
               </dd>
               <dt>원인</dt>
-              <dd>운영체제 설정이나 권한이 막고 있을 수 있습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.</dd>
+              <dd>운영체제 설정이나 권한이 막고 있을 수 있습니다.</dd>
               <dt>확인 방법</dt>
               <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
@@ -133,8 +134,8 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
-                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+                <a href="/environment">실행 환경</a>의 「실행 환경 상태」가 「정상」으로 바뀌는지 확인하세요. 문제가
+                남으면 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
@@ -142,18 +143,18 @@
             class="help-symptom"
             id="isolation-undetermined"
             data-symptom
-            data-category="PC 점검"
-            data-search="격리 공간"
+            data-category="실행 환경 상태"
+            data-search="격리 공간 PC 점검"
           >
-            <h3>PC 점검에 실패했습니다</h3>
+            <h3>실행 환경 문제의 원인을 알 수 없습니다</h3>
             <dl class="help-detail">
               <dt>증상</dt>
               <dd>
-                <div>PC 점검에 실패했습니다.</div>
+                <div>PC의 실행 환경에 문제가 있습니다.</div>
                 <div><code>undetermined</code></div>
               </dd>
               <dt>원인</dt>
-              <dd>점검을 마치지 못해 원인을 알 수 없습니다. 이 점검은 PC의 다른 파일을 막는 기능이 아닙니다.</dd>
+              <dd>상태 확인을 마치지 못해 원인을 알 수 없습니다.</dd>
               <dt>확인 방법</dt>
               <dd>실행 환경에 표시된 사유와 PC 이름을 확인하세요.</dd>
               <dt>해결 단계</dt>
@@ -162,8 +163,8 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
-                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+                <a href="/environment">실행 환경</a>의 「실행 환경 상태」가 「정상」으로 바뀌는지 확인하세요. 문제가
+                남으면 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
@@ -171,21 +172,18 @@
             class="help-symptom"
             id="isolation-unknown"
             data-symptom
-            data-category="PC 점검"
-            data-search="격리 공간"
+            data-category="실행 환경 상태"
+            data-search="격리 공간 PC 점검"
           >
-            <h3>PC 점검 결과가 아직 확인되지 않았습니다</h3>
+            <h3>실행 환경 상태가 아직 확인되지 않았습니다</h3>
             <dl class="help-detail">
               <dt>증상</dt>
               <dd>
-                <div>PC 점검 미확인</div>
+                <div>실행 환경 상태 미확인</div>
                 <div><code>isolation_unknown</code></div>
               </dd>
               <dt>원인</dt>
-              <dd>
-                PC 연결은 확인됐지만 최신 점검 결과를 받지 못했습니다. PC 시계가 맞지 않아도 이렇게 보입니다. 이 점검은
-                PC의 다른 파일을 막는 기능이 아닙니다.
-              </dd>
+              <dd>PC 연결은 확인됐지만 최신 상태를 받지 못했습니다. PC 시계가 맞지 않아도 이렇게 보입니다.</dd>
               <dt>확인 방법</dt>
               <dd>실행 환경의 마지막 확인 시각과 PC의 시각을 보세요.</dd>
               <dt>해결 단계</dt>
@@ -194,8 +192,8 @@
               </dd>
               <dt>그래도 안 될 때</dt>
               <dd>
-                <a href="/environment">실행 환경</a>의 「PC 점검」이 「정상」으로 바뀌는지 확인하세요. 문제가 남으면
-                현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
+                <a href="/environment">실행 환경</a>의 「실행 환경 상태」가 「정상」으로 바뀌는지 확인하세요. 문제가
+                남으면 현황의 사유와 PC 운영체제를 관리자에게 전달하세요.
               </dd>
             </dl>
           </article>
@@ -277,7 +275,7 @@
             <dl class="help-detail">
               <dt>증상</dt>
               <dd>
-                <div>PC 점검 미확인</div>
+                <div>실행 환경 상태 미확인</div>
               </dd>
               <dt>원인</dt>
               <dd>PC의 시각이 서버와 5초 넘게 다르면 실행 환경이 작업을 시작하지 않습니다.</dd>
@@ -289,7 +287,7 @@
                 <div>잠시 뒤 현황을 다시 확인하세요.</div>
               </dd>
               <dt>그래도 안 될 때</dt>
-              <dd>시각이 맞는데도 같으면 <a href="#isolation">PC 점검</a>을 확인하세요.</dd>
+              <dd>시각이 맞는데도 같으면 <a href="#isolation">실행 환경 상태</a>를 확인하세요.</dd>
             </dl>
           </article>
           <article class="help-symptom" id="login-required" data-symptom data-category="로그인">
@@ -537,6 +535,11 @@
           <!-- INSTALL_GUIDE_LINK -->
           <p>설치 전에 PC 소유자나 운영자가 별도로 알려 준 공식 배포 주소와 게시자를 확인하세요.</p>
           <p>실행 환경의 연결 상태와 제공된 버전 정보는 로그인한 뒤 「실행 환경」에서 확인할 수 있습니다.</p>
+          <h3 id="s-update" class="help-subtitle">업데이트</h3>
+          <p>
+            업데이트는 PC에서 직접 합니다. 웹이 PC를 업데이트하지 않습니다. 「업데이트 필요」가 보이면 실행 환경을 새
+            버전으로 바꾸고 다시 켜세요.
+          </p>
         </section>
         <section id="first-admin" data-help-topic data-command-topic>
           <h2>첫 관리자</h2>

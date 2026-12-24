@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { toast } from 'sonner'
 
 import { tabUser } from '@/api/accounts'
-import type { EnvironmentView, RoundView } from '@/api/schema.gen'
+import type { BatchResultItem, EnvironmentView, RoundView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import type { EnvironmentLink } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
@@ -55,12 +55,15 @@ export function RunDialog({
   selected,
   refresh,
   close,
+  accept,
   restore,
 }: Scope & {
   row: Row
   selected: string[]
   refresh: () => Promise<{ data?: Row; isError: boolean }>
   close: () => void
+  /** 대기열에 들어간 시도다. 창을 닫기 전에 알린다. */
+  accept: (items: BatchResultItem[]) => void
   restore: () => void
 }) {
   const client = useQueryClient()
@@ -173,6 +176,7 @@ export function RunDialog({
           return
         }
         await presentResult(client, user, request, outcome.items)
+        if (active.current) accept(outcome.items.filter((item) => item.state === 'accepted'))
       } else if (outcome.kind === 'refused') {
         if (profileRefusals.has(outcome.code)) {
           await load()
