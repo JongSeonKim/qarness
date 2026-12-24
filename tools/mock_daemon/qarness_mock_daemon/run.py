@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Never
 from uuid import uuid4
 
 import httpx
@@ -20,12 +20,19 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from qarness_mock_daemon import constants
-from qarness_mock_daemon.connect import format_contract_time
+from qarness_mock_daemon.connect import format_contract_time, isolation_report
 from qarness_mock_daemon.errors import MockDaemonError
 from qarness_mock_daemon.origin import normalize_origin
 from qarness_mock_daemon.state import ProfileLock, ProfilePaths, load_state, profile_paths, read_scene, write_state
 
 Transport = Literal['wss', 'https']
+
+# Codes that end the run because the registration or the daemon itself has to change.
+_FINAL_REFUSALS = {
+    'stale_epoch': 'stale_epoch: the controller no longer accepts this registration',
+    'auth_expired': 'auth_expired: sign in again to reconnect',
+    'incompatible_version': 'incompatible_version: update the daemon to continue',
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,15 +82,6 @@ def _load_registration(paths: ProfilePaths, state: dict[str, Any]) -> _Registrat
     return _Registration(origin=origin, access_token=access_token, device_id=device_id, device_epoch=device_epoch)
 
 
-def _isolation(scene: str) -> dict[str, object]:
-    ready = scene != 'not-ready'
-    return {
-        'mode': 'process',
-        'ready': ready,
-        'reason': None if ready else constants.NOT_READY_REASON,
-    }
-
-
 def _provider_report(provider: str, scene: str, observed_at: str) -> dict[str, object]:
     login_expired = scene == 'login-expired' and provider == constants.LOGIN_EXPIRED_PROVIDER
     reasons: dict[str, str | None] = {'exec': None, 'review': None}
@@ -122,7 +120,7 @@ def _hello_body(scene: str, observed_at: str) -> dict[str, object]:
     return {
         'daemon_version': constants.DAEMON_VERSION,
         'capabilities': list(constants.CLIENT_CAPABILITIES),
-        'isolation': _isolation(scene),
+        'isolation': isolation_report(scene),
         'providers': _providers(scene, observed_at),
         'observed_at': observed_at,
     }
@@ -132,7 +130,7 @@ def _heartbeat_body(seq: int, scene: str, observed_at: str) -> dict[str, object]
     return {
         'heartbeat_seq': seq,
         'observed_at': observed_at,
-        'isolation': _isolation(scene),
+        'isolation': isolation_report(scene),
         'isolation_observed_at': observed_at,
         'providers': _providers(scene, observed_at),
         'capacity': {
@@ -207,12 +205,8 @@ def _interpret(response: dict[str, object]) -> dict[str, object]:
         raise _PermanentError('invalid_response', 'the controller error does not match the contract')
     if code == 'stale_session':
         raise _TransientError('stale_session')
-    if code == 'stale_epoch':
-        raise _PermanentError('stale_epoch', 'stale_epoch: the controller no longer accepts this registration')
-    if code == 'auth_expired':
-        raise _PermanentError('auth_expired', 'auth_expired: sign in again to reconnect')
-    if code == 'incompatible_version':
-        raise _PermanentError('incompatible_version', 'incompatible_version: update the daemon to continue')
+    if code in _FINAL_REFUSALS:
+        raise _PermanentError(code, _FINAL_REFUSALS[code])
     if retryable:
         raise _TransientError(code)
     raise _PermanentError(code, f'{code}: the controller refused the request')
@@ -223,6 +217,28 @@ def _perform(
 ) -> dict[str, object]:
     response = _validate_response(request(payload), payload)
     return _interpret(response)
+
+
+def _reconcile_and_claim(
+    request: Callable[[dict[str, object]], dict[str, object]],
+    registration: _Registration,
+    session_id: str,
+) -> None:
+    operations: tuple[tuple[str, dict[str, object]], ...] = (
+        ('tasks.reconcile', {'held_task_ids': [], 'held': []}),
+        ('tasks.claim', {'limit': 1, 'held_task_ids': [], 'held': []}),
+    )
+    for op, body in operations:
+        _perform(
+            request,
+            _request_payload(
+                op=op,
+                body=body,
+                registration=registration,
+                session_id=session_id,
+                protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+            ),
+        )
 
 
 def _negotiate(
@@ -254,26 +270,7 @@ def _negotiate(
     session_id = hello_body.get('session_id')
     if not isinstance(session_id, str) or not session_id:
         raise _PermanentError('invalid_response', 'the controller hello response has no session_id')
-    _perform(
-        request,
-        _request_payload(
-            op='tasks.reconcile',
-            body={'held_task_ids': [], 'held': []},
-            registration=registration,
-            session_id=session_id,
-            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-        ),
-    )
-    _perform(
-        request,
-        _request_payload(
-            op='tasks.claim',
-            body={'limit': 1, 'held_task_ids': [], 'held': []},
-            registration=registration,
-            session_id=session_id,
-            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-        ),
-    )
+    _reconcile_and_claim(request, registration, session_id)
     return session_id
 
 
@@ -296,6 +293,16 @@ def _stopping(stop_event: threading.Event | None) -> bool:
     return stop_event is not None and stop_event.is_set()
 
 
+def _error_object(error: object) -> tuple[str, bool] | None:
+    if not isinstance(error, dict):
+        return None
+    code = error.get('code')
+    if not isinstance(code, str):
+        return None
+    retryable = error.get('retryable')
+    return code, retryable if isinstance(retryable, bool) else False
+
+
 def _plain_error_from_http(response: httpx.Response) -> tuple[str, bool] | None:
     try:
         payload = response.json()
@@ -304,29 +311,18 @@ def _plain_error_from_http(response: httpx.Response) -> tuple[str, bool] | None:
     if not isinstance(payload, dict):
         return None
     error = payload.get('error')
-    if isinstance(error, dict):
-        code = error.get('code')
-        retryable = error.get('retryable')
-        if isinstance(code, str) and isinstance(retryable, bool):
-            return code, retryable
-        if isinstance(code, str):
-            return code, False
     if isinstance(error, str) and error:
         return error, False
-    return None
+    return _error_object(error)
 
 
-def _handle_http_error(status: int, code: str | None, *, retryable: bool | None) -> None:
+def _handle_http_error(status: int, code: str | None, *, retryable: bool | None) -> Never:
     if status >= 500:
         raise _TransientError(code or 'unavailable')
-    if code == 'stale_epoch':
-        raise _PermanentError('stale_epoch', 'stale_epoch: the controller no longer accepts this registration')
-    if code == 'auth_expired':
-        raise _PermanentError('auth_expired', 'auth_expired: sign in again to reconnect')
-    if code == 'incompatible_version':
-        raise _PermanentError('incompatible_version', 'incompatible_version: update the daemon to continue')
+    if code in _FINAL_REFUSALS:
+        raise _PermanentError(code, _FINAL_REFUSALS[code])
     if status == 401:
-        raise _PermanentError('auth_expired', 'auth_expired: sign in again to reconnect')
+        raise _PermanentError('auth_expired', _FINAL_REFUSALS['auth_expired'])
     if retryable:
         raise _TransientError(code or 'unavailable')
     raise _PermanentError(code or 'invalid_request', f'{code or "invalid_request"}: the controller refused the request')
@@ -349,7 +345,6 @@ def _http_request(
         parsed = _plain_error_from_http(response)
         code, retryable = parsed if parsed is not None else (None, False)
         _handle_http_error(response.status_code, code, retryable=retryable)
-        raise _PermanentError('invalid_response', 'the controller returned an unexpected status')
     try:
         data = response.json()
     except ValueError as exc:
@@ -357,17 +352,15 @@ def _http_request(
     return _validate_response(data, payload)
 
 
-def _run_https_session(
-    client: httpx.Client,
+def _run_session(
+    request: Callable[[dict[str, object]], dict[str, object]],
     registration: _Registration,
     paths: ProfilePaths,
     stop_event: threading.Event | None,
     on_acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
+    pause: Callable[[float], None],
 ) -> None:
-    def request(payload: dict[str, object]) -> dict[str, object]:
-        return _http_request(client, registration, payload)
-
     session_id = _negotiate(request, registration, paths)
     heartbeat_seq = 0
     next_heartbeat = time.monotonic()
@@ -389,31 +382,28 @@ def _run_https_session(
             on_acknowledged()
             next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
         if time.monotonic() >= next_reconcile:
-            _perform(
-                request,
-                _request_payload(
-                    op='tasks.reconcile',
-                    body={'held_task_ids': [], 'held': []},
-                    registration=registration,
-                    session_id=session_id,
-                    protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-                ),
-            )
-            _perform(
-                request,
-                _request_payload(
-                    op='tasks.claim',
-                    body={'limit': 1, 'held_task_ids': [], 'held': []},
-                    registration=registration,
-                    session_id=session_id,
-                    protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-                ),
-            )
+            _reconcile_and_claim(request, registration, session_id)
             next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
         if remaining > 0:
-            slice_seconds = remaining if stop_event is not None else min(remaining, constants.HTTPS_POLL_SECONDS)
-            _wait(slice_seconds if stop_event is None else min(slice_seconds, 0.2), stop_event)
+            pause(remaining)
+
+
+def _run_https_session(
+    client: httpx.Client,
+    registration: _Registration,
+    paths: ProfilePaths,
+    stop_event: threading.Event | None,
+    on_acknowledged: Callable[[], None],
+    falls_silent: Callable[[str], bool],
+) -> None:
+    def request(payload: dict[str, object]) -> dict[str, object]:
+        return _http_request(client, registration, payload)
+
+    def pause(remaining: float) -> None:
+        _wait(min(remaining, constants.HTTPS_POLL_SECONDS if stop_event is None else 0.2), stop_event)
+
+    _run_session(request, registration, paths, stop_event, on_acknowledged, falls_silent, pause)
 
 
 def _connection_error(exc: ConnectionClosed | OSError) -> Exception:
@@ -475,7 +465,6 @@ def _open_websocket(registration: _Registration) -> Any:
         parsed = _plain_error_from_http_response_bytes(bytes(exc.response.body))
         code, retryable = parsed if parsed is not None else (None, False)
         _handle_http_error(exc.response.status_code, code, retryable=retryable)
-        raise _PermanentError('invalid_response', 'the controller rejected the WebSocket upgrade') from exc
     except (OSError, TimeoutError, WebSocketException) as exc:
         raise _TransientError('connection failed') from exc
     with connection:
@@ -487,18 +476,7 @@ def _plain_error_from_http_response_bytes(body: bytes) -> tuple[str, bool] | Non
         payload = json.loads(body.decode('utf-8'))
     except (ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(payload, dict):
-        return None
-    error = payload.get('error')
-    if not isinstance(error, dict):
-        return None
-    code = error.get('code')
-    retryable = error.get('retryable')
-    if isinstance(code, str) and isinstance(retryable, bool):
-        return code, retryable
-    if isinstance(code, str):
-        return code, False
-    return None
+    return _error_object(payload.get('error')) if isinstance(payload, dict) else None
 
 
 def _run_wss_session(
@@ -512,52 +490,10 @@ def _run_wss_session(
     def request(payload: dict[str, object]) -> dict[str, object]:
         return _ws_request(connection, payload)
 
-    session_id = _negotiate(request, registration, paths)
-    heartbeat_seq = 0
-    next_heartbeat = time.monotonic()
-    next_reconcile = next_heartbeat + constants.RECONCILE_INTERVAL_SECONDS
-    while not _stopping(stop_event):
-        if time.monotonic() >= next_heartbeat:
-            scene = read_scene(paths)
-            if falls_silent(scene):
-                raise _SilenceError
-            heartbeat_seq += 1
-            payload = _request_payload(
-                op='session.heartbeat',
-                body=_heartbeat_body(heartbeat_seq, scene, _sample_time(scene)),
-                registration=registration,
-                session_id=session_id,
-                protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-            )
-            _perform(request, payload)
-            on_acknowledged()
-            next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
-        if time.monotonic() >= next_reconcile:
-            _perform(
-                request,
-                _request_payload(
-                    op='tasks.reconcile',
-                    body={'held_task_ids': [], 'held': []},
-                    registration=registration,
-                    session_id=session_id,
-                    protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-                ),
-            )
-            _perform(
-                request,
-                _request_payload(
-                    op='tasks.claim',
-                    body={'limit': 1, 'held_task_ids': [], 'held': []},
-                    registration=registration,
-                    session_id=session_id,
-                    protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-                ),
-            )
-            next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
-        remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
-        if remaining > 0:
-            timeout = min(remaining, 0.2) if stop_event is not None else remaining
-            _ws_wait(connection, timeout)
+    def pause(remaining: float) -> None:
+        _ws_wait(connection, min(remaining, 0.2) if stop_event is not None else remaining)
+
+    _run_session(request, registration, paths, stop_event, on_acknowledged, falls_silent, pause)
 
 
 def _run_transport(
