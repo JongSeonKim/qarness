@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 
 from backend.app.user.model import (
     DaemonObservation,
@@ -14,10 +14,11 @@ from backend.app.user.model import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
     from datetime import datetime
     from uuid import UUID
 
-    from sqlalchemy import Select
+    from sqlalchemy import Row, Select
 
     from backend.database import AsyncSession
 
@@ -156,6 +157,31 @@ async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonReg
             .order_by(DaemonRegistration.epoch.desc())
         )
     )
+
+
+async def list_links(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row]:
+    """Every registration of these owners with what was heard under it, each owner's latest first."""
+    return (
+        await db.execute(
+            select(DaemonRegistration, DaemonSession, DaemonObservation)
+            .outerjoin(
+                DaemonSession,
+                and_(
+                    DaemonSession.owner_id == DaemonRegistration.owner_id,
+                    DaemonSession.epoch == DaemonRegistration.epoch,
+                ),
+            )
+            .outerjoin(
+                DaemonObservation,
+                and_(
+                    DaemonObservation.owner_id == DaemonRegistration.owner_id,
+                    DaemonObservation.epoch == DaemonRegistration.epoch,
+                ),
+            )
+            .where(DaemonRegistration.owner_id.in_(owner_ids))
+            .order_by(DaemonRegistration.owner_id, DaemonRegistration.epoch.desc())
+        )
+    ).all()
 
 
 async def read_last_exchange(db: AsyncSession, owner_id: UUID, epoch: int) -> DaemonPairing | None:

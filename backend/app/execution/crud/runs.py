@@ -1,14 +1,21 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
+from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.rounds import RoundCase
-from backend.app.execution.model.runs import Job, Run, RunProfile, RunStep, Snapshot
+from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, RunStep, Snapshot
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
+    from sqlalchemy import Row
+
     from backend.database import AsyncSession
+
+# The one job that runs the TC itself.
+_TC_JOB = and_(Job.run_id == Run.id, Job.role == 'tc')
 
 
 async def lock_case(db: AsyncSession, project_id: UUID, round_id: UUID, tc_id: UUID) -> UUID | None:
@@ -47,14 +54,77 @@ async def insert_run(db: AsyncSession, run: Run, steps: list[RunStep], profiles:
     await db.flush()
 
 
-async def round_runs(db: AsyncSession, round_id: UUID) -> list[tuple[UUID, UUID, int, str]]:
-    rows = await db.execute(
-        select(RoundCase.tc_id, Run.id, Run.attempt, Run.status)
-        .join(Run, Run.case_id == RoundCase.id)
-        .where(RoundCase.round_id == round_id)
-        .order_by(Run.attempt)
+async def round_runs(db: AsyncSession, round_id: UUID) -> Sequence[Row]:
+    """Every attempt of the round in attempt order, with its work and why it ended."""
+    return (
+        await db.execute(
+            select(
+                RoundCase.tc_id,
+                Run.id.label('run_id'),
+                Run.attempt,
+                Run.status,
+                Run.version,
+                Run.requester_id,
+                func.jsonb_array_length(Snapshot.steps).label('step_count'),
+                Closure.cause,
+                Job.state,
+                Job.wait_reason,
+            )
+            .join(Run, Run.case_id == RoundCase.id)
+            .join(Snapshot, Snapshot.id == Run.snapshot_id)
+            .join(Job, _TC_JOB)
+            .outerjoin(Closure, Closure.run_id == Run.id)
+            .where(RoundCase.round_id == round_id)
+            .order_by(Run.attempt)
+        )
+    ).all()
+
+
+async def run_record(db: AsyncSession, run_id: UUID) -> Row:
+    return (
+        await db.execute(
+            select(
+                Snapshot.tc_revision,
+                Snapshot.steps,
+                Run.ended_at,
+                Closure.actor_id,
+                Closure.reason,
+                Job.id.label('job_id'),
+                Launch.id.label('launch_id'),
+            )
+            .select_from(Run)
+            .join(Snapshot, Snapshot.id == Run.snapshot_id)
+            .join(Job, _TC_JOB)
+            .outerjoin(Closure, Closure.run_id == Run.id)
+            .outerjoin(Launch, Launch.job_id == Job.id)
+            .where(Run.id == run_id)
+        )
+    ).one()
+
+
+async def run_profiles(db: AsyncSession, run_id: UUID) -> dict[str, dict[str, object] | None]:
+    rows = await db.execute(select(RunProfile.role, RunProfile.snapshot).where(RunProfile.run_id == run_id))
+    return dict(rows.all())
+
+
+async def shown_offer(db: AsyncSession, job_id: UUID) -> Assignment | None:
+    """The offer that still names the job's PC.
+
+    An offer closed before the PC asked to start it or reported its end was taken back, and names no PC any more.
+    """
+    return await db.scalar(
+        select(Assignment)
+        .where(
+            Assignment.job_id == job_id,
+            or_(
+                Assignment.closed_at.is_(None),
+                Assignment.start_decision.is_not(None),
+                Assignment.result_hash.is_not(None),
+            ),
+        )
+        .order_by(Assignment.no.desc())
+        .limit(1)
     )
-    return [(tc_id, run_id, attempt, status) for tc_id, run_id, attempt, status in rows]
 
 
 async def waiting_count(db: AsyncSession, requester_id: UUID) -> int:

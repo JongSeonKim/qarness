@@ -1,0 +1,403 @@
+"""Read a round's attempts and one run of it, as they stand in real PostgreSQL."""
+
+import json
+import operator
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from sqlalchemy import delete, event, select, update
+
+from backend.app.catalog.service import test_cases
+from backend.app.execution.model import dispatch as dispatch_model
+from backend.app.execution.model import runs as run_model
+from backend.app.user.model import AccountProject, DaemonRegistration
+from backend.app.user.service import add_human
+from tests.integration.console.test_run_requests import World, _set_builtin
+from tests.integration.console.test_task_claims import _TABLES, _claim, _disconnect, _queued_world
+from tests.integration.console.test_task_claims import app as app
+from tests.integration.console.test_task_claims import person as person
+from tests.integration.console.test_task_claims import project as project
+from tests.integration.console.test_task_starts import _ended, _given, _send, _start
+from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
+from tests.support.daemon_person import with_pc
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    import httpx
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from tests.support.daemon_person import Person
+
+pytestmark = pytest.mark.integration
+type Factory = async_sessionmaker[AsyncSession]
+
+_PC_NAME = '모의 · Desk 2'
+
+
+async def _read(
+    person: Person, project: UUID, round_id: str, run_id: str | None = None, *, headers: dict[str, str] | None = None
+) -> httpx.Response:
+    params = {'screen': 'S7' if run_id else 'S6', 'roundId': round_id} | ({'runId': run_id} if run_id else {})
+    return await person.client.get(
+        f'{API}/projects/{project}/execution-view', params=params, headers=headers or person.headers
+    )
+
+
+async def _detail(person: Person, project: UUID, world: World, run_id: str) -> dict[str, Any]:
+    """The run screen's detail, whose attempt is the one the round's list shows."""
+    response = await _read(person, project, world.round_id, run_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    listed = (await _read(person, project, world.round_id)).json()
+    assert body['rounds'] == listed['rounds']
+    assert 'detail' not in listed
+    assert [item for case in body['rounds'][0]['cases'] for item in case['attempts'] if item['runId'] == run_id] == [
+        body['detail']['attempt']
+    ]
+    return body['detail']
+
+
+async def _runs(isolated_db: Factory) -> list[str]:
+    async with isolated_db() as db:
+        return [str(row) for row in await db.scalars(select(run_model.Run.id).order_by(run_model.Run.attempt))]
+
+
+async def _member(isolated_db: Factory, email: str, project: UUID | None) -> UUID:
+    async with isolated_db.begin() as db:
+        member = await add_human(db, email=email, hashed_password='fixture', role='user')
+        if project is not None:
+            db.add(AccountProject(account_id=member, project_id=project))
+    return member
+
+
+async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Name the PC once it is offered and the launch once it may start, and send no result before one is taken."""
+    world = await _queued_world(person, project)
+    [run_id] = await _runs(isolated_db)
+
+    waiting = await _detail(person, project, world, run_id)
+
+    step = {'evidence': []}
+    profiles = {
+        role: {
+            'profileId': str(world.profiles[letter]),
+            'kind': 'custom',
+            'revision': 1,
+            'name': letter,
+            'provider': provider,
+            'requestedModel': model,
+            'reasoningEffort': effort,
+        }
+        for role, letter, provider, model, effort in (
+            ('tc', 'C', 'claude', 'mock-exec', 'low'),
+            ('review', 'D', 'codex', 'mock-review', 'medium'),
+        )
+    }
+    attempt = {
+        'runId': run_id,
+        'attemptNo': 1,
+        'status': 'waiting',
+        'verdict': None,
+        'abortCause': None,
+        'requesterId': str(person.owner_id),
+        'requesterName': 'member@example.org',
+        'stepDone': 0,
+        'stepTotal': 2,
+        'startedAt': None,
+        'version': 1,
+    }
+    before = {
+        'attempt': attempt,
+        'tcRevision': 1,
+        'profiles': profiles,
+        'reviewProfiles': [],
+        'steps': [
+            {'stepId': '1', 'position': 1, 'title': 'Open'} | step,
+            {'stepId': '2', 'position': 2, 'title': 'Leave'} | step,
+        ],
+        'observations': [],
+        'exitUnconfirmed': False,
+        'deviceName': None,
+        'launchId': None,
+        'daemonConnection': 'none',
+        'lastSeenAt': None,
+        'activeStepId': None,
+        'cleanupAllowed': False,
+        'cleanupDeniedReason': '정리 기록은 아직 사용할 수 없습니다.',
+        'pendingEvidence': 0,
+        'evidenceRecovery': 'idle',
+    }
+    assert waiting == before
+
+    [given] = await _claim(person)
+    offered = await _detail(person, project, world, run_id)
+
+    seen = datetime.fromisoformat(offered['lastSeenAt'])
+    assert seen == person.clock[0]
+    assignment = {
+        'deviceId': 'D2',
+        'generation': 8,
+        'assignmentNo': 1,
+        'os': 'macos',
+        'arch': 'arm64',
+        'profileId': str(world.profiles['C']),
+        'revision': 1,
+        'provider': 'claude',
+        'requestedModel': 'mock-exec',
+        'reasoningEffort': 'low',
+    }
+    held = before | {
+        'attempt': attempt | {'version': 2},
+        'deviceName': _PC_NAME,
+        'daemonConnection': 'connected',
+        'lastSeenAt': offered['lastSeenAt'],
+        'assignment': assignment,
+    }
+    assert offered == held
+
+    assert (await _start(person, given))['body'] == {'granted': True}
+    granted = await _detail(person, project, world, run_id)
+
+    async with isolated_db() as db:
+        launch = (await db.scalars(select(dispatch_model.Launch.id))).one()
+    assert granted == held | {'attempt': attempt | {'status': 'running', 'version': 3}, 'launchId': str(launch)}
+
+
+async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project: UUID, isolated_db: Factory) -> None:
+    """Show others the connection of the requester's PC and nothing else of it."""
+    world = await _queued_world(person, project)
+    [run_id] = await _runs(isolated_db)
+    viewer = await issue_session_headers(isolated_db, await _member(isolated_db, 'viewer@example.org', project))
+
+    async def shown() -> tuple[str | None, str, str | None]:
+        response = await _read(person, project, world.round_id, run_id, headers=viewer)
+        assert response.status_code == 200, response.text
+        detail = response.json()['detail']
+        assert response.json()['rounds'][0]['myProfiles'] == {'tc': None, 'review': None}
+        return detail['attempt'].get('waitReason'), detail['daemonConnection'], detail.get('deviceName')
+
+    assert await shown() == (None, 'none', None)
+    async with isolated_db.begin() as db:
+        await db.execute(update(run_model.Job).values(wait_reason='person_limit'))
+    assert await shown() == ('person_limit', 'none', None)
+    person.clock[0] += timedelta(seconds=90)
+    assert await shown() == ('connection', 'none', None)
+
+    person.clock[0] -= timedelta(seconds=90)
+    await _claim(person)
+    assert await shown() == (None, 'connected', _PC_NAME)
+    person.clock[0] += timedelta(seconds=45)
+    assert await shown() == ('connection', 'unconfirmed', _PC_NAME)
+    person.clock[0] += timedelta(seconds=45)
+    assert await shown() == ('connection', 'offline', _PC_NAME)
+
+
+async def test_an_offer_taken_back_names_no_pc(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """Queue the run again as if it had never been given out."""
+    world = await _queued_world(person, project)
+    [run_id] = await _runs(isolated_db)
+    await _claim(person)
+
+    await (await _disconnect(person, project, administrator))()
+    detail = await _detail(person, project, world, run_id)
+
+    assert detail['attempt']['waitReason'] == 'connection'
+    assert (detail['deviceName'], detail['daemonConnection'], detail['lastSeenAt']) == (None, 'none', None)
+    assert 'assignment' not in detail
+
+
+async def test_a_new_sign_in_keeps_when_the_pc_was_last_heard(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """A PC that signed in again and has not spoken yet was still last heard before that."""
+    world, given = await _given(person, project)
+    [run_id] = await _runs(isolated_db)
+    assert (await _start(person, given))['body'] == {'granted': True}
+    heard = (await _detail(person, project, world, run_id))['lastSeenAt']
+
+    person.clock[0] += timedelta(seconds=5)
+    async with isolated_db.begin() as db:
+        old = (await db.scalars(select(DaemonRegistration))).one()
+        old.retired_at, old.retire_reason = person.clock[0], 'resumed'
+        await db.flush()
+        db.add(
+            DaemonRegistration(
+                owner_id=person.owner_id,
+                epoch=9,
+                device_id=old.device_id,
+                device_name=old.device_name,
+                os=old.os,
+                arch=old.arch,
+                approved_at=person.clock[0],
+                credential_hash=bytes(32),
+                credential_expires_at=person.clock[0] + timedelta(days=30),
+            )
+        )
+    detail = await _detail(person, project, world, run_id)
+
+    assert (detail['daemonConnection'], detail['lastSeenAt']) == ('unconfirmed', heard)
+
+
+async def test_each_cause_ends_a_run_the_same_way_on_both_screens(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Name the person and their words only when a person ended it, and follow no PC afterwards."""
+    world, given = await _given(person, project)
+    [run_id] = await _runs(isolated_db)
+    assert (await _start(person, given))['body'] == {'granted': True}
+    assert (await _send(person, 'tasks.result', _ended(given)))['ok'] is True
+    # Causes of work that may have started come first, while the launch is still there.
+    for cause, not_started, by_person in sorted(_TABLES['abort_causes'], key=operator.itemgetter(1)):
+        words = 'Stopped by hand' if cause in ('human_stop', 'cleanup') else None
+        async with isolated_db.begin() as db:
+            await db.execute(
+                update(run_model.Closure).values(
+                    cause=cause, actor_id=person.owner_id if by_person else None, reason=words
+                )
+            )
+            if not_started:
+                await db.execute(delete(dispatch_model.Launch))
+
+        detail = await _detail(person, project, world, run_id)
+
+        assert detail['attempt']['abortCause'] == detail['abortCause'] == cause
+        assert (detail['abortActor'], detail['abortReason']) == ('member@example.org' if by_person else None, words)
+        assert (detail['launchId'] is None) is not_started, cause
+        assert (detail['attempt']['status'], detail['attempt']['verdict']) == ('aborted', None)
+        assert (detail['deviceName'], detail['daemonConnection'], detail['lastSeenAt']) == (_PC_NAME, 'none', None)
+        assert datetime.fromisoformat(detail['endedAt']) == person.clock[0]
+
+
+async def test_what_the_pc_said_and_was_sent_is_not_shown(person: Person, project: UUID, isolated_db: Factory) -> None:
+    """Keep the PC's own words and the specification out of both screens."""
+    world, given = await _given(person, project)
+    [run_id] = await _runs(isolated_db)
+    secret = 'spawn failed with token=sk-live-4f9a'
+    assert (await _start(person, given))['body'] == {'granted': True}
+    assert (await _send(person, 'tasks.result', _ended(given, reason=secret)))['ok'] is True
+    async with isolated_db() as db:
+        job = (await db.scalars(select(run_model.Job))).one()
+
+    for response in (
+        await _read(person, project, world.round_id),
+        await _read(person, project, world.round_id, run_id),
+    ):
+        assert response.status_code == 200, response.text
+        sent = response.text
+        assert 'sk-live-4f9a' not in sent
+        assert job.spec_fingerprint not in sent
+        # The specification carries the step bodies, which neither screen shows.
+        assert 'The form is shown.' in json.dumps(job.spec)
+        assert 'The form is shown.' not in sent
+
+
+async def test_only_a_run_of_this_round_in_a_project_the_reader_sees(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Answer any other run and any other reader as if there were nothing."""
+    world = await _queued_world(person, project)
+    [run_id] = await _runs(isolated_db)
+    other = await person.client.post(
+        f'{API}/projects/{project}/rounds',
+        headers=person.headers | {'Idempotency-Key': 'other-round'},
+        json={'sutVersion': 'v1', 'sutUrls': {'web': 'https://sut.example'}, 'tcIds': [str(world.cases[0])]},
+    )
+    assert other.status_code == 201, other.text
+    outsider = await issue_session_headers(isolated_db, await _member(isolated_db, 'outsider@example.org', None))
+
+    for response in (
+        await _read(person, project, other.json()['roundId'], run_id),
+        await _read(person, project, world.round_id, str(uuid4())),
+        await _read(person, project, world.round_id, run_id, headers=outsider),
+    ):
+        assert_contract_error(response, 404, 'NOT_FOUND')
+    for params in (
+        {'screen': 'S7', 'roundId': world.round_id},
+        {'screen': 'S7', 'runId': run_id},
+        {'screen': 'S6', 'roundId': world.round_id, 'runId': run_id},
+        {'screen': 'S4', 'runId': run_id},
+        {'screen': 'S7', 'roundId': world.round_id, 'runId': run_id, 'search': 'a'},
+    ):
+        response = await person.client.get(
+            f'{API}/projects/{project}/execution-view', params=params, headers=person.headers
+        )
+        assert response.status_code == 422, (params, response.text)
+
+
+@contextmanager
+def _statements(isolated_db: Factory) -> Generator[list[str]]:
+    engine = isolated_db.kw['bind'].engine
+    sent: list[str] = []
+
+    def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
+        if statement.lstrip().startswith('SELECT'):
+            sent.append(statement)
+
+    event.listen(engine, 'before_cursor_execute', record)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, 'before_cursor_execute', record)
+
+
+async def _more_cases(isolated_db: Factory, project: UUID, owner: UUID) -> list[UUID]:
+    content = test_cases.CaseContent('More', 'Sign in', False, (test_cases.Step('Open', ''),), ())
+    async with isolated_db.begin() as db:
+        return [(await test_cases.create_case(db, project, content, actor_id=owner)).id for _ in range(2)]
+
+
+async def test_more_attempts_take_no_more_queries(person: Person, project: UUID, isolated_db: Factory) -> None:
+    """Read every attempt and every requester's PC at once."""
+    world = await _queued_world(person, project)
+    async with isolated_db() as db:
+        [run_id] = [str(row) for row in await db.scalars(select(run_model.Run.id))]
+
+    async def count() -> tuple[int, int]:
+        with _statements(isolated_db) as listed:
+            assert (await _read(person, project, world.round_id)).status_code == 200
+        with _statements(isolated_db) as selected:
+            assert (await _read(person, project, world.round_id, run_id)).status_code == 200
+        return len(listed), len(selected)
+
+    await _claim(person)
+    one = await count()
+    assert all(one)
+
+    # Two more cases, and a second person whose PC the screens also follow.
+    member = await _member(isolated_db, 'second@example.org', project)
+    other = await with_pc(person.client, isolated_db, member, person.clock, token='second-device-token')
+    await other.connect()
+    async with isolated_db.begin() as db:
+        profiles = {
+            letter: await _set_builtin(db, member, kind, letter)
+            for letter, kind in (('A', 'tc_default'), ('B', 'review_default'))
+        }
+    added = await person.client.post(
+        f'{API}/rounds/{world.round_id}/cases',
+        headers=person.headers | {'Idempotency-Key': 'more-cases'},
+        json={'tcIds': [str(tc) for tc in await _more_cases(isolated_db, project, person.owner_id)]},
+    )
+    assert added.status_code == 200, added.text
+    theirs = World(other, project, world.round_id, [], profiles, world.tool_id, {}, {'A': 1, 'B': 1})
+    theirs.cases = [UUID(tc) for tc in added.json()['added']]
+    response = await theirs.send([theirs.item(number) for number in range(len(theirs.cases))], key='theirs')
+    assert [item['state'] for item in response.json()['items']] == ['accepted'] * 2, response.text
+
+    assert await count() == one
+    cases = (await _read(person, project, world.round_id)).json()['rounds'][0]['cases']
+    assert sorted(item['requesterName'] for case in cases for item in case['attempts']) == [
+        'member@example.org',
+        'second@example.org',
+        'second@example.org',
+    ]

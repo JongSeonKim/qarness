@@ -18,10 +18,9 @@ from backend.app.console.schema.rounds import (
     BatchItem,
     BatchResult,
     BatchResultItem,
-    ProfileSnapshot,
-    RunProfiles,
     StoredBatch,
 )
+from backend.app.console.schema.runs import ProfileSnapshot, RunProfiles
 from backend.app.console.service import environment, project_access
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import replay

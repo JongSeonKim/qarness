@@ -33,6 +33,47 @@ class Attempt:
     run_id: UUID
     attempt_no: int
     status: Status
+    version: int
+    requester_id: UUID
+    step_count: int
+    # Why it ended without a verdict.
+    end_cause: str | None
+    # Whether a PC has been given the work and not yet allowed to start it, and why it was last not given to one.
+    offered: bool
+    wait_reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Offer:
+    """The PC a run was given to and the profile asked of it, as recorded then."""
+
+    device_id: str
+    generation: int
+    assignment_no: int
+    device_name: str
+    os: str
+    arch: str
+    profile_id: UUID
+    revision: int
+    provider: str
+    requested_model: str
+    reasoning_effort: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Record:
+    """What one run keeps beyond what the list of attempts says."""
+
+    tc_revision: int
+    step_titles: tuple[tuple[int, str], ...]
+    # The requested profile of each role, as stored at acceptance.
+    profiles: dict[str, dict[str, object] | None]
+    offer: Offer | None
+    launch_id: UUID | None
+    ended_at: datetime | None
+    # The person who ended it and what they wrote; neither when the PC or the server did.
+    ended_by: UUID | None
+    end_reason: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +211,48 @@ async def queue(db: AsyncSession, new: NewRun, *, now: datetime) -> UUID:
 async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[Attempt]]:
     """Each TC's attempts in the round, in attempt order."""
     found: dict[UUID, list[Attempt]] = {}
-    for tc_id, run_id, attempt_no, status in await runs_crud.round_runs(db, round_id):
-        found.setdefault(tc_id, []).append(Attempt(run_id, attempt_no, cast('Status', status)))
+    for row in await runs_crud.round_runs(db, round_id):
+        found.setdefault(row.tc_id, []).append(
+            Attempt(
+                run_id=row.run_id,
+                attempt_no=row.attempt,
+                status=cast('Status', row.status),
+                version=row.version,
+                requester_id=row.requester_id,
+                step_count=row.step_count,
+                end_cause=row.cause,
+                offered=row.state == 'assigned',
+                wait_reason=row.wait_reason,
+            )
+        )
     return found
+
+
+async def read_record(db: AsyncSession, run_id: UUID) -> Record:
+    """The record of a run the caller found in a round it may read."""
+    row = await runs_crud.run_record(db, run_id)
+    offer = await runs_crud.shown_offer(db, row.job_id)
+    return Record(
+        tc_revision=row.tc_revision,
+        step_titles=tuple((cast('int', step['stepNo']), str(step['title'])) for step in row.steps),
+        profiles=await runs_crud.run_profiles(db, run_id),
+        offer=None
+        if offer is None
+        else Offer(
+            device_id=offer.device_id,
+            generation=offer.generation,
+            assignment_no=offer.no,
+            device_name=offer.device_name,
+            os=offer.os,
+            arch=offer.arch,
+            profile_id=offer.profile_id,
+            revision=offer.revision,
+            provider=offer.provider,
+            requested_model=offer.requested_model,
+            reasoning_effort=offer.reasoning_effort,
+        ),
+        launch_id=row.launch_id,
+        ended_at=row.ended_at,
+        ended_by=row.actor_id,
+        end_reason=row.reason,
+    )

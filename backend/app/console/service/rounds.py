@@ -17,7 +17,6 @@ from backend.app.console.schema.rounds import (
     ReplaceAssignees,
     RequestResult,
     RoundAssignees,
-    RoundAttempt,
     RoundCreate,
     RoundCreated,
     RoundOption,
@@ -28,10 +27,11 @@ from backend.app.console.schema.rounds import (
     StoredCreation,
     StoredTeam,
 )
-from backend.app.console.service import project_access, run_requests
+from backend.app.console.service import project_access, run_requests, run_view
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
 from backend.app.user.service import accounts, sessions
+from backend.app.user.service import daemon as user_daemon
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import SessionFactory, request_transaction
 
@@ -82,7 +82,14 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     writable = await project_access.require_qa(db, actor)
     await project_access.project_for(db, actor, project_id)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id)
-    emails = await accounts.account_emails(db, [user for row in rows for user in [row.created_by, *row.assignee_ids]])
+    found = await runs.round_attempts(db, query.round_id) if query.round_id else {}
+    # Refused before anything about the run is read: it has to be an attempt of this round.
+    if query.run_id and not any(item.run_id == query.run_id for items in found.values() for item in items):
+        raise ContractFailureError('NOT_FOUND')
+    requesters = [item.requester_id for items in found.values() for item in items]
+    emails = await accounts.account_emails(
+        db, requesters + [user for row in rows for user in [row.created_by, *row.assignee_ids]]
+    )
     items = [
         RoundView(
             round_id=row.round_id,
@@ -101,27 +108,23 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         )
         for row in rows
     ]
+    detail = None
     if query.round_id:
         reason = await audit.replacement(db, project_id, query.round_id, items[0].assignee_version)
         if reason in ('access_lost', 'account_disabled'):
             items[0].assignee_replacement = reason
         ids = await rounds.case_ids(db, project_id, query.round_id)
-        attempts = await runs.round_attempts(db, query.round_id)
+        attempts, detail = await run_view.read(db, found, emails, query.run_id, now=user_daemon.now_utc())
         items[0].cases = [
-            RoundViewCase(
-                tc_id=tc,
-                tc_key=key,
-                name=name,
-                attempts=[
-                    RoundAttempt(run_id=item.run_id, attempt_no=item.attempt_no, status=item.status)
-                    for item in attempts.get(tc, [])
-                ],
-            )
+            RoundViewCase(tc_id=tc, tc_key=key, name=name, attempts=attempts.get(tc, []))
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)
         ]
         items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, query.round_id, actor.account.id))
         items[0].account_targets = rows[0].account_targets
-    return ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
+    shown = ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
+    if detail is not None:
+        shown.detail = detail
+    return shown
 
 
 def _created(round_id: UUID, result: StoredCreation, emails: dict[UUID, str]) -> RoundCreated:

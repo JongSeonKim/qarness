@@ -1158,6 +1158,73 @@ export interface components {
             email: string;
         };
         /**
+         * Assignment
+         * @description The PC the run was given to and the profile it was asked to use, as recorded then.
+         */
+        Assignment: {
+            /** Deviceid */
+            deviceId: string;
+            /** Generation */
+            generation: number;
+            /** Assignmentno */
+            assignmentNo: number;
+            /** Os */
+            os: string;
+            /** Arch */
+            arch: string;
+            /**
+             * Profileid
+             * Format: uuid
+             */
+            profileId: string;
+            /** Revision */
+            revision: number;
+            provider: components["schemas"]["Provider"];
+            /** Requestedmodel */
+            requestedModel: string;
+            reasoningEffort: components["schemas"]["Effort"];
+        };
+        /** Attempt */
+        Attempt: {
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            /** Attemptno */
+            attemptNo: number;
+            status: components["schemas"]["RunStatus"];
+            verdict: components["schemas"]["VerdictCode"] | null;
+            abortCause: components["schemas"]["RunAbortCause"] | null;
+            /**
+             * Requesterid
+             * Format: uuid
+             */
+            requesterId: string;
+            /**
+             * Requestername
+             * Format: email
+             */
+            requesterName: string;
+            /** Stepdone */
+            stepDone: number;
+            /** Steptotal */
+            stepTotal: number;
+            /** Startedat */
+            startedAt: string | null;
+            /** Version */
+            version: number;
+            /** Waitreason */
+            waitReason?: components["schemas"]["TcWaitReason"];
+            /** Waitdevicename */
+            waitDeviceName?: string;
+            /** Stop */
+            stop?: components["schemas"]["StopView"];
+            /** Reviewstate */
+            reviewState?: components["schemas"]["ReviewState"];
+            latestCompletedReview?: components["schemas"]["ReviewConclusion"] | null;
+        };
+        /**
          * AuditEvent
          * @enum {string}
          */
@@ -1543,6 +1610,35 @@ export interface components {
             /** Profileid */
             profileId: string | null;
         };
+        /** Cleanup */
+        Cleanup: {
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "aborted";
+            /**
+             * Recordedby
+             * Format: uuid
+             */
+            recordedBy: string;
+            /**
+             * Recordedat
+             * Format: date-time
+             */
+            recordedAt: string;
+            /** Reason */
+            reason: string;
+            /** Preservedcount */
+            preservedCount: number;
+            /** Exitconfirmedat */
+            exitConfirmedAt: string | null;
+        };
         /**
          * ContractError
          * @description Stable error shared by the E01 and E05 HTTP contracts.
@@ -1610,6 +1706,8 @@ export interface components {
             accessibleProjects: components["schemas"]["AccessibleProject"][];
             adminCounts: components["schemas"]["AdminCounts"] | null;
         };
+        /** @enum {string} */
+        DaemonConnection: "none" | "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
         /** DatabaseStatus */
         DatabaseStatus: {
             status: components["schemas"]["CheckStatus"];
@@ -1725,6 +1823,8 @@ export interface components {
             /** Interval */
             interval: number;
         };
+        /** @enum {string} */
+        Effort: "low" | "medium" | "high" | "xhigh";
         /**
          * EntryState
          * @enum {string}
@@ -1777,6 +1877,27 @@ export interface components {
             /** Profiles */
             profiles: (components["schemas"]["SavedProfile"] | components["schemas"]["UnsetProfile"])[];
         };
+        /** Evidence */
+        Evidence: {
+            /**
+             * Evidenceid
+             * Format: uuid
+             */
+            evidenceId: string;
+            /** Name */
+            name: string;
+            /** Mediatype */
+            mediaType: string;
+            /**
+             * Registeredat
+             * Format: date-time
+             */
+            registeredAt: string;
+            /** Bytes */
+            bytes: number;
+            /** Sha256 */
+            sha256: string;
+        };
         /** EvidenceStorageStatus */
         EvidenceStorageStatus: {
             status: components["schemas"]["CheckStatus"];
@@ -1798,9 +1919,11 @@ export interface components {
              * Screen
              * @enum {string}
              */
-            screen: "S4" | "S6";
+            screen: "S4" | "S6" | "S7";
             /** Rounds */
             rounds: components["schemas"]["RoundView"][];
+            /** Detail */
+            detail?: components["schemas"]["RunDetail"];
         };
         /** Guide */
         Guide: {
@@ -1934,6 +2057,26 @@ export interface components {
             /** Review */
             review: string | null;
         };
+        /** Observation */
+        Observation: {
+            /**
+             * Launchid
+             * Format: uuid
+             */
+            launchId: string;
+            provider: components["schemas"]["Provider"];
+            /** Cliversion */
+            cliVersion: string | null;
+            /** Appliedrevision */
+            appliedRevision: number | null;
+            /** Observedmodel */
+            observedModel: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "provider_event" | "unknown";
+        };
         /** PairingRef */
         PairingRef: {
             /**
@@ -2054,15 +2197,10 @@ export interface components {
             revision: number;
             /** Name */
             name: string;
-            /**
-             * Provider
-             * @enum {string}
-             */
-            provider: "codex" | "claude";
+            provider: components["schemas"]["Provider"];
             /** Requestedmodel */
             requestedModel: string;
-            /** Reasoningeffort */
-            reasoningEffort: ("low" | "medium" | "high" | "xhigh") | null;
+            reasoningEffort: components["schemas"]["Effort"] | null;
         };
         /** ProfileValue */
         ProfileValue: {
@@ -2291,6 +2429,8 @@ export interface components {
             /** Decidedbyemail */
             decidedByEmail?: string | null;
         };
+        /** @enum {string} */
+        Provider: "codex" | "claude";
         /** ProviderChange */
         ProviderChange: {
             /** Deviceid */
@@ -2416,6 +2556,33 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** @enum {string} */
+        ReviewConclusion: "confirmed" | "insufficient_evidence" | "verdict_mismatch" | "missing_procedure";
+        /** ReviewProfileUse */
+        ReviewProfileUse: {
+            /**
+             * Reviewattemptid
+             * Format: uuid
+             */
+            reviewAttemptId: string;
+            /**
+             * Ownerid
+             * Format: uuid
+             */
+            ownerId: string;
+            profile: components["schemas"]["ProfileSnapshot"] | null;
+            /** Launchid */
+            launchId: string | null;
+            /** Observations */
+            observations: components["schemas"]["Observation"][];
+            waitReason: components["schemas"]["ReviewWaitReason"] | null;
+            /** Endreason */
+            endReason: ("review_held" | "round_finalized" | "device_replaced") | null;
+        };
+        /** @enum {string} */
+        ReviewState: "waiting" | "running" | "completed" | "failed" | "ended";
+        /** @enum {string} */
+        ReviewWaitReason: "slot" | "connection" | "login" | "not_ready" | "isolation_not_ready" | "isolation_unknown" | "profile_required" | "provider_disabled" | "provider_not_installed" | "role_unsupported" | "model_unavailable" | "effort_unsupported";
         /** Revoke */
         Revoke: {
             /** Deviceid */
@@ -2436,21 +2603,6 @@ export interface components {
             assigneeVersion: number;
             /** Version */
             version: number;
-        };
-        /** RoundAttempt */
-        RoundAttempt: {
-            /**
-             * Runid
-             * Format: uuid
-             */
-            runId: string;
-            /** Attemptno */
-            attemptNo: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "waiting" | "running" | "recorded" | "aborted";
         };
         /** RoundCreate */
         RoundCreate: {
@@ -2591,13 +2743,67 @@ export interface components {
             /** Name */
             name: string;
             /** Attempts */
-            attempts: components["schemas"]["RoundAttempt"][];
+            attempts: components["schemas"]["Attempt"][];
+        };
+        /** @enum {string} */
+        RunAbortCause: "start_rejected" | "not_permitted" | "grant_lost" | "config_mismatch" | "spawn_failed" | "login_required" | "model_mismatch" | "timeout" | "output_invalid" | "outcome_unknown" | "worker_error" | "human_stop" | "waiting_cancelled" | "device_replaced" | "cleanup";
+        /** RunDetail */
+        RunDetail: {
+            attempt: components["schemas"]["Attempt"];
+            /** Tcrevision */
+            tcRevision: number;
+            profiles: components["schemas"]["RunProfiles"];
+            /** Reviewprofiles */
+            reviewProfiles: components["schemas"]["ReviewProfileUse"][];
+            /** Steps */
+            steps: components["schemas"]["Step"][];
+            /** Observations */
+            observations: components["schemas"]["Observation"][];
+            /** Exitunconfirmed */
+            exitUnconfirmed: boolean;
+            /** Devicename */
+            deviceName: string | null;
+            /** Launchid */
+            launchId: string | null;
+            daemonConnection: components["schemas"]["DaemonConnection"];
+            /** Lastseenat */
+            lastSeenAt: string | null;
+            /** Activestepid */
+            activeStepId: string | null;
+            /** Cleanupallowed */
+            cleanupAllowed: boolean;
+            /** Cleanupdeniedreason */
+            cleanupDeniedReason: string | null;
+            /** Pendingevidence */
+            pendingEvidence: number | null;
+            /**
+             * Evidencerecovery
+             * @enum {string}
+             */
+            evidenceRecovery: "idle" | "in_progress" | "unknown";
+            assignment?: components["schemas"]["Assignment"];
+            /** Abortcause */
+            abortCause?: components["schemas"]["RunAbortCause"];
+            /** Abortactor */
+            abortActor?: string | null;
+            /** Abortreason */
+            abortReason?: string | null;
+            /**
+             * Endedat
+             * Format: date-time
+             */
+            endedAt?: string;
+            /** Verdictreason */
+            verdictReason?: string;
+            cleanup?: components["schemas"]["Cleanup"];
         };
         /** RunProfiles */
         RunProfiles: {
             tc: components["schemas"]["ProfileSnapshot"];
             review: components["schemas"]["ProfileSnapshot"] | null;
         };
+        /** @enum {string} */
+        RunStatus: "waiting" | "running" | "recorded" | "aborted";
         /** SavedProfile */
         SavedProfile: {
             /**
@@ -2651,6 +2857,34 @@ export interface components {
              */
             observedAt: string;
         };
+        /** Step */
+        Step: {
+            /** Stepid */
+            stepId: string;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome?: "passed" | "failed" | "blocked" | "not_run";
+            /** Observation */
+            observation?: string;
+            /** Reason */
+            reason?: string | null;
+            /** Evidencekinds */
+            evidenceKinds?: string[] | null;
+            /** Evidenceissues */
+            evidenceIssues?: string[];
+            /** Criteriaversion */
+            criteriaVersion?: number;
+            /** Quarantinedcount */
+            quarantinedCount?: number;
+            /** Evidence */
+            evidence: components["schemas"]["Evidence"][];
+        };
         /** StepInput */
         StepInput: {
             /** Title */
@@ -2668,6 +2902,21 @@ export interface components {
             bodyMarkdown: string;
             /** Stepno */
             stepNo: number;
+        };
+        /** @enum {string} */
+        StopPhase: "requested" | "delivery_pending" | "terminating" | "evidence_pending" | "aborted";
+        /** StopView */
+        StopView: {
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            phase: components["schemas"]["StopPhase"];
+            /** Exitunconfirmed */
+            exitUnconfirmed: boolean;
+            /** Pendingevidence */
+            pendingEvidence: number | null;
         };
         /** SystemInfo */
         SystemInfo: {
@@ -2739,6 +2988,8 @@ export interface components {
             /** Reason */
             reason: ("cleanup" | "exclusive" | "person_limit" | "slot" | "not_connected" | "pairing_pending" | "reconnect_required" | "disconnected" | "update_required" | "unconfirmed" | "offline" | "isolation_not_ready" | "isolation_unknown" | "tc_unset" | "provider_disabled" | "provider_not_installed" | "login_required" | "role_unsupported" | "model_unavailable" | "effort_unsupported" | "tc_unknown") | null;
         };
+        /** @enum {string} */
+        TcWaitReason: "person_limit" | "exclusive" | "slot" | "connection" | "login" | "cleanup" | "not_ready" | "isolation_not_ready" | "isolation_unknown" | "provider_not_installed" | "role_unsupported" | "model_unavailable" | "effort_unsupported";
         /** TemporaryPassword */
         TemporaryPassword: {
             /**
@@ -2964,6 +3215,8 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** @enum {string} */
+        VerdictCode: "PASS" | "FAIL" | "BLOCKED" | "INCONCLUSIVE";
     };
     responses: never;
     parameters: never;
@@ -2988,6 +3241,8 @@ export type ApproveProposal = components['schemas']['ApproveProposal'];
 export type ApprovedCallbackFields = components['schemas']['ApprovedCallbackFields'];
 export type ArchiveProfile = components['schemas']['ArchiveProfile'];
 export type Assignee = components['schemas']['Assignee'];
+export type Assignment = components['schemas']['Assignment'];
+export type Attempt = components['schemas']['Attempt'];
 export type AuditEvent = components['schemas']['AuditEvent'];
 export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
@@ -3020,12 +3275,14 @@ export type CheckError = components['schemas']['CheckError'];
 export type CheckStatus = components['schemas']['CheckStatus'];
 export type ChooseProfile = components['schemas']['ChooseProfile'];
 export type ChosenProfile = components['schemas']['ChosenProfile'];
+export type Cleanup = components['schemas']['Cleanup'];
 export type ContractError = components['schemas']['ContractError'];
 export type CreateProfile = components['schemas']['CreateProfile'];
 export type CreateProject = components['schemas']['CreateProject'];
 export type CreateUser = components['schemas']['CreateUser'];
 export type CurrentKey = components['schemas']['CurrentKey'];
 export type CurrentUser = components['schemas']['CurrentUser'];
+export type DaemonConnection = components['schemas']['DaemonConnection'];
 export type DatabaseStatus = components['schemas']['DatabaseStatus'];
 export type DecisionResult = components['schemas']['DecisionResult'];
 export type Definition = components['schemas']['Definition'];
@@ -3033,8 +3290,10 @@ export type DeploymentChannel = components['schemas']['DeploymentChannel'];
 export type DeviceCode = components['schemas']['DeviceCode'];
 export type DeviceHistory = components['schemas']['DeviceHistory'];
 export type DeviceResponse = components['schemas']['DeviceResponse'];
+export type Effort = components['schemas']['Effort'];
 export type EntryState = components['schemas']['EntryState'];
 export type EnvironmentView = components['schemas']['EnvironmentView'];
+export type Evidence = components['schemas']['Evidence'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
 export type ExecutionView = components['schemas']['ExecutionView'];
 export type Guide = components['schemas']['Guide'];
@@ -3048,6 +3307,7 @@ export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
 export type ModelOption = components['schemas']['ModelOption'];
 export type MyProfiles = components['schemas']['MyProfiles'];
+export type Observation = components['schemas']['Observation'];
 export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
@@ -3067,6 +3327,7 @@ export type ProjectView = components['schemas']['ProjectView'];
 export type Proposal = components['schemas']['Proposal'];
 export type ProposalList = components['schemas']['ProposalList'];
 export type ProposalSummary = components['schemas']['ProposalSummary'];
+export type Provider = components['schemas']['Provider'];
 export type ProviderChange = components['schemas']['ProviderChange'];
 export type ProviderRoles = components['schemas']['ProviderRoles'];
 export type ProviderSlots = components['schemas']['ProviderSlots'];
@@ -3080,28 +3341,38 @@ export type ReplaceAssignees = components['schemas']['ReplaceAssignees'];
 export type ResultsCategoryResult = components['schemas']['Results_CategoryResult_'];
 export type ResultsDefinition = components['schemas']['Results_Definition_'];
 export type ResultsProjectResult = components['schemas']['Results_ProjectResult_'];
+export type ReviewConclusion = components['schemas']['ReviewConclusion'];
+export type ReviewProfileUse = components['schemas']['ReviewProfileUse'];
+export type ReviewState = components['schemas']['ReviewState'];
+export type ReviewWaitReason = components['schemas']['ReviewWaitReason'];
 export type Revoke = components['schemas']['Revoke'];
 export type RoundAssignees = components['schemas']['RoundAssignees'];
-export type RoundAttempt = components['schemas']['RoundAttempt'];
 export type RoundCreate = components['schemas']['RoundCreate'];
 export type RoundCreated = components['schemas']['RoundCreated'];
 export type RoundOption = components['schemas']['RoundOption'];
 export type RoundOptions = components['schemas']['RoundOptions'];
 export type RoundView = components['schemas']['RoundView'];
 export type RoundViewCase = components['schemas']['RoundViewCase'];
+export type RunAbortCause = components['schemas']['RunAbortCause'];
+export type RunDetail = components['schemas']['RunDetail'];
 export type RunProfiles = components['schemas']['RunProfiles'];
+export type RunStatus = components['schemas']['RunStatus'];
 export type SavedProfile = components['schemas']['SavedProfile'];
 export type SeenProfiles = components['schemas']['SeenProfiles'];
 export type SlotCapacity = components['schemas']['SlotCapacity'];
 export type Slots = components['schemas']['Slots'];
+export type Step = components['schemas']['Step'];
 export type StepInput = components['schemas']['StepInput'];
 export type StepView = components['schemas']['StepView'];
+export type StopPhase = components['schemas']['StopPhase'];
+export type StopView = components['schemas']['StopView'];
 export type SystemInfo = components['schemas']['SystemInfo'];
 export type TargetInput = components['schemas']['TargetInput'];
 export type TargetList = components['schemas']['TargetList'];
 export type TargetListChange = components['schemas']['TargetListChange'];
 export type TargetView = components['schemas']['TargetView'];
 export type TcExecution = components['schemas']['TcExecution'];
+export type TcWaitReason = components['schemas']['TcWaitReason'];
 export type TemporaryPassword = components['schemas']['TemporaryPassword'];
 export type TokenResponse = components['schemas']['TokenResponse'];
 export type ToolChange = components['schemas']['ToolChange'];
@@ -3115,6 +3386,7 @@ export type UpdateProfile = components['schemas']['UpdateProfile'];
 export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];
+export type VerdictCode = components['schemas']['VerdictCode'];
 export type $defs = Record<string, never>;
 export interface operations {
     check_health: {
@@ -6943,9 +7215,10 @@ export interface operations {
     execution_view: {
         parameters: {
             query: {
-                screen: "S4" | "S6";
+                screen: "S4" | "S6" | "S7";
                 search?: string | null;
                 roundId?: string | null;
+                runId?: string | null;
             };
             header?: never;
             path: {

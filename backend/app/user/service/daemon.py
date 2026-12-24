@@ -3,6 +3,7 @@ import math
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
+from itertools import groupby
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
@@ -35,7 +36,7 @@ from backend.common.daemon_report import (
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Collection
 
     from backend.app.user.model import (
         DaemonObservation,
@@ -56,6 +57,7 @@ from backend.app.user.domain.daemon import DeviceSummary as DeviceSummary
 from backend.app.user.domain.daemon import EnvironmentFacts as EnvironmentFacts
 from backend.app.user.domain.daemon import HeartbeatReceipt as HeartbeatReceipt
 from backend.app.user.domain.daemon import IssuedToken as IssuedToken
+from backend.app.user.domain.daemon import Link as Link
 from backend.app.user.domain.daemon import LockedControlCredential as LockedControlCredential
 from backend.app.user.domain.daemon import PairingCallback as PairingCallback
 from backend.app.user.domain.daemon import PairingCancelled as PairingCancelled
@@ -1379,6 +1381,27 @@ async def _current_device(
         report=_stored_report(observation) if observation is not None else None,
         report_received_at=observation.last_seen_at if observation is not None else None,
     )
+
+
+async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: datetime) -> dict[UUID, daemon_domain.Link]:
+    """How each owner's PC is connected at ``now``; an owner who never registered one is left out.
+
+    The PC was last heard under whichever of its sign-ins heard it last, as a new sign-in has heard nothing yet.
+    """
+    links: dict[UUID, daemon_domain.Link] = {}
+    for owner_id, rows in groupby(await daemon_crud.list_links(db, owner_ids), key=lambda row: row[0].owner_id):
+        registrations = list(rows)
+        current, session, observation = registrations[0]
+        heard = (
+            _last_heard(each_session, each_observation)
+            for registration, each_session, each_observation in registrations
+            if registration.device_id == current.device_id
+        )
+        links[owner_id] = daemon_domain.Link(
+            connection=_connection(current, session, observation, now),
+            last_seen_at=max((at for at in heard if at is not None), default=None),
+        )
+    return links
 
 
 async def view_unchanged(db: AsyncSession, owner_id: UUID, digest: bytes) -> bool:
