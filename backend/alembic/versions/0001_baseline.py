@@ -867,7 +867,11 @@ def upgrade() -> None:
     CREATE TABLE review_attempt (
       id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id),
       requester_id uuid NOT NULL REFERENCES account(id), seal_hash bytea NOT NULL, initial boolean NOT NULL,
-      state text NOT NULL, end_reason text, created_at timestamptz NOT NULL, ended_at timestamptz
+      state text NOT NULL, end_reason text, created_at timestamptz NOT NULL, ended_at timestamptz,
+      CONSTRAINT ck_review_attempt_state CHECK(state IN ('waiting','running','completed','failed','ended')),
+      CONSTRAINT ck_review_attempt_end CHECK(
+        (end_reason IS NOT NULL) = (state IN ('failed','ended'))
+        AND (ended_at IS NOT NULL) = (state IN ('completed','failed','ended')))
     );
     """)
     op.execute("""

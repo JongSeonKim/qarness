@@ -114,16 +114,13 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     )
     files: list[result_model.Artifact] = []
     for step in steps or ():
+        # The PC says one text per step: what it saw, or for a step it did not run why not.
+        told = 'reason' if step.status == 'not_run' else 'observation'
         await results_crud.set_step_result(
             db,
             ran.run_id,
             step.step_id,
-            {
-                'outcome': step.status,
-                'observation': step.observed,
-                'reason': step.observed if step.status == 'not_run' else None,
-                'evidenceKinds': list(step.evidence_kinds),
-            },
+            {'outcome': step.status, told: step.observed, 'evidenceKinds': list(step.evidence_kinds)},
         )
         files.extend(
             result_model.Artifact(

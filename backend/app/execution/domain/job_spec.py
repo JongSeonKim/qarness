@@ -39,7 +39,7 @@ _RULES = """# 실행 규칙
   `not_run`), 관찰한 내용 `observed`, `evidence_kinds`, `artifact_ids`다. `blocked`와 `not_run`의 `evidence_kinds`는
   비운다. `not_run`은 `observed`에 사유를 적는다.
 - 증거 파일은 그 단계의 `artifact_ids` 자리에만 만들고, 실제로 만든 것만 결과에 적는다. 필요한 증거를 남기지 못했으면
-  `evidence_issues`에 적는다.
+  `evidence_issues`에 적는다. 필요한 증거를 남기지 못해 판정이 달라졌으면 `summary`에도 그 사실을 쓴다.
 """
 
 
