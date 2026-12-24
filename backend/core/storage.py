@@ -68,11 +68,11 @@ def delete_object(storage: S3Client, bucket: str, key: str) -> None:
     storage.delete_object(Bucket=bucket, Key=key)
 
 
-def get_object(storage: S3Client, bucket: str, key: str) -> bytes:
+def get_object(storage: S3Client, bucket: str, key: str, size: int) -> bytes:
     response = storage.get_object(Bucket=bucket, Key=key)
     body = response['Body']
     try:
-        return body.read()
+        return body.read(size + 1)
     finally:
         body.close()
 

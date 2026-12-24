@@ -12,6 +12,7 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.common.log import log
 from backend.core import storage
 from backend.database.db import begin_read_snapshot, request_transaction
+from backend.utils.concurrency import run_to_completion
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -51,7 +52,15 @@ async def read(
     if storage_client is None:
         raise ContractFailureError('STORAGE_UNAVAILABLE')
     try:
-        raw = await asyncio.to_thread(storage.get_object, storage_client, bucket, original.object_key)
+        raw = await run_to_completion(
+            asyncio.to_thread(
+                storage.get_object,
+                storage_client,
+                bucket,
+                original.object_key,
+                original.size,
+            )
+        )
     except Exception as exc:
         log.warning('Could not read a registered evidence object ({})', type(exc).__name__)
         raise ContractFailureError('STORAGE_UNAVAILABLE') from None
