@@ -1,4 +1,4 @@
-# qarness-bmad 1251e83 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# qarness-bmad 458784f Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 
 # 대기 취소·중단의 응답. 다음 PR의 정리 행은 뺐다.
 # [요청, Run 상태, 화면에서 본 시도와 같음, 중단 요청이 있음, PC의 연결, 종료 미확인을 보고함, 그 뒤 확인됨, 답]
@@ -77,6 +77,16 @@ stopping_causes:
   - [failed, login_required, true, true, login_required]
   - [failed, cli_error, true, true, worker_error]
   - [outcome_unknown, restarted, false, false, null]
+
+# 중단과 정리의 사유. [보낸 본문, 저장하고 해시에 넣는 reason]. 저장하는 값이 같은 두 요청은 같은 요청이다.
+action_reasons:
+  - [{expectedAttemptNo: 1}, null]
+  - [{expectedAttemptNo: 1, reason: null}, null]
+  - [{expectedAttemptNo: 1, reason: ''}, null]
+  - [{expectedAttemptNo: 1, reason: " \t\n"}, null]
+  - [{expectedAttemptNo: 1, reason: "\u3000"}, null]  # 전각 공백도 공백이다.
+  - [{expectedAttemptNo: 1, reason: 잘못 실행했다}, 잘못 실행했다]
+  - [{expectedAttemptNo: 1, reason: ' 잘못 실행했다 '}, ' 잘못 실행했다 ']
 
 # 버튼. 화면과 cleanupAllowed·cleanupDeniedReason은 다음 PR이라 12행 모두 뺐다.
 

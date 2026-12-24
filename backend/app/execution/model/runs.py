@@ -86,7 +86,7 @@ class Stop(Base):
     __table_args__ = (CheckConstraint("reason ~ '[^[:space:]]'", name='ck_stop_reason'),)
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
     actor_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
-    reason: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

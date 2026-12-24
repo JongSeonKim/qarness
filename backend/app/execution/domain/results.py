@@ -71,26 +71,6 @@ def check_steps(steps: Sequence[Step], expected: Mapping[str, Expected]) -> tupl
     return tuple(checked)
 
 
-def abort_cause(state: str, reason: str | None, *, foreign: bool, mismatched: bool, answered: bool) -> str | None:
-    """Why work that ran ends without a verdict, or nothing when its verdict stands.
-
-    ``state`` and ``reason`` are the PC's, ``foreign`` is whether another CLI than the assigned one made the report,
-    ``mismatched`` whether it saw another model than the one asked for, and ``answered`` whether its output is a valid
-    result.
-    """
-    if foreign:
-        return 'output_invalid'
-    if mismatched:
-        return 'model_mismatch'
-    if state in ('start_unknown', 'outcome_unknown'):
-        return 'outcome_unknown'
-    if state == 'succeeded':
-        return None if answered else 'output_invalid'
-    if state == 'timed_out':
-        return 'timeout'
-    return reason if reason is not None and reason in _RAN_CAUSES else 'worker_error'
-
-
 @dataclass(frozen=True, slots=True)
 class Judgment:
     """What an end report says when its files, if any, are all settled."""

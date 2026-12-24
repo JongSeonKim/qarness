@@ -76,12 +76,6 @@ def test_stop_phases(
     )
 
 
-@pytest.mark.parametrize(('event', 'received'), ACTIONS['stop_received'])
-def test_stop_received(event: str, *, received: bool) -> None:
-    """Only a cancelled acknowledgement, stopping progress or a stored result records receipt."""
-    assert stop.stop_receives_at(event) is received
-
-
 @pytest.mark.parametrize(
     ('status', 'granted', 'connection', 'termination', 'later', 'unconfirmed'), ACTIONS['exit_views']
 )
@@ -112,7 +106,41 @@ def test_stopping_causes(
     state: str | None, reason: str | None, *, known: bool, valid: bool, expected: str | None
 ) -> None:
     """While stopping, omit causes when the exit is unknown, the state is canceled, or there is a verdict."""
-    assert stop.stopping_cause(state, reason, exit_confirmed=known, valid_output=valid) == expected
+    assert (
+        stop.stopping_cause(
+            state,
+            reason,
+            producer='daemon',
+            assigned_provider='daemon',
+            observed_model=None,
+            requested_model='',
+            exit_confirmed=known,
+            valid_output=valid,
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ('state', 'reason'),
+    [('succeeded', None), ('failed', 'cli_error')],
+    ids=['verdict-from-another-model', 'failure-from-another-model'],
+)
+def test_stopping_causes_report_another_model(state: str, reason: str | None) -> None:
+    """A stored result that ran on another model shows model_mismatch whether it passed or failed."""
+    assert (
+        stop.stopping_cause(
+            state,
+            reason,
+            producer='claude_code',
+            assigned_provider='claude_code',
+            observed_model='other-model',
+            requested_model='requested-model',
+            exit_confirmed=True,
+            valid_output=True,
+        )
+        == 'model_mismatch'
+    )
 
 
 @pytest.mark.parametrize(('closer', 'stored', 'same', 'answer'), ACTIONS['closed_results'])

@@ -911,7 +911,7 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE stop (
       run_id uuid PRIMARY KEY REFERENCES run(id), actor_id uuid NOT NULL REFERENCES account(id),
-      reason text NOT NULL, requested_at timestamptz NOT NULL, received_at timestamptz,
+      reason text, requested_at timestamptz NOT NULL, received_at timestamptz,
       CONSTRAINT ck_stop_reason CHECK(reason ~ '[^[:space:]]')
     );
     """)

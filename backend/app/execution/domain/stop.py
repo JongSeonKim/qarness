@@ -7,12 +7,6 @@ from backend.app.execution.domain import results
 type StopPhase = Literal['requested', 'delivery_pending', 'terminating', 'evidence_pending', 'aborted']
 
 PC_CUT = frozenset({'offline', 'reconnect_required', 'disconnected'})
-STOP_RECEIVED_EVENTS = frozenset({'cancel_acknowledged', 'progress_stopping', 'result_stored'})
-
-
-def stop_receives_at(event: str) -> bool:
-    """Whether that event is the first moment a stop was received."""
-    return event in STOP_RECEIVED_EVENTS
 
 
 def exit_unconfirmed(
@@ -67,6 +61,10 @@ def stopping_cause(
     state: str | None,
     reason: str | None,
     *,
+    producer: str,
+    assigned_provider: str,
+    observed_model: str | None,
+    requested_model: str,
     exit_confirmed: bool,
     valid_output: bool,
 ) -> str | None:
@@ -75,10 +73,10 @@ def stopping_cause(
         return None
     judgment = results.judge(
         stop_requested=False,
-        producer='daemon',
-        assigned_provider='daemon',
-        observed_model=None,
-        requested_model='',
+        producer=producer,
+        assigned_provider=assigned_provider,
+        observed_model=observed_model,
+        requested_model=requested_model,
         state=state,
         reason=reason,
         valid_output=valid_output,

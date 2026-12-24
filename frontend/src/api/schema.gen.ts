@@ -2571,7 +2571,7 @@ export interface components {
             /** Expectedattemptno */
             expectedAttemptNo: number;
             /** Reason */
-            reason: string;
+            reason?: string | null;
         };
         /** ReferencedTool */
         ReferencedTool: {

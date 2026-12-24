@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 # Stopping, cleanup and review are not recorded yet. Until they are, the fields that say them carry the values the
 # contract sends before that.
-_NO_CLEANUP = '정리 기록은 아직 사용할 수 없습니다.'
+_NO_CLEANUP = '기록만 중단으로 바꾸기는 아직 사용할 수 없습니다.'
 
 
 @dataclass(frozen=True, slots=True)

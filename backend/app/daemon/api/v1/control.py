@@ -171,7 +171,7 @@ async def _consume_cancel_response(
 ) -> bool:
     try:
         frame = json.loads(text)
-    except ValueError:
+    except ValueError, RecursionError:
         return False
     if not isinstance(frame, dict) or frame.get('op') != 'tasks.cancel' or 'ok' not in frame:
         return False

@@ -119,7 +119,7 @@ async def request_stop(
     *,
     expected_attempt_no: int,
     actor_id: UUID,
-    reason: str,
+    reason: str | None,
     connection: str,
     now: datetime,
 ) -> StopResult:

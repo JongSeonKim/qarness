@@ -1,7 +1,9 @@
+import re
+
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
@@ -123,13 +125,16 @@ class WaitingCancelled(WireOutput):
 
 class Reason(WireModel):
     expected_attempt_no: int = Field(ge=1, strict=True)
-    reason: Annotated[str, Field(pattern=r'\S')]
+    reason: str | None = None
 
-    @model_validator(mode='after')
-    def validate_reason(self) -> Reason:
-        if '\x00' in self.reason:
+    @field_validator('reason')
+    @classmethod
+    def normalize_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if '\x00' in value:
             raise ValueError('NUL is not allowed')
-        return self
+        return value if re.search(r'\S', value) else None
 
 
 class StoredBatch(WireOutput):

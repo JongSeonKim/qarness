@@ -14,6 +14,8 @@ from backend.common.log import log
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+CANCEL_SEND_TIMEOUT_SECONDS = 2.0
+
 
 @dataclass(frozen=True, slots=True)
 class CancelNotice:
@@ -108,7 +110,10 @@ class ControlConnections:
         while len(self._pending) > 1024:
             self._pending.popitem(last=False)
         try:
-            await connection.send_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+            await asyncio.wait_for(
+                connection.send_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':'))),
+                timeout=CANCEL_SEND_TIMEOUT_SECONDS,
+            )
         except Exception as exc:
             self._pending.pop(request_id, None)
             log.warning('Could not send tasks.cancel over the PC connection ({})', type(exc).__name__)

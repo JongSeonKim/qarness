@@ -127,6 +127,8 @@ class Record:
     stop_requested: bool
     stop_received: bool
     stored_result: dict[str, object] | None
+    assigned_provider: str
+    requested_model: str
     ended_at: datetime | None
     # The person who ended it and what they wrote; neither when the PC or the server did.
     ended_by: UUID | None
@@ -307,7 +309,8 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
     """The record of a run the caller found in a round it may read."""
     row = await runs_crud.run_record(db, run_id)
     offer = await runs_crud.shown_offer(db, row.job_id)
-    paths = job_spec.declared_paths(cast('dict[str, object]', row.spec))
+    spec = cast('dict[str, object]', row.spec)
+    paths = job_spec.declared_paths(spec)
     evidence_by_step: dict[str, list[EvidenceItem]] = {}
     for artifact_id, stored in sorted((await artifacts_crud.evidence_for_run(db, run_id)).items()):
         path = paths[artifact_id]
@@ -347,6 +350,8 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
         stop_requested=row.stop_run_id is not None,
         stop_received=row.stop_received_at is not None,
         stored_result=offer.result if offer is not None else None,
+        assigned_provider=str(spec['provider']),
+        requested_model=str(spec['requested_model']),
         ended_at=row.ended_at,
         ended_by=row.actor_id,
         end_reason=row.reason,
@@ -459,20 +464,6 @@ def exit_unconfirmed_for_attempt(attempt: Attempt, connection: str) -> bool:
     )
 
 
-def stop_view_for_record(record: Record, connection: str) -> StopDisplay | None:
-    termination = _termination(record.stored_result)
-    return stop_display(
-        run_id=record.run_id,
-        run_status=record.run_status,
-        granted=record.launch_id is not None,
-        stop_requested=record.stop_requested,
-        received=record.stop_received,
-        connection=connection,
-        termination=termination,
-        pending_count=record.pending_evidence,
-    )
-
-
 def exit_unconfirmed_for_record(record: Record, connection: str) -> bool:
     return stop_rules.exit_unconfirmed(
         run_status=record.run_status,
@@ -511,9 +502,15 @@ def stopping_cause_for_record(record: Record) -> str | None:
     )
     state = result.get('state')
     reason = result.get('reason')
+    producer = result.get('producer')
+    observed_model = result.get('observed_model')
     return stop_rules.stopping_cause(
         state if isinstance(state, str) else None,
         reason if isinstance(reason, str) else None,
+        producer=producer if isinstance(producer, str) else '',
+        assigned_provider=record.assigned_provider,
+        observed_model=observed_model if isinstance(observed_model, str) else None,
+        requested_model=record.requested_model,
         exit_confirmed=_termination(result) == 'confirmed',
         valid_output=valid,
     )

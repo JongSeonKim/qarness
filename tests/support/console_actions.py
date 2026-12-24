@@ -52,7 +52,7 @@ async def stop_run(
     )
 
 
-async def stop_rows(isolated_db: Factory) -> list[tuple[UUID, str, Any, Any]]:
+async def stop_rows(isolated_db: Factory) -> list[tuple[UUID, str | None, Any, Any]]:
     """Each stored stop request's run, reason, and request and receipt times."""
     async with isolated_db() as db:
         return [

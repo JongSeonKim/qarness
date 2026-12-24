@@ -47,9 +47,7 @@ async def _prepare(
     actor = await sessions.recheck_session(db, identity, lock=False)
     await project_access.require_qa(db, actor, write=True)
     digest = await replay.round_key(db, key)
-    request = replay.round_request(
-        identity.account_id, operation, digest, body.model_dump(mode='json', by_alias=True, exclude_unset=True)
-    )
+    request = replay.round_request(identity.account_id, operation, digest, body.model_dump(mode='json', by_alias=True))
     previous = await replay.find_round(db, identity.account_id, digest)
     if previous is not None:
         restored = await rounds.restore_request(db, actor, previous, request)

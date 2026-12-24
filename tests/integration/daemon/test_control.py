@@ -571,7 +571,7 @@ async def test_control_rejects_invalid_strings_and_deep_json(
         b'{"protocol_version":1,"op":"session.hello","request_id":"\\ud800",'
         b'"device_id":"D2","device_epoch":8,"body":{}}'
     )
-    deep_json = b'[' * 1500 + b']' * 1500
+    deep_json = b'[' * 60_000 + b']' * 60_000
     with worker_console_app.borrow() as app:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
             headers = {'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'}
