@@ -18,7 +18,7 @@ import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { lockedButtonClass } from '@/ui/form'
 
-import { ConnectCard, HelpLink } from './connect-card'
+import { ConnectCard, HelpLink, SwitchAccountLink } from './connect-card'
 import {
   cancelledCopy,
   confirmationCopy,
@@ -123,11 +123,13 @@ export function ConnectPage({
   request,
   refresh,
   reload,
+  signOut,
 }: {
   user: CurrentUser
   request: string
   refresh: () => Promise<void>
   reload: () => Promise<string | null>
+  signOut: () => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [changed, setChanged] = useState(false)
@@ -285,8 +287,9 @@ export function ConnectPage({
         <>
           <StatusTitle>다른 계정의 PC입니다</StatusTitle>
           <p className="[overflow-wrap:anywhere]">
-            지금 {user.email} 계정으로 로그인했습니다. 이 PC를 연결한 계정으로 로그인한 뒤 PC에서 다시 시작하세요.
+            지금 {user.email} 계정으로 로그인했습니다. 이 PC를 연결한 계정으로 로그인하세요.
           </p>
+          <SwitchAccountLink signOut={signOut} />
           <LinkLine>
             <EnvironmentLink />
             <HelpLink hash="connect-failed" label="연결이 안 될 때" />

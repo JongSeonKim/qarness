@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -41,6 +42,7 @@ const refused = (code: ContractError['code']) =>
   HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status: 409 })
 
 const server = setupServer(
+  environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>([])),
   http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(detail)),
@@ -498,7 +500,9 @@ test('분류 쓰기가 거절되고 관리자 권한이 없어졌으면 관리 �
 test('거절 뒤 현재 사용자를 읽지 못해도 다시 시도하면 관리 조작이 풀린다', async () => {
   server.use(
     http.post(endpoint(`${base}/${order.id}/delete`), () => {
-      server.use(http.get(endpoint('/me'), () => new HttpResponse(null, { status: 503 })))
+      // 서버가 계약의 오류 코드로 답한 503만 전체 안내로 바뀐다.
+      const unavailable = { code: 'UNAVAILABLE', reason: 'unavailable', retryable: true }
+      server.use(http.get(endpoint('/me'), () => HttpResponse.json(unavailable, { status: 503 })))
       return forbidden()
     }),
   )

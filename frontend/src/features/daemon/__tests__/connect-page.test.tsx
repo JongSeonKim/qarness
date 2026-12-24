@@ -22,6 +22,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { environmentHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -84,7 +85,10 @@ function cancelled(overrides: Partial<ApprovalCancelled> = {}): ApprovalCancelle
   return { phase: 'cancelled', name: '모의 · default', ...overrides }
 }
 
-const server = setupServer(http.get(endpoint('/me'), () => HttpResponse.json(user)))
+const server = setupServer(
+  environmentHandler,
+  http.get(endpoint('/me'), () => HttpResponse.json(user)),
+)
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())
@@ -1349,4 +1353,45 @@ test('끝난 상태에서도 화면으로 돌아오면 요청을 다시 읽는�
   expect(await screen.findByText('연결 완료')).toBeVisible()
   visibilityRefetch()
   await waitFor(() => expect(reads).toBe(3))
+})
+
+test('다른 계정의 PC인 요청에서 계정을 바꾸면 같은 요청 주소로 로그인해 돌아온다', async () => {
+  let signedIn = true
+  let owner = false
+  server.use(
+    http.get(endpoint('/me'), () =>
+      signedIn
+        ? HttpResponse.json(user)
+        : HttpResponse.json<ContractError>(
+            { code: 'SESSION_EXPIRED', reason: 'Session expired', retryable: false },
+            { status: 401 },
+          ),
+    ),
+    http.get(pairingPath, () =>
+      owner
+        ? HttpResponse.json(prompt())
+        : HttpResponse.json<ContractError>(
+            { code: 'WRONG_OWNER', reason: 'Wrong owner', retryable: false },
+            { status: 403 },
+          ),
+    ),
+    http.delete(endpoint('/session'), () => {
+      signedIn = false
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post(endpoint('/login'), () => {
+      signedIn = true
+      owner = true
+      return HttpResponse.json<LoginResult>({ userId: user.id, mustChangePassword: false })
+    }),
+  )
+  const { input, router } = showRoute(`/daemon/connect?request=${requestId}`)
+  await input.click(await screen.findByRole('button', { name: '로그아웃하고 다른 계정으로 로그인' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(new URLSearchParams(router.state.location.searchStr).get('request')).toBe(requestId)
+
+  await input.type(screen.getByLabelText('이메일'), user.email)
+  await input.type(screen.getByLabelText('암호'), 'fixture-pass')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
 })

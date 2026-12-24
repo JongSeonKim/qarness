@@ -17,6 +17,7 @@ import type {
   ToolListItem,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 export const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -96,6 +97,7 @@ export const categoriesResponse = (categories: CategoryItem[]) =>
   http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.json(categories))
 export function setupCatalogServer() {
   const server = setupServer(
+    environmentHandler,
     http.get(endpoint('/me'), () => HttpResponse.json(user)),
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
     http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),

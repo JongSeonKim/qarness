@@ -1,10 +1,15 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Circle } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 
+import { isUnreachable } from '@/api/accounts'
 import { catalogError, projectList } from '@/api/catalog'
-import type { CurrentUser } from '@/api/schema.gen'
+import { roundList } from '@/api/rounds'
+import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { setupNote, unknownValue } from '@/domain/environment'
+import { useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { noWrite } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 
 import { noProject } from './project-messages'
@@ -52,27 +57,78 @@ function ChecklistRow({
   )
 }
 
+/** 쓰기 화면으로 가는 바로가기다. 막혔으면 이유를 가리키는 비활성 버튼으로 남는다. */
+function RowAction({ label, describedBy, children }: { label: string; describedBy?: string; children: ReactElement }) {
+  return describedBy ? (
+    <Button variant="outline" disabled aria-describedby={describedBy} className="ml-auto">
+      {label}
+    </Button>
+  ) : (
+    <Button asChild variant="outline" className="ml-auto">
+      {children}
+    </Button>
+  )
+}
+
+/** 프로젝트마다의 회차 목록으로 첫 회차를 만들었는지와 어디에 만들 수 있는지를 본다. */
+function useRounds(userId: string, projects: ProjectView[]) {
+  const queries = useQueries({ queries: projects.map((project) => roundList(userId, project.id, '')) })
+  const withCases = projects.flatMap((project, index) =>
+    project.tcCount > 0 ? [{ project, query: queries[index]! }] : [],
+  )
+  // 목록을 읽지 못한 프로젝트는 막지 않는다. 만들 수 있는지는 회차 만들기 화면이 다시 확인한다.
+  const writable =
+    withCases.find(({ query }) => query.data?.canWriteRounds) ?? withCases.find(({ query }) => !query.data)
+  return {
+    pending: queries.some((query) => query.isPending && query.errorUpdateCount === 0),
+    created: queries.some((query) => (query.data?.rounds.length ?? 0) > 0),
+    target: writable?.project,
+  }
+}
+
 export function StartChecklist({ user }: { user: CurrentUser }) {
   const query = useQuery(projectList(user.id))
-  if (query.isPending)
+  const projects = query.data ?? []
+  const rounds = useRounds(user.id, projects)
+  const { view, pending } = useEnvironment()
+  const { writeBlocked, describedBy: noticeId } = useServerConnection()
+  if (query.isPending || pending || rounds.pending)
     return (
       <section className="stack">
         <h1>홈</h1>
         <p role="status">시작 상태를 확인하는 중</p>
       </section>
     )
-  if (query.isError)
+  // 서버에 닿지 않는 동안에는 마지막으로 읽은 체크리스트를 둔다.
+  if (query.isError && !(query.data && isUnreachable(query.error)))
     return (
       <section className="stack">
         <h1>홈</h1>
         <p role="alert">{catalogError(query.error)}</p>
       </section>
     )
-  const projects = query.data
   const first = projects[0]
   const hasCase = projects.some((project) => project.tcCount > 0)
   const blocked = !first ? noProject(user.isAdmin) : !hasCase ? '먼저 TC를 하나 이상 준비하세요.' : null
-  const current = !first ? 0 : !hasCase ? 1 : 2
+  // 「실행 환경」 줄의 완료는 서버가 기록한 설정 완료만 본다.
+  const setup = !!view?.setupCompletedAt
+  const current = !first ? 0 : !hasCase ? 1 : !setup ? 2 : !rounds.created ? 3 : -1
+  // 선행 조건과 막는 이유는 끝나지 않은 줄에만 건다.
+  const environmentBlocked = setup ? null : blocked
+  // 상태를 읽지 못했으면 연결했는지 단정하지 않는다.
+  const none = view?.connection === 'none'
+  const environmentNote = environmentBlocked ?? (view ? setupNote(view) : unknownValue)
+  const connect = !setup && none
+  const environmentLabel = none ? '실행 환경 연결하기' : '실행 환경 열기'
+  const waiting =
+    setup || rounds.created
+      ? null
+      : !view
+        ? unknownValue
+        : view.connection === 'connected'
+          ? (setupNote(view) ?? unknownValue)
+          : 'PC 연결 필요'
+  const roundNote = blocked ?? waiting ?? (rounds.target ? null : noWrite)
   return (
     <section className="stack">
       <h1>홈</h1>
@@ -85,9 +141,9 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
           description={first ? projects.map((project) => project.name).join(', ') : noProject(user.isAdmin)}
           action={
             !first && user.isAdmin ? (
-              <Button asChild variant="outline" className="ml-auto">
+              <RowAction label="프로젝트 만들기" describedBy={noticeId}>
                 <Link to="/admin/projects/new">프로젝트 만들기</Link>
-              </Button>
+              </RowAction>
             ) : undefined
           }
         />
@@ -111,35 +167,47 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
           }
           action={
             first && !hasCase ? (
-              <Button asChild variant="outline" className="ml-auto">
+              <RowAction label="TC 만들기" describedBy={noticeId}>
                 <Link to="/tcs" search={{ project: first.key }}>
                   TC 만들기
                 </Link>
-              </Button>
+              </RowAction>
             ) : undefined
           }
         />
         <ChecklistRow
-          complete={false}
+          complete={setup}
           current={current === 2}
           title="실행 환경"
-          description={blocked ?? '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.'}
+          description={environmentNote ?? undefined}
           descriptionId="start-device"
           action={
-            <Button variant="outline" disabled aria-describedby="start-device" className="ml-auto">
-              실행 환경 연결하기
-            </Button>
+            <RowAction
+              label={environmentBlocked ? '실행 환경 연결하기' : environmentLabel}
+              describedBy={environmentBlocked ? 'start-device' : undefined}
+            >
+              {connect ? (
+                <Link to="/settings/help" hash="s-install">
+                  {environmentLabel}
+                </Link>
+              ) : (
+                <Link to="/environment">{environmentLabel}</Link>
+              )}
+            </RowAction>
           }
         />
         <ChecklistRow
-          complete={false}
+          complete={rounds.created}
+          current={current === 3}
           title="첫 회차"
-          description={blocked ?? '이 환경에서는 아직 회차를 만들 수 없습니다.'}
+          description={roundNote ?? undefined}
           descriptionId="start-round"
           action={
-            <Button variant="outline" disabled aria-describedby="start-round" className="ml-auto">
-              새 회차
-            </Button>
+            <RowAction label="새 회차" describedBy={roundNote ? 'start-round' : writeBlocked ? noticeId : undefined}>
+              <Link to="/rounds/new" search={{ project: rounds.target?.key }}>
+                새 회차
+              </Link>
+            </RowAction>
           }
         />
       </ol>

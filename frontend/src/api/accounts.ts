@@ -49,13 +49,22 @@ export class AccountError extends Error {
   readonly code: string
   readonly retryAfter: number
   readonly status: number
+  /** 서버가 계약의 오류 코드로 답했는지다. 코드 없는 응답은 서버 앞의 중계기가 만든 것일 수 있다. */
+  readonly answered: boolean
 
-  constructor(code: string, retryAfter: number, status = 0) {
+  constructor(code: string, retryAfter: number, status = 0, answered = true) {
     super(code)
     this.code = code
     this.retryAfter = retryAfter
     this.status = status
+    this.answered = answered
   }
+}
+
+/** 서버에 닿지 못한 실패다. 권한 거절처럼 서버가 답한 오류는 아니다. */
+export function isUnreachable(error: unknown) {
+  if (!error) return false
+  return !(error instanceof AccountError) || (!error.answered && error.status >= 500)
 }
 
 const accessDeniedCodes = new Set([
@@ -105,6 +114,7 @@ export async function consoleRequest<T>(
       error?.code ?? 'UNAVAILABLE',
       Number(response.headers.get('Retry-After')) || 0,
       response.status,
+      typeof error?.code === 'string',
     )
   }
 

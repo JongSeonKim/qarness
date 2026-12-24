@@ -9,8 +9,9 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { ContractError, CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
+import type { ContractError, CurrentUser, EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { environmentHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -67,6 +68,10 @@ const none: EnvironmentView = {
   profiles: [],
 }
 const server = setupServer(
+  environmentHandler,
+  http.get(endpoint('/projects/:projectId/execution-view'), () =>
+    HttpResponse.json<ExecutionView>({ screen: 'S4', rounds: [], canWriteRounds: true }),
+  ),
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
   http.get(endpoint('/me'), () => HttpResponse.json(person)),
 )
@@ -296,14 +301,14 @@ test('프로젝트와 TC가 있으면 TC 행은 완료로 표시하고 동작을
   expect(rows[1].textContent).toBe('TC')
   expectNoAction(rows[1])
   expectRow(rows[2], '실행 환경', '미완료')
-  expect(within(rows[2]).getByText('이 환경에서는 아직 실행 환경을 연결할 수 없습니다.', { exact: true })).toBeVisible()
-  expectRow(rows[3], '첫 회차', '미완료')
-  expect(within(rows[3]).getByText('이 환경에서는 아직 회차를 만들 수 없습니다.', { exact: true })).toBeVisible()
-  expectBlockedButtons(
-    rows,
-    '이 환경에서는 아직 실행 환경을 연결할 수 없습니다.',
-    '이 환경에서는 아직 회차를 만들 수 없습니다.',
+  expect(within(rows[2]).getByRole('link', { name: '실행 환경 연결하기' })).toHaveAttribute(
+    'href',
+    '/settings/help#s-install',
   )
+  expectRow(rows[3], '첫 회차', '미완료')
+  const create = within(rows[3]).getByRole('button', { name: '새 회차' })
+  expect(create).toBeDisabled()
+  expect(create).toHaveAccessibleDescription('PC 연결 필요')
 })
 
 test('두 번째 프로젝트에만 TC가 있으면 TC 행을 완료로 표시한다', async () => {

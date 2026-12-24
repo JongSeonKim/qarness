@@ -474,6 +474,8 @@ test('도움말 링크는 키보드 초점에서 이름 툴팁을 보인다', as
   await input.tab()
   expect(screen.getByRole('button', { name: '현재 위치 받은 일 · 화면 전환' })).toHaveFocus()
   await input.tab()
+  expect(screen.getByRole('link', { name: '실행 환경 · 연결 안 됨' })).toHaveFocus()
+  await input.tab()
   expect(help).toHaveFocus()
   expect(await screen.findByRole('tooltip')).toHaveTextContent('도움말')
 })
