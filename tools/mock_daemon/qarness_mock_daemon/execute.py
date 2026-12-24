@@ -1,11 +1,22 @@
 """What the mock says happened to a task it was allowed to start. The scene decides; no CLI runs."""
 
-import base64
+import hashlib
+import struct
+import zlib
 
 from dataclasses import dataclass
 from typing import Any
 
 from qarness_mock_daemon import constants
+
+_PNG_WIDTH = 1280
+_PNG_HEIGHT = 800
+_PNG_BAR_HEIGHT = 96
+_PNG_GRID_STEP = 160
+_PNG_LINE_WIDTH = 2
+_PNG_BACKGROUND = (246, 248, 250)
+_TEXT_RECORD_LINES = 60
+_MOCK_SECRET_PIECES = ('pass', 'word=', 'qwer', '1234')
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,11 +52,98 @@ def _step(step_id: str, status: str, observed: str, artifact_ids: list[str]) -> 
     }
 
 
-def _file_bytes(path: str, artifact_id: str) -> bytes:
-    if path.rsplit('.', 1)[-1].lower() == 'png':
-        return base64.b64decode(constants.MOCK_PNG_BASE64)
-    text = f'{constants.MOCK_PREFIX} {constants.MOCK_FILE_NOTICE}\n{artifact_id}\n'
-    return text.encode('utf-8')
+def _is_png(path: str) -> bool:
+    return path.rsplit('.', 1)[-1].lower() == 'png'
+
+
+def _accent_color(artifact_id: str) -> tuple[int, int, int]:
+    """Pick a stable, visibly colored accent for one artifact id."""
+    digest = hashlib.sha256(artifact_id.encode('utf-8')).digest()
+    hue = int.from_bytes(digest[:2], 'big') / 65536
+    saturation = 0.55 + digest[2] / 255 * 0.25
+    value = 0.55 + digest[3] / 255 * 0.25
+    sector = int(hue * 6)
+    fraction = hue * 6 - sector
+    lower = value * (1 - saturation)
+    falling = value * (1 - saturation * fraction)
+    rising = value * (1 - saturation * (1 - fraction))
+    red, green, blue = (
+        (value, rising, lower),
+        (falling, value, lower),
+        (lower, value, rising),
+        (lower, falling, value),
+        (rising, lower, value),
+        (value, lower, falling),
+    )[sector]
+    return round(red * 255), round(green * 255), round(blue * 255)
+
+
+def _blend(color: tuple[int, int, int], background: tuple[int, int, int], weight: float) -> tuple[int, int, int]:
+    return (
+        round(color[0] * weight + background[0] * (1 - weight)),
+        round(color[1] * weight + background[1] * (1 - weight)),
+        round(color[2] * weight + background[2] * (1 - weight)),
+    )
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+
+
+def _png_bytes(artifact_id: str) -> bytes:
+    accent = _accent_color(artifact_id)
+    soft = _blend(accent, _PNG_BACKGROUND, 0.35)
+    bar_row = bytes(accent) * _PNG_WIDTH
+    soft_bytes = bytes(soft)
+    plain = bytearray(bytes(_PNG_BACKGROUND) * _PNG_WIDTH)
+    for x in range(0, _PNG_WIDTH, _PNG_GRID_STEP):
+        plain[x * 3 : (x + _PNG_LINE_WIDTH) * 3] = soft_bytes * _PNG_LINE_WIDTH
+    plain_row = bytes(plain)
+    horizontal_row = soft_bytes * _PNG_WIDTH
+    zero_row = bytes(_PNG_WIDTH * 3)
+    raw = bytearray()
+    previous: bytes | None = None
+    for y in range(_PNG_HEIGHT):
+        if y < _PNG_BAR_HEIGHT:
+            row = bar_row
+        elif y == _PNG_BAR_HEIGHT or y % _PNG_GRID_STEP == 0:
+            row = horizontal_row
+        else:
+            row = plain_row
+        if row == previous:
+            raw.append(2)
+            raw.extend(zero_row)
+        else:
+            raw.append(0)
+            raw.extend(row)
+            previous = row
+    header = struct.pack('>IIBBBBB', _PNG_WIDTH, _PNG_HEIGHT, 8, 2, 0, 0, 0)
+    return (
+        bytes.fromhex('89504e470d0a1a0a')
+        + _png_chunk(b'IHDR', header)
+        + _png_chunk(b'IDAT', zlib.compress(raw, 6))
+        + _png_chunk(b'IEND', b'')
+    )
+
+
+def _text_bytes(artifact_id: str, *, secret: bool) -> bytes:
+    lines = [
+        f'{constants.MOCK_PREFIX} {constants.MOCK_FILE_NOTICE}',
+        artifact_id,
+        *(
+            f'{constants.MOCK_PREFIX} 기록 {number:02d} · 단계별 확인 내용을 차례로 남긴다'
+            for number in range(1, _TEXT_RECORD_LINES + 1)
+        ),
+    ]
+    if secret:
+        lines.append(f'{constants.MOCK_PREFIX} {"".join(_MOCK_SECRET_PIECES)}')
+    return ('\n'.join(lines) + '\n').encode('utf-8')
+
+
+def _file_bytes(path: str, artifact_id: str, *, secret: bool = False) -> bytes:
+    if _is_png(path):
+        return _png_bytes(artifact_id)
+    return _text_bytes(artifact_id, secret=secret)
 
 
 def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tuple[ArtifactFile, ...]]:
@@ -66,6 +164,7 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
 
     steps: list[dict[str, object]] = []
     files: list[ArtifactFile] = []
+    secret_written = False
     for index, step_id in enumerate(ids):
         status = statuses[index]
         artifact_ids: list[str] = []
@@ -81,7 +180,11 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
             if artifact_id not in paths:
                 continue
             artifact_ids.append(artifact_id)
-            files.append(ArtifactFile(artifact_id=artifact_id, data=_file_bytes(paths[artifact_id], artifact_id)))
+            path = paths[artifact_id]
+            secret = scene == 'file-secret' and not secret_written and not _is_png(path)
+            if secret:
+                secret_written = True
+            files.append(ArtifactFile(artifact_id=artifact_id, data=_file_bytes(path, artifact_id, secret=secret)))
         steps.append(_step(step_id, status, observed, artifact_ids))
     return {
         'format': 'qarness.exec-result/1',

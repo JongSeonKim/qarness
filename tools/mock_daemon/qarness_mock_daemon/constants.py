@@ -43,6 +43,7 @@ SCENES = (
     'model-unconfirmed',
     'model-mismatch',
     'file-missing',
+    'file-secret',
     'upload-cut',
     'resend',
 )
@@ -60,5 +61,4 @@ MOCK_PREFIX = '[모의]'
 CLI_ERROR_REASON = 'cli_error'
 MISMATCHED_MODEL = 'mock-other'
 MOCK_FILE_NOTICE = '모의 결과 · 실제 실행 아님'
-MOCK_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=='
 UPLOAD_CHUNK_BYTES = 16

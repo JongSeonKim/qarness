@@ -48,7 +48,7 @@ qarness-mock-daemon --version
   `termination=not_started`).
 - 허가받은 작업은 시작 시각을 담은 `running` 진행 보고를 보내고, 3초 뒤 장면이 정한 결과를
   `tasks.result`(`termination=confirmed`)로 보냅니다. 실제 CLI를 실행하지 않고, 명세에 적힌 자리마다
-  `[모의]`로 시작하는 글 파일과 작은 PNG 파일을 만들어 결과에 적은 뒤 결과가 수락되면 조각으로
+  `[모의]`로 시작하는 글 파일과 1280×800 PNG 파일을 만들어 결과에 적은 뒤 결과가 수락되면 조각으로
   나누어 보냅니다. 끝 보고는 서버가 답할 때까지 저장해 두고 다시 보냅니다.
 - 실행 중에 연결을 해제하면 점유와 Run이 그대로 남고, PC를 교체(`--replace`)하면 서버가 그 Run을
   끝내고 점유를 풉니다. 저장한 작업은 새 등록에서 쓰지 않습니다.
@@ -76,6 +76,7 @@ qarness-mock-daemon --version
   | `model-unconfirmed` | 실제 모델을 확인하지 못한 `PASS` 결과를 보고합니다. |
   | `model-mismatch` | 요청과 다른 모델(`mock-other`)을 관측했다고 보고합니다. |
   | `file-missing` | 결과에 적은 파일 하나를 만들지 못했다고 `artifacts.fail`로 알립니다. |
+  | `file-secret` | 첫 글 파일에 비밀값처럼 보이는 가짜 값을 넣어 그 파일이 격리되게 합니다. |
   | `upload-cut` | 첫 파일의 둘째 조각에서 끊고 새 `upload_id`로 처음부터 다시 보냅니다. |
   | `resend` | 끝 보고의 첫 응답을 버리고 같은 보고를 다시 보냅니다. |
 
