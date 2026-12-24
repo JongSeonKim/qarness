@@ -214,6 +214,9 @@ async def test_a_registered_file_is_stored_and_the_last_file_seals_and_judges(
     assert reviewed[0][3] == seal_hash
     new_signals = (await project_signals(isolated_db))[len(signals_before) :]
     assert sorted(new_signals) == ['round.changed', *(['run.changed'] * 2)]
+    assert (await finish_upload(person, given, 's1-1', upload_id='UP1'))['body']['state'] == 'complete'
+    async with isolated_db() as db:
+        assert await evidence_rows(db) == rows
 
 
 async def _close_assignment(factory: Factory, person: Person) -> None:
@@ -771,6 +774,9 @@ async def test_a_missing_file_can_be_failed_and_the_last_file_ends_the_run(
         assert next(row for row in rows if row['artifact_id'] == 's2-1')['state'] == 'declared'
     assert await run_state(isolated_db) == ('running', None, None, False)
     assert await seal_records(isolated_db) == [] and await review_attempts(isolated_db) == []
+    assert (await begin_upload(person, given, 's1-t', data, upload_id='UP2'))['error']['code'] == 'conflict'
+    repeated = await finish_upload(person, given, 's1-t', upload_id='UP1')
+    assert repeated['ok'] is True and repeated['body']['state'] == 'failed'
 
     png = file_data(given, 's2-1')
     registered = await upload_file(person, given, 's2-1', png, upload_id='UP2')
