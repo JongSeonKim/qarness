@@ -26,6 +26,23 @@ def load_fixture(name: str) -> dict[str, Any]:
 
 SAMPLES = load_fixture('registration-browser.json')['samples']
 DEVICE_SAMPLES = load_fixture('registration-device-code.json')['samples']
+_CLAIM_SAMPLE = next(
+    step['request']['body'] for step in load_fixture('task-start-recovery.json')['steps'] if step['id'] == 'claim-lost'
+)
+CLAIM_BODY_FIELDS = frozenset(_CLAIM_SAMPLE)
+
+
+def check_control_request(payload: dict[str, Any]) -> None:
+    """Reject a claim body with fields the contract's ClaimBody does not accept."""
+    if payload.get('op') != 'tasks.claim':
+        return
+    body = payload.get('body')
+    fields = frozenset(body) if isinstance(body, dict) else None
+    if fields != CLAIM_BODY_FIELDS:
+        raise AssertionError(
+            f'tasks.claim body fields {sorted(fields) if fields is not None else None} '
+            f'do not match {sorted(CLAIM_BODY_FIELDS)}'
+        )
 
 
 def _format_time(value: datetime) -> str:
@@ -35,6 +52,7 @@ def _format_time(value: datetime) -> str:
 
 def control_response(payload: dict[str, Any]) -> dict[str, Any]:  # ruff:ignore[complex-structure]
     """Build a contract response for one mock daemon control request."""
+    check_control_request(payload)
     op = payload['op']
     request_id = payload['request_id']
     device_id = payload['device_id']
@@ -215,6 +233,7 @@ class FakeController:
             self.control_headers.append({} if authorization is None else {'Authorization': authorization})
 
     def handle_control(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        check_control_request(payload)
         if self.control_handler is not None:
             return self.control_handler(payload)
         return 200, control_response(payload)

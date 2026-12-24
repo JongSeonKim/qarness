@@ -24,6 +24,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='qarness-mock-daemon',
         description='Mock daemon for the qarness PC control contract',
+        epilog='Scenes: ' + ', '.join(SCENES),
     )
     parser.add_argument('--version', action='version', version=CLI_VERSION)
     commands = parser.add_subparsers(dest='command', required=True)

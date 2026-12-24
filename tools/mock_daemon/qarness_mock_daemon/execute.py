@@ -205,3 +205,37 @@ def execute(job_spec: dict[str, Any], scene: str) -> Outcome:
         observed = constants.MISMATCHED_MODEL
     output, files = _result(job_spec, scene)
     return Outcome('succeeded', None, observed, output, files)
+
+
+def stopped(job_spec: dict[str, Any], *, confirmed: bool) -> Outcome:
+    """End a running task that was stopped, with only the first step and its files when confirmed."""
+    observed = job_spec['requested_model']
+    if not confirmed:
+        return Outcome('canceled', 'cancel', observed, {})
+    ids = [step['step_id'] for step in job_spec['input']['steps']]
+    paths = {item['artifact_id']: item['path'] for item in job_spec.get('artifacts', [])}
+    slots = {step['step_id']: list(step.get('artifact_ids', [])) for step in job_spec['input']['steps']}
+    steps: list[dict[str, object]] = []
+    files: list[ArtifactFile] = []
+    for index, step_id in enumerate(ids):
+        if index == 0:
+            artifact_ids = [artifact_id for artifact_id in slots[step_id] if artifact_id in paths]
+            files.extend(
+                ArtifactFile(artifact_id=artifact_id, data=_file_bytes(paths[artifact_id], artifact_id))
+                for artifact_id in artifact_ids
+            )
+            steps.append(_step(step_id, 'passed', _OBSERVED['passed'], artifact_ids))
+        else:
+            steps.append(_step(step_id, 'not_run', '중단되어 실행하지 않았다', []))
+    output: dict[str, object] = {
+        'format': 'qarness.exec-result/1',
+        'verdict': 'INCONCLUSIVE',
+        'summary': f'{constants.MOCK_PREFIX} 중단되어 첫 단계까지만 확인했다',
+        'steps': steps,
+    }
+    return Outcome('canceled', 'cancel', observed, output, tuple(files))
+
+
+def restarted(job_spec: dict[str, Any]) -> Outcome:
+    """Report the result of a task whose process ended without a known outcome."""
+    return Outcome('outcome_unknown', 'restarted', None, {})

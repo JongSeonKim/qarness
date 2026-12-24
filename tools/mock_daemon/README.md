@@ -38,8 +38,11 @@ qarness-mock-daemon --version
   요청의 순서로 이어 보냅니다. 자격은 요청 헤더로만 보내며,
   `accepted: false` 응답에도 연결을 유지합니다. 끊기면 물러섰다 다시 연결하고
   영구 오류에서는 멈춥니다.
-- 대조(`tasks.reconcile`)와 배정 요청(`tasks.claim`)은 연결 직후와 30초마다 보내고, 배정 요청은
-  작업이 끝날 때마다 다시 보냅니다. 가진 작업이 2개보다 적으면 `limit=1`, 아니면 `limit=0`입니다.
+- 대조(`tasks.reconcile`)는 WebSocket에서 30초마다, HTTPS에서 5초마다 보내고, 배정 요청(`tasks.claim`)은
+  연결 직후와 대조 뒤, 작업이 끝날 때마다 다시 보냅니다. 가진 작업이 2개보다 적으면 `limit=1`, 아니면
+  `limit=0`입니다.
+- 대조에는 종료 확인(`termination_updates`)을 함께 실을 수 있지만 배정 요청에는 `limit`·`held_task_ids`·`held`만
+  싣습니다.
   받은 배정은 상태 파일에 저장하고, 자리가 있으면 곧바로 시작 허가(`tasks.start`)를 요청합니다. 자리는
   PC에 2개, 제공자마다 1개이며, 자리가 없는 작업은 `pc_full`·`provider_full` 대기를
   `tasks.progress`로 알리고 자리가 나면 시작합니다.
@@ -50,6 +53,13 @@ qarness-mock-daemon --version
   `tasks.result`(`termination=confirmed`)로 보냅니다. 실제 CLI를 실행하지 않고, 명세에 적힌 자리마다
   `[모의]`로 시작하는 글 파일과 1280×800 PNG 파일을 만들어 결과에 적은 뒤 결과가 수락되면 조각으로
   나누어 보냅니다. 끝 보고는 서버가 답할 때까지 저장해 두고 다시 보냅니다.
+- 열린 WebSocket으로 `tasks.cancel`을 받으면 `received:true`로 답하고, 대조의 `cancel_requested`도
+  같은 취소로 처리합니다. 허가 전 작업은 `canceled/not_started`로, 실행 중 작업은 `stopping`을
+  보고한 뒤 2초 뒤에 결과를 보냅니다. 이미 끝난 작업은 `already_terminal`로 답하며 같은 취소를
+  두 번 처리하지 않습니다.
+- `resolved=true`를 받은 작업은 보유 목록에서 빠지지만 자리는 유지되고, 60초 뒤
+  `termination_updates`를 보낸 뒤 자리를 비웁니다. 보유 작업과 보내지 못한 결과, 종료 확인은
+  다시 시작해도 남아 있습니다.
 - 실행 중에 연결을 해제하면 점유와 Run이 그대로 남고, PC를 교체(`--replace`)하면 서버가 그 Run을
   끝내고 점유를 풉니다. 저장한 작업은 새 등록에서 쓰지 않습니다.
 - 상태는 `~/.qarness-mock-daemon/{profile}/state.json`, 장면은 같은 폴더의 `scene`
@@ -79,6 +89,9 @@ qarness-mock-daemon --version
   | `file-secret` | 첫 글 파일에 비밀값처럼 보이는 가짜 값을 넣어 그 파일이 격리되게 합니다. |
   | `upload-cut` | 첫 파일의 둘째 조각에서 끊고 새 `upload_id`로 처음부터 다시 보냅니다. |
   | `resend` | 끝 보고의 첫 응답을 버리고 같은 보고를 다시 보냅니다. |
+  | `slow` | 작업을 3분 동안 실행합니다. 중단하면 첫 단계 결과와 파일만 담은 `canceled/confirmed`를 보고합니다. |
+  | `stop-unconfirmed` | 작업을 3분 동안 실행합니다. 중단하면 `canceled/unconfirmed`를 보고하고 60초 뒤 `termination_updates`를 보냅니다. |
+  | `crash` | 작업을 시작하고 10초 뒤 새 세션을 열어 `outcome_unknown/unconfirmed`를 보고합니다. 정리되기 전에는 종료를 확인하지 않습니다. |
 
 - `artifacts.finish`가 `unavailable`로 답하면 같은 요청을 1·2·4·8·16·30초 간격으로 다시
   보내고, `failed`로 답한 파일은 다시 보내지 않습니다.

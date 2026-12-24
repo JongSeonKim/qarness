@@ -2,7 +2,7 @@ import struct
 import unittest
 import zlib
 
-from qarness_mock_daemon.execute import execute
+from qarness_mock_daemon.execute import execute, restarted, stopped
 
 _JOB_SPEC = {
     'requested_model': 'mock-exec',
@@ -73,6 +73,26 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual(normal.reason, secret.reason)
         self.assertEqual(normal.observed_model, secret.observed_model)
         self.assertEqual(normal.output, secret.output)
+
+    def test_stopped_confirmed_reports_only_the_first_step_and_its_files(self) -> None:
+        """Keep the first step's evidence and mark the rest not run when a stop is confirmed."""
+        outcome = stopped(_JOB_SPEC, confirmed=True)
+        steps = outcome.output['steps']
+
+        self.assertEqual(
+            (outcome.state, outcome.reason, outcome.model_source), ('canceled', 'cancel', 'provider_event')
+        )
+        self.assertEqual([step['status'] for step in steps], ['passed', 'not_run'])
+        self.assertEqual([step['artifact_ids'] for step in steps], [['s1-1', 's1-2', 's1-t'], []])
+        self.assertEqual([item.artifact_id for item in outcome.files], ['s1-1', 's1-2', 's1-t'])
+        self.assertEqual(outcome.output['verdict'], 'INCONCLUSIVE')
+
+    def test_stopped_unconfirmed_has_no_output_or_files(self) -> None:
+        outcome = stopped(_JOB_SPEC, confirmed=False)
+
+        self.assertEqual((outcome.state, outcome.reason, outcome.output, outcome.files), ('canceled', 'cancel', {}, ()))
+        self.assertEqual(outcome.model_source, 'provider_event')
+        self.assertEqual(restarted(_JOB_SPEC).state, 'outcome_unknown')
 
 
 if __name__ == '__main__':
