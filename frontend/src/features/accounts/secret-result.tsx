@@ -2,7 +2,6 @@ import { X } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { Button } from '@/ui/button'
-import { Checkbox } from '@/ui/checkbox'
 import { DialogBody, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 
 import type { useSecretResult } from './use-secret-result'
@@ -28,7 +27,7 @@ export function SecretResult({
   afterCopy?: ReactNode
   children: ReactNode
 }) {
-  const { acknowledged, acknowledgement, acknowledgementId, onCheckedChange, copy, copyStatus, closeHint } = state
+  const { copy, copyStatus } = state
   return (
     <>
       <DialogHeader>
@@ -51,6 +50,7 @@ export function SecretResult({
         <Button
           variant="outline"
           type="button"
+          autoFocus
           className="self-start"
           onClick={() => void copy(value, copiedMessage, copyErrorMessage)}
         >
@@ -60,26 +60,10 @@ export function SecretResult({
           {copyStatus}
         </p>
         {afterCopy}
-        <div className="flex items-center gap-2">
-          <Checkbox
-            ref={acknowledgement}
-            id={acknowledgementId}
-            checked={acknowledged}
-            onCheckedChange={onCheckedChange}
-          />
-          <label htmlFor={acknowledgementId} className="cursor-pointer text-sm leading-5 font-normal">
-            복사했거나 전달했습니다
-          </label>
-        </div>
-        <p role="status" className={closeHint ? undefined : 'sr-only'}>
-          {closeHint}
-        </p>
       </DialogBody>
       <DialogFooter>
         <DialogClose asChild>
-          <Button type="button" disabled={!acknowledged}>
-            닫기
-          </Button>
+          <Button type="button">닫기</Button>
         </DialogClose>
       </DialogFooter>
     </>
