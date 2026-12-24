@@ -88,7 +88,7 @@ async def _save(
 
 async def _current_pc(
     db: AsyncSession, owner_id: UUID, body: schema.CurrentPc, *, now: datetime
-) -> tuple[user_daemon.EnvironmentFacts, judgement.Surroundings]:
+) -> judgement.Surroundings:
     """Require that the screen's PC is still the registered one and is connected."""
     facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
     device = facts.device
@@ -98,7 +98,7 @@ async def _current_pc(
         raise ContractFailureError('UPDATE_REQUIRED')
     if device.connection != 'connected':
         raise ContractFailureError('NOT_CONNECTED')
-    return facts, environment.surroundings_of(facts, now=now)
+    return environment.surroundings_of(facts, now=now)
 
 
 def _require_offered(surroundings: judgement.Surroundings, value: schema.BuiltinSettings, kind: str) -> None:
@@ -120,7 +120,7 @@ async def create_profile(
     factory: SessionFactory, request: SettingsRequest, body: schema.CreateProfile
 ) -> schema.ProfileSaved:
     async def apply(db: AsyncSession, owner_id: UUID, now: datetime) -> dict[str, object]:
-        _, surroundings = await _current_pc(db, owner_id, body, now=now)
+        surroundings = await _current_pc(db, owner_id, body, now=now)
         value = body.value
         await user_daemon.lock_provider_setting(db, owner_id, value.provider)
         _require_offered(surroundings, value, 'custom')
@@ -149,7 +149,7 @@ async def update_profile(
         # A profile's kind never changes, so the payload's shape is judged before anything is locked.
         if ((await _own_profile(db, owner_id, profile_id)).kind == 'custom') != (added is not None):
             raise ContractFailureError('INVALID_PAYLOAD')
-        _, surroundings = await _current_pc(db, owner_id, body, now=now)
+        surroundings = await _current_pc(db, owner_id, body, now=now)
         await user_daemon.lock_provider_setting(db, owner_id, value.provider)
         profile = await _own_profile(db, owner_id, profile_id, lock=True)
         if profile.revision != body.expected_revision:

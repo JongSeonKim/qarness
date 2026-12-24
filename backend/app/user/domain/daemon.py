@@ -138,6 +138,11 @@ class ProviderSetting:
     revision: int
     enabled: bool
 
+    @classmethod
+    def unsaved(cls, provider: str) -> ProviderSetting:
+        """A provider never saved is on at revision 0."""
+        return cls(provider=provider, revision=0, enabled=True)
+
 
 @dataclass(frozen=True, slots=True)
 class CurrentDevice:

@@ -1378,10 +1378,10 @@ async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
 
 
 async def lock_provider_setting(db: AsyncSession, owner_id: UUID, provider: str) -> daemon_domain.ProviderSetting:
-    """Lock the owner's switch for one provider; a provider never saved is on at revision 0."""
+    """Lock the owner's switch for one provider."""
     row = await daemon_crud.read_provider_policy(db, owner_id, provider, lock=True)
     if row is None:
-        return daemon_domain.ProviderSetting(provider=provider, revision=0, enabled=True)
+        return daemon_domain.ProviderSetting.unsaved(provider)
     return daemon_domain.ProviderSetting(provider=provider, revision=row.revision, enabled=row.enabled)
 
 

@@ -252,15 +252,21 @@ PairingCancelWrite = Annotated[AuthorizedWrite[None], Depends(_cancel_pairing)]
 DeviceCodeWrite = Annotated[AuthorizedWrite[DeviceCode], Depends(_enter_device_code)]
 
 
+async def _authorize_keyed[Body](
+    request: Request, factory: CurrentSessionFactory, body: Body, idempotency_key: str
+) -> AuthorizedWrite[tuple[Body, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key))
+
+
 async def _create_profile(
     request: Request,
     factory: CurrentSessionFactory,
     body: CreateProfile,
     idempotency_key: Annotated[str, Header()],
 ) -> AuthorizedWrite[tuple[CreateProfile, str]]:
-    if not idempotency_key.strip():
-        raise ContractFailureError('INVALID_PAYLOAD')
-    return await authorize_write(request, factory, (body, idempotency_key))
+    return await _authorize_keyed(request, factory, body, idempotency_key)
 
 
 async def _update_profile(
@@ -270,9 +276,7 @@ async def _update_profile(
     body: UpdateProfile,
     idempotency_key: Annotated[str, Header()],
 ) -> AuthorizedWrite[tuple[UpdateProfile, str]]:
-    if not idempotency_key.strip():
-        raise ContractFailureError('INVALID_PAYLOAD')
-    return await authorize_write(request, factory, (body, idempotency_key))
+    return await _authorize_keyed(request, factory, body, idempotency_key)
 
 
 async def _archive_profile(
@@ -282,9 +286,7 @@ async def _archive_profile(
     body: ArchiveProfile,
     idempotency_key: Annotated[str, Header()],
 ) -> AuthorizedWrite[tuple[ArchiveProfile, str]]:
-    if not idempotency_key.strip():
-        raise ContractFailureError('INVALID_PAYLOAD')
-    return await authorize_write(request, factory, (body, idempotency_key))
+    return await _authorize_keyed(request, factory, body, idempotency_key)
 
 
 async def _change_provider(
@@ -294,9 +296,7 @@ async def _change_provider(
     body: ProviderChange,
     idempotency_key: Annotated[str, Header()],
 ) -> AuthorizedWrite[tuple[ProviderChange, str]]:
-    if not idempotency_key.strip():
-        raise ContractFailureError('INVALID_PAYLOAD')
-    return await authorize_write(request, factory, (body, idempotency_key))
+    return await _authorize_keyed(request, factory, body, idempotency_key)
 
 
 CreateProfileWrite = Annotated[AuthorizedWrite[tuple[CreateProfile, str]], Depends(_create_profile)]

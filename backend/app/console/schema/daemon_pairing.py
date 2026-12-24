@@ -5,19 +5,12 @@ from pydantic import Field, StringConstraints, model_validator
 
 from backend.app.console.schema import WireModel, WireOutput
 from backend.app.console.schema.timestamps import UtcOutput  # ruff:ignore[typing-only-first-party-import]
+from backend.common.daemon_contract import CALLBACK_URI_PATTERN, USER_CODE_PATTERN
 
 Name = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S')]
 HostValue = Annotated[str, StringConstraints(pattern=r'\S')]
 DeviceId = Annotated[str, StringConstraints(min_length=1, max_length=256)]
-ActionUri = Annotated[
-    str,
-    StringConstraints(
-        pattern=(
-            r'^http://127\.0\.0\.1:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|'
-            r'65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/callback$'
-        )
-    ),
-]
+ActionUri = Annotated[str, StringConstraints(pattern=CALLBACK_URI_PATTERN)]
 Count = Annotated[int, Field(ge=0)]
 
 
@@ -26,10 +19,7 @@ class Approval(WireModel):
 
 
 class DeviceCode(WireModel):
-    user_code: Annotated[
-        str,
-        StringConstraints(pattern=r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$'),
-    ]
+    user_code: Annotated[str, StringConstraints(pattern=USER_CODE_PATTERN)]
 
 
 class PairingRef(WireOutput):
