@@ -18,10 +18,10 @@ export interface EnvironmentStore {
   /** 마지막으로 읽어 온 시각이다. 읽은 적이 없으면 0이다. */
   asOf: number
   retry: () => void
-  /** 다른 탭에서 계정이 바뀌었을 수 있다. 세션을 다시 읽어 지금 계정의 ID를 돌려준다. */
+  /** 다른 탭에서 계정이 바뀌었을 수 있다. 세션을 다시 읽어 지금 계정의 ID를 돌려준다. 읽지 못하면 던진다. */
   reloadSession: () => Promise<string | null>
-  /** 방금 저장한 프로필이다. 다음에 읽기에 성공할 때까지 `view`에 이 값을 보인다. */
-  remember: (profile: SavedProfile) => void
+  /** 저장을 보내기 전에 부른다. 돌려받은 함수에 저장한 프로필을 넘기면 `view`가 저장 전 값일 때 그 값을 보인다. */
+  beforeSave: () => (saved: SavedProfile) => void
 }
 
 export const EnvironmentContext = createContext<EnvironmentStore | null>(null)

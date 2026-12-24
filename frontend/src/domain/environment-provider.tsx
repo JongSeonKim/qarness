@@ -16,14 +16,18 @@ const isOnline = () => onlineManager.isOnline()
 
 interface Written {
   profile: SavedProfile
-  /** 저장할 때 읽어 둔 값의 시각이다. */
-  readAt: number
+  /** 저장을 보낼 때 목록에 없던 프로필은 이 시각에 읽은 값에 없어도 보인다. 있던 프로필은 null이다. */
+  unlistedAt: number | null
 }
 
-function withWritten(view: EnvironmentView, written: Written[]): EnvironmentView {
+function withWritten(view: EnvironmentView, written: Written[], readAt: number): EnvironmentView {
   if (written.length === 0) return view
   const profiles = new Map(view.profiles.map((profile) => [profile.profileId, profile]))
-  for (const { profile } of written) profiles.set(profile.profileId, profile)
+  for (const { profile, unlistedAt } of written) {
+    // 읽은 리비전이 더 낮으면 저장 전 값이다. 있던 프로필이 목록에서 빠졌으면 지워진 것이다.
+    const read = profiles.get(profile.profileId)
+    if (read ? read.revision < profile.revision : unlistedAt === readAt) profiles.set(profile.profileId, profile)
+  }
   return { ...view, profiles: [...profiles.values()] }
 }
 
@@ -101,21 +105,20 @@ export function EnvironmentProvider({
   const unavailable = error instanceof AccountError && error.code === 'UNAVAILABLE' && error.answered
   const hidden = unavailable || isAccessBlockedQuery(client, options.queryKey)
 
-  // 저장은 됐는데 다시 읽지 못했으면 읽어 둔 값이 저장 전 것이다. 그 뒤에 읽기에 성공하면 서버 값만 쓴다.
+  // 저장은 됐는데 다시 읽지 못했으면 읽어 둔 값이 저장 전 것일 수 있다.
   const [written, setWritten] = useState<Written[]>([])
-  function remember(profile: SavedProfile) {
-    const readAt = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
-    setWritten((current) => [
-      ...current.filter((item) => item.readAt === readAt && item.profile.profileId !== profile.profileId),
-      { profile, readAt },
-    ])
+  function beforeSave() {
+    const listed = new Set(client.getQueryData(options.queryKey)?.profiles.map((profile) => profile.profileId))
+    return (profile: SavedProfile) => {
+      const readAt = client.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0
+      const unlistedAt = listed.has(profile.profileId) ? null : readAt
+      setWritten((current) => [
+        ...current.filter((item) => item.profile.profileId !== profile.profileId),
+        { profile, unlistedAt },
+      ])
+    }
   }
-  const view =
-    query.data &&
-    withWritten(
-      query.data,
-      written.filter((item) => item.readAt === query.dataUpdatedAt),
-    )
+  const view = query.data && withWritten(query.data, written, query.dataUpdatedAt)
 
   async function retry() {
     if (retrying || answered) return
@@ -140,7 +143,7 @@ export function EnvironmentProvider({
         asOf: query.dataUpdatedAt,
         retry: () => void retry(),
         reloadSession,
-        remember,
+        beforeSave,
       }}
     >
       {children}

@@ -4,11 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { toast } from 'sonner'
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type {
   ContractError,
@@ -517,4 +517,84 @@ test('로그인 상태를 모르면 저장한 모델을 「현재 사용 불가�
   const panel = await sheet('결제 재현 편집')
 
   expect(panel.getByRole('combobox', { name: '모델' })).toHaveTextContent(/^mock-exec$/)
+})
+
+test.each([
+  {
+    meanwhile: '더 저장한 것이면',
+    profiles: [...connected.profiles.slice(0, 2), custom({ name: '다른 탭 이름' }, 3)],
+    listed: ['다른 탭 이름'],
+  },
+  { meanwhile: '지운 것이면', profiles: connected.profiles.slice(0, 2), listed: [] },
+  { meanwhile: '저장 전 것이면', profiles: connected.profiles, listed: ['내 이름'] },
+])('저장의 답을 받기 전에 읽은 값이 $meanwhile 그 뒤에 다시 읽지 못해도 목록이 맞다', async ({ profiles, listed }) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  let answer: (() => void) | undefined
+  server.use(
+    http.put(endpoint('/me/daemon/profiles/:id'), async () => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
+      return HttpResponse.json<ProfileSaved>({ profileId: ids.custom, revision: 2 })
+    }),
+  )
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const name = panel.getByRole('textbox', { name: '프로필 이름' })
+  await input.clear(name)
+  await input.type(name, '내 이름')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(answer).toBeDefined())
+
+  view = { ...connected, profiles }
+  const before = reads
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  await waitFor(() => expect(reads).toBeGreaterThan(before))
+  answer!()
+  expect(await screen.findByText('저장했습니다.')).toBeInTheDocument()
+
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  const table = within(screen.getByRole('table', { name: '내 Agent 프로필' }))
+  const names = ['결제 재현', '내 이름', '다른 탭 이름']
+  expect(names.filter((item) => table.queryByRole('link', { name: `${item} 편집` }))).toEqual(listed)
+})
+
+test('삭제를 확인하는 사이 다른 곳에서 지워지고 서버가 끊기면 시트의 끊김 안내가 읽힌다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  await input.type(panel.getByRole('textbox', { name: /사용 시점/ }), ' 추가')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  await sheet('결제 재현 프로필을 삭제할까요?')
+
+  view = { ...connected, profiles: connected.profiles.slice(0, 2) }
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
+  server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
+  await act(() => vi.advanceTimersByTimeAsync(15_000))
+
+  const notice = await within(screen.getByRole('dialog')).findByText(/서버 연결 끊김/)
+  expect(notice.closest('[role="status"]')).not.toBeNull()
+})
+
+test('저장이 거절된 뒤 세션 확인에 답이 없으면 시간을 정해 두고 그만 기다려 닫을 수 있게 한다', async () => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const short = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(50))
+  onTestFinished(() => short.mockRestore())
+  saves(() => {
+    server.use(http.get(endpoint('/me'), () => delay('infinite')))
+    return HttpResponse.json<ContractError>(
+      { code: 'FORBIDDEN', reason: 'FORBIDDEN', retryable: false },
+      { status: 403 },
+    )
+  })
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const before = reads
+  await input.click(panel.getByRole('button', { name: '저장' }))
+
+  expect(await panel.findByRole('alert')).toHaveTextContent(/확인하지 못했습니다/)
+  expect(panel.getByRole('button', { name: '닫기' })).toHaveAttribute('aria-disabled', 'false')
+  // 어느 계정인지 모르므로 환경을 다시 읽지 않는다.
+  expect(reads).toBe(before)
 })

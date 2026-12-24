@@ -110,7 +110,7 @@ export function ProfileEditor({
   route: ReturnType<typeof useSheetRoute>
   onSaved: (profileId: string) => void
 }) {
-  const { disconnected, remember } = useEnvironment()
+  const { disconnected, beforeSave } = useEnvironment()
   const { send, reread, stale } = useSettingsWrite()
   const id = useId()
   const formId = `${id}-form`
@@ -313,6 +313,7 @@ export function ProfileEditor({
     setFailure(null)
     setNameError(null)
     try {
+      const remember = beforeSave()
       const saved = await send([profile?.profileId ?? null, target, base.revision, value], (key) =>
         profile
           ? updateProfile(profile.profileId, { ...target, expectedRevision: base.revision, value }, key)
@@ -418,18 +419,13 @@ export function ProfileEditor({
   const modelText = values.model && !chosen ? `${values.model}${missingSuffix}` : values.model
   const efforts: (Effort | null)[] = chosen ? [...(chosen.defaultEffort ? [null] : []), ...chosen.efforts] : []
   const current = gone ? undefined : profile
+  const confirming = deleting !== null && current !== undefined
   const savedValue = current?.value
   const report = gone ? { text: '삭제됐거나 접근할 수 없는 프로필입니다.', conflict: false } : failure
 
   return (
     <>
-      <SheetHead
-        icon={SlidersHorizontalIcon}
-        title={title}
-        locked={saving}
-        covered={deleting !== null}
-        onClose={close}
-      />
+      <SheetHead icon={SlidersHorizontalIcon} title={title} locked={saving} covered={confirming} onClose={close} />
       <SheetBody>
         {profile && (
           <p ref={status} tabIndex={-1} role="status" className={note}>
@@ -646,10 +642,7 @@ export function ProfileEditor({
         </Button>
       </SheetFooter>
       <LeaveGuard dirty={dirty} onStay={route.stay} />
-      <Dialog
-        open={deleting !== null && current !== undefined}
-        onOpenChange={(next) => !next && !sending.current && setDeleting(null)}
-      >
+      <Dialog open={confirming} onOpenChange={(next) => !next && !sending.current && setDeleting(null)}>
         {deleting && current && (
           <DialogContent
             aria-describedby={undefined}

@@ -21,30 +21,29 @@ function clearAccountCaches(client: QueryClient) {
   client.getMutationCache().clear()
 }
 
-const sessionQuery = queryOptions<SessionData>({
-  queryKey: sessionKey,
-  queryFn: async ({ signal, client }) => {
-    const previous = client.getQueryData<SessionData>(sessionKey)
-    try {
-      return { state: 'full', user: await me(signal) }
-    } catch (error) {
-      if (error instanceof AccountError) {
-        if (error.code === 'SESSION_EXPIRED') {
-          if (signal.aborted) throw error
-          clearAccountCaches(client)
-          return {
-            state: previous?.state === 'restricted' || previous?.state === 'expired' ? 'expired' : 'anonymous',
-          }
-        }
-        if (error.code === 'PASSWORD_CHANGE_REQUIRED') {
-          return { state: previous?.state === 'expired' ? 'expired' : 'restricted' }
-        }
+/** 쓰기를 거절당한 뒤의 확인은 이 시간 안에 답이 없으면 서버에 닿지 않는 것으로 본다. */
+const confirmTimeout = 10_000
+
+async function readSession({ signal, client }: { signal: AbortSignal; client: QueryClient }): Promise<SessionData> {
+  const previous = client.getQueryData<SessionData>(sessionKey)
+  try {
+    return { state: 'full', user: await me(signal) }
+  } catch (error) {
+    if (error instanceof AccountError) {
+      if (error.code === 'SESSION_EXPIRED') {
+        if (signal.aborted) throw error
+        clearAccountCaches(client)
+        return { state: previous?.state === 'restricted' || previous?.state === 'expired' ? 'expired' : 'anonymous' }
       }
-      throw error
+      if (error.code === 'PASSWORD_CHANGE_REQUIRED') {
+        return { state: previous?.state === 'expired' ? 'expired' : 'restricted' }
+      }
     }
-  },
-  retry: false,
-})
+    throw error
+  }
+}
+
+const sessionQuery = queryOptions<SessionData>({ queryKey: sessionKey, queryFn: readSession, retry: false })
 
 export function useSession(enabled = true) {
   const client = useQueryClient()
@@ -57,6 +56,18 @@ export function useSession(enabled = true) {
   async function reload() {
     await client.invalidateQueries({ queryKey: sessionQuery.queryKey })
   }
+  /** 지금 계정의 ID를 다시 확인한다. `reload`와 달리 읽지 못하면 던진다. */
+  async function confirmUserId() {
+    // 먼저 보낸 조회에는 시간 제한이 없어 그 답을 기다리지 않는다.
+    await client.cancelQueries({ queryKey: sessionQuery.queryKey })
+    await client.fetchQuery({
+      ...sessionQuery,
+      queryFn: ({ signal }) =>
+        readSession({ signal: AbortSignal.any([signal, AbortSignal.timeout(confirmTimeout)]), client }),
+      staleTime: 0,
+    })
+    return currentSessionUserId(client)
+  }
   async function expire() {
     const cancelled = client.cancelQueries()
     clearAccountCaches(client)
@@ -67,5 +78,5 @@ export function useSession(enabled = true) {
     await logout()
     await refresh()
   }
-  return { query: session, refresh, reload, expire, signOut }
+  return { query: session, refresh, reload, confirmUserId, expire, signOut }
 }

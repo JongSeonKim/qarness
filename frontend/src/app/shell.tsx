@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
@@ -31,7 +30,7 @@ import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { EnvironmentChip } from '@/app/environment-chip'
 import { ProjectProvider } from '@/app/project'
 import { useProject } from '@/app/project-context'
-import { currentSessionUserId, useSession } from '@/app/session'
+import { useSession } from '@/app/session'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { EnvironmentProvider } from '@/domain/environment-provider'
 import { noProject } from '@/features/catalog/project-messages'
@@ -342,8 +341,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
 }
 
 export function Shell({ user, pathname }: { user: CurrentUser; pathname: string }) {
-  const { signOut, reload } = useSession()
-  const client = useQueryClient()
+  const { signOut, reload, confirmUserId } = useSession()
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
 
@@ -353,11 +351,6 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
   const allMenuItems = [...groups, adminGroup].flatMap((group) => group.items)
   const active = allMenuItems.find((item) => isCurrent(pathname, item.to))
   const locationLabel = active?.label ?? (help ? '도움말' : '')
-
-  async function reloadUserId() {
-    await reload()
-    return currentSessionUserId(client)
-  }
 
   async function endSession() {
     if (logoutPending) return
@@ -374,7 +367,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
 
   return (
     <ProjectProvider key={user.id} user={user}>
-      <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={reloadUserId}>
+      <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={confirmUserId}>
         <SidebarProvider>
           <TooltipProvider>
             <div className="bg-sidebar flex h-dvh w-full overflow-hidden">
