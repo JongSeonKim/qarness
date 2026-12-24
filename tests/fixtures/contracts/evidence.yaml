@@ -1,0 +1,100 @@
+# qarness-bmad 4a63d2fa0a86fa61c034bd09bf75329da8a75de7 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# 비밀값과 증거 파일의 검사 표. 파일 판정의 마지막 열은 finish의 응답이다.
+# 비밀값 검사. [종류. 없으면 null, 입력 조각, 가린 글. null이면 입력 그대로]
+# 조각은 이어 붙인다. {s, n}은 s를 n번 되풀이한다. 실제 키처럼 보이는 글을 파일에 남기지 않으려고 나눴다.
+secret_texts:
+  - [private_key, ['키: -----BEG', 'IN RSA PRIV', "ATE KEY-----\n", {s: Ab3, n: 9}, "\n-----E", 'ND RSA PRIV', "ATE KEY-----\n끝"], "키: [가림]\n끝"]
+  - [private_key, ['-----BEG', 'IN PRIV', "ATE KEY-----\n", {s: Ab3, n: 9}], '[가림]']  # 끝이 잘렸다.
+  - [null, ['-----BEG', 'IN PUBLIC KEY-----'], null]
+  - [auth_header, ['Authorization: Bea', 'rer ', {s: xY, n: 6}], 'Authorization: Bearer [가림]']
+  - [auth_header, ['"authorization":"Ba', 'sic ', {s: xY, n: 6}, '="'], '"authorization":"Basic [가림]"']
+  - [auth_header, ['요청에 Bea', 'rer ', {s: xY7, n: 8}, '를 붙였다'], '요청에 Bearer [가림]를 붙였다']  # 기기 자격처럼 접두사가 없는 값
+  - [null, ['Authorization: Bearer ***'], null]
+  - [null, ['Authorization: Bearer <token>'], null]
+  - [null, ['Bearer authentication-is-required-here'], null]
+  - [cookie, ['Set-Cookie: sid=', 'abc123', '; Path=/; HttpOnly'], 'Set-Cookie: sid=[가림]; Path=/; HttpOnly']
+  - [cookie, ['Cookie: theme=***; sid=', 'abc123', "; lang=ko\n다음 줄"], "Cookie: theme=***; sid=[가림]\n다음 줄"]
+  - [null, ['Set-Cookie: sid=***; Path=/'], null]
+  - [null, ['Set-Cookie: sid=; Max-Age=0'], null]
+  - [null, ['Set-Cookie: sid=<session>; Path=/'], null]
+  - [null, ['Cookie: 없음'], null]
+  - [url_password, ['postgres://app:', 'qwer', '@db.example.org/x'], 'postgres://app:[가림]@db.example.org/x']
+  - [null, ['https://example.org:8443/a@b'], null]
+  - [null, ['https://app:***@example.org/'], null]
+  - [known_token, ['AK', 'IA', {s: Q7, n: 8}, '을 썼다'], '[가림]을 썼다']
+  - [known_token, ['gh', 'p_', {s: aB3, n: 12}], '[가림]']
+  - [known_token, ['github', '_pat_', {s: aB3, n: 8}], '[가림]']
+  - [known_token, ['xo', 'xb-', {s: '12', n: 6}], '[가림]']
+  - [known_token, ['s', 'k-ant-', {s: aB3, n: 8}], '[가림]']
+  - [known_token, ['qw', 'a_', {s: aB3k, n: 11}], '[가림]']
+  - [null, ['sk-loading-indicator-wrapper-2'], null]  # CSS 이름
+  - [null, ['AK', 'IA', '1234'], null]
+  - [jwt, ['값 e', 'yJ', {s: hb, n: 5}, '.e', 'yJ', {s: zd, n: 5}, '.', {s: Q-, n: 6}], '값 [가림]']
+  - [named_secret, ['pass', 'word=', 'qwer', '1234'], 'password=[가림]']
+  - [named_secret, ['비밀번호: ', 'qwer', '1234', '를 입력했다'], '비밀번호: [가림]를 입력했다']
+  - [named_secret, ['pass', 'word: ', '4821', '07'], 'password: [가림]']
+  - [named_secret, ['{"access', 'Token":"', {s: aB3, n: 4}, '","n":1}'], '{"accessToken":"[가림]","n":1}']
+  - [named_secret, ['{\"api', '_key\": \"', {s: aB3, n: 4}, '\"}'], '{\"api_key\": \"[가림]\"}']  # 글 안에 다시 넣은 JSON
+  - [named_secret, ['https://example.org/?to', 'ken=', {s: aB3, n: 4}, '&page=2'], 'https://example.org/?token=[가림]&page=2']
+  - [named_secret, ['pass', 'word=', 'qwer1', ' to', 'ken=', {s: aB3, n: 4}], 'password=[가림] token=[가림]']
+  - [cookie, ['pass', 'word=', 'qwer1', "\nCookie: sid=", 'abc123'], "password=[가림]\nCookie: sid=[가림]"]  # 사유는 앞의 종류다.
+  - [auth_header, ['Authorization: Bea', 'rer e', 'yJ', {s: hb, n: 5}, '.e', 'yJ', {s: zd, n: 5}, '.', {s: Q-, n: 6}], 'Authorization: Bearer [가림]']  # 겹친 구간은 하나다.
+  - [null, ['password=***'], null]
+  - [null, ['password: [가림]'], null]
+  - [null, ['password=${DB_PASSWORD_1}'], null]
+  - [null, ['비밀번호: 8~20자로 입력하세요'], null]
+  - [null, ['password: required'], null]
+  - [null, ['PWD=/home/user1'], null]
+  - [null, ['"token": null, "max_tokens": 4096'], null]
+  - [null, ['토큰: 발급하지 않음'], null]
+  - [null, ['주문 a1b2c3d4e5f60718293a4b5c6d7e8f90의 상태가 CANCELED다.'], null]  # 무작위 문자열은 추정하지 않는다.
+  - [null, [''], null]
+# 파일 검사. [형식, 내용, 정리된 상태, 사유, finish의 응답]. 바이트 수는 begin과 같다.
+# png는 1x1 그림에 meta의 청크를 넣어 만들고 damage를 적용한다. hex는 바이트, 나머지는 조각이다.
+evidence_files:
+  - [png, {png: {}}, registered, null, complete]
+  - [png, {png: {meta: [[tEXt, Software, [screenshot]]]}}, registered, null, complete]
+  - [png, {png: {meta: [[tEXt, Comment, ['pass', 'word=', 'qwer', '1234']]]}}, quarantined, named_secret, complete]
+  - [png, {png: {meta: [[tEXt, password, ['qwer', '1234']]]}}, quarantined, named_secret, complete]  # 이름과 값이 나뉘어 있다.
+  - [png, {png: {meta: [[zTXt, Comment, ['Cookie: sid=', 'abc123']]]}}, quarantined, cookie, complete]
+  - [png, {png: {meta: [[iTXt, Comment, ['비밀번호: ', 'qwer', '1234']]]}}, quarantined, named_secret, complete]
+  - [png, {png: {meta: [[iTXtz, Comment, ['비밀번호: ', 'qwer', '1234']]]}}, quarantined, named_secret, complete]  # 압축한 iTXt
+  - [png, {png: {meta: [[eXIf, null, ['MM', 'AK', 'IA', {s: Q7, n: 8}]]]}}, registered, null, complete]  # 앞에 글자가 붙어 토큰의 형태가 아니다.
+  - [png, {png: {meta: [[eXIf, null, ['MM ', 'AK', 'IA', {s: Q7, n: 8}]]]}}, quarantined, known_token, complete]
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048577}]]]}}, quarantined, unchecked, complete]
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048576}]]]}}, registered, null, complete]
+  - [png, {png: {meta: [[tEXt, password, ['qwer', '1234']], [zTXt, Comment, [{s: a, n: 1048577}]]]}}, quarantined, unchecked, complete]
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048577}]]], damage: tail}}, missing, png_damaged, failed]
+  - [png, {hex: ''}, missing, empty, failed]
+  - [png, [mock-png], missing, not_png, failed]
+  - [png, {hex: ffd8ffe000104a464946}, missing, not_png, failed]  # JPEG
+  - [png, {hex: 89504e470d0a1a0a}, missing, png_damaged, failed]  # 서명만 있다.
+  - [png, {png: {damage: cut_tail}}, missing, png_damaged, failed]
+  - [png, {png: {damage: no_iend}}, missing, png_damaged, failed]
+  - [png, {png: {damage: no_idat}}, missing, png_damaged, failed]
+  - [png, {png: {damage: bad_crc}}, missing, png_damaged, failed]
+  - [png, {png: {damage: zero_width}}, missing, png_damaged, failed]
+  - [png, {png: {damage: ihdr_not_first}}, missing, png_damaged, failed]
+  - [png, {png: {damage: bad_ztxt}}, missing, png_damaged, failed]
+  - [png, {png: {damage: tail}}, missing, png_damaged, failed]  # IEND 뒤에 바이트가 있다.
+  - [png, {png: {meta: [[tEXt, password, ['qwer', '1234']]], damage: bad_crc}}, missing, png_damaged, failed]  # 형식을 먼저 본다.
+  - [txt, [재고가 1 늘었다.], registered, null, complete]
+  - [txt, {hex: efbbbf6f6b}, registered, null, complete]  # BOM
+  - [txt, [' '], registered, null, complete]
+  - [txt, {hex: ''}, missing, empty, failed]
+  - [txt, {hex: b0a1b3aa}, missing, not_text, failed]  # EUC-KR
+  - [txt, {hex: 6f6b006f6b}, missing, not_text, failed]  # NUL
+  - [txt, ["HTTP/1.1 200 OK\nSet-Cookie: sid=", 'abc123', "\n\n본문"], quarantined, cookie, complete]
+  - [txt, ["HTTP/1.1 200 OK\nSet-Cookie: sid=***\n\n본문"], registered, null, complete]
+  - [txt, {png: {}}, missing, not_text, failed]
+# [begin의 size_bytes, 받은 바이트 수, 결과]. check면 위 표로 검사한다.
+evidence_sizes:
+  - [12, 12, check]
+  - [12, 11, conflict]
+  - [12, 0, conflict]
+  - [0, 0, check]
+# [artifacts.fail의 reason, 저장하는 사유]
+pc_fail_reasons:
+  - [file_missing, file_missing]
+  - ['파일을 읽지 못했다: /Users/a/out.png', reported_by_pc]
+  - [File-Missing, reported_by_pc]

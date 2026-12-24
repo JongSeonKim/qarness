@@ -4,7 +4,7 @@ import asyncio
 import json
 
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -62,6 +62,12 @@ type Factory = async_sessionmaker[AsyncSession]
 
 _STARTED = '2026-12-23T01:00:30.000Z'
 _SECRET = 'hunter2'
+_SECRET_PIECES = ('qwer', '1234')
+
+
+def _secret() -> str:
+    """Build a synthetic secret from pieces, so no key-shaped literal sits in this file."""
+    return ''.join(_SECRET_PIECES)
 
 
 async def _granted(person: Person, project: UUID) -> tuple[World, dict[str, Any]]:
@@ -213,6 +219,111 @@ async def test_a_verdict_is_recorded_once_with_its_steps_model_seal_and_first_re
     assert (await _start(person, given, request_id='start'))['error']['code'] == 'stale_dispatch'
 
 
+async def test_agent_text_is_masked_before_storing_and_a_resend_gets_the_same_answer(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Mask the agent's summary, observation and evidence issues everywhere while keeping the raw digest."""
+    world, given = await _granted(person, project)
+    secret = _secret()
+    output = _output(
+        _step('1', observed=f'password={secret}'),
+        _step('2', observed='seen 2'),
+        summary=f'비밀번호: {secret}',
+        evidence_issues=[f'token={secret}'],
+    )
+    report = _ran(given, output=output)
+    logged: list[str] = []
+    sink = logger.add(logged.append, level='DEBUG')
+    try:
+        first = await _send(person, 'tasks.result', report, request_id='report')
+        again = await _send(person, 'tasks.result', report, request_id='report')
+        plain = await _send(person, 'tasks.result', report)
+    finally:
+        logger.remove(sink)
+
+    assert first['ok'] is True, first
+    assert again == first
+    assert plain['body'] == first['body']
+    async with isolated_db() as db:
+        offer = (await db.scalars(select(dispatch_model.Assignment))).one()
+        run = (await db.scalars(select(run_model.Run))).one()
+        steps = list(await db.scalars(select(run_model.RunStep).order_by(run_model.RunStep.step_id)))
+        audited = [
+            json.dumps(row.details, ensure_ascii=False) + str(row.reason_code)
+            for row in await db.scalars(select(Audit))
+        ]
+    stored = [
+        json.dumps(offer.result, ensure_ascii=False),
+        json.dumps([run.verdict, run.reason], ensure_ascii=False),
+        json.dumps([row.result for row in steps], ensure_ascii=False),
+    ]
+    assert secret not in ''.join(stored) + ''.join(audited) + ''.join(logged)
+    offer_result = cast('dict[str, Any]', offer.result)
+    assert offer_result['output']['summary'] == '비밀번호: [가림]'
+    assert offer_result['output']['evidence_issues'] == ['token=[가림]']
+    assert run.reason == '비밀번호: [가림]'
+    results = [cast('dict[str, Any]', row.result) for row in steps]
+    assert [result['observation'] for result in results] == ['password=[가림]', 'seen 2']
+
+    for params in (
+        {'screen': 'S6', 'roundId': world.round_id},
+        {'screen': 'S7', 'roundId': world.round_id, 'runId': given['attempt_id']},
+    ):
+        shown = await person.client.get(
+            f'{API}/projects/{project}/execution-view', headers=person.headers, params=params
+        )
+        assert shown.status_code == 200, shown.text
+        assert secret not in shown.text
+        if params['screen'] == 'S7':
+            detail = shown.json()['detail']
+            assert detail['verdictReason'] == '비밀번호: [가림]'
+            assert [step.get('observation') for step in detail['steps']] == ['password=[가림]', 'seen 2']
+
+
+async def test_a_secret_observed_model_is_masked_in_storage_and_the_run_view(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Judge the model on its raw value, and store and show only the masked one."""
+    world, given = await _granted(person, project)
+    secret = _secret()
+    observed = f'password={secret}'
+
+    await _send(person, 'tasks.result', _ran(given, observed_model=observed))
+
+    assert await _observations(isolated_db) == [('mock', 1, 'password=[가림]', 'provider_event')]
+    assert await _run(isolated_db) == ('aborted', None, None, True)
+    assert await _closures(isolated_db) == [('model_mismatch', None, None)]
+    shown = await person.client.get(
+        f'{API}/projects/{project}/execution-view',
+        headers=person.headers,
+        params={'screen': 'S7', 'roundId': world.round_id, 'runId': given['attempt_id']},
+    )
+    assert shown.status_code == 200, shown.text
+    assert secret not in shown.text
+    assert shown.json()['detail']['observations'][0]['observedModel'] == 'password=[가림]'
+
+
+async def test_a_deeply_nested_result_is_accepted_and_stored_without_recursion_failures(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Accept and store an output nested past the recursion limit, and end it as an invalid output."""
+    _, given = await _granted(person, project)
+    secret = _secret()
+    nested: object = f'password={secret}'
+    for _ in range(600):
+        nested = {'level': nested}
+
+    answer = await _send(person, 'tasks.result', _ran(given, output=cast('dict[str, Any]', nested)))
+
+    assert answer['ok'] is True, answer
+    assert await _run(isolated_db) == ('aborted', None, None, True)
+    assert await _closures(isolated_db) == [('output_invalid', None, None)]
+    assert await _steps(isolated_db) == [None, None]
+    stored = json.dumps((await _offer(isolated_db)).result, ensure_ascii=False)
+    assert 'password=[가림]' in stored
+    assert secret not in stored
+
+
 _INVALID_OUTPUTS: dict[str, dict[str, Any]] = {
     'empty': {},
     'missing-step': _output(_step('1')),
@@ -298,9 +409,10 @@ async def test_work_that_ended_in_an_error_has_a_cause_and_no_verdict(
     ('observed', 'source', 'cause', 'recorded'),
     [
         ('another-model', 'provider_event', 'model_mismatch', ('another-model', 'provider_event')),
+        ('   ', 'provider_event', None, (None, 'unknown')),
         (None, 'unconfirmed', None, (None, 'unknown')),
     ],
-    ids=['mismatch', 'unconfirmed'],
+    ids=['mismatch', 'blank', 'unconfirmed'],
 )
 async def test_the_model_is_only_what_the_cli_reported(
     person: Person,

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, cast
 from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.crud import launches as launches_crud
 from backend.app.execution.crud import results as results_crud
-from backend.app.execution.domain import job_spec
+from backend.app.execution.domain import evidence, job_spec
 from backend.app.execution.domain import results as rules
 from backend.app.execution.domain.results import Output as Output  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.results import Step as Step
@@ -101,6 +101,9 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     # What another CLI made is not a result of the assigned one: neither its output nor the model it names is used.
     foreign = report.producer not in (spec['provider'], 'daemon')
     observed_model = None if foreign else report.observed_model
+    if observed_model is not None and not observed_model.strip():
+        observed_model = None
+    stored_model = evidence.mask_text(observed_model) if observed_model is not None else None
     steps = await _check_output(db, ran, spec, None if foreign else report.output)
     await results_crud.insert_observation(
         db,
@@ -108,7 +111,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
             launch_id=ran.launch_id,
             cli_version=ran.cli_version,
             applied_revision=_applied_revision(report.applied_config_version, ran.profile_id),
-            observed_model=observed_model,
+            observed_model=stored_model,
             source='unknown' if observed_model is None else 'provider_event',
         ),
     )
@@ -120,7 +123,11 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
             db,
             ran.run_id,
             step.step_id,
-            {'outcome': step.status, told: step.observed, 'evidenceKinds': list(step.evidence_kinds)},
+            {
+                'outcome': step.status,
+                told: evidence.mask_text(step.observed),
+                'evidenceKinds': list(step.evidence_kinds),
+            },
         )
         files.extend(
             result_model.Artifact(
@@ -156,6 +163,6 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
         db, result_model.Seal(launch_id=ran.launch_id, manifest_hash=seal_hash, items=items, sealed_at=now)
     )
     version = await results_crud.record_verdict(
-        db, ran.run_id, verdict=report.output.verdict, reason=report.output.summary, now=now
+        db, ran.run_id, verdict=report.output.verdict, reason=evidence.mask_text(report.output.summary), now=now
     )
     return Taken(version, ended=True, judged=Judged(ran.run_id, ran.requester_id, seal_hash))
