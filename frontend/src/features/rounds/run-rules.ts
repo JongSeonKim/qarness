@@ -4,10 +4,15 @@ import type { EnvironmentView, ProfileRef, RoundViewCase, SavedProfile, UnsetPro
 import {
   effortName,
   type EnvironmentLink,
+  helpLink,
   isolationIssue,
+  noSignal,
+  profilesLink,
   providerLabels,
   type ProviderName,
+  providersLink,
   unknownValue,
+  waitingForPc,
 } from '@/domain/environment'
 
 export type Profile = SavedProfile | UnsetProfile
@@ -15,7 +20,6 @@ export type Profile = SavedProfile | UnsetProfile
 /** 「TC 실행 기본」을 고른 선택지의 값이다. 서버에는 null로 보낸다. */
 export const builtinValue = 'default'
 
-export const noChange = '회차를 변경할 권한이 없습니다.'
 export const frozenNotice = '그사이 회차가 확정되어 실행하지 않았습니다.'
 /** 다시 읽으면 새 프로필 값을 보게 되는 거절이다. */
 export const profileRefusals = new Set(['PROFILE_CHANGED', 'PROFILE_UNAVAILABLE', 'PROFILE_REQUIRED'])
@@ -51,7 +55,7 @@ export interface RunBlock {
   profile: boolean
 }
 
-export function profileName(profile: Profile) {
+function profileName(profile: Profile) {
   return profile.kind === 'custom' ? profile.value.name : builtinName
 }
 
@@ -92,7 +96,6 @@ export function usable(profile: Profile) {
   return !reason || !profileReasons.has(reason)
 }
 
-const help = (hash: string, label = '도움말 보기'): EnvironmentLink => ({ to: 'help', hash, label })
 const environmentBlock = (code: string, text: string, link: EnvironmentLink): RunBlock => ({
   code,
   text,
@@ -104,29 +107,27 @@ const environmentBlock = (code: string, text: string, link: EnvironmentLink): Ru
 export function connectionBlock(view: EnvironmentView): RunBlock | null {
   switch (view.connection) {
     case 'none':
-      return environmentBlock('NOT_CONNECTED', '연결된 PC가 없습니다.', help('s-install', '설치 안내'))
+      return environmentBlock('NOT_CONNECTED', '연결된 PC가 없습니다.', helpLink('s-install', '설치 안내'))
     case 'unconfirmed':
       return view.pendingPairing
-        ? environmentBlock(
-            'NOT_READY',
-            `${view.deviceName ?? 'PC'}의 연결을 기다리고 있습니다. PC에서 실행 환경을 켜면 자동으로 연결됩니다.`,
-            help('reconnect-device'),
-          )
-        : environmentBlock('NOT_READY', 'PC 연결 상태를 확인하는 중이라 실행할 수 없습니다.', help('unconfirmed'))
+        ? environmentBlock('NOT_READY', waitingForPc(view), helpLink('reconnect-device'))
+        : environmentBlock('NOT_READY', 'PC 연결 상태를 확인하는 중이라 실행할 수 없습니다.', helpLink('unconfirmed'))
     case 'offline':
-      return environmentBlock('NOT_CONNECTED', 'PC가 오프라인이라 실행할 수 없습니다.', help('offline'))
+      return environmentBlock('NOT_CONNECTED', 'PC가 오프라인이라 실행할 수 없습니다.', helpLink('offline'))
     case 'reconnect_required':
       return environmentBlock(
         'NOT_CONNECTED',
-        view.reconnectReason === 'no_first_hello'
-          ? 'PC의 신호가 없어 실행할 수 없습니다.'
-          : '사용할 PC에서 다시 로그인하세요.',
-        help('reconnect-device'),
+        noSignal(view) ? 'PC의 신호가 없어 실행할 수 없습니다.' : '사용할 PC에서 다시 로그인하세요.',
+        helpLink('reconnect-device'),
       )
     case 'disconnected':
-      return environmentBlock('NOT_CONNECTED', '사용할 PC에서 새로 연결하세요.', help('s-install', '설치 안내'))
+      return environmentBlock('NOT_CONNECTED', '사용할 PC에서 새로 연결하세요.', helpLink('s-install', '설치 안내'))
     case 'update_required':
-      return environmentBlock('UPDATE_REQUIRED', '업데이트가 필요해 새로 실행할 수 없습니다.', help('update-required'))
+      return environmentBlock(
+        'UPDATE_REQUIRED',
+        '업데이트가 필요해 새로 실행할 수 없습니다.',
+        helpLink('update-required'),
+      )
     case 'connected': {
       const issue = isolationIssue(view)
       if (!issue) return null
@@ -163,7 +164,7 @@ export interface RejectedProfile {
   reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh' | null
 }
 
-export function rejectedProfile(profile: Profile & { value: NonNullable<Profile['value']> }): RejectedProfile {
+function rejectedProfile(profile: Profile & { value: NonNullable<Profile['value']> }): RejectedProfile {
   const { provider, model, reasoningEffort } = profile.value
   return { profileId: profile.profileId, name: profileName(profile), provider, model, reasoningEffort }
 }
@@ -172,8 +173,8 @@ export function rejectedProfile(profile: Profile & { value: NonNullable<Profile[
 function profileReason(code: string, profile: RejectedProfile): { text: string; link: EnvironmentLink | null } | null {
   const { name, model, provider, profileId } = profile
   const who = `${name}의 프로바이더(${providerLabels[provider]})`
-  const providers: EnvironmentLink = { to: 'providers', label: '프로바이더 열기', provider }
-  const profiles: EnvironmentLink = { to: 'profiles', label: 'Agent 프로필 열기', profile: profileId }
+  const providers = providersLink(provider)
+  const profiles = profilesLink(profileId)
   switch (code) {
     case 'PROVIDER_DISABLED':
       return { text: `${who} 사용이 꺼져 있습니다.`, link: providers }
@@ -207,7 +208,7 @@ export function profileBlock(view: EnvironmentView, choice: string | null): RunB
     return {
       code: 'PROFILE_REQUIRED',
       text: 'TC 실행 기본 모델을 아직 고르지 않았습니다.',
-      link: { to: 'profiles', label: 'Agent 프로필 열기', profile: profile.profileId },
+      link: profilesLink(profile.profileId),
       profile: true,
     }
   }
@@ -217,7 +218,7 @@ export function profileBlock(view: EnvironmentView, choice: string | null): RunB
     return {
       code: 'NOT_READY',
       text: `${profileName(profile)}의 지원 상태를 확인하는 중입니다.`,
-      link: help('tc-unknown'),
+      link: helpLink('tc-unknown'),
       profile: true,
     }
   }
@@ -230,7 +231,9 @@ export function runBlock(view: EnvironmentView, choice: string | null, accountTa
   return accountBlock(accountTargets) ?? connectionBlock(view) ?? profileBlock(view, choice)
 }
 
-/** 사유 뒤에 붙이는 다음 행동이다. 고를 수 있는 다른 프로필이 있어야 한다. */
+export const otherProfileHint = ' 「내 회차 프로필」에서 다른 프로필을 고르세요.'
+
+/** `otherProfileHint`를 붙일 수 있는지다. 고를 수 있는 다른 프로필이 있어야 한다. */
 export function hasOtherProfile(view: EnvironmentView, choice: string | null) {
   const current = chosenProfile(view, choice)?.profileId
   return runProfiles(view).some((profile) => profile.profileId !== current && usable(profile))

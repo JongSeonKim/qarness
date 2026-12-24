@@ -15,12 +15,13 @@ import type {
   RoundView,
   RunAbortCause,
   RunDetail,
-  SavedProfile,
   Step,
 } from '@/api/schema.gen'
 import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
+import { builtinProfile as builtin, runAttempt as attempt, runDetail, runRound, runTc as tc } from '@/test/runs'
 
 const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
@@ -30,28 +31,6 @@ afterEach(() => {
   localStorage.clear()
 })
 
-const builtin: SavedProfile = {
-  profileId: 'aaaaaaaa-0000-4000-8000-000000000001',
-  kind: 'tc_default',
-  revision: 1,
-  value: { name: 'TC 실행 기본', provider: 'claude', model: 'opus', reasoningEffort: 'high', memo: '' },
-  tcExecution: { state: 'ready', reason: null },
-}
-
-const attempt = (over: Partial<Attempt> = {}): Attempt => ({
-  runId: 'dddddddd-0000-4000-8000-000000000001',
-  attemptNo: 1,
-  status: 'waiting',
-  verdict: null,
-  abortCause: null,
-  requesterId: user.id,
-  requesterName: user.email,
-  stepDone: 0,
-  stepTotal: 1,
-  startedAt: null,
-  version: 1,
-  ...over,
-})
 const aborted = (abortCause: RunAbortCause, over: Partial<Attempt> = {}) =>
   attempt({ status: 'aborted', abortCause, ...over })
 const second = (over: Partial<Attempt> = {}) =>
@@ -75,58 +54,18 @@ const seen = (over: Partial<Observation> = {}): Observation => ({
 })
 
 function detailOf(shown: Attempt, over: Partial<RunDetail> = {}): RunDetail {
-  return {
+  return runDetail({
     attempt: shown,
     tcRevision: 2,
-    profiles: {
-      tc: {
-        profileId: builtin.profileId,
-        kind: 'tc_default',
-        revision: 1,
-        name: 'TC 실행 기본',
-        provider: 'claude',
-        requestedModel: 'opus',
-        reasoningEffort: 'high',
-      },
-      review: null,
-    },
-    reviewProfiles: [],
     steps: [{ stepId: '1', position: 1, title: '첫 단계', evidence: [] }],
-    observations: [],
-    exitUnconfirmed: false,
-    deviceName: null,
-    launchId: null,
     daemonConnection: shown.status === 'waiting' || shown.status === 'running' ? 'connected' : 'none',
-    lastSeenAt: null,
-    activeStepId: null,
-    cleanupAllowed: false,
-    cleanupDeniedReason: null,
-    pendingEvidence: 0,
-    evidenceRecovery: 'idle',
     ...(shown.abortCause ? { abortCause: shown.abortCause } : {}),
     ...over,
-  }
+  })
 }
 
-const tc = { tcId: item.id, tcKey: 'QA-001', name: '로그인 검사' }
-const round = (attempts: Attempt[], phase: RoundView['phase'] = 'in_progress'): RoundView => ({
-  roundNo: 12,
-  roundId: project.id,
-  assignees: [{ userId: user.id, email: user.email }],
-  assigneeVersion: 1,
-  myProfiles: { tc: null, review: null },
-  createdByEmail: user.email,
-  name: '배포',
-  phase,
-  tcCount: 1,
-  version: 1,
-  sutUrls: { web: 'https://example.org' },
-  sutVersion: 'v1',
-  createdAt: item.updatedAt,
-  lastActivityAt: item.updatedAt,
-  accountTargets: [],
-  cases: [{ ...tc, attempts }],
-})
+const round = (attempts: Attempt[], phase: RoundView['phase'] = 'in_progress'): RoundView =>
+  runRound({ phase, cases: [{ ...tc, attempts }] })
 
 /** 서버가 지금 답하는 시도들이다. 시험이 바꿔 가며 쓴다. */
 function serve(
@@ -731,8 +670,6 @@ const withFiles = (...files: Step['evidence']): Partial<RunDetail> => ({
 })
 const originals = '*/api/v1/console/runs/:runId/evidence/:evidenceId'
 const text = (body: string) => new HttpResponse(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-const refused = (status: number, code: ContractError['code']) =>
-  HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status })
 const viewer = () => screen.findByRole('dialog')
 
 describe('증거 창', () => {
@@ -812,7 +749,7 @@ describe('증거 창', () => {
     expect(screen.getByRole('region', { name: '실행 상세' })).toBeVisible()
   })
 
-  test('5초마다 다시 읽어 값이 바뀌어도 연 창을 두고 파일을 다시 받지 않는다', async () => {
+  test('다시 읽어 값이 바뀌어도 연 창을 두고 파일을 다시 받지 않는다', async () => {
     const state = serve([recorded()], { ...withFiles(evidence('log')), verdictReason: '처음 이유' })
     let reads = 0
     server.use(
@@ -842,7 +779,7 @@ describe('증거 창', () => {
     server.use(
       http.get(originals, async () => {
         if (retried) await held.waitForRelease()
-        return refused(503, 'STORAGE_UNAVAILABLE')
+        return refusal('STORAGE_UNAVAILABLE', 503)
       }),
     )
     const page = show(address + '&tab=evidence')
@@ -866,8 +803,8 @@ describe('증거 창', () => {
     serve([recorded()], { ...withFiles(evidence('log')), verdictReason: '지워질 이유' })
     server.use(
       http.get(originals, () => {
-        server.use(http.get(path + '/execution-view', () => refused(status, code)))
-        return refused(status, code)
+        server.use(http.get(path + '/execution-view', () => refusal(code, status)))
+        return refusal(code, status)
       }),
     )
     const page = show(address + '&tab=evidence')
@@ -903,10 +840,10 @@ test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회
   let failed = 0
   server.use(
     http.get(path + '/execution-view', ({ request }) => {
-      if (new URL(request.url).searchParams.get('screen') === 'S7') return refused(403, 'FORBIDDEN')
+      if (new URL(request.url).searchParams.get('screen') === 'S7') return refusal('FORBIDDEN', 403)
       if (readable) return undefined
       failed += 1
-      return refused(503, 'UNAVAILABLE')
+      return refusal('UNAVAILABLE', 503)
     }),
   )
   refocus()

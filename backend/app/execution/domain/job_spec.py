@@ -4,7 +4,7 @@ import json
 
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -93,6 +93,12 @@ class Agent:
     effort: str
     profile_id: str
     revision: int
+
+
+def declared_paths(spec: dict[str, object]) -> dict[str, str]:
+    """The path of each file the specification gave a place, by artifact ID."""
+    entries = cast('list[dict[str, object]]', spec.get('artifacts', []))
+    return {str(entry['artifact_id']): str(entry['path']) for entry in entries}
 
 
 def exec_spec(

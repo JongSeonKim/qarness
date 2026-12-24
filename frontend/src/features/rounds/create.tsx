@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { createRound, options, roundKey, uncertain } from '@/api/rounds'
+import { createRound, options, refusedResend, roundKey, uncertain } from '@/api/rounds'
 import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { unknownValue } from '@/domain/environment'
@@ -16,21 +16,20 @@ import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CreateRunDialog } from './create-run-dialog'
 import { Picker } from './picker'
-import { Reason } from './run-parts'
-import { rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
+import { ProfileOptions, Reason } from './run-parts'
+import { newRunRequest, rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
 import {
   builtinValue,
   chosenProfile,
   connectionBlock,
   hasOtherProfile,
+  otherProfileHint,
   profileBlock,
-  profileSummary,
-  runProfiles,
   type SeenProfile,
-  usable,
   waitSentence,
 } from './run-rules'
 import { Failure, Loading, Refusal, type Scope } from './screen'
@@ -81,13 +80,7 @@ function RoundForm({
 }: Props & { data: RoundOptions; failed: boolean; refresh: () => Promise<unknown> }) {
   const navigate = useNavigate()
   const client = useQueryClient()
-  const active = useRef(false)
-  useLayoutEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
+  const active = useMountedRef()
   const [previous, setPrevious] = useState(data)
   const [removed, setRemoved] = useState<string[]>([])
   const [retryWrite, setRetryWrite] = useState<Create | null>(null)
@@ -197,18 +190,14 @@ function RoundForm({
   }
   /** 회차를 만든 화면에서 결과를 기다리지 않고 보낸다. 회차 상세가 결과를 이어받는다. */
   function requestRun(created: RoundCreated, run: RunIntent) {
-    const request = {
+    const request = newRunRequest({
       roundId: created.roundId,
       projectId: project.id,
-      key: crypto.randomUUID(),
-      body: {
-        expectedProfiles: { tc: run.seen.ref },
-        items: run.tcIds.map((tcId) => ({ tcId, itemKey: crypto.randomUUID(), expectedAttemptNo: 0 })),
-      },
+      seen: run.seen,
+      items: run.tcIds.map((tcId) => ({ tcId, expectedAttemptNo: 0 })),
       tcKeys: Object.fromEntries(data.cases.map((tc) => [tc.tcId, tc.tcKey])),
-      profile: run.seen.rejected,
       accountTargets: data.accountTargets,
-    }
+    })
     updateRunState(client, user, created.roundId, { selected: run.tcIds })
     void sendAndPresent(client, user, request)
   }
@@ -233,7 +222,7 @@ function RoundForm({
       })
     } catch (error) {
       if (!active.current || tabUser() !== user) return
-      if (retryWrite && error instanceof AccountError && [401, 403, 429].includes(error.status)) {
+      if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)
         if (error.status === 403) await refresh()
       } else if (!(error instanceof AccountError) || uncertain(error)) {
@@ -288,7 +277,7 @@ function RoundForm({
       )
     } else if (fault) {
       runHeld = true
-      const next = others ? ' 「내 회차 프로필」에서 다른 프로필을 고르세요.' : ' 회차만 먼저 만들 수 있습니다.'
+      const next = others ? otherProfileHint : ' 회차만 먼저 만들 수 있습니다.'
       runReason = <Reason text={fault.text + next} link={fault.link} />
     } else if (!cases.length) {
       runHeld = true
@@ -554,15 +543,7 @@ function RoundForm({
                       삭제된 프로필
                     </SelectItem>
                   )}
-                  {runProfiles(view).map((item) => {
-                    const value = item.kind === 'tc_default' ? builtinValue : item.profileId
-                    return (
-                      <SelectItem key={value} value={value} disabled={!usable(item) && value !== profile}>
-                        {profileSummary(item)}
-                        {!usable(item) && ' · 사용할 수 없음'}
-                      </SelectItem>
-                    )
-                  })}
+                  <ProfileOptions view={view} selected={profile} />
                 </SelectContent>
               </Select>
             </SelectField>

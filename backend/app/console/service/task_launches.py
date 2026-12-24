@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-def _key(named: tuple[str, str, int]) -> launches.Key | None:
+def offer_key(named: tuple[str, str, int]) -> launches.Key | None:
     """The server's names for what the PC calls task, attempt and dispatch generation, if they can be its own."""
     task_id, attempt_id, dispatch_gen = named
     try:
@@ -56,7 +56,7 @@ async def start(
     now: datetime,
 ) -> launches.StartOutcome:
     """Allow or refuse one start, judging the requester again, and signal what changed."""
-    key = _key(named)
+    key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
     permitted, projects = await task_claims.requester_access(db, owner_id)
@@ -87,7 +87,7 @@ async def report_progress(
     now: datetime,
 ) -> launches.ProgressOutcome:
     """Apply one progress report, and signal what changed."""
-    key = _key(named)
+    key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
     outcome, changes = await launches.report_progress(db, owner_id, generation, key, report)
@@ -108,7 +108,7 @@ async def take_end(
 
     A verdict and the first review of it are committed together.
     """
-    key = _key(named)
+    key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
     outcome, changes, judged = await launches.take_end(db, owner_id, generation, key, report, now=now)
@@ -127,7 +127,7 @@ async def reconcile(
     held_ids: Collection[str],
 ) -> tuple[list[Held], list[Missing]]:
     """What was decided about what the PC holds, and what it was offered and does not hold."""
-    keys = [key for item in named if (key := _key(item)) is not None]
+    keys = [key for item in named if (key := offer_key(item)) is not None]
     held = await launches.reconcile(db, owner_id, generation, keys)
     return held, await launches.missing(db, owner_id, generation, held=held_ids)
 

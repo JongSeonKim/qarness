@@ -14,8 +14,8 @@ from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.crud import launches as launches_crud
 from backend.app.execution.domain import evidence
 from backend.app.execution.domain import launch as rules
+from backend.app.execution.domain.runs import OPEN_STATUSES
 from backend.app.execution.model import dispatch as dispatch_model
-from backend.app.execution.model import runs as run_model
 from backend.app.execution.service import results, rounds
 from backend.app.execution.service.dispatch import RunChange
 
@@ -117,7 +117,7 @@ class _Ended:
     project_id: UUID
 
 
-async def _bump_rounds(
+async def bump_rounds(
     db: AsyncSession, owner_id: UUID, found: Collection[tuple[UUID, UUID]], now: datetime
 ) -> list[RoundChange]:
     """Raise the version of each round once, in ID order; ``found`` holds round and project IDs."""
@@ -133,11 +133,10 @@ async def _end_runs(db: AsyncSession, owner_id: UUID, ended: Sequence[_Ended], *
     """Abort runs on behalf of the PC or the server, under the locks of their rounds."""
     runs: list[RunChange] = []
     for item in ended:
-        version = await launches_crud.end_run(db, item.run_id, now)
-        await launches_crud.insert_closure(db, run_model.Closure(run_id=item.run_id, at=now, cause=cause))
+        version = await launches_crud.abort_run(db, item.run_id, cause=cause, now=now)
         await dispatch_crud.set_job(db, item.job_id, state='terminal', wait_reason=None)
         runs.append(RunChange(item.project_id, item.run_id, version))
-    return Changes(await _bump_rounds(db, owner_id, [(item.round_id, item.project_id) for item in ended], now), runs)
+    return Changes(await bump_rounds(db, owner_id, [(item.round_id, item.project_id) for item in ended], now), runs)
 
 
 async def start(
@@ -200,7 +199,7 @@ async def start(
         return outcome, Changes()
     if not granted:
         # The offer stays open so that the same request is refused the same way and the PC can report its end.
-        await launches_crud.release_occupancy(db, found.job_id, found.no, now)
+        await dispatch_crud.release_occupancy(db, found.job_id, found.no, now)
         ended = _Ended(found.job_id, found.run_id, found.round_id, found.project_id)
         # A PC that lacks the capability has to be updated, which the run calls a start it rejected.
         cause = 'start_rejected' if outcome == 'capability_missing' else outcome
@@ -218,7 +217,7 @@ async def start(
     )
     await dispatch_crud.set_job(db, found.job_id, state='start_granted', wait_reason=None)
     version = await launches_crud.start_run(db, found.run_id)
-    rounds_changed = await _bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
+    rounds_changed = await bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
     return outcome, Changes(rounds_changed, [RunChange(found.project_id, found.run_id, version)])
 
 
@@ -259,7 +258,7 @@ async def report_progress(
         await launches_crud.record_started(db, found.launch_id, report.started_at)
         await dispatch_crud.set_job(db, found.job_id, state='running', wait_reason=None)
     shown = started or report.wait_reason != found.wait_reason
-    if not shown or found.run_status not in ('waiting', 'running'):
+    if not shown or found.run_status not in OPEN_STATUSES:
         return 'accepted', Changes()
     version = await dispatch_crud.bump_run(db, found.run_id)
     return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)])
@@ -300,7 +299,7 @@ async def take_end(
         at=now,
     )
     await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
-    if found.run_status not in ('waiting', 'running') or round_row.phase == 'finalized':
+    if found.run_status not in OPEN_STATUSES or round_row.phase == 'finalized':
         await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
         return 'accepted', Changes(), None
     if not ran:
@@ -321,7 +320,6 @@ async def take_end(
             launch_id=found.launch_id,
             cli_version=found.cli_version,
             profile_id=found.profile_id,
-            provider=found.provider,
             requested_model=found.requested_model,
         ),
         results.Report(
@@ -337,10 +335,10 @@ async def take_end(
     runs = [RunChange(found.project_id, found.run_id, taken.run_version)]
     if not taken.ended:
         # The PC's process is over, so its slot is free while the files follow on the open offer.
-        await launches_crud.release_occupancy(db, found.job_id, found.no, now)
+        await dispatch_crud.release_occupancy(db, found.job_id, found.no, now)
         return 'accepted', Changes(runs=runs), None
     await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
-    changed = await _bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
+    changed = await bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
     return 'accepted', Changes(changed, runs), taken.judged
 
 

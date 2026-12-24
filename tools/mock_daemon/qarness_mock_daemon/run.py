@@ -240,6 +240,11 @@ def _perform(
     return _interpret(response)
 
 
+def _named(task_id: str, task: dict[str, Any]) -> dict[str, object]:
+    """How every request about one task names it."""
+    return {'task_id': task_id, 'attempt_id': task['attempt_id'], 'dispatch_gen': task['dispatch_gen']}
+
+
 @dataclass(frozen=True, slots=True)
 class _Tasks:
     """The task requests of one session, about the work the daemon holds."""
@@ -326,16 +331,17 @@ class _Tasks:
 
     def _progress(self, task_id: str, *, stage: str, **said: object) -> None:
         task = self.assignments.task(task_id)
-        body: dict[str, object] = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
-            'seq': task['seq'],
-            'state': task['state'],
-            'stage': stage,
-            'producer': 'daemon',
-            'observed_at': _now_text(),
-        } | said
+        body: dict[str, object] = (
+            _named(task_id, task)
+            | {
+                'seq': task['seq'],
+                'state': task['state'],
+                'stage': stage,
+                'producer': 'daemon',
+                'observed_at': _now_text(),
+            }
+            | said
+        )
         try:
             self._send('tasks.progress', body)
         except _PermanentError as exc:
@@ -348,10 +354,7 @@ class _Tasks:
         task = self.assignments.task(task_id)
         spec = task['job_spec']
         outcome = execute(spec, read_scene(self.paths))
-        result = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
+        result = _named(task_id, task) | {
             'seq': task['seq'] + 1,
             'state': outcome.state,
             'stage': 'execute',
@@ -428,12 +431,7 @@ class _Tasks:
                 task_id, state='start_pending', seq=task['seq'] + 1, start_request_id=_new_request_id('tasks.start')
             )
             task = self.assignments.task(task_id)
-        body: dict[str, object] = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
-            'spec_fingerprint': spec_fingerprint(task['job_spec']),
-        }
+        body = _named(task_id, task) | {'spec_fingerprint': spec_fingerprint(task['job_spec'])}
         try:
             answer = self._send('tasks.start', body, request_id=task['start_request_id'])
         except _PermanentError as exc:
@@ -465,10 +463,7 @@ class _Tasks:
     def _end_unstarted(self, task_id: str, *, state: str, reason: str) -> None:
         """Store the one end report of a task that started nothing, then send it."""
         task = self.assignments.task(task_id)
-        result = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
+        result = _named(task_id, task) | {
             'seq': task['seq'] + 1,
             'state': state,
             'stage': 'prepare',
@@ -529,43 +524,26 @@ class _Tasks:
         remaining = {str(key): str(value) for key, value in files.items()}
         missing = task.get('missing_artifact')
         for artifact_id in self._ordered_artifacts(task['result'], remaining):
-            if artifact_id not in remaining:
-                continue
             if artifact_id == missing:
-                if not self._fail_artifact(task_id, artifact_id):
-                    return False
-            else:
-                data = base64.b64decode(remaining[artifact_id])
-                if not self._upload_artifact(task_id, artifact_id, data, task):
-                    return False
-            remaining.pop(artifact_id, None)
-            self.assignments.set_files(task_id, remaining)
+                self._fail_artifact(task_id, artifact_id)
+            elif not self._upload_artifact(task_id, artifact_id, base64.b64decode(remaining[artifact_id])):
+                return False
+            del remaining[artifact_id]
+            self.assignments.update(task_id, files=remaining)
         return True
 
-    def _fail_artifact(self, task_id: str, artifact_id: str) -> bool:
+    def _fail_artifact(self, task_id: str, artifact_id: str) -> None:
         task = self.assignments.task(task_id)
-        body = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
-            'artifact_id': artifact_id,
-            'reason': 'file_missing',
-        }
+        body = _named(task_id, task) | {'artifact_id': artifact_id, 'reason': 'file_missing'}
         try:
             self._send('artifacts.fail', body)
         except _PermanentError as exc:
             if exc.code != 'stale_dispatch':
                 raise
-        return True
 
     def _artifact_state(self, task_id: str, artifact_id: str) -> str | None:
         task = self.assignments.task(task_id)
-        body = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
-            'artifact_id': artifact_id,
-        }
+        body = _named(task_id, task) | {'artifact_id': artifact_id}
         try:
             answer = self._send('artifacts.status', body)
         except _PermanentError:
@@ -581,16 +559,9 @@ class _Tasks:
         time.sleep(float(delay))
         return True
 
-    def _upload_artifact(  # ruff:ignore[complex-structure]
-        self, task_id: str, artifact_id: str, data: bytes, task: dict[str, Any]
-    ) -> bool:
+    def _upload_artifact(self, task_id: str, artifact_id: str, data: bytes) -> bool:  # ruff:ignore[complex-structure]
         """Upload one file in chunks, cutting once at the second chunk in the upload-cut scene."""
-        base = {
-            'task_id': task_id,
-            'attempt_id': task['attempt_id'],
-            'dispatch_gen': task['dispatch_gen'],
-            'artifact_id': artifact_id,
-        }
+        base = _named(task_id, self.assignments.task(task_id)) | {'artifact_id': artifact_id}
         chunks = [
             data[index : index + constants.UPLOAD_CHUNK_BYTES]
             for index in range(0, len(data), constants.UPLOAD_CHUNK_BYTES)

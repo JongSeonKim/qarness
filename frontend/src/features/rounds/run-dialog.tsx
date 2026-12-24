@@ -1,19 +1,22 @@
 // S6 선택 실행의 확인 창이다. 창을 열 때 읽은 프로필을 보이고, 그 값을 요청에 실어 보낸다.
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { tabUser } from '@/api/accounts'
-import type { BatchResultItem, EnvironmentView, RoundView } from '@/api/schema.gen'
+import type { RoundDetailRow } from '@/api/rounds'
+import type { BatchResultItem, EnvironmentView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import type { EnvironmentLink } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
+import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
-import { ImpactTable, Reason } from './run-parts'
-import { freshEnvironment, presentResult, type RunRequest, sendRun } from './run-request'
+import { ImpactTable, LoadFailed, Reason } from './run-parts'
+import { freshEnvironment, newRunRequest, presentResult, sendRun } from './run-request'
 import {
   accountBlock,
   connectionBlock,
@@ -23,7 +26,6 @@ import {
   inFlight,
   itemReason,
   latestAttempt,
-  noChange,
   profileBlock,
   profileRefusals,
   type SeenProfile,
@@ -32,11 +34,9 @@ import {
 } from './run-rules'
 import { Loading, type Scope } from './screen'
 
-type Row = RoundView & { canWriteRounds: boolean }
-
 /** 창을 열었거나 프로필이 바뀌어 다시 읽은 값이다. */
 interface Snapshot {
-  row: Row
+  row: RoundDetailRow
   view: EnvironmentView
   choice: string | null
   seen: SeenProfile | null
@@ -58,9 +58,9 @@ export function RunDialog({
   accept,
   restore,
 }: Scope & {
-  row: Row
+  row: RoundDetailRow
   selected: string[]
-  refresh: () => Promise<{ data?: Row; isError: boolean }>
+  refresh: () => Promise<{ data?: RoundDetailRow; isError: boolean }>
   close: () => void
   /** 대기열에 들어간 시도다. 창을 닫기 전에 알린다. */
   accept: (items: BatchResultItem[]) => void
@@ -76,18 +76,12 @@ export function RunDialog({
   const [refusal, setRefusal] = useState<Refusal>()
   const [submitting, setSubmitting] = useState(false)
   const busy = useRef(false)
-  const active = useRef(false)
+  const activeRef = useMountedRef()
   const title = useRef<HTMLHeadingElement>(null)
-  useLayoutEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
 
   const load = useCallback(async () => {
     const [latest, view] = await Promise.all([refresh(), freshEnvironment(client, user)])
-    if (!active.current) return null
+    if (!activeRef.current) return null
     if (latest.isError || !latest.data || !view) {
       setFailed(true)
       return null
@@ -97,7 +91,7 @@ export function RunDialog({
     setFailed(false)
     setSnapshot(next)
     return next
-  }, [client, refresh, user])
+  }, [activeRef, client, refresh, user])
   const started = useRef(false)
   useEffect(() => {
     if (started.current) return
@@ -136,22 +130,14 @@ export function RunDialog({
 
   async function submit() {
     if (disabled || busy.current || !snapshot?.seen || tabUser() !== user) return
-    const request: RunRequest = {
+    const request = newRunRequest({
       roundId: row.roundId,
       projectId: project.id,
-      key: crypto.randomUUID(),
-      body: {
-        expectedProfiles: { tc: snapshot.seen.ref },
-        items: included.map((tc) => ({
-          tcId: tc.tcId,
-          itemKey: crypto.randomUUID(),
-          expectedAttemptNo: latestAttempt(tc)?.attemptNo ?? 0,
-        })),
-      },
+      seen: snapshot.seen,
+      items: included.map((tc) => ({ tcId: tc.tcId, expectedAttemptNo: latestAttempt(tc)?.attemptNo ?? 0 })),
       tcKeys: Object.fromEntries(included.map((tc) => [tc.tcId, tc.tcKey])),
-      profile: snapshot.seen.rejected,
       accountTargets: row.accountTargets ?? [],
-    }
+    })
     busy.current = true
     setSubmitting(true)
     setChanged(false)
@@ -164,7 +150,7 @@ export function RunDialog({
       if (outcome.kind === 'settled') {
         const codes = outcome.items.map((item) => item.error?.code)
         // PC나 서버 상태 때문에 하나도 받지 않았으면 창에 남긴다.
-        if (active.current && codes.every((code) => code && environmentRefusals.has(code))) {
+        if (activeRef.current && codes.every((code) => code && environmentRefusals.has(code))) {
           const current = await freshEnvironment(client, user)
           const reason = itemReason(
             codes[0]!,
@@ -176,11 +162,11 @@ export function RunDialog({
           return
         }
         await presentResult(client, user, request, outcome.items)
-        if (active.current) accept(outcome.items.filter((item) => item.state === 'accepted'))
+        if (activeRef.current) accept(outcome.items.filter((item) => item.state === 'accepted'))
       } else if (outcome.kind === 'refused') {
         if (profileRefusals.has(outcome.code)) {
           await load()
-          if (active.current) setChanged(true)
+          if (activeRef.current) setChanged(true)
           return
         }
         if (outcome.code === 'ROUND_FROZEN') {
@@ -188,7 +174,7 @@ export function RunDialog({
           void refresh()
         } else {
           if (outcome.status === 403) void refresh()
-          if (active.current) {
+          if (activeRef.current) {
             setRefusal({
               title: refused,
               text: outcome.status === 403 ? noChange : '다시 시도하세요.',
@@ -198,10 +184,10 @@ export function RunDialog({
           return
         }
       }
-      if (active.current) close()
+      if (activeRef.current) close()
     } finally {
       busy.current = false
-      if (active.current) setSubmitting(false)
+      if (activeRef.current) setSubmitting(false)
     }
   }
 
@@ -232,19 +218,13 @@ export function RunDialog({
         <ConnectionNotice id="run-dialog-connection" />
         <DialogBody>
           {failed && (
-            <p role="alert" id="run-dialog-failed">
-              최신 정보를 불러오지 못했습니다.{' '}
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  title.current?.focus()
-                  void load()
-                }}
-              >
-                다시 시도
-              </Button>
-            </p>
+            <LoadFailed
+              id="run-dialog-failed"
+              retry={() => {
+                title.current?.focus()
+                void load()
+              }}
+            />
           )}
           {!snapshot ? (
             !failed && <Loading area="options" />

@@ -1,8 +1,8 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, update
+from sqlalchemy import false, func, select, update
 
-from backend.app.execution.model.dispatch import Assignment, Launch, Occupancy
+from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.rounds import Round, RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run
 
@@ -11,7 +11,9 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
-    from sqlalchemy import Row
+    from sqlalchemy import Row, Select
+    from sqlalchemy.orm import InstrumentedAttribute
+    from sqlalchemy.sql.elements import Label
 
     from backend.database import AsyncSession
 
@@ -21,53 +23,65 @@ _LAST_ASSIGNMENT_NO = 2**31 - 1
 # Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
 
 
+def offer_query(
+    *columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int
+) -> Select:
+    """``columns`` of one TC run offered to this generation of the owner's PC, with its job, run and round."""
+    query = (
+        select(*columns)
+        .select_from(Job)
+        .join(Assignment, Assignment.job_id == Job.id)
+        .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
+        .join(Run, Run.id == Job.run_id)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .where(
+            Job.owner_id == owner_id,
+            Job.id == job_id,
+            Job.run_id == run_id,
+            Job.role == 'tc',
+            Assignment.generation == generation,
+        )
+    )
+    if no > _LAST_ASSIGNMENT_NO:
+        return query.where(false())
+    return query.where(Assignment.no == no)
+
+
 async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
     """One TC run offered to this generation of the owner's PC, open or closed, with its run and round."""
-    if no > _LAST_ASSIGNMENT_NO:
-        return None
-    return (
-        await db.execute(
-            select(
-                Job.id.label('job_id'),
-                Job.run_id,
-                Job.spec_fingerprint,
-                Assignment.no,
-                Assignment.profile_id,
-                Assignment.provider,
-                Assignment.requested_model,
-                Assignment.start_request_id,
-                Assignment.start_decision,
-                Assignment.start_reason,
-                Assignment.last_seq,
-                Assignment.last_progress_hash,
-                Assignment.daemon_state,
-                Assignment.wait_reason,
-                Assignment.result_seq,
-                Assignment.result_hash,
-                Assignment.closed_at,
-                Launch.id.label('launch_id'),
-                Launch.started_at,
-                Launch.cli_version,
-                Run.status.label('run_status'),
-                Run.requester_id,
-                Round.id.label('round_id'),
-                Round.project_id,
-            )
-            .join(Assignment, Assignment.job_id == Job.id)
-            .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
-            .join(Run, Run.id == Job.run_id)
-            .join(RoundCase, RoundCase.id == Run.case_id)
-            .join(Round, Round.id == RoundCase.round_id)
-            .where(
-                Job.owner_id == owner_id,
-                Job.id == job_id,
-                Job.run_id == run_id,
-                Job.role == 'tc',
-                Assignment.no == no,
-                Assignment.generation == generation,
-            )
-        )
-    ).one_or_none()
+    query = offer_query(
+        Job.id.label('job_id'),
+        Job.run_id,
+        Job.spec_fingerprint,
+        Assignment.no,
+        Assignment.profile_id,
+        Assignment.provider,
+        Assignment.requested_model,
+        Assignment.start_request_id,
+        Assignment.start_decision,
+        Assignment.start_reason,
+        Assignment.last_seq,
+        Assignment.last_progress_hash,
+        Assignment.daemon_state,
+        Assignment.wait_reason,
+        Assignment.result_seq,
+        Assignment.result_hash,
+        Assignment.closed_at,
+        Launch.id.label('launch_id'),
+        Launch.started_at,
+        Launch.cli_version,
+        Run.status.label('run_status'),
+        Run.requester_id,
+        Round.id.label('round_id'),
+        Round.project_id,
+        owner_id=owner_id,
+        generation=generation,
+        job_id=job_id,
+        run_id=run_id,
+        no=no,
+    )
+    return (await db.execute(query)).one_or_none()
 
 
 async def open_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row[UUID, UUID, int, str | None]]:
@@ -122,14 +136,6 @@ async def insert_launch(db: AsyncSession, launch: Launch) -> None:
     await db.flush()
 
 
-async def release_occupancy(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
-    await db.execute(
-        update(Occupancy)
-        .where(Occupancy.job_id == job_id, Occupancy.assignment_no == no, Occupancy.released_at.is_(None))
-        .values(released_at=now)
-    )
-
-
 async def start_run(db: AsyncSession, run_id: UUID) -> int:
     version = await db.scalar(
         update(Run).where(Run.id == run_id).values(status='running', version=Run.version + 1).returning(Run.version)
@@ -138,7 +144,8 @@ async def start_run(db: AsyncSession, run_id: UUID) -> int:
     return version
 
 
-async def end_run(db: AsyncSession, run_id: UUID, now: datetime) -> int:
+async def abort_run(db: AsyncSession, run_id: UUID, *, cause: str, now: datetime) -> int:
+    """End the run without a verdict, record why, and return its new version."""
     version = await db.scalar(
         update(Run)
         .where(Run.id == run_id)
@@ -146,12 +153,9 @@ async def end_run(db: AsyncSession, run_id: UUID, now: datetime) -> int:
         .returning(Run.version)
     )
     assert version is not None
-    return version
-
-
-async def insert_closure(db: AsyncSession, closure: Closure) -> None:
-    db.add(closure)
+    db.add(Closure(run_id=run_id, at=now, cause=cause))
     await db.flush()
+    return version
 
 
 async def kept_offers(

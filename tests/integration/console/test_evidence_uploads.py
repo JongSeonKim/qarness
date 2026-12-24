@@ -1,6 +1,7 @@
 """Receive evidence files, seal their run and keep unreferenced objects away from storage."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import threading
@@ -229,6 +230,34 @@ async def _op_response(person: Person, given: dict[str, Any], op: str, artifact_
         return await fail_upload(person, given, artifact_id)
     assert op == 'artifacts.finish'
     return await finish_upload(person, given, artifact_id, upload_id='UP1')
+
+
+@pytest.mark.parametrize(
+    'op',
+    ['artifacts.begin', 'artifacts.chunk', 'artifacts.status', 'artifacts.fail', 'artifacts.finish'],
+)
+async def test_artifact_requests_with_an_out_of_range_assignment_number_are_stale(
+    person: Person, project: UUID, op: str
+) -> None:
+    """Answer stale_dispatch for an assignment number too large for the offer column."""
+    _, given = await granted_run(person, project)
+    data = file_data(given, 's1-1')
+    extra = {
+        'artifacts.begin': {'upload_id': 'UP1', 'size_bytes': len(data)},
+        'artifacts.chunk': {
+            'upload_id': 'UP1',
+            'index': 0,
+            'data_base64': base64.b64encode(data[:1]).decode('ascii'),
+        },
+        'artifacts.status': {},
+        'artifacts.fail': {'reason': 'not_created'},
+        'artifacts.finish': {'upload_id': 'UP1'},
+    }[op]
+
+    response = await send_control(person, op, key_body(given, 's1-1', dispatch_gen=2**31, **extra))
+
+    assert response.get('ok') is False, response
+    assert response['error'] == {'code': 'stale_dispatch', 'retryable': False}
 
 
 @pytest.mark.parametrize(('listed', 'phase', 'op', 'expected'), EVIDENCE['artifact_requests'])

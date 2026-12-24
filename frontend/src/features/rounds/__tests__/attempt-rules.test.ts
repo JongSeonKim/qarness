@@ -1,55 +1,10 @@
 import { expect, test } from 'vitest'
 
-import type { Attempt, RunAbortCause, RunDetail, TcWaitReason } from '@/api/schema.gen'
+import type { RunAbortCause, TcWaitReason } from '@/api/schema.gen'
 import { helpHtml } from '@/test/help-html'
+import { runAttempt as attempt, runDetail as detail } from '@/test/runs'
 
 import { endNotice, waitNotice } from '../attempt-rules'
-
-const attempt = (over: Partial<Attempt> = {}): Attempt => ({
-  runId: 'dddddddd-0000-4000-8000-000000000001',
-  attemptNo: 1,
-  status: 'waiting',
-  verdict: null,
-  abortCause: null,
-  requesterId: 'eeeeeeee-0000-4000-8000-000000000001',
-  requesterName: 'writer@example.org',
-  stepDone: 0,
-  stepTotal: 1,
-  startedAt: null,
-  version: 1,
-  ...over,
-})
-
-const detail = (over: Partial<RunDetail> = {}): RunDetail => ({
-  attempt: attempt(),
-  tcRevision: 1,
-  profiles: {
-    tc: {
-      profileId: 'aaaaaaaa-0000-4000-8000-000000000001',
-      kind: 'tc_default',
-      revision: 1,
-      name: 'TC 실행 기본',
-      provider: 'claude',
-      requestedModel: 'opus',
-      reasoningEffort: 'high',
-    },
-    review: null,
-  },
-  reviewProfiles: [],
-  steps: [],
-  observations: [],
-  exitUnconfirmed: false,
-  deviceName: null,
-  launchId: null,
-  daemonConnection: 'connected',
-  lastSeenAt: null,
-  activeStepId: null,
-  cleanupAllowed: false,
-  cleanupDeniedReason: null,
-  pendingEvidence: 0,
-  evidenceRecovery: 'idle',
-  ...over,
-})
 
 test('대기 사유와 끝난 이유가 만드는 모든 도움말 링크의 앵커가 도움말에 있다', () => {
   const waitReasons: TcWaitReason[] = [

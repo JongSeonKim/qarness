@@ -8,7 +8,6 @@ import { afterEach, expect, test } from 'vitest'
 import type {
   Batch,
   BatchResult,
-  ContractError,
   CurrentUser,
   EnvironmentView,
   ExecutionView,
@@ -17,10 +16,12 @@ import type {
   RoundView,
   SavedProfile,
 } from '@/api/schema.gen'
-import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { endpoint, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
+import { builtinProfile, runAttempt as attempt, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
@@ -31,13 +32,6 @@ afterEach(() => {
   toast.dismiss()
 })
 
-const builtin: SavedProfile = {
-  profileId: 'aaaaaaaa-0000-4000-8000-000000000001',
-  kind: 'tc_default',
-  revision: 1,
-  value: { name: '기본', provider: 'claude', model: 'opus', reasoningEffort: 'high', memo: '' },
-  tcExecution: { state: 'ready', reason: null },
-}
 const custom: SavedProfile = {
   profileId: 'aaaaaaaa-0000-4000-8000-000000000002',
   kind: 'custom',
@@ -45,31 +39,19 @@ const custom: SavedProfile = {
   value: { name: '빠른 확인', provider: 'codex', model: 'gpt-mini', reasoningEffort: 'low', memo: '' },
   tcExecution: { state: 'ready', reason: null },
 }
+// 화면이 저장된 이름 대신 「TC 실행 기본」으로 고정해 보이는지 구분하려고 다른 이름을 둔다.
+const builtin: SavedProfile = { ...builtinProfile, value: { ...builtinProfile.value, name: '기본' } }
 const environment = (profiles: SavedProfile[] = [builtin, custom]): EnvironmentView => ({
   ...connectedEnvironment,
   profiles,
 })
 
-const first = { tcId: item.id, tcKey: 'QA-001', name: '로그인 검사', attempts: [] }
+const first = { ...runTc, attempts: [] }
 const second = { tcId: 'cccccccc-0000-4000-8000-000000000002', tcKey: 'QA-002', name: '로그아웃', attempts: [] }
-const round: RoundView = {
-  roundNo: 12,
-  roundId: project.id,
-  assignees: [{ userId: user.id, email: user.email }],
-  assigneeVersion: 1,
-  myProfiles: { tc: null, review: null },
-  createdByEmail: user.email,
-  name: '배포',
-  phase: 'in_progress',
+const round: RoundView = runRound({
   tcCount: 2,
-  version: 1,
-  sutUrls: { web: 'https://example.org' },
-  sutVersion: 'v1',
-  createdAt: item.updatedAt,
-  lastActivityAt: item.updatedAt,
-  accountTargets: [],
   cases: [first, second],
-}
+})
 
 /** 서버가 지금 답하는 회차와 실행 환경이다. 시험이 바꿔 가며 쓴다. */
 function serve(state: { row?: RoundView; view?: EnvironmentView; canWrite?: boolean } = {}) {
@@ -85,10 +67,6 @@ function serve(state: { row?: RoundView; view?: EnvironmentView; canWrite?: bool
     ),
   )
   return current
-}
-
-function refusal(status: number, code: string) {
-  return HttpResponse.json<ContractError>({ code, reason: code, retryable: status === 503 }, { status })
 }
 
 function accept(body: Batch): BatchResult {
@@ -147,7 +125,7 @@ test('프로필을 고르면 저장하는 동안 고른 값을 두고, 실패하
   server.use(
     http.put(myProfile, async () => {
       await hold.waitForRelease()
-      return refusal(409, 'PROFILE_UNAVAILABLE')
+      return refusal('PROFILE_UNAVAILABLE', 409)
     }),
   )
   const page = await openRound()
@@ -199,7 +177,7 @@ test('확인 창에서 본 프로필이 바뀌었으면 새 값을 보이고 다
   const sent = receive((body, index) => {
     if (index) return json(accept(body))
     state.view = environment([{ ...builtin, revision: 2, value: { ...builtin.value, model: 'sonnet' } }])
-    return refusal(409, 'PROFILE_CHANGED')
+    return refusal('PROFILE_CHANGED', 409)
   })
   const page = await openRound()
   const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
@@ -216,7 +194,7 @@ test('확인 창에서 본 프로필이 바뀌었으면 새 값을 보이고 다
 test('접수 결과를 모르면 같은 키와 본문으로만 다시 확인한다', async () => {
   serve()
   const sent = receive((body, index) => (index ? json(accept(body)) : HttpResponse.error()))
-  server.use(http.get(endpoint('/me/requests/:key'), () => refusal(404, 'NOT_FOUND')))
+  server.use(http.get(endpoint('/me/requests/:key'), () => refusal('NOT_FOUND', 404)))
   const page = await openRound()
   const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
   await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
@@ -233,20 +211,8 @@ test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유�
   receive((body) => {
     const [taken, left] = accept(body).items
     // 거절한 TC에는 다른 곳에서 만든 시도가 있다.
-    const attempt = {
-      runId: project.id,
-      attemptNo: 1,
-      status: 'waiting' as const,
-      verdict: null,
-      abortCause: null,
-      requesterId: project.id,
-      requesterName: 'other@example.org',
-      stepDone: 0,
-      stepTotal: 1,
-      startedAt: null,
-      version: 1,
-    }
-    state.row = { ...round, cases: round.cases!.map((tc) => ({ ...tc, attempts: [attempt] })) }
+    const other = attempt({ runId: project.id, requesterId: project.id, requesterName: 'other@example.org' })
+    state.row = { ...round, cases: round.cases!.map((tc) => ({ ...tc, attempts: [other] })) }
     return json({
       items: [
         taken!,
@@ -313,7 +279,7 @@ test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 �
       return HttpResponse.json(created, { status: 201 })
     }),
   )
-  const sent = receive(() => refusal(409, 'PROFILE_CHANGED'))
+  const sent = receive(() => refusal('PROFILE_CHANGED', 409))
   const page = show('/rounds/new?project=QA')
   await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
   await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
@@ -385,8 +351,8 @@ test('프로필이 바뀌었다는 거절 뒤 다시 읽지 못하면 옛 프로
   const state = serve()
   receive(() => {
     state.view = environment([{ ...builtin, revision: 2, value: { ...builtin.value, model: 'sonnet' } }])
-    server.use(http.get(path + '/execution-view', () => refusal(500, 'INTERNAL'), { once: true }))
-    return refusal(409, 'PROFILE_CHANGED')
+    server.use(http.get(path + '/execution-view', () => refusal('INTERNAL', 500), { once: true }))
+    return refusal('PROFILE_CHANGED', 409)
   })
   const page = await openRound()
   const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
@@ -412,9 +378,9 @@ test.each([
       server.use(
         code === 'FORBIDDEN'
           ? http.get(endpoint('/me'), () => HttpResponse.json<CurrentUser>(other))
-          : http.get(endpoint('/me'), () => refusal(status, code)),
+          : http.get(endpoint('/me'), () => refusal(code, status)),
       )
-      return refusal(status, code)
+      return refusal(code, status)
     }),
   )
   const page = await openRound()
@@ -430,7 +396,7 @@ test('결과 다시 확인을 연달아 눌러도 한 번만 보낸다', async (
     await hold.waitForRelease()
     return json(accept(body))
   })
-  server.use(http.get(endpoint('/me/requests/:key'), () => refusal(404, 'NOT_FOUND')))
+  server.use(http.get(endpoint('/me/requests/:key'), () => refusal('NOT_FOUND', 404)))
   const page = await openRound()
   const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
   await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
