@@ -7,6 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from tests.support.console_accounts import API
+
 if TYPE_CHECKING:
     import httpx
 
@@ -17,6 +19,18 @@ REDIRECT_URI = SAMPLES['redirect_uri']
 STATE = SAMPLES['state']
 VERIFIER = SAMPLES['code_verifier']
 CHALLENGE = SAMPLES['code_challenge']
+# The moment the examples start from.
+START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
+
+
+def load_example(name: str) -> dict:
+    """Read one of the daemon example files."""
+    return json.loads((FIXTURES / name).read_text(encoding='utf-8'))
+
+
+def example_step(name: str, step_id: str) -> dict:
+    """Read one step of an example file."""
+    return next(step for step in load_example(name)['steps'] if step['id'] == step_id)
 
 
 def contract_time(value: datetime) -> str:
@@ -132,6 +146,20 @@ async def authorize(
     return await client.post(
         '/v1/auth/authorize',
         data=authorization_form(request_id, redirect_uri=redirect_uri, state=state, code_challenge=code_challenge),
+    )
+
+
+async def approve(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    request_id: str,
+    expected_generation: int,
+) -> httpx.Response:
+    """Approve a request as the signed-in person."""
+    return await client.post(
+        f'{API}/daemon/pairings/{request_id}/approve',
+        headers=headers,
+        json={'expectedGeneration': expected_generation},
     )
 
 

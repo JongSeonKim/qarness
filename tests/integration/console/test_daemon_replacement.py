@@ -4,7 +4,7 @@ import asyncio
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -20,7 +20,6 @@ from backend.app.system.model import Audit
 from backend.app.user.domain import daemon as daemon_domain
 from backend.app.user.model import Account, DaemonPairing, DaemonRegistration, ProviderPolicy
 from backend.app.user.service import add_human
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
 from tests.support.daemon_control import request_payload
 from tests.support.daemon_pairing import (
@@ -41,7 +40,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 _HELLO = {
     'daemon_version': '0.1.0+mock',
     'capabilities': ['exec'],
@@ -49,14 +47,6 @@ _HELLO = {
     'providers': [],
     'observed_at': '2026-12-23T01:00:00.000Z',
 }
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Freeze the service clock the PC and console requests share."""
-    now = [_START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
 
 
 @dataclass

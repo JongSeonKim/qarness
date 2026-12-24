@@ -1,6 +1,6 @@
 """Contract tables for saving the registration to resume and opening a pairing request."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -9,7 +9,6 @@ import pytest
 
 from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration
 from backend.app.user.service import add_human
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import (
     API,
     assert_contract_error,
@@ -19,8 +18,10 @@ from tests.support.console_accounts import (
 from tests.support.daemon_pairing import (
     CHALLENGE,
     REDIRECT_URI,
+    START,
     STATE,
     authorize,
+    prepare,
     prepare_payload,
     read_cookie,
 )
@@ -31,16 +32,6 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
-
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Freeze the service clock for request deadlines."""
-    now = [_START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
 
 
 async def _member(sessions: async_sessionmaker[AsyncSession]) -> UUID:
@@ -56,9 +47,9 @@ def _registration(owner_id: UUID, epoch: int, device_id: str) -> DaemonRegistrat
         device_name='기존 PC',
         os='linux',
         arch='x64',
-        approved_at=_START,
+        approved_at=START,
         credential_hash=sha256(f'credential-{uuid4()}'.encode()).digest(),
-        credential_expires_at=_START + timedelta(days=30),
+        credential_expires_at=START + timedelta(days=30),
     )
 
 
@@ -71,8 +62,8 @@ def _pairing(**values: object) -> DaemonPairing:
         'device_name': '모의 · Desk 2',
         'os': 'macos',
         'arch': 'arm64',
-        'checked_at': _START,
-        'expires_at': _START + timedelta(seconds=300),
+        'checked_at': START,
+        'expires_at': START + timedelta(seconds=300),
         'state': 'prepared',
         'poll_interval': 5,
     }
@@ -121,8 +112,8 @@ async def test_resume_target_is_saved_only_when_the_registration_is_found(
                     owner_id=administrator,
                     state='completed' if completed else 'approved',
                     approved_epoch=7,
-                    approved_at=_START,
-                    exchanged_at=_START if completed else None,
+                    approved_at=START,
+                    exchanged_at=START if completed else None,
                     epoch=8 if completed else None,
                 )
             )
@@ -233,3 +224,83 @@ async def test_opening_a_request_follows_the_contract_check_order(
         for pairing_id in pairing_ids:
             pairing = await db.get_one(DaemonPairing, pairing_id)
             assert (pairing.state, pairing.owner_id) == (state, owner_id)
+
+
+def _resume_payload(*, observed_at: datetime, previous_request_id: str) -> dict[str, object]:
+    return prepare_payload(observed_at=observed_at, intent='resume', device_id='D-resume') | {
+        'previous_request_id': previous_request_id
+    }
+
+
+async def test_cleanup_keeps_other_prepares_working_after_a_resume_reference(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+) -> None:
+    """Delete an expired previous request without blocking a later prepare."""
+    async with client_for_console() as client:
+        first = await prepare(client, clock, device_id='D-old')
+        assert first.status_code == 201
+        old_id = first.json()['registration_request_id']
+        clock[0] = START + timedelta(days=1)
+        resumed = await client.post(
+            '/v1/registrations/prepare',
+            json=_resume_payload(observed_at=clock[0], previous_request_id=old_id),
+        )
+        assert resumed.status_code == 201
+        clock[0] = START + timedelta(days=1, seconds=301)
+        other = await prepare(client, clock, device_id='D-other')
+        assert other.status_code == 201, other.text
+    async with isolated_db() as db:
+        assert await db.get(DaemonPairing, UUID(old_id)) is None
+
+
+async def test_resume_prepare_accepts_an_already_purgeable_previous_request(
+    administrator: UUID,
+    clock: list[datetime],
+) -> None:
+    """Resolve resume references even when cleanup deletes the old request first."""
+    async with client_for_console() as client:
+        first = await prepare(client, clock, device_id='D-old')
+        assert first.status_code == 201
+        old_id = first.json()['registration_request_id']
+        clock[0] = START + timedelta(days=2)
+        resumed = await client.post(
+            '/v1/registrations/prepare',
+            json=_resume_payload(observed_at=clock[0], previous_request_id=old_id),
+        )
+        assert resumed.status_code == 201, resumed.text
+
+
+@pytest.mark.parametrize('device_epoch', [2**31, 2**53 - 1])
+async def test_resume_prepare_with_unstorable_device_epoch_shows_not_registered(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+    device_epoch: int,
+) -> None:
+    """Treat an epoch outside the registration column range as no registration."""
+    async with client_for_console() as client:
+        prepared = await client.post(
+            '/v1/registrations/prepare',
+            json=prepare_payload(observed_at=clock[0], intent='resume')
+            | {
+                'known_registration': {
+                    'controller_id': 'qarness-web-ci',
+                    'account_ref': str(administrator),
+                    'device_epoch': device_epoch,
+                }
+            },
+        )
+        assert prepared.status_code == 201, prepared.text
+        request_id = prepared.json()['registration_request_id']
+        assert (await authorize(client, request_id)).status_code == 303
+        headers = await issue_session_headers(isolated_db, administrator)
+        view = await client.get(f'{API}/daemon/pairings/{request_id}', headers=read_cookie(headers))
+        assert view.status_code == 200
+        assert view.json() == {
+            'phase': 'resume_unavailable',
+            'reason': 'not_registered',
+            'name': '모의 · Desk 2',
+            'expiresAt': '2026-12-23T01:05:00Z',
+        }

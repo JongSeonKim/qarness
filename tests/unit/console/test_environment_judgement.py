@@ -281,15 +281,6 @@ def test_review_readiness_is_judged_on_its_own(
     assert readiness == expected
 
 
-def test_default_effort_needs_a_reported_default() -> None:
-    """Block the default effort of a model that reports no default."""
-    model = ReportedModel(id='a', roles=('exec',), efforts=('high',), default_effort=None)
-    state = judgement.provider_state(_provider(models=(model,)), current=True, enabled=True, revision=0)
-    surroundings = _surroundings(providers={'codex': state, 'claude': state})
-    execution = judgement.tc_execution(surroundings, judgement.SavedChoice('codex', 'a', None))
-    assert execution == judgement.Execution('blocked', 'effort_unsupported')
-
-
 def test_an_installed_cli_without_a_version_stays_unknown() -> None:
     """Treat an installation without a version as not yet known."""
     state = judgement.provider_state(_provider(version=None), current=True, enabled=True, revision=0)

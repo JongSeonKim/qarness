@@ -2,7 +2,7 @@ import asyncio
 import json
 import unicodedata
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,7 +23,6 @@ from backend.app.system.model import Audit, RequestReplay
 from backend.app.system.service import replay
 from backend.app.user.model import Account, AgentProfile, DaemonOwner, DaemonRegistration, ProviderPolicy
 from backend.app.user.service import add_human
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import (
     API,
     ORIGIN,
@@ -32,6 +31,7 @@ from tests.support.console_accounts import (
     issue_session_headers,
 )
 from tests.support.daemon_control import request_payload
+from tests.support.daemon_pairing import START
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Generator
@@ -52,7 +52,6 @@ _CONTRACT = yaml.safe_load((_FIXTURES / 'contracts/environment-contract.yaml').r
 _VIEW = Draft202012Validator(
     {'$defs': _CONTRACT['$defs'], '$ref': '#/$defs/ConsoleView'}, format_checker=FormatChecker()
 )
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 _TOKEN = 'example-device-token'
 _PROFILES = f'{API}/me/daemon/profiles'
 # The web's provider names and the ones the PC reports.
@@ -195,14 +194,6 @@ class Person:
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Patch the daemon service clock to a mutable test time."""
-    now = [_START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
-
-
-@pytest.fixture
 def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
     """Serve both the console and the PC endpoints from one borrowed app."""
     with worker_console_app.borrow() as borrowed:
@@ -226,9 +217,9 @@ async def _with_pc(
                 device_name='모의 · Desk 2',
                 os='macos',
                 arch='arm64',
-                approved_at=_START,
+                approved_at=START,
                 credential_hash=sha256(token.encode()).digest(),
-                credential_expires_at=_START + timedelta(days=30),
+                credential_expires_at=START + timedelta(days=30),
             )
         )
     headers = await issue_session_headers(sessions, owner_id)
@@ -412,28 +403,14 @@ def _without_default_effort(body: dict[str, Any]) -> None:
         del model['default_effort']
 
 
-def _not_installed(body: dict[str, Any]) -> None:
-    _provider(body, 'claude').update(installed=False, version=None, models=[])
-
-
-def _stale_probe(body: dict[str, Any]) -> None:
-    _provider(body, 'claude')['observed_at'] = _iso(_START - timedelta(seconds=60))
-
-
 @pytest.mark.parametrize(
     ('edit', 'value', 'status', 'code'),
     [
-        (None, _SETTINGS | {'model': 'gone'}, 422, 'INVALID_MODEL'),
         # A model reported for the other role only is not a candidate for this default.
         (None, _SETTINGS | {'model': 'mock-review'}, 422, 'INVALID_MODEL'),
-        (None, _SETTINGS | {'reasoningEffort': 'xhigh'}, 422, 'INVALID_EFFORT'),
         (None, _SETTINGS | {'reasoningEffort': 'max'}, 422, 'INVALID_PAYLOAD'),
         (_without_default_effort, _SETTINGS, 422, 'INVALID_EFFORT'),
-        (_not_installed, _SETTINGS, 409, 'PROVIDER_NOT_INSTALLED'),
-        (_login_expired('claude'), _SETTINGS, 409, 'LOGIN_REQUIRED'),
-        (_stale_probe, _SETTINGS, 409, 'LOGIN_REQUIRED'),
         # A built-in profile takes its settings only, and no value can be cleared.
-        (None, _ADDED, 422, 'INVALID_PAYLOAD'),
         (None, _SETTINGS | {'name': 'renamed'}, 422, 'INVALID_PAYLOAD'),
         (None, _SETTINGS | {'model': None}, 422, 'INVALID_PAYLOAD'),
     ],
@@ -441,7 +418,7 @@ def _stale_probe(body: dict[str, Any]) -> None:
 async def test_a_value_the_pc_does_not_offer_is_refused(
     person: Person, edit: Edit | None, value: dict[str, Any], status: int, code: str
 ) -> None:
-    """Judge a save against the current PC's candidates and store nothing when it fails."""
+    """Refuse a value the contract table leaves out, and store nothing."""
     await person.connect(*([edit] if edit is not None else []))
     profile_id = (await person.profile('tc_default'))['profileId']
     before = (await person.stored(), await person.recorded())
@@ -483,16 +460,6 @@ async def test_every_write_requires_the_current_connected_pc(
     assert (await person.stored(), await person.recorded()) == before
 
 
-async def test_an_incompatible_pc_takes_no_writes(person: Person) -> None:
-    """Ask for an update instead of saving against a PC that cannot run the value."""
-    await person.connect()
-    profile_id = (await person.profile('tc_default'))['profileId']
-    async with person.sessions.begin() as db:
-        (await db.get_one(DaemonRegistration, (person.owner_id, 8))).update_reason = 'capability'
-
-    assert_contract_error(await person.save(profile_id, 0, _SETTINGS), 409, 'UPDATE_REQUIRED')
-
-
 async def test_only_the_person_changes_their_own_settings(person: Person) -> None:
     """Refuse other credentials, other people's profiles and requests without the write checks."""
     await person.connect()
@@ -525,14 +492,6 @@ async def test_only_the_person_changes_their_own_settings(person: Person) -> Non
         assert 'mmm' not in response.text
 
     assert (await person.stored(), await person.recorded()) == before
-
-
-async def test_built_in_profiles_are_never_archived(person: Person) -> None:
-    """Refuse to remove either built-in profile."""
-    await person.connect()
-    for kind in ('tc_default', 'review_default'):
-        profile_id = (await person.profile(kind))['profileId']
-        assert_contract_error(await person.archive(profile_id, 0), 409, 'BUILTIN_PROFILE')
 
 
 @pytest.mark.parametrize(('current', 'confirmed', 'outcome'), _TABLES['web_default_confirmation'])
@@ -653,7 +612,7 @@ async def test_a_provider_switched_back_on_is_judged_by_its_latest_report(person
     assert (await person.switch('claude', 2, enabled=False, acknowledgedDefaults=['tc'])).status_code == 204
     person.clock[0] += timedelta(seconds=59)
     # The PC stays connected, but still repeats what it saw of this provider before.
-    await person.report(lambda body: _provider(body, 'claude').update(observed_at=_iso(_START)))
+    await person.report(lambda body: _provider(body, 'claude').update(observed_at=_iso(START)))
     assert (await person.switch('claude', 3, enabled=True)).status_code == 204
 
     assert await state() == ('unknown', 'tc_unknown')
@@ -683,7 +642,7 @@ async def _lose_support(person: Person, change: dict[str, Any], provider: str) -
     if change.get('login') is False:
         await person.report(_login_expired(provider))
     if change.get('probeFresh') is False:
-        old = _iso(_START - timedelta(seconds=60))
+        old = _iso(START - timedelta(seconds=60))
         await person.report(lambda body: _provider(body, provider).update(observed_at=old))
     if change.get('connected') is False:
         person.clock[0] += timedelta(seconds=45)

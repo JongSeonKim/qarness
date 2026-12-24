@@ -4,7 +4,6 @@ import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
@@ -21,9 +20,9 @@ from backend.app.user.model import (
     DaemonRegistration,
     DaemonSession,
 )
-from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import API, ORIGIN, client_for_console, issue_session_headers
 from tests.support.daemon_control import WebSocketClient, WebSocketRejected, request_payload
+from tests.support.daemon_pairing import START, example_step, load_example
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -32,22 +31,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-_FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures/daemon'
-_START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 _TOKEN = 'example-device-token'
 _EXPIRES = datetime(2027, 1, 22, 1, 0, 21, tzinfo=UTC)
-
-
-def _fixture(name: str) -> dict[str, Any]:
-    return json.loads((_FIXTURES / name).read_text(encoding='utf-8'))
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Patch the daemon service clock to a mutable test time."""
-    now = [_START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
 
 
 async def _seed_registration(
@@ -69,7 +54,7 @@ async def _seed_registration(
                 device_name='모의 · Desk 2',
                 os='macos',
                 arch='arm64',
-                approved_at=_START,
+                approved_at=START,
                 credential_hash=sha256(token.encode()).digest(),
                 credential_expires_at=expires_at,
             )
@@ -133,8 +118,7 @@ class _WsControl:
 
 
 def _hello_payload(example: str, step_id: str, *, session_id: str | None = None) -> dict[str, Any]:
-    step = next(step for step in _fixture(example)['steps'] if step['id'] == step_id)
-    payload = dict(step['request'])
+    payload = dict(example_step(example, step_id)['request'])
     if session_id is not None:
         payload['session_id'] = session_id
     return payload
@@ -340,7 +324,7 @@ async def test_pairing_progress_reports_connecting_update_required_and_activated
 ) -> None:
     """Compute S12 phases from the accepted session and protocol update reason."""
     await _seed_registration(isolated_db, administrator)
-    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=_START)
+    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=START)
     clock[0] = datetime(2026, 12, 23, 1, 0, 10, tzinfo=UTC)
     async with client_for_console() as client:
         headers = await issue_session_headers(isolated_db, administrator)
@@ -384,7 +368,7 @@ async def test_pairing_progress_reconnect_required_then_activated_after_late_hel
 ) -> None:
     """Move a late completed pairing from reconnect_required to activated after hello."""
     await _seed_registration(isolated_db, administrator)
-    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=_START)
+    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=START)
     clock[0] = datetime(2026, 12, 23, 1, 1, 0, tzinfo=UTC)
     async with client_for_console() as client:
         headers = await issue_session_headers(isolated_db, administrator)
@@ -542,7 +526,7 @@ async def test_hello_protocol_version_values_and_non_hello_rejection(
             registration = await db.get_one(DaemonRegistration, (administrator, 8))
             assert registration.update_reason is None
 
-        beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')['request']
+        beat = example_step('session-heartbeat.json', 'beat-1')['request']
         for index, value in enumerate(['missing', '2', None, True, 0]):
             payload = dict(beat)
             payload['request_id'] = f'beat-invalid-{index}'
@@ -674,9 +658,7 @@ async def test_concurrent_hellos_leave_one_valid_session(
                 assert len(rows) == 1
                 assert rows[0].session_id in session_ids
 
-            beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')[
-                'request'
-            ]['body']
+            beat = example_step('session-heartbeat.json', 'beat-1')['request']['body']
             results = []
             for index, session_id in enumerate(session_ids):
                 payload = request_payload(
@@ -703,7 +685,7 @@ async def test_pairing_progress_requires_update_without_exec_capability(
 ) -> None:
     """Report update_required on S12 when a hello does not negotiate exec."""
     await _seed_registration(isolated_db, administrator)
-    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=_START)
+    pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=START)
     clock[0] = datetime(2026, 12, 23, 1, 0, 10, tzinfo=UTC)
     async with _control(worker_console_app, 'https', _TOKEN) as control:
         payload = _hello_payload('registration-browser.json', 'hello')
@@ -739,7 +721,7 @@ async def test_invalid_session_id_surrogate_returns_invalid_request_without_echo
     """Reject a surrogate session_id with invalid_request and omit it from the response."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
-    beat = next(step for step in _fixture('session-heartbeat.json')['steps'] if step['id'] == 'beat-1')['request']
+    beat = example_step('session-heartbeat.json', 'beat-1')['request']
     payload = dict(beat)
     payload['request_id'] = 'surrogate-session'
     payload['session_id'] = '\ud800'
@@ -791,14 +773,14 @@ async def test_next_request_of_an_ended_registration_is_stale_and_changes_nothin
 ) -> None:
     """A PC whose registration ended learns it from its next request, over a connection that was already open."""
     await _seed_registration(isolated_db, administrator)
-    steps = {step['id']: step for step in _fixture('registration-replaced.json')['steps']}
+    steps = {step['id']: step for step in load_example('registration-replaced.json')['steps']}
     async with _control(worker_console_app, transport, _TOKEN) as control:
         _, hello = await control.send(steps['hello']['request'])
         session_id = hello['body']['session_id']
         # Written straight to the database, so nothing tells the serving process.
         async with isolated_db.begin() as db:
             registration = await db.get_one(DaemonRegistration, (administrator, 8))
-            registration.retired_at = _START
+            registration.retired_at = START
             registration.retire_reason = reason
         before = await _control_records(isolated_db, administrator)
         async with isolated_db() as db:

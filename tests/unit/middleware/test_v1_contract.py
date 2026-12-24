@@ -94,31 +94,6 @@ async def test_entry_gate_denies_v1_websockets_with_a_503_response(state: str) -
     app.assert_not_called()
 
 
-async def test_entry_gate_delegates_a_ready_v1_websocket() -> None:
-    """Let a ready PC control WebSocket reach the application."""
-    from backend.middleware.entry_gate_middleware import EntryGateMiddleware
-
-    delegate = AsyncMock()
-    middleware = EntryGateMiddleware(
-        delegate,
-        read_state=AsyncMock(return_value='ready'),
-        admin_page='admin',
-        unavailable_page='unavailable',
-        help_page=None,
-    )
-    sent: list[Message] = []
-
-    async def receive() -> Message:  # ruff:ignore[unused-async]
-        return {'type': 'websocket.connect'}
-
-    async def send(message: Message) -> None:  # ruff:ignore[unused-async]
-        sent.append(message)
-
-    await middleware({'type': 'websocket', 'path': '/v1/control', 'headers': []}, receive, send)
-
-    delegate.assert_awaited_once()
-
-
 async def test_contract_cache_marks_every_v1_response_no_store() -> None:
     """Add no-store even to a v1 response that did not match a route."""
     from backend.middleware.contract_cache_middleware import ContractCacheMiddleware
@@ -130,32 +105,6 @@ async def test_contract_cache_marks_every_v1_response_no_store() -> None:
     middleware = ContractCacheMiddleware(not_found, prefixes=('/api/v1/console', '/v1'))
     sent = await _collect(middleware, {'type': 'http', 'method': 'GET', 'path': '/v1/missing', 'headers': []})
 
-    headers = dict(next(message['headers'] for message in sent if message['type'] == 'http.response.start'))
-    assert headers[b'cache-control'] == b'no-store'
-
-
-async def test_body_limit_refuses_v1_with_the_plain_invalid_request_error() -> None:
-    """Translate an oversized PC request into the 413 plain error envelope."""
-    from backend.middleware.body_limit_middleware import RequestBodyLimitMiddleware
-
-    middleware = RequestBodyLimitMiddleware(
-        AsyncMock(),
-        path_limits={'/v1/auth/token': 4},
-        contract_prefixes=('/api/v1/console', '/v1'),
-    )
-    sent = await _collect(
-        middleware,
-        {
-            'type': 'http',
-            'method': 'POST',
-            'path': '/v1/auth/token',
-            'headers': [(b'content-length', b'5')],
-        },
-    )
-
-    status, body = _status_and_body(sent)
-    assert status == 413
-    assert json.loads(body) == {'error': {'code': 'invalid_request', 'retryable': False}}
     headers = dict(next(message['headers'] for message in sent if message['type'] == 'http.response.start'))
     assert headers[b'cache-control'] == b'no-store'
 

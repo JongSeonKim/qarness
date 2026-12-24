@@ -9,11 +9,14 @@ from pwdlib.hashers.argon2 import Argon2Hasher
 from pydantic import SecretStr
 
 from backend.app.user.service import add_human, bootstrap, passwords
+from backend.app.user.service import daemon as user_daemon
 from backend.core import entry_gate, registrar
 from tests.support import console_accounts
 from tests.support.console_accounts import ADMIN_EMAIL, ORIGIN, PASSWORD
+from tests.support.daemon_pairing import START
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -57,3 +60,11 @@ async def administrator(
     _, hashed, _ = integration_hashes
     async with isolated_db.begin() as db:
         return await add_human(db, email=ADMIN_EMAIL, hashed_password=hashed, role='admin')
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
+    """Freeze the daemon service clock; a test moves it by assigning ``clock[0]``."""
+    now = [START]
+    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
+    return now

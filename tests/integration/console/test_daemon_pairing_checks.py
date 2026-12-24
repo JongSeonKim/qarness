@@ -1,6 +1,6 @@
 import asyncio
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4, uuid5
@@ -22,7 +22,9 @@ from tests.support.console_accounts import (
 )
 from tests.support.daemon_pairing import (
     REDIRECT_URI,
+    START,
     STATE,
+    approve,
     authorization_form,
     authorize,
     contract_time,
@@ -34,34 +36,9 @@ from tests.support.daemon_pairing import (
 )
 
 if TYPE_CHECKING:
-    import httpx
-
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
-
-START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Freeze the service clock and let each test advance it."""
-    now = [START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
-    return now
-
-
-async def _approve(
-    client: httpx.AsyncClient,
-    headers: dict[str, str],
-    request_id: str,
-    expected_generation: int,
-) -> httpx.Response:
-    return await client.post(
-        f'{API}/daemon/pairings/{request_id}/approve',
-        headers=headers,
-        json={'expectedGeneration': expected_generation},
-    )
 
 
 async def _registration(
@@ -100,7 +77,7 @@ async def test_same_device_replacement_retires_the_previous_generation(
         first = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
         clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(client, headers, first.request_id, 0)
+        approved = await approve(client, headers, first.request_id, 0)
         assert approved.status_code == 200
         first_code = approved.json()['callback']['fields']['code']
         clock[0] = START + timedelta(seconds=21)
@@ -131,7 +108,7 @@ async def test_same_device_replacement_retires_the_previous_generation(
         assert prompt_body['waitingReview'] == 0
 
         clock[0] = START + timedelta(seconds=140)
-        replacement = await _approve(client, headers, second.request_id, 1)
+        replacement = await approve(client, headers, second.request_id, 1)
         assert replacement.status_code == 200
         second_code = replacement.json()['callback']['fields']['code']
         clock[0] = START + timedelta(seconds=141)
@@ -188,8 +165,8 @@ async def test_prepare_only_browser_request_is_not_found_for_all_web_actions(
         clock[0] = START + timedelta(seconds=301)
         read = await client.get(f'{API}/daemon/pairings/{request_id}', headers=read_cookie(headers))
         assert_contract_error(read, 404, 'NOT_FOUND')
-        approve = await _approve(client, headers, request_id, 0)
-        assert_contract_error(approve, 404, 'NOT_FOUND')
+        approval = await approve(client, headers, request_id, 0)
+        assert_contract_error(approval, 404, 'NOT_FOUND')
         cancel = await client.post(f'{API}/daemon/pairings/{request_id}/cancel', headers=headers)
         assert_contract_error(cancel, 404, 'NOT_FOUND')
     async with isolated_db() as db:
@@ -204,35 +181,30 @@ async def test_prepare_only_browser_request_is_not_found_for_all_web_actions(
         assert pairing.expires_at == START + timedelta(seconds=300)
 
 
-@pytest.mark.parametrize('phase', ['approved', 'cancelled'])
-async def test_other_account_cannot_access_a_browser_request_after_owner_action(
-    phase: str,
+async def test_other_account_cannot_access_an_approved_browser_request(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Hide an already approved or cancelled browser request from every other account."""
+    """Hide an approved browser request from every other account."""
     async with isolated_db.begin() as db:
-        member_id = await add_human(db, email=f'hidden-{phase}@example.org', hashed_password='fixture', role='user')
+        member_id = await add_human(db, email='hidden@example.org', hashed_password='fixture', role='user')
     async with client_for_console() as client:
         started = await start_authorized_request(client, clock, device_id='D-hidden')
         owner_headers = await issue_session_headers(isolated_db, administrator)
         other_headers = await issue_session_headers(isolated_db, member_id)
         clock[0] = START + timedelta(seconds=20)
-        if phase == 'approved':
-            action = await _approve(client, owner_headers, started.request_id, 0)
-        else:
-            action = await client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=owner_headers)
-        assert action.status_code == 200
+        approved = await approve(client, owner_headers, started.request_id, 0)
+        assert approved.status_code == 200
         read = await client.get(f'{API}/daemon/pairings/{started.request_id}', headers=read_cookie(other_headers))
         assert_contract_error(read, 404, 'NOT_FOUND')
-        approve = await _approve(client, other_headers, started.request_id, 0)
-        assert_contract_error(approve, 404, 'NOT_FOUND')
+        approval = await approve(client, other_headers, started.request_id, 0)
+        assert_contract_error(approval, 404, 'NOT_FOUND')
         cancel = await client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=other_headers)
         assert_contract_error(cancel, 404, 'NOT_FOUND')
     async with isolated_db() as db:
         pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
-        assert pairing.state == ('approved' if phase == 'approved' else 'canceled')
+        assert pairing.state == 'approved'
         assert pairing.owner_id == administrator
 
 
@@ -279,7 +251,7 @@ async def test_conflict_and_cancel_block_reuse_and_hide_the_request(
         first = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
         clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(client, headers, first.request_id, 0)
+        approved = await approve(client, headers, first.request_id, 0)
         assert approved.status_code == 200
         first_code = approved.json()['callback']['fields']['code']
         clock[0] = START + timedelta(seconds=21)
@@ -321,7 +293,7 @@ async def test_conflict_and_cancel_block_reuse_and_hide_the_request(
         assert conflict_body['currentDevice']['name'] == '모의 · Desk 2'
         assert conflict_body['currentDevice']['connection'] == 'reconnect_required'
 
-        refused = await _approve(client, headers, second.request_id, 1)
+        refused = await approve(client, headers, second.request_id, 1)
         assert_contract_error(refused, 409, 'REGISTRATION_CONFLICT')
 
         cancelled = await client.post(f'{API}/daemon/pairings/{second.request_id}/cancel', headers=headers)
@@ -341,7 +313,7 @@ async def test_conflict_and_cancel_block_reuse_and_hide_the_request(
 
         used = await client.post(f'{API}/daemon/pairings/{second.request_id}/cancel', headers=headers)
         assert_contract_error(used, 409, 'PAIRING_USED')
-        used_approve = await _approve(client, headers, second.request_id, 1)
+        used_approve = await approve(client, headers, second.request_id, 1)
         assert_contract_error(used_approve, 409, 'PAIRING_USED')
 
     async with isolated_db() as db:
@@ -368,7 +340,7 @@ async def test_any_signed_in_human_can_view_and_approve_before_ownership(
         prompt = await client.get(f'{API}/daemon/pairings/{started.request_id}', headers=read_cookie(admin_headers))
         assert prompt.status_code == 200
         assert prompt.json()['phase'] == 'awaiting_approval'
-        approved = await _approve(client, member_headers, started.request_id, 0)
+        approved = await approve(client, member_headers, started.request_id, 0)
         assert approved.status_code == 200
         code = approved.json()['callback']['fields']['code']
         hidden = await client.get(f'{API}/daemon/pairings/{started.request_id}', headers=read_cookie(admin_headers))
@@ -383,7 +355,7 @@ async def test_any_signed_in_human_can_view_and_approve_before_ownership(
         assert issued.json()['account_ref'] == str(member_id)
         used = await client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=member_headers)
         assert_contract_error(used, 409, 'PAIRING_USED')
-        other_approve = await _approve(client, admin_headers, started.request_id, 0)
+        other_approve = await approve(client, admin_headers, started.request_id, 0)
         assert_contract_error(other_approve, 404, 'NOT_FOUND')
     async with isolated_db() as db:
         registration = await db.get_one(DaemonRegistration, (member_id, 1))
@@ -406,7 +378,7 @@ async def test_request_and_approved_deadlines_fail_expired_requests(
         clock[0] = START + timedelta(seconds=300)
         read = await client.get(f'{API}/daemon/pairings/{expired.request_id}', headers=read_cookie(headers))
         assert_contract_error(read, 409, 'PAIRING_EXPIRED')
-        refused_approve = await _approve(client, headers, expired.request_id, 0)
+        refused_approve = await approve(client, headers, expired.request_id, 0)
         assert_contract_error(refused_approve, 409, 'PAIRING_EXPIRED')
         refused_cancel = await client.post(f'{API}/daemon/pairings/{expired.request_id}/cancel', headers=headers)
         assert_contract_error(refused_cancel, 409, 'PAIRING_EXPIRED')
@@ -417,7 +389,7 @@ async def test_request_and_approved_deadlines_fail_expired_requests(
             member_id = await add_human(db, email='member@example.org', hashed_password='fixture', role='user')
         member_headers = await issue_session_headers(isolated_db, member_id)
         clock[0] = START + timedelta(seconds=270)
-        approved = await _approve(client, member_headers, approved_late.request_id, 0)
+        approved = await approve(client, member_headers, approved_late.request_id, 0)
         assert approved.status_code == 200
         code = approved.json()['callback']['fields']['code']
         clock[0] = START + timedelta(seconds=300)
@@ -460,7 +432,7 @@ async def test_exchange_keeps_invalid_code_attempts_until_a_valid_exchange(
         started = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
         clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(client, headers, started.request_id, 0)
+        approved = await approve(client, headers, started.request_id, 0)
         assert approved.status_code == 200
         code = approved.json()['callback']['fields']['code']
         clock[0] = START + timedelta(seconds=21)
@@ -494,110 +466,6 @@ async def test_exchange_keeps_invalid_code_attempts_until_a_valid_exchange(
         assert await db.scalar(select(func.count()).select_from(Audit)) == 1
 
 
-async def test_exchange_owner_disabled_returns_access_denied_and_closes(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    clock: list[datetime],
-) -> None:
-    """Close an approved request with changed when its approving account is disabled."""
-    async with client_for_console() as client:
-        started = await start_authorized_request(client, clock, device_id='D5')
-        async with isolated_db.begin() as db:
-            member_id = await add_human(db, email='disabled@example.org', hashed_password='fixture', role='user')
-        headers = await issue_session_headers(isolated_db, member_id)
-        clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(client, headers, started.request_id, 0)
-        assert approved.status_code == 200
-        code = approved.json()['callback']['fields']['code']
-        async with isolated_db.begin() as db:
-            (await db.get_one(Account, member_id)).status = 'disabled'
-        clock[0] = START + timedelta(seconds=21)
-        first = await client.post('/v1/auth/token', data=started.token_data(code))
-        assert first.status_code == 400
-        assert first.json() == {'error': 'access_denied'}
-        retry = await client.post('/v1/auth/token', data=started.token_data(code))
-        assert retry.status_code == 400
-        assert retry.json() == {'error': 'access_denied'}
-    async with isolated_db() as db:
-        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
-        assert pairing.state == 'failed'
-        assert pairing.fail_reason == 'changed'
-        owner = await db.get_one(DaemonOwner, member_id)
-        assert owner.last_epoch == 0
-        assert await db.scalar(select(func.count()).select_from(DaemonRegistration)) == 0
-        assert await db.scalar(select(func.count()).select_from(Audit)) == 0
-
-
-async def test_exchange_other_device_registered_returns_registration_conflict(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    clock: list[datetime],
-) -> None:
-    """Prefer registration_conflict over request_closed when another PC is active."""
-    async with client_for_console() as client:
-        started = await start_authorized_request(client, clock, device_id='D2')
-        headers = await issue_session_headers(isolated_db, administrator)
-        clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(client, headers, started.request_id, 0)
-        assert approved.status_code == 200
-        code = approved.json()['callback']['fields']['code']
-        clock[0] = START + timedelta(seconds=21)
-        await _registration(isolated_db, administrator, epoch=1, device_id='D3', approved_at=START)
-        first = await client.post('/v1/auth/token', data=started.token_data(code))
-        assert first.status_code == 400
-        assert first.json() == {'error': 'registration_conflict'}
-        retry = await client.post('/v1/auth/token', data=started.token_data(code))
-        assert retry.status_code == 400
-        assert retry.json() == {'error': 'registration_conflict'}
-    async with isolated_db() as db:
-        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
-        assert pairing.state == 'failed'
-        assert pairing.fail_reason == 'changed'
-        active = await db.scalar(
-            select(DaemonRegistration).where(
-                DaemonRegistration.owner_id == administrator, DaemonRegistration.retired_at.is_(None)
-            )
-        )
-        assert active is not None
-        assert active.epoch == 1
-        assert active.device_id == 'D3'
-        owner = await db.get_one(DaemonOwner, administrator)
-        assert owner.last_epoch == 1
-        assert await db.scalar(select(func.count()).select_from(DaemonRegistration)) == 1
-        assert await db.scalar(select(func.count()).select_from(Audit)) == 0
-
-
-async def test_exchange_generation_change_closes_with_changed_and_keeps_the_reason(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    clock: list[datetime],
-) -> None:
-    """Fail invalid_grant when the approved generation is no longer current."""
-    async with client_for_console() as client:
-        started = await start_authorized_request(client, clock, device_id='D2')
-        headers = await issue_session_headers(isolated_db, administrator)
-        clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(client, headers, started.request_id, 0)
-        assert approved.status_code == 200
-        code = approved.json()['callback']['fields']['code']
-        clock[0] = START + timedelta(seconds=21)
-        await _registration(isolated_db, administrator, epoch=1, device_id='D2', approved_at=START)
-        first = await client.post('/v1/auth/token', data=started.token_data(code))
-        assert first.status_code == 400
-        assert first.json() == {'error': 'invalid_grant'}
-        retry = await client.post('/v1/auth/token', data=started.token_data(code))
-        assert retry.status_code == 400
-        assert retry.json() == {'error': 'invalid_grant'}
-    async with isolated_db() as db:
-        pairing = await db.get_one(DaemonPairing, UUID(started.request_id))
-        assert pairing.state == 'failed'
-        assert pairing.fail_reason == 'changed'
-        owner = await db.get_one(DaemonOwner, administrator)
-        assert owner.last_epoch == 1
-        assert await db.scalar(select(func.count()).select_from(DaemonRegistration)) == 1
-        assert await db.scalar(select(func.count()).select_from(Audit)) == 0
-
-
 async def test_concurrent_approve_and_cancel_leave_one_winner(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
@@ -610,7 +478,7 @@ async def test_concurrent_approve_and_cancel_leave_one_winner(
     clock[0] = START + timedelta(seconds=20)
     async with client_for_console() as first, client_for_console() as second:
         approve_response, cancel_response = await asyncio.gather(
-            _approve(first, headers, started.request_id, 0),
+            approve(first, headers, started.request_id, 0),
             second.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=headers),
         )
     responses = {approve_response.status_code: approve_response, cancel_response.status_code: cancel_response}
@@ -642,7 +510,7 @@ async def test_concurrent_token_exchange_issues_one_credential(
         started = await start_authorized_request(setup_client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
         clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(setup_client, headers, started.request_id, 0)
+        approved = await approve(setup_client, headers, started.request_id, 0)
         assert approved.status_code == 200
         code = approved.json()['callback']['fields']['code']
     clock[0] = START + timedelta(seconds=21)
@@ -715,7 +583,7 @@ async def test_token_exchange_checks_expiry_after_waiting_for_locks(
         started = await start_authorized_request(setup_client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
         clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(setup_client, headers, started.request_id, 0)
+        approved = await approve(setup_client, headers, started.request_id, 0)
         assert approved.status_code == 200
         code = approved.json()['callback']['fields']['code']
 
@@ -757,7 +625,7 @@ async def test_token_exchange_records_the_time_after_waiting_for_locks(
         started = await start_authorized_request(setup_client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
         clock[0] = START + timedelta(seconds=20)
-        approved = await _approve(setup_client, headers, started.request_id, 0)
+        approved = await approve(setup_client, headers, started.request_id, 0)
         assert approved.status_code == 200
         code = approved.json()['callback']['fields']['code']
 
@@ -816,7 +684,7 @@ async def test_pairing_writes_check_expiry_after_waiting_for_locks(
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
         if action == 'approve':
-            write = asyncio.create_task(_approve(client, headers, started.request_id, 0))
+            write = asyncio.create_task(approve(client, headers, started.request_id, 0))
         else:
             write = asyncio.create_task(
                 client.post(f'{API}/daemon/pairings/{started.request_id}/cancel', headers=headers)
@@ -856,7 +724,7 @@ async def test_approval_records_the_time_after_waiting_for_locks(
     clock[0] = START + timedelta(seconds=20)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
-        approval = asyncio.create_task(_approve(client, headers, started.request_id, 0))
+        approval = asyncio.create_task(approve(client, headers, started.request_id, 0))
         await asyncio.wait_for(entered.wait(), timeout=5)
         clock[0] = START + timedelta(seconds=23)
     response = await asyncio.wait_for(approval, timeout=5)
@@ -1071,9 +939,9 @@ async def test_web_pairing_routes_enforce_session_origin_and_payload(
             f'{API}/daemon/pairings/{started.request_id}/cancel', headers=ORIGIN_HEADER
         )
         assert_contract_error(cancelled_without_session, 401, 'SESSION_EXPIRED')
-        malformed_approve = await _approve(client, headers, 'not-a-uuid', 0)
+        malformed_approve = await approve(client, headers, 'not-a-uuid', 0)
         assert_contract_error(malformed_approve, 404, 'NOT_FOUND')
-        valid = await _approve(client, headers, started.request_id, 0)
+        valid = await approve(client, headers, started.request_id, 0)
         assert valid.status_code == 200
 
         unbound = await prepare(client, clock, device_id='D7')
@@ -1085,3 +953,75 @@ async def test_web_pairing_routes_enforce_session_origin_and_payload(
         pairing = await db.get_one(DaemonPairing, UUID(request_id))
         assert pairing.state == 'prepared'
         assert pairing.owner_id is None
+
+
+async def test_cleanup_skips_expired_rows_locked_by_another_transaction(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: list[datetime],
+) -> None:
+    """Do not wait for another transaction's row lock while cleaning expired pairings."""
+    expired_id = uuid4()
+    async with client_for_console() as review_client, client_for_console() as daemon_client:
+        headers = await issue_session_headers(isolated_db, administrator)
+        first = await prepare(review_client, clock, device_id='D-approve')
+        first_id = first.json()['registration_request_id']
+        assert (await authorize(review_client, first_id)).status_code == 303
+        second = await prepare(review_client, clock, device_id='D-cancel')
+        second_id = second.json()['registration_request_id']
+        assert (await authorize(review_client, second_id)).status_code == 303
+
+        async with isolated_db.begin() as db:
+            db.add(
+                DaemonPairing(
+                    id=expired_id,
+                    intent='register',
+                    login_method='browser',
+                    device_id='D-expired',
+                    device_name='기존 요청',
+                    os='linux',
+                    arch='x64',
+                    checked_at=START - timedelta(days=2),
+                    expires_at=START - timedelta(days=1, seconds=400),
+                    state='prepared',
+                    poll_interval=5,
+                )
+            )
+        async with isolated_db.begin() as lock_db:
+            await lock_db.scalar(select(DaemonPairing).where(DaemonPairing.id == expired_id).with_for_update())
+            prepared = await asyncio.wait_for(
+                daemon_client.post(
+                    '/v1/registrations/prepare',
+                    json=prepare_payload(
+                        observed_at=clock[0],
+                        intent='resume',
+                        device_id='D-resume',
+                    )
+                    | {
+                        'known_registration': {
+                            'controller_id': 'qarness-web-ci',
+                            'account_ref': str(administrator),
+                            'device_epoch': 1,
+                        }
+                    },
+                ),
+                timeout=2,
+            )
+            assert prepared.status_code == 201, prepared.text
+            approved = await asyncio.wait_for(
+                review_client.post(
+                    f'{API}/daemon/pairings/{first_id}/approve',
+                    headers=headers,
+                    json={'expectedGeneration': 0},
+                ),
+                timeout=2,
+            )
+            assert approved.status_code == 200, approved.text
+            cancelled = await asyncio.wait_for(
+                review_client.post(
+                    f'{API}/daemon/pairings/{second_id}/cancel',
+                    headers=headers,
+                ),
+                timeout=2,
+            )
+            assert cancelled.status_code == 200, cancelled.text

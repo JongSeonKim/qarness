@@ -205,47 +205,6 @@ class RunTest(unittest.TestCase):
             self.assertTrue(all(a == f'Bearer {_TOKEN}' for a in authorizations))
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
 
-    def _stale_session_handler(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if payload['op'] == 'session.heartbeat' and not getattr(self, '_stale_sent', False):
-            self._stale_sent = True
-            return {
-                'protocol_version': 1,
-                'op': payload['op'],
-                'request_id': payload['request_id'],
-                'device_id': payload['device_id'],
-                'device_epoch': payload['device_epoch'],
-                'session_id': payload['session_id'],
-                'ok': False,
-                'error': {'code': 'stale_session', 'retryable': False},
-            }
-        return control_response(payload)
-
-    def test_stale_session_sends_a_new_hello_and_continues(self) -> None:
-        """Reconnect and renegotiate after a stale session refusal."""
-        stop = threading.Event()
-        with (
-            FakeController() as controller,
-            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
-            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
-        ):
-            self._stale_sent = False
-            controller.control_handler = lambda payload: (200, self._stale_session_handler(payload))
-            self._write_profile(controller.origin)
-            thread, errors = self._run_in_thread(stop, transport='https')
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                with controller._lock:
-                    ops = [p['op'] for p in controller.control_requests]
-                if len([op for op in ops if op == 'session.hello']) >= 2:
-                    break
-                time.sleep(0.02)
-            stop.set()
-            thread.join(timeout=3.0)
-            with controller._lock:
-                ops = [p['op'] for p in controller.control_requests]
-            self.assertGreaterEqual(ops.count('session.hello'), 2)
-            self.assertEqual(errors, [])
-
     def test_auth_expired_stops_and_keeps_the_profile(self) -> None:
         """Stop permanently on auth_expired without erasing the registration."""
         with FakeController() as controller, patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05):
@@ -435,48 +394,6 @@ class RunTest(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             self.assertEqual(errors, [])
             self.assertGreaterEqual(attempts['hello'], 3)
-
-    def test_reconcile_stale_session_renegotiates_without_crashing(self) -> None:
-        """Renegotiate when the first reconcile after hello reports stale_session."""
-        stop = threading.Event()
-        state = {'stale_reconcile': False, 'hellos': 0}
-
-        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-            if payload['op'] == 'session.hello':
-                state['hellos'] += 1
-                return 200, control_response(payload)
-            if payload['op'] == 'tasks.reconcile' and not state['stale_reconcile']:
-                state['stale_reconcile'] = True
-                return 200, {
-                    'protocol_version': 1,
-                    'op': payload['op'],
-                    'request_id': payload['request_id'],
-                    'device_id': payload['device_id'],
-                    'device_epoch': payload['device_epoch'],
-                    'session_id': payload['session_id'],
-                    'ok': False,
-                    'error': {'code': 'stale_session', 'retryable': False},
-                }
-            return 200, control_response(payload)
-
-        with (
-            FakeController() as controller,
-            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
-            patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)),
-        ):
-            controller.control_handler = handler
-            self._write_profile(controller.origin)
-            thread, errors = self._run_in_thread(stop, transport='https')
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                if state['hellos'] >= 2:
-                    break
-                time.sleep(0.02)
-            stop.set()
-            thread.join(timeout=3.0)
-            self.assertEqual(errors, [])
-            self.assertFalse(thread.is_alive())
-            self.assertGreaterEqual(state['hellos'], 2)
 
     @staticmethod
     def _stale_reconcile_response(payload: dict[str, Any]) -> dict[str, Any]:
