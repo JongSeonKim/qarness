@@ -105,10 +105,8 @@ class EvidenceUploads:
             old = self._rounds.get(key)
             others = {item: entry for item, entry in self._rounds.items() if item != key}
             if not self._fits(others, declared):
-                for item, entry in list(others.items()):
-                    if (now - entry.last_at).total_seconds() >= self._idle_seconds:
-                        self._drop(item, entry)
-                        others.pop(item)
+                self._evict_idle(now)
+                others = {item: entry for item, entry in self._rounds.items() if item != key}
                 if not self._fits(others, declared):
                     return False
             if old is not None:

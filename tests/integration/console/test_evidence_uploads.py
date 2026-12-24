@@ -14,8 +14,8 @@ import pytest
 import yaml
 
 from loguru import logger
-from sqlalchemy import delete, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from backend.app.console.service import task_artifacts
 from backend.app.execution.domain import artifacts as artifact_rules
@@ -26,6 +26,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round
 from backend.app.system.model.instance import Audit
 from backend.app.user.model import DaemonRegistration
+from backend.app.user.service import daemon as user_daemon
 from backend.core import storage
 from backend.core.conf import settings
 from backend.database import db as db_module
@@ -1071,10 +1072,10 @@ async def test_undeclared_places_and_size_mismatch_follow_the_contract_errors(
     assert fixed['ok'] is True and fixed['body']['state'] == 'complete'
 
 
-async def test_the_database_refuses_bad_artifact_states_and_orphaned_evidence(
+async def test_the_database_refuses_bad_artifact_states_and_evidence_shapes(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Accept only settled shapes and keep evidence tied to its registered original."""
+    """Accept only settled artifact shapes and valid evidence identities and sizes."""
     _, given = await _granted(person, project)
     assert (await _send(person, 'tasks.result', _result_with(given, ['s1-1', 's2-1'])))['ok'] is True
     artifacts_table = result_model.Artifact
@@ -1126,13 +1127,6 @@ async def test_the_database_refuses_bad_artifact_states_and_orphaned_evidence(
         async with isolated_db.begin() as db:
             await db.execute(
                 update(artifacts_table)
-                .where(*where, artifacts_table.artifact_id == 's1-1')
-                .values(state='missing', size=None, reason='file_missing')
-            )
-    with pytest.raises(IntegrityError):
-        async with isolated_db.begin() as db:
-            await db.execute(
-                update(artifacts_table)
                 .where(*where, artifacts_table.artifact_id == 's2-1')
                 .values(state='registered', size=5, reason=None, upload_id='UP1', upload_round=1)
             )
@@ -1143,8 +1137,6 @@ async def test_the_database_refuses_bad_artifact_states_and_orphaned_evidence(
                     **(evidence | {'object_key': f'evidence/{run_id}/bad-bytes', 'bytes': 0}),
                 )
             )
-    async with isolated_db.begin() as db:
-        await db.execute(delete(result_model.Evidence).where(result_model.Evidence.id == UUID(int=1)))
     async with isolated_db.begin() as db:
         await db.execute(
             update(artifacts_table)
@@ -1164,4 +1156,162 @@ async def test_files_keep_arriving_after_the_requester_loses_project_access(
     finished = await _upload(person, given, 's1-1', pg, upload_id='UP1')
     assert finished['ok'] is True and finished['body']['state'] == 'complete'
     assert await _run(isolated_db) == ('recorded', 'PASS', 'all as expected', True)
+    assert _temp_files(app) == []
+
+
+async def test_a_credential_lock_failure_after_put_removes_the_object_once(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    app: FastAPI,
+    worker_upload_client: S3Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Delete the new object when the final credential check fails, without deleting it twice."""
+    _, given = await _granted(person, project)
+    artifact_id = 's1-1'
+    assert (await _send(person, 'tasks.result', _result_with(given, [artifact_id])))['ok'] is True
+    data = _data(given, artifact_id)
+    assert (await _begin(person, given, artifact_id, data, upload_id='UP1'))['ok'] is True
+    await _put_chunks(person, given, artifact_id, data)
+    started = threading.Event()
+    release = threading.Event()
+    original_put = storage.put_object
+
+    def slow_put(client: S3Client, bucket: str, key: str, raw: bytes) -> None:
+        started.set()
+        if not release.wait(5):
+            raise OSError('test did not release the put')
+        original_put(client, bucket, key, raw)
+
+    monkeypatch.setattr(storage, 'put_object', slow_put)
+    finish_task = asyncio.create_task(_finish(person, given, artifact_id, upload_id='UP1', request_id='locked-finish'))
+    assert await asyncio.to_thread(started.wait, 5)
+    deleted: list[str] = []
+    original_delete = storage.delete_object
+
+    def record_delete(client: S3Client, bucket: str, key: str) -> None:
+        deleted.append(key)
+        original_delete(client, bucket, key)
+
+    class LockTimeoutError(Exception):
+        sqlstate = '55P03'
+
+    def fail_lock(*_args: object, **_kwargs: object) -> None:
+        raise DBAPIError('SELECT', {}, LockTimeoutError())
+
+    monkeypatch.setattr(storage, 'delete_object', record_delete)
+    monkeypatch.setattr(user_daemon, 'lock_control_credential', fail_lock)
+    release.set()
+    response = await finish_task
+    assert response['ok'] is False, response
+    assert response['error'] == {'code': 'unavailable', 'retryable': True}
+    assert await _object_keys(worker_upload_client, UUID(given['attempt_id'])) == []
+    assert len(deleted) == 1
+    assert len(_temp_files(app)) == 1
+    async with isolated_db() as db:
+        [artifact] = await _artifact_rows(db)
+    assert artifact['state'] == 'uploading'
+
+
+async def test_a_cancelled_begin_does_not_replace_a_newer_round(
+    person: Person, project: UUID, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hold the row transaction until the old worker thread ends so a new round keeps its temp file."""
+    _, given = await _granted(person, project)
+    assert (await _send(person, 'tasks.result', _result_with(given, ['s1-1'])))['ok'] is True
+    data = _data(given, 's1-1')
+    uploads = app.state.evidence_uploads
+    original_begin = uploads.begin
+    started = threading.Event()
+    release = threading.Event()
+    calls = [0]
+
+    def delayed_begin(key: tuple[UUID, int, str], **kwargs: object) -> bool:
+        calls[0] += 1
+        if calls[0] == 1:
+            started.set()
+            if not release.wait(5):
+                raise OSError('test did not release the begin')
+        return original_begin(key, **kwargs)
+
+    monkeypatch.setattr(uploads, 'begin', delayed_begin)
+    old_task = asyncio.create_task(_begin(person, given, 's1-1', data, upload_id='UP1'))
+    assert await asyncio.to_thread(started.wait, 5)
+    old_task.cancel()
+    await asyncio.sleep(0.05)
+    new_task = asyncio.create_task(_begin(person, given, 's1-1', data, upload_id='UP2'))
+    try:
+        await asyncio.sleep(0.1)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await old_task
+    newer = await new_task
+    assert newer['ok'] is True, newer
+    assert newer['body'] == {'artifact_id': 's1-1', 'upload_id': 'UP2', 'state': 'uploading'}
+    chunk = await _chunk(person, given, 's1-1', data[:4], 0, upload_id='UP2')
+    assert chunk['ok'] is True, chunk
+
+
+async def test_settled_answers_remove_the_remaining_temp_file(
+    person: Person,
+    project: UUID,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drop the temp file when status or finish reports a quarantined place after a lost lookup."""
+    _, given = await _granted(person, project)
+    assert (await _send(person, 'tasks.result', _result_with(given, ['s1-t', 's2-t'])))['ok'] is True
+    for artifact_id, upload_id in (('s1-t', 'UP1'), ('s2-t', 'UP2')):
+        assert (await _begin(person, given, artifact_id, _SECRET, upload_id=upload_id))['ok'] is True
+        await _put_chunks(person, given, artifact_id, _SECRET, upload_id=upload_id, size=4)
+    uploads = app.state.evidence_uploads
+    job_id = UUID(given['task_id'])
+
+    def key(artifact_id: str) -> tuple[UUID, int, str]:
+        return (job_id, 1, artifact_id)
+
+    original_commit = db_module._commit
+    original_lookup = task_artifacts.finish_lookup
+
+    async def commit_lost(db: AsyncSession) -> None:
+        await original_commit(db)
+        raise ConnectionError('commit response lost')
+
+    async def fail_lookup(*_args: object, **_kwargs: object) -> Any:  # ruff:ignore[unused-async]
+        raise TimeoutError('lookup failed')
+
+    def lose_lookup() -> None:
+        monkeypatch.setattr(db_module, '_commit', commit_lost)
+        monkeypatch.setattr(task_artifacts, 'finish_lookup', fail_lookup)
+
+    def restore_lookup() -> None:
+        monkeypatch.setattr(db_module, '_commit', original_commit)
+        monkeypatch.setattr(task_artifacts, 'finish_lookup', original_lookup)
+
+    lose_lookup()
+    first = await _finish(person, given, 's1-t', upload_id='UP1')
+    restore_lookup()
+    assert first['ok'] is False and first['error']['code'] == 'unavailable'
+    assert uploads.matches(key('s1-t'), round_no=1, upload_id='UP1')
+    assert len(_temp_files(app)) == 2
+
+    status = await _status(person, given, 's1-t')
+    assert status['ok'] is True, status
+    assert status['body'] == {'artifact_id': 's1-t', 'upload_id': 'UP1', 'state': 'complete'}
+    assert not uploads.matches(key('s1-t'), round_no=1, upload_id='UP1')
+    assert len(_temp_files(app)) == 1
+
+    lose_lookup()
+    second = await _finish(person, given, 's2-t', upload_id='UP2')
+    restore_lookup()
+    assert second['ok'] is False and second['error']['code'] == 'unavailable'
+    assert uploads.matches(key('s2-t'), round_no=1, upload_id='UP2')
+    assert len(_temp_files(app)) == 1
+
+    repeated = await _finish(person, given, 's2-t', upload_id='UP2')
+    assert repeated['ok'] is True, repeated
+    assert repeated['body'] == {'artifact_id': 's2-t', 'upload_id': 'UP2', 'state': 'complete'}
+    assert not uploads.matches(key('s2-t'), round_no=1, upload_id='UP2')
     assert _temp_files(app) == []

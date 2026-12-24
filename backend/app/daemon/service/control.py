@@ -3,6 +3,7 @@
 import asyncio
 import base64
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -587,7 +588,9 @@ async def _handle_artifact_task(
             db, envelope=envelope, locked=locked, session=session, chunk=body, uploads=uploads
         )
     if isinstance(body, ArtifactKey):
-        return await _handle_artifact_status(db, envelope=envelope, locked=locked, session=session, key_body=body)
+        return await _handle_artifact_status(
+            db, envelope=envelope, locked=locked, session=session, key_body=body, uploads=uploads
+        )
     if isinstance(body, FailBody):
         return await _handle_artifact_fail(
             db, envelope=envelope, locked=locked, session=session, fail=body, uploads=uploads
@@ -874,11 +877,14 @@ async def _handle_artifact_status(
     locked: LockedControlCredential,
     session: user_daemon.SessionSnapshot,
     key_body: ArtifactKey,
+    uploads: EvidenceUploads,
 ) -> ControlOutcome:
     key = _named_key((key_body.task_id, key_body.attempt_id, key_body.dispatch_gen))
     if key is None:
         return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
-    outcome = await task_artifacts.status(db, locked.owner_id, locked.epoch, key, artifact_id=key_body.artifact_id)
+    outcome = await task_artifacts.status(
+        db, locked.owner_id, locked.epoch, key, artifact_id=key_body.artifact_id, uploads=uploads
+    )
     return _artifact_reply(envelope, outcome, session.session_id)
 
 
@@ -994,15 +1000,21 @@ async def _register_finish(
 ) -> task_artifacts.Outcome:
     plan, envelope = ready.plan, ready.envelope
     object_key = file.object_key
+    object_deleted = False
 
     def undo() -> None:
+        nonlocal object_deleted
         if object_key is not None and upload_client is not None:
             storage.delete_object(upload_client, bucket, object_key)
+            object_deleted = True
 
     outcome: task_artifacts.Outcome
     try:
         async with factory() as db:
             async with session_transaction(db):
+                await db.begin()
+                if object_key is not None and upload_client is not None:
+                    undo_if_rolled_back(db, undo)
                 locked = await user_daemon.lock_control_credential(
                     db, token=token, device_id=envelope.device_id, device_epoch=envelope.device_epoch
                 )
@@ -1015,8 +1027,6 @@ async def _register_finish(
                         error=locked.code, delete_object=object_key is not None, cleanup_temp=True
                     )
                 else:
-                    if object_key is not None and upload_client is not None:
-                        undo_if_rolled_back(db, undo)
                     outcome = await task_artifacts.finish_register(
                         db, locked.owner_id, locked.epoch, plan, file, now=locked.now
                     )
@@ -1025,6 +1035,8 @@ async def _register_finish(
             outcome = task_artifacts.Outcome(error='unavailable')
         else:
             outcome = await _finish_lookup(factory, plan, file)
+    if object_deleted and outcome.delete_object:
+        outcome = replace(outcome, delete_object=False)
     return outcome
 
 

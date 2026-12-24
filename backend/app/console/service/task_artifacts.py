@@ -91,8 +91,9 @@ async def status(
     key: Key,
     *,
     artifact_id: str,
+    uploads: EvidenceUploads,
 ) -> Outcome:
-    return await artifacts.status(db, owner_id, epoch, key, artifact_id=artifact_id)
+    return await artifacts.status(db, owner_id, epoch, key, artifact_id=artifact_id, uploads=uploads)
 
 
 async def fail(

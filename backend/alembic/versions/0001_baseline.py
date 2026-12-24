@@ -877,39 +877,6 @@ def upgrade() -> None:
     );
     """)
     op.execute("""
-    CREATE FUNCTION evidence_requires_registered_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1 FROM artifact a JOIN job j ON j.id = a.job_id
-        WHERE j.run_id = NEW.run_id AND j.role = 'tc'
-          AND a.step_id = NEW.step_id AND a.artifact_id = NEW.artifact_id AND a.state = 'registered'
-      ) THEN
-        RAISE EXCEPTION 'evidence requires a registered artifact' USING ERRCODE='23514';
-      END IF;
-      RETURN NEW;
-    END $$;
-    """)
-    op.execute("""
-    CREATE TRIGGER evidence_registered BEFORE INSERT OR UPDATE ON evidence
-      FOR EACH ROW EXECUTE FUNCTION evidence_requires_registered_artifact();
-    """)
-    op.execute("""
-    CREATE FUNCTION artifact_keeps_no_evidence() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      IF NEW.state IN ('quarantined','missing') AND EXISTS (
-        SELECT 1 FROM job j JOIN evidence e ON e.run_id = j.run_id
-        WHERE j.id = NEW.job_id AND e.step_id = NEW.step_id AND e.artifact_id = NEW.artifact_id
-      ) THEN
-        RAISE EXCEPTION 'quarantined or missing artifacts have no evidence' USING ERRCODE='23514';
-      END IF;
-      RETURN NEW;
-    END $$;
-    """)
-    op.execute("""
-    CREATE TRIGGER artifact_no_evidence BEFORE INSERT OR UPDATE ON artifact
-      FOR EACH ROW EXECUTE FUNCTION artifact_keeps_no_evidence();
-    """)
-    op.execute("""
     CREATE TABLE seal (
       launch_id uuid PRIMARY KEY REFERENCES launch(id), manifest_hash bytea NOT NULL, items jsonb NOT NULL,
       sealed_at timestamptz NOT NULL,
@@ -1024,8 +991,6 @@ def downgrade() -> None:
         'snapshot',
     ):
         op.drop_table(table)
-    op.execute('DROP FUNCTION artifact_keeps_no_evidence()')
-    op.execute('DROP FUNCTION evidence_requires_registered_artifact()')
     for table in ('change', 'stream_head', 'round_profile', 'round_assignee', 'round_case', 'qa_round'):
         op.drop_table(table)
     op.execute('DROP FUNCTION require_assignee()')

@@ -20,6 +20,7 @@ from backend.app.execution.service.launches import Changes, Key, RoundChange
 from backend.common.daemon_contract import EVIDENCE_LOOKUP_LOCK_TIMEOUT_MS
 from backend.common.log import log
 from backend.core import storage
+from backend.utils.concurrency import run_to_completion
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -79,6 +80,16 @@ def _upload_state(artifact_id: str, upload_id: str | None, state: str) -> dict[s
 def _declared(spec: dict[str, object]) -> dict[str, str]:
     entries = cast('list[dict[str, object]]', spec.get('artifacts', []))
     return {str(entry['artifact_id']): str(entry['path']) for entry in entries}
+
+
+async def _discard_temp(
+    uploads: EvidenceUploads,
+    upload_key: tuple[UUID, int, str],
+    *,
+    round_no: int | None = None,
+    upload_id: str | None = None,
+) -> None:
+    await run_to_completion(asyncio.to_thread(uploads.discard, upload_key, round_no=round_no, upload_id=upload_id))
 
 
 async def _phase(db: AsyncSession, found: Any) -> rules.SlotPhase:
@@ -181,13 +192,15 @@ async def begin(
             return Outcome(body=_upload_state(artifact_id, upload_id, 'uploading'))
         return Outcome(error='conflict')
     round_no = (row.upload_round or 0) + 1
-    if not await asyncio.to_thread(
-        uploads.begin,
-        upload_key,
-        round_no=round_no,
-        upload_id=upload_id,
-        declared=size_bytes,
-        now=now,
+    if not await run_to_completion(
+        asyncio.to_thread(
+            uploads.begin,
+            upload_key,
+            round_no=round_no,
+            upload_id=upload_id,
+            declared=size_bytes,
+            now=now,
+        )
     ):
         return Outcome(error='unavailable')
     row.state = 'uploading'
@@ -227,14 +240,16 @@ async def chunk(
     if row.state in rules.SETTLED:
         return Outcome(error='conflict')
     upload_key: tuple[UUID, int, str] = (found.job_id, found.no, artifact_id)
-    outcome = await asyncio.to_thread(
-        uploads.append,
-        upload_key,
-        round_no=row.upload_round,
-        upload_id=upload_id,
-        index=index,
-        data=data,
-        now=now,
+    outcome = await run_to_completion(
+        asyncio.to_thread(
+            uploads.append,
+            upload_key,
+            round_no=row.upload_round,
+            upload_id=upload_id,
+            index=index,
+            data=data,
+            now=now,
+        )
     )
     if outcome != 'ok':
         return Outcome(error='conflict')
@@ -248,6 +263,7 @@ async def status(
     key: Key,
     *,
     artifact_id: str,
+    uploads: EvidenceUploads,
 ) -> Outcome:
     """Report a place's stored upload state."""
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
@@ -264,6 +280,13 @@ async def status(
     row = await artifacts_crud.artifact(db, found.job_id, found.no, artifact_id)
     if row is None:
         return Outcome(body=_upload_state(artifact_id, None, 'missing'))
+    if row.state in rules.SETTLED:
+        await _discard_temp(
+            uploads,
+            (found.job_id, found.no, artifact_id),
+            round_no=row.upload_round,
+            upload_id=row.upload_id,
+        )
     return Outcome(body=_upload_state(artifact_id, row.upload_id, row.state))
 
 
@@ -293,10 +316,11 @@ async def fail(
     row = await artifacts_crud.artifact(db, found.job_id, found.no, artifact_id, lock=True)
     if row is None:
         return Outcome(body=_upload_state(artifact_id, None, 'missing'))
-    if row.state in rules.SETTLED:
-        return Outcome(body=_upload_state(artifact_id, row.upload_id, row.state))
     upload_key: tuple[UUID, int, str] = (found.job_id, found.no, artifact_id)
-    await asyncio.to_thread(uploads.discard, upload_key)
+    if row.state in rules.SETTLED:
+        await _discard_temp(uploads, upload_key, round_no=row.upload_round, upload_id=row.upload_id)
+        return Outcome(body=_upload_state(artifact_id, row.upload_id, row.state))
+    await _discard_temp(uploads, upload_key)
     row.state = 'missing'
     row.size = None
     row.reason = evidence.pc_fail_reason(reason)
@@ -367,6 +391,12 @@ async def _finish_plan(
     if row is None:
         return Outcome(error='conflict')
     if row.state in rules.SETTLED:
+        await _discard_temp(
+            uploads,
+            (found.job_id, found.no, artifact_id),
+            round_no=row.upload_round,
+            upload_id=row.upload_id,
+        )
         return Outcome(body=_upload_state(artifact_id, row.upload_id, row.state))
     if phase == 'closed_by_result':
         return Outcome(body=_upload_state(artifact_id, row.upload_id, row.state))
