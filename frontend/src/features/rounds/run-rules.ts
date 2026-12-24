@@ -140,7 +140,7 @@ export function accountBlock(targets: string[]): RunBlock | null {
   if (!targets.length) return null
   return {
     code: 'SUT_ACCOUNT_UNSUPPORTED',
-    text: `테스트 계정이 필요한 실행은 아직 지원하지 않습니다. 대상: ${targets.join(', ')}`,
+    text: `테스트 계정이 필요한 대상(${targets.join(', ')})에서는 아직 TC 실행을 지원하지 않습니다.`,
     link: null,
     profile: false,
   }
@@ -282,7 +282,9 @@ export function itemReason(
     case 'ROUND_FROZEN':
       return sentence(frozenNotice)
     case 'SUT_ACCOUNT_UNSUPPORTED':
-      return sentence(accountBlock(accountTargets)?.text ?? '테스트 계정이 필요한 실행은 아직 지원하지 않습니다.')
+      return sentence(
+        accountBlock(accountTargets)?.text ?? '테스트 계정이 필요한 대상에서는 아직 TC 실행을 지원하지 않습니다.',
+      )
     case 'ATTEMPT_CHANGED':
       return sentence('그사이 이 TC의 새 시도가 생겼습니다. 확인한 뒤 필요하면 다시 실행하세요.')
     case 'STALE_GENERATION':

@@ -333,10 +333,10 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
           <p>
             {detail.lastSeenAt && (
               <>
-                마지막 확인 <ClockTime value={detail.lastSeenAt} />.{' '}
+                <ClockTime value={detail.lastSeenAt} /> 이후로 PC의 상태를 확인하지 못했습니다.{' '}
               </>
             )}
-            다시 연결되면 진행과 결과를 이어서 표시합니다.
+            다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.
             {link(mine ? { to: 'help', hash: 'offline', label: '도움말 보기' } : null)}
           </p>
         </Alert>
@@ -345,7 +345,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
     return (
       <p>
         {attempt.startedAt
-          ? '단계 결과와 증거는 실행이 끝나면 한꺼번에 표시합니다.'
+          ? '단계 결과와 증거는 실행이 끝나면 확인할 수 있습니다.'
           : 'PC에서 실행을 시작하고 있습니다.'}
       </p>
     )
@@ -366,7 +366,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
 
 function Steps({ detail }: { detail: RunDetail }) {
   if (attemptState(detail.attempt) === 'not_started') {
-    return <p className="text-muted-foreground">시작하지 않아 단계 기록이 없습니다.</p>
+    return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
   return (
@@ -389,9 +389,9 @@ function Evidence({ detail }: { detail: RunDetail }) {
   return (
     <p className="text-muted-foreground">
       {attemptState(detail.attempt) === 'not_started'
-        ? '시작하지 않아 증거가 없습니다.'
+        ? 'TC를 시작하지 않아 증거가 없습니다.'
         : status === 'waiting' || status === 'running'
-          ? '증거는 실행이 끝나면 표시합니다.'
+          ? '증거는 실행이 끝나면 확인할 수 있습니다.'
           : '저장된 증거가 없습니다.'}
     </p>
   )

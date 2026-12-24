@@ -53,13 +53,13 @@ const causes: Partial<Record<RunAbortCause, Cause>> = {
   not_permitted: { neverStarted: true, what: () => '실행 권한이나 회차 상태가 바뀌어 시작하지 않았습니다.' },
   grant_lost: {
     neverStarted: true,
-    what: () => '시작하기 직전에 PC와 서버의 통신이 끊겼습니다.',
+    what: () => '시작하기 직전에 PC와 서버의 연결이 끊겼습니다.',
     first: () => 'PC의 연결을 확인한 뒤',
     link: () => environmentLink,
   },
   config_mismatch: {
     neverStarted: true,
-    what: () => 'PC의 설정과 서버의 설정이 달랐습니다.',
+    what: () => 'PC의 실행 설정이 요청한 설정과 달랐습니다.',
     first: () => 'Agent 프로필을 확인한 뒤',
     link: profiles,
   },
@@ -75,12 +75,12 @@ const causes: Partial<Record<RunAbortCause, Cause>> = {
     link: providers,
   },
   model_mismatch: {
-    what: () => '요청한 모델과 다른 모델이 실행돼 멈췄습니다.',
+    what: () => '요청한 모델과 다른 모델로 실행돼 중단됐습니다.',
     first: () => 'Agent 프로필의 모델을 확인하고',
     link: profiles,
   },
   timeout: { what: () => '정해진 시간 안에 끝나지 않았습니다.' },
-  output_invalid: { noVerdict: true, what: () => '실행은 끝났지만 결과 형식이 맞지 않습니다.' },
+  output_invalid: { noVerdict: true, what: () => '실행은 끝났지만 실행 Agent가 보낸 결과를 읽을 수 없습니다.' },
   outcome_unknown: { noVerdict: true, what: () => '실행은 끝났지만 결과를 확인하지 못했습니다.' },
   worker_error: { what: () => '실행 Agent에서 오류가 났습니다.' },
   device_replaced: { what: () => '실행 중에 PC를 바꿨습니다.' },
@@ -113,7 +113,7 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   const code = detail.abortCause ?? detail.attempt.abortCause
   const cause = causeOf(code)
   const profile = detail.profiles.tc
-  const first = mine && cause?.first ? `${cause.first(profile)} ` : ''
+  const first = mine && cause?.first ? cause.first(profile) : ''
   const notice = {
     title: cause?.neverStarted
       ? '시작하지 못했습니다'
@@ -123,18 +123,19 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
     what: cause?.what(profile) ?? null,
     link: mine ? (cause?.link?.(profile) ?? null) : null,
   }
-  const caveat = '테스트 대상에 남은 변경을 확인한 뒤 다시 실행하세요.'
+  const caveat = '이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.'
   let next: string
   if (code === 'device_replaced') {
     next = mine
       ? `이전 PC에서 아직 실행 중일 수 있으니 이전 PC를 끄고, ${caveat}`
-      : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 확인하고, ${caveat}`
+      : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 실행이 끝났는지 물어보고, ${caveat}`
   } else if (code === 'not_permitted') {
-    next = mine ? '권한과 회차 상태를 확인하세요.' : 'TC는 시작되지 않았습니다.'
+    next = mine ? '실행 권한이 있는지, 회차가 확정됐는지 확인하세요.' : 'TC는 시작되지 않았습니다.'
   } else if (cause?.neverStarted) {
-    next = `TC는 시작되지 않았습니다. ${first}다시 실행하세요.`
+    next = `TC는 시작되지 않았습니다. ${first && `${first} `}다시 실행하세요.`
   } else {
-    next = `TC의 일부가 실행됐을 수 있습니다. ${first}${caveat}`
+    const seen = cause?.noVerdict ? 'TC가 어디까지 실행됐는지 알 수 없습니다.' : 'TC의 일부가 실행됐을 수 있습니다.'
+    next = `${seen} ${first && `${first}, `}${caveat}`
   }
   return { ...notice, next }
 }
@@ -143,7 +144,7 @@ const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>>
   person_limit: { text: '동시 실행 한도 대기' },
   exclusive: { text: '단독 실행 대기' },
   slot: { text: '슬롯 대기' },
-  connection: { text: '실행 환경 연결 대기', act: true },
+  connection: { text: 'PC 연결 대기', act: true },
   login: { text: '로그인 필요', act: true },
   isolation_not_ready: { text: 'PC 점검 실패', act: true },
   isolation_unknown: { text: 'PC 점검 미확인', act: true },
@@ -164,7 +165,9 @@ export function shortWait({ waitReason, waitProvider }: Attempt) {
 interface Wait {
   /** 일어난 일이다. */
   what?: string
-  /** 언제 시작하는지다. */
+  /** 요청할 때 고정해 바꿀 수 없는 것이다. */
+  note?: string
+  /** 본인이 할 일과 언제 시작하는지다. */
   start: string
   link?: EnvironmentLink
   /** 기다리면 풀려 남이 봐도 같은 문장이다. */
@@ -175,53 +178,70 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | nul
   const provider = providerLabels[profile.provider]
   const model = profile.requestedModel
   const effort = effortName(profile.reasoningEffort)
-  const pc = mine ? '이 PC' : '실행자의 PC'
-  const fixed = '이미 요청한 실행의 모델과 추론 강도는 바뀌지 않습니다.'
-  const again = '다시 쓸 수 있게 되면 시작합니다.'
+  // 문제가 있는 쪽을 밝힌다.
+  const thisPc = mine ? '이 PC' : '실행자의 PC'
+  const pc = mine ? 'PC' : '실행자의 PC'
+  const fixed = '이미 요청한 실행의 모델과 추론 강도는 바꿀 수 없습니다.'
+  const again = '다시 사용할 수 있게 되면 시작합니다.'
   switch (reason) {
     case 'person_limit':
       return { what: '동시 실행 한도가 찼습니다.', start: '앞선 실행이 끝나면 시작합니다.', everyone: true }
     case 'exclusive':
-      return {
-        what: '다른 TC와 함께 실행할 수 없어 기다립니다.',
-        start: '앞선 실행이 끝나면 시작합니다.',
-        everyone: true,
-      }
+      return { what: '다른 TC와 함께 실행할 수 없어,', start: '앞선 실행이 끝나면 시작합니다.', everyone: true }
     case 'slot':
       return { start: '슬롯이 비면 시작합니다.', everyone: true }
     case 'not_ready':
-      return { start: `${provider} 상태가 확인되면 시작합니다.`, everyone: true }
+      return {
+        what: `PC에서 ${provider}의 상태를 확인하고 있습니다.`,
+        start: '확인이 끝나면 시작합니다.',
+        everyone: true,
+      }
     case 'connection':
-      return { start: 'PC가 연결되면 시작합니다.', link: environmentLink }
+      return {
+        what: `${pc}가 연결돼 있지 않습니다.`,
+        start: '실행 환경에서 상태를 확인하세요. 연결되면 시작합니다.',
+        link: environmentLink,
+      }
     case 'login':
       return {
-        what: `${provider} 로그인이 필요합니다.`,
+        what: `${mine ? '' : `${pc}에서 `}${provider} 로그인이 필요합니다.`,
         start: 'PC에서 로그인하면 시작합니다.',
         link: providers(profile),
       }
     case 'isolation_not_ready':
-      return { what: 'PC 점검에 실패했습니다.', start: '문제를 해결하면 시작합니다.', link: help('isolation') }
+      return {
+        what: `${pc} 점검에 실패했습니다.`,
+        start: '도움말을 보고 문제를 해결하면 시작합니다.',
+        link: help('isolation'),
+      }
     case 'isolation_unknown':
       return {
-        what: 'PC 점검 결과를 확인하지 못했습니다.',
-        start: '점검 결과가 확인되면 시작합니다.',
+        what: `${pc} 점검 결과를 확인하지 못했습니다.`,
+        start: '도움말에서 해결 방법을 확인하세요. 결과가 확인되면 시작합니다.',
         link: help('isolation-unknown'),
       }
     case 'provider_not_installed':
-      return { what: `PC에 ${provider}가 없습니다.`, start: '설치하면 시작합니다.', link: providers(profile) }
+      return {
+        what: `${pc}에 ${provider}가 설치돼 있지 않습니다.`,
+        start: '설치하면 시작합니다.',
+        link: providers(profile),
+      }
     case 'role_unsupported':
       return {
-        what: `${pc}의 ${provider}가 TC 실행을 지원하지 않아 시작하지 못하고 있습니다. 이미 요청한 실행의 프로바이더는 바뀌지 않습니다.`,
-        start: '지원되면 시작합니다.',
+        what: `${thisPc}의 ${provider}가 TC 실행을 지원하지 않아 시작하지 못하고 있습니다.`,
+        note: '이미 요청한 실행의 프로바이더는 바꿀 수 없습니다.',
+        start: `${provider}가 TC 실행을 지원하면 시작합니다.`,
       }
     case 'model_unavailable':
       return {
-        what: `${pc}에서 ${model}${objectParticle(model)} 사용할 수 없어 시작하지 못하고 있습니다. ${fixed}`,
+        what: `${thisPc}에서 ${model}${objectParticle(model)} 사용할 수 없어 시작하지 못하고 있습니다.`,
+        note: fixed,
         start: again,
       }
     case 'effort_unsupported':
       return {
-        what: `${pc}에서 ${model}의 추론 강도 「${effort}」${objectParticle(effort)} 사용할 수 없어 시작하지 못하고 있습니다. ${fixed}`,
+        what: `${thisPc}에서 ${model}의 추론 강도 「${effort}」${objectParticle(effort)} 사용할 수 없어 시작하지 못하고 있습니다.`,
+        note: fixed,
         start: again,
       }
     default:
@@ -247,11 +267,11 @@ export function waitNotice(detail: RunDetail, mine: boolean): WaitNotice | null 
   }
   const found = wait(reason, detail.profiles.tc, mine)
   if (!found) return null
-  if (mine || found.everyone) {
-    return { text: [found.what, found.start].filter(Boolean).join(' '), link: mine ? (found.link ?? null) : null }
+  const own = mine || found.everyone
+  return {
+    text: [found.what, found.note, own ? found.start : '실행자가 해결해야 합니다.'].filter(Boolean).join(' '),
+    link: mine ? (found.link ?? null) : null,
   }
-  const lead = reason === 'connection' ? '실행자의 PC가 연결되면 시작합니다.' : found.what
-  return { text: [lead, '실행자가 해결해야 합니다.'].filter(Boolean).join(' '), link: null }
 }
 
 /** 시작한 뒤의 경과 시간이고, 끝난 시도는 걸린 시간이다. */
@@ -268,7 +288,7 @@ export function stepMark(attempt: Attempt) {
     case 'running':
       return '기록 대기'
     case 'aborted':
-      return causeOf(attempt.abortCause)?.noVerdict ? '기록 없음' : '중단으로 기록 없음'
+      return causeOf(attempt.abortCause)?.noVerdict ? '기록 없음' : '중단되어 기록이 없음'
     case 'recorded':
       return null
   }
