@@ -64,17 +64,8 @@ async def control_http(
 
 async def _deny_websocket(websocket: WebSocket, outcome: ControlPlainError) -> None:
     if 'websocket.http.response' in websocket.scope.get('extensions', {}):
-        body = json.dumps(
-            {'error': {'code': outcome.code, 'retryable': outcome.retryable}},
-            ensure_ascii=False,
-            separators=(',', ':'),
-        ).encode()
         await websocket.send_denial_response(
-            Response(
-                content=body,
-                status_code=outcome.status,
-                headers={'content-type': 'application/json', 'cache-control': 'no-store'},
-            )
+            plain_error(outcome.code, status=outcome.status, retryable=outcome.retryable)
         )
         return
     await websocket.close(code=1008)

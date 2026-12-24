@@ -1,7 +1,7 @@
 import re
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qsl
 
 import msgspec
@@ -19,12 +19,9 @@ from pydantic import (
 )
 
 from backend.app.daemon.domain.errors import InvalidMessageError
+from backend.common.daemon_contract import CALLBACK_URI_PATTERN, USER_CODE_PATTERN
 
 _TIME_PATTERN = r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
-_REDIRECT_URI_PATTERN = (
-    r'^http://127\.0\.0\.1:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|'
-    r'65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/callback$'
-)
 
 
 def _contract_time(value: object) -> datetime:
@@ -70,7 +67,7 @@ Token = Annotated[str, StringConstraints(min_length=1, max_length=256), AfterVal
 DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S'), AfterValidator(_no_nul)]
 HostString = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r'\S'), AfterValidator(_no_nul)]
 Reason = Annotated[str, StringConstraints(min_length=1, max_length=128)]
-RedirectUri = Annotated[str, StringConstraints(pattern=_REDIRECT_URI_PATTERN)]
+RedirectUri = Annotated[str, StringConstraints(pattern=CALLBACK_URI_PATTERN)]
 CodeVerifier = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9._~-]{43,128}$')]
 CodeChallenge = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{43}$')]
 OutputTime = Annotated[str, Field(json_schema_extra={'format': 'date-time', 'pattern': _TIME_PATTERN})]
@@ -187,7 +184,7 @@ class TokenResponse(DaemonMessage):
 
 class DeviceResponse(DaemonMessage):
     device_code: Token = Field(repr=False)
-    user_code: Annotated[str, StringConstraints(pattern=r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$')]
+    user_code: Annotated[str, StringConstraints(pattern=USER_CODE_PATTERN)]
     verification_uri: Annotated[str, StringConstraints(pattern=r'^https?://[^?#]+$')]
     expires_in: Annotated[int, Field(ge=1)]
     interval: Annotated[int, Field(ge=1)]
@@ -195,9 +192,7 @@ class DeviceResponse(DaemonMessage):
 
 def parse_prepare(raw: bytes) -> PrepareRequest:
     try:
-        decoded: Any = msgspec.json.decode(raw)
-        reject_invalid_strings(decoded)
-        return PrepareRequest.model_validate(decoded)
+        return PrepareRequest.model_validate(msgspec.json.decode(raw))
     except msgspec.DecodeError, ValidationError, TypeError, ValueError, RecursionError:
         raise InvalidMessageError from None
 

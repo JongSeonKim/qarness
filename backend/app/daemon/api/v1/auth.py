@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Request, Response
 
-from backend.app.daemon.api.errors import oauth_error, plain_error
+from backend.app.daemon.api.errors import oauth_error, plain_error, rate_limited
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.messages import (
     DeviceResponse,
@@ -11,7 +11,6 @@ from backend.app.daemon.schema.messages import (
 )
 from backend.app.daemon.service import registration as registration_service
 from backend.app.user.service.daemon import (
-    DeviceAuthorization,
     Refusal,
     TokenRefused,
 )
@@ -43,7 +42,7 @@ async def authorize_browser_login(
     outcome = await registration_service.authorize(factory, form, ip)
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':
-            return plain_error('rate_limited', status=429, retryable=True, retry_after=outcome.retry_after)
+            return rate_limited(outcome.retry_after)
         return plain_error('invalid_request', status=400, retryable=False)
     return Response(status_code=303, headers={'Location': outcome.location})
 
@@ -73,7 +72,7 @@ async def exchange_authorization_code(
     )
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':
-            return plain_error('rate_limited', status=429, retryable=True, retry_after=outcome.retry_after)
+            return rate_limited(outcome.retry_after)
         return oauth_error('invalid_request')
     if isinstance(outcome, TokenRefused):
         return oauth_error(outcome.error)
@@ -105,10 +104,8 @@ async def start_device_code_login(
         )
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':
-            return plain_error('rate_limited', status=429, retryable=True, retry_after=outcome.retry_after)
+            return rate_limited(outcome.retry_after)
         if outcome.code == 'expired_token':
             return oauth_error('expired_token')
         return oauth_error('invalid_request')
-    if isinstance(outcome, DeviceAuthorization):
-        return MsgSpecJSONResponse(registration_service.device_response(outcome), status_code=200)
-    return oauth_error('invalid_request')
+    return MsgSpecJSONResponse(registration_service.device_response(outcome), status_code=200)

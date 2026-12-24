@@ -6,6 +6,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 from uvicorn.protocols.http.h11_impl import STATUS_PHRASES
 
+from backend.common.daemon_contract import plain_error_body
 from backend.common.exception.contract_failure import AuthorCredentialsError, ContractFailureError
 from backend.common.exception.errors import BaseExceptionError
 from backend.common.response.contract_error import ContractError
@@ -16,7 +17,7 @@ from backend.common.response.response_code import (
 from backend.common.response.response_schema import error_envelope
 from backend.core.conf import settings
 from backend.database.errors import DatabaseOperationError
-from backend.middleware.contract_cache_middleware import is_v1_path, uses_console_contract, uses_v1_contract
+from backend.middleware.contract_cache_middleware import uses_console_contract, uses_v1_contract
 from backend.middleware.cors_middleware import cors_options, select_cors_policy
 from backend.utils.serializers import MsgSpecJSONResponse
 from backend.utils.trace_id import get_request_trace_id
@@ -43,7 +44,7 @@ def _plain_error(
     code: str, *, retryable: bool, status_code: int, headers: dict[str, str] | None = None
 ) -> JSONResponse:
     return MsgSpecJSONResponse(
-        {'error': {'code': code, 'retryable': retryable}},
+        plain_error_body(code, retryable=retryable),
         status_code=status_code,
         headers={'Cache-Control': 'no-store', **(headers or {})},
     )
@@ -219,7 +220,7 @@ async def server_error_handler(request: Request, exc: Exception) -> Response:
         )
     if settings.MIDDLEWARE_CORS:
         _add_cors_headers(request, response)
-    if is_v1_path(request.scope.get('path', '')):
+    if uses_v1_contract(request.scope):
         response.headers['Cache-Control'] = 'no-store'
     return response
 

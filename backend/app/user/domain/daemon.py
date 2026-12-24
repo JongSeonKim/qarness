@@ -91,6 +91,14 @@ class ControlCredential:
     credential_expires_at: datetime
     retired_at: datetime | None
 
+    def fault(self, now: datetime) -> Literal['auth_expired', 'stale_epoch'] | None:
+        """Why this credential no longer authorizes anything at ``now``."""
+        if now >= self.credential_expires_at:
+            return 'auth_expired'
+        if self.retired_at is not None:
+            return 'stale_epoch'
+        return None
+
 
 @dataclass(frozen=True, slots=True)
 class LockedControlCredential:
@@ -103,7 +111,6 @@ class LockedControlCredential:
 class SessionSnapshot:
     session_id: str
     capabilities: tuple[str, ...]
-    compatible: bool
     closed_at: datetime | None
 
 
@@ -129,6 +136,11 @@ class ProviderSetting:
     provider: str
     revision: int
     enabled: bool
+
+    @classmethod
+    def unsaved(cls, provider: str) -> ProviderSetting:
+        """A provider never saved is on at revision 0."""
+        return cls(provider=provider, revision=0, enabled=True)
 
 
 @dataclass(frozen=True, slots=True)

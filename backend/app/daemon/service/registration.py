@@ -41,9 +41,10 @@ async def _instance_id(db: AsyncSession) -> str:
 
 async def prepare(factory: SessionFactory, request: PrepareRequest, ip: str) -> PreparedPairing | Refusal:
     now = user_daemon.now_utc()
+    known = request.known_registration
     async with request_transaction(factory) as db:
         instance_id = await _instance_id(db)
-        outcome = await user_daemon.prepare(
+        return await user_daemon.prepare(
             db,
             now=now,
             instance_id=instance_id,
@@ -57,19 +58,10 @@ async def prepare(factory: SessionFactory, request: PrepareRequest, ip: str) -> 
             isolation_ready=request.isolation.ready,
             ip=ip,
             previous_request_id=request.previous_request_id,
-            known_controller_id=(
-                request.known_registration.controller_id if request.known_registration is not None else None
-            ),
-            known_account_ref=(
-                request.known_registration.account_ref if request.known_registration is not None else None
-            ),
-            known_device_epoch=(
-                request.known_registration.device_epoch if request.known_registration is not None else None
-            ),
+            known_controller_id=known.controller_id if known is not None else None,
+            known_account_ref=known.account_ref if known is not None else None,
+            known_device_epoch=known.device_epoch if known is not None else None,
         )
-        if not isinstance(outcome, Refusal):
-            await db.flush()
-        return outcome
 
 
 async def authorize(factory: SessionFactory, form: AuthorizeForm, ip: str) -> AuthorizationRedirect | Refusal:

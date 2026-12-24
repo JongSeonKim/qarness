@@ -21,12 +21,23 @@ DEVICE_CODE_INTERVAL_SECONDS = 5
 DEVICE_CODE_SLOW_DOWN_ADD_SECONDS = 5
 USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
 USER_CODE_LENGTH = 8
+USER_CODE_PATTERN = rf'^[{USER_CODE_ALPHABET}]{{4}}-[{USER_CODE_ALPHABET}]{{4}}$'
+# The loopback address a PC listens on for the browser's answer.
+CALLBACK_URI_PATTERN = (
+    r'^http://127\.0\.0\.1:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|'
+    r'65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/callback$'
+)
 USER_CODE_ATTEMPTS_PER_ACCOUNT = 5
 RATE_WINDOW_SECONDS = 60
 PREPARE_RATE_LIMIT_PER_IP = 10
 AUTH_RATE_LIMIT_PER_IP = 60
 PAIRING_CLEANUP_GRACE_SECONDS = 86_400
 DAEMON_BODY_MAX_BYTES = 262_144
+
+
+def plain_error_body(code: str, *, retryable: bool) -> dict[str, object]:
+    """The error body of the PC control endpoints under ``/v1``."""
+    return {'error': {'code': code, 'retryable': retryable}}
 
 
 def format_contract_time(value: datetime) -> str:

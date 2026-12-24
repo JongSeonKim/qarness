@@ -15,6 +15,7 @@ from fastapi.routing import iter_route_contexts
 from msgspec import json
 from starlette.routing import compile_path
 
+from backend.common.daemon_contract import plain_error_body
 from backend.common.response.contract_error import ContractError
 from backend.common.response.response_code import StandardResponseCode
 from backend.common.response.response_schema import error_envelope
@@ -171,8 +172,7 @@ class RequestBodyLimitMiddleware:
         using default locale formatting and omitting trace context.
         """
         if uses_v1_contract(scope):
-            payload = {'error': {'code': 'invalid_request', 'retryable': False}}
-            body = json.encode(payload)
+            body = json.encode(plain_error_body('invalid_request', retryable=False))
             headers = [
                 (b'content-type', b'application/json'),
                 (b'content-length', str(len(body)).encode()),

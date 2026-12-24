@@ -38,7 +38,7 @@ from backend.middleware.concurrency_limit_middleware import (
     collect_external_io_paths,
     collect_uncapped_paths,
 )
-from backend.middleware.contract_cache_middleware import ContractCacheMiddleware
+from backend.middleware.contract_cache_middleware import V1_PREFIX, ContractCacheMiddleware
 from backend.middleware.cors_middleware import EntryAwareCORSMiddleware, cors_options, select_cors_policy
 from backend.middleware.entry_gate_middleware import EntryGateMiddleware
 from backend.utils.openapi import ensure_unique_route_names, simplify_operation_ids
@@ -145,7 +145,7 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),
     )
-    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author', '/v1')
+    app.state.contract_prefixes = (settings.console_api_path, f'{settings.FASTAPI_API_V1_PATH}/author', V1_PREFIX)
 
 
 def register_logger() -> None:

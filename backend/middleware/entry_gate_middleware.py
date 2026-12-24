@@ -5,6 +5,7 @@ from msgspec import json as msgspec_json
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import get_route_path
 
+from backend.common.daemon_contract import plain_error_body
 from backend.common.response.contract_error import ContractError
 from backend.middleware.contract_cache_middleware import is_v1_path, uses_v1_contract
 from backend.utils.serializers import MsgSpecJSONResponse
@@ -20,10 +21,6 @@ _PUBLIC = frozenset({'/health', '/ready', '/favicon.svg', '/favicon.ico'})
 
 def _is_api_path(path: str) -> bool:
     return path == '/api' or path.startswith('/api/')
-
-
-def _plain_error(code: str, *, retryable: bool) -> dict[str, object]:
-    return {'error': {'code': code, 'retryable': retryable}}
 
 
 def _help_location(raw_query: bytes) -> str:
@@ -91,7 +88,7 @@ class EntryGateMiddleware:
         if not uses_v1_contract(scope):
             await send({'type': 'websocket.close', 'code': 1008})
             return
-        body = msgspec_json.encode(_plain_error('unavailable', retryable=True))
+        body = msgspec_json.encode(plain_error_body('unavailable', retryable=True))
         headers = [
             (b'content-type', b'application/json'),
             (b'content-length', str(len(body)).encode()),
@@ -115,7 +112,9 @@ class EntryGateMiddleware:
 
     def blocked_response(self, path: str, *, is_read: bool, admin_required: bool) -> Response:
         if is_v1_path(path):
-            return MsgSpecJSONResponse(_plain_error('unavailable', retryable=True), status_code=503, headers=_NO_STORE)
+            return MsgSpecJSONResponse(
+                plain_error_body('unavailable', retryable=True), status_code=503, headers=_NO_STORE
+            )
         status = 409 if admin_required else 503
         if _is_api_path(path):
             error = ContractError(

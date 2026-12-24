@@ -67,19 +67,19 @@ def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> ju
     settings = {setting.provider: setting for setting in facts.providers}
     providers: dict[judgement.WebProvider, judgement.ProviderState] = {}
     for web, daemon_name in judgement.WEB_PROVIDERS.items():
-        setting = settings.get(web)
-        enabled = setting.enabled if setting is not None else True
-        revision = setting.revision if setting is not None else 0
+        setting = settings.get(web) or user_daemon.ProviderSetting.unsaved(web)
         reported = None
         if report is not None:
             reported = next((item for item in report.providers if item.provider == daemon_name), None)
         if report is None or received_at is None or reported is None:
-            providers[web] = judgement.unobserved_provider(enabled=enabled, revision=revision)
+            providers[web] = judgement.unobserved_provider(enabled=setting.enabled, revision=setting.revision)
             continue
         current = judgement.is_current(
             reported.observed_at, signal_observed_at=report.observed_at, received_at=received_at, now=now
         )
-        providers[web] = judgement.provider_state(reported, current=current, enabled=enabled, revision=revision)
+        providers[web] = judgement.provider_state(
+            reported, current=current, enabled=setting.enabled, revision=setting.revision
+        )
 
     # A connected PC that has not reported yet has an isolation nobody knows, not one to leave out.
     isolation = judgement.IsolationState('unknown', None) if live is not None else None

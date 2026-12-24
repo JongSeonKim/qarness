@@ -10,6 +10,7 @@ from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from uuid import UUID
 
     from backend.app.console.schema.daemon_pairing import Approval, ApprovalResult
@@ -33,7 +34,7 @@ def _raise_refusal(refusal: user_daemon.Refusal) -> NoReturn:
     code = _WEB_CODES.get(refusal.code)
     if code is None:
         raise ContractFailureError('INTERNAL')
-    raise ContractFailureError(code, retry_after=refusal.retry_after if code == 'RATE_LIMITED' else 0)
+    raise ContractFailureError(code, retry_after=refusal.retry_after)
 
 
 def _device(device: user_daemon.DeviceSummary) -> schema.PreviousDevice:
@@ -124,30 +125,33 @@ async def read_pairing(db: AsyncSession, actor_id: UUID, pairing_id: str) -> sch
     return _view(view, await _impact(db, actor_id) if replacing else _Impact())
 
 
+async def _write[T](
+    identity: SessionIdentity,
+    sessions: SessionFactory,
+    apply: Callable[[AsyncSession, UUID], Awaitable[T | user_daemon.Refusal]],
+) -> T:
+    async with request_transaction(sessions) as db:
+        actor = await user_sessions.recheck_session(db, identity, lock=True)
+        outcome = await apply(db, actor.account.id)
+    # Raised after the transaction ends, so that what a refused attempt recorded is committed.
+    if isinstance(outcome, user_daemon.Refusal):
+        _raise_refusal(outcome)
+    return outcome
+
+
 async def approve_pairing(
     identity: SessionIdentity,
     body: Approval,
     sessions: SessionFactory,
     pairing_id: str,
 ) -> ApprovalResult:
-    refusal: user_daemon.Refusal | None = None
-    result: ApprovalResult | None = None
-    async with request_transaction(sessions) as db:
-        actor = await user_sessions.recheck_session(db, identity, lock=True)
+    async def apply(db: AsyncSession, actor_id: UUID) -> ApprovalResult | user_daemon.Refusal:
         outcome = await user_daemon.approve(
-            db,
-            actor_id=actor.account.id,
-            pairing_id=pairing_id,
-            expected_generation=body.expected_generation,
+            db, actor_id=actor_id, pairing_id=pairing_id, expected_generation=body.expected_generation
         )
-        if isinstance(outcome, user_daemon.Refusal):
-            refusal = outcome
-        else:
-            result = _result(outcome)
-    if refusal is not None:
-        _raise_refusal(refusal)
-    assert result is not None
-    return result
+        return outcome if isinstance(outcome, user_daemon.Refusal) else _result(outcome)
+
+    return await _write(identity, sessions, apply)
 
 
 async def cancel_pairing(
@@ -155,23 +159,11 @@ async def cancel_pairing(
     sessions: SessionFactory,
     pairing_id: str,
 ) -> ApprovalResult:
-    refusal: user_daemon.Refusal | None = None
-    result: ApprovalResult | None = None
-    async with request_transaction(sessions) as db:
-        actor = await user_sessions.recheck_session(db, identity, lock=True)
-        outcome = await user_daemon.cancel(
-            db,
-            actor_id=actor.account.id,
-            pairing_id=pairing_id,
-        )
-        if isinstance(outcome, user_daemon.Refusal):
-            refusal = outcome
-        else:
-            result = _result(outcome)
-    if refusal is not None:
-        _raise_refusal(refusal)
-    assert result is not None
-    return result
+    async def apply(db: AsyncSession, actor_id: UUID) -> ApprovalResult | user_daemon.Refusal:
+        outcome = await user_daemon.cancel(db, actor_id=actor_id, pairing_id=pairing_id)
+        return outcome if isinstance(outcome, user_daemon.Refusal) else _result(outcome)
+
+    return await _write(identity, sessions, apply)
 
 
 async def enter_device_code(
@@ -179,16 +171,10 @@ async def enter_device_code(
     body: schema.DeviceCode,
     sessions: SessionFactory,
 ) -> schema.PairingRef:
-    refusal: user_daemon.Refusal | None = None
-    result: schema.PairingRef | None = None
-    async with request_transaction(sessions) as db:
-        actor = await user_sessions.recheck_session(db, identity, lock=True)
-        outcome = await user_daemon.enter_user_code(db, actor_id=actor.account.id, user_code=body.user_code)
+    async def apply(db: AsyncSession, actor_id: UUID) -> schema.PairingRef | user_daemon.Refusal:
+        outcome = await user_daemon.enter_user_code(db, actor_id=actor_id, user_code=body.user_code)
         if isinstance(outcome, user_daemon.Refusal):
-            refusal = outcome
-        else:
-            result = schema.PairingRef(pairing_id=outcome.pairing_id)
-    if refusal is not None:
-        _raise_refusal(refusal)
-    assert result is not None
-    return result
+            return outcome
+        return schema.PairingRef(pairing_id=outcome.pairing_id)
+
+    return await _write(identity, sessions, apply)

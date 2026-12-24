@@ -27,6 +27,7 @@ from fastapi.routing import iter_route_contexts
 from msgspec import json
 from starlette.routing import compile_path
 
+from backend.common.daemon_contract import plain_error_body
 from backend.common.log import log
 from backend.common.response.response_code import StandardResponseCode
 from backend.common.response.response_schema import error_envelope
@@ -170,6 +171,17 @@ class _ConcurrencyClass:
         self._reset_counters()
 
 
+def _busy_body(*, v1: bool) -> bytes:
+    if v1:
+        return json.encode(plain_error_body('unavailable', retryable=True))
+    return json.encode(
+        error_envelope(
+            code=StandardResponseCode.HTTP_503,
+            msg='The server is busy and did not process the request. Please try again shortly',
+        )
+    )
+
+
 class RequestConcurrencyLimitMiddleware:
     """Cap the HTTP requests a worker runs at once, per request class.
 
@@ -252,15 +264,12 @@ class RequestConcurrencyLimitMiddleware:
 
     def _maybe_report(self, classes: tuple[_ConcurrencyClass, ...], *, websocket: bool = False) -> None:
         now = time.monotonic()
+        elapsed = now - (self._websocket_last_report if websocket else self._last_report)
+        if elapsed < _REPORT_INTERVAL_SECONDS:
+            return
         if websocket:
-            elapsed = now - self._websocket_last_report
-            if elapsed < _REPORT_INTERVAL_SECONDS:
-                return
             self._websocket_last_report = now
         else:
-            elapsed = now - self._last_report
-            if elapsed < _REPORT_INTERVAL_SECONDS:
-                return
             self._last_report = now
         for request_class in classes:
             request_class.report(elapsed)
@@ -272,14 +281,7 @@ class RequestConcurrencyLimitMiddleware:
         Executes before context initialization and locale negotiation, using default
         locale formatting and omitting trace context.
         """
-        if v1:
-            payload: dict[str, object] = {'error': {'code': 'unavailable', 'retryable': True}}
-        else:
-            payload = error_envelope(
-                code=StandardResponseCode.HTTP_503,
-                msg='The server is busy and did not process the request. Please try again shortly',
-            )
-        body = json.encode(payload)
+        body = _busy_body(v1=v1)
         await send({
             'type': 'http.response.start',
             'status': StandardResponseCode.HTTP_503,
@@ -295,14 +297,7 @@ class RequestConcurrencyLimitMiddleware:
     @staticmethod
     async def _refuse_websocket(send: Send, scope: Scope, *, v1: bool = False) -> None:
         """Refuse a WebSocket upgrade when the request class has no free slot."""
-        if v1:
-            payload: dict[str, object] = {'error': {'code': 'unavailable', 'retryable': True}}
-        else:
-            payload = error_envelope(
-                code=StandardResponseCode.HTTP_503,
-                msg='The server is busy and did not process the request. Please try again shortly',
-            )
-        body = json.encode(payload)
+        body = _busy_body(v1=v1)
         if 'websocket.http.response' in scope.get('extensions', {}):
             await send({
                 'type': 'websocket.http.response.start',

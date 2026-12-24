@@ -116,31 +116,18 @@ def _ok_reply(
     return ControlReply(payload, session_id=session_id)
 
 
-def _envelope_error(transport: ControlTransport) -> ControlOutcome:
-    if transport == 'ws':
-        return ControlClose(1008)
-    return ControlPlainError(400, 'invalid_request', False)
-
-
-def _missing_credential(transport: ControlTransport) -> ControlOutcome:
-    if transport == 'ws':
-        return ControlClose(1008)
-    return ControlPlainError(401, 'auth_expired', False)
-
-
 def _check_credential(
     credential: user_daemon.ControlCredential,
     envelope: RawControlEnvelope,
     *,
     now: datetime,
 ) -> ControlReply | None:
-    if now >= credential.credential_expires_at:
-        return _error_reply(envelope, 'auth_expired', session_id=_echo_session_id(envelope))
-    if credential.retired_at is not None:
-        return _error_reply(envelope, 'stale_epoch', session_id=_echo_session_id(envelope))
-    if envelope.device_id != credential.device_id or envelope.device_epoch != credential.epoch:
-        return _error_reply(envelope, 'stale_epoch', session_id=_echo_session_id(envelope))
-    return None
+    code = credential.fault(now)
+    if code is None and (envelope.device_id, envelope.device_epoch) != (credential.device_id, credential.epoch):
+        code = 'stale_epoch'
+    if code is None:
+        return None
+    return _error_reply(envelope, code, session_id=_echo_session_id(envelope))
 
 
 def _validated_request(envelope: RawControlEnvelope) -> ParsedControlRequest | None:
@@ -155,11 +142,38 @@ async def authenticate_websocket(factory: SessionFactory, *, token: object) -> C
     now = user_daemon.now_utc()
     async with request_transaction(factory) as db:
         credential = await user_daemon.resolve_control_credential(db, token)
-        if credential is None or now >= credential.credential_expires_at:
+        if credential is None:
             return ControlPlainError(401, 'auth_expired', False)
-        if credential.retired_at is not None:
-            return ControlPlainError(401, 'stale_epoch', False)
+        if fault := credential.fault(now):
+            return ControlPlainError(401, fault, False)
     return None
+
+
+async def _handle_envelope(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    token: object,
+    credential: user_daemon.ControlCredential,
+    memory: RecentRequests,
+    now: datetime,
+    review_dispatch_enabled: bool,
+) -> ControlOutcome:
+    error = _check_credential(credential, envelope, now=now)
+    if error is not None:
+        return error
+    if envelope.op == 'session.hello':
+        return await _handle_hello(
+            db, envelope=envelope, token=token, memory=memory, review_dispatch_enabled=review_dispatch_enabled
+        )
+    return await _handle_operation(
+        db,
+        envelope=envelope,
+        token=token,
+        credential=credential,
+        memory=memory,
+        review_dispatch_enabled=review_dispatch_enabled,
+    )
 
 
 async def _handle_http_message(
@@ -178,24 +192,16 @@ async def _handle_http_message(
         try:
             envelope = parse_control_envelope(raw)
         except EnvelopeParseError:
-            if now >= credential.credential_expires_at:
-                return ControlPlainError(401, 'auth_expired', False)
-            if credential.retired_at is not None:
-                return ControlPlainError(401, 'stale_epoch', False)
+            if fault := credential.fault(now):
+                return ControlPlainError(401, fault, False)
             return ControlPlainError(400, 'invalid_request', False)
-        error = _check_credential(credential, envelope, now=now)
-        if error is not None:
-            return error
-        if envelope.op == 'session.hello':
-            return await _handle_hello(
-                db, envelope=envelope, token=token, memory=memory, review_dispatch_enabled=review_dispatch_enabled
-            )
-        return await _handle_operation(
+        return await _handle_envelope(
             db,
             envelope=envelope,
             token=token,
             credential=credential,
             memory=memory,
+            now=now,
             review_dispatch_enabled=review_dispatch_enabled,
         )
 
@@ -212,24 +218,18 @@ async def _handle_ws_message(
     try:
         envelope = parse_control_envelope(raw)
     except EnvelopeParseError:
-        return _envelope_error('ws')
+        return ControlClose(1008)
     async with request_transaction(factory) as db:
         credential = await user_daemon.resolve_control_credential(db, token)
         if credential is None:
-            return _missing_credential('ws')
-        error = _check_credential(credential, envelope, now=now)
-        if error is not None:
-            return error
-        if envelope.op == 'session.hello':
-            return await _handle_hello(
-                db, envelope=envelope, token=token, memory=memory, review_dispatch_enabled=review_dispatch_enabled
-            )
-        return await _handle_operation(
+            return ControlClose(1008)
+        return await _handle_envelope(
             db,
             envelope=envelope,
             token=token,
             credential=credential,
             memory=memory,
+            now=now,
             review_dispatch_enabled=review_dispatch_enabled,
         )
 
