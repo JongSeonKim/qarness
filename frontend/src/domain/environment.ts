@@ -12,6 +12,18 @@ export type EnvironmentLink =
   | { to: 'profiles'; label: string; profile?: string }
   | { to: 'environment'; label: string }
 
+export const providersLink = (provider?: ProviderName): EnvironmentLink => ({
+  to: 'providers',
+  label: '프로바이더 열기',
+  provider,
+})
+export const profilesLink = (profile?: string): EnvironmentLink => ({
+  to: 'profiles',
+  label: 'Agent 프로필 열기',
+  profile,
+})
+export const helpLink = (hash: string, label = '도움말 보기'): EnvironmentLink => ({ to: 'help', hash, label })
+
 export interface EnvironmentState {
   label: string
   tone: EnvironmentTone
@@ -42,12 +54,12 @@ export const effortName = (effort: Effort | null) => (effort ? effortLabels[effo
 const osLabels: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 
 /** 로그인한 뒤 PC가 붙지 않았다. 자격이 끝난 것과 달리 PC를 켜면 그대로 연결된다. */
-function noSignal(view: EnvironmentView) {
+export function noSignal(view: EnvironmentView) {
   return view.connection === 'reconnect_required' && view.reconnectReason === 'no_first_hello'
 }
 
 /** 로그인한 PC가 붙기를 기다리는 동안 홈과 실행 환경에 적는 문장이다. */
-function waitingForPc(view: EnvironmentView) {
+export function waitingForPc(view: EnvironmentView) {
   return `${view.deviceName ?? 'PC'}의 연결을 기다리고 있습니다. PC에서 실행 환경을 켜면 자동으로 연결됩니다.`
 }
 
@@ -264,17 +276,8 @@ const providerReasons = new Set<TcReason | ReviewReadiness>([
   'login_required',
 ])
 // 문제가 있는 항목의 시트를 바로 연다.
-const openProviders = (profile: Profile | undefined): EnvironmentLink => ({
-  to: 'providers',
-  label: '프로바이더 열기',
-  provider: profile?.value?.provider,
-})
-const openProfiles = (profile: Profile | undefined): EnvironmentLink => ({
-  to: 'profiles',
-  label: 'Agent 프로필 열기',
-  profile: profile?.profileId,
-})
-const help = (hash: string, label = '도움말 보기'): EnvironmentLink => ({ to: 'help', hash, label })
+const openProviders = (profile: Profile | undefined) => providersLink(profile?.value?.provider)
+const openProfiles = (profile: Profile | undefined) => profilesLink(profile?.profileId)
 
 function effortMessage(view: EnvironmentView) {
   const value = defaultProfile(view, 'tc_default')?.value
@@ -291,23 +294,23 @@ function blockedVerdict(
   const tc = defaultProfile(view, 'tc_default')
   switch (reason) {
     case 'not_connected':
-      return { text: '연결된 PC가 없습니다.', link: help('s-install', '설치 안내') }
+      return { text: '연결된 PC가 없습니다.', link: helpLink('s-install', '설치 안내') }
     case 'pairing_pending':
-      return { text: waitingForPc(view), link: help('reconnect-device') }
+      return { text: waitingForPc(view), link: helpLink('reconnect-device') }
     case 'disconnected':
-      return { text: '사용할 PC에서 새로 연결하세요.', link: help('s-install', '설치 안내') }
+      return { text: '사용할 PC에서 새로 연결하세요.', link: helpLink('s-install', '설치 안내') }
     case 'reconnect_required': {
       const text = noSignal(view)
         ? `${checkPcRunning} 켜져 있는데도 연결되지 않으면 PC에서 다시 로그인하세요.`
         : '사용할 PC에서 다시 로그인하세요.'
-      return { text, link: help('reconnect-device') }
+      return { text, link: helpLink('reconnect-device') }
     }
     case 'update_required':
-      return { text: newRunBlocked, link: help('update-required') }
+      return { text: newRunBlocked, link: helpLink('update-required') }
     case 'offline':
-      return { text: cannot('오프라인'), link: help('offline') }
+      return { text: cannot('오프라인'), link: helpLink('offline') }
     case 'unconfirmed':
-      return { text: cannot('연결 상태 확인 중'), link: help('unconfirmed') }
+      return { text: cannot('연결 상태 확인 중'), link: helpLink('unconfirmed') }
     case 'tc_unset':
       return { text: 'TC 실행 기본 모델을 고르세요.', link: openProfiles(tc) }
     case 'provider_disabled':
@@ -319,7 +322,7 @@ function blockedVerdict(
     case 'login_required':
       return { text: cannot('실행 Agent 로그인 필요'), link: openProviders(tc) }
     case 'tc_unknown':
-      return { text: cannot('실행 Agent 지원 상태 확인 중'), link: help('tc-unknown') }
+      return { text: cannot('실행 Agent 지원 상태 확인 중'), link: helpLink('tc-unknown') }
     case 'model_unavailable':
       return { text: 'TC 실행 기본 모델을 사용할 수 없습니다.', link: openProfiles(tc) }
     case 'effort_unsupported':
@@ -346,7 +349,7 @@ function reviewWait(view: EnvironmentView) {
   if (!readiness || readiness === 'ready') return null
   const cause = profileFault(readiness, profile, '검토')
   if (!cause) return null
-  if (readiness === 'unknown') return { cause, link: help('tc-unknown') }
+  if (readiness === 'unknown') return { cause, link: helpLink('tc-unknown') }
   return { cause, link: providerReasons.has(readiness) ? openProviders(profile) : openProfiles(profile) }
 }
 

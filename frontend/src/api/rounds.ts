@@ -132,6 +132,10 @@ export function createRound(project: string, body: RoundCreate, key: string) {
 export function uncertain(error: unknown) {
   return !(error instanceof AccountError) || error.status < 400 || error.status >= 500 || error.status === 408
 }
+/** 결과를 모르는 요청을 다시 보냈을 때 이 거절은 처음 요청이 어떻게 됐는지 알려 주지 않는다. */
+export function refusedResend(error: unknown): error is AccountError {
+  return error instanceof AccountError && [401, 403, 429].includes(error.status)
+}
 export function modifyRound(round: string, body: AddCases | ReplaceAssignees, key: string) {
   const path = '/rounds/' + encodeURIComponent(round)
   return 'tcIds' in body

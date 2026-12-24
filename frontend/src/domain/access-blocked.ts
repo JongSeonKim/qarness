@@ -1,4 +1,4 @@
-import { type QueryKey, useQueryClient } from '@tanstack/react-query'
+import { notifyManager, type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useSyncExternalStore } from 'react'
 
 import { blockedQueryError } from '@/api/access-blocked'
@@ -12,7 +12,8 @@ export function useAccessBlocked(queryKey: QueryKey, query: AccessQuery) {
   const client = useQueryClient()
   const denied = isAccessDenied(query.error)
   const subscribe = useCallback(
-    (onStoreChange: () => void) => client.getQueryCache().subscribe(onStoreChange),
+    // 캐시는 다른 컴포넌트가 그리며 조회를 만들 때도 바로 알리므로, 조회 결과의 알림과 함께 미뤄 받는다.
+    (onStoreChange: () => void) => client.getQueryCache().subscribe(notifyManager.batchCalls(onStoreChange)),
     [client],
   )
   const getSnapshot = useCallback(() => blockedQueryError(client, queryKey), [client, queryKey])

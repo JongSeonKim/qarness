@@ -3,10 +3,10 @@ import { useEffect, useId, useRef } from 'react'
 
 import type { EnvironmentView } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
-import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
-import { builtinValue, chosenProfile, profileSummary, type RunBlock, runProfiles, usable } from './run-rules'
+import { ProfileOptions, Reason } from './run-parts'
+import { builtinValue, chosenProfile, type RunBlock } from './run-rules'
 import type { SaveState } from './use-profile-save'
 
 export function MyProfileField({
@@ -55,7 +55,6 @@ export function MyProfileField({
     if (document.activeElement === document.body) trigger.current?.focus()
   }, [saving])
 
-  const profiles = view ? runProfiles(view) : []
   const current = view ? chosenProfile(view, choice) : undefined
   const value = choice ?? builtinValue
   const listed = !!current
@@ -104,16 +103,7 @@ export function MyProfileField({
               삭제된 프로필
             </SelectItem>
           )}
-          {profiles.map((profile) => {
-            const option = profile.kind === 'tc_default' ? builtinValue : profile.profileId
-            const open = usable(profile)
-            return (
-              <SelectItem key={option} value={option} disabled={!open && option !== value}>
-                {profileSummary(profile)}
-                {!open && ' · 사용할 수 없음'}
-              </SelectItem>
-            )
-          })}
+          {view && <ProfileOptions view={view} selected={value} />}
         </SelectContent>
       </Select>
       <span
@@ -121,13 +111,7 @@ export function MyProfileField({
         role="status"
         className={`min-w-0 text-xs leading-4 ${bad ? 'text-destructive' : 'text-muted-foreground'}`}
       >
-        {note}
-        {link && (
-          <>
-            {' '}
-            <EnvironmentLinkView link={link} />
-          </>
-        )}
+        <Reason text={note} link={link} />
       </span>
     </div>
   )
