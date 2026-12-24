@@ -55,6 +55,7 @@ def termination_update_outcome(
     same_result_seq: bool,
     already_confirmed: bool,
     closed_by_server: bool,
+    open_assignment: bool,
 ) -> TerminationUpdateOutcome:
     """What a PC's late confirmation does for one assignment, in the contract's order."""
     if not known_assignment:
@@ -67,6 +68,6 @@ def termination_update_outcome(
         return 'accept_without_change'
     if closed_by_server:
         return 'record_only'
-    if stored_termination != 'unconfirmed':
-        return 'ignore'
-    return 'end_run'
+    if open_assignment and stored_termination == 'unconfirmed':
+        return 'end_run'
+    return 'ignore'

@@ -12,7 +12,8 @@ from uuid import UUID, uuid4
 import pytest
 
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.console.service import task_launches
@@ -888,6 +889,110 @@ async def test_a_mixed_late_confirmation_ignores_the_ended_run_and_ends_the_unco
         first['task_id']: (None, None),
         second['task_id']: ('confirmed', datetime.fromisoformat(_CONFIRMED_AT).astimezone(UTC)),
     }
+
+
+async def _timed_reconcile(person: Person, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Return the SQL statement count and answer of one reconcile request."""
+    count = [0]
+
+    def tick(*_: object) -> None:
+        count[0] += 1
+
+    event.listen(Engine, 'before_cursor_execute', tick)
+    try:
+        answer = await send_control(person, 'tasks.reconcile', body)
+    finally:
+        event.remove(Engine, 'before_cursor_execute', tick)
+    return count[0], answer
+
+
+async def test_reconcile_reads_held_offers_in_the_same_queries_whatever_their_count(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Read one held offer and two hundred in one query rather than one query per offer."""
+    _, given = await given_offer(person, project)
+    held = held_report(given)
+    extras = [
+        held | {'task_id': str(uuid4()), 'attempt_id': str(uuid4()), 'dispatch_gen': index + 2} for index in range(199)
+    ]
+    many = [*extras, held]
+    one_count, one = await _timed_reconcile(person, {'held_task_ids': [held['task_id']], 'held': [held]})
+    many_count, many_answer = await _timed_reconcile(
+        person, {'held_task_ids': [item['task_id'] for item in many], 'held': many}
+    )
+
+    assert (one['ok'], many_answer['ok']) == (True, True)
+    assert one['body']['decisions'] == many_answer['body']['decisions']
+    assert one_count == many_count
+
+
+async def test_reconcile_reads_any_number_of_confirmations_in_the_same_queries(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Read a few or too many distinct confirmations in the same queries without an error."""
+    await given_offer(person, project)
+    updates = [
+        {
+            'task_id': str(uuid4()),
+            'attempt_id': str(uuid4()),
+            'dispatch_gen': 1,
+            'result_seq': 1,
+            'termination': 'confirmed',
+            'observed_at': _CONFIRMED_AT,
+        }
+        for _ in range(900)
+    ]
+    results = [
+        await _timed_reconcile(
+            person,
+            {'held_task_ids': [], 'held': [], 'termination_updates': updates[:count]},
+        )
+        for count in (1, 50, 900)
+    ]
+
+    assert all(answer['ok'] is True for _, answer in results)
+    assert all(answer['body']['decisions'] == [] for _, answer in results)
+    assert len({query_count for query_count, _ in results}) == 1
+
+
+async def test_repeated_late_confirmations_keep_only_the_first(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Keep the first confirmation for an assignment before lookup, even when its sequence is wrong."""
+    _, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
+    wrong = late_confirmation(given, 5, observed_at=_CONFIRMED_AT)
+    right = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        {'held_task_ids': [], 'held': [], 'termination_updates': [wrong, right]},
+    )
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == [
+        {
+            **task_key(given),
+            'start_request_id': 'start',
+            'start_decision': 'granted',
+            'cancel_requested': False,
+            'accepted_result_seq': 4,
+        }
+    ]
+    assert await run_state(isolated_db) == ('running', None, None, False)
+
+    accepted = await send_control(
+        person,
+        'tasks.reconcile',
+        {'held_task_ids': [], 'held': [], 'termination_updates': [right]},
+    )
+
+    assert accepted['ok'] is True, accepted
+    assert accepted['body']['decisions'][0]['termination_update_accepted'] is True
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('outcome_unknown', None, None)]
+    assert await seal_records(isolated_db) == [([], _EMPTY_SEAL_HASH)]
 
 
 async def test_work_reported_as_run_without_a_grant_is_not_taken(

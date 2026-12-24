@@ -190,6 +190,7 @@ def test_termination_updates(
             same_result_seq=same_seq,
             already_confirmed=confirmed,
             closed_by_server=assignment == 'closed_by_server',
+            open_assignment=assignment == 'open',
         )
         == expected
     )
@@ -214,6 +215,7 @@ def test_a_late_confirmation_only_ends_an_unconfirmed_result() -> None:
                 same_result_seq=True,
                 already_confirmed=already_confirmed,
                 closed_by_server=closed_by_server,
+                open_assignment=True,
             )
             == expected
         )
@@ -225,6 +227,7 @@ def test_a_late_confirmation_only_ends_an_unconfirmed_result() -> None:
             same_result_seq=True,
             already_confirmed=False,
             closed_by_server=False,
+            open_assignment=True,
         )
         == 'end_run'
     )

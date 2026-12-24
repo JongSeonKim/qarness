@@ -1,4 +1,4 @@
-# qarness-bmad 458784f Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# qarness-bmad d77ff92 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 
 # 대기 취소·중단·종료 확인·증거 복구. 정리 기록이 필요한 행은 뺐다.
 # [요청, Run 상태, 화면에서 본 시도와 같음, 중단 요청이 있음, PC의 연결, 종료 미확인을 보고함, 그 뒤 확인됨, 답]
@@ -69,11 +69,26 @@ termination_updates:
   - [open, false, null, false, false, ignore]
   - [closed_by_result, true, unconfirmed, true, true, accept_without_change]  # 응답을 잃었다.
   - [closed_by_result, false, not_started, true, false, ignore]
+  - [closed_by_result, true, not_started, true, false, ignore]  # 허가한 뒤 기동 없이 끝났다. Run은 이미 끝났다.
+  - [closed_by_result, true, unconfirmed, true, false, ignore]  # 생기지 않아야 하는 상태다. 끝난 Run을 다시 끝내지 않는다.
   - [closed_by_server, true, unconfirmed, true, false, record_only]
   - [closed_by_server, true, null, false, false, record_only]  # 결과를 보내기 전에 정리했다.
   - [closed_by_server, true, unconfirmed, false, false, ignore]
   - [closed_by_server, true, null, false, true, accept_without_change]
   - [unknown, false, null, false, false, left_out]
+
+# 한 대조에서 처리할 종료 확인. [보낸 [배정, result_seq] 목록, 처리하는 목록]
+update_repeats:
+  - [[[a, 1], [b, 1]], [[a, 1], [b, 1]]]
+  - [[[a, 1], [b, 1], [a, 1]], [[a, 1], [b, 1]]]
+  - [[[a, 2], [a, 1]], [[a, 2]]]  # 순번이 달라도 처음 것만 본다.
+# [서로 다른 배정 수, 그 앞에 되풀이한 첫 배정의 수, 처리하는 배정 수]
+update_limits:
+  - [1, 0, 1]
+  - [50, 0, 50]
+  - [51, 0, 50]
+  - [50, 850, 50]  # 되풀이는 세지 않는다.
+  - [900, 0, 50]
 
 # 배정을 닫은 쪽. [닫은 까닭, closed_by]
 assignment_closers:

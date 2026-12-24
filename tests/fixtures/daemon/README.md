@@ -1,11 +1,11 @@
 # Daemon contract fixtures
 
-Copied unchanged from `qarness-bmad` at commit `458784f`: the PC control contract (1.7.0) and the examples
+Copied unchanged from `qarness-bmad` at commit `d77ff92`: the PC control contract (1.7.0) and the examples
 the tests read.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
-| `daemon-control.yaml` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-control.yaml` | `bbcbb8fea1ca9c2e0a069c70cc1d618ac093ec948d2130334e195e758e7329f8` |
+| `daemon-control.yaml` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-control.yaml` | `3fff63347584635c2151c54c8240e40bfbe0ab40cfef64993ab552d0cf55cd6a` |
 | `registration-browser.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-browser.json` | `f533a717537164b5561857bf8bed5f933cfff72eac5da244fcd1b1c1c3d4adb4` |
 | `registration-conflict.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-conflict.json` | `05b3486587ec1864e892bec64137ea65c720b40dba5004faebbab383a54fd9a3` |
 | `registration-denied.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-denied.json` | `5fd99e9b83a9e9fc06687614a8778c1b2df5a1e4dab24c2505fbc64ba97fb3f1` |

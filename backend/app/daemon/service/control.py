@@ -1,6 +1,7 @@
 """PC control message processing shared by HTTPS and WSS."""
 
 import base64
+import operator
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -8,7 +9,7 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from backend.app.console.service import environment, run_actions, task_artifacts, task_claims, task_launches
-from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
+from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply, choose_updates
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
     ArtifactKey,
@@ -39,7 +40,12 @@ from backend.app.execution.service import launches as execution_launches
 from backend.app.execution.service import results as execution_results
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.daemon import Refusal
-from backend.common.daemon_contract import SERVER_CAPABILITIES, SUPPORTED_PROTOCOL_VERSION, format_contract_time
+from backend.common.daemon_contract import (
+    SERVER_CAPABILITIES,
+    SUPPORTED_PROTOCOL_VERSION,
+    TERMINATION_UPDATES_PER_RECONCILE,
+    format_contract_time,
+)
 from backend.common.daemon_report import (
     HeartbeatReport,
     ProviderUsage,
@@ -681,10 +687,19 @@ async def _handle_reconcile(
     session: user_daemon.SessionSnapshot,
     held: ReconcileBody,
 ) -> ControlOutcome:
-    updates = [
-        execution_launches.TerminationUpdate(key=key, result_seq=item.result_seq, observed_at=item.observed_at)
+    candidates = [
+        (key, item)
         for item in held.termination_updates or ()
         if (key := task_launches.offer_key((item.task_id, item.attempt_id, item.dispatch_gen))) is not None
+    ]
+    selected = choose_updates(
+        candidates,
+        identity=operator.itemgetter(0),
+        limit=TERMINATION_UPDATES_PER_RECONCILE,
+    )
+    updates = [
+        execution_launches.TerminationUpdate(key=key, result_seq=item.result_seq, observed_at=item.observed_at)
+        for key, item in selected
     ]
     decisions, missing = await task_launches.reconcile(
         db,

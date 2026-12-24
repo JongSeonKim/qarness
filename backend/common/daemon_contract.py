@@ -23,6 +23,8 @@ UPLOAD_TEMP_IDLE_SECONDS = 300
 # How long a lost finish waits for the artifact row lock before leaving its object in place.
 EVIDENCE_LOOKUP_LOCK_TIMEOUT_MS = 2000
 RECENT_REQUESTS_PER_SESSION = 32
+# Unduplicated termination updates one tasks.reconcile may process.
+TERMINATION_UPDATES_PER_RECONCILE = 50
 DEVICE_CREDENTIAL_TTL_DAYS = 30
 DEVICE_CODE_INTERVAL_SECONDS = 5
 DEVICE_CODE_SLOW_DOWN_ADD_SECONDS = 5
