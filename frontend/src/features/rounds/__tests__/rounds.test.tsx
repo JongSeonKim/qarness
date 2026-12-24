@@ -8,12 +8,14 @@ import { expect, test, vi } from 'vitest'
 import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundView } from '@/api/schema.gen'
 import { endpoint, item, project, projectB, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { refusal } from '@/test/contract-error'
 import { holdRequest } from '@/test/hold-response'
+import { runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
 const team = [{ userId: user.id, email: user.email }]
-const tc = { tcId: item.id, tcKey: item.key, name: item.name }
+const tc = runTc
 const detailCase = { ...tc, attempts: [] }
 const login = { id: '5d0b7f3e-2a4c-4f7e-9b1d-0c6a8e2f4b17', name: '로그인' }
 const data: RoundOptions = {
@@ -35,18 +37,7 @@ const created: RoundCreated = {
   assigneeVersion: 1,
   myProfiles: { tc: null, review: null },
 }
-const row: RoundView = {
-  ...created,
-  createdByEmail: user.email,
-  name: '배포',
-  phase: 'in_progress',
-  tcCount: 1,
-  version: 1,
-  sutUrls: { web: 'https://example.org' },
-  sutVersion: 'v1',
-  createdAt: item.updatedAt,
-  lastActivityAt: item.updatedAt,
-}
+const row: RoundView = runRound()
 function views() {
   return http.get(path + '/execution-view', ({ request }) => {
     const params = new URL(request.url).searchParams
@@ -284,10 +275,6 @@ async function backToList(input: ReturnType<typeof show>['input']) {
   await input.click(await screen.findByRole('menuitem', { name: '회차' }))
 }
 
-function failure(status: number, code: string) {
-  return HttpResponse.json<ContractError>({ code, reason: code, retryable: status === 503 }, { status })
-}
-
 test('숫자 검색 주소로 들어가 상단 경로의 「회차」로 돌아와도 검색과 행 초점이 남는다', async () => {
   server.use(views())
   const { input } = show('/rounds?q=12')
@@ -308,7 +295,7 @@ test('TC 검색 Enter는 제출하지 않고 만들기를 연달아 눌러도 �
     http.post(path + '/rounds', async () => {
       writes++
       await hold.waitForRelease()
-      return failure(503, 'UNAVAILABLE')
+      return refusal('UNAVAILABLE', 503)
     }),
   )
   const { input } = show('/rounds/new')
@@ -338,7 +325,7 @@ test('프로젝트 재조회가 실패해도 입력과 응답을 잃은 요청 �
   const { input, queryClient } = show('/rounds/new')
   await input.type(await screen.findByLabelText('SUT 버전'), 'v1{Enter}')
   const retry = await screen.findByRole('button', { name: '다시 시도' })
-  server.use(http.get(endpoint('/projects'), () => failure(503, 'UNAVAILABLE')))
+  server.use(http.get(endpoint('/projects'), () => refusal('UNAVAILABLE', 503)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['projects'] }))
   await screen.findByText('프로젝트 목록을 불러오지 못했습니다.')
   expect(screen.getByLabelText('SUT 버전')).toHaveValue('v1')
@@ -358,7 +345,7 @@ test('담당자와 TC가 사라지면 다시 조회해 빠진 항목을 알리�
     ),
     http.post(path + '/rounds', async ({ request }) => {
       bodies.push(await request.json())
-      return failure(404, 'NOT_FOUND')
+      return refusal('NOT_FOUND', 404)
     }),
   )
   const { input } = show('/rounds/new')
@@ -383,9 +370,9 @@ test('옵션 일시 오류에는 초안을 유지하고 쓰기 거절과 읽기 
   server.use(
     http.get(path + '/round-options', (): Response =>
       access === 'unavailable'
-        ? failure(503, 'UNAVAILABLE')
+        ? refusal('UNAVAILABLE', 503)
         : access === 'denied'
-          ? failure(403, 'SCOPE_DENIED')
+          ? refusal('SCOPE_DENIED', 403)
           : HttpResponse.json<RoundOptions>({ ...data, canWriteRounds: access === 'write' }),
     ),
   )
@@ -413,11 +400,11 @@ test.each(['/rounds', '/rounds/12'])('%s 재조회가 실패하면 기존 결과
   const { queryClient } = show(url)
   const content = url === '/rounds' ? row.name! : tc.name
   await screen.findByText(content)
-  server.use(http.get(path + '/execution-view', () => failure(503, 'UNAVAILABLE')))
+  server.use(http.get(path + '/execution-view', () => refusal('UNAVAILABLE', 503)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
   await screen.findByText(url === '/rounds' ? '목록을 불러오지 못했습니다.' : '회차 상세를 불러오지 못했습니다.')
   expect(screen.getByText(content)).toBeVisible()
-  server.use(http.get(path + '/execution-view', () => failure(404, 'NOT_FOUND')))
+  server.use(http.get(path + '/execution-view', () => refusal('NOT_FOUND', 404)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
   await screen.findByText('프로젝트 또는 회차를 찾을 수 없습니다.')
   expect(screen.queryByText(content)).toBeNull()
@@ -438,7 +425,7 @@ test.each([
         const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
         if (screen === 'S6') {
           reads += 1
-          if (failing) return failure(failing.status, failing.code)
+          if (failing) return refusal(failing.code, failing.status)
         }
         return HttpResponse.json<ExecutionView>({
           canWriteRounds: true,
@@ -489,7 +476,7 @@ test.each([
       http.get(path + '/round-options', () => HttpResponse.json(options)),
       http.post(path + '/rounds', async ({ request }) => {
         sent.push({ key: request.headers.get('Idempotency-Key'), body: await request.json() })
-        return sent.length === 1 ? HttpResponse.error() : failure(503, 'UNAVAILABLE')
+        return sent.length === 1 ? HttpResponse.error() : refusal('UNAVAILABLE', 503)
       }),
     )
     const { input, queryClient } = show('/rounds/new')
@@ -517,7 +504,7 @@ test('재전송이 거절되면 자동으로 정리한 선택과 새 키를 쓴�
     http.get(path + '/round-options', () => HttpResponse.json(sent.length ? { ...data, cases: [] } : data)),
     http.post(path + '/rounds', async ({ request }) => {
       sent.push({ key: request.headers.get('Idempotency-Key'), body: await request.json() })
-      return sent.length === 1 ? HttpResponse.error() : failure(404, 'NOT_FOUND')
+      return sent.length === 1 ? HttpResponse.error() : refusal('NOT_FOUND', 404)
     }),
   )
   const { input } = show('/rounds/new')
@@ -540,12 +527,12 @@ test.each(['허용', '거절', '조회 실패'])('쓰기 거절 후 옵션 재�
     http.get(path + '/round-options', () => {
       if (!keys.length) return HttpResponse.json(data)
       return result === '조회 실패'
-        ? failure(503, 'UNAVAILABLE')
+        ? refusal('UNAVAILABLE', 503)
         : HttpResponse.json({ ...data, canWriteRounds: result === '허용' })
     }),
     http.post(path + '/rounds', ({ request }) => {
       keys.push(request.headers.get('Idempotency-Key'))
-      return failure(403, 'SCOPE_DENIED')
+      return refusal('SCOPE_DENIED', 403)
     }),
   )
   const { input } = show('/rounds/new')
@@ -639,7 +626,7 @@ test('버전 Enter 제출 실패 시 원래 칸으로 초점을 돌리되 이동
     http.get(path + '/round-options', () => HttpResponse.json(data)),
     http.post(path + '/rounds', async () => {
       await held[count++]!.waitForRelease()
-      return failure(503, 'UNAVAILABLE')
+      return refusal('UNAVAILABLE', 503)
     }),
   )
   const { input } = show('/rounds/new')
@@ -732,7 +719,7 @@ test.each([401, 403, 429])(
         requests.push([request.headers.get('Idempotency-Key'), body])
         if (requests.length === 1) return HttpResponse.error()
         if (requests.length === 2)
-          return failure(status, status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED')
+          return refusal(status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED', status)
         saved = true
         return HttpResponse.json({ added: [], existing: [projectB.id] })
       }),
@@ -785,7 +772,7 @@ test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반
     ),
     http.put(endpoint('/rounds/' + row.roundId + '/assignees'), async ({ request }) => {
       bodies.push(await request.json())
-      if (bodies.length === 1) return failure(409, 'ASSIGNEES_CHANGED')
+      if (bodies.length === 1) return refusal('ASSIGNEES_CHANGED', 409)
       return HttpResponse.json({ roundId: row.roundId, assignees: [next, ...team], assigneeVersion: 3, version: 3 })
     }),
   )
@@ -836,7 +823,7 @@ test.each([401, 403, 429])('생성 결과가 불확실하면 재시도 거절(%i
     http.post(path + '/rounds', async ({ request }) => {
       sent.push([request.headers.get('Idempotency-Key'), await request.json()])
       return sent.length === 2
-        ? failure(status, status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED')
+        ? refusal(status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED', status)
         : HttpResponse.error()
     }),
   )
@@ -855,7 +842,7 @@ test('저장 중에는 닫히지 않고 확정 거절 뒤에는 두 버튼에 �
     http.get(path + '/round-options', () => HttpResponse.json(data)),
     http.post(endpoint('/rounds/' + row.roundId + '/cases'), async () => {
       await hold.waitForRelease()
-      return failure(409, 'ROUND_FROZEN')
+      return refusal('ROUND_FROZEN', 409)
     }),
   )
   const { input } = show('/rounds/12')
@@ -928,7 +915,7 @@ test('후보 접근이 회수되면 창 제목으로 초점을 옮긴다', async
   const { input, queryClient } = show('/rounds/12')
   await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
   await screen.findByRole('searchbox')
-  server.use(http.get(path + '/round-options', () => failure(403, 'SCOPE_DENIED')))
+  server.use(http.get(path + '/round-options', () => refusal('SCOPE_DENIED', 403)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['round-options'] }))
   await waitFor(() => expect(screen.getByRole('heading', { name: '회차에 TC 추가' })).toHaveFocus())
 })
@@ -978,7 +965,7 @@ test('상세 접근을 잃어 TC 추가 창이 닫히면 접근 안내로 초점
   const { input, queryClient } = show('/rounds/12')
   await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
   await screen.findByRole('searchbox')
-  server.use(http.get(path + '/execution-view', () => failure(403, 'SCOPE_DENIED')))
+  server.use(http.get(path + '/execution-view', () => refusal('SCOPE_DENIED', 403)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
   const notice = await screen.findByText('접근 권한이 없습니다.')
   await waitFor(() => expect(document.activeElement).not.toBe(document.body))

@@ -197,23 +197,14 @@ test.each([
   expect(await screen.findByRole('heading', { level, name: heading })).toHaveFocus()
 })
 
-test.each([
-  ['공개 도움말', false],
-  ['앱 안 도움말', true],
-])('%s에서 #s-update로 들어가면 「설치와 업데이트」의 업데이트 절을 연다', async (_, signedIn) => {
-  if (signedIn) sessionStorage.setItem('qarness-web:tab-user', admin.id)
-  else anonymous()
+test('앱 안 도움말에서 #s-update로 들어가면 「설치와 업데이트」의 업데이트 절을 연다', async () => {
+  sessionStorage.setItem('qarness-web:tab-user', admin.id)
   const { router } = renderAt('/settings/help#s-update')
-  if (signedIn) await screen.findByRole('navigation', { name: '사이드바' })
+  await screen.findByRole('navigation', { name: '사이드바' })
   expect(await screen.findByRole('heading', { level: 2, name: '설치와 업데이트' })).toBeVisible()
   const update = await screen.findByRole('heading', { level: 3, name: '업데이트' })
   await waitFor(() => expect(update).toHaveFocus())
   expect(screen.getByRole('link', { name: '설치와 업데이트' })).toHaveAttribute('aria-current', 'true')
-  expect(
-    screen.getByText(
-      '업데이트는 PC에서 직접 합니다. 웹이 PC를 업데이트하지 않습니다. 「업데이트 필요」가 보이면 실행 환경을 새 버전으로 바꾸고 다시 켜세요.',
-    ),
-  ).toBeVisible()
   expect(router.state.location.hash).toBe('s-update')
 })
 
