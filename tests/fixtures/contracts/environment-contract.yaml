@@ -1,4 +1,4 @@
-# qarness-bmad 77f91e0 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
+# qarness-bmad 9dc4b88 Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/contract.yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 title: E01 실행 환경·연결 승인·개인 프로필 웹 계약
 description: 웹이 소비하는 상태와 승인·편집 규칙이다. PC와 주고받는 메시지는 daemon-control.yaml이 맡는다.
@@ -43,7 +43,8 @@ x-console-daemon:
     handing_over: [waiting, waitingReview]
     impact: informational_at_read_time
     # 이전 등록은 승인할 때의 세대(approved_epoch, 승인 전에는 현재 세대)의 등록 행이다. 위에서부터 처음 맞는 값을 쓴다.
-    # 승인한 뒤에는 요청(daemon_pairing)의 approved_at을 기준으로 정하므로 교환이 이전 등록을 폐기해도 값이 바뀌지 않는다.
+    # retired_before_approval은 이전 등록이 끝났고 retire_reason이 replaced가 아닌 것이다. 시각은 비교하지 않는다.
+    # replaced는 승인 뒤의 교환만 남기므로 교환이 이전 등록을 폐기해도 값이 바뀌지 않는다.
     replaces:
       - {when: retired_before_approval, value: disconnected}
       - {when: same_device_id, value: same_device}
