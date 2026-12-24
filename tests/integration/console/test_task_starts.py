@@ -136,9 +136,19 @@ _EXAMPLES = {
         'reconcile-granted',
         'grant-lost',
     ],
-    # Progress and results of work that ran are not received yet.
-    'task-conflict.json': ['claim', 'wrong-spec', 'start', 'second-grant'],
-    'task-success.json': ['claim', 'start'],
+    # The files that follow the result are not received yet.
+    'task-conflict.json': [
+        'claim',
+        'wrong-spec',
+        'start',
+        'second-grant',
+        'running',
+        'same-seq-other-body',
+        'old-dispatch',
+        'result',
+        'other-result',
+    ],
+    'task-success.json': ['claim', 'start', 'running', 'result', 'result-replayed'],
 }
 
 
@@ -181,7 +191,14 @@ async def test_the_examples_are_answered_as_written(
         job = (await db.scalars(select(run_model.Job))).one()
         job.spec, job.spec_fingerprint = spec, job_spec.fingerprint(spec)
         names = {'"T1"': f'"{job.id}"', '"A1"': f'"{job.run_id}"', '${account_ref}': 'U1'}
-        names[f'"dispatch_gen": {offered}'] = '"dispatch_gen": 1'
+        # The example names its steps itself.
+        for step in spec['input']['steps']:
+            number = step['artifact_ids'][0].removeprefix('s').split('-')[0]
+            await db.execute(
+                update(run_model.RunStep).where(run_model.RunStep.step_id == number).values(step_id=step['step_id'])
+            )
+    # The example's offer is the first one here, and whichever other number it names is not.
+    generations = {offered: 1, 1: offered}
 
     session = person.session_id
     for step in steps:
@@ -190,6 +207,10 @@ async def test_the_examples_are_answered_as_written(
             written = written.replace(name, actual)
         step = json.loads(written)
         request, expected = step['request'], step['response']
+        for body in (request['body'], expected.get('body', {})):
+            for named in (body, *body.get('assignments', ())):
+                if 'dispatch_gen' in named:
+                    named['dispatch_gen'] = generations.get(named['dispatch_gen'], named['dispatch_gen'])
         if request['op'] != 'session.hello':
             request['session_id'] = session
 
@@ -420,22 +441,6 @@ async def test_every_well_formed_report_of_no_start_ends_the_run_and_frees_the_s
         assert await _assignments(isolated_db) == [(1, 8, 'D2', False, False)]
         assert [status for status, _, _ in await _runs(isolated_db)] == ['aborted']
         assert await _closures(isolated_db) == [(cause, None, None)]
-
-
-async def test_a_report_of_work_that_ran_changes_nothing(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Results of started work are not received yet."""
-    _, given = await _given(person, project)
-    await _start(person, given)
-    report = _ended(given, reason='output_invalid') | {
-        'termination': 'confirmed',
-        'stage': 'execute',
-        'started_at': '2026-12-23T01:00:30.000Z',
-    }
-
-    assert (await _send(person, 'tasks.result', report))['error']['code'] == 'stale_dispatch'
-
-    assert await _runs(isolated_db) == [('running', 3, False)]
-    assert await _assignments(isolated_db) == [(1, 8, 'D2', True, True)]
 
 
 async def _finalize(person: Person, _project: UUID, _administrator: UUID) -> _Change:  # ruff:ignore[unused-async]

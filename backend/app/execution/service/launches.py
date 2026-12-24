@@ -1,8 +1,9 @@
-"""Allow an offered job to start once, and end runs that never started or whose PC was replaced.
+"""Allow an offered job to start once, take what the PC reports of it, and end runs whose PC was replaced.
 
 The caller holds the requester's account, daemon owner and registration locks. An offer is found without further locks;
-its round is then locked against other writers and the offer is read again. The run, the job and the offer are written
-after that, and the stream head is last and is the caller's.
+its round is then locked and the offer is read again, so that everything is judged by what was committed while the lock
+was waited for. A progress report shares the round lock; whatever may end a run locks the round against other writers.
+The run, the job and the offer are written after that, and the stream head is last and is the caller's.
 """
 
 from dataclasses import dataclass, field
@@ -14,18 +15,19 @@ from backend.app.execution.crud import launches as launches_crud
 from backend.app.execution.domain import launch as rules
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
-from backend.app.execution.service import rounds
+from backend.app.execution.service import results, rounds
 from backend.app.execution.service.dispatch import RunChange
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from datetime import datetime
     from uuid import UUID
 
     from backend.app.execution.domain.launch import StartOutcome as StartOutcome
     from backend.database import AsyncSession
 
-type ReportOutcome = Literal['accepted', 'stale_dispatch', 'result_conflict']
+type ReportOutcome = Literal['accepted', 'invalid_request', 'stale_dispatch', 'result_conflict']
+type ProgressOutcome = Literal['accepted', 'stale_dispatch', 'conflict']
 type StartDecision = Literal['not_seen', 'granted', 'denied']
 
 
@@ -53,16 +55,39 @@ class Changes:
     runs: list[RunChange] = field(default_factory=list)
 
 
+# What a PC reports of work it was allowed to start, as opposed to work it still waits to start.
+_AFTER_START = frozenset({'starting', 'running', 'stopping'})
+
+
+@dataclass(frozen=True, slots=True)
+class ProgressReport:
+    """Where the PC says an offer is."""
+
+    seq: int
+    digest: bytes
+    state: str
+    started_at: datetime | None
+    wait_reason: str | None
+
+
 @dataclass(frozen=True, slots=True)
 class EndReport:
     """What the PC said when it ended an offer, and the whole message as it sent it."""
 
+    role: str
+    producer: str
     state: str
     termination: str
     reason: str | None
     seq: int
     digest: bytes
     body: dict[str, object]
+    started_at: datetime | None
+    # Only a model the CLI itself reported.
+    observed_model: str | None
+    applied_config_version: str | None
+    # None when it is not an execution result in the agreed form.
+    output: results.Output | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,11 +150,13 @@ async def start(
     capable: bool,
     permitted: bool,
     projects: Sequence[UUID] | None,
+    cli_versions: Mapping[str, str],
     now: datetime,
 ) -> tuple[StartOutcome, Changes]:
     """Decide one request to start and record the first decision of the offer.
 
-    ``permitted`` is whether the requester may still run QA work, and ``projects`` where.
+    ``permitted`` is whether the requester may still run QA work, and ``projects`` where. ``cli_versions`` is what the
+    PC last reported of each provider's CLI.
     """
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
@@ -148,6 +175,7 @@ async def start(
             same_specification=found.spec_fingerprint == fingerprint,
             run_ended=found.run_status != 'waiting',
             previous=previous,
+            reported=found.result_hash is not None or found.daemon_state in _AFTER_START,
             capable=capable,
             permitted=permitted
             and (projects is None or found.project_id in projects)
@@ -178,7 +206,14 @@ async def start(
         return outcome, await _end_runs(db, owner_id, [ended], cause=cause, now=now)
 
     await launches_crud.insert_launch(
-        db, dispatch_model.Launch(id=uuid4(), job_id=found.job_id, assignment_no=found.no, approved_at=now)
+        db,
+        dispatch_model.Launch(
+            id=uuid4(),
+            job_id=found.job_id,
+            assignment_no=found.no,
+            approved_at=now,
+            cli_version=cli_versions.get(found.provider),
+        ),
     )
     await dispatch_crud.set_job(db, found.job_id, state='start_granted', wait_reason=None)
     version = await launches_crud.start_run(db, found.run_id)
@@ -186,36 +221,119 @@ async def start(
     return outcome, Changes(rounds_changed, [RunChange(found.project_id, found.run_id, version)])
 
 
-async def end_unstarted(
-    db: AsyncSession, owner_id: UUID, generation: int, key: Key, report: EndReport, *, now: datetime
-) -> tuple[ReportOutcome, Changes]:
-    """Take the one end report of an offer whose work was never started.
+async def report_progress(
+    db: AsyncSession, owner_id: UUID, generation: int, key: Key, report: ProgressReport
+) -> tuple[ProgressOutcome, Changes]:
+    """Apply a progress report newer than the last one; the start of work is noted from it.
 
-    A report of work that ran, or whose end is unknown, is not received. A run that had already ended keeps its cause
-    and only has its offer closed.
+    What arrives late, after the end report or for a finalized round is taken and changes nothing.
     """
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
         return 'stale_dispatch', Changes()
-    await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=True)
+    round_row = await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=False)
+    found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
+    assert found is not None  # Offers are closed but never removed.
+    if found.result_hash is not None:
+        return 'accepted', Changes()
+    if found.closed_at is not None:
+        return 'stale_dispatch', Changes()
+    if found.last_seq is not None and report.seq <= found.last_seq:
+        other = report.seq == found.last_seq and report.digest != found.last_progress_hash
+        return ('conflict' if other else 'accepted'), Changes()
+    if round_row.phase == 'finalized':
+        return 'accepted', Changes()
+
+    await launches_crud.record_progress(
+        db,
+        found.job_id,
+        found.no,
+        seq=report.seq,
+        digest=report.digest,
+        state=report.state,
+        wait_reason=report.wait_reason,
+    )
+    started = found.launch_id is not None and found.started_at is None and report.started_at is not None
+    if started:
+        await launches_crud.record_started(db, found.launch_id, report.started_at)
+        await dispatch_crud.set_job(db, found.job_id, state='running', wait_reason=None)
+    shown = started or report.wait_reason != found.wait_reason
+    if not shown or found.run_status not in ('waiting', 'running'):
+        return 'accepted', Changes()
+    version = await dispatch_crud.bump_run(db, found.run_id)
+    return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)])
+
+
+async def take_end(
+    db: AsyncSession, owner_id: UUID, generation: int, key: Key, report: EndReport, *, now: datetime
+) -> tuple[ReportOutcome, Changes, results.Judged | None]:
+    """Take the one end report of an offer, and say what verdict it recorded.
+
+    A report that the end is unknown is not received, so the slot stays held. A run that had already ended keeps its
+    cause, and a finalized round its runs: then the report only closes the offer and frees the slot.
+    """
+    found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
+    if found is None:
+        return 'stale_dispatch', Changes(), None
+    # Every offer found here runs a TC, so a report of a review does not fit it.
+    if report.role != 'exec':
+        return 'invalid_request', Changes(), None
+    round_row = await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=True)
     # Judged only now: the server may have closed the offer while the lock was waited for.
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     assert found is not None  # Offers are closed but never removed.
     if found.result_hash is not None:
-        return ('accepted' if found.result_hash == report.digest else 'result_conflict'), Changes()
-    if report.termination != 'not_started' or found.closed_at is not None:
-        return 'stale_dispatch', Changes()
+        outcome = 'accepted' if found.result_hash == report.digest else 'result_conflict'
+        return outcome, Changes(), None
+    ran = report.termination == 'confirmed' and found.launch_id is not None
+    if found.closed_at is not None or not (ran or report.termination == 'not_started'):
+        return 'stale_dispatch', Changes(), None
 
     await launches_crud.record_result(
         db, found.job_id, found.no, seq=report.seq, digest=report.digest, result=report.body, at=now
     )
-    await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
     await dispatch_crud.set_job(db, found.job_id, state='terminal', wait_reason=None)
-    if found.run_status not in ('waiting', 'running'):
-        return 'accepted', Changes()
-    ended = _Ended(found.job_id, found.run_id, found.round_id, found.project_id)
-    cause = rules.abort_cause(report.state, report.reason)
-    return 'accepted', await _end_runs(db, owner_id, [ended], cause=cause, now=now)
+    if found.run_status not in ('waiting', 'running') or round_row.phase == 'finalized':
+        await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
+        return 'accepted', Changes(), None
+    if not ran:
+        await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
+        ended = _Ended(found.job_id, found.run_id, found.round_id, found.project_id)
+        cause = rules.abort_cause(report.state, report.reason)
+        return 'accepted', await _end_runs(db, owner_id, [ended], cause=cause, now=now), None
+
+    if found.started_at is None and report.started_at is not None:
+        await launches_crud.record_started(db, found.launch_id, report.started_at)
+    taken = await results.take(
+        db,
+        results.Ran(
+            job_id=found.job_id,
+            assignment_no=found.no,
+            run_id=found.run_id,
+            requester_id=found.requester_id,
+            launch_id=found.launch_id,
+            cli_version=found.cli_version,
+            profile_id=found.profile_id,
+            requested_model=found.requested_model,
+        ),
+        results.Report(
+            producer=report.producer,
+            state=report.state,
+            reason=report.reason,
+            observed_model=report.observed_model,
+            applied_config_version=report.applied_config_version,
+            output=report.output,
+        ),
+        now=now,
+    )
+    runs = [RunChange(found.project_id, found.run_id, taken.run_version)]
+    if not taken.ended:
+        # The PC's process is over, so its slot is free while the files follow on the open offer.
+        await launches_crud.release_occupancy(db, found.job_id, found.no, now)
+        return 'accepted', Changes(runs=runs), None
+    await dispatch_crud.close_assignment(db, found.job_id, found.no, now)
+    changed = await _bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
+    return 'accepted', Changes(changed, runs), taken.judged
 
 
 async def reconcile(db: AsyncSession, owner_id: UUID, generation: int, keys: Sequence[Key]) -> list[Held]:

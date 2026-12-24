@@ -14,16 +14,18 @@ from sqlalchemy import delete, event, select, update
 
 from backend.app.catalog.service import test_cases
 from backend.app.execution.model import dispatch as dispatch_model
+from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
 from backend.app.system.model import Instance
 from backend.app.user.model import AccountProject
 from backend.app.user.service import add_human
 from tests.integration.console.test_daemon_replacement import Owner, Pc
-from tests.integration.console.test_run_requests import World, _set_builtin
+from tests.integration.console.test_run_requests import World, _set_builtin, _world
 from tests.integration.console.test_task_claims import _TABLES, _claim, _disconnect, _queued_world
 from tests.integration.console.test_task_claims import app as app
 from tests.integration.console.test_task_claims import person as person
 from tests.integration.console.test_task_claims import project as project
+from tests.integration.console.test_task_results import _output, _progress, _ran, _step
 from tests.integration.console.test_task_starts import _ended, _given, _send, _start
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
 from tests.support.daemon_person import with_pc
@@ -69,6 +71,27 @@ async def _detail(person: Person, project: UUID, world: World, run_id: str) -> d
 async def _runs(isolated_db: Factory) -> list[str]:
     async with isolated_db() as db:
         return [str(row) for row in await db.scalars(select(run_model.Run.id).order_by(run_model.Run.attempt))]
+
+
+async def _run_of(person: Person, project: UUID, isolated_db: Factory, steps: int) -> tuple[World, str]:
+    """One queued run of a TC with this many steps."""
+    world = await _world(person, project)
+    content = test_cases.CaseContent(
+        'Shown', 'Sign in', False, tuple(test_cases.Step(f'Step {number}', '') for number in range(steps)), ()
+    )
+    async with isolated_db.begin() as db:
+        case = (await test_cases.create_case(db, project, content, actor_id=person.owner_id)).id
+    added = await person.client.post(
+        f'{API}/rounds/{world.round_id}/cases',
+        headers=person.headers | {'Idempotency-Key': 'shown-case'},
+        json={'tcIds': [str(case)]},
+    )
+    assert added.status_code == 200, added.text
+    world.cases = [case]
+    response = await world.send([world.item()], key='shown-run')
+    assert [item['state'] for item in response.json()['items']] == ['accepted'], response.text
+    [run_id] = [item['runId'] for item in response.json()['items']]
+    return world, run_id
 
 
 async def _member(isolated_db: Factory, email: str, project: UUID | None) -> UUID:
@@ -185,12 +208,24 @@ async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project
         assert response.status_code == 200, response.text
         detail = response.json()['detail']
         assert response.json()['rounds'][0]['myProfiles'] == {'tc': None, 'review': None}
-        return detail['attempt'].get('waitReason'), detail['daemonConnection'], detail.get('deviceName')
+        attempt = detail['attempt']
+        # Only a check of the provider names it: the one of the TC profile, not of the review's.
+        assert attempt.get('waitProvider', 'absent') == (
+            'claude' if attempt.get('waitReason') == 'not_ready' else 'absent'
+        )
+        return attempt.get('waitReason'), detail['daemonConnection'], detail.get('deviceName')
 
     assert await shown() == (None, 'none', None)
     async with isolated_db.begin() as db:
         await db.execute(update(run_model.Job).values(wait_reason='person_limit'))
     assert await shown() == ('person_limit', 'none', None)
+    async with isolated_db.begin() as db:
+        await db.execute(update(run_model.Job).values(wait_reason='not_ready'))
+    assert await shown() == ('not_ready', 'none', None)
+    [[listed]] = [
+        case['attempts'] for case in (await _read(person, project, world.round_id)).json()['rounds'][0]['cases']
+    ]
+    assert (listed['waitReason'], listed['waitProvider']) == ('not_ready', 'claude')
     person.clock[0] += timedelta(seconds=90)
     assert await shown() == ('connection', 'none', None)
 
@@ -354,10 +389,13 @@ async def _more_cases(isolated_db: Factory, project: UUID, owner: UUID) -> list[
 
 
 async def test_more_attempts_take_no_more_queries(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Read every attempt and every requester's PC at once."""
-    world = await _queued_world(person, project)
-    async with isolated_db() as db:
-        [run_id] = [str(row) for row in await db.scalars(select(run_model.Run.id))]
+    """Read every attempt, its result and every requester's PC at once."""
+    # One run with a result, and one still waiting for the requester's PC.
+    world = await _queued_world(person, project, 2)
+    [given] = await _claim(person)
+    await _start(person, given)
+    assert (await _send(person, 'tasks.result', _ran(given)))['ok'] is True
+    run_id = given['attempt_id']
 
     async def count() -> tuple[int, int]:
         with _statements(isolated_db) as listed:
@@ -366,7 +404,6 @@ async def test_more_attempts_take_no_more_queries(person: Person, project: UUID,
             assert (await _read(person, project, world.round_id, run_id)).status_code == 200
         return len(listed), len(selected)
 
-    await _claim(person)
     one = await count()
     assert all(one)
 
@@ -394,6 +431,158 @@ async def test_more_attempts_take_no_more_queries(person: Person, project: UUID,
     cases = (await _read(person, project, world.round_id)).json()['rounds'][0]['cases']
     assert sorted(item['requesterName'] for case in cases for item in case['attempts']) == [
         'member@example.org',
+        'member@example.org',
         'second@example.org',
         'second@example.org',
     ]
+
+
+@pytest.mark.parametrize(('status', 'observed', 'observation', 'reason'), _TABLES['step_texts'])
+async def test_the_one_text_of_a_step_is_shown_on_one_side(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    status: str,
+    observed: str,
+    observation: str | None,
+    reason: str | None,
+) -> None:
+    """Say what was seen, or for a step that was not run why not, and never both."""
+    world, given = await _given(person, project)
+    [run_id] = await _runs(isolated_db)
+    await _start(person, given)
+    output = _output(_step('1', status, observed=observed), _step('2'))
+    assert (await _send(person, 'tasks.result', _ran(given, output=output)))['ok'] is True
+
+    step = (await _detail(person, project, world, run_id))['steps'][0]
+
+    said = {name: step[name] for name in ('observation', 'reason') if name in step}
+    expected = {'observation': observation, 'reason': reason}
+    assert said == {name: text for name, text in expected.items() if text is not None}
+
+
+@pytest.mark.parametrize(('status', 'received', 'outcomes', 'files', 'expected'), _TABLES['result_views'])
+async def test_a_run_shows_of_its_result_what_the_table_says(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    status: str,
+    received: str,
+    outcomes: list[str],
+    files: list[str],
+    expected: dict[str, Any],
+) -> None:
+    """Show the steps as soon as a result is taken, and the verdict only once it is recorded."""
+    world, run_id = await _run_of(person, project, isolated_db, len(outcomes) or 2)
+    if status != 'waiting':
+        [given] = await _claim(person)
+        assert (await _start(person, given))['body'] == {'granted': True}
+    if received == 'not_started':
+        assert (await _send(person, 'tasks.result', _ended(given)))['ok'] is True
+    elif received == 'invalid':
+        assert (await _send(person, 'tasks.result', _ran(given, output={})))['ok'] is True
+    elif received == 'valid':
+        slots = [slot for step in given['job_spec']['input']['steps'] for slot in step['artifact_ids']]
+        listed = dict(zip(slots, files, strict=False))
+        steps = [
+            _step(
+                step['step_id'],
+                outcome,
+                artifact_ids=[slot for slot in step['artifact_ids'] if slot in listed],
+            )
+            for step, outcome in zip(given['job_spec']['input']['steps'], outcomes, strict=True)
+        ]
+        assert (await _send(person, 'tasks.result', _ran(given, output=_output(*steps))))['ok'] is True
+        # Files are not received yet, so their states and the end that follows them are written as they will be.
+        async with isolated_db.begin() as db:
+            for artifact_id, state in listed.items():
+                await db.execute(
+                    update(result_model.Artifact)
+                    .where(result_model.Artifact.artifact_id == artifact_id)
+                    .values(state=state)
+                )
+            if files and status == 'recorded':
+                await db.execute(
+                    update(run_model.Run).values(
+                        status='recorded', verdict='PASS', reason='done', ended_at=person.clock[0]
+                    )
+                )
+            if files and status == 'aborted':
+                await db.execute(update(run_model.Run).values(status='aborted', ended_at=person.clock[0]))
+                db.add(run_model.Closure(run_id=UUID(run_id), at=person.clock[0], cause='model_mismatch'))
+
+    detail = await _detail(person, project, world, run_id)
+
+    attempt = detail['attempt']
+    assert attempt['status'] == status
+    with_outcome = [step.get('outcome') for step in detail['steps']]
+    assert {
+        'stepDone': attempt['stepDone'],
+        'pendingEvidence': detail['pendingEvidence'],
+        'observations': len(detail['observations']),
+        'steps': any(with_outcome),
+        'verdict': attempt['verdict'] is not None,
+    } == expected
+    assert ('verdictReason' in detail) is expected['verdict']
+    if expected['steps']:
+        assert with_outcome == outcomes
+        assert [step['quarantinedCount'] for step in detail['steps']] == [
+            sum(state == 'quarantined' and slot.startswith(f's{step["stepId"]}-') for slot, state in listed.items())
+            for step in detail['steps']
+        ]
+    else:
+        assert all(set(step) == {'stepId', 'position', 'title', 'evidence'} for step in detail['steps'])
+
+
+async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Follow the PC's wait and start, then show what the agent wrote and none of its evidence complaints."""
+    world, given = await _given(person, project)
+    [run_id] = await _runs(isolated_db)
+    await _send(person, 'tasks.progress', _progress(given, 2, state='waiting', wait_reason='provider_full'))
+    assert (await _detail(person, project, world, run_id))['attempt']['waitReason'] == 'slot'
+
+    await _start(person, given)
+    await _send(person, 'tasks.progress', _progress(given, 3))
+    running = await _detail(person, project, world, run_id)
+    assert running['attempt']['startedAt'] == '2026-12-23T01:00:30Z'
+    assert 'waitReason' not in running['attempt']
+    output = _output(
+        _step('1', evidence_kinds=['presence']),
+        _step('2', 'failed'),
+        verdict='FAIL',
+        summary='The second step differs.',
+        evidence_issues=['the response was not kept'],
+    )
+    await _send(person, 'tasks.result', _ran(given, output=output))
+
+    detail = await _detail(person, project, world, run_id)
+
+    attempt = detail['attempt']
+    assert (attempt['status'], attempt['verdict'], attempt['stepDone']) == ('recorded', 'FAIL', 2)
+    assert detail['verdictReason'] == 'The second step differs.'
+    kept = {'criteriaVersion': 1, 'quarantinedCount': 0, 'evidence': []}
+    assert detail['steps'] == [
+        {'stepId': '1', 'position': 1, 'title': 'Open', 'outcome': 'passed', 'observation': 'seen 1'}
+        | {'evidenceKinds': ['presence']}
+        | kept,
+        {'stepId': '2', 'position': 2, 'title': 'Leave', 'outcome': 'failed', 'observation': 'seen 2'}
+        | {'evidenceKinds': []}
+        | kept,
+    ]
+    assert detail['observations'] == [
+        {
+            'launchId': detail['launchId'],
+            'provider': 'claude',
+            'cliVersion': 'mock',
+            'appliedRevision': 1,
+            'observedModel': 'mock-exec',
+            'source': 'provider_event',
+        }
+    ]
+    for response in (
+        await _read(person, project, world.round_id),
+        await _read(person, project, world.round_id, run_id),
+    ):
+        assert 'the response was not kept' not in response.text

@@ -2,15 +2,19 @@
 
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
+
 from backend.app.console.service import environment, task_claims, task_launches
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
     ClaimBody,
     EnvelopeParseError,
+    ExecOutput,
     HeartbeatBody,
     HelloBody,
     ParsedControlRequest,
+    ProgressBody,
     RawControlEnvelope,
     ReconcileBody,
     ResultBody,
@@ -22,6 +26,7 @@ from backend.app.daemon.schema.control import (
     validate_control_request,
 )
 from backend.app.execution.service import launches as execution_launches
+from backend.app.execution.service import results as execution_results
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.daemon import Refusal
 from backend.common.daemon_contract import SERVER_CAPABILITIES, SUPPORTED_PROTOCOL_VERSION, format_contract_time
@@ -35,6 +40,7 @@ from backend.common.daemon_report import (
     Usage,
 )
 from backend.common.log import log
+from backend.common.recent_requests import AdmittedRequests
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
@@ -64,11 +70,10 @@ _RETRYABLE = {
     'rate_limited': True,
 }
 # What names an offer the server acts on for the PC, and so must be serialized with everything done for the person.
-_LOCKED_OPERATIONS = frozenset({'tasks.claim', 'tasks.start', 'tasks.reconcile', 'tasks.result'})
+_LOCKED_OPERATIONS = frozenset({'tasks.claim', 'tasks.start', 'tasks.reconcile', 'tasks.progress', 'tasks.result'})
 # Nothing of these is received yet, so no offer they name is open to them.
 _UNSERVED_OPERATIONS = frozenset({
     'tasks.cancel',
-    'tasks.progress',
     'artifacts.begin',
     'artifacts.chunk',
     'artifacts.finish',
@@ -261,15 +266,19 @@ async def handle_message(
     """Apply the control processing order to one request frame or POST body."""
     now = user_daemon.now_utc()
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
-    return await handle(
+    # A request is remembered only with what was committed for it.
+    admitted = AdmittedRequests(memory)
+    outcome = await handle(
         factory,
         token=token,
         raw=raw,
-        memory=memory,
+        memory=admitted,
         now=now,
         review_dispatch_enabled=review_dispatch_enabled,
         person_tc_limit=person_tc_limit,
     )
+    admitted.keep()
+    return outcome
 
 
 async def close_session(
@@ -460,6 +469,8 @@ async def _handle_task(
         return await _handle_start(db, envelope=envelope, locked=locked, session=admitted, start=body)
     if isinstance(body, ReconcileBody):
         return await _handle_reconcile(db, envelope=envelope, locked=locked, session=admitted, held=body)
+    if isinstance(body, ProgressBody):
+        return await _handle_progress(db, envelope=envelope, locked=locked, session=admitted, progress=body)
     assert isinstance(body, ResultBody)
     return await _handle_result(db, envelope=envelope, locked=locked, session=admitted, result=body)
 
@@ -572,6 +583,64 @@ async def _handle_reconcile(
     return _ok_reply(envelope, body, session_id=session.session_id)
 
 
+def _accepted(message: ProgressBody | ResultBody) -> dict[str, object]:
+    return {
+        'task_id': message.task_id,
+        'attempt_id': message.attempt_id,
+        'dispatch_gen': message.dispatch_gen,
+        'seq': message.seq,
+    }
+
+
+async def _handle_progress(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    locked: LockedControlCredential,
+    session: user_daemon.SessionSnapshot,
+    progress: ProgressBody,
+) -> ControlOutcome:
+    outcome = await task_launches.report_progress(
+        db,
+        locked.owner_id,
+        locked.epoch,
+        (progress.task_id, progress.attempt_id, progress.dispatch_gen),
+        execution_launches.ProgressReport(
+            seq=progress.seq,
+            digest=control_body_hash(envelope.raw['body']),
+            state=progress.state,
+            started_at=progress.started_at,
+            wait_reason=progress.wait_reason,
+        ),
+        now=locked.now,
+    )
+    if outcome != 'accepted':
+        return _error_reply(envelope, outcome, session_id=session.session_id)
+    return _ok_reply(envelope, _accepted(progress), session_id=session.session_id)
+
+
+def _exec_output(output: dict[str, object]) -> execution_results.Output | None:
+    """The output as an execution result, if it is one. What is wrong with it is not logged: it may hold secrets."""
+    try:
+        parsed = ExecOutput.model_validate(output)
+    except ValidationError:
+        return None
+    return execution_results.Output(
+        verdict=parsed.verdict,
+        summary=parsed.summary,
+        steps=tuple(
+            execution_results.Step(
+                step_id=step.step_id,
+                status=step.status,
+                observed=step.observed,
+                evidence_kinds=tuple(step.evidence_kinds),
+                artifact_ids=tuple(step.artifact_ids),
+            )
+            for step in parsed.steps
+        ),
+    )
+
+
 async def _handle_result(
     db: AsyncSession,
     *,
@@ -581,30 +650,30 @@ async def _handle_result(
     result: ResultBody,
 ) -> ControlOutcome:
     body_raw = envelope.raw['body']
-    outcome = await task_launches.end_unstarted(
+    outcome = await task_launches.take_end(
         db,
         locked.owner_id,
         locked.epoch,
         (result.task_id, result.attempt_id, result.dispatch_gen),
         execution_launches.EndReport(
+            role=result.role,
+            producer=result.producer,
             state=result.state,
             termination=result.termination,
             reason=result.reason,
             seq=result.seq,
             digest=control_body_hash(body_raw),
             body=body_raw,
+            started_at=result.started_at,
+            observed_model=result.observed_model,
+            applied_config_version=result.applied_config_version,
+            output=_exec_output(result.output),
         ),
         now=locked.now,
     )
     if outcome != 'accepted':
         return _error_reply(envelope, outcome, session_id=session.session_id)
-    accepted: dict[str, object] = {
-        'task_id': result.task_id,
-        'attempt_id': result.attempt_id,
-        'dispatch_gen': result.dispatch_gen,
-        'seq': result.seq,
-    }
-    return _ok_reply(envelope, accepted, session_id=session.session_id)
+    return _ok_reply(envelope, _accepted(result), session_id=session.session_id)
 
 
 async def _handle_heartbeat(

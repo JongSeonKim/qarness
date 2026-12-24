@@ -109,6 +109,7 @@ class Attempt(WireOutput):
     version: int
     wait_reason: TcWaitReason | SkipJsonSchema[None] = None
     wait_device_name: str | SkipJsonSchema[None] = None
+    wait_provider: Provider | SkipJsonSchema[None] = None
     stop: StopView | SkipJsonSchema[None] = None
     review_state: ReviewState | SkipJsonSchema[None] = None
     latest_completed_review: ReviewConclusion | None = None
@@ -138,9 +139,8 @@ class Step(WireOutput):
     title: str
     outcome: Literal['passed', 'failed', 'blocked', 'not_run'] | SkipJsonSchema[None] = None
     observation: str | SkipJsonSchema[None] = None
-    reason: str | None = None
-    evidence_kinds: list[str] | None = None
-    evidence_issues: list[str] | SkipJsonSchema[None] = None
+    reason: str | SkipJsonSchema[None] = None
+    evidence_kinds: list[str] | SkipJsonSchema[None] = None
     criteria_version: int | SkipJsonSchema[None] = None
     quarantined_count: int | SkipJsonSchema[None] = None
     evidence: list[Evidence]

@@ -1,13 +1,14 @@
 """The attempts of a round as the round screens list them, and the run screen of one of them.
 
 Other people read these, so of a requester's PC only its name and offer as recorded, whether it is connected and when
-it was last heard are used. Neither what the PC reported in words nor the specification it was sent is read.
+it was last heard are used. Of what was reported in words, only what the executing agent wrote of its verdict and steps
+is shown; the reason a PC gave for an end and the specification it was sent are not read.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, cast
 
-from backend.app.console.schema.runs import Assignment, Attempt, RunDetail, RunProfiles, Step
+from backend.app.console.schema.runs import Assignment, Attempt, Observation, RunDetail, RunProfiles, Step
 from backend.app.execution.service import dispatch, runs
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
@@ -16,11 +17,11 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
-    from backend.app.console.schema.runs import RunAbortCause, TcWaitReason
+    from backend.app.console.schema.runs import Provider, RunAbortCause, TcWaitReason
     from backend.database import AsyncSession
 
-# The results of work that ran, stopping, cleanup and review are not recorded yet. Until they are, the fields that say
-# them carry the values the contract sends before that.
+# Registered evidence, stopping, cleanup and review are not recorded yet. Until they are, the fields that say them
+# carry the values the contract sends before that.
 _NO_CLEANUP = '정리 기록은 아직 사용할 수 없습니다.'
 _OPEN = ('waiting', 'running')
 
@@ -38,13 +39,14 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         run_id=item.run_id,
         attempt_no=item.attempt_no,
         status=item.status,
-        verdict=None,
+        # Kept with a verdict only, which a run waiting for its files or ended without one does not have.
+        verdict=item.verdict,
         abort_cause=cast('RunAbortCause | None', item.end_cause) if item.status == 'aborted' else None,
         requester_id=item.requester_id,
         requester_name=reading.emails[item.requester_id],
-        step_done=0,
+        step_done=item.step_done,
         step_total=item.step_count,
-        started_at=None,
+        started_at=item.started_at,
         version=item.version,
     )
     if item.status == 'waiting':
@@ -52,13 +54,23 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         reason = dispatch.shown_wait_reason(
             assigned=item.offered,
             job_reason=item.wait_reason,
-            offer_reason=None,
+            offer_reason=item.offer_wait_reason,
             connected=link is not None and link.connection == 'connected',
         )
         if reason is not None:
             # The work of a TC never waits for the reasons only a review has.
             shown.wait_reason = cast('TcWaitReason', reason)
+        if reason == 'not_ready':
+            shown.wait_provider = cast('Provider', item.tc_provider)
     return shown
+
+
+def _step(step_id: str, position: int, title: str, result: runs.StepResult | None) -> Step:
+    """A step with the fields of its result only once there is one, and then only those it has."""
+    said: dict[str, object] = {}
+    if result is not None:
+        said = {name: value for name, value in asdict(result).items() if value is not None}
+    return Step.model_validate({'step_id': step_id, 'position': position, 'title': title, 'evidence': []} | said)
 
 
 async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, reading: _Reading) -> RunDetail:
@@ -72,10 +84,10 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         profiles=RunProfiles.model_validate({'tc': record.profiles['tc'], 'review': record.profiles.get('review')}),
         review_profiles=[],
         steps=[
-            Step(step_id=str(number), position=position, title=title, evidence=[])
+            _step(str(number), position, title, record.step_results.get(str(number)))
             for position, (number, title) in enumerate(record.step_titles, start=1)
         ],
-        observations=[],
+        observations=[Observation.model_validate(seen, from_attributes=True) for seen in record.observations],
         exit_unconfirmed=False,
         device_name=offer.device_name if offer else None,
         launch_id=record.launch_id,
@@ -84,13 +96,15 @@ async def _detail(db: AsyncSession, item: runs.Attempt, attempt: Attempt, readin
         active_step_id=None,
         cleanup_allowed=False,
         cleanup_denied_reason=_NO_CLEANUP,
-        pending_evidence=0,
+        pending_evidence=record.pending_evidence,
         evidence_recovery='idle',
     )
     if offer is not None:
         detail.assignment = Assignment.model_validate(offer, from_attributes=True)
     if record.ended_at is not None:
         detail.ended_at = record.ended_at
+    if item.verdict is not None:
+        detail.verdict_reason = item.verdict_reason
     if item.status == 'aborted':
         ended_by = await accounts.account_emails(db, [record.ended_by] if record.ended_by else [])
         detail.abort_cause = attempt.abort_cause

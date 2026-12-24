@@ -32,17 +32,29 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
                 Job.run_id,
                 Job.spec_fingerprint,
                 Assignment.no,
+                Assignment.profile_id,
+                Assignment.provider,
+                Assignment.requested_model,
                 Assignment.start_request_id,
                 Assignment.start_decision,
                 Assignment.start_reason,
+                Assignment.last_seq,
+                Assignment.last_progress_hash,
+                Assignment.daemon_state,
+                Assignment.wait_reason,
                 Assignment.result_seq,
                 Assignment.result_hash,
                 Assignment.closed_at,
+                Launch.id.label('launch_id'),
+                Launch.started_at,
+                Launch.cli_version,
                 Run.status.label('run_status'),
+                Run.requester_id,
                 Round.id.label('round_id'),
                 Round.project_id,
             )
             .join(Assignment, Assignment.job_id == Job.id)
+            .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
             .join(Run, Run.id == Job.run_id)
             .join(RoundCase, RoundCase.id == Run.case_id)
             .join(Round, Round.id == RoundCase.round_id)
@@ -76,8 +88,23 @@ async def record_decision(
     await db.execute(
         update(Assignment)
         .where(Assignment.job_id == job_id, Assignment.no == no)
-        .values(start_request_id=request_id, start_decision=decision, start_reason=reason)
+        # What the PC reported before the decision keeps its sequence, and says nothing about work after it.
+        .values(start_request_id=request_id, start_decision=decision, start_reason=reason, daemon_state=None)
     )
+
+
+async def record_progress(
+    db: AsyncSession, job_id: UUID, no: int, *, seq: int, digest: bytes, state: str, wait_reason: str | None
+) -> None:
+    await db.execute(
+        update(Assignment)
+        .where(Assignment.job_id == job_id, Assignment.no == no)
+        .values(last_seq=seq, last_progress_hash=digest, daemon_state=state, wait_reason=wait_reason)
+    )
+
+
+async def record_started(db: AsyncSession, launch_id: UUID, started_at: datetime) -> None:
+    await db.execute(update(Launch).where(Launch.id == launch_id).values(started_at=started_at))
 
 
 async def record_result(

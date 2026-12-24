@@ -24,6 +24,7 @@ def _request(conditions: set[str]) -> launch.StartRequest:
         same_specification='specFingerprint' not in conditions,
         run_ended='canceled' in conditions,
         previous=previous,
+        reported=False,
         capable='capability_missing' not in conditions,
         permitted='not_permitted' not in conditions,
     )
@@ -43,6 +44,7 @@ def test_a_refusal_is_repeated_whatever_the_request_id_and_whoever_may_run_now()
         same_specification=True,
         run_ended=True,
         previous=launch.Decision('first', 'not_permitted'),
+        reported=True,
         capable=True,
         permitted=True,
     )

@@ -100,6 +100,19 @@ denied_starts:
   - [already_granted, null]
   - [capability_missing, start_rejected]
   - [not_permitted, not_permitted]
+# 보고의 재전송. [허가 여부, 연산, 저장된 보고와의 관계, 결과]
+report_replay:
+  - [false, progress, newer, apply]
+  - [false, progress, same_seq_same_body, same_response]
+  - [false, progress, same_seq_other_body, conflict]
+  - [false, result, first, apply]
+  - [false, result, same, same_response]
+  - [false, result, other, result_conflict]
+  - [true, progress, same_seq_other_body, conflict]
+  - [true, progress, older, accept_without_change]
+  - [true, progress, after_result, accept_without_change]
+  - [true, result, same, same_response]
+  - [true, result, other, result_conflict]
 # 화면에 보일 대기 사유. [배정 상태, job의 사유, 배정의 PC 보고 사유, 연결, 보일 사유]
 wait_display:
   - [queued, person_limit, null, connected, person_limit]
@@ -128,3 +141,22 @@ abort_causes:
   - [output_invalid, false, false]
   - [outcome_unknown, false, false]
   - [worker_error, false, false]
+# 저장한 종료 결과가 화면 값이 되는 규칙. [실행 상태, 받은 결과, 단계의 결과, 결과에 적힌 파일의 상태, {화면에 보내는 값}]
+# 결과는 none(아직 없음), not_started(기동 없이 끝남), invalid(형식 오류), valid다. steps와 verdict는 값을 보내는지다.
+result_views:
+  - [waiting, none, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, verdict: false}]
+  - [running, none, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, verdict: false}]
+  - [running, valid, [passed, failed, blocked, not_run], [declared, uploading, registered, quarantined, missing], {stepDone: 3, pendingEvidence: 2, observations: 1, steps: true, verdict: false}]
+  - [recorded, valid, [passed, blocked, not_run, not_run], [registered, quarantined, missing], {stepDone: 2, pendingEvidence: 0, observations: 1, steps: true, verdict: true}]
+  - [recorded, valid, [passed], [], {stepDone: 1, pendingEvidence: 0, observations: 1, steps: true, verdict: true}]
+  - [recorded, valid, [not_run], [], {stepDone: 0, pendingEvidence: 0, observations: 1, steps: true, verdict: true}]
+  - [aborted, valid, [passed, not_run], [registered], {stepDone: 1, pendingEvidence: 0, observations: 1, steps: true, verdict: false}]
+  - [aborted, invalid, [], [], {stepDone: 0, pendingEvidence: 0, observations: 1, steps: false, verdict: false}]
+  - [aborted, not_started, [], [], {stepDone: 0, pendingEvidence: 0, observations: 0, steps: false, verdict: false}]
+# [PC가 보고한 status, observed, 화면에 보내는 관찰, 화면에 보내는 사유]. null은 생략이다.
+step_texts:
+  - [passed, 재고가 1 늘었다., 재고가 1 늘었다., null]
+  - [failed, 응답이 PAID다., 응답이 PAID다., null]
+  - [blocked, 점검 안내가 보인다., 점검 안내가 보인다., null]
+  - [blocked, '', '', null]
+  - [not_run, 앞 단계가 막혔다., null, 앞 단계가 막혔다.]
