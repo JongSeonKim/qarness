@@ -311,8 +311,9 @@ def work(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
 
         async def called(  # ruff:ignore[unused-async]
             _db: object, _owner: UUID, *, generation: int, now: datetime, rule: str = rule
-        ) -> None:
+        ) -> list[object]:
             calls.append((rule, generation))
+            return []
 
         monkeypatch.setattr(execution_work if service_name == 'execution' else review_work, function, called)
     return calls

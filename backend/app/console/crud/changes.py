@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 from backend.app.console.model.changes import Change, StreamHead
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
     from uuid import UUID
 
@@ -50,22 +51,28 @@ async def record_run_added(
 
 
 async def record_changes(
-    db: AsyncSession, rounds: list[tuple[UUID, UUID, int]], users: set[UUID], now: datetime
+    db: AsyncSession,
+    rounds: list[tuple[UUID, UUID, int]],
+    users: set[UUID],
+    now: datetime,
+    *,
+    runs: Sequence[tuple[UUID, UUID, int]] = (),
 ) -> None:
+    """Signal what reads differently; ``rounds`` and ``runs`` hold each one's project, ID and new version."""
     # Acquire stream rows in project, then user ID order.
-    events = [('project', project, key, version) for project, key, version in sorted(rounds)]
-    events.extend(('self', user, user, 0) for user in sorted(users))
-    for scope, key, entity, version in events:
+    shared = [(*item, 'round.changed') for item in rounds] + [(*item, 'run.changed') for item in runs]
+    events = [('project', project, key, version, kind) for project, key, version, kind in sorted(shared)]
+    events.extend(('self', user, user, 0, 'inbox.changed') for user in sorted(users))
+    for scope, key, entity, version, kind in events:
         seq = await _next_seq(db, scope, key)
-        personal = scope == 'self'
         db.add(
             Change(
                 scope=scope,
                 id=key,
                 seq=seq,
-                type='inbox.changed' if personal else 'round.changed',
+                type=kind,
                 entity_id=entity,
-                version=seq if personal else version,
+                version=seq if scope == 'self' else version,
                 at=now,
             )
         )

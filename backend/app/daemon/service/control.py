@@ -2,10 +2,11 @@
 
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment
+from backend.app.console.service import environment, task_claims
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
+    ClaimBody,
     EnvelopeParseError,
     HeartbeatBody,
     HelloBody,
@@ -34,6 +35,7 @@ from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from uuid import UUID
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
     from backend.common.recent_requests import RecentRequests
@@ -158,6 +160,7 @@ async def _handle_envelope(
     memory: RecentRequests,
     now: datetime,
     review_dispatch_enabled: bool,
+    person_tc_limit: int,
 ) -> ControlOutcome:
     error = _check_credential(credential, envelope, now=now)
     if error is not None:
@@ -173,6 +176,7 @@ async def _handle_envelope(
         credential=credential,
         memory=memory,
         review_dispatch_enabled=review_dispatch_enabled,
+        person_tc_limit=person_tc_limit,
     )
 
 
@@ -184,6 +188,7 @@ async def _handle_http_message(
     memory: RecentRequests,
     now: datetime,
     review_dispatch_enabled: bool,
+    person_tc_limit: int,
 ) -> ControlOutcome:
     async with request_transaction(factory) as db:
         credential = await user_daemon.resolve_control_credential(db, token)
@@ -203,6 +208,7 @@ async def _handle_http_message(
             memory=memory,
             now=now,
             review_dispatch_enabled=review_dispatch_enabled,
+            person_tc_limit=person_tc_limit,
         )
 
 
@@ -214,6 +220,7 @@ async def _handle_ws_message(
     memory: RecentRequests,
     now: datetime,
     review_dispatch_enabled: bool,
+    person_tc_limit: int,
 ) -> ControlOutcome:
     try:
         envelope = parse_control_envelope(raw)
@@ -231,6 +238,7 @@ async def _handle_ws_message(
             memory=memory,
             now=now,
             review_dispatch_enabled=review_dispatch_enabled,
+            person_tc_limit=person_tc_limit,
         )
 
 
@@ -242,12 +250,19 @@ async def handle_message(
     memory: RecentRequests,
     transport: ControlTransport,
     review_dispatch_enabled: bool,
+    person_tc_limit: int,
 ) -> ControlOutcome:
     """Apply the control processing order to one request frame or POST body."""
     now = user_daemon.now_utc()
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
     return await handle(
-        factory, token=token, raw=raw, memory=memory, now=now, review_dispatch_enabled=review_dispatch_enabled
+        factory,
+        token=token,
+        raw=raw,
+        memory=memory,
+        now=now,
+        review_dispatch_enabled=review_dispatch_enabled,
+        person_tc_limit=person_tc_limit,
     )
 
 
@@ -332,6 +347,31 @@ async def _handle_hello(
     return ControlReply(_ok_reply(envelope, body).payload, session_id=session_id)
 
 
+async def _admit(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    request: ParsedControlRequest,
+    owner_id: UUID,
+    epoch: int,
+    memory: RecentRequests,
+) -> user_daemon.SessionSnapshot | ControlReply:
+    """The current session when a request may be acted on, and otherwise the refusal to answer with."""
+    session = await user_daemon.read_control_session(db, owner_id, epoch)
+    # A closed WebSocket does not end the session: the daemon may carry on over HTTPS until it negotiates again.
+    if session is None or request.session_id is None or session.session_id != request.session_id:
+        return _error_reply(envelope, 'stale_session', session_id=request.session_id)
+    if request.op.startswith('artifacts.') and 'artifacts' not in session.capabilities:
+        return _error_reply(envelope, 'capability_missing', session_id=request.session_id)
+    if request.op in _TASK_KEY_OPERATIONS:
+        return _error_reply(envelope, 'stale_dispatch', session_id=request.session_id)
+    digest = control_body_hash(envelope.raw['body'])
+    if memory.conflict(request.session_id, request.request_id, digest):
+        return _error_reply(envelope, 'conflict', session_id=request.session_id)
+    memory.record(request.session_id, request.request_id, digest)
+    return session
+
+
 async def _handle_operation(
     db: AsyncSession,
     *,
@@ -340,24 +380,27 @@ async def _handle_operation(
     credential: user_daemon.ControlCredential,
     memory: RecentRequests,
     review_dispatch_enabled: bool,
+    person_tc_limit: int,
 ) -> ControlOutcome:
     session_id = _echo_session_id(envelope)
     request = _validated_request(envelope)
     if request is None:
         return _error_reply(envelope, 'invalid_request', session_id=session_id)
-    session = await user_daemon.read_control_session(db, credential.owner_id, credential.epoch)
-    # A closed WebSocket does not end the session: the daemon may carry on over HTTPS until it negotiates again.
-    if session is None or request.session_id is None or session.session_id != request.session_id:
-        return _error_reply(envelope, 'stale_session', session_id=request.session_id)
-    if request.op.startswith('artifacts.') and 'artifacts' not in session.capabilities:
-        return _error_reply(envelope, 'capability_missing', session_id=request.session_id)
-    if request.op in _TASK_KEY_OPERATIONS:
-        return _error_reply(envelope, 'stale_dispatch', session_id=request.session_id)
-    body_raw = envelope.raw['body']
-    digest = control_body_hash(body_raw)
-    if memory.conflict(request.session_id, request.request_id, digest):
-        return _error_reply(envelope, 'conflict', session_id=request.session_id)
-    memory.record(request.session_id, request.request_id, digest)
+    if request.op == 'tasks.claim':
+        return await _handle_claim(
+            db,
+            envelope=envelope,
+            token=token,
+            request=request,
+            memory=memory,
+            review_dispatch_enabled=review_dispatch_enabled,
+            person_tc_limit=person_tc_limit,
+        )
+    admitted = await _admit(
+        db, envelope=envelope, request=request, owner_id=credential.owner_id, epoch=credential.epoch, memory=memory
+    )
+    if isinstance(admitted, ControlReply):
+        return admitted
     if request.op == 'session.heartbeat':
         heartbeat = request.body
         assert isinstance(heartbeat, HeartbeatBody)
@@ -365,15 +408,67 @@ async def _handle_operation(
             db,
             envelope=envelope,
             token=token,
-            session_id=request.session_id,
+            session_id=admitted.session_id,
             heartbeat=heartbeat,
             review_dispatch_enabled=review_dispatch_enabled,
         )
-    if request.op == 'tasks.claim':
-        return _ok_reply(envelope, {'assignments': [], 'missing': []}, session_id=request.session_id)
     if request.op == 'tasks.reconcile':
         return _ok_reply(envelope, {'decisions': [], 'missing': []}, session_id=request.session_id)
     return _error_reply(envelope, 'invalid_request', session_id=request.session_id)
+
+
+async def _handle_claim(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    token: object,
+    request: ParsedControlRequest,
+    memory: RecentRequests,
+    review_dispatch_enabled: bool,
+    person_tc_limit: int,
+) -> ControlOutcome:
+    # Assigning is serialized with everything else done for the person, so the locks come before any check.
+    locked = await user_daemon.lock_control_credential(
+        db, token=token, device_id=envelope.device_id, device_epoch=envelope.device_epoch
+    )
+    if locked is None:
+        return ControlPlainError(401, 'auth_expired', False)
+    if isinstance(locked, Refusal):
+        return _error_reply(envelope, locked.code, session_id=request.session_id)
+    admitted = await _admit(
+        db, envelope=envelope, request=request, owner_id=locked.owner_id, epoch=locked.epoch, memory=memory
+    )
+    if isinstance(admitted, ControlReply):
+        return admitted
+    claim = request.body
+    assert isinstance(claim, ClaimBody)
+    offer = None
+    # A session that negotiated no execution is kept only to compare what the PC holds.
+    if 'exec' in admitted.capabilities:
+        offer = await task_claims.claim(
+            db,
+            locked.owner_id,
+            locked.epoch,
+            limit=claim.limit,
+            held=claim.held_task_ids,
+            person_limit=person_tc_limit,
+            review_dispatch_enabled=review_dispatch_enabled,
+            now=locked.now,
+        )
+    # Only work that was allowed to start is ever reported missing, and none is allowed to start yet.
+    return _ok_reply(envelope, _claim_result(offer), session_id=request.session_id)
+
+
+def _claim_result(offer: task_claims.Offer | None) -> dict[str, object]:
+    assignments: list[dict[str, object]] = []
+    if offer is not None:
+        assignments.append({
+            'task_id': str(offer.job_id),
+            'attempt_id': str(offer.attempt_id),
+            'dispatch_gen': offer.assignment_no,
+            'job_spec': offer.spec,
+        })
+    return {'assignments': assignments, 'missing': []}
 
 
 async def _handle_heartbeat(

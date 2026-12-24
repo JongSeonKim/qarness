@@ -2,7 +2,8 @@
 
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment
+from backend.app.console.service import environment, task_claims
+from backend.app.execution.service import device_work as execution_work
 from backend.app.system.service import audit
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions as user_sessions
@@ -25,7 +26,10 @@ async def revoke(
     *,
     review_dispatch_enabled: bool,
 ) -> None:
-    """Disconnect the current PC. Work it holds and the evidence it registered stay."""
+    """Disconnect the current PC.
+
+    Work it was allowed to start and the evidence it registered stay; what it was only given is queued again.
+    """
     async with request_transaction(sessions) as db:
         actor = await user_sessions.recheck_session(db, identity, lock=True)
         owner_id = actor.account.id
@@ -37,6 +41,7 @@ async def revoke(
         # The same generation sent again changes nothing.
         if outcome is None:
             return
+        returned = await execution_work.withdraw_unstarted(db, owner_id, now=outcome.retired_at)
         audit.record_daemon_connection(
             db,
             event=audit.AuditEvent.DAEMON_REVOKED,
@@ -47,6 +52,7 @@ async def revoke(
             at=outcome.retired_at,
         )
         await db.flush()
+        await task_claims.signal_runs(db, returned, outcome.retired_at)
         await environment.publish_view(
             db, owner_id, now=outcome.retired_at, review_dispatch_enabled=review_dispatch_enabled
         )

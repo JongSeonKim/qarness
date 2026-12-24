@@ -1,0 +1,56 @@
+from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Text, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.database.base import Base
+
+
+class Assignment(Base):
+    """One offer of a job to one PC, with the PC and the requested profile as they stood then."""
+
+    __tablename__ = 'assignment'
+    __table_args__ = (
+        CheckConstraint('no > 0 AND generation > 0', name='ck_assignment_numbers'),
+        Index('uq_assignment_open', 'job_id', unique=True, postgresql_where=text('closed_at IS NULL')),
+    )
+    job_id: Mapped[UUID] = mapped_column(ForeignKey('job.id'), primary_key=True)
+    no: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(Text)
+    generation: Mapped[int]
+    device_name: Mapped[str] = mapped_column(Text)
+    os: Mapped[str] = mapped_column(Text)
+    arch: Mapped[str] = mapped_column(Text)
+    profile_id: Mapped[UUID]
+    revision: Mapped[int]
+    provider: Mapped[str] = mapped_column(Text)
+    requested_model: Mapped[str] = mapped_column(Text)
+    # Empty only for a review of a model without a default effort.
+    reasoning_effort: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Occupancy(Base):
+    """The slot the server holds for one assignment until it is released."""
+
+    __tablename__ = 'occupancy'
+    __table_args__ = (
+        ForeignKeyConstraint(['job_id', 'assignment_no'], ['assignment.job_id', 'assignment.no']),
+        Index('ix_occupancy_held', 'owner_id', postgresql_where=text('released_at IS NULL')),
+    )
+    job_id: Mapped[UUID] = mapped_column(primary_key=True)
+    assignment_no: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
+    exclusive: Mapped[bool]
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DispatchTurn(Base):
+    """The role the person's PC was last given, so that the two roles take turns."""
+
+    __tablename__ = 'dispatch_turn'
+    __table_args__ = (CheckConstraint("role IN ('tc','review')", name='ck_dispatch_turn_role'),)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'), primary_key=True)
+    role: Mapped[str] = mapped_column(Text)

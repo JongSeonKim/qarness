@@ -1,0 +1,29 @@
+# qarness-bmad 6661939 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# tasks.claim의 다시 보내기와 배정 되돌리기, 배정 순서의 표.
+# 허가하지 않은 열린 배정이 있을 때의 tasks.claim. [PC가 가졌다고 적음, 요청자가 잃은 것, 결과]
+redelivery:
+  - [false, [], same_assignment]
+  - [true, [], not_sent]
+  - [false, [qa_permission], return_to_queue]
+  - [false, [project_access], return_to_queue]
+  - [true, [project_access], not_sent]  # 허가를 요청하면 not_permitted다.
+# 허가 전 배정을 되돌릴 때. [사건, Run이 이미 끝남, 하는 일]
+return_to_queue:
+  - [redelivery_denied, false, [close_assignment, release_occupancy, queue_in_original_order]]
+  - [disconnect, false, [close_assignment, release_occupancy, queue_in_original_order]]
+  - [account_disabled, false, [close_assignment, release_occupancy, queue_in_original_order]]
+  - [replacement, false, [close_assignment, release_occupancy, queue_in_original_order]]
+  - [disconnect, true, [close_assignment, release_occupancy]]  # 취소했지만 PC의 종료 보고를 받지 못했다.
+# 한 사람의 TC 대기열. [[이름, 단독 실행, 배정을 막는 준비 사유] 순번대로, 미해제 점유 수, 단독 점유, 배정할 작업, 나머지의 사유]
+tc_order:
+  - [[[A, false, null], [B, false, null]], 0, false, A, {B: null}]
+  - [[[A, true, null], [B, false, null]], 0, false, A, {B: exclusive}]
+  - [[[A, true, null], [B, false, null]], 1, false, null, {A: exclusive, B: exclusive}]
+  - [[[A, true, model_unavailable], [B, false, null]], 0, false, B, {A: model_unavailable}]
+  - [[[A, true, login], [B, false, null]], 1, false, B, {A: login}]
+  - [[[A, true, cleanup], [B, false, null], [C, true, null], [D, false, null]], 0, false, B, {A: cleanup, C: exclusive, D: exclusive}]
+  - [[[A, true, slot], [B, false, null]], 1, false, null, {A: exclusive, B: exclusive}]
+  - [[[A, false, login], [B, false, null]], 0, false, B, {A: login}]
+  - [[[A, false, null]], 4, false, null, {A: person_limit}]
+  - [[[A, false, null]], 1, true, null, {A: exclusive}]
+  - [[[A, false, slot]], 0, false, A, {}]

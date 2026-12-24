@@ -6,6 +6,7 @@ from sqlalchemy import Text, cast, delete, func, select
 from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase, RoundProfile
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
     from backend.database import AsyncSession
@@ -71,15 +72,19 @@ async def project(db: AsyncSession, round_id: UUID, scope: list[UUID] | None) ->
     return await db.scalar(stmt)
 
 
-async def lock_affected(db: AsyncSession, user: UUID) -> list[tuple[UUID, UUID]]:
+async def lock_affected(db: AsyncSession, user: UUID, *, shared: Collection[UUID]) -> list[tuple[UUID, UUID]]:
     stmt = (
         select(Round.project_id, Round.id)
         .join(RoundAssignee)
         .where(RoundAssignee.user_id == user, Round.status == 'in_progress')
         .order_by(Round.id)
     )
-    stmt = stmt.with_for_update(of=Round)
-    return [(project, key) for project, key in await db.execute(stmt)]
+    if shared:
+        # One pass in ID order over both kinds: taken in two passes they could deadlock with another writer.
+        assigned = {key for _, key in await db.execute(stmt)}
+        for key in sorted(assigned.union(shared)):
+            await db.execute(select(Round.id).where(Round.id == key).with_for_update(read=key not in assigned))
+    return [(project, key) for project, key in await db.execute(stmt.with_for_update(of=Round))]
 
 
 async def lock_round(

@@ -72,6 +72,8 @@ class Settings(BaseSettings):
 
     # While off, automatic review is held: it is judged as review_held and never dispatched.
     REVIEW_DISPATCH_ENABLED: bool = False
+    # How many TC runs one person may hold at once across all projects. Lowering it leaves what is held in place.
+    PERSON_TC_LIMIT: int = Field(default=4, ge=1)
 
     ##################################################
     # Instance

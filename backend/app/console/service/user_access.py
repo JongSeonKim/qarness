@@ -11,6 +11,7 @@ from backend.app.console.schema.catalog import (
 )
 from backend.app.console.service import environment, write_access
 from backend.app.console.service.user_manager import Rejection, audit_rejection, recheck_user_manager
+from backend.app.execution.service import device_work as execution_work
 from backend.app.execution.service import rounds
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
@@ -128,7 +129,10 @@ async def _apply(
         now = await _disable(db, actor, locked[target], body.expected_version, event)
     elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
         return
-    affected = await rounds.lock_affected(db, target)
+    disabled = isinstance(body, _Disable)
+    waiting = await execution_work.unstarted_rounds(db, target) if disabled else set()
+    affected = await rounds.lock_affected(db, target, shared=waiting)
+    returned = await execution_work.withdraw_unstarted(db, target, now=now) if disabled else []
     if isinstance(body, ProjectAssignments):
         await _update_assignments(
             db,
@@ -139,8 +143,8 @@ async def _apply(
             request_id=event,
         )
     await db.flush()
-    reason = 'account_disabled' if isinstance(body, _Disable) else 'access_lost'
-    await _replace(db, actor, target, affected, set(locked), event, now, reason)
+    reason = 'account_disabled' if disabled else 'access_lost'
+    await _replace(db, actor, target, affected, set(locked), event, now, reason, returned)
     if isinstance(body, _Disable):
         # Takes the stream head, so nothing else is locked after it.
         await environment.publish_view(db, target, now=now, review_dispatch_enabled=body.review_dispatch_enabled)
@@ -226,6 +230,7 @@ async def _replace(
     event: UUID,
     now: datetime,
     reason: str,
+    returned: list[execution_work.RunChange],
 ) -> None:
     signals = []
     recipients: set[UUID] = set()
@@ -268,7 +273,8 @@ async def _replace(
         )
         signals.append((project, key, row.version + 1))
         recipients.update(set(row.assignee_ids) ^ set(team))
-    await changes_crud.record_changes(db, signals, recipients, now)
+    runs = [(change.project_id, change.run_id, change.version) for change in returned]
+    await changes_crud.record_changes(db, signals, recipients, now, runs=runs)
 
 
 async def _update_assignments(
