@@ -600,6 +600,8 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
       return <ExitBox notice={exit} deniedReason={denied} action={cleanupButton} />
     }
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
+      // PC에서 실행이 끝난 뒤에는 전달할 중단 요청이 없다.
+      const undelivered = stop && stop.phase !== 'evidence_pending'
       return (
         <Alert variant="warning">
           <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
@@ -610,7 +612,11 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
               </>
             )}
             <Reason
-              text="다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다."
+              text={
+                undelivered
+                  ? '연결되면 중단 요청을 전달합니다.'
+                  : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'
+              }
               link={mine ? helpLink('offline') : null}
             />
           </p>

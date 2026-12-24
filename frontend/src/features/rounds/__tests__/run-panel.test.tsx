@@ -1271,6 +1271,24 @@ test('같은 TC의 새 시도는 이전 PC를 알리며 기다리고, 남이 봐
   expect(within(region).getByRole('button', { name: '실행 취소' })).toBeEnabled()
 })
 
+test.each(['unconfirmed', 'update_required'] as const)(
+  '끊김으로 보지 않는 %s에서는 앞 안내를 두고, 중단을 요청했으면 전달을 알린다',
+  async (daemonConnection) => {
+    const startedAt = '2026-12-24T05:03:00Z'
+    const stop = {
+      runId: attempt().runId,
+      phase: 'delivery_pending' as const,
+      exitUnconfirmed: false,
+      pendingEvidence: null,
+    }
+    serve([attempt({ status: 'running', startedAt, stop })], { daemonConnection })
+    show(address)
+    const region = await panel()
+    expect(await within(region).findByText(/연결되면 중단 요청을 전달합니다/)).toBeVisible()
+    expect(within(region).queryByRole('button', { name: '기록만 중단으로 바꾸기' })).not.toBeInTheDocument()
+  },
+)
+
 const cleanupUrl = '*/api/v1/console/runs/:runId/cleanup'
 const startedAt = '2026-12-24T05:03:00Z'
 const cutRun = attempt({ status: 'running', startedAt, exitUnconfirmed: true })

@@ -246,7 +246,6 @@ export function hasOtherProfile(view: EnvironmentView, choice: string | null) {
 
 const waitSentences: Record<string, string> = {
   slot: '슬롯이 비면 시작합니다.',
-  cleanup: '이전 실행이 정리되면 시작합니다.',
   exclusive: '단독 실행이 끝나면 시작합니다.',
   person_limit: '실행 중인 수가 개인 한도보다 적어지면 시작합니다.',
 }

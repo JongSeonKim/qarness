@@ -334,7 +334,7 @@ function blockedVerdict(
 
 const waitCopy: Partial<Record<TcReason, string>> = {
   slot: '새 실행은 슬롯이 비면 시작합니다.',
-  cleanup: '이전 실행 정리 대기',
+  cleanup: '이전 실행 종료 대기',
   exclusive: '단독 실행 대기',
   person_limit: '개인 실행 한도 도달 · 대기',
 }
