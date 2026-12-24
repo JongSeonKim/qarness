@@ -7,7 +7,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
@@ -30,7 +30,9 @@ from tests.support.console_accounts import (
     actor_headers,
     assert_contract_error,
     client_for_console,
+    console_app,
     create_member,
+    issue_session_headers,
     log_in,
     session_cookie,
 )
@@ -124,6 +126,53 @@ async def test_logout_contract_vectors(
         session = (await db.scalars(select(WebSession).where(WebSession.account_id == account_id))).one()
         assert int(session.revoked_at is not None) == revokes + int(state == 'revoked')
         assert (await db.get_one(Account, account_id)).session_epoch == 1
+
+
+@pytest.mark.parametrize(('state', 'tab', 'permitted', 'status', 'code'), _VECTORS['tab_reads'])
+async def test_tab_account_read_vectors(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    state: str,
+    tab: str,
+    *,
+    permitted: bool,
+    status: int,
+    code: str | None,
+) -> None:
+    """Refuse a read for another tab account after the session check and before the permission check."""
+    async with isolated_db.begin() as db:
+        account_id, token = await _session_case(db, state)
+
+    headers = session_cookie(token)
+    if tab != 'missing':
+        headers['X-QA-User'] = str(account_id if tab == 'match' else administrator)
+    path = '/projects' if permitted else '/users'
+    async with client_for_console() as client:
+        response = await client.get(f'{API}{path}', headers=headers)
+    if code is not None:
+        assert_contract_error(response, status, code)
+    else:
+        assert response.status_code == status == 200
+    if state == 'full':
+        async with isolated_db() as db:
+            session = (await db.scalars(select(WebSession).where(WebSession.account_id == account_id))).one()
+            assert session.revoked_at is None
+
+
+async def test_every_console_read_refuses_another_tab_account(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+) -> None:
+    """Every published console read ends the other tab's session, even when its target does not exist."""
+    headers = await issue_session_headers(isolated_db, administrator)
+    headers['X-QA-User'] = str(uuid4())
+    with console_app() as app:
+        paths = [path for path, item in app.openapi()['paths'].items() if path.startswith(f'{API}/') and 'get' in item]
+    assert paths
+    async with client_for_console() as client:
+        for path in paths:
+            response = await client.get(re.sub(r'\{[^}]+\}', str(uuid4()), path), headers=headers)
+            assert (path, response.status_code) == (path, 401)
+            assert_contract_error(response, 401, 'SESSION_EXPIRED')
 
 
 async def test_existing_password_length_boundary(
