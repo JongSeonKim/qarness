@@ -1,4 +1,4 @@
-# qarness-bmad 52aca4c Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# qarness-bmad 857c870 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 # 일괄 접수의 표와 Batch 입력 사례. PC 통신 예시는 daemon-examples/에 있다.
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
@@ -66,15 +66,34 @@ batch_replay:
   - [[rejected], [rejected], 200]
   - [[pending, rejected], [accepted, rejected], 202]
   - [[pending, rejected], [rejected, rejected], 200]
-# [원장에 저장한 세대, 처리할 때 유효한 등록의 세대, 연결됨, 결과]
+# [원장에 저장한 세대, 처리할 때 유효한 등록의 세대, ConsoleView.connection, 결과]
 batch_generation:
-  - [3, 3, true, accepted]
-  - [3, 3, false, NOT_CONNECTED]
-  - [3, 4, true, STALE_GENERATION]
-  - [3, 4, false, STALE_GENERATION]
-  - [3, null, false, NOT_CONNECTED]
-  - [null, null, false, NOT_CONNECTED]
-  - [null, 1, true, STALE_GENERATION]
+  - [3, 3, connected, accepted]
+  - [3, 3, unconfirmed, NOT_READY]
+  - [3, 3, offline, NOT_CONNECTED]
+  - [3, 3, reconnect_required, NOT_CONNECTED]
+  - [3, 3, update_required, UPDATE_REQUIRED]
+  - [3, 4, connected, STALE_GENERATION]
+  - [3, 4, unconfirmed, STALE_GENERATION]
+  - [3, 4, update_required, STALE_GENERATION]
+  - [3, null, disconnected, NOT_CONNECTED]
+  - [null, null, none, NOT_CONNECTED]
+  - [null, 1, connected, STALE_GENERATION]
+# [새 요청인지, 회차 확정, 다른 요청이 쓴 항목 키가 있음, 요청 전체의 거절, 원장을 저장하는지]
+batch_request:
+  - [true, false, false, null, true]
+  - [true, true, false, ROUND_FROZEN, false]
+  - [true, false, true, REQUEST_CHANGED, false]
+  - [false, true, false, null, false]
+# [한 항목에 함께 걸린 사유, 거절에 쓰는 사유]
+batch_item_order:
+  - [[round_finalized, generation], round_finalized]
+  - [[account_target, connection], account_target]
+  - [[attempt_changed, profile_reference], attempt_changed]
+  - [[profile_reference, generation], profile_reference]
+  - [[generation, connection, isolation], generation]
+  - [[connection, isolation, tc_profile], connection]
+  - [[isolation, tc_profile], isolation]
 # [항목별 결과, 회차 버전의 증가, 남는 신호 수]
 batch_changes:
   - [[accepted], 1, 2]
@@ -84,3 +103,14 @@ batch_changes:
 exec_steps:
   - [{stepNo: 1, title: 주소 열기, bodyMarkdown: 브라우저에서 SUT 주소를 연다. 페이지 제목과 본문이 표시되는지 확인한다.}, {step_id: '1', title: 주소 열기, body: 브라우저에서 SUT 주소를 연다. 페이지 제목과 본문이 표시되는지 확인한다.}]
   - [{stepNo: 7, title: 안내 링크 열기, bodyMarkdown: ''}, {step_id: '7', title: 안내 링크 열기, body: ''}]
+# 아래는 contract.yaml의 x-batch.connection이다.
+# 세대가 같을 때 E01 ConsoleView.connection으로 정한다. null이면 격리 공간과 프로필을 이어서 본다.
+# none·disconnected는 유효한 등록이 없는 상태다. unconfirmed에는 첫 협상을 기다리는 pairing_pending도 든다.
+connection:
+  none: NOT_CONNECTED
+  disconnected: NOT_CONNECTED
+  reconnect_required: NOT_CONNECTED
+  offline: NOT_CONNECTED
+  update_required: UPDATE_REQUIRED
+  unconfirmed: NOT_READY
+  connected: null

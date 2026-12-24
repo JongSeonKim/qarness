@@ -12,7 +12,12 @@ if TYPE_CHECKING:
 # The places each step may put files in: two pictures and one text.
 _STEP_SLOTS = (('1', 'png'), ('2', 'png'), ('t', 'txt'))
 
-INSTRUCTIONS = """# 실행 규칙
+# The names a result may use under each revision of the evidence criteria, in the order they are stored and shown.
+# A new revision of the criteria is deployed together with its names.
+EVIDENCE_KINDS: Mapping[int, tuple[str, ...]] = {1: ('state', 'response', 'presence')}
+
+# The part of the instructions that ships with the code, because it has to match the result format.
+_RULES = """# 실행 규칙
 
 - 입력의 `sut`에 적힌 주소만 사용한다. 주소를 추측하거나 다른 곳에 접속하지 않는다.
 - 결과가 불명확한 외부 동작(등록, 결제, 발송 등)을 자동으로 반복하지 않는다.
@@ -22,6 +27,7 @@ INSTRUCTIONS = """# 실행 규칙
 - 각 단계를 순서대로 수행한다. 단계의 `body`에는 하는 방법과 확인할 내용이 섞여 있을 수 있다. 확인할 내용만 가려
   기대 결과로 삼는다. 조작을 마친 것을 통과의 근거로 쓰지 않는다.
 - 확인할 내용이 없는 단계에서는 기대 결과를 지어내지 않고, 판정을 `PASS` 대신 `INCONCLUSIVE`로 낸다.
+- 조작하기 전에 기대 결과가 이미 성립해 있던 단계는 `not_run`과 사유로 적고 판정을 `INCONCLUSIVE`로 낸다.
 - 기대 결과를 모두 직접 관찰한 단계만 `passed`로 적는다. 모든 단계가 `passed`이고 필요한 증거를 남긴 경우에만
   `PASS`를 낸다.
 
@@ -64,6 +70,21 @@ class Case:
 
 
 @dataclass(frozen=True, slots=True)
+class Criteria:
+    """One revision of the evidence criteria."""
+
+    revision: int
+    body: str
+
+
+def instructions(criteria: Criteria) -> str:
+    """The rules and result format, the names the revision allows and then its criteria as written."""
+    kinds = '·'.join(f'`{kind}`' for kind in EVIDENCE_KINDS[criteria.revision])
+    named = f'- `evidence_kinds`에는 {kinds}만 쓰고, 맞는 것이 없으면 빈 배열로 둔다.\n'
+    return f'{_RULES}{named}\n{criteria.body}'
+
+
+@dataclass(frozen=True, slots=True)
 class Agent:
     """The requested profile under the names the PC uses."""
 
@@ -81,6 +102,7 @@ def exec_spec(
     sut_targets: Mapping[str, str],
     sut_version: str,
     agent: Agent,
+    criteria: Criteria,
 ) -> dict[str, object]:
     """Build the specification of one TC run. It carries no account, key, credential or deadline."""
     steps: list[dict[str, object]] = []
@@ -98,7 +120,7 @@ def exec_spec(
         'format': 'qarness.exec/1',
         'case_key': case.key,
         'title': case.title,
-        'instructions': INSTRUCTIONS,
+        'instructions': instructions(criteria),
         'sut': {'targets': dict(sut_targets), 'version': sut_version},
         'steps': steps,
     }

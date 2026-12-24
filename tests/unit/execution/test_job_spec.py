@@ -35,7 +35,12 @@ def test_a_step_reaches_the_pc_as_it_was_written(frozen: dict, sent: dict) -> No
     agent = job_spec.Agent('claude_code', 'mock-exec', 'medium', 'profile', 1)
 
     spec: Any = job_spec.exec_spec(
-        requester_ref='requester', case=case, sut_targets={'web': 'https://sut.example'}, sut_version='1', agent=agent
+        requester_ref='requester',
+        case=case,
+        sut_targets={'web': 'https://sut.example'},
+        sut_version='1',
+        agent=agent,
+        criteria=job_spec.Criteria(1, '# 증거 기준\n'),
     )
 
     for name, value in [('JobSpec', spec), ('ExecInput', spec['input'])]:
@@ -45,3 +50,11 @@ def test_a_step_reaches_the_pc_as_it_was_written(frozen: dict, sent: dict) -> No
     assert [artifact['artifact_id'] for artifact in spec['artifacts']] == slots
     # An empty overview and an unused Tool list are left out.
     assert not {'overview', 'tools'} & set(spec['input'])
+
+
+def test_the_instructions_end_with_the_criteria_and_name_its_kinds() -> None:
+    """The PC is told which evidence kinds this revision of the criteria accepts."""
+    text = job_spec.instructions(job_spec.Criteria(1, '# 증거 기준\n\n본문\n'))
+
+    assert '`state`·`response`·`presence`만 쓰고' in text
+    assert text.endswith('\n\n# 증거 기준\n\n본문\n')

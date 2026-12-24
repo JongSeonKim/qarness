@@ -772,7 +772,8 @@ def upgrade() -> None:
     """)
     op.execute("""
     CREATE TABLE run_step (
-      run_id uuid REFERENCES run(id), step_id text, result jsonb, criteria_version integer, PRIMARY KEY(run_id,step_id)
+      run_id uuid REFERENCES run(id), step_id text, result jsonb, criteria_version integer NOT NULL,
+      PRIMARY KEY(run_id,step_id)
     );
     """)
     op.execute("""

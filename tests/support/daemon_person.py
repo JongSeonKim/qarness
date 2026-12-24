@@ -83,6 +83,9 @@ class Person:
         self.headers = headers
         self.clock = clock
         self.token = token
+        # The registration the PC speaks for.
+        self.device_id = 'D2'
+        self.generation = 8
         self.session_id = ''
         self.sequence = 0
 
@@ -94,9 +97,14 @@ class Person:
         assert response.json()['ok'] is True, response.text
         return response.json()['body']
 
+    def _message(self, op: str, body: dict[str, Any]) -> dict[str, object]:
+        return request_payload(
+            op=op, body=body, request_id=str(uuid4()), device_id=self.device_id, device_epoch=self.generation
+        )
+
     async def hello(self) -> None:
         body = _STEPS['hello']['request']['body']
-        answer = await self._control(request_payload(op='session.hello', body=body, request_id=str(uuid4())))
+        answer = await self._control(self._message('session.hello', body))
         self.session_id = answer['session_id']
         self.sequence = 0
 
@@ -112,7 +120,7 @@ class Person:
             usage['used'] = 0
         for edit in edits:
             edit(body)
-        payload = request_payload(op='session.heartbeat', body=body, request_id=str(uuid4()))
+        payload = self._message('session.heartbeat', body)
         await self._control(payload | {'session_id': self.session_id})
 
     async def connect(self, *edits: Edit) -> None:

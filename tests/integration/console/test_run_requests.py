@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from jsonschema import Draft202012Validator
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, func, select, text, update
 
 from backend.app.catalog.model.projects import SutTarget
 from backend.app.catalog.service import projects, test_cases, tools
@@ -23,6 +23,9 @@ from backend.app.console.service import run_requests
 from backend.app.execution.domain import job_spec
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round
+from backend.app.guide.model import EvidenceRule
+from backend.app.guide.service import guides
+from backend.app.system.model import RequestReplay
 from backend.app.user.model import AccountProject, DaemonOwner, DaemonRegistration
 from backend.app.user.service import accounts, add_human
 from backend.app.user.service import daemon as user_daemon
@@ -47,6 +50,7 @@ _FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures'
 _TABLES = yaml.safe_load((_FIXTURES / 'contracts/run_requests.yaml').read_text(encoding='utf-8'))
 _CONTROL = yaml.safe_load((_FIXTURES / 'daemon/daemon-control.yaml').read_text(encoding='utf-8'))
 _SUT = {'web': 'https://sut.example'}
+_NEW_TOKEN = 'new-device-token'
 # The two built-in profiles (A, B), the creator's choice for the round (C, D) and more added ones.
 _PROFILES = {
     'A': ('claude', 'mock-exec', None),
@@ -231,14 +235,17 @@ async def _replace_pc(db: AsyncSession, owner: UUID) -> None:
             os='macos',
             arch='arm64',
             approved_at=START,
-            credential_hash=sha256(b'new device').digest(),
+            credential_hash=sha256(_NEW_TOKEN.encode()).digest(),
             credential_expires_at=START + timedelta(days=30),
         )
     )
 
 
-async def test_an_accepted_run_keeps_what_it_was_accepted_with(person: Person, project: UUID) -> None:
-    """Freeze the first definition for the round, and each attempt's profile for that attempt."""
+@pytest.mark.fresh_db
+async def test_an_accepted_run_keeps_what_it_was_accepted_with(
+    person: Person, project: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Freeze the first definition for the round, and each attempt's profile and evidence criteria for itself."""
     await person.connect()
     world = await _world(person, project)
     owner = person.owner_id
@@ -272,7 +279,7 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(person: Person, p
         job = await db.scalar(select(run_model.Job))
         steps = list(await db.scalars(select(run_model.RunStep).order_by(run_model.RunStep.step_id)))
     assert (run.status, run.version, run.requester_id, len(run.run_tag)) == ('waiting', 1, owner, 8)
-    assert [(step.step_id, step.result) for step in steps] == [('1', None), ('2', None)]
+    assert [(step.step_id, step.result, step.criteria_version) for step in steps] == [('1', None, 1), ('2', None, 1)]
     assert job is not None
     assert (job.run_id, job.role, job.state, job.queue_no, job.owner_id) == (run_id, 'tc', 'queued', 1, owner)
     spec: Any = job.spec
@@ -283,6 +290,11 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(person: Person, p
     assert spec['config_version'] == f'{world.profiles["C"]}:1'
     assert spec['input']['sut'] == {'targets': _SUT, 'version': 'v1'}
     assert spec['input']['overview'] == 'Sign in'
+    async with person.sessions() as db:
+        _, criteria = await guides.evidence_rule(db)
+        execution_guide = await guides.latest_guide(db, 'execution')
+    assert spec['input']['instructions'] == job_spec.instructions(job_spec.Criteria(1, criteria))
+    assert execution_guide is not None and execution_guide[1] not in spec['input']['instructions']
     assert [(step['step_id'], step['title'], step['body']) for step in spec['input']['steps']] == [
         ('1', 'Open', 'The form is shown.'),
         ('2', 'Leave', ''),
@@ -304,6 +316,10 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(person: Person, p
         await test_cases.update_case(db, project, world.cases[0], changed, expected_revision=1, actor_id=owner)
         await accounts.update_profile(db, owner, world.profiles['C'], provider='codex', model='mock-exec', effort=None)
         await db.execute(update(run_model.Run).values(status='aborted', ended_at=START))
+        newer = '# 증거 기준 2\n'
+        db.add(EvidenceRule(revision=2, body=newer, body_hash=sha256(newer.encode()).hexdigest()))
+    # A new revision of the criteria is deployed together with the names it allows.
+    monkeypatch.setitem(job_spec.EVIDENCE_KINDS, 2, ('state', 'response', 'presence', 'log'))
     again = world.item(expected=1)
     # The default effort is the one the PC reports when the run is accepted.
     again['profiles'] = {'tc': {'profileId': str(world.profiles['C']), 'revision': 2}}
@@ -316,8 +332,13 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(person: Person, p
     async with person.sessions() as db:
         first_job, second_job = await db.scalars(select(run_model.Job).order_by(run_model.Job.queue_no))
         assert len(list(await db.scalars(select(run_model.Snapshot)))) == 1
-    assert first_job.spec == spec
-    assert second_job.spec['input'] == spec['input']
+    assert (first_job.spec, first_job.spec_fingerprint) == (spec, job.spec_fingerprint)
+    assert second_job.spec['input'] == spec['input'] | {
+        'instructions': job_spec.instructions(job_spec.Criteria(2, newer))
+    }
+    async with person.sessions() as db:
+        versions = await db.execute(select(run_model.RunStep.run_id, run_model.RunStep.criteria_version))
+        assert {(run, version) for run, version in versions} == {(run_id, 1), (UUID(second['runId']), 2)}
     assert (second_job.queue_no, second_job.spec['provider']) == (2, 'codex')
     view = await person.client.get(
         f'{API}/projects/{project}/execution-view',
@@ -536,44 +557,136 @@ async def test_a_request_key_answers_only_its_owner_and_its_body(person: Person,
     assert_contract_error(await world.send([world.item() | {'tcId': str(uuid4())}], key='outside'), 404, 'NOT_FOUND')
 
 
-@pytest.mark.parametrize(('saved', 'current', 'connected', 'outcome'), _TABLES['batch_generation'])
-async def test_a_pending_item_is_not_sent_to_another_pc(
+async def _enter(person: Person, state: str) -> None:
+    """Put the registration in force into this connection state."""
+    silence = {'unconfirmed': 45, 'offline': 90}.get(state)
+    if silence is not None:
+        person.clock[0] += timedelta(seconds=silence)
+        return
+    async with person.sessions.begin() as db:
+        current = update(DaemonRegistration).where(
+            DaemonRegistration.owner_id == person.owner_id, DaemonRegistration.retired_at.is_(None)
+        )
+        match state:
+            case 'reconnect_required':
+                await db.execute(current.values(credential_expires_at=START - timedelta(seconds=1)))
+            case 'update_required':
+                await db.execute(current.values(update_reason='capability'))
+            case 'disconnected':
+                await _retire(db, person.owner_id)
+            case 'none':
+                await db.execute(delete(DaemonRegistration).where(DaemonRegistration.owner_id == person.owner_id))
+
+
+@pytest.mark.parametrize(('saved', 'current', 'state', 'outcome'), _TABLES['batch_generation'])
+async def test_a_pending_item_is_judged_by_the_pc_in_force(
     person: Person,
     project: UUID,
     monkeypatch: pytest.MonkeyPatch,
     saved: int | None,
     current: int | None,
-    *,
-    connected: bool,
+    state: str,
     outcome: str,
 ) -> None:
     """The table's generations 3 and 4 stand for the PC at the first request and the one that replaced it."""
     await person.connect()
     world = await _world(person, project)
-    owner = person.owner_id
     if saved is None:
-        async with person.sessions.begin() as db:
-            await _retire(db, owner)
+        await _enter(person, 'none')
     items = [world.item()]
     with monkeypatch.context() as fault:
         _fail_items(fault, set(world.cases))
         assert _states(await world.send(items)) == ['pending']
 
-    if saved is None and current is not None:
+    if current is not None and current != saved:
         async with person.sessions.begin() as db:
-            await _replace_pc(db, owner)
+            await _replace_pc(db, person.owner_id)
+        person.token, person.device_id, person.generation = _NEW_TOKEN, 'D9', 9
+        # A PC that has signed in and not yet negotiated is already unconfirmed.
+        if state == 'connected':
+            await person.connect()
+        elif state != 'unconfirmed':
+            await _enter(person, state)
     elif saved is not None:
-        if current is None:
-            async with person.sessions.begin() as db:
-                await _retire(db, owner)
-        elif current != saved:
-            async with person.sessions.begin() as db:
-                await _replace_pc(db, owner)
-        elif not connected:
-            _silence(person)
+        await _enter(person, state)
     response = await world.send(items)
 
     assert [code or 'accepted' for code in _codes(response)] == [outcome]
+
+
+@pytest.mark.parametrize(('new', 'finalized', 'key_used', 'code', 'saved'), _TABLES['batch_request'])
+async def test_a_request_is_refused_whole_before_it_is_recorded(
+    person: Person, project: UUID, *, new: bool, finalized: bool, key_used: bool, code: str | None, saved: bool
+) -> None:
+    """A finalized round or a reused item key stores nothing; a resend of a stored request still answers."""
+    await person.connect()
+    world = await _world(person, project, case_count=2)
+    item = world.item()
+    if key_used:
+        assert (await world.send([item], key='earlier')).status_code == 202
+        item = world.item(1) | {'itemKey': item['itemKey']}
+    first = None if new else await world.send([item])
+    if finalized:
+        async with person.sessions.begin() as db:
+            await db.execute(update(Round).values(status='finalized'))
+    async with person.sessions() as db:
+        before = await db.scalar(select(func.count()).select_from(RequestReplay)) or 0
+
+    response = await world.send([item])
+
+    if code is None:
+        assert response.status_code == 202, response.text
+        assert first is None or response.json() == first.json()
+    else:
+        assert_contract_error(response, 409, code)
+        assert_contract_error(await world.lookup(), 404, 'NOT_FOUND')
+    async with person.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(RequestReplay)) == before + saved
+
+
+# The code each reason refuses with, and how the heartbeat shows the two that the PC reports.
+_REASONS = {
+    'round_finalized': 'ROUND_FROZEN',
+    'account_target': 'SUT_ACCOUNT_UNSUPPORTED',
+    'attempt_changed': 'ATTEMPT_CHANGED',
+    'profile_reference': 'PROFILE_CHANGED',
+    'generation': 'STALE_GENERATION',
+    'connection': 'NOT_CONNECTED',
+    'isolation': 'NOT_READY',
+    'tc_profile': 'MODEL_UNAVAILABLE',
+}
+_REPORTED = {'isolation': 'isolation_not_ready', 'tc_profile': 'model_unavailable'}
+
+
+@pytest.mark.parametrize(('faults', 'first'), _TABLES['batch_item_order'])
+async def test_an_item_is_refused_for_the_first_reason(
+    person: Person, project: UUID, monkeypatch: pytest.MonkeyPatch, faults: list[str], first: str
+) -> None:
+    """Record the request while all is well, then bring about every reason of the row at once."""
+    if 'account_target' in faults:
+        async with person.sessions.begin() as db:
+            await db.execute(update(SutTarget).values(kind='account', test_account_ref=uuid4(), test_account_name='qa'))
+    await person.connect()
+    world = await _world(person, project)
+    item = world.item(expected=5 if 'attempt_changed' in faults else 0)
+    if 'profile_reference' in faults:
+        item['profiles'] = {'tc': {'profileId': str(world.profiles['C']), 'revision': 9}}
+    with monkeypatch.context() as fault:
+        _fail_items(fault, set(world.cases))
+        assert _states(await world.send([item])) == ['pending']
+
+    if edits := [_block(_REPORTED[name], 'claude') for name in faults if name in _REPORTED]:
+        await person.report(*edits)
+    if 'connection' in faults:
+        _silence(person)
+    async with person.sessions.begin() as db:
+        if 'generation' in faults:
+            await _replace_pc(db, person.owner_id)
+        if 'round_finalized' in faults:
+            await db.execute(update(Round).values(status='finalized'))
+    response = await world.send([item])
+
+    assert _codes(response) == [_REASONS[first]]
 
 
 async def _during(

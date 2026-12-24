@@ -61,7 +61,8 @@ class RunStep(Base):
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
     step_id: Mapped[str] = mapped_column(Text, primary_key=True)
     result: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
-    criteria_version: Mapped[int | None]
+    # The revision of the evidence criteria written into the specification.
+    criteria_version: Mapped[int]
 
 
 class RunProfile(Base):

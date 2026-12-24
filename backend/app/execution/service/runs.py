@@ -14,6 +14,7 @@ from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[
 from backend.app.execution.domain.runs import Latest as Latest
 from backend.app.execution.domain.runs import next_attempt as next_attempt
 from backend.app.execution.model import runs as run_model
+from backend.app.guide.service import guides
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -144,17 +145,22 @@ async def queue(db: AsyncSession, new: NewRun, *, now: datetime) -> UUID:
         version=1,
     )
     case = _case(snapshot)
+    criteria = job_spec.Criteria(*await guides.evidence_rule(db))
     spec = job_spec.exec_spec(
         requester_ref=str(new.requester),
         case=case,
         sut_targets=new.sut_targets,
         sut_version=new.sut_version,
         agent=new.agent,
+        criteria=criteria,
     )
     await runs_crud.insert_run(
         db,
         run,
-        [run_model.RunStep(run_id=run.id, step_id=str(step.step_no)) for step in case.steps],
+        [
+            run_model.RunStep(run_id=run.id, step_id=str(step.step_no), criteria_version=criteria.revision)
+            for step in case.steps
+        ],
         [
             run_model.RunProfile(run_id=run.id, role=role, owner_id=new.requester, snapshot=profile)
             for role, profile in (('tc', new.tc_profile), ('review', new.review_profile))
