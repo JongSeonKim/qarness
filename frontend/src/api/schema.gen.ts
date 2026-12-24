@@ -799,6 +799,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/rounds/{round_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Runs */
+        post: operations["request_runs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -1190,6 +1207,64 @@ export interface components {
              * @constant
              */
             phase: "connecting";
+        };
+        /** Batch */
+        Batch: {
+            /** Profiles */
+            profiles?: components["schemas"]["ProfileChoices"];
+            /** Items */
+            items: components["schemas"]["BatchItem"][];
+        };
+        /** BatchItem */
+        BatchItem: {
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /**
+             * Itemkey
+             * Format: uuid
+             */
+            itemKey: string;
+            /** Expectedattemptno */
+            expectedAttemptNo: number;
+            /** Profiles */
+            profiles?: components["schemas"]["ProfileChoices"];
+        };
+        /** BatchResult */
+        BatchResult: {
+            /** Items */
+            items: components["schemas"]["BatchResultItem"][];
+        };
+        /** BatchResultItem */
+        BatchResultItem: {
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /**
+             * Itemkey
+             * Format: uuid
+             */
+            itemKey: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "accepted" | "rejected";
+            /** Profiles */
+            profiles?: components["schemas"]["RunProfiles"];
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId?: string;
+            /** Attemptno */
+            attemptNo?: number;
+            /** Error */
+            error?: components["schemas"]["ContractError"];
         };
         /**
          * BuiltinSettings
@@ -1908,6 +1983,35 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /**
+         * ProfileSnapshot
+         * @description The profile as requested when the run was accepted. The observed model is recorded separately.
+         */
+        ProfileSnapshot: {
+            /**
+             * Profileid
+             * Format: uuid
+             */
+            profileId: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tc_default" | "review_default" | "custom";
+            /** Revision */
+            revision: number;
+            /** Name */
+            name: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "codex" | "claude";
+            /** Requestedmodel */
+            requestedModel: string;
+            /** Reasoningeffort */
+            reasoningEffort: ("low" | "medium" | "high" | "xhigh") | null;
+        };
         /** ProfileValue */
         ProfileValue: {
             /** Name */
@@ -2437,6 +2541,11 @@ export interface components {
             /** Attempts */
             attempts: components["schemas"]["RoundAttempt"][];
         };
+        /** RunProfiles */
+        RunProfiles: {
+            tc: components["schemas"]["ProfileSnapshot"];
+            review: components["schemas"]["ProfileSnapshot"] | null;
+        };
         /** SavedProfile */
         SavedProfile: {
             /**
@@ -2822,6 +2931,10 @@ export type AuditItem = components['schemas']['AuditItem'];
 export type AuditOutcome = components['schemas']['AuditOutcome'];
 export type AuditPage = components['schemas']['AuditPage'];
 export type AwaitingPairing = components['schemas']['AwaitingPairing'];
+export type Batch = components['schemas']['Batch'];
+export type BatchItem = components['schemas']['BatchItem'];
+export type BatchResult = components['schemas']['BatchResult'];
+export type BatchResultItem = components['schemas']['BatchResultItem'];
 export type BuiltinSettings = components['schemas']['BuiltinSettings'];
 export type CallbackFields = components['schemas']['CallbackFields'];
 export type CancelledCallbackFields = components['schemas']['CancelledCallbackFields'];
@@ -2878,6 +2991,7 @@ export type ProfileChoices = components['schemas']['ProfileChoices'];
 export type ProfileInput = components['schemas']['ProfileInput'];
 export type ProfileRef = components['schemas']['ProfileRef'];
 export type ProfileSaved = components['schemas']['ProfileSaved'];
+export type ProfileSnapshot = components['schemas']['ProfileSnapshot'];
 export type ProfileValue = components['schemas']['ProfileValue'];
 export type ProjectAssignments = components['schemas']['ProjectAssignments'];
 export type ProjectDetail = components['schemas']['ProjectDetail'];
@@ -2910,6 +3024,7 @@ export type RoundOption = components['schemas']['RoundOption'];
 export type RoundOptions = components['schemas']['RoundOptions'];
 export type RoundView = components['schemas']['RoundView'];
 export type RoundViewCase = components['schemas']['RoundViewCase'];
+export type RunProfiles = components['schemas']['RunProfiles'];
 export type SavedProfile = components['schemas']['SavedProfile'];
 export type SlotCapacity = components['schemas']['SlotCapacity'];
 export type Slots = components['schemas']['Slots'];
@@ -6856,7 +6971,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"];
+                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -7103,6 +7218,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoundAssignees"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    request_runs: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                round_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Batch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchResult"];
+                };
+            };
+            /** @description Accepted or pending items */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchResult"];
                 };
             };
             /** @description 콘솔 요청 오류 */

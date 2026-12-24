@@ -78,6 +78,7 @@ class CatalogSetup:
             'ReplaceAssignees': {'assigneeIds': [str(self.member_id)], 'expectedAssigneeVersion': 1},
             'RoundCreate': {'sutVersion': 'v1', 'tcIds': [], 'defaultsRevision': 0},
             'ProposalDecision': {'decision': 'approve'},
+            'Batch': {'items': [{'tcId': self.case_id, 'itemKey': self.case_id, 'expectedAttemptNo': 0}]},
             'ToolInput': _TOOL | {'name': 'Second tool'},
             'CategoryCreate': {'name': '결제'},
             'CategoryRename': {'name': '발주', 'expectedName': '주문'},
@@ -723,6 +724,7 @@ _UUID_WRITE_PATHS = [
     ('POST C/projects/{projectId}/rounds', 'RoundCreate'),
     ('POST C/rounds/{id}/cases', 'AddCases'),
     ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees'),
+    ('POST C/rounds/{id}/runs', 'Batch'),
     ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile'),
     ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile'),
 ]
@@ -763,7 +765,15 @@ async def test_write_path_validation_before_session_authentication(
     headers = ORIGIN_HEADER | (
         {'Idempotency-Key': 'validate-path'}
         if input_schema
-        in ('ProposalDecision', 'RoundCreate', 'AddCases', 'ReplaceAssignees', 'UpdateProfile', 'ArchiveProfile')
+        in (
+            'ProposalDecision',
+            'RoundCreate',
+            'AddCases',
+            'ReplaceAssignees',
+            'Batch',
+            'UpdateProfile',
+            'ArchiveProfile',
+        )
         else {}
     )
     parts = url.split('/')

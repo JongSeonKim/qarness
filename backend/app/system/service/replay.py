@@ -75,6 +75,69 @@ async def find_proposal(db: AsyncSession, request: Request) -> UUID | None:
     return row.proposal_id
 
 
+@dataclass(frozen=True)
+class Item:
+    """One item of a batch request; ``result`` holds its state and what that state carries."""
+
+    item_id: UUID
+    item_key: UUID
+    tc_id: UUID
+    result: dict[str, object]
+
+
+@dataclass(frozen=True)
+class NewItem:
+    item_id: UUID
+    item_key: UUID
+    tc_id: UUID
+    body: dict[str, object]
+
+
+def _item(row: system_model.RequestItem) -> Item:
+    return Item(row.id, row.item_key, row.tc_id, row.result)
+
+
+async def item_keys_used(db: AsyncSession, request: Request, item_keys: list[UUID]) -> bool:
+    """Whether another request of the same person to the same operation already named one of these items."""
+    return await replay_crud.item_keys_used(db, request.owner_id, request.operation, item_keys)
+
+
+async def record_items(db: AsyncSession, request: Request, items: list[NewItem]) -> None:
+    """List every item as pending, in request order, once the request itself is saved."""
+    await db.flush()
+    await replay_crud.insert_items(
+        db,
+        [
+            system_model.RequestItem(
+                id=item.item_id,
+                owner_id=request.owner_id,
+                operation=request.operation,
+                key_digest=request.key_digest,
+                item_key=item.item_key,
+                tc_id=item.tc_id,
+                position=position,
+                hash=replay.body_digest(item.body),
+                result={'state': 'pending'},
+            )
+            for position, item in enumerate(items)
+        ],
+    )
+
+
+async def read_items(db: AsyncSession, request: Request) -> list[Item]:
+    rows = await replay_crud.items(db, request.owner_id, request.operation, request.key_digest)
+    return [_item(row) for row in rows]
+
+
+async def read_item(db: AsyncSession, item_id: UUID) -> Item:
+    return _item(await replay_crud.read_item(db, item_id))
+
+
+async def finish_item(db: AsyncSession, item_id: UUID, result: dict[str, object]) -> None:
+    (await replay_crud.read_item(db, item_id)).result = result
+    await db.flush()
+
+
 def save(
     db: AsyncSession,
     request: Request,

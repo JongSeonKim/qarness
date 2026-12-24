@@ -40,6 +40,15 @@ async def record_daemon_change(
     )
 
 
+async def record_run_added(
+    db: AsyncSession, project_id: UUID, round_id: UUID, round_version: int, run_id: UUID, now: datetime
+) -> None:
+    """Signal one new attempt: the run at its first version, then the round it changed."""
+    for kind, entity, version in (('run.changed', run_id, 1), ('round.changed', round_id, round_version)):
+        seq = await _next_seq(db, 'project', project_id)
+        db.add(Change(scope='project', id=project_id, seq=seq, type=kind, entity_id=entity, version=version, at=now))
+
+
 async def record_changes(
     db: AsyncSession, rounds: list[tuple[UUID, UUID, int]], users: set[UUID], now: datetime
 ) -> None:

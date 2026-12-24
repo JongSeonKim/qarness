@@ -202,12 +202,17 @@ async def test_profile_selection(project: UUID, administrator: UUID, isolated_db
             assert replayed.json() == created.json()
         # Leaving a role out and sending null are different requests.
         assert_contract_error(await create('omitted', {'tc': None}), 409, 'REQUEST_CHANGED')
+        assert (await create('empty', {})).status_code == 201
+        assert_contract_error(await create('empty', {'tc': None}), 409, 'REQUEST_CHANGED')
         listing = await client.get(f'{path}/execution-view', params={'screen': 'S4'}, headers=headers)
         assert not any('myProfiles' in item for item in listing.json()['rounds'])
 
 
 @pytest.mark.fresh_db
-async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
+@pytest.mark.parametrize(('write', 'code'), [('edit', 'PROFILE_CHANGED'), ('archive', 'PROFILE_UNAVAILABLE')])
+async def test_profile_edit_race(
+    project: UUID, administrator: UUID, isolated_db: Factory, write: str, code: str
+) -> None:
     """A creation that waits for a profile write is judged against what that write committed."""
     async with isolated_db.begin() as db:
         profile = await accounts.add_profile(
@@ -218,7 +223,10 @@ async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db
     async with client_for_console() as client, asyncio.timeout(10):
         async with isolated_db.begin() as db:
             await accounts.lock_accounts(db, [administrator])
-            await accounts.update_profile(db, administrator, profile, provider='codex', model='beta', effort=None)
+            if write == 'edit':
+                await accounts.update_profile(db, administrator, profile, provider='codex', model='beta', effort=None)
+            else:
+                await accounts.archive_profile(db, administrator, profile, now=datetime.now(UTC))
             pending = asyncio.create_task(client.post(f'{API}/projects/{project}/rounds', headers=headers, json=body))
             waiting = (
                 "select count(*) from pg_stat_activity where datname=current_database() and wait_event_type='Lock'"
@@ -227,7 +235,7 @@ async def test_profile_edit_race(project: UUID, administrator: UUID, isolated_db
                 while not await watcher.scalar(text(waiting)):
                     await asyncio.sleep(0.02)
                     await watcher.rollback()
-        assert_contract_error(await pending, 409, 'PROFILE_CHANGED')
+        assert_contract_error(await pending, 409, code)
 
 
 async def test_concurrent_rounds(project: UUID, administrator: UUID, isolated_db: Factory) -> None:

@@ -2,11 +2,17 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
-from backend.app.console.api.authorized_writes import AddCasesWrite, ReplaceAssigneesWrite, RoundWrite
+from backend.app.console.api.authorized_writes import (
+    AddCasesWrite,
+    ReplaceAssigneesWrite,
+    RequestRunsWrite,
+    RoundWrite,
+)
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
+    BatchResult,
     CasesAdded,
     ExecutionView,
     RequestResult,
@@ -15,7 +21,7 @@ from backend.app.console.schema.rounds import (
     RoundOptions,
     RoundQuery,
 )
-from backend.app.console.service import rounds
+from backend.app.console.service import rounds, run_requests
 from backend.app.user.security.session import (
     CurrentActor,
     RequireOrigin,
@@ -98,4 +104,26 @@ async def replace_assignees(
         factory, command.actor.identity, round_id, body, key, request_id, operation=f'PUT {request.url.path}'
     )
     assert isinstance(result, RoundAssignees)
+    return result
+
+
+@router.post(
+    '/rounds/{round_id}/runs',
+    dependencies=[RequireOrigin],
+    response_model_exclude_unset=True,
+    responses={202: {'model': BatchResult, 'description': 'Accepted or pending items'}},
+)
+async def request_runs(
+    request: Request,
+    response: Response,
+    round_id: UUID,
+    command: RequestRunsWrite,
+    factory: CurrentSessionFactory,
+) -> BatchResult:
+    body, key = command.body
+    result = await run_requests.submit(
+        factory, command.actor.identity, round_id, body, key, operation=f'POST {request.url.path}'
+    )
+    if any(item.state != 'rejected' for item in result.items):
+        response.status_code = 202
     return result

@@ -48,3 +48,26 @@ class CaseListItem:
     updated_at: datetime
     tools: tuple[PinnedTool, ...]
     categories: tuple[CategoryRef, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DefinitionTool:
+    id: UUID
+    revision: int
+    name: str
+    purpose: str
+    requires_browser_session: bool
+    body_markdown: str
+
+
+@dataclass(frozen=True, slots=True)
+class Definition:
+    """A TC at one revision with the Tool revisions it pins."""
+
+    key: str
+    revision: int
+    name: str
+    outline_markdown: str
+    exclusive_run: bool
+    steps: tuple[Step, ...]
+    tools: tuple[DefinitionTool, ...]

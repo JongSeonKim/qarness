@@ -123,6 +123,12 @@ async def lock_open(db: AsyncSession, project: UUID, key: UUID) -> Summary:
     return row
 
 
+async def lock_for_request(db: AsyncSession, project: UUID, key: UUID, *, changes_round: bool) -> Summary:
+    """Lock a round for a run request: shared to record it, and against other writers to add an attempt."""
+    await rounds_crud.lock_round(db, project, key, read=not changes_round, key_share=changes_round)
+    return (await read(db, project, '', key))[0]
+
+
 async def update_round(
     db: AsyncSession,
     project: UUID,

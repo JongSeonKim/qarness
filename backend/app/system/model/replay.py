@@ -1,6 +1,15 @@
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, LargeBinary, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    LargeBinary,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -33,3 +42,29 @@ class RequestReplay(Base):
     proposal_id: Mapped[UUID | None] = mapped_column(ForeignKey('proposal.id', ondelete='CASCADE'))
     round_id: Mapped[UUID | None] = mapped_column(ForeignKey('qa_round.id'))
     result: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class RequestItem(Base):
+    """One item of a batch request and how far it got."""
+
+    __tablename__ = 'request_item'
+    __table_args__ = (
+        UniqueConstraint('owner_id', 'operation', 'item_key'),
+        ForeignKeyConstraint(
+            ['owner_id', 'operation', 'key_digest'],
+            ['request_replay.owner_id', 'request_replay.operation', 'request_replay.key_digest'],
+            ondelete='CASCADE',
+        ),
+        CheckConstraint('octet_length(hash) = 32', name='ck_request_item_hash'),
+        Index('ix_request_item_parent', 'owner_id', 'operation', 'key_digest'),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID]
+    operation: Mapped[str] = mapped_column(Text)
+    key_digest: Mapped[bytes] = mapped_column(LargeBinary(32))
+    item_key: Mapped[UUID]
+    tc_id: Mapped[UUID]
+    position: Mapped[int]
+    hash: Mapped[bytes] = mapped_column(LargeBinary)
+    result: Mapped[dict[str, object]] = mapped_column(JSONB)

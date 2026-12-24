@@ -1,27 +1,23 @@
 import asyncio
-import json
 import unicodedata
 
 from datetime import datetime, timedelta
-from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 import httpx
 import pytest
 import yaml
 
-from jsonschema import Draft202012Validator, FormatChecker
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from backend.app.console.model.changes import Change
 from backend.app.console.service import environment as console_environment
 from backend.app.execution.service import provider_use as run_provider_use
 from backend.app.review.service import provider_use as review_provider_use
-from backend.app.system.model import Audit, RequestReplay
+from backend.app.system.model import Audit
 from backend.app.system.service import replay
-from backend.app.user.model import Account, AgentProfile, DaemonOwner, DaemonRegistration, ProviderPolicy
+from backend.app.user.model import Account, AgentProfile, DaemonOwner, DaemonRegistration
 from backend.app.user.service import add_human
 from tests.support.console_accounts import (
     API,
@@ -30,167 +26,26 @@ from tests.support.console_accounts import (
     assert_contract_error,
     issue_session_headers,
 )
-from tests.support.daemon_control import request_payload
 from tests.support.daemon_pairing import START
+from tests.support.daemon_person import PROFILES, TOKEN, VIEW, Person, iso, login_expired, reported_provider, with_pc
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Generator
+    from collections.abc import AsyncGenerator, Generator
     from uuid import UUID
 
     from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from tests.fixtures.web import WorkerConsoleApp
+    from tests.support.daemon_person import Edit
 
 pytestmark = pytest.mark.integration
 
 _FIXTURES = Path(__file__).resolve().parents[2] / 'fixtures'
-_BEAT = json.loads((_FIXTURES / 'daemon/session-heartbeat.json').read_text(encoding='utf-8'))
-_STEPS = {step['id']: step for step in _BEAT['steps']}
 _TABLES = yaml.safe_load((_FIXTURES / 'contracts/environment.yaml').read_text(encoding='utf-8'))
-_CONTRACT = yaml.safe_load((_FIXTURES / 'contracts/environment-contract.yaml').read_text(encoding='utf-8'))
-_VIEW = Draft202012Validator(
-    {'$defs': _CONTRACT['$defs'], '$ref': '#/$defs/ConsoleView'}, format_checker=FormatChecker()
-)
-_TOKEN = 'example-device-token'
-_PROFILES = f'{API}/me/daemon/profiles'
-# The web's provider names and the ones the PC reports.
-_DAEMON_PROVIDERS = {'claude': 'claude_code', 'codex': 'codex'}
 _SETTINGS = {'provider': 'claude', 'model': 'mock-exec', 'reasoningEffort': None}
 _REVIEW_SETTINGS = {'provider': 'codex', 'model': 'mock-review', 'reasoningEffort': 'high'}
 _ADDED = {'name': 'smoke', 'provider': 'codex', 'model': 'mock-exec', 'reasoningEffort': 'low', 'memo': 'private memo'}
-
-type Edit = Callable[[dict[str, Any]], None]
-
-
-def _iso(moment: datetime) -> str:
-    return moment.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-
-
-def _provider(body: dict[str, Any], web_name: str) -> dict[str, Any]:
-    return next(item for item in body['providers'] if item['provider'] == _DAEMON_PROVIDERS[web_name])
-
-
-def _login_expired(web_name: str) -> Edit:
-    def edit(body: dict[str, Any]) -> None:
-        provider = _provider(body, web_name)
-        provider['login'] = 'expired'
-        for role in provider['roles']:
-            role.update(ready=False, reason='login_expired')
-
-    return edit
-
-
-class Person:
-    """One signed-in person, their PC and the console requests they send."""
-
-    def __init__(
-        self,
-        client: httpx.AsyncClient,
-        sessions: async_sessionmaker[AsyncSession],
-        owner_id: UUID,
-        headers: dict[str, str],
-        clock: list[datetime],
-        token: str = _TOKEN,
-    ) -> None:
-        self.client = client
-        self.sessions = sessions
-        self.owner_id = owner_id
-        self.headers = headers
-        self.clock = clock
-        self.token = token
-        self.session_id = ''
-        self.sequence = 0
-
-    async def _control(self, payload: dict[str, Any]) -> dict[str, Any]:
-        response = await self.client.post(
-            '/v1/control', json=payload, headers={'Authorization': f'Bearer {self.token}'}
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()['ok'] is True, response.text
-        return response.json()['body']
-
-    async def hello(self) -> None:
-        body = _STEPS['hello']['request']['body']
-        answer = await self._control(request_payload(op='session.hello', body=body, request_id=str(uuid4())))
-        self.session_id = answer['session_id']
-        self.sequence = 0
-
-    async def report(self, *edits: Edit, observed_at: datetime | None = None) -> None:
-        """Send one heartbeat observed now, changed as the test needs."""
-        stamp = _iso(observed_at or self.clock[0])
-        example = _STEPS['beat-1']
-        body = json.loads(json.dumps(example['request']['body']).replace(example['at'], stamp))
-        self.sequence += 1
-        body['heartbeat_seq'] = self.sequence
-        # The example keeps a Claude slot busy, which would turn every ready judgement into a wait.
-        for usage in body['capacity']['providers']:
-            usage['used'] = 0
-        for edit in edits:
-            edit(body)
-        payload = request_payload(op='session.heartbeat', body=body, request_id=str(uuid4()))
-        await self._control(payload | {'session_id': self.session_id})
-
-    async def connect(self, *edits: Edit) -> None:
-        await self.hello()
-        await self.report(*edits)
-
-    async def view(self) -> dict[str, Any]:
-        response = await self.client.get(f'{API}/me/daemon', headers=self.headers)
-        assert response.status_code == 200, response.text
-        _VIEW.validate(response.json())
-        return response.json()
-
-    async def profile(self, kind: str) -> dict[str, Any]:
-        return next(item for item in (await self.view())['profiles'] if item['kind'] == kind)
-
-    async def write(self, method: str, url: str, body: dict[str, Any], *, key: str | None = None) -> httpx.Response:
-        return await self.client.request(
-            method,
-            url,
-            json={'deviceId': 'D2', 'generation': 8} | body,
-            headers=self.headers | {'Idempotency-Key': key or str(uuid4())},
-        )
-
-    async def create(self, value: dict[str, Any], *, key: str | None = None) -> httpx.Response:
-        return await self.write('POST', _PROFILES, {'value': value}, key=key)
-
-    async def save(
-        self, profile_id: str, expected: int, value: dict[str, Any], *, key: str | None = None, **body: Any
-    ) -> httpx.Response:
-        sent = {'expectedRevision': expected, 'value': value} | body
-        return await self.write('PUT', f'{_PROFILES}/{profile_id}', sent, key=key)
-
-    async def save_default(self, kind: str, value: dict[str, Any], *, expected: int = 0) -> httpx.Response:
-        return await self.save((await self.profile(kind))['profileId'], expected, value)
-
-    async def archive(self, profile_id: str, expected: int, *, key: str | None = None) -> httpx.Response:
-        return await self.write('POST', f'{_PROFILES}/{profile_id}/archive', {'expectedRevision': expected}, key=key)
-
-    async def switch(
-        self, provider: str, expected: int, *, enabled: bool, key: str | None = None, **body: Any
-    ) -> httpx.Response:
-        sent = {'expectedRevision': expected, 'enabled': enabled} | body
-        return await self.write('PUT', f'{API}/me/daemon/providers/{provider}', sent, key=key)
-
-    async def recorded(self) -> tuple[list[str], int]:
-        """The change signals and the number of saved-setting audit records."""
-        async with self.sessions() as db:
-            changes = list(await db.scalars(select(Change.type).where(Change.id == self.owner_id).order_by(Change.seq)))
-            audits = list(await db.scalars(select(Audit).where(Audit.event == 'defaults_saved')))
-        return changes, len(audits)
-
-    async def stored(self) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], int]:
-        """Everything a settings write may change."""
-        async with self.sessions() as db:
-            profiles = await db.scalars(select(AgentProfile).order_by(AgentProfile.id))
-            policies = await db.scalars(select(ProviderPolicy).order_by(ProviderPolicy.provider))
-            answers = await db.scalar(select(func.count()).select_from(RequestReplay)) or 0
-            return (
-                [(row.id, row.revision, row.provider, row.model, row.name, row.archived_at) for row in profiles],
-                [(row.provider, row.revision, row.enabled) for row in policies],
-                answers,
-            )
 
 
 @pytest.fixture
@@ -200,39 +55,13 @@ def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
         yield borrowed
 
 
-async def _with_pc(
-    client: httpx.AsyncClient,
-    sessions: async_sessionmaker[AsyncSession],
-    owner_id: UUID,
-    clock: list[datetime],
-    token: str = _TOKEN,
-) -> Person:
-    async with sessions.begin() as db:
-        (await db.get_one(DaemonOwner, owner_id)).last_epoch = 8
-        db.add(
-            DaemonRegistration(
-                owner_id=owner_id,
-                epoch=8,
-                device_id='D2',
-                device_name='모의 · Desk 2',
-                os='macos',
-                arch='arm64',
-                approved_at=START,
-                credential_hash=sha256(token.encode()).digest(),
-                credential_expires_at=START + timedelta(days=30),
-            )
-        )
-    headers = await issue_session_headers(sessions, owner_id)
-    return Person(client, sessions, owner_id, headers, clock, token)
-
-
 @pytest.fixture
 async def person(
     app: FastAPI, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, clock: list[datetime]
 ) -> AsyncGenerator[Person]:
     """The administrator with one registered PC that has not connected yet."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
-        yield await _with_pc(client, isolated_db, administrator, clock)
+        yield await with_pc(client, isolated_db, administrator, clock)
 
 
 async def _other_account(person: Person) -> UUID:
@@ -276,7 +105,7 @@ async def test_the_first_save_makes_the_default_runnable_and_completes_setup_onc
 
     # Losing support and regaining it later neither clears nor moves the record.
     person.clock[0] += timedelta(seconds=10)
-    await person.report(_login_expired('claude'))
+    await person.report(login_expired('claude'))
     assert (await person.view())['setupCompletedAt'] == completed
     person.clock[0] += timedelta(seconds=10)
     await person.report()
@@ -290,7 +119,7 @@ async def test_setup_can_first_complete_when_a_heartbeat_arrives(person: Person)
     assert (await person.save_default('tc_default', _SETTINGS)).status_code == 200
     assert (await person.view())['setupCompletedAt'] is None
     person.clock[0] += timedelta(seconds=10)
-    await person.report(_login_expired('claude'))
+    await person.report(login_expired('claude'))
     assert (await person.save_default('review_default', _REVIEW_SETTINGS)).status_code == 200
     assert (await person.view())['setupCompletedAt'] is None
     signals, _ = await person.recorded()
@@ -399,7 +228,7 @@ async def test_revisions_follow_the_contract_table(
 
 
 def _without_default_effort(body: dict[str, Any]) -> None:
-    for model in _provider(body, 'claude')['models']:
+    for model in reported_provider(body, 'claude')['models']:
         del model['default_effort']
 
 
@@ -449,9 +278,9 @@ async def test_every_write_requires_the_current_connected_pc(
     person.clock[0] += timedelta(seconds=silence)
 
     refusals = (
-        await person.write('POST', _PROFILES, {'value': _ADDED | {'name': 'other'}} | body),
+        await person.write('POST', PROFILES, {'value': _ADDED | {'name': 'other'}} | body),
         await person.save(default, 0, _SETTINGS, **body),
-        await person.write('POST', f'{_PROFILES}/{added}/archive', {'expectedRevision': 1} | body),
+        await person.write('POST', f'{PROFILES}/{added}/archive', {'expectedRevision': 1} | body),
         await person.switch('claude', 0, enabled=False, **body),
     )
 
@@ -471,11 +300,11 @@ async def test_only_the_person_changes_their_own_settings(person: Person) -> Non
     profile_id = (await person.profile('tc_default'))['profileId']
     before = (await person.stored(), await person.recorded())
     body = {'deviceId': 'D2', 'generation': 8, 'expectedRevision': 0, 'value': _SETTINGS}
-    url = f'{_PROFILES}/{profile_id}'
+    url = f'{PROFILES}/{profile_id}'
     key = {'Idempotency-Key': 'k'}
 
     assert_contract_error(await person.save(str(foreign), 0, _SETTINGS), 404, 'NOT_FOUND')
-    for credential in (_TOKEN, 'author-key'):
+    for credential in (TOKEN, 'author-key'):
         response = await person.client.put(
             url, json=body, headers=ORIGIN_HEADER | key | {'Authorization': f'Bearer {credential}'}
         )
@@ -612,7 +441,7 @@ async def test_a_provider_switched_back_on_is_judged_by_its_latest_report(person
     assert (await person.switch('claude', 2, enabled=False, acknowledgedDefaults=['tc'])).status_code == 204
     person.clock[0] += timedelta(seconds=59)
     # The PC stays connected, but still repeats what it saw of this provider before.
-    await person.report(lambda body: _provider(body, 'claude').update(observed_at=_iso(START)))
+    await person.report(lambda body: reported_provider(body, 'claude').update(observed_at=iso(START)))
     assert (await person.switch('claude', 3, enabled=True)).status_code == 204
 
     assert await state() == ('unknown', 'tc_unknown')
@@ -638,12 +467,14 @@ async def _lose_support(person: Person, change: dict[str, Any], provider: str) -
     if change.get('enabled') is False:
         assert (await person.switch(provider, 0, enabled=False)).status_code == 204
     if change.get('installed') is False:
-        await person.report(lambda body: _provider(body, provider).update(installed=False, version=None, models=[]))
+        await person.report(
+            lambda body: reported_provider(body, provider).update(installed=False, version=None, models=[])
+        )
     if change.get('login') is False:
-        await person.report(_login_expired(provider))
+        await person.report(login_expired(provider))
     if change.get('probeFresh') is False:
-        old = _iso(START - timedelta(seconds=60))
-        await person.report(lambda body: _provider(body, provider).update(observed_at=old))
+        old = iso(START - timedelta(seconds=60))
+        await person.report(lambda body: reported_provider(body, provider).update(observed_at=old))
     if change.get('connected') is False:
         person.clock[0] += timedelta(seconds=45)
     async with person.sessions.begin() as db:
@@ -694,7 +525,7 @@ async def _send(
         return await person.save(profile_id, revision, value, key=key)
     token = person.token if change['writer'] == 'daemon' else 'author-key'
     return await person.client.put(
-        f'{_PROFILES}/{profile_id}',
+        f'{PROFILES}/{profile_id}',
         json={'deviceId': 'D2', 'generation': 8, 'expectedRevision': revision, 'value': value},
         headers=ORIGIN_HEADER | {'Idempotency-Key': 'sent', 'Authorization': f'Bearer {token}'},
     )
@@ -783,7 +614,7 @@ async def test_a_key_belongs_to_one_settings_request_of_one_account(
         return
     writer = person
     if owner == 'B':
-        writer = await _with_pc(
+        writer = await with_pc(
             person.client, person.sessions, await _other_account(person), person.clock, 'other-token'
         )
         await writer.connect()
@@ -857,7 +688,7 @@ async def test_a_role_the_provider_does_not_support_takes_no_candidates(
     daemon_roles = {'tc': 'exec', 'review': 'review'}
 
     def edit(body: dict[str, Any]) -> None:
-        provider = _provider(body, 'claude')
+        provider = reported_provider(body, 'claude')
         # A role the CLI says nothing about is unknown; one it refuses while signed in is unsupported.
         provider['roles'] = [
             {'role': daemon_roles[role], 'ready': state == 'ready', 'reason': None if state == 'ready' else 'refused'}
@@ -901,5 +732,5 @@ async def test_the_view_says_review_is_held_and_a_changed_setting_is_signalled_o
     for held in (False, True):
         monkeypatch.setattr(app.state, 'review_dispatch_enabled', not held)
         response = await person.client.get(f'{API}/me/daemon', headers=without_pc)
-        _VIEW.validate(response.json())
+        VIEW.validate(response.json())
         assert (response.json()['connection'], response.json()['reviewHeld']) == ('none', held)
