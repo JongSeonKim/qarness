@@ -4,6 +4,7 @@ import type { ApprovalProgress, ApprovalPrompt } from '@/api/schema.gen'
 export function approvalPrompt(overrides: Partial<ApprovalPrompt> = {}): ApprovalPrompt {
   return {
     phase: 'awaiting_approval',
+    autoApprove: false,
     kind: 'initial',
     name: '모의 · default',
     os: 'macos',

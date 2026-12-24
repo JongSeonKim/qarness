@@ -156,6 +156,7 @@ def environment_view(
         update_reason=(
             cast('Any', device.update_reason) if device is not None and connection == 'update_required' else None
         ),
+        reconnect_reason=device.reconnect_reason if device is not None else None,
         pending_pairing=(
             schema.AwaitingPairing(kind=awaiting, phase='connecting')
             if awaiting is not None and connection == 'unconfirmed'

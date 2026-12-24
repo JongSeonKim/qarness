@@ -2,6 +2,7 @@ import math
 
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
@@ -128,28 +129,35 @@ async def _resolve_resume_reference(
     known_controller_id: str | None,
     known_account_ref: str | None,
     known_device_epoch: int | None,
-) -> tuple[UUID | None, int | None]:
+) -> DaemonRegistration | None:
+    """Find the registration a resume asks for, ended or not."""
     if previous_request_id is not None:
         parsed = _parse_uuid(previous_request_id)
         if parsed is None:
-            return None, None
+            return None
         previous = await daemon_crud.find_pairing(db, parsed)
         if previous is None or previous.state != 'completed' or previous.owner_id is None or previous.epoch is None:
-            return None, None
+            return None
         owner_id, epoch = previous.owner_id, previous.epoch
     else:
         if known_controller_id != instance_id or known_account_ref is None or known_device_epoch is None:
-            return None, None
+            return None
         if not 1 <= known_device_epoch <= _REGISTRATION_EPOCH_MAX:
-            return None, None
+            return None
         candidate = _parse_uuid(known_account_ref)
         if candidate is None:
-            return None, None
+            return None
         owner_id, epoch = candidate, known_device_epoch
     target = await daemon_crud.read_registration(db, owner_id, epoch)
     if target is None or target.device_id != device_id:
-        return None, None
-    return owner_id, epoch
+        return None
+    return target
+
+
+def _proves_device(target: DaemonRegistration, credential: str | None) -> bool:
+    """Whether prepare carried the credential of this live registration; an expired one still proves the PC."""
+    digest = _credential_digest(credential)
+    return target.retired_at is None and digest is not None and compare_digest(digest, target.credential_hash)
 
 
 async def prepare(
@@ -170,6 +178,7 @@ async def prepare(
     known_controller_id: str | None = None,
     known_account_ref: str | None = None,
     known_device_epoch: int | None = None,
+    credential: str | None = None,
 ) -> daemon_domain.PreparedPairing | daemon_domain.Refusal:
     if refusal := await _rate_limit(db, marker=_PREPARE_MARKER, key=ip, limit=PREPARE_RATE_LIMIT_PER_IP, now=now):
         return refusal
@@ -177,10 +186,9 @@ async def prepare(
         return daemon_domain.Refusal('invalid_request')
     if error := daemon_domain.preflight_error(observed_at, now, ready=isolation_ready):
         return daemon_domain.Refusal(error)
-    resume_owner_id = None
-    resume_epoch = None
+    target = None
     if intent == 'resume':
-        resume_owner_id, resume_epoch = await _resolve_resume_reference(
+        target = await _resolve_resume_reference(
             db,
             instance_id=instance_id,
             device_id=device_id,
@@ -207,8 +215,9 @@ async def prepare(
         exchanged_at=None,
         fail_reason=None,
         epoch=None,
-        resume_owner_id=resume_owner_id,
-        resume_epoch=resume_epoch,
+        resume_owner_id=target.owner_id if target is not None else None,
+        resume_epoch=target.epoch if target is not None else None,
+        device_proven=target is not None and _proves_device(target, credential),
         redirect_uri=None,
         state_value=None,
         code_challenge=None,
@@ -351,6 +360,15 @@ async def _resume_target(db: AsyncSession, pairing: DaemonPairing, *, lock: bool
     return target
 
 
+def _auto_approvable(pairing: DaemonPairing, target: DaemonRegistration | None) -> bool:
+    return daemon_domain.auto_approve_allowed(
+        login_method=pairing.login_method,
+        intent=pairing.intent,
+        device_proven=pairing.device_proven,
+        registration_active=target is not None and target.retired_at is None,
+    )
+
+
 def _resume_wrong_owner(pairing: DaemonPairing, actor_id: UUID) -> bool:
     return pairing.intent == 'resume' and pairing.resume_owner_id is not None and pairing.resume_owner_id != actor_id
 
@@ -376,6 +394,7 @@ async def _resume_view(db: AsyncSession, pairing: DaemonPairing) -> PairingPromp
         generation=target.epoch,
         previous_device=None,
         replaces=None,
+        auto_approve=_auto_approvable(pairing, target),
     )
 
 
@@ -556,7 +575,7 @@ async def _lock_open_pairing(
 
 
 async def approve(
-    db: AsyncSession, *, actor_id: UUID, pairing_id: str, expected_generation: int
+    db: AsyncSession, *, actor_id: UUID, pairing_id: str, expected_generation: int, automatic: bool = False
 ) -> daemon_domain.ApprovalOutcome | daemon_domain.Refusal:
     pairing = await _lock_open_pairing(db, actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(pairing, daemon_domain.Refusal):
@@ -568,10 +587,14 @@ async def approve(
     current_generation = _generation(latest)
     if _holds_other_device(pairing, latest):
         return daemon_domain.Refusal('registration_conflict')
+    target = None
     if pairing.intent == 'resume':
         target = await _resume_target(db, pairing, lock=True)
         if target is None or target.retired_at is not None:
             return daemon_domain.Refusal('registration_conflict')
+    # What the screen was told may no longer hold, so an approval nobody confirmed is judged again under the locks.
+    if automatic and not _auto_approvable(pairing, target):
+        return daemon_domain.Refusal('registration_conflict')
     if expected_generation != current_generation:
         return daemon_domain.Refusal('stale_generation')
     code = daemon_domain.new_secret() if pairing.login_method == 'browser' else None
@@ -1329,14 +1352,18 @@ async def _current_device(
         pairing = await daemon_crud.read_last_exchange(db, registration.owner_id, registration.epoch)
         awaiting_kind = daemon_domain.pairing_kind(pairing.intent, pairing.approved_epoch or 0) if pairing else 'resume'
     version_read = session is not None and registration.update_reason != 'protocol'
+    connection = _connection(registration, session, observation, now)
     return daemon_domain.CurrentDevice(
         device_id=registration.device_id,
         name=registration.device_name,
         os=registration.os,
         arch=registration.arch,
-        connection=_connection(registration, session, observation, now),
+        connection=connection,
         awaiting_kind=awaiting_kind,
         update_reason=registration.update_reason,
+        reconnect_reason=daemon_domain.reconnect_reason(
+            connection, credential_expires_at=registration.credential_expires_at, now=now
+        ),
         daemon_version=session.daemon_version if session is not None and version_read else None,
         last_seen_at=_last_heard(session, observation),
         report=_stored_report(observation) if observation is not None else None,

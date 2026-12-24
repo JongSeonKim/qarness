@@ -23,6 +23,7 @@ export const noEnvironment: EnvironmentView = {
   history: [],
   version: 1,
   updateReason: null,
+  reconnectReason: null,
   pendingPairing: null,
   setupCompletedAt: null,
   reviewHeld: true,

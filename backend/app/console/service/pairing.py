@@ -66,6 +66,7 @@ async def _impact(db: AsyncSession, owner_id: UUID) -> _Impact:
 def _view(view: user_daemon.PairingView, impact: _Impact) -> schema.ApprovalView:
     if isinstance(view, user_daemon.PairingPrompt):
         return schema.ApprovalPrompt(
+            auto_approve=view.auto_approve,
             kind=view.kind,
             name=view.name,
             os=view.os,
@@ -147,7 +148,11 @@ async def approve_pairing(
 ) -> ApprovalResult:
     async def apply(db: AsyncSession, actor_id: UUID) -> ApprovalResult | user_daemon.Refusal:
         outcome = await user_daemon.approve(
-            db, actor_id=actor_id, pairing_id=pairing_id, expected_generation=body.expected_generation
+            db,
+            actor_id=actor_id,
+            pairing_id=pairing_id,
+            expected_generation=body.expected_generation,
+            automatic=body.automatic,
         )
         return outcome if isinstance(outcome, user_daemon.Refusal) else _result(outcome)
 

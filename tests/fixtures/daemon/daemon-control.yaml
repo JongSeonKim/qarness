@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: qarness PC 제어 계약
 description: qarness 서버가 agent-daemon과 모의 대몬에서 받는 등록·인증·제어 메시지의 규격이다. 웹 API는 contract.yaml이 맡는다.
-x-contract-version: 1.5.0
+x-contract-version: 1.6.0
 x-source:
   repository: agent-daemon-bmad
   commit: d754668
@@ -65,6 +65,9 @@ x-open:
       interim: request_id를 읽을 수 없는 프레임은 1008, 큰 프레임은 1009로 연결을 닫는다. 읽을 수 있으면 invalid_request로 답한다.
     registration_refusal:
       interim: "prepare는 등록의 존재·폐기·충돌을 알리지 않는다. 로그인한 본인에게 S12가 알리고, 승인 뒤에 바뀌었으면 token이 not_registered·revoked·registration_conflict로 답한다. S12에서 닫으면 access_denied다."
+    device_proof:
+      interim: "이 서버의 등록과 기기 자격을 가진 PC는 로그인할 때 intent=resume과 known_registration을 보내고 prepare의 Authorization: Bearer에 그 자격을 싣는다. 만료된 자격도 싣는다. 서버는 등록의 해시와 비교해 확인을 건너뛸지만 정한다. 없거나 틀려도 prepare의 응답은 같다. 자격은 본문·URL·로그에 넣지 않는다."
+      why: device_id와 known_registration은 비밀이 아니다. 자격이 있어야 그 PC가 보낸 요청임을 안다.
     login_method_mismatch:
       interim: 요청의 login_method와 다른 경로로 오면 invalid_request다.
     loopback_redirect:
@@ -128,7 +131,7 @@ x-http:
   POST /v1/registrations/prepare:
     {story: '1.1', basis: daemon, auth: none, json: PrepareRequest, responses: {201: PrepareResponse, 400: PlainError, 422: PlainError, 429: PlainError},
      errors: {400: [invalid_request], 422: [preflight_stale, preflight_not_ready], 429: [rate_limited]},
-     rule: '형식과 점검만 본다. 관측은 60초 미만이고 서버보다 5초 넘게 앞서지 않아야 한다. 계정을 모르므로 등록 상태를 조회하거나 알리지 않는다. 요청 ID는 추측할 수 없는 난수다.'}
+     rule: '형식과 점검만 본다. 관측은 60초 미만이고 서버보다 5초 넘게 앞서지 않아야 한다. 로그인 전이므로 등록 상태를 알리지 않는다. Authorization은 x-open.formats.device_proof에만 쓴다. 요청 ID는 추측할 수 없는 난수다.'}
   POST /v1/auth/authorize:
     {story: '1.1', basis: daemon, auth: none, form: AuthorizeForm, responses: {303: SeeOther, 400: PlainError, 429: PlainError},
      errors: {400: [invalid_request], 429: [rate_limited]},

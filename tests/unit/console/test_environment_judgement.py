@@ -174,6 +174,7 @@ def test_selectable_models_follow_the_contract_table(
             connection=connection,
             awaiting_kind=None,
             update_reason='capability' if connection == 'update_required' else None,
+            reconnect_reason='credential_expired' if connection == 'reconnect_required' else None,
             daemon_version='0.1.0',
             last_seen_at=_NOW,
             report=report,

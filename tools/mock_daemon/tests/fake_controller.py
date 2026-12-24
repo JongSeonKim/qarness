@@ -85,6 +85,7 @@ class FakeController:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.prepare_requests: list[dict[str, Any]] = []
+        self.prepare_headers: list[dict[str, str]] = []
         self.device_requests: list[dict[str, str]] = []
         self.token_requests: list[dict[str, str]] = []
         self.token_responses: list[tuple[int, dict[str, Any] | Callable[[Any], dict[str, Any]]]] = []
@@ -127,9 +128,10 @@ class FakeController:
     def __exit__(self, *_exc_info: object) -> None:
         self.close()
 
-    def record_prepare(self, payload: dict[str, Any]) -> None:
+    def record_prepare(self, payload: dict[str, Any], authorization: str | None) -> None:
         with self._lock:
             self.prepare_requests.append(payload)
+            self.prepare_headers.append({} if authorization is None else {'Authorization': authorization})
 
     def record_token(self, form: dict[str, str]) -> None:
         with self._lock:
@@ -195,7 +197,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if path == '/v1/registrations/prepare':
             payload = json.loads(body.decode('utf-8'))
-            controller.record_prepare(payload)
+            controller.record_prepare(payload, self.headers.get('Authorization'))
             error = controller.prepare_error
             if error is not None:
                 self._respond(error[0], error[1])

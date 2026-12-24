@@ -9,6 +9,7 @@ import webbrowser
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from dataclasses import replace as with_fields
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -45,11 +46,15 @@ _USER_CODE_PATTERN = re.compile(r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVW
 _VERIFICATION_URI_PATTERN = re.compile(r'^https?://[^?#]+$')
 _OS_NAMES = {'darwin': 'macos', 'linux': 'linux', 'windows': 'windows'}
 _ARCH_NAMES = {'aarch64': 'arm64', 'amd64': 'x64', 'arm64': 'arm64', 'x86_64': 'x64'}
+# A resume the server cannot honour: the PC has to register anew.
+_UNREGISTERED_ERRORS = ('not_registered', 'revoked')
+_CANCELLED_RESUME_HINT = 'if the web said this PC is not registered, run connect --new'
 
 
 @dataclass(frozen=True, slots=True)
 class ConnectResult:
     outcome: Literal['connected', 'cancelled']
+    hint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,7 +265,7 @@ def _lose_token_response(attempt: _Attempt) -> Never:
         attempt.state.pop('registration', None)
         attempt.state['previous_request_id'] = attempt.request_id
         write_state(attempt.paths, attempt.state)
-    raise MockDaemonError('the token response was lost; run connect --resume')
+    raise MockDaemonError('the token response was lost; run connect again')
 
 
 def _accept_token(attempt: _Attempt, response: httpx.Response) -> None:
@@ -275,6 +280,33 @@ def _clear_revoked_registration(attempt: _Attempt) -> None:
     attempt.state.pop('registration', None)
     attempt.state.pop('previous_request_id', None)
     write_state(attempt.paths, attempt.state)
+
+
+def _token_failure(attempt: _Attempt, response: httpx.Response) -> MockDaemonError:
+    failure = _http_error('token exchange', response)
+    code = _error_code(response)
+    if not attempt.resume or code not in _UNREGISTERED_ERRORS:
+        return failure
+    if code == 'revoked':
+        _clear_revoked_registration(attempt)
+    return MockDaemonError(f'{failure}; the server has no registration for this PC; run connect --new')
+
+
+def _has_login_to_resume(state: dict[str, Any]) -> bool:
+    """Whether this server already has a registration of the profile, or a request that did not finish."""
+    previous_request_id = state.get('previous_request_id')
+    if isinstance(previous_request_id, str) and previous_request_id:
+        return True
+    return isinstance(state.get('registration'), dict)
+
+
+def _credential_headers(state: dict[str, Any]) -> dict[str, str]:
+    """Show the stored device credential, which proves to the server which PC is signing in again."""
+    registration = state.get('registration')
+    token = registration.get('access_token') if isinstance(registration, dict) else None
+    if not isinstance(token, str) or not token:
+        return {}
+    return {'Authorization': f'Bearer {token}'}
 
 
 def _resume_reference(state: dict[str, Any]) -> tuple[dict[str, object] | None, str | None]:
@@ -296,7 +328,7 @@ def _resume_reference(state: dict[str, Any]) -> tuple[dict[str, object] | None, 
         or isinstance(device_epoch, bool)
         or device_epoch < 1
     ):
-        raise MockDaemonError('the stored registration is not valid; run connect again')
+        raise MockDaemonError('the stored registration is not valid; run connect --new')
     return {
         'controller_id': controller_id,
         'account_ref': account_ref,
@@ -352,9 +384,7 @@ def _exchange_authorization_code(
     except httpx.HTTPError:
         _lose_token_response(attempt)
     if token_response.status_code != 200:
-        if attempt.resume and _error_code(token_response) == 'revoked':
-            _clear_revoked_registration(attempt)
-        raise _http_error('token exchange', token_response)
+        raise _token_failure(attempt, token_response)
     _accept_token(attempt, token_response)
     return ConnectResult(outcome='connected')
 
@@ -379,9 +409,7 @@ def _handle_device_token_response(
         return 'slow_down', None
     if error == 'access_denied':
         return 'cancelled', None
-    if attempt.resume and error == 'revoked':
-        _clear_revoked_registration(attempt)
-    raise _http_error('token exchange', response)
+    raise _token_failure(attempt, response)
 
 
 def _exchange_device_code(
@@ -438,10 +466,11 @@ def connect(
     device_code: bool = False,
     resume: bool = False,
     replace: bool = False,
+    new: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ConnectResult:
-    if replace and resume:
-        raise MockDaemonError('replace and resume cannot be combined')
+    if sum((new, replace, resume)) > 1:
+        raise MockDaemonError('only one of new, replace and resume can be given')
     paths = profile_paths(profile, home=home)
     controller_origin = normalize_origin(server)
     with ProfileLock(paths):
@@ -452,6 +481,7 @@ def connect(
             state.pop('previous_request_id', None)
         state['server_origin'] = controller_origin
         device_id = persistent_device_id(paths, state)
+        resume = resume or (not new and not replace and _has_login_to_resume(state))
         if not resume:
             state.pop('previous_request_id', None)
         write_state(paths, state)
@@ -460,13 +490,17 @@ def connect(
         login_method = 'device_code' if device_code else 'browser'
         known_registration = None
         previous_request_id = None
+        headers: dict[str, str] = {}
         if resume:
             known_registration, previous_request_id = _resume_reference(state)
+            if known_registration is not None:
+                headers = _credential_headers(state)
         observed_at = datetime.now(UTC)
         timeout = httpx.Timeout(RESPONSE_TIMEOUT_SECONDS)
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             prepared = client.post(
                 f'{controller_origin}/v1/registrations/prepare',
+                headers=headers,
                 json=_prepare_payload(
                     device_id=device_id,
                     profile=profile,
@@ -490,7 +524,12 @@ def connect(
                 resume=resume,
             )
             if device_code:
-                return _exchange_device_code(attempt, client=client, sleep=sleep)
-            return _exchange_authorization_code(
-                attempt, client=client, expires_at=expires_at, open_browser=open_browser
-            )
+                result = _exchange_device_code(attempt, client=client, sleep=sleep)
+            else:
+                result = _exchange_authorization_code(
+                    attempt, client=client, expires_at=expires_at, open_browser=open_browser
+                )
+            # Closing the screen that found no registration reads like any other cancellation.
+            if resume and result.outcome == 'cancelled':
+                return with_fields(result, hint=_CANCELLED_RESUME_HINT)
+            return result

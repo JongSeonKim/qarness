@@ -166,6 +166,7 @@ class EnvironmentView(WireOutput):
     version: Count
     environment_version: str | SkipJsonSchema[None] = None
     update_reason: Literal['protocol', 'capability'] | None
+    reconnect_reason: Literal['credential_expired', 'no_first_hello'] | None
     pending_pairing: AwaitingPairing | None
     setup_completed_at: UtcOutput | None
     review_held: bool

@@ -76,6 +76,7 @@ async def test_browser_registration_follows_the_contract_example(
         prompt_body = prompt.json()
         assert prompt_body == {
             'phase': 'awaiting_approval',
+            'autoApprove': False,
             'kind': 'initial',
             'name': '모의 · Desk 2',
             'os': 'macos',

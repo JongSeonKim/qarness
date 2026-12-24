@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from backend.app.console.schema import WireModel, WireOutput
 from backend.app.console.schema.timestamps import UtcOutput  # ruff:ignore[typing-only-first-party-import]
@@ -16,6 +16,8 @@ Count = Annotated[int, Field(ge=0)]
 
 class Approval(WireModel):
     expected_generation: Count
+    # True when the screen approved without asking the person.
+    automatic: StrictBool = Field(default_factory=bool)
 
 
 class DeviceCode(WireModel):
@@ -36,6 +38,7 @@ class PreviousDevice(WireOutput):
 
 class ApprovalPrompt(WireOutput):
     phase: Literal['awaiting_approval'] = 'awaiting_approval'
+    auto_approve: bool
     kind: Literal['initial', 'replacement', 'resume']
     name: Name
     os: HostValue

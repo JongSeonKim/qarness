@@ -441,11 +441,12 @@ class ConnectTest(unittest.TestCase):
             state = json.loads(paths.state.read_text(encoding='utf-8'))
             self.assertEqual(set(state), {'server_origin', 'device_id', 'registration'})
 
-    def test_replace_and_resume_cannot_be_combined(self) -> None:
-        with FakeController() as controller:
-            result = self._run_cli('connect', '--server', controller.origin, '--replace', '--resume')
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(controller.prepare_requests, [])
+    def test_intent_options_cannot_be_combined(self) -> None:
+        for options in (('--replace', '--resume'), ('--new', '--resume'), ('--new', '--replace')):
+            with self.subTest(options=options), FakeController() as controller:
+                result = self._run_cli('connect', '--server', controller.origin, *options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(controller.prepare_requests, [])
 
     def test_browser_resume_after_token_lost_uses_previous_request_id(self) -> None:
         paths = profile_paths('browser-lost', home=self.home)
@@ -486,6 +487,48 @@ class ConnectTest(unittest.TestCase):
             state = json.loads(paths.state.read_text(encoding='utf-8'))
             self.assertEqual(set(state), {'server_origin', 'device_id', 'registration'})
             self.assertEqual(state['registration']['device_epoch'], 8)
+
+    def test_browser_connect_over_a_registration_resumes_and_explains_a_cancellation(self) -> None:
+        paths = profile_paths('browser-default', home=self.home)
+        with FakeController() as controller:
+            write_state(
+                paths,
+                {
+                    'server_origin': controller.origin,
+                    'device_id': '99999999-9999-4999-8999-999999999999',
+                    'registration': {
+                        'controller_id': SAMPLES['controller_id'],
+                        'account_ref': SAMPLES['account_ref'],
+                        'device_id': '99999999-9999-4999-8999-999999999999',
+                        'device_epoch': 8,
+                        'access_token': 'old-token',
+                        'token_type': 'Bearer',
+                        'expires_at': '2027-01-22T01:00:21.000Z',
+                    },
+                },
+            )
+            process = self._start_connect(controller.origin, 'browser-default')
+            try:
+                start_url = process.wait_for_start_url()
+                self.assertIsNotNone(start_url)
+                parser, page = self._start_form(start_url)
+                self.assertNotIn('old-token', page)
+                with httpx.Client(trust_env=False, follow_redirects=False, timeout=2.0) as client:
+                    cancelled = client.post(
+                        parser.inputs['redirect_uri'],
+                        headers={'Origin': controller.origin},
+                        data={'error': 'access_denied', 'state': parser.inputs['state']},
+                    )
+                self.assertEqual(cancelled.status_code, 303)
+                code, stdout, stderr = process.finish()
+                self.assertEqual(code, 0, stderr)
+                self.assertIn('cancelled', stdout)
+                self.assertIn('run connect --new', stderr)
+                self.assertNotIn('old-token', stdout + stderr)
+            finally:
+                process.kill()
+            self.assertEqual(controller.prepare_requests[-1]['intent'], 'resume')
+            self.assertEqual(controller.prepare_headers[-1], {'Authorization': 'Bearer old-token'})
 
     def test_browser_resume_with_registration_uses_known_registration(self) -> None:
         paths = profile_paths('browser-resume', home=self.home)

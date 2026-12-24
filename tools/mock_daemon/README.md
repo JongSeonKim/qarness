@@ -1,11 +1,11 @@
 # qarness mock daemon
 
 qarness PC 제어 계약의 상대편을 맡는 독립 개발 도구입니다. 브라우저 로그인
-과 기기 코드 로그인 `connect`, PC 교체 `--replace`, 같은 PC의 재인증 `--resume`,
+과 기기 코드 로그인 `connect`, 다시 등록 `--new`, PC 교체 `--replace`, 같은 PC의 재인증 `--resume`,
 제어 연결 `run`, 장면 선택, 상태 저장과 초기화를 제공합니다.
 
 ```sh
-qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--replace | --resume]
+qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--new | --replace | --resume]
 qarness-mock-daemon run [--profile NAME] [--transport wss|https]
 qarness-mock-daemon scene [NAME] [--profile NAME]
 qarness-mock-daemon reset [--profile NAME]
@@ -15,19 +15,25 @@ qarness-mock-daemon --version
 - `connect`는 로컬 시작 페이지를 열어 컨트롤러의 승인을 기다리고, 콜백을 받으면
   `303`으로 S12에 돌려보낸 뒤 토큰을 교환해 등록을 저장합니다. 취소 콜백은 토큰을
   교환하지 않고 끝납니다.
+- `connect`는 옵션이 없으면 이 서버의 등록이나 마치지 못한 요청이 저장돼 있을 때 재인증
+  (`resume`), 없을 때 등록(`register`)을 보냅니다. 저장한 등록으로 재인증할 때는 그 자격을
+  `prepare`의 `Authorization` 헤더에 싣고, 서버가 같은 PC임을 확인하면 S12가 「연결」을 묻지
+  않습니다.
+- `--new`는 저장한 등록이 있어도 등록(`register`)을 보냅니다. 서버에 이 PC의 등록이 없어
+  재인증이 끝나면 `--new`로 다시 연결합니다.
 - `--replace`는 지금 등록된 PC를 이 프로필로 바꾸겠다고 요청합니다. 교체는 승인 뒤 토큰
   교환이 성공할 때 일어납니다. 프로필마다 다른 PC로 보이므로 한 Mac에서 두 프로필로
   교체를 시험합니다.
-- `run`이 `stale_epoch`를 받거나 `--resume`이 `revoked`를 받으면 저장한 자격을 지웁니다.
+- `run`이 `stale_epoch`를 받거나 재인증이 `revoked`를 받으면 저장한 자격을 지웁니다.
   교체·해제된 PC의 `run`은 다음 요청(늦어도 다음 신호)에서 `stale_epoch`를 받습니다.
 - `--device-code`는 `/v1/auth/device`에서 받은 검증 주소와 사용자 코드를 터미널에
   보이고, 기기 코드 원문으로 토큰을 폴링합니다. 폴링 간격은 응답의 `interval`에서
-  시작해 `slow_down`마다 5초 늘립니다. `--resume`은 저장한 등록을
-  `known_registration`으로 다시 인증하고, 새 연결의 토큰 응답을 잃은 뒤에는 저장한
+  시작해 `slow_down`마다 5초 늘립니다. 재인증은 저장한 등록을
+  `known_registration`으로 보내고, 새 연결의 토큰 응답을 잃은 뒤에는 저장한
   요청 ID를 `previous_request_id`로 보냅니다.
 - `token-lost` 장면은 토큰 응답을 받은 것처럼 요청을 보내되 응답을 버립니다. 새
-  연결이면 등록 정보를 지우고 요청 ID를 남기며, `--resume`이면 저장한 값을 그대로
-  둡니다. 이어서 `connect --resume`으로 같은 등록을 다시 인증합니다.
+  연결이면 등록 정보를 지우고 요청 ID를 남기며, 재인증이면 저장한 값을 그대로
+  둡니다. 장면을 되돌리고 `connect`를 다시 실행하면 같은 등록을 다시 인증합니다.
 - `run`은 저장한 자격으로 `session.hello`를 보내고 빈 대조·배정 요청과
   `session.heartbeat` 신호를 이어 보냅니다. 자격은 요청 헤더로만 보내며,
   `accepted: false` 응답에도 연결을 유지합니다. 끊기면 물러섰다 다시 연결하고
