@@ -1,68 +1,26 @@
 // 실행 취소·중단 확인 창이다. 사유와 대상을 확인해 한 번만 요청하고, 거절은 실행 상세가 안내한다.
 import { useRef, useState } from 'react'
 
-import { AccountError, tabUser } from '@/api/accounts'
+import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
 import { cancelRun, stopRun } from '@/api/rounds'
-import type { CancelWaiting, Reason, RunDetail } from '@/api/schema.gen'
+import type { CancelWaiting, Reason } from '@/api/schema.gen'
+import { ConnectionNotice } from '@/domain/connection-notice'
+import { useEnvironment } from '@/domain/environment-context'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
 import { Textarea } from '@/ui/textarea'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
-export type HaltKind = 'cancel' | 'stop'
+import { type HaltKind, haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
 
-export interface HaltTarget {
-  runId: string
-  attemptNo: number
-  tcKey: string
-  tcName: string
-  requesterId: string
-  requesterName: string
-  deviceName: string | null
-}
-
-export interface HaltNotice {
-  runId: string
-  tone: 'warning' | 'neutral'
-  text: string
-}
-
-const refusalCodes: Record<HaltKind, Set<string>> = {
-  cancel: new Set(['ATTEMPT_CHANGED', 'ALREADY_ENDED', 'USE_STOP']),
-  stop: new Set(['ATTEMPT_CHANGED', 'ALREADY_ENDED', 'STOP_REQUESTED']),
-}
-
-/** 거절된 요청의 문장이다. 중단은 판정이 먼저 기록됐을 때만 중립이다. */
-function refusal(kind: HaltKind, code: string, judged: boolean): Omit<HaltNotice, 'runId'> | null {
-  if (code === 'ATTEMPT_CHANGED') {
-    return { tone: 'warning', text: '그사이 이 TC의 새 시도가 생겼습니다. 확인한 뒤 다시 요청하세요.' }
-  }
-  if (kind === 'cancel') {
-    if (code === 'USE_STOP') {
-      return { tone: 'warning', text: '이미 시작되어 취소하지 않았습니다. 멈추려면 「실행 중단」을 누르세요.' }
-    }
-    if (code === 'ALREADY_ENDED') {
-      return { tone: 'warning', text: '이미 끝난 실행이라 취소하지 않았습니다.' }
-    }
-    return null
-  }
-  if (code === 'STOP_REQUESTED') {
-    return { tone: 'warning', text: '이미 중단을 요청한 실행입니다.' }
-  }
-  if (code === 'ALREADY_ENDED') {
-    return judged
-      ? { tone: 'neutral', text: '이미 판정이 기록되어 중단하지 않았습니다.' }
-      : { tone: 'warning', text: '이미 끝난 실행이라 중단하지 않았습니다.' }
-  }
-  return null
-}
+const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
+const failedMessage = '요청하지 못했습니다. 다시 시도하세요.'
 
 export function HaltDialog({
   kind,
   target,
   user,
-  reread,
   close,
   accepted,
   rejected,
@@ -70,15 +28,14 @@ export function HaltDialog({
   kind: HaltKind
   target: HaltTarget
   user: string
-  /** 거절 뒤 최신 실행 상세를 다시 읽는다. */
-  reread: () => Promise<RunDetail | null>
   close: () => void
   accepted: () => void
-  rejected: (notice: HaltNotice) => void
+  rejected: (rejection: HaltRejection) => void
 }) {
+  const { disconnected, reloadSession } = useEnvironment()
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [problem, setProblem] = useState('')
   const busy = useRef(false)
   const active = useMountedRef()
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -87,7 +44,12 @@ export function HaltDialog({
   const other = target.requesterId !== user
 
   async function submit() {
-    if (busy.current || tabUser() !== user) return
+    if (busy.current || disconnected) return
+    if (tabUser() !== user) {
+      setProblem(loginLostMessage)
+      void reloadSession().catch(() => null)
+      return
+    }
     const written = reason.trim()
     const body: CancelWaiting | Reason =
       kind === 'cancel'
@@ -100,24 +62,34 @@ export function HaltDialog({
     const key = request.current.key
     busy.current = true
     setSubmitting(true)
-    setFailed(false)
+    setProblem('')
     try {
       if (kind === 'cancel') await cancelRun(target.runId, body, key)
       else await stopRun(target.runId, body, key)
       if (!active.current || tabUser() !== user) return
       accepted()
     } catch (error) {
-      if (!active.current || tabUser() !== user) return
-      if (error instanceof AccountError && error.status === 409 && refusalCodes[kind].has(error.code)) {
-        const latest = await reread()
-        if (!active.current || tabUser() !== user) return
-        const refused = refusal(kind, error.code, latest?.attempt.verdict != null)
-        if (refused) {
-          rejected({ runId: target.runId, ...refused })
-          return
-        }
+      if (!active.current) return
+      if (isSessionFailure(error) || (error instanceof AccountError && error.status === 401)) {
+        setProblem(loginLostMessage)
+        await reloadSession().catch(() => null)
+        return
       }
-      setFailed(true)
+      if (tabUser() !== user) {
+        setProblem(loginLostMessage)
+        await reloadSession().catch(() => null)
+        return
+      }
+      if (error instanceof AccountError && error.status === 409 && haltRefusalCodes[kind].has(error.code)) {
+        rejected({ runId: target.runId, kind, code: error.code })
+        return
+      }
+      if (error instanceof AccountError && error.code === 'WRONG_OWNER') {
+        setProblem(loginLostMessage)
+        await reloadSession().catch(() => null)
+        return
+      }
+      setProblem(failedMessage)
     } finally {
       busy.current = false
       if (active.current) setSubmitting(false)
@@ -158,6 +130,7 @@ export function HaltDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
+        <ConnectionNotice id="run-halt-connection" />
         <DialogBody>
           <p className="text-sm leading-5">
             <span className="font-mono">{target.tcKey}</span> {target.tcName} · 시도 #{target.attemptNo}
@@ -171,9 +144,9 @@ export function HaltDialog({
               <Textarea value={reason} readOnly={submitting} onChange={(event) => setReason(event.target.value)} />
             </label>
           )}
-          {failed && (
-            <p role="alert" className="text-destructive text-sm">
-              요청하지 못했습니다. 다시 시도하세요.
+          {problem && (
+            <p id="run-halt-problem" role="alert" className="text-destructive text-sm">
+              {problem}
             </p>
           )}
         </DialogBody>
@@ -190,7 +163,14 @@ export function HaltDialog({
           >
             닫기
           </Button>
-          <Button type="button" variant="destructive" disabled={submitting} onClick={() => void submit()}>
+          <Button
+            type="button"
+            variant="destructive"
+            aria-disabled={submitting || disconnected}
+            aria-describedby={disconnected ? 'run-halt-connection' : problem ? 'run-halt-problem' : undefined}
+            className={lockedButtonClass}
+            onClick={() => void submit()}
+          >
             {submitting ? '요청 중' : kind === 'cancel' ? '실행 취소' : '실행 중단'}
           </Button>
         </DialogFooter>

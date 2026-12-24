@@ -13,14 +13,14 @@ import {
   stepOutcomeLabels,
 } from './attempt-rules'
 
-const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string }>> = {
+const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string; filled?: boolean }>> = {
   waiting: { icon: Clock, tone: 'text-muted-foreground' },
   starting: { icon: Clock, tone: 'text-link' },
   running: { icon: Play, tone: 'text-link' },
-  stop_requested: { icon: Square, tone: 'text-danger-foreground' },
-  stop_delivery_pending: { icon: Square, tone: 'text-danger-foreground' },
-  stop_terminating: { icon: Square, tone: 'text-danger-foreground' },
-  stop_evidence_pending: { icon: Square, tone: 'text-danger-foreground' },
+  stop_requested: { icon: Square, tone: 'text-link', filled: true },
+  stop_delivery_pending: { icon: Square, tone: 'text-link', filled: true },
+  stop_terminating: { icon: Square, tone: 'text-link', filled: true },
+  stop_evidence_pending: { icon: Square, tone: 'text-link', filled: true },
   recorded: { icon: CircleCheck, tone: 'text-muted-foreground' },
 }
 
@@ -37,7 +37,7 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
   const Icon = mark.icon
   return (
     <span className={`inline-flex items-center gap-1 text-xs leading-4 font-medium whitespace-nowrap ${mark.tone}`}>
-      <Icon className="size-3.5" aria-hidden="true" />
+      <Icon className="size-3.5" aria-hidden="true" fill={mark.filled ? 'currentColor' : undefined} />
       {stateLabels[state]}
     </span>
   )

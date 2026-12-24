@@ -8,6 +8,7 @@ import { roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
+import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
@@ -21,7 +22,8 @@ import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMar
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
-import { HaltDialog, type HaltKind, type HaltNotice, type HaltTarget } from './run-halt'
+import { HaltDialog } from './run-halt'
+import { type HaltKind, haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { Reason } from './run-parts'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
@@ -72,6 +74,7 @@ export function RunPanel({
 }) {
   const listed = tc.attempts.find((attempt) => attempt.attemptNo === attemptNo)!
   const client = useQueryClient()
+  const { disconnected } = useEnvironment()
   const config = runDetail(user, project, roundId, listed.runId)
   const query = useQuery(config)
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
@@ -85,7 +88,7 @@ export function RunPanel({
   const latest = attempts.at(-1)?.attemptNo === attemptNo
   const summary = ended && detail ? stepCounts(detail.steps) : ''
   const [halt, setHalt] = useState<{ kind: HaltKind; target: HaltTarget } | null>(null)
-  const [haltNotice, setHaltNotice] = useState<HaltNotice | null>(null)
+  const [haltNotice, setHaltNotice] = useState<(HaltRejection & { since: number }) | null>(null)
   const focusAfter = useRef<'title' | 'notice' | 'opener' | null>(null)
   const haltNoticeRef = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -95,31 +98,52 @@ export function RunPanel({
     if (lastRunId.current === attempt.runId) return
     lastRunId.current = attempt.runId
     setHaltNotice(null)
-  }, [attempt.runId])
+    if (focusAfter.current === 'notice') focusAfter.current = null
+    if (halt) {
+      focusAfter.current = 'title'
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setHalt(null)
+    }
+  }, [attempt.runId, halt])
+
+  const dataUpdates = client.getQueryState(config.queryKey)?.dataUpdateCount ?? 0
+  const freshNotice = haltNotice?.runId === attempt.runId && dataUpdates > haltNotice.since ? haltNotice : null
+  const refused = freshNotice ? haltRefusal(freshNotice.kind, freshNotice.code, detail?.attempt.verdict != null) : null
+  const noticeShown = !!refused
 
   useEffect(() => {
     if (halt) return
     const target = focusAfter.current
     if (!target) return
+    if (target === 'notice') {
+      if (!haltNoticeRef.current) {
+        title.current?.focus()
+        return
+      }
+      focusAfter.current = null
+      if (document.activeElement === document.body || document.activeElement === title.current) {
+        haltNoticeRef.current.focus()
+      }
+      return
+    }
     focusAfter.current = null
-    if (target === 'notice') (haltNoticeRef.current ?? title.current)?.focus()
-    else if (target === 'opener') {
+    if (target === 'opener') {
       const button = opener.current
       if (button?.isConnected && !button.disabled) button.focus()
       else title.current?.focus()
     } else title.current?.focus()
-  }, [halt, haltNotice, title])
+  }, [halt, noticeShown, title])
 
   const reread = async () => {
-    if (tabUser() !== user) return null
-    const result = await query.refetch().catch(() => null)
+    if (tabUser() !== user) return
+    await query.refetch().catch(() => null)
     if (tabUser() === user) {
       void client.invalidateQueries({ queryKey: [...roundKey(user, project), 'detail'] })
     }
-    return result?.data?.detail ?? null
   }
 
   const openHalt = (kind: HaltKind, button: HTMLButtonElement) => {
+    if (disconnected) return
     opener.current = button
     setHalt({
       kind,
@@ -134,10 +158,9 @@ export function RunPanel({
       },
     })
   }
-  const notice = haltNotice?.runId === attempt.runId ? haltNotice : null
-  const noticeBox = notice && (
-    <Alert ref={haltNoticeRef} id="run-halt-notice" tabIndex={-1} variant={notice.tone} className="outline-none">
-      <p className="font-medium">{notice.text}</p>
+  const noticeBox = refused && (
+    <Alert ref={haltNoticeRef} id="run-halt-notice" tabIndex={-1} variant={refused.tone} className="outline-none">
+      <p className="font-medium">{refused.text}</p>
     </Alert>
   )
 
@@ -184,7 +207,8 @@ export function RunPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                ref={opener}
+                disabled={disconnected}
+                aria-describedby={disconnected ? connectionNoticeId : undefined}
                 onClick={(event) => openHalt('cancel', event.currentTarget)}
               >
                 실행 취소
@@ -195,9 +219,10 @@ export function RunPanel({
             <ExecuteSlot fallback={title}>
               <Button
                 type="button"
-                variant="destructive"
+                variant="outline"
                 size="sm"
-                ref={opener}
+                disabled={disconnected}
+                aria-describedby={disconnected ? connectionNoticeId : undefined}
                 onClick={(event) => openHalt('stop', event.currentTarget)}
               >
                 실행 중단
@@ -251,7 +276,6 @@ export function RunPanel({
           kind={halt.kind}
           target={halt.target}
           user={user}
-          reread={reread}
           close={() => {
             focusAfter.current = 'opener'
             setHalt(null)
@@ -261,10 +285,11 @@ export function RunPanel({
             setHalt(null)
             void reread()
           }}
-          rejected={(refused) => {
-            setHaltNotice(refused)
+          rejected={(rejection) => {
+            setHaltNotice({ ...rejection, since: client.getQueryState(config.queryKey)?.dataUpdateCount ?? 0 })
             focusAfter.current = 'notice'
             setHalt(null)
+            void reread()
           }}
         />
       )}

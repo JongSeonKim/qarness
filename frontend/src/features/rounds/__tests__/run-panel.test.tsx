@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
+import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
@@ -34,6 +35,7 @@ const path = endpoint('/projects/' + project.id)
 afterEach(() => {
   toast.dismiss()
   localStorage.clear()
+  act(() => onlineManager.setOnline(true))
 })
 
 const aborted = (abortCause: RunAbortCause, over: Partial<Attempt> = {}) =>
@@ -914,7 +916,9 @@ test('보내는 중에는 확인 버튼을 두 번 눌러도 요청을 한 번�
   const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
   clickTwiceBeforeRender(within(dialog).getByRole('button', { name: '실행 취소' }))
   await hold.started
-  await waitFor(() => expect(within(dialog).getByRole('button', { name: '요청 중' })).toBeDisabled())
+  await waitFor(() =>
+    expect(within(dialog).getByRole('button', { name: '요청 중' })).toHaveAttribute('aria-disabled', 'true'),
+  )
   expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveAttribute('aria-disabled', 'true')
   expect(sends).toBe(1)
   await act(async () => {
@@ -1032,6 +1036,133 @@ test('끝난 뒤 중단 안내와 저장한 단계 결과·증거를 함께 보�
   expect(within(region).getByText('통과', { exact: true })).toBeVisible()
   await page.input.click(tab('증거'))
   expect(await within(region).findByRole('button', { name: '1단계 텍스트' })).toBeVisible()
+})
+
+test('서버 연결이 끊긴 동안 취소·중단 버튼과 확인을 막고 연결이 돌아오면 사유를 그대로 보낸다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  const runId = attempt().runId
+  const sent: Reason[] = []
+  server.use(
+    http.post(stopUrl, async ({ request }) => {
+      sent.push((await request.json()) as Reason)
+      state.attempts = [
+        attempt({
+          status: 'running',
+          startedAt: '2026-12-24T05:03:00Z',
+          stop: { runId, phase: 'requested', exitUnconfirmed: false, pendingEvidence: null },
+        }),
+      ]
+      return HttpResponse.json<StopView>(
+        { runId, phase: 'requested', exitUnconfirmed: false, pendingEvidence: null },
+        { status: 202 },
+      )
+    }),
+  )
+  const page = show(address)
+  const trigger = await screen.findByRole('button', { name: '실행 중단' })
+  expect(trigger).toBeEnabled()
+
+  act(() => onlineManager.setOnline(false))
+  await waitFor(() => expect(trigger).toBeDisabled())
+  expect(trigger).toHaveAccessibleDescription(/^서버 연결 끊김/)
+  await page.input.click(trigger)
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+  act(() => onlineManager.setOnline(true))
+  await waitFor(() => expect(trigger).toBeEnabled())
+  await page.input.click(trigger)
+  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
+  const reason = within(dialog).getByLabelText('사유(선택)')
+  await page.input.type(reason, '점검')
+
+  act(() => onlineManager.setOnline(false))
+  expect(await within(dialog).findByText(/^서버 연결 끊김/)).toBeVisible()
+  const confirm = within(dialog).getByRole('button', { name: '실행 중단' })
+  await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'true'))
+  expect(confirm).toHaveAccessibleDescription(/^서버 연결 끊김/)
+  await page.input.click(confirm)
+  expect(sent).toHaveLength(0)
+  expect(reason).toHaveValue('점검')
+
+  act(() => onlineManager.setOnline(true))
+  await waitFor(() => expect(within(dialog).queryByText(/^서버 연결 끊김/)).not.toBeInTheDocument())
+  await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'false'))
+  await page.input.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  expect(sent).toEqual([{ expectedAttemptNo: 1, reason: '점검' }])
+})
+
+test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 않고 새로 읽은 판정에 맞춰 안내한다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  let failRead = false
+  let deniedReads = 0
+  server.use(
+    http.get(path + '/execution-view', ({ request }) => {
+      if (failRead && new URL(request.url).searchParams.get('screen') === 'S7') {
+        failRead = false
+        deniedReads += 1
+        return refusal('UNAVAILABLE', 503)
+      }
+      return undefined
+    }),
+    http.post(stopUrl, () => {
+      state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })]
+      state.details = { ...state.details, verdictReason: '모두 통과' }
+      failRead = true
+      return refusal('ALREADY_ENDED', 409)
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
+  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(deniedReads).toBe(1))
+
+  const region = await panel()
+  expect(within(region).getByText('실행 중')).toBeVisible()
+  expect(within(region).queryByText('이미 끝난 실행이라 중단하지 않았습니다.')).not.toBeInTheDocument()
+  expect(within(region).queryByText('이미 판정이 기록되어 중단하지 않았습니다.')).not.toBeInTheDocument()
+  expect(title()).toHaveFocus()
+
+  refocus()
+  await waitFor(() => expect(within(region).getByText('판정 제출')).toBeVisible())
+  const notice = await within(region).findByText('이미 판정이 기록되어 중단하지 않았습니다.')
+  const box = notice.closest('[data-slot="alert"]')!
+  await waitFor(() => expect(box).toHaveFocus())
+  expect(box).toHaveClass('bg-muted')
+})
+
+test('취소 창을 연 사이 실행 중으로 바뀐 뒤 닫으면 상세 제목에 초점을 둔다', async () => {
+  const state = serve([attempt()])
+  const page = show(address)
+  await page.input.click(await screen.findByRole('button', { name: '실행 취소' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
+  state.attempts = [attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })]
+  refocus()
+  const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
+  await waitFor(() => expect(within(behind).getByText('실행 중')).toBeInTheDocument())
+  await page.input.click(within(dialog).getByRole('button', { name: '닫기' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(title()).toHaveFocus())
+})
+
+test('확인 창을 연 채 다른 시도로 돌아가면 창을 닫는다', async () => {
+  serve([
+    attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' }),
+    second({ status: 'running', startedAt: '2026-12-24T05:03:00Z' }),
+  ])
+  const page = show(address)
+  await waitFor(async () => expect(within(await panel()).getByText('실행 중')).toBeVisible())
+  act(() => page.router.history.push('/rounds/12/runs/QA-001/2?project=QA'))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+  await screen.findByRole('button', { name: '실행 중단' })
+  await page.input.click(screen.getByRole('button', { name: '실행 중단' }))
+  expect(await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })).toBeVisible()
+
+  act(() => page.router.history.back())
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1'))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 })
 
 describe('증거 창', () => {
