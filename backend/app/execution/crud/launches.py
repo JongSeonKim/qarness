@@ -1,0 +1,173 @@
+from typing import TYPE_CHECKING
+
+from sqlalchemy import func, select, update
+
+from backend.app.execution.model.dispatch import Assignment, Launch, Occupancy
+from backend.app.execution.model.rounds import Round, RoundCase
+from backend.app.execution.model.runs import Closure, Job, Run
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime
+    from uuid import UUID
+
+    from sqlalchemy import Row
+
+    from backend.database import AsyncSession
+
+# Assignment numbers are stored as 32-bit integers; a larger one names no offer.
+_LAST_ASSIGNMENT_NO = 2**31 - 1
+
+# Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
+
+
+async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
+    """One TC run offered to this generation of the owner's PC, open or closed, with its run and round."""
+    if no > _LAST_ASSIGNMENT_NO:
+        return None
+    return (
+        await db.execute(
+            select(
+                Job.id.label('job_id'),
+                Job.run_id,
+                Job.spec_fingerprint,
+                Assignment.no,
+                Assignment.start_request_id,
+                Assignment.start_decision,
+                Assignment.start_reason,
+                Assignment.result_seq,
+                Assignment.result_hash,
+                Assignment.closed_at,
+                Run.status.label('run_status'),
+                Round.id.label('round_id'),
+                Round.project_id,
+            )
+            .join(Assignment, Assignment.job_id == Job.id)
+            .join(Run, Run.id == Job.run_id)
+            .join(RoundCase, RoundCase.id == Run.case_id)
+            .join(Round, Round.id == RoundCase.round_id)
+            .where(
+                Job.owner_id == owner_id,
+                Job.id == job_id,
+                Job.run_id == run_id,
+                Job.role == 'tc',
+                Assignment.no == no,
+                Assignment.generation == generation,
+            )
+        )
+    ).one_or_none()
+
+
+async def open_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row[UUID, UUID, int, str | None]]:
+    """Every offer this generation of the PC holds open, in queue order."""
+    return (
+        await db.execute(
+            select(Job.id, Job.run_id, Assignment.no, Assignment.start_decision)
+            .join(Assignment, Assignment.job_id == Job.id)
+            .where(Job.owner_id == owner_id, Assignment.generation == generation, Assignment.closed_at.is_(None))
+            .order_by(Job.queue_no)
+        )
+    ).all()
+
+
+async def record_decision(
+    db: AsyncSession, job_id: UUID, no: int, *, request_id: str, decision: str, reason: str | None
+) -> None:
+    await db.execute(
+        update(Assignment)
+        .where(Assignment.job_id == job_id, Assignment.no == no)
+        .values(start_request_id=request_id, start_decision=decision, start_reason=reason)
+    )
+
+
+async def record_result(
+    db: AsyncSession, job_id: UUID, no: int, *, seq: int, digest: bytes, result: dict[str, object], at: datetime
+) -> None:
+    await db.execute(
+        update(Assignment)
+        .where(Assignment.job_id == job_id, Assignment.no == no)
+        .values(result_seq=seq, result_hash=digest, result=result, result_at=at)
+    )
+
+
+async def insert_launch(db: AsyncSession, launch: Launch) -> None:
+    db.add(launch)
+    await db.flush()
+
+
+async def release_occupancy(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
+    await db.execute(
+        update(Occupancy)
+        .where(Occupancy.job_id == job_id, Occupancy.assignment_no == no, Occupancy.released_at.is_(None))
+        .values(released_at=now)
+    )
+
+
+async def start_run(db: AsyncSession, run_id: UUID) -> int:
+    version = await db.scalar(
+        update(Run).where(Run.id == run_id).values(status='running', version=Run.version + 1).returning(Run.version)
+    )
+    assert version is not None
+    return version
+
+
+async def end_run(db: AsyncSession, run_id: UUID, now: datetime) -> int:
+    version = await db.scalar(
+        update(Run)
+        .where(Run.id == run_id)
+        .values(status='aborted', ended_at=now, version=Run.version + 1)
+        .returning(Run.version)
+    )
+    assert version is not None
+    return version
+
+
+async def insert_closure(db: AsyncSession, closure: Closure) -> None:
+    db.add(closure)
+    await db.flush()
+
+
+async def kept_offers(
+    db: AsyncSession, owner_id: UUID, *, before: int
+) -> Sequence[Row[UUID, int, UUID, str, UUID, UUID]]:
+    """Open offers of earlier generations of the PC that are not waiting to be handed over.
+
+    They are those allowed to start, and those refused whose end the PC never reported.
+    """
+    return (
+        await db.execute(
+            select(
+                Job.id,
+                Assignment.no,
+                Job.run_id,
+                Run.status.label('run_status'),
+                Round.id.label('round_id'),
+                Round.project_id,
+            )
+            .join(Assignment, Assignment.job_id == Job.id)
+            .join(Run, Run.id == Job.run_id)
+            .join(RoundCase, RoundCase.id == Run.case_id)
+            .join(Round, Round.id == RoundCase.round_id)
+            .where(
+                Job.owner_id == owner_id,
+                Job.role == 'tc',
+                Assignment.generation < before,
+                Job.state != 'assigned',
+                Assignment.closed_at.is_(None),
+            )
+            .order_by(Job.run_id)
+        )
+    ).all()
+
+
+async def ended_counts(db: AsyncSession, owner_id: UUID, cause: str) -> dict[int, int]:
+    """How many of the owner's started runs ended for ``cause``, by the generation of the PC that ran them."""
+    rows = await db.execute(
+        select(Assignment.generation, func.count().label('ended'))
+        .join(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
+        .join(Job, Job.id == Assignment.job_id)
+        .join(Closure, Closure.run_id == Job.run_id)
+        .where(Job.owner_id == owner_id, Job.role == 'tc', Closure.cause == cause)
+        .group_by(Assignment.generation)
+    )
+    return {row.generation: row.ended for row in rows}

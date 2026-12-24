@@ -102,8 +102,8 @@ class Person:
             op=op, body=body, request_id=str(uuid4()), device_id=self.device_id, device_epoch=self.generation
         )
 
-    async def hello(self) -> None:
-        body = _STEPS['hello']['request']['body']
+    async def hello(self, **changes: object) -> None:
+        body = _STEPS['hello']['request']['body'] | changes
         answer = await self._control(self._message('session.hello', body))
         self.session_id = answer['session_id']
         self.sequence = 0
@@ -123,9 +123,15 @@ class Person:
         payload = self._message('session.heartbeat', body)
         await self._control(payload | {'session_id': self.session_id})
 
+    async def reconcile(self, *held: dict[str, object]) -> dict[str, Any]:
+        """Compare what the PC holds, which a new session does before it takes new work."""
+        body = {'held_task_ids': [item['task_id'] for item in held], 'held': list(held)}
+        return await self._control(self._message('tasks.reconcile', body) | {'session_id': self.session_id})
+
     async def connect(self, *edits: Edit) -> None:
         await self.hello()
         await self.report(*edits)
+        await self.reconcile()
 
     async def view(self) -> dict[str, Any]:
         response = await self.client.get(f'{API}/me/daemon', headers=self.headers)

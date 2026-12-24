@@ -41,6 +41,17 @@ def _example_report(step_id: str, provider: str) -> dict[str, Any]:
     return _report(next(item for item in providers if item['provider'] == provider))
 
 
+def _held(assignment: dict[str, Any], state: str, seq: int) -> dict[str, Any]:
+    return {
+        'task_id': assignment['task_id'],
+        'attempt_id': assignment['attempt_id'],
+        'dispatch_gen': assignment['dispatch_gen'],
+        'state': state,
+        'seq': seq,
+        'spec_fingerprint': _RECOVERY['start']['request']['body']['spec_fingerprint'],
+    }
+
+
 def _registration(origin: str) -> dict[str, Any]:
     return {
         'controller_id': _HELLO_SAMPLES['controller_id'],
@@ -360,29 +371,26 @@ class RunTest(unittest.TestCase):
             state = load_state(self.paths)
             self.assertNotIn('registration', state)
 
-    def _claims(self, controller: FakeController, wanted: int) -> list[dict[str, Any]]:
-        """Run until this many claims arrived, then stop."""
+    def _requests(self, controller: FakeController, op: str, wanted: int) -> list[dict[str, Any]]:
+        """Run until this many requests of one kind arrived, then stop."""
         stop = threading.Event()
         thread, errors = self._run_in_thread(stop)
         deadline = time.monotonic() + 5
-        claims: list[dict[str, Any]] = []
-        while time.monotonic() < deadline and len(claims) < wanted:
+        found: list[dict[str, Any]] = []
+        while time.monotonic() < deadline and len(found) < wanted:
             time.sleep(0.02)
             with controller._lock:
-                claims = [p for p in controller.control_requests if p['op'] == 'tasks.claim']
+                found = [p for p in controller.control_requests if p['op'] == op]
         stop.set()
         thread.join(timeout=3.0)
         self.assertEqual(errors, [])
-        self.assertGreaterEqual(len(claims), wanted)
-        with controller._lock:
-            controller.control_requests.clear()
-        return claims
+        self.assertGreaterEqual(len(found), wanted)
+        return found
 
     def test_claim_lost_scene_recovers_the_assignment_and_takes_no_more(self) -> None:
-        """Ask again without new work after losing the answer, keep it and report it as held, also after a restart."""
-        lost, restore = _RECOVERY['claim-lost'], _RECOVERY['claim-restore']
+        """Ask again without new work after losing the answer, start it and report it as held, also after a restart."""
+        lost, restore, start = _RECOVERY['claim-lost'], _RECOVERY['claim-restore'], _RECOVERY['start']['request']
         assignment = restore['response']['body']['assignments'][0]
-        start = _RECOVERY['start']['request']['body']
 
         def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             answer = control_response(payload)
@@ -393,22 +401,124 @@ class RunTest(unittest.TestCase):
         with FakeController() as controller, patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.1):
             controller.control_handler = handler
             self._write_profile(controller.origin, scene='claim-lost')
-            first, second, third = self._claims(controller, 3)[:3]
-            restarted = self._claims(controller, 1)[0]
+            first, second, third = self._requests(controller, 'tasks.claim', 3)[:3]
+            starts = [p for p in controller.control_requests if p['op'] == 'tasks.start']
+            controller.control_requests.clear()
+            restarted = self._requests(controller, 'tasks.claim', 1)[0]
 
         self.assertEqual(first['body'], lost['request']['body'])
         self.assertEqual(second['body'], restore['request']['body'])
-        held = {
-            'task_id': assignment['task_id'],
-            'attempt_id': assignment['attempt_id'],
-            'dispatch_gen': assignment['dispatch_gen'],
-            'state': 'waiting',
-            'seq': 1,
-            'spec_fingerprint': start['spec_fingerprint'],
+        self.assertEqual([p['body'] for p in starts], [start['body']])
+        holding = {
+            'limit': 0,
+            'held_task_ids': [assignment['task_id']],
+            'held': [_held(assignment, 'starting', 3)],
         }
-        holding = {'limit': 0, 'held_task_ids': [assignment['task_id']], 'held': [held]}
         self.assertEqual(third['body'], holding)
         self.assertEqual(restarted['body'], holding)
+
+    def test_grant_lost_scene_reconnects_and_ends_the_task_without_starting(self) -> None:
+        """Lose the grant and the connection, find the grant by comparing and report that nothing was started."""
+        restore, reconcile = _RECOVERY['claim-restore'], _RECOVERY['reconcile-granted']
+        offered = [restore['response']['body']]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and offered:
+                answer['body'] = offered.pop()
+            elif payload['op'] == 'tasks.reconcile' and payload['body']['held']:
+                answer['body'] = reconcile['response']['body']
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)):
+            controller.control_handler = handler
+            self._write_profile(controller.origin, scene='grant-lost')
+            self._requests(controller, 'tasks.result', 1)
+            requests = list(controller.control_requests)
+
+        ops = [p['op'] for p in requests]
+        recovery = [*_OPENING, 'tasks.start', *_OPENING[:3], 'tasks.result']
+        self.assertEqual(ops[: len(recovery)], recovery)
+        compared = [p for p in requests if p['op'] == 'tasks.reconcile'][1]
+        self.assertEqual(compared['body'], reconcile['request']['body'])
+        reported = next(p for p in requests if p['op'] == 'tasks.result')['body']
+        expected = _RECOVERY['grant-lost']['request']['body']
+        self.assertEqual(reported | {'observed_at': expected['observed_at']}, expected)
+        self.assertEqual(ops.count('tasks.start'), 1)
+
+    def test_an_unseen_start_request_is_sent_again_under_the_same_id(self) -> None:
+        """Ask again with the first request's ID when the controller never saw it."""
+        assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
+        unanswered = [True]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit']:
+                answer['body'] = {'assignments': [assignment], 'missing': []}
+            if payload['op'] == 'tasks.start' and unanswered:
+                unanswered.clear()
+                return 500, {'error': {'code': 'internal', 'retryable': False}}
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            first, second = self._requests(controller, 'tasks.start', 2)[:2]
+            compared = [p for p in controller.control_requests if p['op'] == 'tasks.reconcile']
+
+        self.assertEqual((second['request_id'], second['body']), (first['request_id'], first['body']))
+        self.assertEqual(compared[1]['body'], _RECOVERY['reconcile-not-seen']['request']['body'])
+
+    def test_a_refused_start_is_reported_until_the_report_is_answered(self) -> None:
+        """End a refused task with the reason given and keep the report until the controller takes it."""
+        assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
+        unanswered = [True]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and unanswered:
+                answer['body'] = {'assignments': [assignment], 'missing': []}
+            if payload['op'] == 'tasks.start':
+                answer['body'] = {'granted': False, 'reason': 'not_permitted'}
+            if payload['op'] == 'tasks.result' and unanswered:
+                unanswered.clear()
+                return 500, {'error': {'code': 'internal', 'retryable': False}}
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            first, second = self._requests(controller, 'tasks.result', 2)[:2]
+            compared = [p for p in controller.control_requests if p['op'] == 'tasks.reconcile']
+
+        self.assertEqual(first['body'], second['body'])
+        self.assertEqual(compared[1]['body']['held'], [_held(assignment, 'rejected', 3)])
+        body = first['body']
+        self.assertEqual(
+            (body['state'], body['reason'], body['termination']), ('rejected', 'not_permitted', 'not_started')
+        )
+        self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def test_a_start_of_a_withdrawn_offer_drops_the_task(self) -> None:
+        """Forget a task the controller no longer offers and go on."""
+        assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
+        offered = [assignment]
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and offered:
+                answer['body'] = {'assignments': [offered.pop()], 'missing': []}
+            if payload['op'] == 'tasks.start':
+                del answer['body']
+                answer |= {'ok': False, 'error': {'code': 'stale_dispatch', 'retryable': False}}
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'RECONCILE_INTERVAL_SECONDS', 0.1):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            claim = self._requests(controller, 'tasks.claim', 2)[1]
+
+        self.assertEqual(claim['body'], {'limit': 1, 'held_task_ids': [], 'held': []})
 
     def test_assignments_of_an_earlier_registration_are_dropped(self) -> None:
         """Report nothing held once the PC is registered anew."""
@@ -423,11 +533,12 @@ class RunTest(unittest.TestCase):
         with FakeController() as controller:
             controller.control_handler = handler
             self._write_profile(controller.origin)
-            self._claims(controller, 1)
+            self._requests(controller, 'tasks.claim', 1)
             state = load_state(self.paths)
             state['registration']['device_epoch'] = 9
             write_state(self.paths, state)
-            claim = self._claims(controller, 1)[0]
+            controller.control_requests.clear()
+            claim = self._requests(controller, 'tasks.claim', 1)[0]
 
         self.assertEqual(claim['body'], {'limit': 1, 'held_task_ids': [], 'held': []})
 

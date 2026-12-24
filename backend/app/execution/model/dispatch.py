@@ -1,7 +1,19 @@
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Text, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    LargeBinary,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database.base import Base
@@ -13,6 +25,12 @@ class Assignment(Base):
     __tablename__ = 'assignment'
     __table_args__ = (
         CheckConstraint('no > 0 AND generation > 0', name='ck_assignment_numbers'),
+        CheckConstraint(
+            '(start_decision IS NULL AND start_request_id IS NULL AND start_reason IS NULL) OR '
+            "(start_request_id IS NOT NULL AND start_decision = 'granted' AND start_reason IS NULL) OR "
+            "(start_request_id IS NOT NULL AND start_decision = 'denied' AND start_reason IS NOT NULL)",
+            name='ck_assignment_start',
+        ),
         Index('uq_assignment_open', 'job_id', unique=True, postgresql_where=text('closed_at IS NULL')),
     )
     job_id: Mapped[UUID] = mapped_column(ForeignKey('job.id'), primary_key=True)
@@ -28,6 +46,15 @@ class Assignment(Base):
     requested_model: Mapped[str] = mapped_column(Text)
     # Empty only for a review of a model without a default effort.
     reasoning_effort: Mapped[str | None] = mapped_column(Text)
+    # The one decision on a request to start this offer, and the request it answered.
+    start_request_id: Mapped[str | None] = mapped_column(Text)
+    start_decision: Mapped[str | None] = mapped_column(Text)
+    start_reason: Mapped[str | None] = mapped_column(Text)
+    # The one end report accepted for this offer, kept to tell a resend from a different report.
+    result_seq: Mapped[int | None] = mapped_column(BigInteger)
+    result_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    result: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    result_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -45,6 +72,20 @@ class Occupancy(Base):
     exclusive: Mapped[bool]
     reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Launch(Base):
+    """The one permission to start a job. Its ID names the start on every later report."""
+
+    __tablename__ = 'launch'
+    __table_args__ = (
+        ForeignKeyConstraint(['job_id', 'assignment_no'], ['assignment.job_id', 'assignment.no']),
+        UniqueConstraint('job_id'),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    job_id: Mapped[UUID]
+    assignment_no: Mapped[int]
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class DispatchTurn(Base):

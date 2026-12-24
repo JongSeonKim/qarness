@@ -391,6 +391,7 @@ def upgrade() -> None:
         sa.Column('compatible', sa.Boolean(), nullable=False),
         sa.Column('started_at', sa.DateTime(timezone=True), nullable=False),
         sa.Column('closed_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('reconciled_at', sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
             ['owner_id', 'epoch'], ['daemon_registration.owner_id', 'daemon_registration.epoch'], ondelete='CASCADE'
         ),
@@ -806,8 +807,15 @@ def upgrade() -> None:
       job_id uuid REFERENCES job(id), no integer, device_id text NOT NULL, generation integer NOT NULL,
       device_name text NOT NULL, os text NOT NULL, arch text NOT NULL, profile_id uuid NOT NULL,
       revision integer NOT NULL, provider text NOT NULL, requested_model text NOT NULL, reasoning_effort text,
+      start_request_id text, start_decision text, start_reason text,
+      result_seq bigint, result_hash bytea, result jsonb, result_at timestamptz,
       closed_at timestamptz, PRIMARY KEY(job_id,no),
-      CONSTRAINT ck_assignment_numbers CHECK(no > 0 AND generation > 0)
+      CONSTRAINT ck_assignment_numbers CHECK(no > 0 AND generation > 0),
+      CONSTRAINT ck_assignment_start CHECK(
+        (start_decision IS NULL AND start_request_id IS NULL AND start_reason IS NULL) OR
+        (start_request_id IS NOT NULL AND start_decision = 'granted' AND start_reason IS NULL) OR
+        (start_request_id IS NOT NULL AND start_decision = 'denied' AND start_reason IS NOT NULL)
+      )
     );
     """)
     op.execute("""
@@ -822,6 +830,22 @@ def upgrade() -> None:
     """)
     op.execute("""
     CREATE INDEX ix_occupancy_held ON occupancy(owner_id) WHERE released_at IS NULL;
+    """)
+    op.execute("""
+    CREATE TABLE launch (
+      id uuid PRIMARY KEY, job_id uuid NOT NULL UNIQUE, assignment_no integer NOT NULL,
+      approved_at timestamptz NOT NULL, FOREIGN KEY(job_id,assignment_no) REFERENCES assignment(job_id,no)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE closure (
+      run_id uuid PRIMARY KEY REFERENCES run(id), actor_id uuid REFERENCES account(id), at timestamptz NOT NULL,
+      cause text NOT NULL, reason text,
+      CONSTRAINT ck_closure_cause CHECK(cause IN (
+        'start_rejected','not_permitted','grant_lost','config_mismatch','spawn_failed','login_required',
+        'model_mismatch','timeout','output_invalid','outcome_unknown','worker_error','human_stop',
+        'waiting_cancelled','device_replaced','cleanup'))
+    );
     """)
     op.execute("""
     CREATE TABLE dispatch_turn (
@@ -889,7 +913,18 @@ def downgrade() -> None:
         op.drop_table(table)
     op.drop_table('request_item')
     op.drop_table('request_replay')
-    for table in ('dispatch_turn', 'occupancy', 'assignment', 'job', 'run_profile', 'run_step', 'run', 'snapshot'):
+    for table in (
+        'closure',
+        'launch',
+        'dispatch_turn',
+        'occupancy',
+        'assignment',
+        'job',
+        'run_profile',
+        'run_step',
+        'run',
+        'snapshot',
+    ):
         op.drop_table(table)
     for table in ('change', 'stream_head', 'round_profile', 'round_assignee', 'round_case', 'qa_round'):
         op.drop_table(table)

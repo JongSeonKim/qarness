@@ -262,7 +262,7 @@ x-closed-assignments:
   basis: qarness
   tasks.start: stale_dispatch. 저장된 허가도 돌려주지 않는다
   tasks.progress: stale_dispatch. 결과로 닫힌 배정이면 반영하지 않고 수락한다
-  tasks.result: 이미 수락한 것과 같은 결과면 같은 수락 응답, 그 밖에는 stale_dispatch
+  tasks.result: 이미 수락한 것과 같은 결과면 같은 수락 응답. 다른 결과는 결과로 닫힌 배정이면 result_conflict, 서버가 닫은 배정이면 stale_dispatch
   artifacts: stale_dispatch. 완료 직전에도 다시 확인한다. 결과로 닫힌 배정은 x-artifact-slots를 따른다
   tasks.reconcile: 서버가 닫은 배정은 resolved=true로 답한다
   termination_updates: 실제 종료 확인만 한 번 저장하고 termination_update_accepted와 resolved로 답한다. Run과 점유는 바꾸지 않는다
@@ -321,7 +321,7 @@ x-run-effects:
   basis: qarness
   start_granted: {run: running, occupancy: hold}
   succeeded_confirmed: {run: 업무 결과와 파일 대조 뒤 recorded, occupancy: release}
-  not_started: {run: aborted, occupancy: release, note: 기동 0회로 끝난 시도도 자동으로 다시 넣지 않는다}
+  not_started: {run: aborted, occupancy: release, note: 허가 전후와 사유에 관계없이 받는다. 기동 0회로 끝난 시도도 자동으로 다시 넣지 않는다}
   stopped_confirmed: {run: 파일 대조 뒤 aborted, occupancy: release}
   failed_confirmed: {run: 파일 대조 뒤 aborted, occupancy: release}
   unconfirmed: {run: 종료 미확인 유지, occupancy: hold}

@@ -1,40 +1,46 @@
 """Runs that depend on a person's PC, for the screens and for the end of a PC's registration.
 
-No run is allowed to start yet, so there is nothing to stop. Whatever ends a registration calls these in the same
-transaction, after the registrations are locked and before the stream head. A replacement calls the three rules, where
-``generation`` is the new PC's and they concern what earlier generations of the same owner hold. A disconnection and an
-account being disabled only withdraw what was not allowed to start.
+Whatever ends a registration calls these in the same transaction, after the registrations are locked and before the
+stream head. A replacement calls the three rules in order, where ``generation`` is the new PC's and they concern what
+earlier generations of the same owner hold. A disconnection and an account being disabled only withdraw what was not
+allowed to start: what was allowed to start keeps running on the PC, and keeps its slot until a replacement ends it.
 """
 
 from typing import TYPE_CHECKING
 
 from backend.app.execution.crud import runs as runs_crud
-from backend.app.execution.service import dispatch
+from backend.app.execution.service import dispatch, launches
 
 if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
     from backend.app.execution.service.dispatch import RunChange as RunChange
+    from backend.app.execution.service.launches import Changes as Changes
     from backend.database import AsyncSession
 
 
 async def pending_work(db: AsyncSession, owner_id: UUID) -> tuple[int, int]:
     """How many runs a replacement would stop, and how many it would hand over."""
-    return 0, await runs_crud.waiting_count(db, owner_id)
+    return await runs_crud.running_count(db, owner_id), await runs_crud.waiting_count(db, owner_id)
 
 
-async def stopped_by_generation(db: AsyncSession, owner_id: UUID) -> dict[int, int]:  # ruff:ignore[unused-async]
+async def stopped_by_generation(db: AsyncSession, owner_id: UUID) -> dict[int, int]:
     """How many runs were stopped on each generation of the owner's PC."""
-    return {}
+    return await launches.replaced_counts(db, owner_id)
 
 
-async def stop_started(db: AsyncSession, owner_id: UUID, *, generation: int, now: datetime) -> None:
-    """End the runs the previous PC was allowed to start; judged runs keep their verdict."""
+async def stop_started(db: AsyncSession, owner_id: UUID, *, generation: int, now: datetime) -> Changes:
+    """End the runs the previous PC was allowed to start; judged runs keep their verdict.
+
+    Returns what to signal at the stream head, together with what ``hand_over_unstarted`` returns.
+    """
+    return await launches.end_replaced(db, owner_id, before=generation, now=now)
 
 
 async def release_started_occupancy(db: AsyncSession, owner_id: UUID, *, generation: int, now: datetime) -> None:
-    """Free the server's slots still held for runs the previous PC started."""
+    """Close what the previous PC started or was refused, and free the slots still held for it."""
+    await launches.release_replaced(db, owner_id, before=generation, now=now)
 
 
 async def hand_over_unstarted(db: AsyncSession, owner_id: UUID, *, generation: int, now: datetime) -> list[RunChange]:

@@ -174,6 +174,8 @@ class DaemonSession(Base):
     compatible: Mapped[bool] = mapped_column(Boolean)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the PC first compared what it holds in this session; until then it is given no new work.
+    reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DaemonObservation(Base):

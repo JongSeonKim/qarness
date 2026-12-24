@@ -56,6 +56,27 @@ class Run(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Closure(Base):
+    """Why and when a run was ended without a verdict."""
+
+    __tablename__ = 'closure'
+    __table_args__ = (
+        CheckConstraint(
+            "cause IN ('start_rejected','not_permitted','grant_lost','config_mismatch','spawn_failed',"
+            "'login_required','model_mismatch','timeout','output_invalid','outcome_unknown','worker_error',"
+            "'human_stop','waiting_cancelled','device_replaced','cleanup')",
+            name='ck_closure_cause',
+        ),
+    )
+    run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
+    # The person who ended it; none when the PC or the server did.
+    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cause: Mapped[str] = mapped_column(Text)
+    # The sentence a person wrote when ending it; none when the PC or the server did.
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
 class RunStep(Base):
     __tablename__ = 'run_step'
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
