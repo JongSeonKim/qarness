@@ -156,6 +156,10 @@ class Assignments:
         self._tasks[task_id] = self._tasks[task_id] | changes
         self._save()
 
+    def set_files(self, task_id: str, files: dict[str, str]) -> None:
+        """Store the files still to send as base64 text so a restart keeps them."""
+        self.update(task_id, files=files)
+
     def drop(self, task_id: str) -> None:
         del self._tasks[task_id]
         self._save()

@@ -1,5 +1,6 @@
 """Control run loop for the mock daemon over WSS or HTTPS."""
 
+import base64
 import json
 import random
 import threading
@@ -55,6 +56,10 @@ class _Registration:
 
 class _TransientError(Exception):
     """A temporary transport or server condition that the run loop retries."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class _SilenceError(Exception):
@@ -244,6 +249,7 @@ class _Tasks:
     session_id: str
     paths: ProfilePaths
     assignments: Assignments
+    stop_event: threading.Event | None = None
 
     def reconcile_and_claim(self) -> None:
         answer = self._send('tasks.reconcile', self._keys())
@@ -361,7 +367,15 @@ class _Tasks:
             'applied_config_version': spec['config_version'],
             'output': outcome.output,
         }
-        self.assignments.update(task_id, state=outcome.state, seq=result['seq'], result=result)
+        files = {item.artifact_id: base64.b64encode(item.data).decode('ascii') for item in outcome.files}
+        changes: dict[str, object] = {'state': outcome.state, 'seq': result['seq'], 'result': result}
+        if files:
+            changes['files'] = files
+            if read_scene(self.paths) == 'file-missing':
+                ordered = self._ordered_artifacts(result, files)
+                if ordered:
+                    changes['missing_artifact'] = ordered[0]
+        self.assignments.update(task_id, **changes)
         self._report(task_id)
 
     def _send(self, op: str, body: dict[str, object], *, request_id: str | None = None) -> dict[str, object]:
@@ -391,9 +405,11 @@ class _Tasks:
         for task_id in self.assignments.ids():
             decision = recorded.get(task_id)
             task = self.assignments.task(task_id)
-            if decision is None or decision['accepted_result_seq'] is not None:
-                # The offer was withdrawn, or its end is already recorded.
+            if decision is None:
                 self.assignments.drop(task_id)
+            elif decision['accepted_result_seq'] is not None:
+                if not task.get('files') or self._upload_files(task_id):
+                    self.assignments.drop(task_id)
             elif 'result' in task:
                 self._report(task_id)
             elif task['state'] == 'start_pending':
@@ -482,7 +498,167 @@ class _Tasks:
         except _PermanentError as exc:
             if exc.code not in ('stale_dispatch', 'result_conflict'):
                 raise
-        self.assignments.drop(task_id)
+            self.assignments.drop(task_id)
+            return
+        if not self.assignments.task(task_id).get('files') or self._upload_files(task_id):
+            self.assignments.drop(task_id)
+
+    def _ordered_artifacts(self, result: dict[str, object], files: dict[str, str]) -> list[str]:
+        output = result.get('output')
+        steps = output.get('steps') if isinstance(output, dict) else None
+        ordered: list[str] = []
+        if isinstance(steps, list):
+            for step in steps:
+                ids = step.get('artifact_ids') if isinstance(step, dict) else None
+                if not isinstance(ids, list):
+                    continue
+                for artifact_id in ids:
+                    if isinstance(artifact_id, str) and artifact_id in files and artifact_id not in ordered:
+                        ordered.append(artifact_id)
+        for artifact_id in files:
+            if artifact_id not in ordered:
+                ordered.append(artifact_id)
+        return ordered
+
+    def _upload_files(self, task_id: str) -> bool:
+        """Upload the stored files in result order, keeping what is left in the profile state."""
+        task = self.assignments.task(task_id)
+        files = task.get('files')
+        if not isinstance(files, dict):
+            return True
+        remaining = {str(key): str(value) for key, value in files.items()}
+        missing = task.get('missing_artifact')
+        for artifact_id in self._ordered_artifacts(task['result'], remaining):
+            if artifact_id not in remaining:
+                continue
+            if artifact_id == missing:
+                if not self._fail_artifact(task_id, artifact_id):
+                    return False
+            else:
+                data = base64.b64decode(remaining[artifact_id])
+                if not self._upload_artifact(task_id, artifact_id, data, task):
+                    return False
+            remaining.pop(artifact_id, None)
+            self.assignments.set_files(task_id, remaining)
+        return True
+
+    def _fail_artifact(self, task_id: str, artifact_id: str) -> bool:
+        task = self.assignments.task(task_id)
+        body = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'artifact_id': artifact_id,
+            'reason': 'file_missing',
+        }
+        try:
+            self._send('artifacts.fail', body)
+        except _PermanentError as exc:
+            if exc.code != 'stale_dispatch':
+                raise
+        return True
+
+    def _artifact_state(self, task_id: str, artifact_id: str) -> str | None:
+        task = self.assignments.task(task_id)
+        body = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'artifact_id': artifact_id,
+        }
+        try:
+            answer = self._send('artifacts.status', body)
+        except _PermanentError:
+            return None
+        state = answer.get('state')
+        return state if isinstance(state, str) else None
+
+    def _wait_finish_retry(self, attempt: int) -> bool:
+        delays = constants.FINISH_RETRY_SECONDS
+        delay = delays[min(attempt, len(delays) - 1)]
+        if self.stop_event is not None:
+            return not self.stop_event.wait(float(delay))
+        time.sleep(float(delay))
+        return True
+
+    def _upload_artifact(  # ruff:ignore[complex-structure]
+        self, task_id: str, artifact_id: str, data: bytes, task: dict[str, Any]
+    ) -> bool:
+        """Upload one file in chunks, cutting once at the second chunk in the upload-cut scene."""
+        base = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'artifact_id': artifact_id,
+        }
+        chunks = [
+            data[index : index + constants.UPLOAD_CHUNK_BYTES]
+            for index in range(0, len(data), constants.UPLOAD_CHUNK_BYTES)
+        ]
+        for _round in range(3):
+            upload_id = f'U{uuid4().hex[:16]}'
+            begin_body = base | {'upload_id': upload_id, 'size_bytes': len(data)}
+            try:
+                answer = self._send('artifacts.begin', begin_body)
+            except _PermanentError as exc:
+                if exc.code in ('stale_dispatch', 'artifact_not_declared'):
+                    return True
+                if exc.code != 'conflict':
+                    raise
+                if self._artifact_state(task_id, artifact_id) in ('complete', 'failed'):
+                    return True
+                continue
+            if answer.get('state') in ('complete', 'failed'):
+                return True
+            if answer.get('state') != 'uploading':
+                raise _PermanentError('invalid_response', 'the controller begin response has no upload state')
+            try:
+                for index, chunk in enumerate(chunks):
+                    if (
+                        index == 1
+                        and read_scene(self.paths) == 'upload-cut'
+                        and not self.assignments.task(task_id).get('cut_done')
+                    ):
+                        self.assignments.update(task_id, cut_done=True)
+                        raise _TransientError('upload cut')
+                    chunk_body = base | {
+                        'upload_id': upload_id,
+                        'index': index,
+                        'data_base64': base64.b64encode(chunk).decode('ascii'),
+                    }
+                    self._send('artifacts.chunk', chunk_body)
+            except _PermanentError as exc:
+                if exc.code == 'stale_dispatch':
+                    return True
+                if exc.code == 'conflict':
+                    continue
+                raise
+            finish_body = base | {'upload_id': upload_id}
+            finish_request = _new_request_id('artifacts.finish')
+            retry = 0
+            while True:
+                try:
+                    finished = self._send('artifacts.finish', finish_body, request_id=finish_request)
+                except _TransientError as exc:
+                    if exc.code != 'unavailable':
+                        raise
+                    if not self._wait_finish_retry(retry):
+                        return False
+                    retry += 1
+                    continue
+                except _PermanentError as exc:
+                    if exc.code == 'stale_dispatch':
+                        return True
+                    if exc.code == 'conflict':
+                        if self._artifact_state(task_id, artifact_id) in ('complete', 'failed'):
+                            return True
+                        break
+                    raise
+                state = finished.get('state')
+                if state in ('complete', 'failed'):
+                    return True
+                raise _PermanentError('invalid_response', 'the controller finish response has no settled state')
+        raise _PermanentError('conflict', 'conflict: the upload round could not be kept')
 
 
 def _negotiate(
@@ -605,7 +781,7 @@ def _run_session(
 ) -> None:
     session_id = _negotiate(request, registration, paths)
     heartbeat_seq = 0
-    tasks = _Tasks(request, registration, session_id, paths, assignments)
+    tasks = _Tasks(request, registration, session_id, paths, assignments, stop_event)
 
     def heartbeat() -> None:
         nonlocal heartbeat_seq

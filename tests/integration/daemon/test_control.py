@@ -149,7 +149,7 @@ async def test_browser_registration_example_reaches_first_hello_on_both_transpor
         assert body['protocol_version'] == 1
         assert body['compatible'] is True
         assert body['reason'] is None
-        assert body['capabilities'] == ['exec']
+        assert body['capabilities'] == ['exec', 'artifacts']
         assert body['server_time'] == '2026-12-23T01:00:22.000Z'
         session_id = body['session_id']
         assert isinstance(session_id, str) and session_id
@@ -176,7 +176,7 @@ async def test_browser_registration_example_reaches_first_hello_on_both_transpor
         session = await db.get_one(DaemonSession, (administrator, 8))
         assert session.session_id == session_id
         assert session.daemon_version == '0.1.0+mock'
-        assert session.capabilities == ['exec']
+        assert session.capabilities == ['exec', 'artifacts']
         assert session.compatible is True
         assert session.started_at == datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
         # Leaving the WebSocket block closes it normally; HTTPS has nothing to close.
@@ -245,7 +245,9 @@ async def test_hello_protocol_mismatch_and_unimplemented_operations(
             assert registration.update_reason == 'protocol'
             assert registration.first_hello_at is None
 
-        _, success = await control.send(_hello_payload('registration-browser.json', 'hello', session_id=None))
+        only_exec = _hello_payload('registration-browser.json', 'hello', session_id=None)
+        only_exec['body']['capabilities'] = ['exec']
+        _, success = await control.send(only_exec)
         session_id = success['body']['session_id']
         async with isolated_db() as db:
             assert (await db.get_one(DaemonRegistration, (administrator, 8))).update_reason is None
@@ -695,7 +697,7 @@ async def test_pairing_progress_requires_update_without_exec_capability(
         assert response['ok'] is True
         assert response['body']['compatible'] is False
         assert response['body']['reason'] == 'capability_missing'
-        assert response['body']['capabilities'] == ['exec']
+        assert response['body']['capabilities'] == ['exec', 'artifacts']
 
     async with isolated_db() as db:
         registration = await db.get_one(DaemonRegistration, (administrator, 8))

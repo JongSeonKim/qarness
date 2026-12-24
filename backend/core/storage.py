@@ -37,7 +37,7 @@ def evidence_failure_reason(
     return 'unreadable'
 
 
-def create_evidence_client(config: Settings) -> S3Client | None:
+def _create_client(config: Settings, *, read_timeout: int) -> S3Client | None:
     # Supply explicit credentials so startup never probes a local credential chain or instance metadata.
     key, secret = config.S3_ACCESS_KEY_ID, config.S3_SECRET_ACCESS_KEY
     if not key or not secret:
@@ -48,8 +48,24 @@ def create_evidence_client(config: Settings) -> S3Client | None:
         region_name=config.S3_REGION,
         aws_access_key_id=key.get_secret_value(),
         aws_secret_access_key=secret.get_secret_value(),
-        config=Config(connect_timeout=1, read_timeout=2, retries={'total_max_attempts': 1}),
+        config=Config(connect_timeout=1, read_timeout=read_timeout, retries={'total_max_attempts': 1}),
     )
+
+
+def create_evidence_client(config: Settings) -> S3Client | None:
+    return _create_client(config, read_timeout=2)
+
+
+def create_upload_client(config: Settings) -> S3Client | None:
+    return _create_client(config, read_timeout=5)
+
+
+def put_object(storage: S3Client, bucket: str, key: str, data: bytes) -> None:
+    storage.put_object(Bucket=bucket, Key=key, Body=data)
+
+
+def delete_object(storage: S3Client, bucket: str, key: str) -> None:
+    storage.delete_object(Bucket=bucket, Key=key)
 
 
 def _check_evidence_marker(storage: S3Client, bucket: str, instance_id: str) -> None:

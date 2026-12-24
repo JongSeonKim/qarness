@@ -5,7 +5,7 @@
     "1.1",
     "1.2"
   ],
-  "contract_version": "1.6.0",
+  "contract_version": "1.7.0",
   "samples": {
     "session_id": "S1",
     "next_session_id": "S2"

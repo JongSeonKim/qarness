@@ -27,6 +27,7 @@ from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
 from backend.core.audit_cursor import AuditCursorSettings
 from backend.core.conf import settings
+from backend.core.evidence_uploads import EvidenceUploads
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
 from backend.core.system_checks import SystemContext
@@ -57,6 +58,7 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     """Run controller probes during the application lifespan and close the database pool at shutdown."""
     from backend.database.db import async_db_session, async_engine
 
+    app.state.evidence_uploads.reset()
     task = asyncio.create_task(app.state.run_system_checks())
     view_task = asyncio.create_task(
         environment.watch_views(async_db_session, review_dispatch_enabled=app.state.review_dispatch_enabled)
@@ -86,10 +88,20 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
                     await worker
         if app.state.evidence_client is not None:
             app.state.evidence_client.close()
+        if (
+            app.state.evidence_upload_client is not None
+            and app.state.evidence_upload_client is not app.state.evidence_client
+        ):
+            app.state.evidence_upload_client.close()
         await async_engine.dispose()
 
 
-def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
+def register_app(
+    *,
+    evidence_client: S3Client | None = None,
+    upload_client: S3Client | None = None,
+    uploads: EvidenceUploads | None = None,
+) -> FastAPI:
     """Register FastAPI application"""
     app = FastAPI(
         title=settings.FASTAPI_TITLE,
@@ -110,7 +122,7 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
         except Exception:
             # Keep public liveness and help available when the storage adapter cannot initialize.
             evidence_client = None
-    configure_app_state(app, evidence_client=evidence_client)
+    configure_app_state(app, evidence_client=evidence_client, upload_client=upload_client, uploads=uploads)
     register_router(app)
     register_middleware(app)
     register_page(app)
@@ -119,7 +131,13 @@ def register_app(*, evidence_client: S3Client | None = None) -> FastAPI:
     return app
 
 
-def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> None:
+def configure_app_state(
+    app: FastAPI,
+    *,
+    evidence_client: S3Client | None,
+    upload_client: S3Client | None = None,
+    uploads: EvidenceUploads | None = None,
+) -> None:
     """Bind application services and state to the current configuration."""
     from backend.database.db import async_db_session
 
@@ -129,6 +147,16 @@ def configure_app_state(app: FastAPI, *, evidence_client: S3Client | None) -> No
     )
     app.state.install_guide = install_guide.parse_install_guide(settings.INSTALL_GUIDE_URL)
     app.state.evidence_client = evidence_client
+    if upload_client is None:
+        try:
+            upload_client = storage.create_upload_client(settings)
+        except Exception:
+            upload_client = None
+    app.state.evidence_upload_client = upload_client
+    app.state.evidence_bucket = settings.S3_BUCKET
+    store = uploads if uploads is not None else EvidenceUploads.for_settings(settings)
+    store.reset()
+    app.state.evidence_uploads = store
     app.state.read_entry_state = partial(entry_gate.read_entry_state, check_storage=check_storage)
     checks = system_checks.SystemChecks()
     signing_key = settings.JWT_SIGNING_KEY

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
+from backend.app.execution.domain import evidence
 from backend.app.execution.domain.job_spec import EVIDENCE_KINDS
 
 if TYPE_CHECKING:
@@ -17,6 +18,7 @@ FILES_PENDING = ('declared', 'uploading')
 
 # The causes a PC may give for work that ran. Every other reason it gives is a worker error.
 _RAN_CAUSES = frozenset({'login_required', 'model_mismatch', 'timeout', 'output_invalid', 'outcome_unknown'})
+KNOWN_RAN_CAUSES = _RAN_CAUSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,3 +88,55 @@ def abort_cause(state: str, reason: str | None, *, foreign: bool, mismatched: bo
     if state == 'timed_out':
         return 'timeout'
     return reason if reason is not None and reason in _RAN_CAUSES else 'worker_error'
+
+
+@dataclass(frozen=True, slots=True)
+class Judgment:
+    """What an end report says when its files, if any, are all settled."""
+
+    verdict: Verdict | None = None
+    verdict_reason: str | None = None
+    cause: str | None = None
+
+
+def usable_output(*, producer: str, assigned_provider: str, valid_output: bool) -> bool:
+    """Whether the report's output is the assigned provider's valid result."""
+    return valid_output and producer in (assigned_provider, 'daemon')
+
+
+def judge(
+    *,
+    stop_requested: bool,
+    producer: str,
+    assigned_provider: str,
+    observed_model: str | None,
+    requested_model: str,
+    state: str,
+    reason: str | None,
+    valid_output: bool,
+    verdict: Verdict | None,
+    summary: str,
+) -> Judgment:
+    """The verdict or the reason work that ran ends without one, in the contract's order."""
+    foreign = producer not in (assigned_provider, 'daemon')
+    other_model = (
+        not foreign
+        and observed_model is not None
+        and evidence.mask_text(observed_model) != evidence.mask_text(requested_model)
+    )
+    usable = usable_output(producer=producer, assigned_provider=assigned_provider, valid_output=valid_output)
+    if stop_requested:
+        return Judgment(cause='human_stop')
+    if foreign:
+        return Judgment(cause='output_invalid')
+    if other_model:
+        return Judgment(cause='model_mismatch')
+    if state == 'succeeded' and usable:
+        return Judgment(verdict=verdict, verdict_reason=summary)
+    if state == 'succeeded':
+        return Judgment(cause='output_invalid')
+    if state == 'timed_out':
+        return Judgment(cause='timeout')
+    if reason is not None and reason in KNOWN_RAN_CAUSES:
+        return Judgment(cause=reason)
+    return Judgment(cause='worker_error')

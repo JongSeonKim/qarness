@@ -5,7 +5,7 @@
     "2.3",
     "2.4"
   ],
-  "contract_version": "1.6.0",
+  "contract_version": "1.7.0",
   "samples": {
     "account_ref": "U1",
     "session_id": "S1"
@@ -359,7 +359,7 @@
           "dispatch_gen": 1,
           "artifact_id": "s1-1",
           "upload_id": "UP1",
-          "size_bytes": 8
+          "size_bytes": 67
         }
       },
       "response": {
@@ -396,7 +396,7 @@
           "artifact_id": "s1-1",
           "upload_id": "UP1",
           "index": 0,
-          "data_base64": "bW9jay1wbmc="
+          "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
         }
       },
       "response": {
@@ -467,7 +467,7 @@
           "dispatch_gen": 1,
           "artifact_id": "s2-1",
           "upload_id": "UP2",
-          "size_bytes": 8
+          "size_bytes": 67
         }
       },
       "response": {
@@ -504,7 +504,7 @@
           "artifact_id": "s2-1",
           "upload_id": "UP2",
           "index": 0,
-          "data_base64": "bW9jay1wbmc="
+          "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg=="
         }
       },
       "response": {

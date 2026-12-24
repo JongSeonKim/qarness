@@ -462,7 +462,7 @@ async def test_the_one_text_of_a_step_is_shown_on_one_side(
 
 
 @pytest.mark.parametrize(('status', 'received', 'outcomes', 'files', 'expected'), _TABLES['result_views'])
-async def test_a_run_shows_of_its_result_what_the_table_says(
+async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[complex-structure]
     person: Person,
     project: UUID,
     isolated_db: Factory,
@@ -496,10 +496,15 @@ async def test_a_run_shows_of_its_result_what_the_table_says(
         # Files are not received yet, so their states and the end that follows them are written as they will be.
         async with isolated_db.begin() as db:
             for artifact_id, state in listed.items():
+                values = {'state': state}
+                if state == 'registered':
+                    values['size'] = 1
+                elif state in ('quarantined', 'missing'):
+                    values['reason'] = 'file_missing'
                 await db.execute(
                     update(result_model.Artifact)
                     .where(result_model.Artifact.artifact_id == artifact_id)
-                    .values(state=state)
+                    .values(**values)
                 )
             if files and status == 'recorded':
                 await db.execute(
