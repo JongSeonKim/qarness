@@ -62,9 +62,9 @@ const resultTitles = {
 
 function ConfirmDescription({ intent: { action, user, rejection } }: { intent: ConfirmIntent }) {
   return (
-    <DialogDescription asChild>
+    <DialogDescription asChild className="text-foreground">
       <div className="flex flex-col gap-4">
-        <p className="text-foreground break-words">
+        <p>
           <span className="font-bold break-all">{user.email}</span>
           {' · '}
           {roleLabel(user.role)}
@@ -382,6 +382,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                 copyLabel="임시 암호 복사"
                 copiedMessage="임시 암호를 복사했습니다."
                 copyErrorMessage="임시 암호를 선택해 직접 복사하세요."
+                afterCopy={<p className="text-muted-foreground text-xs leading-4">잃어버리면 암호를 재설정하세요.</p>}
               >
                 <div className="flex flex-col gap-2">
                   <p className="text-sm leading-5 break-all">{intent.email}</p>
@@ -465,7 +466,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   </DialogTitle>
                 </DialogHeader>
                 <form onSubmit={submit}>
-                  <DialogBody>
+                  <DialogBody className="[overflow-wrap:anywhere] break-keep">
                     <ConfirmDescription intent={intent} />
                     {(rejection === 'changed' || rejection === 'targetDisabled') && (
                       <p
@@ -485,7 +486,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     pending={pending}
                     pendingRef={pendingRef}
                     label={final ? undefined : confirmMeta[intent.action].submit}
-                    destructive={intent.action === 'disable'}
+                    destructive={intent.action !== 'reactivate'}
                     disabled={rejection === 'targetDisabled'}
                   />
                 </form>
