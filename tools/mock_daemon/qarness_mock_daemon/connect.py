@@ -9,7 +9,6 @@ import webbrowser
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from dataclasses import replace as with_fields
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -531,5 +530,5 @@ def connect(
                 )
             # Closing the screen that found no registration reads like any other cancellation.
             if resume and result.outcome == 'cancelled':
-                return with_fields(result, hint=_CANCELLED_RESUME_HINT)
+                return ConnectResult(outcome='cancelled', hint=_CANCELLED_RESUME_HINT)
             return result

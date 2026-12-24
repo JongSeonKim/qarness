@@ -32,7 +32,7 @@ async def prepare_registration(
         body = parse_prepare(await request.body())
     except InvalidMessageError:
         return plain_error('invalid_request', status=400, retryable=False)
-    # A missing or unusable credential changes nothing about the answer; it only decides what S12 asks.
+    # A missing or unusable credential changes nothing about the answer; it only decides whether the web asks.
     credential = bearer_token(request.headers.get('authorization'))
     outcome = await registration_service.prepare(factory, body, ip, credential=credential)
     if isinstance(outcome, Refusal):
