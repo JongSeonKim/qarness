@@ -35,6 +35,7 @@ SCENES = (
     'late',
     'silent',
     'claim-lost',
+    'grant-lost',
 )
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'

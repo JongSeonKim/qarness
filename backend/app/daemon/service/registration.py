@@ -125,12 +125,13 @@ async def exchange(
 
 async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> None:
     owner_id, generation, now = issued.owner_id, issued.device_epoch, issued.exchanged_at
-    await execution_work.stop_started(db, owner_id, generation=generation, now=now)
+    stopped = await execution_work.stop_started(db, owner_id, generation=generation, now=now)
     await execution_work.release_started_occupancy(db, owner_id, generation=generation, now=now)
     returned = await execution_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
     await review_work.stop_started(db, owner_id, generation=generation, now=now)
     await review_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
-    await task_claims.signal_runs(db, returned, now)
+    stopped.runs.extend(returned)
+    await task_claims.signal(db, stopped, now)
 
 
 async def start_device(

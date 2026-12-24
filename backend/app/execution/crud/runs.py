@@ -62,6 +62,11 @@ async def waiting_count(db: AsyncSession, requester_id: UUID) -> int:
     return await db.scalar(query) or 0
 
 
+async def running_count(db: AsyncSession, requester_id: UUID) -> int:
+    query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == 'running')
+    return await db.scalar(query) or 0
+
+
 async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles: tuple[str, ...]) -> bool:
     """Whether a run that has not ended froze a profile of this provider for one of these roles."""
     found = await db.scalar(

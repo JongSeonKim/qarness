@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment, task_claims
+from backend.app.console.service import environment, task_claims, task_launches
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
@@ -12,12 +12,16 @@ from backend.app.daemon.schema.control import (
     HelloBody,
     ParsedControlRequest,
     RawControlEnvelope,
+    ReconcileBody,
+    ResultBody,
+    StartBody,
     control_body_hash,
     is_token,
     parse_control_envelope,
     protocol_version_supported,
     validate_control_request,
 )
+from backend.app.execution.service import launches as execution_launches
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.daemon import Refusal
 from backend.common.daemon_contract import SERVER_CAPABILITIES, SUPPORTED_PROTOCOL_VERSION, format_contract_time
@@ -38,6 +42,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
+    from backend.app.user.service.daemon import LockedControlCredential
     from backend.common.recent_requests import RecentRequests
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
@@ -58,11 +63,12 @@ _RETRYABLE = {
     'unavailable': True,
     'rate_limited': True,
 }
-_TASK_KEY_OPERATIONS = frozenset({
-    'tasks.start',
+# What names an offer the server acts on for the PC, and so must be serialized with everything done for the person.
+_LOCKED_OPERATIONS = frozenset({'tasks.claim', 'tasks.start', 'tasks.reconcile', 'tasks.result'})
+# Nothing of these is received yet, so no offer they name is open to them.
+_UNSERVED_OPERATIONS = frozenset({
     'tasks.cancel',
     'tasks.progress',
-    'tasks.result',
     'artifacts.begin',
     'artifacts.chunk',
     'artifacts.finish',
@@ -363,7 +369,7 @@ async def _admit(
         return _error_reply(envelope, 'stale_session', session_id=request.session_id)
     if request.op.startswith('artifacts.') and 'artifacts' not in session.capabilities:
         return _error_reply(envelope, 'capability_missing', session_id=request.session_id)
-    if request.op in _TASK_KEY_OPERATIONS:
+    if request.op in _UNSERVED_OPERATIONS:
         return _error_reply(envelope, 'stale_dispatch', session_id=request.session_id)
     digest = control_body_hash(envelope.raw['body'])
     if memory.conflict(request.session_id, request.request_id, digest):
@@ -386,8 +392,8 @@ async def _handle_operation(
     request = _validated_request(envelope)
     if request is None:
         return _error_reply(envelope, 'invalid_request', session_id=session_id)
-    if request.op == 'tasks.claim':
-        return await _handle_claim(
+    if request.op in _LOCKED_OPERATIONS:
+        return await _handle_task(
             db,
             envelope=envelope,
             token=token,
@@ -412,12 +418,10 @@ async def _handle_operation(
             heartbeat=heartbeat,
             review_dispatch_enabled=review_dispatch_enabled,
         )
-    if request.op == 'tasks.reconcile':
-        return _ok_reply(envelope, {'decisions': [], 'missing': []}, session_id=request.session_id)
     return _error_reply(envelope, 'invalid_request', session_id=request.session_id)
 
 
-async def _handle_claim(
+async def _handle_task(
     db: AsyncSession,
     *,
     envelope: RawControlEnvelope,
@@ -427,7 +431,8 @@ async def _handle_claim(
     review_dispatch_enabled: bool,
     person_tc_limit: int,
 ) -> ControlOutcome:
-    # Assigning is serialized with everything else done for the person, so the locks come before any check.
+    # What is done with offers is serialized with everything else done for the person, so the locks come before any
+    # check.
     locked = await user_daemon.lock_control_credential(
         db, token=token, device_id=envelope.device_id, device_epoch=envelope.device_epoch
     )
@@ -440,26 +445,54 @@ async def _handle_claim(
     )
     if isinstance(admitted, ControlReply):
         return admitted
-    claim = request.body
-    assert isinstance(claim, ClaimBody)
+    body = request.body
+    if isinstance(body, ClaimBody):
+        return await _handle_claim(
+            db,
+            envelope=envelope,
+            locked=locked,
+            session=admitted,
+            claim=body,
+            review_dispatch_enabled=review_dispatch_enabled,
+            person_tc_limit=person_tc_limit,
+        )
+    if isinstance(body, StartBody):
+        return await _handle_start(db, envelope=envelope, locked=locked, session=admitted, start=body)
+    if isinstance(body, ReconcileBody):
+        return await _handle_reconcile(db, envelope=envelope, locked=locked, session=admitted, held=body)
+    assert isinstance(body, ResultBody)
+    return await _handle_result(db, envelope=envelope, locked=locked, session=admitted, result=body)
+
+
+async def _handle_claim(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    locked: LockedControlCredential,
+    session: user_daemon.SessionSnapshot,
+    claim: ClaimBody,
+    review_dispatch_enabled: bool,
+    person_tc_limit: int,
+) -> ControlOutcome:
     offer = None
     # A session that negotiated no execution is kept only to compare what the PC holds.
-    if 'exec' in admitted.capabilities:
+    if 'exec' in session.capabilities:
         offer = await task_claims.claim(
             db,
             locked.owner_id,
             locked.epoch,
-            limit=claim.limit,
+            # Nothing new is given before the PC has compared what it holds.
+            limit=claim.limit if session.reconciled else 0,
             held=claim.held_task_ids,
             person_limit=person_tc_limit,
             review_dispatch_enabled=review_dispatch_enabled,
             now=locked.now,
         )
-    # Only work that was allowed to start is ever reported missing, and none is allowed to start yet.
-    return _ok_reply(envelope, _claim_result(offer), session_id=request.session_id)
+    missing = await task_launches.started_elsewhere(db, locked.owner_id, locked.epoch, held_ids=claim.held_task_ids)
+    return _ok_reply(envelope, _claim_result(offer, missing), session_id=session.session_id)
 
 
-def _claim_result(offer: task_claims.Offer | None) -> dict[str, object]:
+def _claim_result(offer: task_claims.Offer | None, missing: list[task_launches.Missing]) -> dict[str, object]:
     assignments: list[dict[str, object]] = []
     if offer is not None:
         assignments.append({
@@ -468,7 +501,110 @@ def _claim_result(offer: task_claims.Offer | None) -> dict[str, object]:
             'dispatch_gen': offer.assignment_no,
             'job_spec': offer.spec,
         })
-    return {'assignments': assignments, 'missing': []}
+    return {'assignments': assignments, 'missing': [_missing_task(item) for item in missing]}
+
+
+def _missing_task(item: task_launches.Missing) -> dict[str, object]:
+    return {
+        'task_id': str(item.key.job_id),
+        'attempt_id': str(item.key.attempt_id),
+        'dispatch_gen': item.key.assignment_no,
+        'start_decision': item.start_decision,
+    }
+
+
+async def _handle_start(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    locked: LockedControlCredential,
+    session: user_daemon.SessionSnapshot,
+    start: StartBody,
+) -> ControlOutcome:
+    outcome = await task_launches.start(
+        db,
+        locked.owner_id,
+        locked.epoch,
+        (start.task_id, start.attempt_id, start.dispatch_gen),
+        request_id=envelope.request_id,
+        fingerprint=start.spec_fingerprint,
+        capable='exec' in session.capabilities,
+        now=locked.now,
+    )
+    if outcome in ('stale_dispatch', 'spec_conflict'):
+        return _error_reply(envelope, outcome, session_id=session.session_id)
+    body: dict[str, object] = {'granted': True} if outcome == 'granted' else {'granted': False, 'reason': outcome}
+    return _ok_reply(envelope, body, session_id=session.session_id)
+
+
+async def _handle_reconcile(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    locked: LockedControlCredential,
+    session: user_daemon.SessionSnapshot,
+    held: ReconcileBody,
+) -> ControlOutcome:
+    decisions, missing = await task_launches.reconcile(
+        db,
+        locked.owner_id,
+        locked.epoch,
+        [(task.task_id, task.attempt_id, task.dispatch_gen) for task in held.held],
+        held_ids=held.held_task_ids,
+    )
+    await user_daemon.mark_reconciled(db, locked.owner_id, locked.epoch, now=locked.now)
+    body: dict[str, object] = {
+        'decisions': [
+            {
+                'task_id': str(item.key.job_id),
+                'attempt_id': str(item.key.attempt_id),
+                'dispatch_gen': item.key.assignment_no,
+                'start_request_id': item.start_request_id,
+                'start_decision': item.start_decision,
+                # No run can be cancelled yet.
+                'cancel_requested': False,
+                'accepted_result_seq': item.accepted_result_seq,
+            }
+            for item in decisions
+        ],
+        'missing': [_missing_task(item) for item in missing],
+    }
+    return _ok_reply(envelope, body, session_id=session.session_id)
+
+
+async def _handle_result(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    locked: LockedControlCredential,
+    session: user_daemon.SessionSnapshot,
+    result: ResultBody,
+) -> ControlOutcome:
+    body_raw = envelope.raw['body']
+    outcome = await task_launches.end_unstarted(
+        db,
+        locked.owner_id,
+        locked.epoch,
+        (result.task_id, result.attempt_id, result.dispatch_gen),
+        execution_launches.EndReport(
+            state=result.state,
+            termination=result.termination,
+            reason=result.reason,
+            seq=result.seq,
+            digest=control_body_hash(body_raw),
+            body=body_raw,
+        ),
+        now=locked.now,
+    )
+    if outcome != 'accepted':
+        return _error_reply(envelope, outcome, session_id=session.session_id)
+    accepted: dict[str, object] = {
+        'task_id': result.task_id,
+        'attempt_id': result.attempt_id,
+        'dispatch_gen': result.dispatch_gen,
+        'seq': result.seq,
+    }
+    return _ok_reply(envelope, accepted, session_id=session.session_id)
 
 
 async def _handle_heartbeat(

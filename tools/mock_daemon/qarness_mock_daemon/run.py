@@ -30,6 +30,7 @@ from qarness_mock_daemon.state import (
     load_state,
     profile_paths,
     read_scene,
+    spec_fingerprint,
     write_state,
 )
 
@@ -160,6 +161,10 @@ def _sample_time(scene: str) -> str:
     return format_contract_time(datetime.now(UTC) - age)
 
 
+def _new_request_id(op: str) -> str:
+    return f'{op}:{uuid4().hex}'
+
+
 def _request_payload(
     *,
     op: str,
@@ -167,11 +172,12 @@ def _request_payload(
     registration: _Registration,
     session_id: str | None,
     protocol_version: int,
+    request_id: str | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         'protocol_version': protocol_version,
         'op': op,
-        'request_id': f'{op}:{uuid4().hex}',
+        'request_id': request_id or _new_request_id(op),
         'device_id': registration.device_id,
         'device_epoch': registration.device_epoch,
         'body': body,
@@ -227,48 +233,148 @@ def _perform(
     return _interpret(response)
 
 
-def _send(
-    request: Callable[[dict[str, object]], dict[str, object]],
-    registration: _Registration,
-    session_id: str,
-    op: str,
-    body: dict[str, object],
-) -> dict[str, object]:
-    payload = _request_payload(
-        op=op,
-        body=body,
-        registration=registration,
-        session_id=session_id,
-        protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
-    )
-    return _perform(request, payload)
+@dataclass(frozen=True, slots=True)
+class _Tasks:
+    """The task requests of one session, about the work the daemon holds."""
 
+    request: Callable[[dict[str, object]], dict[str, object]]
+    registration: _Registration
+    session_id: str
+    paths: ProfilePaths
+    assignments: Assignments
 
-def _reconcile_and_claim(
-    request: Callable[[dict[str, object]], dict[str, object]],
-    registration: _Registration,
-    session_id: str,
-    paths: ProfilePaths,
-    assignments: Assignments,
-) -> None:
-    held = assignments.held()
-    keys: dict[str, object] = {'held_task_ids': [task['task_id'] for task in held], 'held': held}
-    _send(request, registration, session_id, 'tasks.reconcile', keys)
-    # It cannot ask to start yet, so it takes no further work while it holds one.
-    limit = 0 if held else 1
-    result = _send(request, registration, session_id, 'tasks.claim', {'limit': limit} | keys)
-    if limit and read_scene(paths) == 'claim-lost':
-        # Throw the answer away and ask for what was assigned without asking for new work.
-        result = _send(request, registration, session_id, 'tasks.claim', {'limit': 0} | keys)
-    offered = result.get('assignments')
-    if not isinstance(offered, list):
-        raise _PermanentError('invalid_response', 'the controller claim response has no assignments')
-    for assignment in offered:
-        if not isinstance(assignment, dict) or not {'task_id', 'attempt_id', 'dispatch_gen', 'job_spec'} <= set(
-            assignment
+    def reconcile_and_claim(self) -> None:
+        answer = self._send('tasks.reconcile', self._keys())
+        self._follow(answer)
+        keys = self._keys()
+        # Nothing it may start is executed yet, so it takes no further work while it holds a task.
+        limit = 0 if keys['held'] else 1
+        result = self._send('tasks.claim', {'limit': limit} | keys)
+        if limit and read_scene(self.paths) == 'claim-lost':
+            # Throw the answer away and ask for what was assigned without asking for new work.
+            result = self._send('tasks.claim', {'limit': 0} | keys)
+        offered = result.get('assignments')
+        if not isinstance(offered, list):
+            raise _PermanentError('invalid_response', 'the controller claim response has no assignments')
+        for assignment in offered:
+            if not isinstance(assignment, dict) or not {'task_id', 'attempt_id', 'dispatch_gen', 'job_spec'} <= set(
+                assignment
+            ):
+                raise _PermanentError('invalid_response', 'the controller claim response has an invalid assignment')
+            self.assignments.keep(assignment)
+        for task_id in self.assignments.ids():
+            if self.assignments.task(task_id)['state'] == 'waiting':
+                self._ask_to_start(task_id)
+
+    def _send(self, op: str, body: dict[str, object], *, request_id: str | None = None) -> dict[str, object]:
+        payload = _request_payload(
+            op=op,
+            body=body,
+            registration=self.registration,
+            session_id=self.session_id,
+            protocol_version=constants.SUPPORTED_PROTOCOL_VERSION,
+            request_id=request_id,
+        )
+        return _perform(self.request, payload)
+
+    def _keys(self) -> dict[str, object]:
+        held = self.assignments.held()
+        return {'held_task_ids': [task['task_id'] for task in held], 'held': held}
+
+    def _follow(self, answer: dict[str, object]) -> None:
+        """Act on what the controller recorded about each task the daemon holds."""
+        decisions = answer.get('decisions')
+        if not isinstance(decisions, list) or not all(
+            isinstance(item, dict) and {'task_id', 'start_decision', 'accepted_result_seq'} <= set(item)
+            for item in decisions
         ):
-            raise _PermanentError('invalid_response', 'the controller claim response has an invalid assignment')
-        assignments.keep(assignment)
+            raise _PermanentError('invalid_response', 'the controller reconcile response has invalid decisions')
+        recorded = {item['task_id']: item for item in decisions}
+        for task_id in self.assignments.ids():
+            decision = recorded.get(task_id)
+            task = self.assignments.task(task_id)
+            if decision is None or decision['accepted_result_seq'] is not None:
+                # The offer was withdrawn, or its end is already recorded.
+                self.assignments.drop(task_id)
+            elif 'result' in task:
+                self._report(task_id)
+            elif task['state'] == 'start_pending':
+                if decision['start_decision'] == 'granted':
+                    # The grant never arrived, so nothing was started.
+                    self._end_unstarted(task_id, state='failed', reason='grant_lost')
+                else:
+                    # The same request is decided now if it was not seen, and gets the same reason if refused.
+                    self._ask_to_start(task_id)
+
+    def _ask_to_start(self, task_id: str) -> None:
+        task = self.assignments.task(task_id)
+        first = task['state'] == 'waiting'
+        if first:
+            self.assignments.update(
+                task_id, state='start_pending', seq=task['seq'] + 1, start_request_id=_new_request_id('tasks.start')
+            )
+            task = self.assignments.task(task_id)
+        body: dict[str, object] = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'spec_fingerprint': spec_fingerprint(task['job_spec']),
+        }
+        try:
+            answer = self._send('tasks.start', body, request_id=task['start_request_id'])
+        except _PermanentError as exc:
+            if exc.code != 'stale_dispatch':
+                raise
+            self.assignments.drop(task_id)
+            return
+        if first and read_scene(self.paths) == 'grant-lost':
+            # Throw the answer away and lose the connection; the next session compares what it holds.
+            raise _TransientError('grant lost')
+        granted = answer.get('granted')
+        reason = answer.get('reason')
+        if granted is True:
+            # Execution is not implemented yet, so the task stays about to start.
+            self.assignments.update(task_id, state='starting', seq=task['seq'] + 1)
+        elif granted is False and isinstance(reason, str):
+            ends = {'canceled': ('canceled', 'cancel'), 'already_granted': ('failed', 'grant_lost')}
+            state, reported = ends.get(reason, ('rejected', reason))
+            self._end_unstarted(task_id, state=state, reason=reported)
+        else:
+            raise _PermanentError('invalid_response', 'the controller start response has no decision')
+
+    def _end_unstarted(self, task_id: str, *, state: str, reason: str) -> None:
+        """Store the one end report of a task that started nothing, then send it."""
+        task = self.assignments.task(task_id)
+        result = {
+            'task_id': task_id,
+            'attempt_id': task['attempt_id'],
+            'dispatch_gen': task['dispatch_gen'],
+            'seq': task['seq'] + 1,
+            'state': state,
+            'stage': 'prepare',
+            'producer': 'daemon',
+            'observed_at': _now_text(),
+            'role': 'exec',
+            'started_at': None,
+            'termination': 'not_started',
+            'reason': reason,
+            'requested_model': task['job_spec']['requested_model'],
+            'observed_model': None,
+            'model_source': 'unconfirmed',
+            'applied_config_version': None,
+            'output': {},
+        }
+        self.assignments.update(task_id, seq=result['seq'], result=result)
+        self._report(task_id)
+
+    def _report(self, task_id: str) -> None:
+        """Send the stored end report until the controller has answered it."""
+        try:
+            self._send('tasks.result', self.assignments.task(task_id)['result'])
+        except _PermanentError as exc:
+            if exc.code not in ('stale_dispatch', 'result_conflict'):
+                raise
+        self.assignments.drop(task_id)
 
 
 def _negotiate(
@@ -411,7 +517,8 @@ def _run_session(
     # connection counts as working once all of them are answered.
     heartbeat()
     next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
-    _reconcile_and_claim(request, registration, session_id, paths, assignments)
+    tasks = _Tasks(request, registration, session_id, paths, assignments)
+    tasks.reconcile_and_claim()
     next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
     on_acknowledged()
     while not _stopping(stop_event):
@@ -420,7 +527,7 @@ def _run_session(
             on_acknowledged()
             next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
         if time.monotonic() >= next_reconcile:
-            _reconcile_and_claim(request, registration, session_id, paths, assignments)
+            tasks.reconcile_and_claim()
             next_reconcile = time.monotonic() + constants.RECONCILE_INTERVAL_SECONDS
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
         if remaining > 0:

@@ -73,7 +73,25 @@ def control_response(payload: dict[str, Any]) -> dict[str, Any]:
             },
         })
     elif op == 'tasks.reconcile':
-        envelope.update({'ok': True, 'body': {'decisions': [], 'missing': []}})
+        # Everything held is known and none of it was asked about.
+        decisions = [
+            {
+                'task_id': task['task_id'],
+                'attempt_id': task['attempt_id'],
+                'dispatch_gen': task['dispatch_gen'],
+                'start_request_id': None,
+                'start_decision': 'not_seen',
+                'cancel_requested': False,
+                'accepted_result_seq': None,
+            }
+            for task in payload['body']['held']
+        ]
+        envelope.update({'ok': True, 'body': {'decisions': decisions, 'missing': []}})
+    elif op == 'tasks.start':
+        envelope.update({'ok': True, 'body': {'granted': True}})
+    elif op == 'tasks.result':
+        accepted = {key: payload['body'][key] for key in ('task_id', 'attempt_id', 'dispatch_gen', 'seq')}
+        envelope.update({'ok': True, 'body': accepted})
     elif op == 'tasks.claim':
         envelope.update({'ok': True, 'body': {'assignments': [], 'missing': []}})
     else:

@@ -1170,6 +1170,7 @@ async def start_control_session(
     row.compatible = compatible
     row.started_at = now
     row.closed_at = None
+    row.reconciled_at = None
     await daemon_crud.reset_heartbeat_sequence(db, credential.owner_id, credential.epoch)
     await db.flush()
 
@@ -1182,7 +1183,16 @@ async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> 
         session_id=row.session_id,
         capabilities=tuple(row.capabilities),
         closed_at=row.closed_at,
+        reconciled=row.reconciled_at is not None,
     )
+
+
+async def mark_reconciled(db: AsyncSession, owner_id: UUID, epoch: int, *, now: datetime) -> None:
+    """Note that the current session has compared what the PC holds."""
+    row = await daemon_crud.read_session(db, owner_id, epoch, lock=True)
+    if row is not None and row.reconciled_at is None:
+        row.reconciled_at = now
+        await db.flush()
 
 
 async def record_heartbeat(

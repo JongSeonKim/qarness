@@ -123,9 +123,15 @@ class Person:
         payload = self._message('session.heartbeat', body)
         await self._control(payload | {'session_id': self.session_id})
 
+    async def reconcile(self, *held: dict[str, object]) -> dict[str, Any]:
+        """Compare what the PC holds, which a new session does before it takes new work."""
+        body = {'held_task_ids': [item['task_id'] for item in held], 'held': list(held)}
+        return await self._control(self._message('tasks.reconcile', body) | {'session_id': self.session_id})
+
     async def connect(self, *edits: Edit) -> None:
         await self.hello()
         await self.report(*edits)
+        await self.reconcile()
 
     async def view(self) -> dict[str, Any]:
         response = await self.client.get(f'{API}/me/daemon', headers=self.headers)

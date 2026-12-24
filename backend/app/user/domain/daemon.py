@@ -113,6 +113,7 @@ class SessionSnapshot:
     session_id: str
     capabilities: tuple[str, ...]
     closed_at: datetime | None
+    reconciled: bool
 
 
 @dataclass(frozen=True, slots=True)

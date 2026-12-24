@@ -127,23 +127,40 @@ class Assignments:
         self._tasks: dict[str, dict[str, Any]] = dict(tasks) if isinstance(tasks, dict) else {}
 
     def held(self) -> list[dict[str, object]]:
-        """Each task as a claim or a reconcile reports it: stored and waiting to be allowed to start."""
+        """Each task as a claim or a reconcile reports it."""
         return [
             {
                 'task_id': task_id,
                 'attempt_id': task['attempt_id'],
                 'dispatch_gen': task['dispatch_gen'],
-                'state': 'waiting',
-                'seq': 1,
+                'state': task['state'],
+                'seq': task['seq'],
                 'spec_fingerprint': spec_fingerprint(task['job_spec']),
             }
             for task_id, task in self._tasks.items()
         ]
 
+    def ids(self) -> list[str]:
+        return list(self._tasks)
+
+    def task(self, task_id: str) -> dict[str, Any]:
+        return dict(self._tasks[task_id])
+
     def keep(self, assignment: dict[str, Any]) -> None:
-        self._tasks[assignment['task_id']] = {
-            key: assignment[key] for key in ('attempt_id', 'dispatch_gen', 'job_spec')
-        }
+        """Store a task that was given and has not been asked to start."""
+        task = {key: assignment[key] for key in ('attempt_id', 'dispatch_gen', 'job_spec')}
+        self._tasks[assignment['task_id']] = task | {'state': 'waiting', 'seq': 1}
+        self._save()
+
+    def update(self, task_id: str, **changes: object) -> None:
+        self._tasks[task_id] = self._tasks[task_id] | changes
+        self._save()
+
+    def drop(self, task_id: str) -> None:
+        del self._tasks[task_id]
+        self._save()
+
+    def _save(self) -> None:
         self._state['assignments'] = {'owner': self._owner, 'tasks': self._tasks}
         write_state(self._paths, self._state)
 

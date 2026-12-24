@@ -15,6 +15,7 @@ from sqlalchemy import func, select, text
 
 from backend.app.console.model.changes import Change
 from backend.app.execution.service import device_work as execution_work
+from backend.app.execution.service.launches import Changes
 from backend.app.review.service import device_work as review_work
 from backend.app.system.model import Audit
 from backend.app.user.domain import daemon as daemon_domain
@@ -311,9 +312,10 @@ def work(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
 
         async def called(  # ruff:ignore[unused-async]
             _db: object, _owner: UUID, *, generation: int, now: datetime, rule: str = rule
-        ) -> list[object]:
+        ) -> Changes | list[object]:
             calls.append((rule, generation))
-            return []
+            # Ending started TC runs changes their rounds as well, which its rule reports with the runs.
+            return Changes() if rule == 'execution.stop_started' else []
 
         monkeypatch.setattr(execution_work if service_name == 'execution' else review_work, function, called)
     return calls

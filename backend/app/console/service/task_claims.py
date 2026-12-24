@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
 from backend.app.console.service import environment
-from backend.app.execution.service import dispatch
+from backend.app.execution.service import dispatch, launches
 from backend.app.execution.service.dispatch import Offer as Offer
 from backend.app.user.service import accounts, sessions
 from backend.app.user.service import daemon as user_daemon
@@ -20,6 +20,15 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.database import AsyncSession
+
+
+async def requester_access(db: AsyncSession, owner_id: UUID) -> tuple[bool, list[UUID] | None]:
+    """Whether the requester may still run QA work, and in which projects; no projects means every one."""
+    role = await accounts.find_human_role(db, owner_id)
+    if role is None:
+        return False, []
+    permitted = {'console.qa.read', 'console.qa.write'} <= await sessions.account_permissions(db, owner_id, role)
+    return permitted, await sessions.account_project_scope(db, owner_id, role)
 
 
 async def claim(
@@ -40,11 +49,7 @@ async def claim(
     offer is withdrawn. A PC that is not connected is given nothing new and no wait reason is recorded for it.
     """
     again = await dispatch.unstarted(db, owner_id, generation, held=held)
-    role = await accounts.find_human_role(db, owner_id)
-    permitted = role is not None and {'console.qa.read', 'console.qa.write'} <= await sessions.account_permissions(
-        db, owner_id, role
-    )
-    projects = await sessions.account_project_scope(db, owner_id, role) if role is not None else []
+    permitted, projects = await requester_access(db, owner_id)
     if again is not None:
         if permitted and (projects is None or again.project_id in projects):
             return again.offer
@@ -87,6 +92,18 @@ async def claim(
 
 async def signal_runs(db: AsyncSession, changes: list[dispatch.RunChange], now: datetime) -> None:
     """Record one signal for each run whose screen changed. No business row is locked after this."""
+    await signal(db, launches.Changes(runs=changes), now)
+
+
+async def signal(db: AsyncSession, changes: launches.Changes, now: datetime) -> None:
+    """Record one signal for each round and run whose screen changed. No business row is locked after this.
+
+    One call signals everything a transaction changed, so that stream heads are taken in one order.
+    """
     await changes_crud.record_changes(
-        db, [], set(), now, runs=[(change.project_id, change.run_id, change.version) for change in changes]
+        db,
+        [(change.project_id, change.round_id, change.version) for change in changes.rounds],
+        set(),
+        now,
+        runs=[(change.project_id, change.run_id, change.version) for change in changes.runs],
     )
