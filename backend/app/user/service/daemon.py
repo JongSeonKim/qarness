@@ -35,7 +35,7 @@ from backend.common.daemon_report import (
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Collection
 
     from backend.app.user.model import (
         DaemonObservation,
@@ -56,6 +56,7 @@ from backend.app.user.domain.daemon import DeviceSummary as DeviceSummary
 from backend.app.user.domain.daemon import EnvironmentFacts as EnvironmentFacts
 from backend.app.user.domain.daemon import HeartbeatReceipt as HeartbeatReceipt
 from backend.app.user.domain.daemon import IssuedToken as IssuedToken
+from backend.app.user.domain.daemon import Link as Link
 from backend.app.user.domain.daemon import LockedControlCredential as LockedControlCredential
 from backend.app.user.domain.daemon import PairingCallback as PairingCallback
 from backend.app.user.domain.daemon import PairingCancelled as PairingCancelled
@@ -1379,6 +1380,28 @@ async def _current_device(
         report=_stored_report(observation) if observation is not None else None,
         report_received_at=observation.last_seen_at if observation is not None else None,
     )
+
+
+async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: datetime) -> dict[UUID, daemon_domain.Link]:
+    """How each owner's PC is connected at ``now`` and when it was last heard; one never registered is left out.
+
+    A PC that signs in again keeps its registration, so what was heard before is still there.
+    """
+    links: dict[UUID, daemon_domain.Link] = {}
+    for row in await daemon_crud.list_links(db, owner_ids):
+        heard_at = daemon_domain.last_heard(row.started_at, row.last_seen_at)
+        connection = daemon_domain.registration_connection(
+            retired_at=row.retired_at,
+            update_reason=row.update_reason,
+            credential_expires_at=row.credential_expires_at,
+            approved_at=row.approved_at,
+            first_hello_at=row.first_hello_at,
+            heard_at=heard_at,
+            closed_at=row.closed_at,
+            now=now,
+        )
+        links[row.owner_id] = daemon_domain.Link(connection=connection, last_seen_at=heard_at)
+    return links
 
 
 async def view_unchanged(db: AsyncSession, owner_id: UUID, digest: bytes) -> bool:

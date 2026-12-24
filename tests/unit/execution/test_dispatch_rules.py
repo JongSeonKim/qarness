@@ -109,3 +109,25 @@ def test_tc_order(
     work = [_Work(name, exclusive=exclusive, readiness=readiness) for name, exclusive, readiness in queue]
 
     assert _plan(work, held=held, exclusive_held=alone) == (chosen, reasons)
+
+
+@pytest.mark.parametrize(('state', 'job_reason', 'offer_reason', 'connection', 'shown'), _TABLES['wait_display'])
+def test_the_wait_reason_shown(
+    state: str, job_reason: str | None, offer_reason: str | None, connection: str, shown: str | None
+) -> None:
+    """A PC that is not connected comes first, then what was saved where the work now is."""
+    reason = dispatch.shown_wait_reason(
+        assigned=state == 'assigned',
+        job_reason=job_reason,
+        offer_reason=offer_reason,
+        connected=connection == 'connected',
+    )
+
+    assert reason == shown
+
+
+def test_an_unknown_reason_from_the_pc_is_not_shown() -> None:
+    """Say only what the screens have words for."""
+    reason = dispatch.shown_wait_reason(assigned=True, job_reason=None, offer_reason='something_new', connected=True)
+
+    assert reason is None

@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 
 from backend.app.user.model import (
     DaemonObservation,
@@ -14,10 +14,11 @@ from backend.app.user.model import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
     from datetime import datetime
     from uuid import UUID
 
-    from sqlalchemy import Select
+    from sqlalchemy import Row, Select
 
     from backend.database import AsyncSession
 
@@ -156,6 +157,47 @@ async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonReg
             .order_by(DaemonRegistration.epoch.desc())
         )
     )
+
+
+async def list_links(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row]:
+    """What each owner's current registration says about its connection, one row for each owner who has one."""
+    return (
+        await db.execute(
+            select(
+                DaemonRegistration.owner_id,
+                DaemonRegistration.retired_at,
+                DaemonRegistration.update_reason,
+                DaemonRegistration.credential_expires_at,
+                DaemonRegistration.approved_at,
+                DaemonRegistration.first_hello_at,
+                DaemonSession.started_at,
+                DaemonSession.closed_at,
+                DaemonObservation.last_seen_at,
+            )
+            .join(
+                DaemonOwner,
+                and_(
+                    DaemonOwner.owner_id == DaemonRegistration.owner_id,
+                    DaemonOwner.last_epoch == DaemonRegistration.epoch,
+                ),
+            )
+            .outerjoin(
+                DaemonSession,
+                and_(
+                    DaemonSession.owner_id == DaemonRegistration.owner_id,
+                    DaemonSession.epoch == DaemonRegistration.epoch,
+                ),
+            )
+            .outerjoin(
+                DaemonObservation,
+                and_(
+                    DaemonObservation.owner_id == DaemonRegistration.owner_id,
+                    DaemonObservation.epoch == DaemonRegistration.epoch,
+                ),
+            )
+            .where(DaemonOwner.owner_id.in_(owner_ids))
+        )
+    ).all()
 
 
 async def read_last_exchange(db: AsyncSession, owner_id: UUID, epoch: int) -> DaemonPairing | None:

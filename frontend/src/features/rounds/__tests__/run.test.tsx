@@ -233,7 +233,19 @@ test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유�
   receive((body) => {
     const [taken, left] = accept(body).items
     // 거절한 TC에는 다른 곳에서 만든 시도가 있다.
-    const attempt = { runId: project.id, attemptNo: 1, status: 'waiting' as const }
+    const attempt = {
+      runId: project.id,
+      attemptNo: 1,
+      status: 'waiting' as const,
+      verdict: null,
+      abortCause: null,
+      requesterId: project.id,
+      requesterName: 'other@example.org',
+      stepDone: 0,
+      stepTotal: 1,
+      startedAt: null,
+      version: 1,
+    }
     state.row = { ...round, cases: round.cases!.map((tc) => ({ ...tc, attempts: [attempt] })) }
     return json({
       items: [
