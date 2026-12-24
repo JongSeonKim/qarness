@@ -466,7 +466,7 @@ test('설정을 마치기 전에는 실행을 막는 사유를 두 줄에 함께
 test.each([
   [
     { connection: 'unconfirmed', pendingPairing: { kind: 'initial', phase: 'connecting' } },
-    'PC의 첫 신호를 기다리고 있습니다.',
+    '모의 · dev의 연결을 기다리고 있습니다. PC에서 실행 환경을 켜면 자동으로 연결됩니다.',
   ],
   [{ connection: 'update_required' }, '업데이트 필요'],
   [{ connection: 'reconnect_required' }, '사용할 PC에서 다시 로그인하세요.'],
@@ -539,4 +539,93 @@ test('계정을 바꾸면 앞 계정의 PC를 보이지 않는다', async () => 
   held.release()
   expect(await screen.findByRole('link', { name: '실행 환경 · 연결 안 됨' })).toBeVisible()
   expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()
+})
+
+const waiting: Partial<EnvironmentView> = {
+  connection: 'unconfirmed',
+  pendingPairing: { kind: 'initial', phase: 'connecting' },
+  isolation: undefined,
+  tcExecution: { state: 'blocked', reason: 'pairing_pending' },
+}
+
+test('PC의 연결을 기다리는 동안에는 2초마다, 그 밖에는 15초마다 읽는다', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  view = { ...connected, ...waiting }
+  show('/environment')
+  expect(await chip('실행 환경 · 연결 중')).toBeVisible()
+  const first = reads
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  await waitFor(() => expect(reads).toBe(first + 1))
+
+  view = connected
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  const settled = reads
+  await act(() => vi.advanceTimersByTimeAsync(14_999))
+  expect(reads).toBe(settled)
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  await waitFor(() => expect(reads).toBe(settled + 1))
+})
+
+test('첫 신호가 없었던 PC와 자격이 끝난 PC는 실행 환경에서 할 일이 다르고 둘 다 해제할 수 있다', async () => {
+  view = {
+    ...connected,
+    connection: 'reconnect_required',
+    reconnectReason: 'no_first_hello',
+    lastSeenAt: null,
+    isolation: undefined,
+    tcExecution: { state: 'blocked', reason: 'reconnect_required' },
+  }
+  const first = show('/environment')
+  expect(await chip('실행 환경 · PC 신호 없음')).toBeVisible()
+  expect(
+    screen.getByText(
+      'PC에서 실행 환경이 켜져 있는지 확인하세요. 켜져 있는데도 연결되지 않으면 PC에서 다시 로그인하세요.',
+    ),
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: '연결 해제' })).toBeEnabled()
+  first.view.unmount()
+
+  view = { ...view, reconnectReason: 'credential_expired' }
+  show('/environment')
+  expect(await chip('실행 환경 · 다시 로그인 필요')).toBeVisible()
+  expect(screen.getByText('사용할 PC에서 다시 로그인하세요.')).toBeVisible()
+  expect(screen.getByRole('button', { name: '연결 해제' })).toBeEnabled()
+})
+
+const checkPc = 'PC에서 실행 환경이 켜져 있는지 확인하세요.'
+const waitingText = '모의 · dev의 연결을 기다리고 있습니다. PC에서 실행 환경을 켜면 자동으로 연결됩니다.'
+const noSignal: Partial<EnvironmentView> = {
+  connection: 'reconnect_required',
+  reconnectReason: 'no_first_hello',
+  isolation: undefined,
+  tcExecution: { state: 'blocked', reason: 'reconnect_required' },
+}
+const done = { setupCompletedAt: '2026-12-24T04:00:00Z' }
+
+test.each([
+  ['설정 전의 연결 중', waiting, waitingText, '실행 환경 열기', true],
+  ['설정 뒤의 연결 중', { ...waiting, ...done }, waitingText, '실행 환경 보기', true],
+  ['설정 전의 신호 없음', noSignal, checkPc, '실행 환경 열기', true],
+  ['설정 뒤의 신호 없음', { ...noSignal, ...done }, `PC 신호 없음 · ${checkPc}`, '실행 환경 보기', false],
+] as const)('홈은 %s 상태에 기다리는 문장과 할 일을 보인다', async (_, change, text, open, help) => {
+  view = { ...connected, ...change }
+  show('/')
+  const row = (await screen.findByRole('link', { name: open })).closest('li')!
+  expect(row).toHaveTextContent(text)
+  const guide = within(row).queryByRole('link', { name: '켜는 방법 보기' })
+  if (help) expect(guide).toHaveAttribute('href', '/settings/help#reconnect-device')
+  else expect(guide).not.toBeInTheDocument()
+})
+
+test('연결됐는데 TC 실행 기본 모델이 없으면 홈에서 그 프로필을 고르러 간다', async () => {
+  view = {
+    ...connected,
+    tcExecution: { state: 'blocked', reason: 'tc_unset' },
+    profiles: [{ profileId: 'profile-tc', kind: 'tc_default', revision: 0, value: null }],
+  }
+  show('/')
+  const pick = await screen.findByRole('link', { name: '모델 고르기' })
+  expect(pick).toHaveAttribute('href', '/environment/profiles?profile=profile-tc')
+  expect(pick.closest('li')).toHaveTextContent('TC 실행 기본 모델을 고르세요.')
 })
