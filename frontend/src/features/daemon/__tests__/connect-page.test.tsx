@@ -4,6 +4,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
+import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 
 import { tabUser } from '@/api/accounts'
@@ -13,12 +14,13 @@ import type {
   ApprovalPrompt,
   ApprovalUnavailable,
   CurrentUser,
+  EnvironmentView,
   LoginResult,
 } from '@/api/schema.gen'
 import { owner as user, signIn } from '@/test/account'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
-import { environmentHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler } from '@/test/environment'
 import { holdRequest, holdResponse } from '@/test/hold-response'
 import { approvalProgress as progress, approvalPrompt as prompt } from '@/test/pairing'
 import { renderRoute } from '@/test/render-route'
@@ -454,7 +456,6 @@ test('승인 직전 PC가 바뀌면 다시 읽은 확인 화면 위에 안내를
   expect(await screen.findByText('연결된 PC가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.')).toBeVisible()
   expect(await screen.findByText('모의 · replaced')).toBeVisible()
   expect(screen.queryByText('PC가 연결을 마무리하고 있습니다')).not.toBeInTheDocument()
-  expect(screen.queryByText('연결 완료')).not.toBeInTheDocument()
   expect(approvals).toEqual([{ expectedGeneration: 3 }])
   expect(reads).toBe(2)
   expect(forms).toHaveLength(0)
@@ -666,7 +667,6 @@ test('승인 응답을 받지 못하면 성공으로 보이지 않고 요청을 
   showRoute(`/daemon/connect?request=${requestId}`)
   fireEvent.click(await screen.findByRole('button', { name: '연결' }))
   expect(await screen.findByText('PC가 연결을 마무리하고 있습니다')).toBeVisible()
-  expect(screen.queryByText('연결 중')).not.toBeInTheDocument()
   expect(reads).toBe(2)
   expect(forms).toHaveLength(0)
 })
@@ -767,39 +767,39 @@ test('콜백 폼을 보내지 않은 확인 화면은 승인 대기에서 주기
   expect(reads).toBe(2)
 })
 
-test('진행 중 조회가 한 번 일시적으로 실패해도 마지막 상태를 유지하고 계약의 간격으로 계속 읽는다', async () => {
+test('승인한 뒤의 조회가 일시적으로 실패해도 마지막 상태를 두고 2초마다 읽으며 끝난 상태에서는 멈춘다', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const answers = [
+    () => HttpResponse.json(progress()),
+    () => refusal('INTERNAL', 500),
+    () => HttpResponse.error(),
+    () => HttpResponse.json(progress({ phase: 'failed', expiresAt: null, reason: 'expired' })),
+  ]
   let reads = 0
   server.use(
     http.get(pairingPath, () => {
+      const answer = answers[Math.min(reads, answers.length - 1)]!
       reads += 1
-      if (reads === 1) {
-        return HttpResponse.json(progress({ phase: 'connecting', expiresAt: null, generation: 1 }))
-      }
-      if (reads === 2) {
-        return refusal('INTERNAL', 500)
-      }
-      if (reads === 3) return HttpResponse.error()
-      return HttpResponse.json(progress({ phase: 'activated', expiresAt: null, generation: 1 }))
+      return answer()
     }),
   )
   showRoute(`/daemon/connect?request=${requestId}`)
-  expect(await screen.findByText('연결 중')).toBeVisible()
+  const waiting = 'PC가 연결을 마무리하고 있습니다'
+  expect(await screen.findByText(waiting)).toBeVisible()
+  await act(() => vi.advanceTimersByTimeAsync(1999))
   expect(reads).toBe(1)
 
-  await act(() => vi.advanceTimersByTimeAsync(2000))
+  await act(() => vi.advanceTimersByTimeAsync(1))
   await waitFor(() => expect(reads).toBe(2))
-  expect(screen.getByText('연결 중')).toBeVisible()
+  expect(screen.getByText(waiting)).toBeVisible()
   expect(screen.queryByText('연결 요청을 불러오지 못했습니다.')).not.toBeInTheDocument()
 
   await act(() => vi.advanceTimersByTimeAsync(2000))
   await waitFor(() => expect(reads).toBe(3))
-  expect(screen.getByText('연결 중')).toBeVisible()
-
   await act(() => vi.advanceTimersByTimeAsync(2000))
   await waitFor(() => expect(reads).toBe(4))
-  expect(await screen.findByText('연결 완료')).toBeVisible()
-  await act(() => vi.advanceTimersByTimeAsync(10_000))
+  expect(await screen.findByText('연결하지 못했습니다')).toBeVisible()
+  await act(() => vi.advanceTimersByTimeAsync(20_000))
   expect(reads).toBe(4)
 })
 
@@ -1016,14 +1016,6 @@ test.each([
     links: [],
   },
   {
-    label: '업데이트 필요',
-    phase: 'update_required' as const,
-    view: progress({ phase: 'update_required', expiresAt: null, generation: 1 }),
-    title: 'PC를 업데이트하세요',
-    body: '모의 · default은 등록됐습니다. PC에서 업데이트해야 새 실행을 시작할 수 있습니다.',
-    links: ['실행 환경 보기', '도움말 보기'],
-  },
-  {
     label: '연결 끝남',
     phase: 'disconnected' as const,
     view: progress({ phase: 'disconnected', expiresAt: null, generation: 1 }),
@@ -1088,68 +1080,13 @@ test.each([
   expect(forms.at(0)?.fields).toEqual({ state: 'close-state', error: 'access_denied' })
 })
 
-test('승인한 뒤에는 연결 중과 승인 대기를 2초마다, 신호 없음은 15초마다 다시 읽고 끝나면 멈춘다', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  let reads = 0
-  const answers = [
-    progress(),
-    progress({ phase: 'connecting', expiresAt: null }),
-    progress({ phase: 'activated', expiresAt: null, generation: 1 }),
-  ]
-  server.use(
-    http.get(pairingPath, () => {
-      const answer = answers[Math.min(reads, answers.length - 1)]
-      reads += 1
-      return HttpResponse.json(answer)
-    }),
-  )
-  showRoute(`/daemon/connect?request=${requestId}`)
-  expect(await screen.findByText('PC가 연결을 마무리하고 있습니다')).toBeVisible()
-  expect(reads).toBe(1)
-  await act(() => vi.advanceTimersByTimeAsync(1999))
-  expect(reads).toBe(1)
-  await act(() => vi.advanceTimersByTimeAsync(1))
-  await waitFor(() => expect(reads).toBe(2))
-  expect(await screen.findByText('연결 중')).toBeVisible()
-  await act(() => vi.advanceTimersByTimeAsync(2000))
-  await waitFor(() => expect(reads).toBe(3))
-  expect(await screen.findByText('연결 완료')).toBeVisible()
-  await act(() => vi.advanceTimersByTimeAsync(10_000))
-  expect(reads).toBe(3)
-  cleanup()
-  vi.useRealTimers()
-
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  let signalReads = 0
-  server.use(
-    http.get(pairingPath, () => {
-      signalReads += 1
-      return HttpResponse.json(
-        signalReads === 1
-          ? progress({ phase: 'reconnect_required', expiresAt: null, generation: 1 })
-          : progress({ phase: 'activated', expiresAt: null, generation: 1 }),
-      )
-    }),
-  )
-  showRoute(`/daemon/connect?request=${requestId}`)
-  expect(await screen.findByText('PC의 신호가 없습니다')).toBeVisible()
-  expect(signalReads).toBe(1)
-  await act(() => vi.advanceTimersByTimeAsync(14_999))
-  expect(signalReads).toBe(1)
-  await act(() => vi.advanceTimersByTimeAsync(1))
-  await waitFor(() => expect(signalReads).toBe(2))
-  expect(await screen.findByText('연결 완료')).toBeVisible()
-  await act(() => vi.advanceTimersByTimeAsync(20_000))
-  expect(signalReads).toBe(2)
-})
-
 test('끝난 상태에서도 화면으로 돌아오면 요청을 다시 읽는다', async () => {
   let reads = 0
   server.use(
     http.get(pairingPath, () => {
       reads += 1
       return HttpResponse.json(
-        reads === 1 ? cancelled() : progress({ phase: 'activated', expiresAt: null, generation: 1 }),
+        reads === 1 ? cancelled() : progress({ phase: 'disconnected', expiresAt: null, generation: 1 }),
       )
     }),
   )
@@ -1160,7 +1097,7 @@ test('끝난 상태에서도 화면으로 돌아오면 요청을 다시 읽는�
     window.dispatchEvent(new Event('pageshow'))
   })
   await waitFor(() => expect(reads).toBe(2))
-  expect(await screen.findByText('연결 완료')).toBeVisible()
+  expect(await screen.findByText('이 PC의 연결은 끝났습니다')).toBeVisible()
   visibilityRefetch()
   await waitFor(() => expect(reads).toBe(3))
 })
@@ -1188,4 +1125,208 @@ test('다른 계정의 PC인 요청에서 계정을 바꾸면 같은 요청 주�
 
   await signIn(input)
   expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
+})
+
+/** 확인을 건너뛸 수 있는 다시 로그인 요청이다. */
+const unasked = prompt({ kind: 'resume', generation: 3, autoApprove: true })
+const signingIn = '모의 · default에서 다시 로그인하는 중입니다'
+const approvedResult = { phase: 'approved', callback: { action: callbackAction, fields: { state: 's', code: 'c' } } }
+
+/** 승인 요청의 본문을 모으고 `answer`로 답한다. */
+function approvals(answer: () => Response | Promise<Response>) {
+  const bodies: unknown[] = []
+  server.use(
+    http.post(`${pairingPath}/approve`, async ({ request }) => {
+      bodies.push(await request.json())
+      return answer()
+    }),
+  )
+  return bodies
+}
+
+test('확인을 건너뛰는 다시 로그인은 버튼 없이 한 번 자동으로 승인하고 콜백을 한 번 보낸다', async () => {
+  const forms = captureForms()
+  server.use(http.get(pairingPath, () => HttpResponse.json(unasked)))
+  const bodies = approvals(() => HttpResponse.json(approvedResult))
+  showRoute(`/daemon/connect?request=${requestId}`)
+
+  await waitFor(() => expect(forms).toHaveLength(1))
+  expect(screen.getByText(signingIn)).toBeVisible()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 PC에 다시 로그인할까요?')).not.toBeInTheDocument()
+  visibilityRefetch()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  expect(bodies).toEqual([{ expectedGeneration: 3, automatic: true }])
+  expect(forms).toHaveLength(1)
+})
+
+test.each([
+  ['거절되면', () => refusal('REGISTRATION_CONFLICT', 409)],
+  ['응답을 잃으면', () => HttpResponse.error()],
+  ['서버가 처리하지 못하면', () => refusal('INTERNAL', 500)],
+])('자동 승인이 %s 다시 읽어 오류 문장 없이 확인 화면을 보이고 사람이 눌러야 다시 보낸다', async (_, answer) => {
+  const forms = captureForms()
+  let reads = 0
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      return HttpResponse.json(unasked)
+    }),
+  )
+  const bodies = approvals(answer)
+  const { input } = showRoute(`/daemon/connect?request=${requestId}`)
+
+  expect(await screen.findByText('이 PC에 다시 로그인할까요?')).toBeVisible()
+  expect(reads).toBe(2)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  visibilityRefetch()
+  await waitFor(() => expect(reads).toBe(3))
+  expect(bodies).toHaveLength(1)
+  expect(forms).toHaveLength(0)
+
+  server.use(
+    http.post(`${pairingPath}/approve`, async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json(approvedResult)
+    }),
+  )
+  await input.click(screen.getByRole('button', { name: '다시 로그인' }))
+  await waitFor(() => expect(forms).toHaveLength(1))
+  expect(bodies[1]).toEqual({ expectedGeneration: 3 })
+})
+
+test('다른 탭이 먼저 승인했으면 실패로 보이지 않고 다시 읽은 상태를 보인다', async () => {
+  const forms = captureForms()
+  let taken = false
+  server.use(http.get(pairingPath, () => HttpResponse.json(taken ? progress({ kind: 'resume' }) : unasked)))
+  const bodies = approvals(() => {
+    taken = true
+    return refusal('PAIRING_USED', 409)
+  })
+  showRoute(`/daemon/connect?request=${requestId}`)
+
+  expect(await screen.findByText('PC가 연결을 마무리하고 있습니다')).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(bodies).toHaveLength(1)
+  expect(forms).toHaveLength(0)
+})
+
+test('자동 승인에 실패하고 다시 읽지도 못하면 확인 화면 대신 다시 시도를 보인다', async () => {
+  let reads = 0
+  server.use(
+    http.get(pairingPath, () => {
+      reads += 1
+      return reads === 1 ? HttpResponse.json(unasked) : HttpResponse.error()
+    }),
+  )
+  const bodies = approvals(() => HttpResponse.error())
+  showRoute(`/daemon/connect?request=${requestId}`)
+
+  expect(await screen.findByText('연결 요청을 불러오지 못했습니다.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '다시 로그인' })).not.toBeInTheDocument()
+  expect(bodies).toHaveLength(1)
+})
+
+test.each([
+  ['connecting', '/'],
+  ['activated', '/'],
+  ['reconnect_required', '/environment'],
+  ['update_required', '/environment'],
+] as const)('PC가 로그인을 마친 %s 상태는 %s로 주소를 대체해 간다', async (phase, path) => {
+  server.use(
+    http.get(pairingPath, () => HttpResponse.json(progress({ phase, expiresAt: null, generation: 1 }))),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+  )
+  const { router } = showRoute(`/daemon/connect?request=${requestId}`)
+
+  await waitFor(() => expect(router.state.location.pathname).toBe(path))
+  expect(router.history.length).toBe(1)
+})
+
+const turnOff = '연결은 끊겼지만 실행하던 작업이 계속 돌 수 있습니다.'
+
+test('다른 PC로 바꾼 뒤의 안내는 홈과 실행 환경에 닫을 때까지 남고 닫으면 제목으로 초점을 옮긴다', async () => {
+  server.use(
+    http.get(pairingPath, () =>
+      HttpResponse.json(
+        progress({
+          phase: 'connecting',
+          kind: 'replacement',
+          replaces: 'other_device',
+          previousName: 'QA-MacBook',
+          expiresAt: null,
+          generation: 2,
+        }),
+      ),
+    ),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+  )
+  const first = showRoute(`/daemon/connect?request=${requestId}`)
+  const notice = await screen.findByRole('alert')
+  expect(notice).toHaveTextContent(`이전 PC(QA-MacBook)를 끄세요. ${turnOff}`)
+  first.view.unmount()
+
+  const second = showRoute('/environment')
+  expect(await screen.findByRole('alert')).toHaveTextContent('이전 PC(QA-MacBook)를 끄세요.')
+  await second.input.click(screen.getByRole('button', { name: '이전 PC 안내 닫기' }))
+  expect(screen.queryByText(turnOff, { exact: false })).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: '실행 환경' })).toHaveFocus()
+  second.view.unmount()
+
+  showRoute('/')
+  expect(await screen.findByRole('heading', { name: '시작 체크리스트' })).toBeVisible()
+  expect(screen.queryByText(turnOff, { exact: false })).not.toBeInTheDocument()
+})
+
+test.each([
+  ['확인하고 연결한', prompt(), '연결', 'PC가 연결됐습니다.'],
+  ['묻지 않고 다시 로그인한', unasked, null, '모의 · default에 다시 연결했습니다.'],
+] as const)('%s PC는 연결을 기다리다 연결되면 한 번만 알린다', async (_, view, button, message) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  captureForms()
+  onTestFinished(() => {
+    toast.dismiss()
+  })
+  let approved = false
+  let connected = false
+  server.use(
+    http.get(pairingPath, () =>
+      HttpResponse.json(approved ? progress({ phase: 'connecting', expiresAt: null, generation: 1 }) : view),
+    ),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    http.get(endpoint('/me/daemon'), () =>
+      HttpResponse.json<EnvironmentView>(
+        connected
+          ? connectedEnvironment
+          : {
+              ...connectedEnvironment,
+              connection: 'unconfirmed',
+              pendingPairing: { kind: 'initial', phase: 'connecting' },
+              tcExecution: { state: 'blocked', reason: 'pairing_pending' },
+            },
+      ),
+    ),
+  )
+  approvals(() => {
+    approved = true
+    return HttpResponse.json(approvedResult)
+  })
+  const first = showRoute(`/daemon/connect?request=${requestId}`)
+  if (button) await first.input.click(await screen.findByRole('button', { name: button }))
+  await waitFor(() => expect(first.router.state.location.pathname).toBe('/'))
+  expect(await screen.findByRole('button', { name: '실행 환경 · 연결 중' })).toBeVisible()
+  expect(screen.queryByText(message)).not.toBeInTheDocument()
+
+  connected = true
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(await screen.findByText(message)).toBeVisible()
+  first.view.unmount()
+  act(() => {
+    toast.dismiss()
+  })
+
+  showRoute('/')
+  expect(await screen.findByRole('heading', { name: '시작 체크리스트' })).toBeVisible()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  expect(screen.queryByText(message)).not.toBeInTheDocument()
 })

@@ -8,8 +8,8 @@ import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 import { EnvironmentContext } from './environment-context'
 
-/** 실시간 신호가 없는 동안 상태를 다시 읽는 간격이다. */
-const refreshInterval = 15_000
+/** 실시간 신호가 없는 동안 상태를 다시 읽는 간격이다. PC의 연결을 기다리는 동안에는 짧다. */
+const refreshInterval = { waiting: 2_000, otherwise: 15_000 }
 
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener)
 const isOnline = () => onlineManager.isOnline()
@@ -44,7 +44,10 @@ export function EnvironmentProvider({
 }) {
   const client = useQueryClient()
   const options = environmentQuery(userId)
-  const query = useQuery({ ...options, refetchInterval: refreshInterval })
+  const query = useQuery({
+    ...options,
+    refetchInterval: ({ state }) => (state.data?.pendingPairing ? refreshInterval.waiting : refreshInterval.otherwise),
+  })
   const online = useSyncExternalStore(subscribeOnline, isOnline)
   // 마지막으로 끊긴 시각이다. 끊긴 적이 없거나 돌아와 다시 읽기까지 마쳤으면 null이다.
   const [lostAt, setLostAt] = useState<number | null>(null)

@@ -39,6 +39,18 @@ export const effortLabels = { low: 'Low', medium: 'Medium', high: 'High', xhigh:
 export const effortName = (effort: Effort | null) => (effort ? effortLabels[effort] : '기본')
 const osLabels: Record<string, string> = { macos: 'macOS', darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
 
+/** 로그인한 뒤 PC가 붙지 않았다. 자격이 끝난 것과 달리 PC를 켜면 그대로 연결된다. */
+function noSignal(view: EnvironmentView) {
+  return view.connection === 'reconnect_required' && view.reconnectReason === 'no_first_hello'
+}
+
+/** 로그인한 PC가 붙기를 기다리는 동안 홈과 실행 환경에 적는 문장이다. */
+function waitingForPc(view: EnvironmentView) {
+  return `${view.deviceName ?? 'PC'}의 연결을 기다리고 있습니다. PC에서 실행 환경을 켜면 자동으로 연결됩니다.`
+}
+
+const checkPcRunning = 'PC에서 실행 환경이 켜져 있는지 확인하세요.'
+
 export function connectionState(view: EnvironmentView): EnvironmentState {
   switch (view.connection) {
     case 'none':
@@ -52,7 +64,7 @@ export function connectionState(view: EnvironmentView): EnvironmentState {
     case 'update_required':
       return { label: '업데이트 필요', tone: 'warning' }
     case 'reconnect_required':
-      return { label: '다시 로그인 필요', tone: 'warning' }
+      return { label: noSignal(view) ? 'PC 신호 없음' : '다시 로그인 필요', tone: 'warning' }
     case 'disconnected':
       return { label: '연결 해제됨', tone: 'neutral' }
   }
@@ -263,11 +275,15 @@ function blockedVerdict(
     case 'not_connected':
       return { text: '연결된 PC가 없습니다.', link: help('s-install', '설치 안내') }
     case 'pairing_pending':
-      return { text: 'PC의 첫 신호를 기다리고 있습니다.', link: help('connect-failed') }
+      return { text: waitingForPc(view), link: help('reconnect-device') }
     case 'disconnected':
       return { text: '사용할 PC에서 새로 연결하세요.', link: help('s-install', '설치 안내') }
-    case 'reconnect_required':
-      return { text: '사용할 PC에서 다시 로그인하세요.', link: help('reconnect-device') }
+    case 'reconnect_required': {
+      const text = noSignal(view)
+        ? `${checkPcRunning} 켜져 있는데도 연결되지 않으면 PC에서 다시 로그인하세요.`
+        : '사용할 PC에서 다시 로그인하세요.'
+      return { text, link: help('reconnect-device') }
+    }
     case 'update_required':
       return { text: newRunBlocked, link: help('update-required') }
     case 'offline':
@@ -335,9 +351,10 @@ export function setupNote(view: EnvironmentView): string | null {
       return complete ? null : '내 PC의 실행 환경을 연결하면 실행할 수 있습니다.'
     case 'offline':
     case 'unconfirmed':
-      return view.pendingPairing ? 'PC의 첫 신호를 기다리고 있습니다.' : `${label} · 실행 환경 연결을 확인하세요.`
+      return view.pendingPairing ? waitingForPc(view) : `${label} · 실행 환경 연결을 확인하세요.`
     case 'reconnect_required':
-      return '사용할 PC에서 다시 로그인하세요.'
+      if (!noSignal(view)) return '사용할 PC에서 다시 로그인하세요.'
+      return complete ? `${label} · ${checkPcRunning}` : checkPcRunning
     case 'disconnected':
       return '사용할 PC에서 새로 연결하세요.'
     case 'update_required':
@@ -353,6 +370,20 @@ export function setupNote(view: EnvironmentView): string | null {
   if (review && !review.value && !view.reviewHeld) return 'AI 검토 기본 모델을 고르세요.'
   const wait = reviewWait(view)
   return wait ? `AI 검토 기본 · ${wait.cause}` : null
+}
+
+/** PC가 켜지기를 기다리는 상태에서 홈의 「실행 환경」 줄이 덧붙이는 조작이다. */
+export function setupWait(view: EnvironmentView): { openLabel: string; help: boolean } | null {
+  const complete = view.setupCompletedAt !== null
+  if (view.pendingPairing) return { openLabel: complete ? '실행 환경 보기' : '실행 환경 열기', help: true }
+  if (noSignal(view)) return { openLabel: complete ? '실행 환경 보기' : '실행 환경 열기', help: !complete }
+  return null
+}
+
+/** 연결된 PC에 「TC 실행 기본」 모델이 없어 설정을 마치지 못했으면 그 프로필이다. */
+export function unsetTcProfile(view: EnvironmentView) {
+  if (view.connection !== 'connected' || isolationProblem(view) || view.tcExecution.reason !== 'tc_unset') return null
+  return defaultProfile(view, 'tc_default') ?? null
 }
 
 export function updateNotice(view: EnvironmentView) {
