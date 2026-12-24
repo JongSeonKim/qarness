@@ -90,11 +90,14 @@ export function detail(user: string, project: string, no: string, id?: string) {
 }
 
 /**
- * 취소·중단·기록 바꾸기를 접수한 시도에 남기는, 접수할 때까지 읽은 상세의 시각이다.
+ * 취소·중단·기록 바꾸기를 접수한 시도에 남기는 요청의 종류다.
  * 옛 상세처럼 캐시에 남아 상세를 닫았다 열어도 따라간다.
  */
 export function acceptedRun(user: string, project: string, round: string, run: string) {
-  return queryOptions<number>({ queryKey: ['run-accepted', user, project, round, run], queryFn: skipToken })
+  return queryOptions<'cancel' | 'stop' | 'cleanup'>({
+    queryKey: ['run-accepted', user, project, round, run],
+    queryFn: skipToken,
+  })
 }
 
 /** 실행 상세의 시도 한 건이다. 시도 목록도 같은 응답에서 읽어 패널 안의 값이 서로 어긋나지 않게 한다. */

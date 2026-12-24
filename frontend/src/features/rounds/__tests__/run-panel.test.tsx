@@ -1391,7 +1391,7 @@ test.each([
   ['실행 취소', 'cancel', attempt()],
   ['실행 중단', 'stop', attempt({ status: 'running', startedAt })],
   ['기록만 중단으로 바꾸기', 'cleanup', cutRun],
-])('%s: 접수한 뒤 상세를 새로 읽기 전에는 그 시도에서 다시 요청할 수 없다', async (label, action, open) => {
+])('%s: 접수가 상세에 드러나기 전에는 그 시도에서 다시 요청할 수 없다', async (label, action, open) => {
   const state = serve([open], cutDetail)
   let failing = false
   let sent = 0
@@ -1464,6 +1464,95 @@ test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지
   await confirm()
   expect(await screen.findByText('기록만 중단으로 바꿨습니다')).toBeVisible()
   expect(screen.queryByText(/기록을 바꾸지 않았습니다/)).not.toBeInTheDocument()
+})
+
+/** 접수하기 전의 시도를 담은 상세 응답이다. 접수 전에 보낸 조회가 늦게 받는다. */
+const before = (shown: Attempt, details: Partial<RunDetail> = {}) =>
+  HttpResponse.json<ExecutionView>({
+    canWriteRounds: true,
+    screen: 'S7',
+    rounds: [round([shown])],
+    detail: detailOf(shown, details),
+  })
+const isDetail = (request: Request) => new URL(request.url).searchParams.get('screen') === 'S7'
+
+test('실행 중단: 접수 전에 보낸 첫 상세가 늦게 와도 잠그고, 요청이 드러나면 끊긴 실행의 기록을 바꿀 수 있다', async () => {
+  const running = attempt({ status: 'running', startedAt })
+  const state = serve([running])
+  const held = holdRequest()
+  let sent = 0
+  server.use(
+    http.get(path + '/execution-view', async ({ request }) => {
+      if (!isDetail(request) || sent > 0) return undefined
+      await held.waitForRelease()
+      return before(running)
+    }),
+    http.post(stopUrl, () => {
+      sent += 1
+      return HttpResponse.json({ runId: running.runId }, { status: 202 })
+    }),
+  )
+  const page = show(address)
+  await held.started
+  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
+  await page.input.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '실행 중단' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  act(() => held.release())
+  const region = await panel()
+  expect(await within(region).findByText('첫 단계')).toBeVisible()
+  expect(within(region).getByRole('button', { name: '실행 중단' })).toBeDisabled()
+
+  // 중단을 요청한 뒤 PC가 끊겼다.
+  const requested = { runId: running.runId, phase: 'delivery_pending', exitUnconfirmed: true, pendingEvidence: null }
+  state.attempts = [attempt({ ...cutRun, stop: requested as Attempt['stop'] })]
+  state.details = cutDetail
+  refocus()
+  await waitFor(async () => expect(await cleanupButton()).toBeEnabled())
+  expect(sent).toBe(1)
+})
+
+test('기록만 중단으로 바꾸기: 창을 다시 연 사이 보낸 조회가 늦게 와도 잠근다', async () => {
+  serve([cutRun], cutDetail)
+  const post = holdRequest()
+  const read = holdRequest()
+  let answered = false
+  let sent = 0
+  server.use(
+    http.post(cleanupUrl, async () => {
+      sent += 1
+      await post.waitForRelease()
+      answered = true
+      return HttpResponse.json({ runId: cutRun.runId })
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await cleanupButton())
+  await page.input.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', { name: '기록만 중단으로 바꾸기' }),
+  )
+  await post.started
+
+  // 응답을 기다리는 사이 화면을 벗어났다가 돌아온다. 접수 전에 보낸 조회는 접수 뒤에 옛 내용으로 온다.
+  act(() => page.router.history.push('/rounds/12?project=QA'))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  server.use(
+    http.get(path + '/execution-view', async ({ request }): Promise<Response | undefined> => {
+      if (!isDetail(request)) return undefined
+      if (answered) return refusal('UNAVAILABLE', 503)
+      await read.waitForRelease()
+      return before(cutRun, cutDetail)
+    }),
+  )
+  await page.input.click(await screen.findByRole('link', { name: 'QA-001 로그인 검사' }))
+  await read.started
+  act(() => post.release())
+  const button = await cleanupButton()
+  await waitFor(() => expect(button).toBeDisabled())
+  const stored = () => page.queryClient.getQueryCache().findAll({ queryKey: ['rounds'], fetchStatus: 'fetching' })
+  act(() => read.release())
+  await waitFor(() => expect(stored()).toHaveLength(0))
+  expect(await cleanupButton()).toBeDisabled()
+  expect(sent).toBe(1)
 })
 
 describe('증거 창', () => {

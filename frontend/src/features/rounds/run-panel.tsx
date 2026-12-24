@@ -90,14 +90,17 @@ export function RunPanel({
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
   const data = blocked ? undefined : query.data
   const detail = data?.detail
-  const acceptedAt = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
-  // 접수한 요청이 아직 상세에 없다. 새로 읽기 전에는 옛 화면의 버튼으로 다시 요청하지 않는다.
-  const unread = acceptedAt !== undefined && query.dataUpdatedAt <= acceptedAt
+  const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
   // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
   const attempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts ?? tc.attempts
   const attempt = detail?.attempt ?? listed
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
+  // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
+  const unread =
+    (accepted === 'cancel' && attempt.status === 'waiting') ||
+    (accepted === 'stop' && !attempt.stop && !ended) ||
+    (accepted === 'cleanup' && !ended)
   const latest = attempts.at(-1)?.attemptNo === attemptNo
   const summary = ended && detail ? stepCounts(detail.steps) : ''
   const [halt, setHalt] = useState<{ kind: HaltKind; target: HaltTarget } | null>(null)
@@ -313,8 +316,7 @@ export function RunPanel({
             setHalt(null)
           }}
           succeeded={(runId) => {
-            const read = client.getQueryState(runDetail(user, project, roundId, runId).queryKey)
-            client.setQueryData(acceptedRun(user, project, roundId, runId).queryKey, read?.dataUpdatedAt ?? 0)
+            client.setQueryData(acceptedRun(user, project, roundId, runId).queryKey, halt.kind)
           }}
           accepted={() => {
             // 앞서 거절된 안내는 접수한 결과와 어긋난다.
