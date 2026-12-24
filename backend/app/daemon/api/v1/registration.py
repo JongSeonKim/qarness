@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Request
 
-from backend.app.daemon.api.errors import plain_error
+from backend.app.daemon.api.errors import plain_error, rate_limited
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.messages import PrepareResponse, parse_prepare
 from backend.app.daemon.service import registration as registration_service
@@ -34,7 +34,7 @@ async def prepare_registration(
     outcome = await registration_service.prepare(factory, body, ip)
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':
-            return plain_error('rate_limited', status=429, retryable=True, retry_after=outcome.retry_after)
+            return rate_limited(outcome.retry_after)
         if outcome.code in ('preflight_stale', 'preflight_not_ready'):
             return plain_error(outcome.code, status=422, retryable=False)
         return plain_error('invalid_request', status=400, retryable=False)

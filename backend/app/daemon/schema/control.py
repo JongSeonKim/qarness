@@ -473,10 +473,6 @@ def is_token(value: object) -> bool:
     return isinstance(value, str) and 1 <= len(value) <= 256 and not has_invalid_string(value)
 
 
-def _is_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def protocol_version_supported(value: object) -> bool:
     """Accept JSON number 1 (including 1.0), but never booleans or other values."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == _PROTOCOL_VERSION
@@ -492,8 +488,8 @@ def parse_control_envelope(raw: bytes) -> RawControlEnvelope:
         not is_token(op)
         or not is_token(request_id)
         or not is_token(device_id)
-        or not _is_int(device_epoch)
         or not isinstance(device_epoch, int)
+        or isinstance(device_epoch, bool)
         or not 1 <= device_epoch <= 9007199254740991
     ):
         raise EnvelopeParseError

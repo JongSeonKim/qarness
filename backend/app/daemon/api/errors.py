@@ -10,5 +10,9 @@ def plain_error(code: str, *, status: int, retryable: bool, retry_after: int = 0
     return MsgSpecJSONResponse({'error': {'code': code, 'retryable': retryable}}, status_code=status, headers=headers)
 
 
+def rate_limited(retry_after: int) -> MsgSpecJSONResponse:
+    return plain_error('rate_limited', status=429, retryable=True, retry_after=retry_after)
+
+
 def oauth_error(error: str, *, status: int = 400) -> MsgSpecJSONResponse:
     return MsgSpecJSONResponse({'error': error}, status_code=status, headers=_NO_STORE)

@@ -1,7 +1,7 @@
 import re
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qsl
 
 import msgspec
@@ -195,9 +195,7 @@ class DeviceResponse(DaemonMessage):
 
 def parse_prepare(raw: bytes) -> PrepareRequest:
     try:
-        decoded: Any = msgspec.json.decode(raw)
-        reject_invalid_strings(decoded)
-        return PrepareRequest.model_validate(decoded)
+        return PrepareRequest.model_validate(msgspec.json.decode(raw))
     except msgspec.DecodeError, ValidationError, TypeError, ValueError, RecursionError:
         raise InvalidMessageError from None
 
