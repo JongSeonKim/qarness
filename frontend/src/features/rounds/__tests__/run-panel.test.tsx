@@ -356,7 +356,7 @@ test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거�
   )
   expect(within(await panel()).getByText('중단')).toBeVisible()
   expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument()
-  expect(within(await panel()).queryByText('회차를 변경할 권한이 없습니다.')).not.toBeInTheDocument()
+  expect(document.getElementById('run-panel-block')).toBeNull()
 
   // 다시 읽기가 되풀이되지 않고, 상세가 또 거절돼도 회차를 다시 가리지 않는다.
   const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)))

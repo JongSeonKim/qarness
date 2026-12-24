@@ -21,7 +21,7 @@ import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
-import { builtinProfile as builtin, runAttempt as attempt, runRound, runTc } from '@/test/runs'
+import { builtinProfile, runAttempt as attempt, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 const path = endpoint('/projects/' + project.id)
@@ -39,6 +39,8 @@ const custom: SavedProfile = {
   value: { name: '빠른 확인', provider: 'codex', model: 'gpt-mini', reasoningEffort: 'low', memo: '' },
   tcExecution: { state: 'ready', reason: null },
 }
+// 화면이 저장된 이름 대신 「TC 실행 기본」으로 고정해 보이는지 구분하려고 다른 이름을 둔다.
+const builtin: SavedProfile = { ...builtinProfile, value: { ...builtinProfile.value, name: '기본' } }
 const environment = (profiles: SavedProfile[] = [builtin, custom]): EnvironmentView => ({
   ...connectedEnvironment,
   profiles,
