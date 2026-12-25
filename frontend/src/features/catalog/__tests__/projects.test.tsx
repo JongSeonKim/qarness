@@ -501,6 +501,7 @@ test('프로젝트가 만들어지면 대상 저장이 실패해도 목록을 �
   await input.click(main.getByRole('button', { name: '만들기' }))
   await screen.findByRole('alert')
   await input.click(main.getByRole('link', { name: '프로젝트' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   expect(await screen.findByRole('rowheader', { name: '새 품질' })).toBeVisible()
   expect(listRequests).toBe(2)
 })
@@ -1811,6 +1812,7 @@ test('테스트 대상 저장 중 화면을 떠나도 성공하면 상세와 목
   await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
   await requested.pending
   await input.click(main.getByRole('link', { name: '프로젝트' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   expect(await main.findByRole('rowheader', { name: item.name })).toBeVisible()
   const requestsBefore = listRequests
   held.release()
@@ -1976,6 +1978,7 @@ test('프로젝트 상세에서 다른 프로젝트로 바로 바뀌면 테스�
   act(() => {
     void router.navigate({ to: '/admin/projects/$projectId', params: { projectId: secondProjectId } })
   })
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   await main.findByRole('heading', { name: itemB.name, level: 1 })
   expect(main.getByLabelText('SUT 주소')).toHaveValue(bTarget.url)
   await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
@@ -2007,6 +2010,7 @@ test('프로젝트 상세에서 다른 프로젝트로 바로 바뀌면 이름 �
   act(() => {
     void router.navigate({ to: '/admin/projects/$projectId', params: { projectId: secondProjectId } })
   })
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   await main.findByRole('heading', { name: itemB.name, level: 1 })
   expect(main.queryByRole('alert')).not.toBeInTheDocument()
   expect(main.getByLabelText('프로젝트 이름')).toHaveValue(itemB.name)
@@ -2406,6 +2410,7 @@ test('프로젝트 이름 저장 중 화면을 떠나도 성공하면 상세 조
   await input.click(main.getByRole('button', { name: '이름 저장' }))
   await renameStarted.pending
   await input.click(main.getByRole('link', { name: '프로젝트' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   expect(await screen.findByRole('heading', { name: '아직 프로젝트가 없습니다.', level: 2 })).toBeVisible()
   const detailKey = projectDetail(admin.id, projectId).queryKey
   renameHeld.release()
@@ -2475,4 +2480,45 @@ test('테스트 대상 저장 중 403 뒤 저장 성공과 같은 데이터 조�
   nextHeld.release()
   await waitFor(() => expect(main.getByLabelText('SUT 주소')).toHaveValue(savedTarget.url))
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})
+
+test('새 프로젝트를 입력하다 떠나면 묻고, 지우면 묻지 않는다', async () => {
+  server.use(http.get(endpoint('/admin/projects'), () => HttpResponse.json([])))
+  const { input, router } = show('/admin/projects/new')
+  const name = await screen.findByLabelText('이름')
+  await input.type(name, '새 프로젝트')
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await input.click(await screen.findByRole('button', { name: '머무르기' }))
+  expect(name).toHaveValue('새 프로젝트')
+
+  await input.clear(name)
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+})
+
+test('프로젝트 상세는 이름·테스트 대상·분류를 함께 고쳐도 한 번만 묻고, 되돌리면 묻지 않는다', async () => {
+  server.use(http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(detail())))
+  const { input, router } = show(`/admin/projects/${projectId}`)
+  const name = await screen.findByLabelText('프로젝트 이름')
+  await input.type(name, '!')
+  await input.click(screen.getByRole('button', { name: '대상 추가' }))
+  await input.click(await screen.findByRole('button', { name: '분류 추가' }))
+  await input.keyboard('결제')
+
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await input.click(await screen.findByRole('button', { name: '머무르기' }))
+  expect(screen.queryByRole('button', { name: '머무르기' })).not.toBeInTheDocument()
+
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  expect(screen.queryByRole('button', { name: '머무르기' })).not.toBeInTheDocument()
+
+  await router.navigate({ to: '/admin/projects/$projectId', params: { projectId } })
+  const again = await screen.findByLabelText('프로젝트 이름')
+  await input.type(again, '!{Backspace}')
+  await input.click(screen.getByRole('button', { name: '대상 추가' }))
+  await input.click(screen.getByRole('button', { name: '대상 제거' }))
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
 })

@@ -117,8 +117,15 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
     return false
   }
 
+  const dirty =
+    name !== (initial?.name ?? '') ||
+    purpose !== (initial?.purpose ?? '') ||
+    browser !== (initial ? (initial.requiresBrowserSession ? 'yes' : 'no') : '') ||
+    body !== (initial?.bodyMarkdown ?? '')
+
   return (
     <CatalogForm<ToolDetail>
+      dirty={dirty}
       title={initial ? `${initial.name} 편집` : '새 Tool'}
       kind="tool"
       userId={userId}

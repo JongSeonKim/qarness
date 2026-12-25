@@ -9,7 +9,6 @@ import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
-import { LeaveGuard } from '@/domain/leave-guard'
 import { useTcCategories } from '@/domain/tc-categories'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
@@ -93,12 +92,15 @@ export function CategoryCard({
   projectId,
   sessionReadAt,
   reloadSession,
+  onDirtyChange,
 }: {
   userId: string
   projectId: string
   /** 현재 사용자를 마지막으로 읽은 시각. */
   sessionReadAt: number
   reloadSession: () => Promise<void>
+  /** 화면을 떠날 때의 확인은 프로젝트 상세가 한 번에 묻는다. */
+  onDirtyChange: (dirty: boolean) => void
 }) {
   const client = useQueryClient()
   const id = useId()
@@ -138,6 +140,10 @@ export function CategoryCard({
   }
   if (list.blocked && (draft || switching || removal)) discardOpen()
   const dirty = !!draft && draft.value !== draft.expectedName
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
   const loaded = list.data !== undefined
 
   useEffect(() => {
@@ -450,7 +456,6 @@ export function CategoryCard({
 
   return (
     <SectionCard ref={card} id={anchor} aria-labelledby={`${id}-title`}>
-      <LeaveGuard dirty={dirty} />
       <h2 id={`${id}-title`} className="text-sm leading-5 font-semibold">
         TC 분류
       </h2>

@@ -39,6 +39,11 @@ import { TagPicker } from '@/ui/tag-picker'
 import { CatalogRefusalNotice } from './catalog-notice'
 const MAX_CATEGORIES = 10
 
+/** 서버가 분류와 Tool의 순서를 구분하지 않아 고른 항목만 비교한다. */
+function sameIds(left: string[], right: string[]) {
+  return left.length === right.length && left.every((id) => right.includes(id))
+}
+
 function CategoryField({
   project,
   isAdmin,
@@ -222,6 +227,15 @@ function CaseForm({
     void available.refetch({ cancelRefetch: false })
   }
 
+  const [stepsDirty, setStepsDirty] = useState(false)
+  const dirty =
+    stepsDirty ||
+    name !== (initial?.name ?? '') ||
+    outline !== (initial?.outlineMarkdown ?? '') ||
+    exclusive !== (initial?.exclusiveRun ?? false) ||
+    !sameIds(categoryIds, initial?.categoryIds ?? []) ||
+    !sameIds(toolIds, [...new Set(initial?.toolIds ?? [])])
+
   function validate() {
     const nameMissing = !name.trim()
     setNameError(nameMissing)
@@ -281,6 +295,7 @@ function CaseForm({
   const form = (
     <CatalogForm<CaseDetail>
       withheld={withheld}
+      dirty={dirty}
       title={initial ? `${initial.key} ${initial.name} 편집` : '새 TC'}
       kind="tc"
       userId={userId}
@@ -362,7 +377,7 @@ function CaseForm({
                 </div>
               )}
             </SectionCard>
-            <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} />
+            <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} onDirtyChange={setStepsDirty} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             {showTools && (
