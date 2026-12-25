@@ -19,6 +19,7 @@ from backend.app.console.crud import inbox as inbox_crud
 from backend.app.console.model.inbox import InboxItem, InboxState
 from backend.app.console.service import environment as console_environment
 from backend.app.console.service import inbox as console_inbox
+from backend.app.console.service import task_claims
 from backend.app.execution.crud import actions as actions_crud
 from backend.app.execution.model import rounds as round_model
 from backend.app.execution.model import runs as run_model
@@ -881,6 +882,29 @@ async def test_the_ten_minute_check_and_a_reconnection_at_once_leave_no_open_wai
 
     order = (check, reconnection) if check_first else (reconnection, check)
     await _overlapping(isolated_db, monkeypatch, *order)
+
+    withdrawn = [withdrawn for *_, withdrawn in await stored_items(isolated_db)]
+    assert withdrawn == ([True] if check_first else [])
+
+
+@pytest.mark.parametrize('check_first', [True, False], ids=['check-first', 'cancellation-first'])
+async def test_the_ten_minute_check_and_the_last_cancellation_at_once_leave_no_open_wait(
+    person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch, *, check_first: bool
+) -> None:
+    """Deliver and then take back, or find the queue being emptied and deliver nothing."""
+    world = await queued_world(person, project)
+    [(run_id, _, _)] = await world.runs()
+    person.clock[0] += timedelta(seconds=600)
+    check = _sweeping(person)
+    # Stopped once the run has ended and before the stalled wait is counted again.
+    cancellation = _Commit(partial(cancel_run, person.client, person.headers, run_id), (task_claims, 'signal'))
+
+    order = (check, cancellation) if check_first else (cancellation, check)
+    answers = await _overlapping(isolated_db, monkeypatch, *order)
+    cancelled = answers[1 if check_first else 0]
+    assert cancelled.status_code == 200, cancelled.text
+    # A check that found the owner locked comes round again.
+    await check.send()
 
     withdrawn = [withdrawn for *_, withdrawn in await stored_items(isolated_db)]
     assert withdrawn == ([True] if check_first else [])
