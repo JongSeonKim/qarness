@@ -3005,7 +3005,8 @@ test('작성 키 교체·폐기 실패는 누른 버튼으로 초점을 돌리�
       )
     }),
   )
-  const input = showRoute('/account')
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
   const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
   const rotateButton = await within(panel).findByRole('button', { name: '교체' })
   await input.click(rotateButton)
@@ -3036,6 +3037,17 @@ test('작성 키 교체·폐기 실패는 누른 버튼으로 초점을 돌리�
     revokeRefetch.release()
     await Promise.resolve()
   })
+
+  // 다른 계정의 탭이 되면 버튼을 잠그고 확인 창을 열지 않는다.
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  act(() => {
+    client.setQueryData(['author-key-status', adminId], { ...existing, issuedAt: '2026-12-18T01:00:00Z' })
+  })
+  for (const button of [rotateButton, revokeButton]) {
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    await input.click(button)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
 })
 
 test('작성 키 발급 실패는 보내는 동안만 잠그고 재조회 중에도 버튼과 초점을 남긴다', async () => {

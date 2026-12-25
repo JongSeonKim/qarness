@@ -688,6 +688,8 @@ function Choice({
 }) {
   const id = useId()
   const [open, setOpen] = useState(false)
+  // 연 채 잠기면 닫아, 풀릴 때 저절로 다시 열리지 않게 한다.
+  if (open && locked) setOpen(false)
   return (
     <div className="flex min-w-0 flex-col gap-2" data-save-shortcut>
       <span id={id} className="font-medium">
@@ -697,7 +699,7 @@ function Choice({
           Radix는 후보가 바뀌면 빈 값을 알리기도 한다. */}
       <Select
         value={value}
-        open={open && !locked}
+        open={open}
         onOpenChange={(next) => setOpen(!locked && next)}
         onValueChange={(next) => next && !locked && onChange(next)}
       >
@@ -707,8 +709,11 @@ function Choice({
           aria-describedby={describedBy}
           aria-disabled={locked || undefined}
           onKeyDown={(event) => {
-            // 저장 단축키로는 목록을 열지 않는다.
-            if (locked || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) event.preventDefault()
+            // 잠긴 칸은 여는 키와 글자로 찾는 키만 막는다. 저장 단축키로는 목록을 열지 않는다.
+            const { key, ctrlKey, metaKey, altKey } = event
+            const picks = key.length === 1 || key === 'Enter' || key === 'ArrowUp' || key === 'ArrowDown'
+            const blocked = locked && picks && !ctrlKey && !metaKey && !altKey
+            if (blocked || (key === 'Enter' && (ctrlKey || metaKey))) event.preventDefault()
           }}
         >
           <SelectValue placeholder={placeholder}>{text}</SelectValue>

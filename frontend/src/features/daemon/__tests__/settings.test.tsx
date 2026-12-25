@@ -273,8 +273,18 @@ test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열
   for (const box of [model, effort]) {
     expect(box).toHaveAttribute('aria-disabled', 'true')
     await input.click(box)
+    await input.keyboard('{Enter}{ArrowDown}')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   }
+
+  // 잠긴 칸에서도 초점은 앞뒤로 옮길 수 있다.
+  model.focus()
+  await input.tab()
+  expect(effort).toHaveFocus()
+  await input.tab({ shift: true })
+  expect(model).toHaveFocus()
+  await input.tab({ shift: true })
+  expect(provider).toHaveFocus()
 
   await choose(input, panel, '프로바이더', 'Codex CLI')
   expect(model).not.toHaveAttribute('aria-disabled')
@@ -288,6 +298,24 @@ test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열
   expect(model).toHaveTextContent('모델 선택')
   expect(effort).toHaveTextContent('강도 선택')
   expect(effort).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('목록을 연 채 잠긴 칸은 다시 풀려도 목록을 저절로 열지 않는다', async () => {
+  const { input } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const effort = panel.getByRole('combobox', { name: '추론 강도' })
+  await input.click(effort)
+  await screen.findByRole('listbox')
+
+  view = { ...connected, providers: { ...connected.providers, codex: { ...codex, models: [] } } }
+  changed()
+  await waitFor(() => expect(effort).toHaveAttribute('aria-disabled', 'true'))
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+  view = connected
+  changed()
+  await waitFor(() => expect(effort).not.toHaveAttribute('aria-disabled'))
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 })
 
 test('저장한 모델이 후보에서 빠지면 값을 두고 저장을 막는다', async () => {
