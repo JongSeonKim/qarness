@@ -1017,7 +1017,7 @@ test.each([
     phase: 'approved' as const,
     view: progress(),
     title: 'PC가 연결을 마무리하고 있습니다',
-    body: '모의 · default · 따로 할 일은 없습니다.',
+    body: '모의 · default',
     links: [],
   },
   {

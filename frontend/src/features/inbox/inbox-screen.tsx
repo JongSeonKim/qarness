@@ -50,9 +50,9 @@ function moved(change: Mark): { message: string; failure: string; undo: Mark } {
   if (change.completed)
     return { message: '완료했습니다.', failure: '완료하지 못했습니다. 다시 시도하세요.', undo: { completed: false } }
   return change.snoozed
-    ? { message: '미뤘습니다.', failure: '미루지 못했습니다. 다시 시도하세요.', undo: { snoozed: false } }
+    ? { message: '미룬 일로 이동했습니다.', failure: '미루지 못했습니다. 다시 시도하세요.', undo: { snoozed: false } }
     : {
-        message: '미룸을 해제했습니다.',
+        message: '받은 일로 이동했습니다.',
         failure: '미룸을 해제하지 못했습니다. 다시 시도하세요.',
         undo: { snoozed: true },
       }
