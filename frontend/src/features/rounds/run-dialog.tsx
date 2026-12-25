@@ -261,7 +261,7 @@ export function RunDialog({
                 ])}
               </p>
               {narrows && (
-                <label className="flex items-center gap-2 self-start text-sm">
+                <label className="flex min-h-7 items-center gap-0.75 self-start px-0.5 text-sm">
                   <Switch
                     checked={failedOnly}
                     aria-disabled={submitting}
@@ -326,17 +326,11 @@ export function RunDialog({
             }
             onClick={() => void submit()}
           >
-            {submitting ? (
-              '처리 중'
-            ) : (
-              <span>
-                {/* 스위치로 건수의 자릿수가 줄어도 버튼 폭은 그대로다. */}
-                <span className="inline-block text-right" style={{ minWidth: `${String(ready.length).length}ch` }}>
-                  {included.length}
-                </span>
-                개 실행
-              </span>
-            )}
+            {/* 보이지 않는 전체 건수가 폭을 잡아, 스위치나 처리 중에도 버튼이 그대로다. */}
+            <span className="grid justify-items-center *:[grid-area:1/1]">
+              <span aria-hidden="true" className="invisible">{`${ready.length}개 실행`}</span>
+              <span>{submitting ? '처리 중' : `${included.length}개 실행`}</span>
+            </span>
           </Button>
         </DialogFooter>
       </DialogContent>
