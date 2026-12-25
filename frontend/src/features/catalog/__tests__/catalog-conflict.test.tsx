@@ -144,6 +144,7 @@ test.each(staleTargets)(
     expect(name).toHaveValue('변경한 이름 계속')
 
     await input.click(screen.getByRole('button', { name: '취소' }))
+    await input.click(await screen.findByRole('button', { name: '떠나기' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
     if (target.kind === 'Tool') {
       await waitFor(() => expect(listRequests).toBe(3))
