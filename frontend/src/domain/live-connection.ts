@@ -1,10 +1,12 @@
-// 탭 하나의 변경 신호 연결이다. 연결·다시 열기·신호에 맞춘 다시 읽기·강조 판단을 모두 여기서 한다.
+// 탭 하나의 변경 신호 연결이다. 연결·다시 열기·신호에 맞춘 다시 읽기를 여기서 한다.
 // 화면은 어느 프로젝트를 보는지 알리고(`follow`), 상태를 구독한다.
 import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
 
 import { isUnreachable } from '@/api/accounts'
 import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
+
+import { createHighlightGate } from './highlight-gate'
 
 const silenceLimit = 10_000
 /** 다시 여는 간격(초)이다. 마지막 값을 되풀이한다. */
@@ -13,11 +15,6 @@ const reopenSeconds = [1, 2, 4, 8, 16, 30]
 const gatherTime = 50
 /** 다시 읽기가 이보다 오래 걸리면 끊긴 것으로 본다. */
 const readLimit = 30_000
-/** 신호로 읽은 값이 화면에 그려지기까지 강조를 허용하는 시간이다. */
-const paintTime = 500
-/** 본인 요청에 답을 받은 뒤, 그 결과를 읽어 그리기까지 강조를 막는 시간이다. */
-const ownPaintTime = 3_000
-const flashGap = 5_000
 
 export interface LiveState {
   /** 끊겼거나, 다시 열어 읽는 중이다. */
@@ -122,13 +119,12 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let gathering: ReturnType<typeof setTimeout> | undefined
   let hidden = false
   let stopWatching: (() => void) | null = null
-  let paintingUntil = 0
-  let applying = false
-  const own = new Map<string, number>()
-  const flashed = new Map<string, number>()
+  const highlights = createHighlightGate()
+  const isLost = () => phase === 'lost' || phase === 'resyncing'
 
-  function publish(next: Partial<LiveState>) {
-    const merged = { ...state, ...next, lost: phase === 'lost' || phase === 'resyncing' }
+  /** 연결을 열었거나 열지 못한 뒤에만 부른다. */
+  function publish(next: Partial<Pick<LiveState, 'reconnecting' | 'lostAsOf'>>) {
+    const merged = { ...state, ...next, lost: isLost(), ready: true }
     if (
       merged.lost === state.lost &&
       merged.reconnecting === state.reconnecting &&
@@ -147,10 +143,9 @@ export function createLiveConnection(client: QueryClient, user: string) {
     close?.()
     close = null
     pending = []
-    // 앞 연결의 읽기는 새 연결의 적용을 막지 않고, 그 값은 강조하지 않는다.
+    // 앞 연결의 읽기는 새 연결의 적용을 막지 않는다.
     pumping = false
-    applying = false
-    paintingUntil = 0
+    highlights.close()
     clearTimeout(silence)
     clearTimeout(reopening)
     clearTimeout(gathering)
@@ -184,7 +179,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
           if (phase === 'lost') return void resync()
           fromHead = false
           phase = 'live'
-          publish({ ready: true, reconnecting: false })
+          publish({ reconnecting: false })
           // 지금부터 받으면 먼저 읽은 값 뒤의 변경을 모른다. 이어받아도 개인 신호는 다른 조회의 위치에서 시작한다.
           if (after && follow?.seq !== undefined) catchUp(follow.project, follow.seq)
           void client.invalidateQueries({
@@ -278,11 +273,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
   /** 지금 연결을 버리고 다시 연다. */
   function drop({ now = false } = {}) {
     disconnect()
-    const already = phase === 'lost' || phase === 'resyncing'
+    const already = isLost()
     const lostAsOf = already ? state.lostAsOf : lastApplied()
     if (!already) lostAt = Date.now()
     phase = 'lost'
-    publish({ lostAsOf, ready: true, reconnecting: false })
+    publish({ lostAsOf, reconnecting: false })
     schedule(now)
   }
 
@@ -340,7 +335,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
           return true
         }
         if (query.isDisabled() || covers(query, need)) return true
-        applying = true
+        highlights.reading()
         return reread(query, need)
       })
     return reachedAll(work)
@@ -354,8 +349,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     void apply(batch).then((reached) => {
       if (current !== generation) return
       pumping = false
-      if (applying) paintingUntil = Date.now() + paintTime
-      applying = false
+      highlights.painting()
       if (!reached) return drop()
       applied = batch.at(-1)!.cursor
       failures = 0
@@ -378,7 +372,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
       return
     }
     applied = null
-    if (phase === 'lost' || phase === 'resyncing') {
+    if (isLost()) {
       // 끊긴 채 화면을 옮겼다. 새 범위를 바로 열어 보고, 열리면 모두 다시 읽는다.
       phase = 'lost'
       project = next
@@ -445,22 +439,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
     },
     /** 화면의 조회가 서버에 닿지 않았다. */
     unreachable() {
-      if (running && (phase === 'live' || phase === 'connecting')) drop()
+      if (running && !isLost()) drop()
     },
-    /** 본인이 바꾸는 대상이다. 돌려받은 함수는 그 결과를 읽은 뒤에 부른다. */
-    mute(ids: string[]) {
-      ids.forEach((id) => own.set(id, Number.POSITIVE_INFINITY))
-      return () => ids.forEach((id) => own.set(id, Date.now() + ownPaintTime))
-    },
-    /** 값이 바뀐 칸을 강조할지 정한다. 다른 곳에서 바뀌어 신호로 읽은 값만이고, 같은 칸은 5초 안에 다시 하지 않는다. */
-    takeFlash(cell: string, ids: string[]) {
-      const now = Date.now()
-      if (!applying && now > paintingUntil) return false
-      if (ids.some((id) => (own.get(id) ?? 0) >= now)) return false
-      if (now - (flashed.get(cell) ?? Number.NEGATIVE_INFINITY) < flashGap) return false
-      flashed.set(cell, now)
-      return true
-    },
+    mute: highlights.mute,
+    takeFlash: highlights.takeFlash,
   }
 }
 

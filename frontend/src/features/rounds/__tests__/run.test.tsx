@@ -210,6 +210,23 @@ test('접수 결과를 모르면 같은 키와 본문으로만 다시 확인한�
   expect(sent[1]).toEqual(sent[0])
 })
 
+test('접수 결과를 모르는 동안 서버 연결이 끊기면 「결과 다시 확인」은 보내지 않고 끊김 안내로 초점을 옮긴다', async () => {
+  serve()
+  const sent = receive(() => HttpResponse.error())
+  server.use(http.get(endpoint('/me/requests/:key'), () => refusal('NOT_FOUND', 404)))
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  const recheck = await screen.findByRole('button', { name: '결과 다시 확인' })
+
+  act(() => onlineManager.setOnline(false))
+  await waitFor(() => expect(recheck).toHaveAttribute('aria-disabled', 'true'))
+  expect(recheck).toHaveAccessibleDescription(/^서버 연결 끊김/)
+  await page.input.click(recheck)
+  expect(screen.getByText(/^서버 연결 끊김/)).toHaveFocus()
+  expect(sent).toHaveLength(1)
+})
+
 test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유를 남긴다', async () => {
   const state = serve()
   receive((body) => {
@@ -448,6 +465,27 @@ test.each([
   expect(button).toBeDisabled()
   expect(button).not.toHaveAttribute('aria-disabled')
   expect(button).toHaveAccessibleDescription(reason)
+})
+
+test('접수 안내가 막힘 사유를 말하는 동안 서버 연결이 끊겨도 「실행」은 그 안내를 가리킨 채 막혀 있다', async () => {
+  const state = serve()
+  receive((body) => {
+    const [taken, left] = accept(body).items
+    state.view = { ...environment(), connection: 'offline', slots: null }
+    const error = { code: 'NOT_CONNECTED', reason: 'NOT_CONNECTED', retryable: false } as const
+    return json({ items: [taken!, { tcId: left!.tcId, itemKey: left!.itemKey, state: 'rejected', error }] })
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사', 'QA-002 로그아웃')
+  await page.input.click(within(dialog).getByRole('button', { name: '2개 실행' }))
+  const button = screen.getByRole('button', { name: '실행' })
+  await waitFor(() => expect(button).toHaveAttribute('aria-describedby', 'run-notice'))
+
+  act(() => onlineManager.setOnline(false))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+  expect(button).toHaveAttribute('aria-describedby', 'run-notice')
 })
 
 test('「실행」에 초점을 둔 채 서버 연결이 끊기면 초점은 그 버튼에 남는다', async () => {

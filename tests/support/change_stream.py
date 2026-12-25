@@ -4,22 +4,17 @@ import asyncio
 
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
-
-import yaml
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 from backend.app.console.schema.stream import Change, Reset
+from tests.support.contract_tables import STREAM
 
 if TYPE_CHECKING:
     from backend.app.console.schema.stream import Message
     from backend.app.console.service.stream import Stream
 
-_CONTRACT = yaml.safe_load(
-    (Path(__file__).resolve().parents[1] / 'fixtures/contracts/change_stream.yaml').read_text(encoding='utf-8')
-)
 _TYPES = {'change': 'Change', 'heartbeat': 'Ping', 'reset': 'Reset'}
 END = 'end'
 
@@ -30,7 +25,8 @@ class ManualClock:
     def __init__(self) -> None:
         self._start = datetime.now(UTC)
         self._elapsed = 0.0
-        self._waits: list[tuple[float, asyncio.Future[None]]] = []
+        self._waits: list[tuple[float, asyncio.Future[None], asyncio.Event]] = []
+        self._slept = asyncio.Event()
 
     def now(self) -> datetime:
         return self._start + timedelta(seconds=self._elapsed)
@@ -40,8 +36,9 @@ class ManualClock:
 
     async def wait(self, event: asyncio.Event, seconds: float) -> None:
         due = asyncio.get_running_loop().create_future()
-        entry = (self._elapsed + seconds, due)
+        entry = (self._elapsed + seconds, due, event)
         self._waits.append(entry)
+        self._slept.set()
         woken = asyncio.create_task(event.wait())
         try:
             await asyncio.wait({woken, due}, return_when=asyncio.FIRST_COMPLETED)
@@ -51,9 +48,17 @@ class ManualClock:
 
     def advance(self, seconds: float) -> None:
         self._elapsed += seconds
-        for deadline, due in self._waits:
+        for deadline, due, _ in self._waits:
             if deadline <= self._elapsed and not due.done():
                 due.set_result(None)
+
+    async def waiting(self, seconds: float) -> None:
+        """Return once somebody sleeps until ``seconds`` from now and has nothing to wake it."""
+        deadline = self._elapsed + seconds
+        async with asyncio.timeout(5):
+            while not any(at == deadline and not event.is_set() for at, _, event in self._waits):
+                self._slept.clear()
+                await self._slept.wait()
 
 
 class Reader:
@@ -123,6 +128,6 @@ def resets(messages: list[Message]) -> list[str]:
 
 def check_against_contract(message: Message) -> None:
     """Fail on event data that the contract's type for that event refuses."""
-    schema = {'$ref': f'#/$defs/{_TYPES[message.event]}', '$defs': _CONTRACT['$defs']}
+    schema = {'$ref': f'#/$defs/{_TYPES[message.event]}', '$defs': STREAM['$defs']}
     data = message.data.model_dump(mode='json', by_alias=True, exclude_none=True)
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(data)

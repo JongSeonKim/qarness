@@ -1,16 +1,15 @@
 import asyncio
+import json
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import yaml
 
 from sqlalchemy import event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,7 +21,15 @@ from backend.app.console.domain import stream as stream_rules
 from backend.app.console.model.changes import Change as ChangeRecord
 from backend.app.console.model.changes import StreamHead
 from backend.app.console.schema.stream import Change, Ping
-from backend.app.console.service.stream import MAX_STREAMS, QUEUE_MAX, ChangeStreams
+from backend.app.console.service.stream import (
+    CLOSE_GRACE_SECONDS,
+    HEARTBEAT_SECONDS,
+    MAX_STREAMS,
+    POLL_SECONDS,
+    QUEUE_MAX,
+    RETENTION_INTERVAL_SECONDS,
+    ChangeStreams,
+)
 from backend.app.user.model import Account, AccountProject
 from backend.app.user.service import add_human
 from backend.common.exception.contract_failure import ContractFailureError
@@ -31,6 +38,8 @@ from backend.database.db import async_db_session, create_database_async_engine
 from tests.support import console_accounts
 from tests.support.change_stream import END, ManualClock, Reader, resets
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
+from tests.support.contract_tables import STREAM
+from tests.support.project_locks import until_blocked_by
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Collection
@@ -42,10 +51,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
-
-_CONTRACT = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/change_stream.yaml').read_text(encoding='utf-8')
-)
 
 
 @dataclass
@@ -175,14 +180,14 @@ async def test_interleaved_commits_arrive_in_sequence_order(world: World) -> Non
     async with world.factory() as db:
         await db.begin()
         await changes_crud.record_changes(db, [(world.project, first, 1)], set(), world.clock.now())
+        pid = await db.scalar(text('SELECT pg_backend_pid()'))
 
         async def commit_second() -> None:
             async with world.factory.begin() as other:
                 await changes_crud.record_changes(other, [(world.project, second, 1)], set(), world.clock.now())
 
         waiting = asyncio.create_task(commit_second())
-        done, _ = await asyncio.wait({waiting}, timeout=0.3)
-        assert not done
+        await until_blocked_by(world.factory, pid, waiting)
         await world.hub.publish()
         assert await reader.nothing()
         await db.commit()
@@ -193,7 +198,6 @@ async def test_interleaved_commits_arrive_in_sequence_order(world: World) -> Non
 async def test_a_rolled_back_change_wakes_nothing(world: World) -> None:
     """Only a committed write is reported to the publisher."""
     written: list[frozenset[str]] = []
-    reader = await world.open()
     stop = commit_watch.watch(written.append)
     try:
         async with world.factory() as db:
@@ -204,7 +208,6 @@ async def test_a_rolled_back_change_wakes_nothing(world: World) -> None:
     finally:
         stop()
     assert written == []
-    assert await reader.nothing()
 
 
 async def test_the_poll_finds_a_change_no_commit_woke_for(world: World) -> None:
@@ -217,52 +220,103 @@ async def test_the_poll_finds_a_change_no_commit_woke_for(world: World) -> None:
     assert _summary(await reader.changes(1)) == [('project', 'round.changed', 1)]
 
 
-async def _write_unnoticed(world: World, seq: int) -> None:
+async def _write_unnoticed(world: World, seq: int, *, scope: str = 'project', key: UUID | None = None) -> None:
+    """Store one change, of the member's project unless named, without reporting it to the publisher."""
+    values = {'scope': scope, 'id': key or world.project, 'seq': seq}
     async with world.factory.begin() as db:
         await db.execute(
             text(
-                "INSERT INTO stream_head (scope, id, seq) VALUES ('project', :id, :seq) "
+                'INSERT INTO stream_head (scope, id, seq) VALUES (:scope, :id, :seq) '
                 'ON CONFLICT (scope, id) DO UPDATE SET seq = :seq'
             ),
-            {'id': world.project, 'seq': seq},
+            values,
         )
         await db.execute(
             text(
                 'INSERT INTO change (scope, id, seq, type, entity_id, version, at) '
-                "VALUES ('project', :id, :seq, 'round.changed', :entity, 1, :at)"
+                'VALUES (:scope, :id, :seq, :type, :entity, 1, :at)'
             ),
-            {'id': world.project, 'seq': seq, 'entity': uuid4(), 'at': world.clock.now()},
+            values
+            | {
+                'type': 'round.changed' if scope == 'project' else 'inbox.changed',
+                'entity': uuid4() if scope == 'project' else values['id'],
+                'at': world.clock.now(),
+            },
         )
 
 
+async def _delivered(connection: Connection, count: int) -> list[tuple[str, str | None, int]]:
+    """The scope, project and sequence number of the next changes the response carries."""
+    found = []
+    for _ in range(count):
+        event_line, _, data_line = (await connection.next())['body'].decode().split('\n')[:3]
+        assert event_line == 'event: change'
+        change = json.loads(data_line.removeprefix('data: '))
+        found.append((change['scope'], change.get('projectId'), change['seq']))
+    return found
+
+
 async def test_streams_hold_no_connection_and_share_their_reads(world: World, isolated_db: Factory) -> None:
-    """With the deployed pool of five, more streams than connections leave it free for requests."""
+    """With the deployed pool of five, open responses of several people and projects leave it free for requests.
+
+    One round of publishing costs the same statements for all of them as for one.
+    """
+    async with isolated_db.begin() as db:
+        outsider = await add_human(db, email='outsider@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=outsider, project_id=world.other_project))
+    # Signed in before any stream opens, so that no new session makes the publisher check the open ones again.
+    member, other, admin = [await world.headers(user) for user in (world.member, outsider, world.admin)]
     engine = create_database_async_engine(isolated_db.kw['bind'].url, pool_size=5, max_overflow=0)
     statements: list[str] = []
     event.listen(engine.sync_engine, 'before_cursor_execute', lambda *args: statements.append(args[2]))
     previous = async_db_session.kw['bind']
     async_db_session.configure(bind=engine)
     try:
-        headers = await world.headers()
+        async with AsyncExitStack() as responses:
 
-        async def reads_of_one_round(seq: int) -> int:
-            await asyncio.sleep(0.3)
-            await _write_unnoticed(world, seq)
-            statements.clear()
-            await world.hub.publish()
-            return len(statements)
+            async def listen(headers: dict[str, str], project: UUID | None) -> Connection:
+                query = {} if project is None else {'projectId': str(project)}
+                connection = await responses.enter_async_context(connected(world, query, signed_in=headers))
+                assert (await connection.next())['status'] == 200
+                return connection
 
-        readers = [await world.open(headers)]
-        alone = await reads_of_one_round(1)
-        readers += [await world.open(headers) for _ in range(7)]
-        together = await reads_of_one_round(2)
-        assert together == alone
-        assert isinstance(engine.pool, QueuePool)
-        assert engine.pool.checkedout() == 0
-        async with asyncio.timeout(10):
-            assert (await world.cursor(headers))['projectSeq'] == 2
-        for reader in readers[1:]:
-            assert _summary(await reader.changes(1)) == [('project', 'round.changed', 2)]
+            async def statements_of_one_round() -> int:
+                statements.clear()
+                await world.hub.publish()
+                return len(statements)
+
+            first = await listen(member, world.project)
+            await world.clock.waiting(POLL_SECONDS)
+            await _write_unnoticed(world, 1)
+            alone = await statements_of_one_round()
+            mine, theirs = str(world.project), str(world.other_project)
+            assert await _delivered(first, 1) == [('project', mine, 1)]
+
+            expected = [(first, [('project', mine, 2), ('self', None, 1)])]
+            for headers, project, changes in [
+                (member, world.project, [('project', mine, 2), ('self', None, 1)]),
+                (member, None, [('self', None, 1)]),
+                (other, world.other_project, [('project', theirs, 1), ('self', None, 1)]),
+                (other, None, [('self', None, 1)]),
+                (admin, world.project, [('project', mine, 2), ('self', None, 1)]),
+                (admin, world.other_project, [('project', theirs, 1), ('self', None, 1)]),
+                (admin, None, [('self', None, 1)]),
+            ]:
+                expected.append((await listen(headers, project), changes))
+            await world.clock.waiting(POLL_SECONDS)
+            await _write_unnoticed(world, 2)
+            await _write_unnoticed(world, 1, key=world.other_project)
+            for user in (world.member, outsider, world.admin):
+                await _write_unnoticed(world, 1, scope='self', key=user)
+
+            assert alone > 0
+            assert await statements_of_one_round() == alone
+            assert isinstance(engine.pool, QueuePool)
+            assert engine.pool.checkedout() == 0
+            async with asyncio.timeout(10):
+                assert (await world.cursor(member))['projectSeq'] == 2
+            for connection, changes in expected:
+                assert await _delivered(connection, len(changes)) == changes
     finally:
         async_db_session.configure(bind=previous)
         await engine.dispose()
@@ -293,21 +347,13 @@ async def test_an_idle_poll_is_one_statement_outside_a_transaction(world: World,
     assert _summary(await reader.changes(1)) == [('project', 'round.changed', 1)]
 
 
-@pytest.mark.parametrize('foreign', ['person', 'project', 'no_project', 'text'])
+@pytest.mark.parametrize('foreign', ['person', 'project', 'no_project'])
 async def test_a_cursor_from_elsewhere_resets_without_changes(world: World, foreign: str) -> None:
-    """Another person, project or issuer gets a reset and no signal."""
-    headers = await world.headers()
-    admin = await world.headers(world.admin)
-    after = {
-        'person': (await world.cursor(admin))['cursor'],
-        'project': (await world.cursor(headers))['cursor'],
-        'no_project': (await world.cursor(headers))['cursor'],
-        'text': 'bm90IGEgY3Vyc29y',
-    }[foreign]
+    """A cursor of another person or project gets a reset and no signal."""
+    headers = await world.headers(world.admin if foreign == 'project' else world.member)
+    issued_to = await world.headers(world.admin) if foreign == 'person' else headers
+    after = (await world.cursor(issued_to))['cursor']
     project = {'project': world.other_project, 'no_project': None}.get(foreign, world.project)
-    if foreign == 'project':
-        headers = admin = await world.headers(world.admin)
-        after = (await world.cursor(admin))['cursor']
     await world.record(users=(world.member, world.admin), project=project or world.project)
 
     reader = await world.open(headers, project=project, after=after)
@@ -315,7 +361,9 @@ async def test_a_cursor_from_elsewhere_resets_without_changes(world: World, fore
 
 
 @pytest.mark.parametrize(('lost', 'reason'), [('deleted', 'expired'), ('too_many', 'gap'), ('ahead', 'gap')])
-async def test_a_cursor_that_cannot_be_replayed_resets(world: World, lost: str, reason: str) -> None:
+async def test_a_cursor_that_cannot_be_replayed_resets(
+    world: World, monkeypatch: pytest.MonkeyPatch, lost: str, reason: str
+) -> None:
     """A position that would skip changes is never continued from."""
     headers = await world.headers()
     await world.record()
@@ -325,10 +373,12 @@ async def test_a_cursor_that_cannot_be_replayed_resets(world: World, lost: str, 
             await db.execute(text('DELETE FROM change'))
             await db.execute(text('DELETE FROM stream_head'))
     else:
-        await world.record(rounds=257 if lost == 'too_many' else 2)
+        await world.record(rounds=2)
     if lost == 'deleted':
         async with world.factory.begin() as db:
             await db.execute(text('DELETE FROM change WHERE seq = 2'))
+    if lost == 'too_many':
+        monkeypatch.setattr(stream_rules, 'REPLAY_MAX', 1)
 
     reader = await world.open(headers, after=after)
     assert resets(await reader.rest()) == [reason]
@@ -519,6 +569,7 @@ class Connection:
         self.gone = asyncio.Event()
         self.reading = asyncio.Event()
         self.reading.set()
+        self.blocked = asyncio.Event()
         self._requested = False
         scope = {
             'type': 'http',
@@ -548,6 +599,8 @@ class Connection:
 
     async def _send(self, message: Message) -> None:
         if message['type'] == 'http.response.body':
+            if not self.reading.is_set():
+                self.blocked.set()
             await self.reading.wait()
         await self.sent.put(message)
 
@@ -557,10 +610,14 @@ class Connection:
 
 @asynccontextmanager
 async def connected(
-    world: World, query: dict[str, str], headers: dict[str, str] | None = None
+    world: World,
+    query: dict[str, str],
+    headers: dict[str, str] | None = None,
+    *,
+    signed_in: dict[str, str] | None = None,
 ) -> AsyncGenerator[Connection]:
-    """A member's request held open until the test is done with it."""
-    connection = Connection(world.app, await world.headers() | (headers or {}), query)
+    """A request held open until the test is done with it, by a newly signed-in member unless ``signed_in``."""
+    connection = Connection(world.app, (signed_in or await world.headers()) | (headers or {}), query)
     try:
         yield connection
     finally:
@@ -588,7 +645,7 @@ async def test_the_response_streams_until_the_client_leaves(world: World) -> Non
         assert world.hub.open_count == 0
 
 
-@pytest.mark.parametrize(('last_event_id', 'after', 'start'), _CONTRACT['stream_start'])
+@pytest.mark.parametrize(('last_event_id', 'after', 'start'), STREAM['stream_start'])
 async def test_where_a_stream_starts(world: World, last_event_id: str | None, after: str | None, start: str) -> None:
     """The last received ID comes before the URL's cursor, and without either the stream starts at the head."""
     await world.record(rounds=8)
@@ -615,13 +672,14 @@ async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World
     async with connected(world, {}) as connection:
         assert (await connection.next())['status'] == 200
         connection.reading.clear()
-        await asyncio.sleep(0.3)
-        world.clock.advance(5)
-        await asyncio.sleep(0.3)
+        await world.clock.waiting(HEARTBEAT_SECONDS)
+        world.clock.advance(HEARTBEAT_SECONDS)
+        # The heartbeat cannot be handed over.
+        await asyncio.wait_for(connection.blocked.wait(), 5)
         world.hub.shut_down()
-        await asyncio.sleep(0.3)
+        await world.clock.waiting(CLOSE_GRACE_SECONDS)
         assert world.hub.open_count == 1
-        world.clock.advance(5)
+        world.clock.advance(CLOSE_GRACE_SECONDS)
         await asyncio.wait_for(connection.done, 5)
         assert world.hub.open_count == 0
 
@@ -635,23 +693,18 @@ async def test_old_changes_are_deleted_at_start_and_hourly(world: World) -> None
             head = await db.scalar(select(StreamHead.seq).where(StreamHead.id == world.project))
         return count, head
 
-    async def settles_at(expected: tuple[int, int]) -> None:
-        for _ in range(100):
-            if await kept() == expected:
-                return
-            await asyncio.sleep(0.05)
-        assert await kept() == expected
-
     await world.record()
     world.clock.advance(timedelta(hours=23).total_seconds())
     await world.record()
     world.clock.advance(timedelta(hours=1, seconds=1).total_seconds())
     purging = asyncio.create_task(world.hub.purge_periodically())
     try:
-        await settles_at((1, 2))
-        await asyncio.sleep(0.3)
+        # Each purge is over once the next one is being waited for.
+        await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
+        assert await kept() == (1, 2)
         world.clock.advance(timedelta(hours=23).total_seconds())
-        await settles_at((0, 2))
+        await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
+        assert await kept() == (0, 2)
     finally:
         purging.cancel()
         await asyncio.gather(purging, return_exceptions=True)

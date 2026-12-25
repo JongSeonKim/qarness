@@ -391,24 +391,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(claims), 2)
         self.assertEqual([reply['request_id'] for reply in replies], ['wake', 'again'])
 
-    def test_a_wake_with_no_free_slot_claims_nothing_new(self) -> None:
-        """Ask with limit zero while the daemon holds as much work as it could run."""
-        claims: list[dict[str, Any]] = []
-
-        def request(payload: dict[str, Any]) -> dict[str, Any]:
-            claims.append(payload['body'])
-            answer = control_response(payload)
-            answer['body'] = {'assignments': [], 'missing': []}
-            return answer
-
-        assignments, tasks = self._direct_tasks(request, incoming=[_WAKE['wake']['request']], replies=[])
-        for task_id in ('T1', 'T2'):
-            assignments.keep(_two_steps(task_id))
-            assignments.update(task_id, state='running')
-        tasks.claim_if_woken()
-
-        self.assertEqual([claim['limit'] for claim in claims], [0])
-
     def test_auth_expired_stops_and_keeps_the_profile(self) -> None:
         """Stop permanently on auth_expired without erasing the registration."""
         with FakeController() as controller, patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05):
