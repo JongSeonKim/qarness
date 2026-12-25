@@ -180,7 +180,9 @@ export function CreateRunDialog({
                   현재 분류만 실행
                 </label>
               )}
-              {snapshot.seen && !block?.profile && <p className="text-sm">프로필 · {snapshot.seen.line}</p>}
+              {changed && !failed && snapshot.seen && !block?.profile && (
+                <p className="text-sm">프로필 · {snapshot.seen.line}</p>
+              )}
               {changed && !failed && (
                 <p role="alert" className="text-destructive text-sm">
                   그사이 프로필이나 모델이 바뀌어 아직 회차를 만들지 않았습니다.{' '}

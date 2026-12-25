@@ -171,7 +171,9 @@ export function Projects({ userId }: { userId: string }) {
               <TableHead scope="col">이름</TableHead>
               <TableHead scope="col">TC 번호 앞글자</TableHead>
               <TableHead scope="col">테스트 대상 주소</TableHead>
-              <TableHead scope="col">TC</TableHead>
+              <TableHead scope="col" className="text-center">
+                TC
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -190,7 +192,7 @@ export function Projects({ userId }: { userId: string }) {
                 <TableCell className="break-words whitespace-normal">
                   <TargetAddresses project={project} />
                 </TableCell>
-                <TableCell>{project.tcCount}</TableCell>
+                <TableCell className="text-center">{project.tcCount}</TableCell>
               </TableRow>
             ))}
           </TableBody>

@@ -146,7 +146,9 @@ export function ToolListTable({
           <TableRow>
             <TableHead scope="col">이름</TableHead>
             <TableHead scope="col">용도</TableHead>
-            <TableHead scope="col">사용 중인 TC</TableHead>
+            <TableHead scope="col" className="text-center">
+              사용 중인 TC
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -168,7 +170,7 @@ export function ToolListTable({
                 </Link>
               </TableHead>
               <TableCell className="break-words whitespace-normal">{tool.purpose}</TableCell>
-              <TableCell className="tabular-nums">{tool.usedByTcCount}</TableCell>
+              <TableCell className="text-center tabular-nums">{tool.usedByTcCount}</TableCell>
             </TableRow>
           ))}
         </TableBody>

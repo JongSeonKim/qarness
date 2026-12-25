@@ -47,7 +47,7 @@ export function RunTable({
       <TableHeader className="[&_tr]:border-b-0">
         <TableRow>
           <TableHead className={`bg-card sticky top-0 left-0 z-[3] ${columnLine} ${headLine}`}>TC</TableHead>
-          <TableHead className={head}>시도 수</TableHead>
+          <TableHead className={`${head} text-center`}>시도 수</TableHead>
           <TableHead className={head}>실행 상태</TableHead>
           <TableHead className={head}>1차 판정</TableHead>
           <TableHead className={head}>실행자</TableHead>
@@ -104,7 +104,7 @@ export function RunTable({
                   </span>
                 </div>
               </TableCell>
-              <TableCell>{tc.attempts.length}</TableCell>
+              <TableCell className="text-center">{tc.attempts.length}</TableCell>
               <HighlightCell cell={`status:${tc.tcId}`} ids={own}>
                 {latest ? (
                   <>

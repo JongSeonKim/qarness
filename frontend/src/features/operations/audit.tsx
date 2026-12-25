@@ -294,12 +294,7 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
     if (token === copySeq.current) setCopied({ text, seq: token })
   }
 
-  const header = (
-    <>
-      <h1 className="flex h-8 items-center">감사 기록</h1>
-      <p className="text-muted-foreground text-xs leading-4">감사 기록은 인스턴스 운영 기간 동안 보존합니다.</p>
-    </>
-  )
+  const header = <h1 className="flex h-8 items-center">감사 기록</h1>
 
   if (forbidden) {
     return (
