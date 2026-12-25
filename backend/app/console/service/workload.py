@@ -4,9 +4,7 @@ Only the person's own work in the projects they can read now is counted. Everyth
 caller's snapshot with a number of statements that does not depend on how much work there is.
 """
 
-from datetime import datetime
 from typing import TYPE_CHECKING, cast
-from uuid import UUID
 
 import msgspec
 
@@ -21,17 +19,13 @@ from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions
 
 if TYPE_CHECKING:
+    from datetime import datetime
+    from uuid import UUID
+
     from backend.app.console.domain.environment import SlotState, WebProvider
     from backend.database import AsyncSession
 
 PAGE_SIZE = 50
-
-# Running work comes first, then each group from the oldest; the ID settles equal times.
-type _Position = tuple[bool, datetime, UUID]
-
-
-def _position(item: open_work.Work) -> _Position:
-    return item.waiting, item.since, item.job_id
 
 
 async def read(
@@ -54,8 +48,7 @@ async def read(
     version, order_revision = await changes_crud.read_workload_head(db, owner)
     self_seq = (await changes_crud.read_heads(db, [('self', owner)]))['self', owner]
     readable = await projects.active_ids(db, scope)
-    work = await open_work.read(db, owner, readable, connection=surroundings.connection)
-    waiting = sum(item.waiting for item in work)
+    totals = await open_work.totals(db, owner, readable)
     shown = schema.Workload(
         view=query.view,
         as_of=now,
@@ -64,10 +57,10 @@ async def read(
         version=version,
         connection=surroundings.connection,
         slots=environment.slots_view(surroundings.slots),
-        running=len(work) - waiting,
-        waiting=waiting,
+        running=totals.running,
+        waiting=totals.waiting,
         waiting_review=0,
-        reserved=sum(item.phase == 'reserved' for item in work),
+        reserved=totals.reserved,
     )
     if query.view == 'summary':
         return shown
@@ -82,16 +75,20 @@ async def read(
         facts.last_epoch,
         order_revision,
     ])
-    ordered = sorted(work, key=_position)
+    after = None
     if query.page_after is not None:
         # Only this server writes a payload that its signature accepts.
-        after = msgspec.json.decode(page_cursor.unseal(cursor_key, context, query.page_after), type=_Position)
-        ordered = [item for item in ordered if _position(item) > after]
-    page = ordered[:PAGE_SIZE]
+        payload = page_cursor.unseal(cursor_key, context, query.page_after)
+        after = msgspec.json.decode(payload, type=open_work.Position)
+    # One more than a page says whether another one follows.
+    found = await open_work.read(
+        db, owner, readable, connection=surroundings.connection, after=after, limit=PAGE_SIZE + 1
+    )
+    page = found[:PAGE_SIZE]
     shown.items = await _jobs(db, page, surroundings.slots)
     shown.next_page = (
-        page_cursor.seal(cursor_key, context, msgspec.json.encode(_position(page[-1])))
-        if len(ordered) > PAGE_SIZE
+        page_cursor.seal(cursor_key, context, msgspec.json.encode(page[-1].position))
+        if len(found) > PAGE_SIZE
         else None
     )
     return shown

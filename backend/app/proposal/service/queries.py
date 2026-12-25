@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from backend.app.catalog.service import definitions, projects, test_cases, tools
@@ -14,18 +13,6 @@ if TYPE_CHECKING:
     from backend.app.proposal import model as proposal_model
     from backend.app.proposal.domain.decisions import Entity, Operation, State, SubmitterKind
     from backend.database import AsyncSession
-
-
-@dataclass(frozen=True, slots=True)
-class CaseTarget:
-    project_id: UUID
-    tc_id: UUID
-
-
-async def pending_case_target(db: AsyncSession, proposal_id: UUID) -> CaseTarget | None:
-    """The TC a pending proposal would change. Nothing is checked, so it is not to be shown to anyone."""
-    found = await proposals_crud.pending_case_target(db, proposal_id)
-    return None if found is None else CaseTarget(*found)
 
 
 def _summary(proposal: proposal_model.Proposal, *, can_write: bool) -> ProposalSummary:

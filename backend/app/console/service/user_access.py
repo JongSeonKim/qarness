@@ -134,14 +134,14 @@ async def _apply(
         now = await _disable(db, actor, locked[target], body.expected_version, event)
     elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
         return
-    # A changed role reads another set of projects; of the assignments only a difference does.
+    # A changed role reads another set of projects.
     access_changed = isinstance(body, ChangeRole)
     disabled = isinstance(body, _Disable)
     waiting = await execution_work.unstarted_rounds(db, target) if disabled else set()
     affected = await rounds.lock_affected(db, target, shared=waiting)
     returned = await execution_work.withdraw_unstarted(db, target, now=now) if disabled else []
     if isinstance(body, ProjectAssignments):
-        access_changed = await _update_assignments(
+        reassigned = await _update_assignments(
             db,
             actor_id=actor.account.id,
             actor_role=actor.role,
@@ -149,6 +149,8 @@ async def _apply(
             project_ids=body.project_ids,
             request_id=event,
         )
+        # An administrator reads every project whatever is assigned.
+        access_changed = reassigned and await accounts.find_human_role(db, target) != 'admin'
     await db.flush()
     reason = 'account_disabled' if disabled else 'access_lost'
     replaced, recipients = await _replace(db, actor, target, affected, set(locked), event, now, reason)

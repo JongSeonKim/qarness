@@ -13,7 +13,7 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from sqlalchemy import delete, event, select, text, update
 
-from backend.app.catalog.service import projects
+from backend.app.catalog.service import projects, test_cases
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.model.changes import Change
 from backend.app.console.model.workload import WorkloadHead
@@ -22,7 +22,8 @@ from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import RoundCase
 from backend.app.proposal.model.proposals import Proposal
-from backend.app.user.model import Account, AccountPermission, AccountProject, DaemonOwner
+from backend.app.proposal.service import decisions
+from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, DaemonOwner
 from backend.app.user.service import accounts
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
 from tests.support.console_actions import cancel_run, clean_up_run, stop_run
@@ -71,6 +72,7 @@ from tests.support.project_locks import until_blocked_by
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine
+    from datetime import datetime
 
     import httpx
 
@@ -85,7 +87,21 @@ type Factory = async_sessionmaker[AsyncSession]
 
 _SHOWN = Draft202012Validator({'$defs': WORKLOAD['$defs'], '$ref': '#/$defs/Workload'}, format_checker=FormatChecker())
 # Reviews are not queued yet, so the rows of review work have nothing to store.
-_JOBS = {row[0]: row for row in WORKLOAD['workload_jobs'] if row[1] == 'tc'}
+_TC_ROWS = [row for row in WORKLOAD['workload_jobs'] if row[1] == 'tc']
+# A job the table names twice is stored once, with an earlier offer that joins would count again.
+_JOBS = {row[0]: row for row in _TC_ROWS}
+_PHASES = (
+    'queued',
+    'offered',
+    'reserved',
+    'starting',
+    'executing',
+    'stopping',
+    'finishing',
+    'exit_unconfirmed',
+    'recorded',
+    'aborted',
+)
 _REVIEWS = [row for row in WORKLOAD['workload_jobs'] if row[1] != 'tc']
 
 
@@ -168,42 +184,63 @@ def _observed(used: int, total: int, **providers: tuple[int, int] | None) -> Edi
     return edit
 
 
-async def _place(isolated_db: Factory, person: Person, run_id: UUID, phase: str) -> None:
-    """Store what makes an accepted run read as this phase."""
-    if phase == 'queued':
-        return
-    now = person.clock[0]
+def _offer(job_id: UUID, person: Person, no: int, **changes: Any) -> dispatch_model.Assignment:
+    return dispatch_model.Assignment(
+        job_id=job_id,
+        no=no,
+        device_id=person.device_id,
+        generation=person.generation,
+        device_name='Desk',
+        os='macos',
+        arch='arm64',
+        profile_id=uuid4(),
+        revision=1,
+        provider='claude',
+        requested_model='mock-exec',
+        **changes,
+    )
+
+
+async def _place(
+    isolated_db: Factory,
+    person: Person,
+    run_id: UUID,
+    phase: str,
+    *,
+    returned: int = 0,
+    since: datetime | None = None,
+) -> None:
+    """Store what makes an accepted run read as this phase.
+
+    ``returned`` earlier offers of the job were taken back, and ``since`` is when it was queued or allowed to start.
+    """
+    now = since or person.clock[0]
     async with isolated_db.begin() as db:
         job = (await db.scalars(select(run_model.Job).where(run_model.Job.run_id == run_id))).one()
         run = await db.get_one(run_model.Run, run_id)
+        db.add_all(_offer(job.id, person, no, closed_at=now, closed_by='server') for no in range(1, returned + 1))
+        if since is not None:
+            job.queued_at = since
+        if phase == 'queued':
+            return
         if phase in {'recorded', 'aborted'}:
             run.status, run.ended_at, job.state = phase, now, 'terminal'
             return
-        job.state = 'assigned' if phase == 'offered' else 'running'
-        offer = dispatch_model.Assignment(
-            job_id=job.id,
-            no=1,
-            device_id=person.device_id,
-            generation=person.generation,
-            device_name='Desk',
-            os='macos',
-            arch='arm64',
-            profile_id=uuid4(),
-            revision=1,
-            provider='claude',
-            requested_model='mock-exec',
-        )
-        db.add(offer)
-        if phase == 'offered':
+        no = returned + 1
+        db.add(_offer(job.id, person, no, daemon_state='start_pending' if phase == 'reserved' else None))
+        if phase in {'offered', 'reserved'}:
+            job.state = 'assigned'
             return
         await db.flush()
         run.status = 'running'
+        # An end report leaves the job terminal while the run stays open for its files or its exit.
+        job.state = 'terminal' if phase in {'finishing', 'exit_unconfirmed'} else 'running'
         exit_state = {'finishing': 'confirmed', 'exit_unconfirmed': 'unconfirmed'}.get(phase)
         db.add(
             dispatch_model.Launch(
                 id=uuid4(),
                 job_id=job.id,
-                assignment_no=1,
+                assignment_no=no,
                 approved_at=now,
                 started_at=None if phase == 'starting' else now,
                 exit_state=exit_state,
@@ -243,7 +280,8 @@ async def _table_jobs(person: Person, project: UUID, isolated_db: Factory) -> tu
             found = {row.tc_id: row.id for row in await db.execute(query)}
         runs |= {row[0]: found[world.cases[number]] for number, row in enumerate(rows[name])}
     for number, run_id in runs.items():
-        await _place(isolated_db, person, run_id, _JOBS[number][5])
+        again = sum(row[0] == number for row in _TC_ROWS) - 1
+        await _place(isolated_db, person, run_id, _JOBS[number][5], returned=again)
     return {name: world.project_id for name, world in worlds.items()}, runs
 
 
@@ -277,6 +315,8 @@ async def test_the_list_holds_the_persons_own_open_work_in_readable_projects(
     body = await _workload(person, view='jobs')
 
     shown = {row[0]: row for row in _JOBS.values() if row[4] in allowed and row[6] != 'hidden'}
+    # Each job is listed once, however many rows the table or its offers have for it.
+    assert len(body['items']) == len(shown)
     assert {UUID(item['runId']): item['state'] for item in body['items']} == {
         runs[number]: row[6] for number, row in shown.items()
     }
@@ -318,7 +358,7 @@ async def test_the_query_names_only_a_view_and_a_page_of_the_jobs(
         assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 
-@pytest.mark.parametrize('ending', ['stop', 'files', 'unknown'])
+@pytest.mark.parametrize('ending', ['stop', 'files', 'stop before files', 'unknown'])
 async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
     person: Person, project: UUID, isolated_db: Factory, ending: str
 ) -> None:
@@ -357,11 +397,18 @@ async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
         assert await _listed(person) == [('running', 'stopping')]
         ended = control('tasks.result', ran_report(given))
         assert (await _one_signal(person, isolated_db, 'summary', ended))['ok'] is True
-    elif ending == 'files':
+    elif ending in {'files', 'stop before files'}:
         artifact_id = declared_files(given)[0]
         reported = control('tasks.result', result_with(given, [artifact_id]))
-        assert (await _one_signal(person, isolated_db, 'detail', reported))['ok'] is True
-        assert await _listed(person) == [('running', 'finishing')]
+        if ending == 'files':
+            assert (await _one_signal(person, isolated_db, 'detail', reported))['ok'] is True
+            assert await _listed(person) == [('running', 'finishing')]
+        else:
+            stopping = stop_run(person.client, person.headers, given['attempt_id'])
+            assert (await _one_signal(person, isolated_db, 'detail', stopping)).status_code == 202
+            # A stop goes on being said while the files of the ended process are still coming.
+            assert (await _no_signal(person, isolated_db, reported))['ok'] is True
+            assert await _listed(person) == [('running', 'stopping')]
 
         async def upload() -> None:
             data = file_data(given, artifact_id)
@@ -482,6 +529,20 @@ async def test_a_change_of_the_pc_or_of_access_is_signalled_once(
     change = await commit(person, project, administrator)
 
     await _one_signal(person, isolated_db, 'summary', change())
+
+
+async def test_reassigning_an_administrator_signals_nothing_as_every_project_stays_readable(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """Assignments do not narrow what an administrator reads."""
+    await queued_world(person, project)
+    async with isolated_db.begin() as db:
+        await db.execute(update(AccountRole).where(AccountRole.account_id == person.owner_id).values(role='admin'))
+    change = await remove_from_project(person, project, administrator)
+
+    await _no_signal(person, isolated_db, change())
+
+    assert await _listed(person) == [('waiting', 'queued')]
 
 
 async def test_the_pc_is_signalled_only_for_slots_that_read_differently(person: Person, isolated_db: Factory) -> None:
@@ -657,6 +718,74 @@ async def test_sixty_jobs_are_read_in_two_pages_with_the_queries_of_one(
     assert order == sorted(set(order))
 
 
+async def test_the_totals_counted_in_the_database_agree_with_the_listed_phases(
+    person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The totals and the order come from the query and each phase from the domain rule; both read the same work."""
+    world = await build_world(person, project, case_count=len(_PHASES))
+    await accept_runs(world, len(_PHASES))
+    for age, ((run_id, _, _), phase) in enumerate(zip(await world.runs(), _PHASES, strict=True)):
+        # The later in the list of phases, the older, so that neither the phase nor the ID gives the order away.
+        await _place(isolated_db, person, run_id, phase, since=person.clock[0] - timedelta(minutes=age))
+
+    summary = await _workload(person)
+    body = await _workload(person, view='jobs')
+
+    listed = body['items']
+    assert sorted(item['phase'] for item in listed) == sorted(set(_PHASES) - {'recorded', 'aborted'})
+    totals = (
+        sum(item['state'] == 'running' for item in listed),
+        sum(item['state'] == 'waiting' for item in listed),
+        sum(item['phase'] == 'reserved' for item in listed),
+    )
+    assert (summary['running'], summary['waiting'], summary['reserved']) == totals
+    assert (body['running'], body['waiting'], body['reserved']) == totals
+    order = [(item['state'] == 'waiting', item['since'], item['jobId']) for item in listed]
+    assert order == sorted(order)
+
+    # Pages that break inside each group and between them join into the same list.
+    monkeypatch.setattr(console_workload, 'PAGE_SIZE', 3)
+    paged: list[str] = []
+    page = await _workload(person, view='jobs')
+    while True:
+        paged += [item['jobId'] for item in page['items']]
+        if page['nextPage'] is None:
+            break
+        page = await _workload(person, view='jobs', pageAfter=page['nextPage'])
+    assert paged == [item['jobId'] for item in listed]
+
+
+async def test_the_rows_received_do_not_grow_with_the_waiting_work(
+    person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Receive one row of totals, and no more jobs than a page and the one that shows another follows."""
+    monkeypatch.setattr(console_workload, 'PAGE_SIZE', 5)
+    world = await build_world(person, project, case_count=60)
+    await accept_runs(world, 6)
+    engine = isolated_db.kw['bind'].engine
+
+    async def received(**params: str) -> int:
+        counts: list[int] = []
+
+        def record(_connection: object, cursor: Any, statement: str, *_rest: object) -> None:
+            if statement.startswith(('SELECT', 'WITH')):
+                counts.append(cursor.rowcount)
+
+        event.listen(engine, 'after_cursor_execute', record)
+        try:
+            await _workload(person, **params)
+        finally:
+            event.remove(engine, 'after_cursor_execute', record)
+        assert min(counts) >= 0
+        return sum(counts)
+
+    few = await received(), await received(view='jobs')
+    response = await world.send([world.item(number) for number in range(6, 60)], key='rest')
+    assert [item['state'] for item in response.json()['items']] == ['accepted'] * 54, response.text
+
+    assert (await received(), await received(view='jobs')) == few
+
+
 async def test_overlapping_commits_for_one_person_both_keep_their_signals(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
@@ -679,6 +808,80 @@ async def test_overlapping_commits_for_one_person_both_keep_their_signals(
     last = added[-1][0]
     assert added[0][0] < last
     assert await _head(isolated_db, person.owner_id) == (last, last)
+
+
+async def _pending_edit(
+    isolated_db: Factory,
+    person: Person,
+    project: UUID,
+    administrator: UUID,
+    tc_id: UUID,
+    base_revision: int,
+    replacement: dict[str, Any],
+) -> UUID:
+    """Store one author agent's pending edit of a TC."""
+    proposal_id = uuid4()
+    async with isolated_db.begin() as db:
+        author = await db.scalar(select(Account.id).where(Account.owner_id == administrator, Account.kind == 'author'))
+        if author is None:
+            author = uuid4()
+            db.add(Account(id=author, owner_id=administrator, kind='author'))
+            await db.flush()
+        db.add(
+            Proposal(
+                id=proposal_id,
+                project_id=project,
+                proposal_key=f'P-{proposal_id}',
+                author_id=author,
+                submitter_kind='author_agent',
+                entity='tc',
+                operation='update',
+                target_id=tc_id,
+                target_key=(await test_cases.case_names(db, {tc_id}))[tc_id][0],
+                base_revision=base_revision,
+                replacement=replacement,
+                reason='A clearer name',
+                submitted_at=person.clock[0],
+                state='pending',
+            )
+        )
+    return proposal_id
+
+
+async def test_only_an_approval_that_renames_the_tc_signals_it(
+    person: Person,
+    project: UUID,
+    administrator: UUID,
+    isolated_db: Factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rejection overlapping someone else's rename leaves only that rename's signal."""
+    world = await queued_world(person, project)
+    admin = await issue_session_headers(isolated_db, administrator)
+    steps = [{'title': 'Open', 'bodyMarkdown': 'The form is shown.'}]
+    content: dict[str, Any] = {'name': 'Renamed', 'exclusiveRun': False, 'outlineMarkdown': 'Sign in', 'steps': steps}
+    content |= {'toolIds': []}
+    rejected = await _pending_edit(isolated_db, person, project, administrator, world.cases[0], 1, content)
+    decide = decisions.decide
+
+    async def renamed_meanwhile(db: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+        case_url = f'{API}/projects/{project}/test-cases/{world.cases[0]}'
+        edited = await person.client.put(case_url, headers=admin, json=content | {'expectedRevision': 1})
+        assert edited.status_code == 200, edited.text
+        return await decide(db, *args, **kwargs)
+
+    def post(proposal_id: UUID, **body: str) -> Awaitable[httpx.Response]:
+        headers = person.headers | {'Idempotency-Key': str(proposal_id)}
+        return person.client.post(f'{API}/proposals/{proposal_id}/decision', headers=headers, json=body)
+
+    monkeypatch.setattr(decisions, 'decide', renamed_meanwhile)
+    rejection = post(rejected, decision='reject', reason='Not now')
+    assert (await _one_signal(person, isolated_db, 'detail', rejection)).status_code == 200
+    monkeypatch.setattr(decisions, 'decide', decide)
+
+    kept = content | {'outlineMarkdown': 'Sign in twice'}
+    approved = await _pending_edit(isolated_db, person, project, administrator, world.cases[0], 2, kept)
+    assert (await _no_signal(person, isolated_db, post(approved, decision='approve'))).status_code == 200
 
 
 async def test_a_new_name_is_signalled_to_whoever_has_it_listed(
@@ -707,28 +910,8 @@ async def test_a_new_name_is_signalled_to_whoever_has_it_listed(
     unnamed = person.client.put(case_url, headers=person.headers, json=outline)
     assert (await _no_signal(person, isolated_db, unnamed)).status_code == 200
 
-    author, proposal_id = uuid4(), uuid4()
-    async with isolated_db.begin() as db:
-        db.add(Account(id=author, owner_id=administrator, kind='author'))
-        await db.flush()
-        db.add(
-            Proposal(
-                id=proposal_id,
-                project_id=project,
-                proposal_key='P-1',
-                author_id=author,
-                submitter_kind='author_agent',
-                entity='tc',
-                operation='update',
-                target_id=world.cases[0],
-                target_key=item['tcKey'],
-                base_revision=3,
-                replacement=content | {'name': 'Proposed name', 'toolIds': []},
-                reason='A clearer name',
-                submitted_at=person.clock[0],
-                state='pending',
-            )
-        )
+    replacement = content | {'name': 'Proposed name', 'toolIds': []}
+    proposal_id = await _pending_edit(isolated_db, person, project, administrator, world.cases[0], 3, replacement)
     decided = person.client.post(
         f'{API}/proposals/{proposal_id}/decision',
         headers=person.headers | {'Idempotency-Key': 'approve'},

@@ -1,7 +1,6 @@
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
-from backend.app.catalog.service import test_cases
 from backend.app.console.schema.proposals import DecisionResult, Proposal, ProposalList, ProposalSummary
 from backend.app.console.service import project_access, workload, write_access
 from backend.app.proposal.service import decisions, queries
@@ -84,10 +83,7 @@ async def decide_proposal(
 ) -> DecisionResult:
     async with request_transaction(factory) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
-        # Only an approval of a pending change to an existing TC can rename it.
-        target = await queries.pending_case_target(db, proposal_id)
-        named = await test_cases.case_names(db, {target.tc_id}) if target else {}
-        result = await decisions.decide(
+        result, renamed = await decisions.decide(
             db,
             proposal_id,
             await sessions.project_scope(db, actor),
@@ -98,8 +94,8 @@ async def decide_proposal(
             request_id=request_id,
             now=now,
         )
-        if target and named != await test_cases.case_names(db, {target.tc_id}):
+        if renamed is not None:
             # What was decided is written before the stream heads are taken.
             await db.flush()
-            await workload.signal_label(db, target.project_id, tc_id=target.tc_id, now=now)
+            await workload.signal_label(db, renamed.project_id, tc_id=renamed.tc_id, now=now)
         return DecisionResult.model_validate(asdict(result))

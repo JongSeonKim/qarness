@@ -40,20 +40,6 @@ async def find_proposal(
     return await db.scalar(query)
 
 
-async def pending_case_target(db: AsyncSession, proposal_id: UUID) -> tuple[UUID, UUID] | None:
-    row = (
-        await db.execute(
-            select(Proposal.project_id, Proposal.target_id).where(
-                Proposal.id == proposal_id,
-                Proposal.state == 'pending',
-                Proposal.entity == 'tc',
-                Proposal.target_id.is_not(None),
-            )
-        )
-    ).one_or_none()
-    return None if row is None else (row.project_id, row.target_id)
-
-
 async def list_proposals(
     db: AsyncSession,
     project_id: UUID,
