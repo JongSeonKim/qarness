@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import categories, definitions, revisions, test_cases
-from backend.app.console.service import catalog_responses, project_access, write_access
+from backend.app.console.service import catalog_responses, project_access, workload, write_access
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -60,6 +61,7 @@ async def edit_test_case(
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
+        named = await test_cases.case_names(db, {item_id})
         try:
             result = await test_cases.update_case(
                 db,
@@ -78,4 +80,7 @@ async def edit_test_case(
             raise ContractFailureError('INVALID_PAYLOAD') from None
         except revisions.StaleRevisionError:
             raise ContractFailureError('STALE_REVISION') from None
-        return await catalog_responses.case_detail(db, result)
+        detail = await catalog_responses.case_detail(db, result)
+        if named != await test_cases.case_names(db, {item_id}):
+            await workload.signal_label(db, project_id, tc_id=item_id, now=datetime.now(UTC))
+        return detail

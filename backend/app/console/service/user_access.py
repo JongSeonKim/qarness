@@ -12,7 +12,7 @@ from backend.app.console.schema.catalog import (
 from backend.app.console.service import environment, task_wake, write_access
 from backend.app.console.service.user_manager import Rejection, audit_rejection, recheck_user_manager
 from backend.app.execution.service import device_work as execution_work
-from backend.app.execution.service import launches, rounds
+from backend.app.execution.service import dispatch, launches, rounds
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
@@ -134,12 +134,14 @@ async def _apply(
         now = await _disable(db, actor, locked[target], body.expected_version, event)
     elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
         return
+    # A changed role reads another set of projects.
+    access_changed = isinstance(body, ChangeRole)
     disabled = isinstance(body, _Disable)
     waiting = await execution_work.unstarted_rounds(db, target) if disabled else set()
     affected = await rounds.lock_affected(db, target, shared=waiting)
     returned = await execution_work.withdraw_unstarted(db, target, now=now) if disabled else []
     if isinstance(body, ProjectAssignments):
-        await _update_assignments(
+        reassigned = await _update_assignments(
             db,
             actor_id=actor.account.id,
             actor_role=actor.role,
@@ -147,6 +149,8 @@ async def _apply(
             project_ids=body.project_ids,
             request_id=event,
         )
+        # An administrator reads every project whatever is assigned.
+        access_changed = reassigned and await accounts.find_human_role(db, target) != 'admin'
     await db.flush()
     reason = 'account_disabled' if disabled else 'access_lost'
     replaced, recipients = await _replace(db, actor, target, affected, set(locked), event, now, reason)
@@ -157,12 +161,16 @@ async def _apply(
             target,
             now=now,
             review_dispatch_enabled=body.review_dispatch_enabled,
-            changes=launches.Changes(replaced, returned),
+            changes=launches.Changes(replaced, returned, dispatch.work_of(returned)),
             inbox=recipients,
         )
     else:
         await changes_crud.record_changes(
-            db, [(item.project_id, item.round_id, item.version) for item in replaced], recipients, now
+            db,
+            [(item.project_id, item.round_id, item.version) for item in replaced],
+            recipients,
+            now,
+            work={target: {'access'}} if access_changed else None,
         )
 
 
@@ -300,7 +308,8 @@ async def _update_assignments(
     target_id: UUID,
     project_ids: list[UUID],
     request_id: UUID,
-) -> None:
+) -> bool:
+    """Replace the assignments and report whether any project was added or removed."""
     if not await accounts.is_web_account(db, target_id) or not await catalog_projects.active_projects_exist(
         db, project_ids
     ):
@@ -317,3 +326,4 @@ async def _update_assignments(
         project_ids=changed_ids,
         project_names=project_names,
     )
+    return bool(changed)

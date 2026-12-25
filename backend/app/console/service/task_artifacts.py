@@ -22,12 +22,12 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-async def _signal(db: AsyncSession, outcome: Outcome, now: datetime) -> Outcome:
+async def _signal(db: AsyncSession, owner_id: UUID, outcome: Outcome, now: datetime) -> Outcome:
     if outcome.judged is not None:
         await initial_reviews.ensure_initial_review(
             db, outcome.judged.run_id, outcome.judged.requester_id, outcome.judged.seal_hash, now=now
         )
-    await task_claims.signal(db, outcome.changes, now)
+    await task_claims.signal(db, owner_id, outcome.changes, now)
     return outcome
 
 
@@ -109,7 +109,7 @@ async def fail(
     outcome = await artifacts.fail(
         db, owner_id, epoch, key, artifact_id=artifact_id, reason=reason, uploads=uploads, now=now
     )
-    return await _signal(db, outcome, now)
+    return await _signal(db, owner_id, outcome, now)
 
 
 async def finish_precheck(
@@ -149,7 +149,7 @@ async def finish_register(
     now: datetime,
 ) -> Outcome:
     outcome = await artifacts.finish_register(db, owner_id, epoch, plan, file, now=now)
-    return await _signal(db, outcome, now)
+    return await _signal(db, owner_id, outcome, now)
 
 
 async def finish_lookup(db: AsyncSession, plan: FinishPlan, file: FileOutcome) -> Outcome:

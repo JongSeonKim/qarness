@@ -138,7 +138,8 @@ async def _settle_changes(
     )
     await dispatch_crud.close_assignment(db, found.job_id, found.no, now, closed_by='result')
     changed = await launches.bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
-    return Changes(changed, [RunChange(found.project_id, found.run_id, taken.run_version)]), taken.judged
+    runs = [RunChange(found.project_id, found.run_id, taken.run_version)]
+    return Changes(changed, runs, {'membership'}), taken.judged
 
 
 async def begin(

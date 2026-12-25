@@ -19,6 +19,12 @@ class Applied:
 
 
 @dataclass(frozen=True, slots=True)
+class RenamedCase:
+    project_id: UUID
+    tc_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
 class DecisionReceipt:
     proposal_id: UUID
     state: Literal['approved', 'rejected']

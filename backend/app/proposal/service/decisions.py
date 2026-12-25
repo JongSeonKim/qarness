@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from backend.app.catalog.service import categories, definitions, projects, revisions, test_cases, tools
 from backend.app.proposal import model as proposal_model
 from backend.app.proposal.crud import proposals as proposals_crud
-from backend.app.proposal.domain.decisions import Applied
+from backend.app.proposal.domain.decisions import Applied, RenamedCase
 from backend.app.proposal.domain.decisions import DecisionReceipt as DecisionReceipt
 from backend.app.system.service import audit, replay
 from backend.common.exception.contract_failure import ContractFailureError
@@ -28,7 +28,11 @@ async def decide(
     *,
     request_id: UUID,
     now: datetime,
-) -> DecisionReceipt:
+) -> tuple[DecisionReceipt, RenamedCase | None]:
+    """Store the decision, and name the TC whose name it changed.
+
+    A rejection, a repeated request and an approval that keeps the name name none.
+    """
     proposal = await proposals_crud.find_proposal(db, proposal_id, scope, lock=True)
     project = await projects.read_project(db, proposal.project_id, scope, lock=False) if proposal is not None else None
     if proposal is None or project is None:
@@ -48,16 +52,22 @@ async def decide(
         decision = await proposals_crud.find_decision(db, previous)
         if decision is None:
             raise ContractFailureError('UNAVAILABLE')
-        return receipt(decision)
+        return receipt(decision), None
     if proposal.state != 'pending':
         raise ContractFailureError('ALREADY_DECIDED')
 
     applied = None
+    renamed = None
     if rejection_reason is None:
         project = await projects.read_project(db, proposal.project_id, scope, lock=True)
         if project is None:
             raise ContractFailureError('NOT_FOUND')
+        # The project lock keeps every other edit of the TC out, so both names are those this approval sees.
+        target = proposal.target_id if proposal.entity == 'tc' else None
+        named = await test_cases.case_names(db, {target}) if target else {}
         applied = await _apply(db, proposal, actor_id)
+        if target and named != await test_cases.case_names(db, {target}):
+            renamed = RenamedCase(proposal.project_id, target)
     decision = proposal_model.ProposalDecision(
         proposal_id=proposal_id,
         actor_id=actor_id,
@@ -80,7 +90,7 @@ async def decide(
         request_id=request_id,
         decided_at=now,
     )
-    return receipt(decision)
+    return receipt(decision), renamed
 
 
 def receipt(decision: proposal_model.ProposalDecision) -> DecisionReceipt:

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import projects as catalog_projects
@@ -12,7 +13,7 @@ from backend.app.console.schema.catalog import (
     TargetList,
     TargetListChange,
 )
-from backend.app.console.service import catalog_responses, project_access, write_access
+from backend.app.console.service import catalog_responses, project_access, workload, write_access
 from backend.app.system.service import audit
 from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -81,7 +82,8 @@ async def rename_project(
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
         project = await project_access.project_for(db, actor, project_id, lock=True)
-        if await catalog_projects.rename_project(db, project.id, name=body.name):
+        renamed = await catalog_projects.rename_project(db, project.id, name=body.name)
+        if renamed:
             project = replace(project, name=body.name)
             audit.record_project_event(
                 db,
@@ -92,7 +94,10 @@ async def rename_project(
                 actor_role=actor.role,
                 request_id=event_id,
             )
-        return await catalog_responses.project_detail(db, actor, project)
+        detail = await catalog_responses.project_detail(db, actor, project)
+        if renamed:
+            await workload.signal_label(db, project.id, now=datetime.now(UTC))
+        return detail
 
 
 async def replace_sut_targets(

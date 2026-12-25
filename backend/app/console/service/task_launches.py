@@ -73,7 +73,7 @@ async def start(
         cli_versions=await _cli_versions(db, owner_id, now=now),
         now=now,
     )
-    await task_claims.signal(db, changes, now)
+    await task_claims.signal(db, owner_id, changes, now)
     return outcome
 
 
@@ -91,7 +91,7 @@ async def report_progress(
     if key is None:
         return 'stale_dispatch'
     outcome, changes = await launches.report_progress(db, owner_id, generation, key, report, now=now)
-    await task_claims.signal(db, changes, now)
+    await task_claims.signal(db, owner_id, changes, now)
     return outcome
 
 
@@ -114,7 +114,7 @@ async def take_end(
     outcome, changes, judged = await launches.take_end(db, owner_id, generation, key, report, now=now)
     if judged is not None:
         await initial_reviews.ensure_initial_review(db, judged.run_id, judged.requester_id, judged.seal_hash, now=now)
-    await task_claims.signal(db, changes, now)
+    await task_claims.signal(db, owner_id, changes, now)
     return outcome
 
 
@@ -133,7 +133,7 @@ async def reconcile(
     held, changes = await launches.reconcile(
         db, owner_id, generation, keys, held_ids=held_ids, updates=updates, now=now
     )
-    await task_claims.signal(db, changes, now)
+    await task_claims.signal(db, owner_id, changes, now)
     return held, await launches.missing(db, owner_id, generation, held=held_ids)
 
 

@@ -731,7 +731,9 @@ async def test_decision_holds_actor_lock_until_commit(
     locked: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     release = asyncio.Event()
 
-    async def hold_after_authorization(db: AsyncSession, *args, **kwargs) -> decisions.DecisionReceipt:
+    async def hold_after_authorization(
+        db: AsyncSession, *args, **kwargs
+    ) -> tuple[decisions.DecisionReceipt, decisions.RenamedCase | None]:
         # Pause before proposal writes or foreign-key checks acquire their own locks.
         blocker = await db.scalar(text('SELECT pg_backend_pid()'))
         assert isinstance(blocker, int)

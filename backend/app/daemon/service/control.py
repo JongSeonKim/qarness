@@ -871,7 +871,11 @@ async def _handle_heartbeat(
             db, receipt.owner_id, used, observed_at=heartbeat.observed_at, received_at=receipt.received_at
         )
         await environment.publish_view(
-            db, receipt.owner_id, now=receipt.received_at, review_dispatch_enabled=review_dispatch_enabled
+            db,
+            receipt.owner_id,
+            now=receipt.received_at,
+            review_dispatch_enabled=review_dispatch_enabled,
+            heartbeat=receipt,
         )
     body: dict[str, object] = {
         'heartbeat_seq': heartbeat.heartbeat_seq,

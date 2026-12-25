@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, exists, func, or_, select, update
+from sqlalchemy import and_, case, exists, func, literal, or_, select, tuple_, update
 
 from backend.app.execution.crud import queue_changes
 from backend.app.execution.domain.results import FILES_PENDING
@@ -12,9 +12,11 @@ from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, RunS
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
+    from datetime import datetime
+    from typing import Any
     from uuid import UUID
 
-    from sqlalchemy import Row, ScalarSelect
+    from sqlalchemy import ColumnElement, Row, ScalarSelect, Select
 
     from backend.database import AsyncSession
 
@@ -184,6 +186,108 @@ async def shown_offer(db: AsyncSession, job_id: UUID) -> Assignment | None:
 async def count_runs(db: AsyncSession, requester_id: UUID, status: str) -> int:
     query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == status)
     return await db.scalar(query) or 0
+
+
+def _open_work(owner_id: UUID, projects: Sequence[UUID], *columns: ColumnElement[Any]) -> Select:
+    """The owner's open TC runs in ``projects``, one row for each job."""
+    return (
+        select(*columns)
+        .select_from(Job)
+        .join(Run, _TC_JOB)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .where(Job.owner_id == owner_id, Run.status.in_(OPEN_STATUSES), RoundCase.project_id.in_(projects))
+    )
+
+
+# The offer the PC holds now.
+_OPEN_OFFER = and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None))
+
+
+async def open_work_totals(db: AsyncSession, owner_id: UUID, projects: Sequence[UUID]) -> Row[int, int, int]:
+    """How many of the open runs are running, waiting and, of the waiting, reported as held by the PC."""
+    waiting = Run.status == 'waiting'
+    query = _open_work(
+        owner_id,
+        projects,
+        func.count().filter(Run.status == 'running').label('running'),
+        func.count().filter(waiting).label('waiting'),
+        func.count().filter(waiting, Job.state == 'assigned', Assignment.daemon_state.is_not(None)).label('reserved'),
+    ).outerjoin(Assignment, _OPEN_OFFER)
+    return (await db.execute(query)).one()
+
+
+async def open_work(
+    db: AsyncSession,
+    owner_id: UUID,
+    projects: Sequence[UUID],
+    *,
+    after: tuple[bool, datetime, UUID] | None,
+    limit: int,
+) -> Sequence[Row]:
+    """One page of the open runs with what says where each stands, in one query.
+
+    Running ones come first, then each group from the oldest: a waiting one since it was queued and a running one since
+    it was allowed to start. ``after`` is that position of the last row already read.
+    """
+    waiting = Run.status == 'waiting'
+    since = case((waiting, Job.queued_at), else_=Launch.approved_at)
+    chosen = _open_work(
+        owner_id, projects, Job.id.label('job_id'), waiting.label('waiting'), since.label('since')
+    ).outerjoin(Launch, Launch.job_id == Job.id)
+    if after is not None:
+        last = (literal(after[0]), literal(after[1], Job.queued_at.type), literal(after[2], Job.id.type))
+        chosen = chosen.where(tuple_(waiting, since, Job.id) > tuple_(*last))
+    # Only the rows of the page are joined to what they show.
+    page = chosen.order_by(waiting, since, Job.id).limit(limit).cte('page')
+    query = (
+        select(
+            page.c.job_id,
+            page.c.since,
+            Job.state,
+            Job.wait_reason,
+            Run.id.label('run_id'),
+            Run.attempt,
+            Run.status,
+            Round.id.label('round_id'),
+            Round.no.label('round_no'),
+            Round.name.label('round_name'),
+            Round.project_id,
+            RoundCase.tc_id,
+            # As frozen for the attempt at acceptance.
+            RunProfile.snapshot['provider'].astext.label('provider'),
+            # What the PC reported of the offer it holds now.
+            Assignment.daemon_state,
+            Assignment.wait_reason.label('offer_wait_reason'),
+            Launch.approved_at,
+            Launch.started_at,
+            Launch.exit_state,
+            Stop.run_id.label('stop_run_id'),
+        )
+        .select_from(page)
+        .join(Job, Job.id == page.c.job_id)
+        .join(Run, _TC_JOB)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
+        .outerjoin(Assignment, _OPEN_OFFER)
+        .outerjoin(Launch, Launch.job_id == Job.id)
+        .outerjoin(Stop, Stop.run_id == Run.id)
+        .order_by(page.c.waiting, page.c.since, page.c.job_id)
+    )
+    return (await db.execute(query)).all()
+
+
+async def open_work_owners(db: AsyncSession, project_id: UUID, tc_id: UUID | None) -> Sequence[UUID]:
+    query = (
+        select(Job.owner_id)
+        .join(Run, _TC_JOB)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .where(RoundCase.project_id == project_id, Run.status.in_(OPEN_STATUSES))
+        .distinct()
+    )
+    if tc_id is not None:
+        query = query.where(RoundCase.tc_id == tc_id)
+    return (await db.scalars(query)).all()
 
 
 async def raise_open_versions(db: AsyncSession, owner_id: UUID, *, unsettled_only: bool) -> Sequence[Row]:

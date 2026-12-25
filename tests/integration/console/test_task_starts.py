@@ -213,8 +213,9 @@ async def test_one_start_is_granted_however_the_requests_race(
     assert await job_rows(isolated_db) == [('start_granted', None, 3)]
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, True)]
     assert sorted((await project_signals(isolated_db))[len(signals) :]) == ['round.changed', 'run.changed']
-    # The count of the PC's work moves without a signal of its own.
-    assert await person.recorded() == own_signals
+    # The count of the PC's work moves without a PC state signal; only the one granted start moves the work list.
+    types, audits = own_signals
+    assert await person.recorded() == ([*types, 'workload.changed'], audits)
     assert (await person.view())['activeJobs'] == 1
     shown = await person.client.get(
         f'{API}/projects/{project}/execution-view',

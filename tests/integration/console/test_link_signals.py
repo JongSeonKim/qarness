@@ -2,32 +2,29 @@
 
 import asyncio
 
-from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
 from sqlalchemy import select, text, update
 
-from backend.app.catalog.model.projects import SutTarget
-from backend.app.catalog.service import projects, test_cases
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.model.changes import Change
 from backend.app.console.service import environment as console_environment
 from backend.app.execution.model import rounds as round_model
 from backend.app.execution.model import runs as run_model
-from backend.app.user.model import AccountProject, DaemonObservation, DaemonOwner, DaemonRegistration, DaemonSession
+from backend.app.user.model import DaemonObservation, DaemonOwner, DaemonRegistration, DaemonSession
 from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import API
 from tests.support.console_execution import (
-    SUT,
     accept_runs,
     build_world,
     claim_work,
     disable_account,
     disconnect_pc,
+    in_another_project,
     other_member,
     queued_world,
     replace_pc,
@@ -53,7 +50,6 @@ if TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from tests.support.console_execution import World
     from tests.support.daemon_person import Person
 
 pytestmark = pytest.mark.integration
@@ -213,7 +209,9 @@ async def test_a_sweep_and_a_request_for_the_same_owner_both_get_their_signals_o
     await ordered_behind_row_lock(person.sessions, 'run', run_id, lambda: _sweep(person), request)
 
     new = await _new_changes(person.sessions, before)
-    assert [change[1] for change in new].count('workload.changed') == 1
+    # The sweep tells of the lost connection. A result also ends the run, while a stop on an exit nobody confirmed
+    # changes nothing of the work list.
+    assert [change[1] for change in new].count('workload.changed') == (2 if request_kind == 'result' else 1)
     latest = {entity: version for _, kind, _, entity, version, _ in new if kind == 'run.changed'}
     assert latest == await _versions(person.sessions)
 
@@ -306,24 +304,6 @@ async def test_a_sweep_reads_only_the_owners_whose_view_can_have_moved(
     assert set(read) == {person.owner_id}
 
 
-async def _second_project(person: Person, world: World) -> World:
-    """The same person with the same profiles in a round of another project."""
-    owner = person.owner_id
-    async with person.sessions.begin() as db:
-        project = await projects.create_project(db, key='QB', name='QB')
-        db.add(SutTarget(project_id=project.id, name='web', url=SUT['web'], kind='none'))
-        db.add(AccountProject(account_id=owner, project_id=project.id))
-        content = test_cases.CaseContent('Logout', 'Sign out', False, (test_cases.Step('Open', 'Shown.'),), ())
-        case = (await test_cases.create_case(db, project.id, content, actor_id=owner)).id
-    body = {'name': 'Other', 'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case)]}
-    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
-    created = await person.client.post(
-        f'{API}/projects/{project.id}/rounds', headers=person.headers | {'Idempotency-Key': str(uuid4())}, json=body
-    )
-    assert created.status_code == 201, created.text
-    return replace(world, project_id=project.id, round_id=created.json()['roundId'], cases=[case])
-
-
 @pytest.mark.parametrize('commit', [disconnect_pc, disable_account, replace_pc])
 async def test_ending_a_registration_does_not_deadlock_with_a_commit_in_two_projects(
     person: Person,
@@ -333,7 +313,7 @@ async def test_ending_a_registration_does_not_deadlock_with_a_commit_in_two_proj
 ) -> None:
     """The offered run is in the later project and the queued one in the earlier, where only the connection shows."""
     first = await build_world(person, project)
-    worlds = sorted([first, await _second_project(person, first)], key=lambda world: world.project_id)
+    worlds = sorted([first, await in_another_project(person, first)], key=lambda world: world.project_id)
     earlier, later = worlds
     await accept_runs(later)
     await claim_work(person)

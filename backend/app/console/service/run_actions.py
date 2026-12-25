@@ -65,7 +65,7 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
         await user_daemon.lock_registration(db, target.requester_id)
         now = user_daemon.now_utc()
         answer, changes, notice = await act(db, target.requester_id, now)
-        await task_claims.signal(db, changes, now)
+        await task_claims.signal(db, target.requester_id, changes, now)
         replay.save(db, request, round_id=target.round_id, result=answer.model_dump(mode='json', by_alias=True))
         woken = await task_wake.targets(db)
     return answer, notice, woken
@@ -198,4 +198,4 @@ async def acknowledge_cancel(factory: SessionFactory, *, token: object, notice: 
             assignment_no=notice.assignment_no,
             now=locked.now,
         )
-        await task_claims.signal(db, changes, locked.now)
+        await task_claims.signal(db, notice.owner_id, changes, locked.now)

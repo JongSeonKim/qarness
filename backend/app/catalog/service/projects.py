@@ -30,6 +30,11 @@ async def project_names(db: AsyncSession, project_ids: list[UUID]) -> dict[UUID,
     return await projects_crud.project_names(db, project_ids)
 
 
+async def active_ids(db: AsyncSession, scope: list[UUID] | None) -> list[UUID]:
+    """The projects in ``scope`` that are still in use; no scope means every one."""
+    return await projects_crud.active_ids(db, scope)
+
+
 async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectSummary]:
     return await projects_crud.list_projects(db, scope)
 

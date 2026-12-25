@@ -4,10 +4,12 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Integer,
     Text,
     Uuid,
     and_,
+    case,
     column,
     delete,
     func,
@@ -18,12 +20,16 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
+from backend.app.console.domain import workload as workload_rules
 from backend.app.console.model.changes import Change, StreamHead
+from backend.app.console.model.workload import WorkloadHead
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
     from datetime import datetime
     from uuid import UUID
+
+    from sqlalchemy import CTE
 
     from backend.app.console.domain.stream import ScopeName
     from backend.database import AsyncSession
@@ -38,16 +44,16 @@ async def record_view_changes(
     now: datetime,
     *,
     daemon: tuple[str, int, int] | None = None,
-    workload: bool = False,
+    workload: Collection[workload_rules.Cause] = (),
     rounds: Sequence[tuple[UUID, UUID, int]] = (),
     runs: Sequence[tuple[UUID, UUID, int]] = (),
     inbox: Collection[UUID] = (),
 ) -> None:
     """Record in one statement everything a transaction that looked at the owner's PC changed.
 
-    ``daemon`` is the type, generation and version of the owner's own view signal and ``workload`` whether the
-    connection shown with the owner's work changed. ``rounds`` and ``runs`` hold each one's project, ID and new
-    version; one named more than once is signalled once with its latest. ``inbox`` holds whose received work changed.
+    ``daemon`` is the type, generation and version of the owner's own view signal and ``workload`` what changed of
+    the work and slots shown to the owner. ``rounds`` and ``runs`` hold each one's project, ID and new version; one
+    named more than once is signalled once with its latest. ``inbox`` holds whose received work changed.
     """
     latest: dict[tuple[UUID, UUID, str], int] = {}
     for kind, items in (('round.changed', rounds), ('run.changed', runs)):
@@ -59,8 +65,7 @@ async def record_view_changes(
     if daemon is not None:
         kind, generation, version = daemon
         entries.append(_Entry('self', user_id, kind, user_id, version, generation=generation))
-    if workload:
-        entries.append(_Entry('self', user_id, 'workload.changed', user_id, None, impact='summary'))
+    entries.extend(_workload_entries({user_id: workload}))
     entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(inbox))
     await _record(db, entries, now)
 
@@ -75,12 +80,24 @@ class _Entry:
     version: int | None
     generation: int | None = None
     impact: str | None = None
+    # Whether the person's work list changed what it lists or in which order.
+    reorder: bool = False
+
+
+def _workload_entries(work: Mapping[UUID, Collection[workload_rules.Cause]]) -> list[_Entry]:
+    """One ``workload.changed`` for each owner whose work or slots read differently."""
+    return [
+        _Entry('self', owner, 'workload.changed', owner, None, impact=signal.impact, reorder=signal.reorder)
+        for owner, causes in sorted(work.items())
+        if (signal := workload_rules.signal_for(causes)) is not None
+    ]
 
 
 async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) -> None:
     """Number and store any number of changes with one statement, in the order given within each scope.
 
-    Stream heads are taken in scope and ID order, so that projects come before people.
+    Stream heads are taken in scope and ID order, so that projects come before people. The same statement keeps the
+    sequence number of each owner's last workload change; that row is only written under the owner's stream head.
     """
     if not entries:
         return
@@ -113,6 +130,7 @@ async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) ->
             literal([entry.version for entry in entries], ARRAY(BigInteger)),
             literal([entry.generation for entry in entries], ARRAY(Integer)),
             literal([entry.impact for entry in entries], ARRAY(Text)),
+            literal([entry.reorder for entry in entries], ARRAY(Boolean)),
         )
         .table_valued(
             column('scope', Text),
@@ -123,35 +141,77 @@ async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) ->
             column('version', BigInteger),
             column('generation', Integer),
             column('impact', Text),
+            column('reorder', Boolean),
         )
         .render_derived(name='new')
     )
-    seq = heads.c.seq - new.c.back
-    await db.execute(
-        insert(Change).from_select(
-            ['scope', 'id', 'seq', 'type', 'entity_id', 'version', 'generation', 'impact', 'at'],
-            select(
-                new.c.scope,
-                new.c.id,
-                seq,
-                new.c.type,
-                new.c.entity_id,
-                func.coalesce(new.c.version, seq),
-                new.c.generation,
-                new.c.impact,
-                literal(now, Change.at.type),
-            ).join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == new.c.id)),
+    numbered = (
+        select(
+            new.c.scope,
+            new.c.id,
+            (heads.c.seq - new.c.back).label('seq'),
+            new.c.type,
+            new.c.entity_id,
+            new.c.version,
+            new.c.generation,
+            new.c.impact,
+            new.c.reorder,
         )
+        .join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == new.c.id))
+        .cte('numbered')
     )
+    statement = insert(Change).from_select(
+        ['scope', 'id', 'seq', 'type', 'entity_id', 'version', 'generation', 'impact', 'at'],
+        select(
+            numbered.c.scope,
+            numbered.c.id,
+            numbered.c.seq,
+            numbered.c.type,
+            numbered.c.entity_id,
+            func.coalesce(numbered.c.version, numbered.c.seq),
+            numbered.c.generation,
+            numbered.c.impact,
+            literal(now, Change.at.type),
+        ),
+    )
+    if any(entry.type == 'workload.changed' for entry in entries):
+        statement = statement.add_cte(_keep_workload_heads(numbered))
+    await db.execute(statement)
+
+
+def _keep_workload_heads(numbered: CTE) -> CTE:
+    # The row of an owner is first written by a transaction that holds the owner's account lock, a PC sign-in or a run
+    # request, so its foreign key check never makes a heartbeat wait for that lock.
+    listed = insert(WorkloadHead).from_select(
+        ['owner_id', 'version', 'order_revision'],
+        select(numbered.c.id, numbered.c.seq, case((numbered.c.reorder, numbered.c.seq), else_=0)).where(
+            numbered.c.type == 'workload.changed'
+        ),
+    )
+    return listed.on_conflict_do_update(
+        index_elements=['owner_id'],
+        set_={
+            'version': listed.excluded.version,
+            'order_revision': func.greatest(WorkloadHead.order_revision, listed.excluded.order_revision),
+        },
+    ).cte('listed')
 
 
 async def record_run_added(
-    db: AsyncSession, project_id: UUID, round_id: UUID, round_version: int, run_id: UUID, now: datetime
+    db: AsyncSession,
+    project_id: UUID,
+    round_id: UUID,
+    round_version: int,
+    run_id: UUID,
+    now: datetime,
+    *,
+    requester_id: UUID,
 ) -> None:
-    """Signal one new attempt: the run at its first version, then the round it changed."""
+    """Signal one new attempt: the run at its first version, the round it changed and the requester's new work."""
     entries = [
         _Entry('project', project_id, 'run.changed', run_id, 1),
         _Entry('project', project_id, 'round.changed', round_id, round_version),
+        *_workload_entries({requester_id: {'membership'}}),
     ]
     await _record(db, entries, now)
 
@@ -163,10 +223,15 @@ async def record_changes(
     now: datetime,
     *,
     runs: Sequence[tuple[UUID, UUID, int]] = (),
+    work: Mapping[UUID, Collection[workload_rules.Cause]] | None = None,
 ) -> None:
-    """Signal what reads differently; ``rounds`` and ``runs`` hold each one's project, ID and new version."""
+    """Signal what reads differently; ``rounds`` and ``runs`` hold each one's project, ID and new version.
+
+    ``work`` says what changed of each owner's own work.
+    """
     shared = [(*item, 'round.changed') for item in rounds] + [(*item, 'run.changed') for item in runs]
     entries = [_Entry('project', project, kind, key, version) for project, key, version, kind in sorted(shared)]
+    entries.extend(_workload_entries(work or {}))
     entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(users))
     await _record(db, entries, now)
 
@@ -182,6 +247,16 @@ class ChangeRow:
     generation: int | None
     impact: Literal['summary', 'detail'] | None
     at: datetime
+
+
+async def read_workload_head(db: AsyncSession, owner_id: UUID) -> tuple[int, int]:
+    """The owner's last workload change and last change of the list's order, zero before the first."""
+    row = (
+        await db.execute(
+            select(WorkloadHead.version, WorkloadHead.order_revision).where(WorkloadHead.owner_id == owner_id)
+        )
+    ).one_or_none()
+    return (0, 0) if row is None else (row.version, row.order_revision)
 
 
 async def read_heads(db: AsyncSession, scopes: Collection[Scope]) -> dict[Scope, int]:

@@ -44,6 +44,13 @@ async def project_names(db: AsyncSession, project_ids: list[UUID]) -> dict[UUID,
     return dict(rows.all())
 
 
+async def active_ids(db: AsyncSession, scope: list[UUID] | None) -> list[UUID]:
+    query = select(Project.id).where(Project.retired_at.is_(None))
+    if scope is not None:
+        query = query.where(Project.id.in_(scope))
+    return list(await db.scalars(query))
+
+
 async def list_projects(db: AsyncSession, scope: list[UUID] | None) -> list[ProjectSummary]:
     tc_count = select(func.count()).where(TestCase.project_id == Project.id).correlate(Project).scalar_subquery()
     query = select(Project.id, Project.project_key, Project.name, tc_count).where(Project.retired_at.is_(None))

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from backend.app.execution.domain.dispatch import Role as Role
+    from backend.app.execution.domain.work import WorkChange
     from backend.database import AsyncSession
 
 
@@ -68,6 +69,15 @@ class RunChange:
     project_id: UUID
     run_id: UUID
     version: int
+    # The PC had reported holding the offer that was taken back.
+    unreserved: bool = False
+
+
+def work_of(changes: Sequence[RunChange]) -> set[WorkChange]:
+    """What giving, taking back or explaining the wait of these runs changes of the owner's work."""
+    if not changes:
+        return set()
+    return {'phase', 'reserved'} if any(item.unreserved for item in changes) else {'phase'}
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,5 +275,6 @@ async def return_unstarted(
         if row.role == 'tc' and row.status != 'waiting':
             continue
         await dispatch_crud.set_job(db, row.id, state='queued', wait_reason=None)
-        changes.append(RunChange(row.project_id, row.run_id, await dispatch_crud.bump_run(db, row.run_id)))
+        version = await dispatch_crud.bump_run(db, row.run_id)
+        changes.append(RunChange(row.project_id, row.run_id, version, unreserved=row.daemon_state is not None))
     return changes

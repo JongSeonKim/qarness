@@ -19,6 +19,7 @@ from backend.app.execution.domain import launch as rules
 from backend.app.execution.domain import results as result_rules
 from backend.app.execution.domain import stop as stop_rules
 from backend.app.execution.domain.runs import OPEN_STATUSES
+from backend.app.execution.domain.work import WorkChange as WorkChange  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.service import results, rounds
 from backend.app.execution.service.dispatch import RunChange
@@ -58,6 +59,8 @@ class RoundChange:
 class Changes:
     rounds: list[RoundChange] = field(default_factory=list)
     runs: list[RunChange] = field(default_factory=list)
+    # How the requester's own open work changed.
+    work: set[WorkChange] = field(default_factory=set)
 
 
 # What a PC reports of work it was allowed to start, as opposed to work it still waits to start.
@@ -164,7 +167,8 @@ async def end_runs(
         version = await launches_crud.abort_run(db, item.run_id, cause=cause, now=now, actor_id=actor_id, reason=reason)
         await dispatch_crud.set_job(db, item.job_id, state='terminal', wait_reason=None)
         runs.append(RunChange(item.project_id, item.run_id, version))
-    return Changes(await bump_rounds(db, owner_id, [(item.round_id, item.project_id) for item in ended], now), runs)
+    rounds_changed = await bump_rounds(db, owner_id, [(item.round_id, item.project_id) for item in ended], now)
+    return Changes(rounds_changed, runs, {'membership'} if ended else set())
 
 
 async def start(
@@ -247,7 +251,7 @@ async def start(
     await dispatch_crud.set_job(db, found.job_id, state='start_granted', wait_reason=None)
     version = await launches_crud.start_run(db, found.run_id)
     rounds_changed = await bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
-    return outcome, Changes(rounds_changed, [RunChange(found.project_id, found.run_id, version)])
+    return outcome, Changes(rounds_changed, [RunChange(found.project_id, found.run_id, version)], {'state'})
 
 
 async def report_progress(
@@ -285,23 +289,43 @@ async def report_progress(
         state=report.state,
         wait_reason=report.wait_reason,
     )
-    stop_received = False
-    if (
-        report.state == 'stopping'
-        and found.stop_run_id is not None
-        and found.stop_received_at is None
-        and found.run_status in OPEN_STATUSES
-    ):
-        stop_received = await actions_crud.record_stop_received(db, found.run_id, now)
+    stop_received = await _receive_stop(db, found, report, now=now)
     started = found.launch_id is not None and found.started_at is None and report.started_at is not None
     if started:
         await launches_crud.record_started(db, found.launch_id, report.started_at)
         await dispatch_crud.set_job(db, found.job_id, state='running', wait_reason=None)
-    shown = started or report.wait_reason != found.wait_reason
-    if (not shown and not stop_received) or found.run_status not in OPEN_STATUSES:
+    if found.run_status not in OPEN_STATUSES:
         return 'accepted', Changes()
+    work = _progress_work(found, report, started=started)
+    shown = started or report.wait_reason != found.wait_reason
+    if not shown and not stop_received:
+        return 'accepted', Changes(work=work)
     version = await dispatch_crud.bump_run(db, found.run_id)
-    return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)])
+    return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)], work=work)
+
+
+async def _receive_stop(db: AsyncSession, found: Any, report: ProgressReport, *, now: datetime) -> bool:
+    """Note that the PC has the stop request once it says it is stopping an open run."""
+    if (
+        report.state != 'stopping'
+        or found.stop_run_id is None
+        or found.stop_received_at is not None
+        or found.run_status not in OPEN_STATUSES
+    ):
+        return False
+    return await actions_crud.record_stop_received(db, found.run_id, now)
+
+
+def _progress_work(found: Any, report: ProgressReport, *, started: bool) -> set[WorkChange]:
+    """What one progress report changes of the open run, given what was stored of its offer before."""
+    if found.launch_id is not None:
+        # A stop is said before the start of the work, so a late start changes nothing of a stopping run.
+        return {'phase'} if started and found.stop_run_id is None else set()
+    # The first report is what says the PC holds the work.
+    if found.daemon_state is None:
+        return {'phase', 'reserved'}
+    # Both reasons a PC gives are said as one, so only having one or not reads differently.
+    return {'wait_reason'} if (report.wait_reason is None) != (found.wait_reason is None) else set()
 
 
 async def take_end(
@@ -369,16 +393,18 @@ async def take_end(
     )
     if exit_state == 'unconfirmed':
         version = await results.take_unconfirmed(db, ran, said)
-        return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)]), None
+        return 'accepted', Changes(runs=[RunChange(found.project_id, found.run_id, version)], work={'phase'}), None
     taken = await results.take(db, ran, said, now=now)
     runs = [RunChange(found.project_id, found.run_id, taken.run_version)]
     if not taken.ended:
         # The PC's process is over, so its slot is free while the files follow on the open offer.
         await dispatch_crud.release_occupancy(db, found.job_id, found.no, now)
-        return 'accepted', Changes(runs=runs), None
+        # A stopping run goes on reading as stopping while its files are still coming.
+        work: set[WorkChange] = set() if found.stop_run_id is not None else {'phase'}
+        return 'accepted', Changes(runs=runs, work=work), None
     await dispatch_crud.close_assignment(db, found.job_id, found.no, now, closed_by='result')
     changed = await bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
-    return 'accepted', Changes(changed, runs), taken.judged
+    return 'accepted', Changes(changed, runs, {'membership'}), taken.judged
 
 
 async def _record_end_report(
@@ -440,7 +466,7 @@ async def reconcile(
         if str(row.job_id) in held_ids:
             continue
         await dispatch_crud.close_assignment(db, row.job_id, row.no, now, closed_by='server')
-    return held, Changes(changed, changed_runs)
+    return held, Changes(changed, changed_runs, {'membership'} if ended_rounds else set())
 
 
 async def _read_offers(db: AsyncSession, owner_id: UUID, generation: int, keys: Sequence[Key]) -> dict[Key, Any]:

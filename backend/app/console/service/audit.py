@@ -1,6 +1,3 @@
-import base64
-import hmac
-
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -8,6 +5,7 @@ from typing import TYPE_CHECKING
 import msgspec
 
 from backend.app.console.schema.audit import AuditItem, AuditPage
+from backend.app.console.service import page_cursor
 from backend.app.system.service import audit
 from backend.common.exception.contract_failure import ContractFailureError
 
@@ -28,27 +26,15 @@ class _AuditCursor:
     after: audit.AuditPosition
 
 
-def _cursor_tag(key: bytes | None, context: bytes, payload: bytes) -> bytes:
-    if key is None:
-        raise ContractFailureError('UNAVAILABLE')
-    return hmac.digest(key, context + b'\0' + payload, 'sha256')
-
-
 def _seal_cursor(key: bytes | None, context: bytes, cursor: _AuditCursor) -> str:
-    payload = msgspec.json.encode(cursor)
-    return base64.urlsafe_b64encode(_cursor_tag(key, context, payload) + payload).rstrip(b'=').decode('ascii')
+    return page_cursor.seal(key, context, msgspec.json.encode(cursor))
 
 
 def _open_cursor(key: bytes | None, context: bytes, value: str) -> _AuditCursor:
     try:
-        signed = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
-        if base64.urlsafe_b64encode(signed).rstrip(b'=').decode('ascii') == value:
-            tag, payload = signed[:32], signed[32:]
-            if hmac.compare_digest(tag, _cursor_tag(key, context, payload)):
-                return msgspec.json.decode(payload, type=_AuditCursor)
-    except ValueError, msgspec.DecodeError:
-        pass
-    raise ContractFailureError('INVALID_PAYLOAD')
+        return msgspec.json.decode(page_cursor.unseal(key, context, value), type=_AuditCursor)
+    except msgspec.DecodeError:
+        raise ContractFailureError('INVALID_PAYLOAD') from None
 
 
 async def read_audit_page(

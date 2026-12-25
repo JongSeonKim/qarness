@@ -367,6 +367,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/me/workload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Workload */
+        get: operations["read_workload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/audit-events": {
         parameters: {
             query?: never;
@@ -2954,6 +2971,18 @@ export interface components {
             /** Total */
             total: number;
         };
+        /**
+         * SlotWait
+         * @description Which limit a queued job waits for, judged with the profile frozen for it.
+         */
+        SlotWait: {
+            provider: components["schemas"]["Provider"];
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "pc" | "provider" | "both" | "unknown";
+        };
         /** Slots */
         Slots: {
             /** Used */
@@ -3350,6 +3379,108 @@ export interface components {
              */
             endedAt: string;
         };
+        /** Workload */
+        Workload: {
+            view: components["schemas"]["WorkloadView"];
+            /**
+             * Asof
+             * Format: date-time
+             */
+            asOf: string;
+            /** Cursor */
+            cursor: string;
+            /** Selfseq */
+            selfSeq: number;
+            /** Version */
+            version: number;
+            connection: components["schemas"]["DaemonConnection"];
+            slots: components["schemas"]["Slots"] | null;
+            /** Running */
+            running: number;
+            /** Waiting */
+            waiting: number;
+            /** Waitingreview */
+            waitingReview: number;
+            /** Reserved */
+            reserved: number;
+            /** Items */
+            items?: components["schemas"]["WorkloadJob"][];
+            /** Nextpage */
+            nextPage?: string | null;
+        };
+        /** WorkloadJob */
+        WorkloadJob: {
+            /**
+             * Jobid
+             * Format: uuid
+             */
+            jobId: string;
+            /**
+             * Projectid
+             * Format: uuid
+             */
+            projectId: string;
+            /** Projectname */
+            projectName: string;
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId: string;
+            /** Roundno */
+            roundNo: number;
+            /** Roundname */
+            roundName: string | null;
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /** Tckey */
+            tcKey: string;
+            /** Tcname */
+            tcName: string;
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            /** Attemptno */
+            attemptNo: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "tc" | "review";
+            /**
+             * Reviewattemptid
+             * Format: uuid
+             */
+            reviewAttemptId?: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "running";
+            phase: components["schemas"]["WorkloadPhase"];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Waitreason */
+            waitReason?: components["schemas"]["TcWaitReason"] | components["schemas"]["ReviewWaitReason"] | null;
+            /** Slotwait */
+            slotWait?: components["schemas"]["SlotWait"];
+            /** Waitprovider */
+            waitProvider?: components["schemas"]["Provider"];
+            /** Activestep */
+            activeStep?: null;
+        };
+        /** @enum {string} */
+        WorkloadPhase: "queued" | "offered" | "reserved" | "starting" | "executing" | "reviewing" | "stopping" | "finishing" | "exit_unconfirmed";
+        /** @enum {string} */
+        WorkloadView: "summary" | "jobs";
     };
     responses: never;
     parameters: never;
@@ -3495,6 +3626,7 @@ export type RunStatus = components['schemas']['RunStatus'];
 export type SavedProfile = components['schemas']['SavedProfile'];
 export type SeenProfiles = components['schemas']['SeenProfiles'];
 export type SlotCapacity = components['schemas']['SlotCapacity'];
+export type SlotWait = components['schemas']['SlotWait'];
 export type Slots = components['schemas']['Slots'];
 export type Step = components['schemas']['Step'];
 export type StepInput = components['schemas']['StepInput'];
@@ -3523,6 +3655,10 @@ export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];
 export type VerdictCode = components['schemas']['VerdictCode'];
 export type WaitingCancelled = components['schemas']['WaitingCancelled'];
+export type Workload = components['schemas']['Workload'];
+export type WorkloadJob = components['schemas']['WorkloadJob'];
+export type WorkloadPhase = components['schemas']['WorkloadPhase'];
+export type WorkloadView = components['schemas']['WorkloadView'];
 export type $defs = Record<string, never>;
 export interface operations {
     check_health: {
@@ -5247,6 +5383,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_workload: {
+        parameters: {
+            query?: {
+                view?: components["schemas"]["WorkloadView"];
+                pageAfter?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workload"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
                 };
             };
             /** @description 콘솔 요청 오류 */
