@@ -44,6 +44,8 @@ LOG_MAX_BYTES = 256 * 1024
 # A connection that lasted this long has sent every periodic request at least once.
 HELD_CONNECTION_SECONDS = 2 * RECONCILE_INTERVAL_SECONDS
 
+_RESTART_HINT = 'start를 다시 실행하세요'
+
 Phase = Literal['connecting', 'connected', 'retrying', 'signing_in', 'stopped']
 
 _PHASE_TEXT: dict[str, str] = {
@@ -151,10 +153,10 @@ class _Daemon:
                     self.say('connecting')
                     self._keep_connected()
                 except MockDaemonError as exc:
-                    self.say('stopped', str(exc), 'start를 다시 실행하세요')
+                    self.say('stopped', str(exc), _RESTART_HINT)
                 except Exception as exc:
                     # Only the kind: the message of an unexpected error may quote what it was handling.
-                    self.say('stopped', f'unexpected {type(exc).__name__}', 'start를 다시 실행하세요')
+                    self.say('stopped', f'unexpected {type(exc).__name__}', _RESTART_HINT)
                     return 1
         except ProfileLockedError:
             return 1
@@ -194,7 +196,7 @@ class _Daemon:
                     )
                     return
                 if exc.code != 'auth_expired' or self.signed_in_again:
-                    self.say('stopped', str(exc), 'start를 다시 실행하세요')
+                    self.say('stopped', str(exc), _RESTART_HINT)
                     return
                 if not self._sign_in_again(expired=expired or self._credential_expired()):
                     return

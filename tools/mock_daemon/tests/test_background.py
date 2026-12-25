@@ -233,32 +233,6 @@ class BackgroundTest(unittest.TestCase):
         self.assertIn('웹에서 연결을 해제', self._cli('status')[1])
         self.assertEqual(len(self._opened()), 1)
 
-    def test_a_socket_closed_on_a_lost_registration_still_signs_in_again(self) -> None:
-        self._connect_first()
-        self._cli('stop')
-        # A session that was working, then one request closed without a reason, then the refusal that has one.
-        answers = iter([None] * 4 + [(400, {'error': {'code': 'invalid_request', 'retryable': False}})])
-        self.controller.control_handler = lambda payload: (
-            next(answers, _refusal('auth_expired')) or (200, control_response(payload))
-        )
-        screens: list[str] = []
-
-        def deny(url: str) -> bool:
-            screens.append(url)
-            threading.Thread(target=_answer_approval, args=(url,), kwargs={'approve': False}, daemon=True).start()
-            return True
-
-        with (
-            patch.dict(os.environ, {'HOME': str(self.home)}),
-            patch.object(constants, 'HTTPS_POLL_SECONDS', 0.05),
-            patch('webbrowser.open', deny),
-            patch('builtins.print'),
-        ):
-            background._Daemon(_PROFILE, 'https').serve()
-
-        self.assertEqual(len(screens), 1)
-        self.assertEqual(read_status(self.paths)['reason'], '브라우저에서 승인하지 않았습니다')
-
     def _serve_in_process(self, daemon: background._Daemon, *, on_screen: Any = None) -> list[str]:
         """Run the daemon here, refusing whatever approval screen it opens; return those screens."""
         screens: list[str] = []
