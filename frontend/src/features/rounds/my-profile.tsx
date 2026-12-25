@@ -68,10 +68,12 @@ export function MyProfileField({
     note = '저장하지 못해 이전 프로필로 되돌렸습니다. 바꾸려면 다시 고르세요.'
     bad = true
   } else if (block) {
-    note = spoken ? '' : block.text + (others ? ' 다른 프로필을 고르세요.' : '')
-    link = spoken ? null : block.link
+    note = block.text + (others ? ' 다른 프로필을 고르세요.' : '')
+    link = block.link
     bad = true
   } else if (status === 'saved') note = '저장했습니다. 다음 실행부터 적용됩니다.'
+  // 도구줄이 말하는 사유는 보이지도 읽히지도 않게 두고 자리만 남겨 아래 목록이 움직이지 않는다.
+  const hushed = spoken && !disconnected && !saving && status !== 'failed' && !!block
   const result = !disconnected && !saving && (status === 'failed' || (status === 'saved' && !block))
 
   return (
@@ -91,7 +93,7 @@ export function MyProfileField({
           ref={trigger}
           id={id}
           size="sm"
-          aria-describedby={result || !note ? undefined : noteId}
+          aria-describedby={result || hushed || !note ? undefined : noteId}
           className="max-[900px]:w-full"
         >
           <SelectValue placeholder={unknownValue} />
@@ -108,7 +110,7 @@ export function MyProfileField({
       <span
         id={noteId}
         role="status"
-        className={`min-w-0 text-xs leading-4 empty:absolute ${bad ? 'text-destructive' : 'text-muted-foreground'}`}
+        className={`min-w-0 text-xs leading-4 empty:absolute ${bad ? 'text-destructive' : 'text-muted-foreground'} ${hushed ? 'invisible' : ''}`}
       >
         <Reason text={note} link={link} />
       </span>

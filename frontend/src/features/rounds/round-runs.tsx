@@ -321,40 +321,48 @@ export function RoundRuns({
       aria-label="회차 TC"
       className="bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto"
     >
-      <header className="flex flex-col gap-2 border-b px-4 py-2">
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-          <ViewToggle
-            view={viewMode}
-            change={(next) => {
-              setViewMode(next)
-              storeView(user, next)
-            }}
-          />
-          <h2 ref={heading} tabIndex={-1} className="sr-only mr-auto text-sm leading-5 font-semibold focus:not-sr-only">
+      <header className="@container flex flex-col gap-2 border-b px-4 py-2">
+        {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다.
+            열은 보기 전환, 목록 제목, 선택 버튼, 이유·접수 결과, 「TC 추가」다. */}
+        <div className="grid min-h-9 grid-cols-[auto_auto_auto_1fr_auto] items-center gap-y-1">
+          <div className="col-[1] row-[1] mr-2">
+            <ViewToggle
+              view={viewMode}
+              change={(next) => {
+                setViewMode(next)
+                storeView(user, next)
+              }}
+            />
+          </div>
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="sr-only col-[2] row-[1] text-sm leading-5 font-semibold focus:not-sr-only focus:mr-2!"
+          >
             TC 목록
           </h2>
-          {add}
+          {barShown && (
+            <Toolbar
+              count={selected.length}
+              reason={inNotice ? null : reason}
+              suffix={reason?.profile && others ? otherProfileHint : ''}
+              disabled={!!reason || held}
+              describedBy={inNotice ? 'run-notice' : disconnected ? connectionNoticeId : undefined}
+              trigger={trigger}
+              fallback={heading}
+              status={covering ? '' : status}
+              recheck={covering ? undefined : recheck}
+              offline={disconnected}
+              offlineBlocked={offlineOnly && !reason}
+              execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
+              clear={() => {
+                heading.current?.focus()
+                run.update({ selected: [] })
+              }}
+            />
+          )}
+          <div className="col-[5] row-[1] flex min-w-0 justify-end">{add}</div>
         </div>
-        {barShown && (
-          <Toolbar
-            count={selected.length}
-            reason={inNotice ? null : reason}
-            suffix={reason?.profile && others ? otherProfileHint : ''}
-            disabled={!!reason || held}
-            describedBy={inNotice ? 'run-notice' : disconnected ? connectionNoticeId : undefined}
-            trigger={trigger}
-            fallback={heading}
-            status={covering ? '' : status}
-            recheck={covering ? undefined : recheck}
-            offline={disconnected}
-            offlineBlocked={offlineOnly && !reason}
-            execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
-            clear={() => {
-              heading.current?.focus()
-              run.update({ selected: [] })
-            }}
-          />
-        )}
         <RoundSummaryLines row={row} grid={viewMode === 'grid'} />
       </header>
       {!covering && notice && <div className="px-4 py-2">{notice}</div>}
@@ -367,6 +375,7 @@ export function RoundRuns({
       >
         {cases.length && viewMode === 'grid' ? (
           <RunGrid
+            heading={heading}
             no={row.roundNo}
             cases={cases}
             selected={selected}
@@ -381,6 +390,7 @@ export function RoundRuns({
           />
         ) : cases.length ? (
           <RunTable
+            heading={heading}
             no={row.roundNo}
             cases={cases}
             selected={selected}
@@ -564,6 +574,7 @@ function Toolbar({
   const id = useId()
   // 연결만 끊긴 버튼은 누를 수 없어도 초점은 받는다.
   const off = disabled && !offlineBlocked
+  const pending = !!status || !!recheck
   // 확인 창은 닫히며 「실행」에 초점을 돌려주는데, 접수 결과는 그 뒤에 도착할 수 있다.
   useLayoutEffect(() => {
     if (off && document.activeElement === trigger.current) fallback.current?.focus()
@@ -576,9 +587,9 @@ function Toolbar({
     }
   }, [trigger, fallback])
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <strong>{count}개 선택</strong>
+    <>
+      <div className="col-[3] row-[1] mr-2 flex items-center gap-2 text-sm">
+        <strong className="whitespace-nowrap">{count}개 선택</strong>
         <Button
           type="button"
           variant="outline"
@@ -593,13 +604,32 @@ function Toolbar({
         <Button type="button" variant="ghost" onClick={clear}>
           선택 해제
         </Button>
-        <PendingResult status={status} recheck={recheck} offline={offline} />
       </div>
-      {reason && (
-        <p id={id} role="status" className="text-muted-foreground text-xs leading-4">
-          <Reason text={reason.text + suffix} link={reason.link} />
-        </p>
-      )}
-    </div>
+      {/* 이유와 접수 결과는 함께 나올 수 있어 한 상자에 둔다. 목록이 좁아 버튼 옆에 읽을 만한 폭이 없으면
+          아래 줄에서 전체 폭을 쓴다. 낭독 영역은 비어 있어도 남기되 줄을 차지하지 않는다.
+          기준 폭은 상자의 최소 폭에 더해 보이는 목록 제목까지 한 줄에 들어가는 값이다. */}
+      <div
+        className={
+          pending
+            ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[45rem]:col-[4] @min-[45rem]:row-[1] @min-[45rem]:mr-2 @min-[45rem]:min-w-72'
+            : reason
+              ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[38rem]:col-[4] @min-[38rem]:row-[1] @min-[38rem]:mr-2 @min-[38rem]:min-w-44'
+              : 'sr-only'
+        }
+      >
+        {reason && (
+          <p
+            id={id}
+            role="status"
+            className="text-muted-foreground min-w-0 flex-[1_1_11rem] text-xs leading-4 [&_a]:text-xs [&_a]:leading-4"
+          >
+            <Reason text={reason.text + suffix} link={reason.link} />
+          </p>
+        )}
+        <div className={pending ? 'flex min-w-0 flex-wrap items-center gap-2' : 'sr-only'}>
+          <PendingResult status={status} recheck={recheck} offline={offline} />
+        </div>
+      </div>
+    </>
   )
 }
