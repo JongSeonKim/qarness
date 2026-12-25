@@ -14,6 +14,7 @@ import { WaitLine } from './attempt-marks'
 import { runLink } from './run-route'
 import { latestAttempt } from './run-rules'
 import { toggle } from './search'
+import { SelectAll } from './select-all'
 
 // 칸을 붙여 두면 표의 테두리가 따라오지 않아 구분선을 칸 안에 그린다.
 const columnLine = "after:bg-border after:absolute after:inset-y-0 after:right-0 after:w-px after:content-['']"
@@ -46,7 +47,12 @@ export function RunTable({
     <Table aria-label="TC 목록">
       <TableHeader className="[&_tr]:border-b-0">
         <TableRow>
-          <TableHead className={`bg-card sticky top-0 left-0 z-[3] ${columnLine} ${headLine}`}>TC</TableHead>
+          <TableHead className={`bg-card sticky top-0 left-0 z-[3] ${columnLine} ${headLine}`}>
+            <div className="flex items-center gap-2">
+              {select && <SelectAll cases={cases} selected={selected} select={select} />}
+              TC
+            </div>
+          </TableHead>
           <TableHead className={`${head} text-center`}>시도 수</TableHead>
           <TableHead className={head}>실행 상태</TableHead>
           <TableHead className={head}>1차 판정</TableHead>

@@ -475,6 +475,42 @@ test('TC를 고른 채 회차가 확정되면 초점을 목록 제목에 둔다'
 })
 
 const busyRound: RoundView = { ...round, cases: [{ ...first, attempts: [attempt()] }, second] }
+const selectAll = () => screen.getByRole('checkbox', { name: '실행할 수 있는 TC 모두 선택' })
+
+test('전체 선택은 실행 중인 TC를 건너뛰고, 더 고를 것이 없으면 고른 것을 전부 푼다', async () => {
+  serve({ row: busyRound })
+  const page = await openRound()
+  const busy = screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })
+  const ready = screen.getByRole('checkbox', { name: 'QA-002 로그아웃' })
+  await page.input.click(selectAll())
+  expect(selectAll()).toBeChecked()
+  expect(ready).toBeChecked()
+  expect(busy).not.toBeChecked()
+  await page.input.click(selectAll())
+  expect(ready).not.toBeChecked()
+  expect(screen.queryByText(/개 선택$/)).toBeNull()
+
+  await page.input.click(busy)
+  expect(selectAll()).toBePartiallyChecked()
+  await page.input.click(selectAll())
+  expect(screen.getByText('2개 선택')).toBeVisible()
+  expect(selectAll()).toBeChecked()
+  await page.input.click(selectAll())
+  expect(busy).not.toBeChecked()
+  expect(ready).not.toBeChecked()
+})
+
+test('실행할 수 있는 TC가 없으면 고른 것이 있을 때만 전체 선택을 눌러 푼다', async () => {
+  serve({ row: { ...round, cases: [{ ...first, attempts: [attempt()] }] } })
+  const page = await openRound()
+  expect(selectAll()).toBeDisabled()
+  await page.input.click(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' }))
+  expect(selectAll()).toBeEnabled()
+  expect(selectAll()).toBePartiallyChecked()
+  await page.input.click(selectAll())
+  expect(screen.queryByText(/개 선택$/)).toBeNull()
+  expect(selectAll()).toBeDisabled()
+})
 
 test.each([
   ['고른 TC가 모두 대기 중', { row: busyRound }],

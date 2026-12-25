@@ -25,6 +25,7 @@ import { cellSelector, cellShapes, cellState, focusCell, missingLabel } from './
 import { roundLink } from './run-route'
 import { latestAttempt } from './run-rules'
 import { toggle } from './search'
+import { SelectAll } from './select-all'
 
 /** 칸 한 곳이다. `col`은 시도 번호이며 시도가 없는 TC의 「미실행」 칸은 1이다. */
 interface Position {
@@ -145,7 +146,10 @@ export function RunGrid({
         <thead>
           <tr>
             <th scope="col" className="bg-card sticky top-0 left-0 z-[3] h-10 border-r border-b pr-3 pl-4 text-left">
-              TC
+              <div className="flex items-center gap-2">
+                {select && <SelectAll cases={cases} selected={selected} select={select} />}
+                TC
+              </div>
             </th>
             {Array.from({ length: columns }, (_, index) => (
               <th

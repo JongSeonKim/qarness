@@ -57,6 +57,10 @@ export function Picker({
   const available = rows.filter((tc) => !included?.has(tc.tcId))
   const existing = rows.filter((tc) => included?.has(tc.tcId))
   const filtered = search !== '' || !!category
+  // 전체 선택은 지금 보이는 TC만 고르고 푼다. 숨은 선택과 「추가됨」 TC는 그대로 둔다.
+  const shownIds = available.map((tc) => tc.tcId)
+  const picked = shownIds.filter((id) => selected.includes(id)).length
+  const allPicked = picked > 0 && picked === shownIds.length
   function clear() {
     searchInput.current?.focus()
     setSearch('')
@@ -116,7 +120,24 @@ export function Picker({
               <Table flush aria-label="TC 고르기" className="table-fixed border-separate border-spacing-0">
                 <TableHeader>
                   <TableRow className="border-b-0">
-                    <TableHead className="w-16 border-b">선택</TableHead>
+                    <TableHead className="w-16 border-b">
+                      <div className="flex size-6 items-center justify-start">
+                        <Checkbox
+                          className="relative before:absolute before:-inset-1 before:content-['']"
+                          onKeyDown={toggleOnEnter}
+                          aria-label="보이는 TC 모두 선택"
+                          disabled={!shownIds.length}
+                          checked={allPicked ? true : picked > 0 && 'indeterminate'}
+                          onCheckedChange={() =>
+                            change(
+                              allPicked
+                                ? selected.filter((id) => !shownIds.includes(id))
+                                : [...new Set([...selected, ...shownIds])],
+                            )
+                          }
+                        />
+                      </div>
+                    </TableHead>
                     <TableHead className="border-b">TC</TableHead>
                     <TableHead className="w-[156px] border-b">분류</TableHead>
                   </TableRow>

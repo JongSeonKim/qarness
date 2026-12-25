@@ -744,6 +744,45 @@ test('본인이 후보에 없으면 직접 지정해야 하고 생성 후 기존
   await screen.findByText(user.email + ' (나)')
 })
 
+test('전체 선택은 보이는 TC만 고르고 풀며 숨은 선택을 두고 추가됨 TC는 세지 않는다', async () => {
+  const added = data.cases[0]!
+  const cases = [
+    added,
+    { ...added, tcId: 'cccccccc-0000-4000-8000-000000000008', tcKey: 'QA-008', name: '결제' },
+    { ...added, tcId: 'cccccccc-0000-4000-8000-000000000009', tcKey: 'QA-009', name: '검색' },
+  ]
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json<RoundOptions>({ ...data, cases })),
+  )
+  const { input } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const search = await dialog.findByRole('searchbox')
+  const all = () => dialog.getByRole('checkbox', { name: '보이는 TC 모두 선택' })
+  const box = (name: string) => dialog.getByRole('checkbox', { name })
+
+  await input.click(box('QA-008 결제'))
+  expect(all()).toBePartiallyChecked()
+  await input.type(search, 'QA-009')
+  expect(all()).not.toBeChecked()
+  await input.click(all())
+  expect(all()).toBeChecked()
+  expect(dialog.getByText('TC 2개 선택')).toBeVisible()
+  await input.click(all())
+  expect(dialog.getByText('TC 1개 선택')).toBeVisible()
+  await input.clear(search)
+  expect(box('QA-008 결제')).toBeChecked()
+
+  // 일부만 골랐을 때 누르면 보이는 TC를 모두 고른다.
+  await input.click(all())
+  expect(box('QA-009 검색')).toBeChecked()
+  expect(dialog.getByText('TC 2개 선택')).toBeVisible()
+  await input.type(search, added.tcKey)
+  expect(all()).toBeDisabled()
+  expect(all()).not.toBeChecked()
+})
+
 test.each([401, 403, 429])(
   'TC 추가는 검색 변경과 재시도 거절(%i) 뒤에도 같은 선택과 키로 재시도한다',
   async (status) => {
@@ -783,7 +822,7 @@ test.each([401, 403, 429])(
     const dialog = within(await screen.findByRole('dialog'))
     const search = await dialog.findByRole('searchbox')
     expect(search).toHaveFocus()
-    const boxes = dialog.getAllByRole('checkbox')
+    const boxes = dialog.getAllByRole('checkbox', { name: /^QA-/ })
     expect(boxes[1]).toBeDisabled()
     expect(boxes[1]).toBeChecked()
     expect(dialog.getByText('TC 0개 선택')).toBeVisible()
@@ -791,12 +830,12 @@ test.each([401, 403, 429])(
     await input.type(search, tc.tcKey)
     expect(dialog.queryByText('추가할 TC를 선택하세요.')).toBeNull()
     await input.clear(search)
-    await input.click(dialog.getAllByRole('checkbox')[0]!)
+    await input.click(dialog.getAllByRole('checkbox', { name: /^QA-/ })[0]!)
     await input.type(search, tc.tcKey + '{Enter}')
     expect(requests).toHaveLength(0)
     await input.click(dialog.getByRole('button', { name: '모든 조건 해제' }))
     expect(search).toHaveFocus()
-    expect(dialog.getAllByRole('checkbox')[0]).toBeChecked()
+    expect(dialog.getAllByRole('checkbox', { name: /^QA-/ })[0]).toBeChecked()
     await input.click(dialog.getByRole('button', { name: 'TC 추가' }))
     await input.click(await dialog.findByRole('button', { name: '다시 시도' }))
     await dialog.findByRole('button', { name: '다시 시도' })

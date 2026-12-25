@@ -322,7 +322,8 @@ export function RoundRuns({
       className="bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto"
     >
       <header className="flex flex-col gap-2 border-b px-4 py-2">
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+        {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다. */}
+        <div className="flex min-h-9 items-center justify-between gap-2">
           <ViewToggle
             view={viewMode}
             change={(next) => {
@@ -333,28 +334,28 @@ export function RoundRuns({
           <h2 ref={heading} tabIndex={-1} className="sr-only mr-auto text-sm leading-5 font-semibold focus:not-sr-only">
             TC 목록
           </h2>
+          {barShown && (
+            <Toolbar
+              count={selected.length}
+              reason={inNotice ? null : reason}
+              suffix={reason?.profile && others ? otherProfileHint : ''}
+              disabled={!!reason || held}
+              describedBy={inNotice ? 'run-notice' : disconnected ? connectionNoticeId : undefined}
+              trigger={trigger}
+              fallback={heading}
+              status={covering ? '' : status}
+              recheck={covering ? undefined : recheck}
+              offline={disconnected}
+              offlineBlocked={offlineOnly && !reason}
+              execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
+              clear={() => {
+                heading.current?.focus()
+                run.update({ selected: [] })
+              }}
+            />
+          )}
           {add}
         </div>
-        {barShown && (
-          <Toolbar
-            count={selected.length}
-            reason={inNotice ? null : reason}
-            suffix={reason?.profile && others ? otherProfileHint : ''}
-            disabled={!!reason || held}
-            describedBy={inNotice ? 'run-notice' : disconnected ? connectionNoticeId : undefined}
-            trigger={trigger}
-            fallback={heading}
-            status={covering ? '' : status}
-            recheck={covering ? undefined : recheck}
-            offline={disconnected}
-            offlineBlocked={offlineOnly && !reason}
-            execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
-            clear={() => {
-              heading.current?.focus()
-              run.update({ selected: [] })
-            }}
-          />
-        )}
         <RoundSummaryLines row={row} grid={viewMode === 'grid'} />
       </header>
       {!covering && notice && <div className="px-4 py-2">{notice}</div>}
@@ -576,30 +577,34 @@ function Toolbar({
     }
   }, [trigger, fallback])
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <strong>{count}개 선택</strong>
-        <Button
-          type="button"
-          variant="outline"
-          ref={trigger}
-          disabled={off}
-          aria-describedby={reason ? id : describedBy}
-          onClick={execute}
-          {...(offlineBlocked ? offlineButton('outline') : undefined)}
-        >
-          실행
-        </Button>
-        <Button type="button" variant="ghost" onClick={clear}>
-          선택 해제
-        </Button>
-        <PendingResult status={status} recheck={recheck} offline={offline} />
-      </div>
+    <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+      <strong className="whitespace-nowrap">{count}개 선택</strong>
+      <Button
+        type="button"
+        variant="outline"
+        ref={trigger}
+        disabled={off}
+        aria-describedby={reason ? id : describedBy}
+        onClick={execute}
+        {...(offlineBlocked ? offlineButton('outline') : undefined)}
+      >
+        실행
+      </Button>
+      <Button type="button" variant="ghost" onClick={clear}>
+        선택 해제
+      </Button>
       {reason && (
-        <p id={id} role="status" className="text-muted-foreground text-xs leading-4">
+        <p
+          id={id}
+          role="status"
+          className="text-muted-foreground min-w-0 flex-1 text-xs leading-4 [&_a]:text-xs [&_a]:leading-4"
+        >
           <Reason text={reason.text + suffix} link={reason.link} />
         </p>
       )}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <PendingResult status={status} recheck={recheck} offline={offline} />
+      </div>
     </div>
   )
 }
