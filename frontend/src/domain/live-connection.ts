@@ -273,7 +273,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     phase = 'resyncing'
     publish({ reconnecting: true })
     // 신호를 받는 조회는 연 뒤에 보낸 읽기로 채운다. 나머지는 끊긴 뒤 이미 새로 읽었으면 두 번 읽지 않는다.
-    const reread = within(
+    const reading = within(
       readLimit,
       Promise.all([
         client.invalidateQueries({ predicate: isLive }),
@@ -286,7 +286,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
         ),
       ]),
     )
-    const reached = await reread.then(
+    const reached = await reading.then(
       () => true,
       () => false,
     )
