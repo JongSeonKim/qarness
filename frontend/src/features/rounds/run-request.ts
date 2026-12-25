@@ -55,6 +55,8 @@ export type RunOutcome =
   | { kind: 'settled'; items: BatchResultItem[] }
   | { kind: 'unknown' }
   | { kind: 'refused'; code: string; status: number }
+  /** 계정이 바뀌었거나 세션이 끝났다. 받은 쪽은 아무것도 읽거나 알리지 않는다. */
+  | { kind: 'left' }
 
 const empty: RunState = { selected: [], pending: null, sending: false, notice: null }
 const runKey = (user: string, round: string) => ['run-request', user, round] as const
@@ -136,6 +138,8 @@ export async function sendRun(
     // 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 무엇을 읽기 전에 세션부터 확인한다.
     const forbidden = error instanceof AccountError && error.code === 'FORBIDDEN'
     const current = forbidden ? await reloadSession().catch(() => undefined) : user
+    // 캐시와 화면은 앱이 치우므로 진행 중 표시도 되돌리지 않는다.
+    if (current !== undefined && current !== user) return { kind: 'left' }
     // 다시 보낸 요청이 로그인·권한·빈도로 거절되면 처음 요청이 어떻게 됐는지는 여전히 모른다.
     const stillUnknown = uncertain(error) || (resend && refusedResend(error))
     if (stillUnknown) {

@@ -153,7 +153,7 @@ export function RunDialog({
     const sent = live.mute(request.body.items.map((item) => item.tcId))
     try {
       const outcome = await sendRun(client, user, request, reloadSession).finally(sent)
-      if (tabUser() !== user) return
+      if (outcome.kind === 'left' || tabUser() !== user) return
       if (outcome.kind === 'settled') {
         const codes = outcome.items.map((item) => item.error?.code)
         // PC나 서버 상태 때문에 하나도 받지 않았으면 창에 남긴다.
