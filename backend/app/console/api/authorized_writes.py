@@ -136,7 +136,7 @@ async def _edit_tool(
 async def _change_inbox(
     request: Request, db_sessions: CurrentSessionFactory, body: InboxChange, project_id: UUID, item_id: UUID
 ) -> AuthorizedWrite[InboxChange]:
-    return await authorize_write(request, db_sessions, body, permission='console.qa.read')
+    return await authorize_write(request, db_sessions, body)
 
 
 ChangeInboxWrite = Annotated[AuthorizedWrite[InboxChange], Depends(_change_inbox)]

@@ -3,10 +3,10 @@
 A field with a default is left out of the response until there is something to say; every other field is always sent.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, StrictBool, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, StrictBool, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.domain.inbox import Kind, Tab
@@ -29,12 +29,19 @@ class InboxQuery(WireModel):
         return self
 
 
+def _only_true(value: object) -> object:
+    # A literal alone takes 1 for true.
+    if value is not True:
+        raise ValueError('An item is only marked read')
+    return value
+
+
 class InboxChange(WireModel):
     """One of the person's own marks on an item."""
 
     model_config = ConfigDict(json_schema_extra={'minProperties': 1, 'maxProperties': 1})
 
-    read: Literal[True] | SkipJsonSchema[None] = None
+    read: Annotated[Literal[True], BeforeValidator(_only_true)] | SkipJsonSchema[None] = None
     snoozed: StrictBool | SkipJsonSchema[None] = None
     completed: StrictBool | SkipJsonSchema[None] = None
 
