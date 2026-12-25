@@ -174,8 +174,10 @@ export function InboxScreen({
   }, [unreadId, disconnected])
 
   const opened = useRef(itemId)
+  const shownTab = useRef(tab)
   useLayoutEffect(() => {
     opened.current = itemId
+    shownTab.current = tab
   })
   const mounted = useRef(false)
   /** 「되돌리기」 안내는 늘 하나다. */
@@ -267,15 +269,27 @@ export function InboxScreen({
       // 키보드로 누르면 실패할 수 있어 답이 올 때까지 둔다.
       const release = () => button.blur()
       if (!keyboard) release()
+      /** 답을 기다리는 동안 초점이 있을 자리다. */
+      const rest = document.activeElement
+      const pressedTab = shownTab.current
       send(id, undo, {
         done: () => {
+          const stayed = [rest, document.body].includes(document.activeElement)
           release()
           dismissUndo()
-          void reload().then(() => focusLater({ row: id }))
+          const left = document.activeElement
+          // 그사이 탭이나 초점을 옮겼으면 초점을 가져오지 않는다.
+          void reload().then(() => {
+            if (stayed && shownTab.current === pressedTab && [left, document.body].includes(document.activeElement))
+              focusLater({ row: id })
+          })
         },
         settled: () => {
+          const held = document.activeElement === button
           release()
           dismissUndo()
+          // 누르던 버튼이 사라지므로 초점을 화면 제목에 둔다.
+          if (held) focusLater('title')
         },
         // 안내는 하나만 보여, 따로 알리면 「되돌리기」를 가린 채 시간이 지난다.
         failed: () => offerUndo('되돌리지 못했습니다. 다시 시도하세요.', document.activeElement === button),

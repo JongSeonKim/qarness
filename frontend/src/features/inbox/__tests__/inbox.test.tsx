@@ -386,6 +386,59 @@ test('키보드로 누른 되돌리기가 실패하면 다시 보인 「되돌�
   await waitFor(() => expect(screen.getByRole('button', { name: '되돌리기' })).toHaveFocus())
 })
 
+/** 되돌리기의 답을 붙잡아 둔다. 돌려받은 함수를 부르면 답한다. */
+function holdUndo() {
+  let release: (() => void) | undefined
+  const held = new Promise<void>((resolve) => (release = resolve))
+  server.use(
+    http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), async () => {
+      await held
+      return HttpResponse.json(item(1))
+    }),
+  )
+  return () => release!()
+}
+
+async function pressUndo(input: ReturnType<typeof show>['input']) {
+  const undo = await screen.findByRole('button', { name: '되돌리기' })
+  undo.focus()
+  await input.keyboard('{Enter}')
+}
+
+test.each([
+  ['다른 탭으로 옮겼으면', () => tab(/미룬 일/)],
+  ['다른 항목을 열었으면', () => row('검사 2')],
+])('되돌리기의 답을 기다리는 동안 %s 초점을 가져오지 않는다', async (_, find) => {
+  serve([item(1), item(2)])
+  const { input } = show('/inbox')
+  await snooze(input, '검사 1')
+  const answer = holdUndo()
+  await pressUndo(input)
+  await input.click(await find())
+  const target = document.activeElement
+
+  answer()
+  await waitFor(() => expect(undoButtons()).toHaveLength(0))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(target).toHaveFocus()
+})
+
+test.each(['resolved', 404] as const)(
+  '키보드로 누른 되돌리기의 답이 %s면 사라진 버튼 대신 화면 제목에 초점을 둔다',
+  async (answer) => {
+    const state = serve([item(1), item(2)])
+    const { input } = show('/inbox')
+    await snooze(input, '검사 1')
+    state.answer = answer
+    // 토스트에 들어오기 전 자리가 제목이 아니어야 토스트가 되돌린 초점과 구분된다.
+    const before = await row('검사 2')
+    before.focus()
+    await pressUndo(input)
+    await waitFor(() => expect(undoButtons()).toHaveLength(0))
+    await waitFor(() => expect(pageTitle()).toHaveFocus())
+  },
+)
+
 test('프로젝트를 바꾸면 앞 프로젝트의 되돌리기를 남기지 않는다', async () => {
   serveTwoProjects([item(1), item(2)], [item(3)])
   const { input } = show('/inbox')

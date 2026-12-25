@@ -1,6 +1,6 @@
 import { DismissableLayer } from 'radix-ui/internal'
 import { type CSSProperties, useEffect, useState } from 'react'
-import { Toaster as Sonner, type ToasterProps } from 'sonner'
+import { Toaster as Sonner, type ToasterProps, useSonner } from 'sonner'
 
 const width = 320
 const gap = 8
@@ -27,29 +27,36 @@ function clearOfWindows(height: number) {
   return top
 }
 
+const windowContents = '[data-slot="dialog-content"], [data-slot="sheet-content"]'
+
+/** 토스트가 떠 있는 동안에만 창이 열리고 닫히는 것을 지켜본다. */
 function useToastTop() {
   const [top, setTop] = useState(gap)
+  const { toasts } = useSonner()
   useEffect(() => {
+    if (!toasts.length) return
     function measure() {
       const toast = document.querySelector<HTMLElement>('[data-sonner-toast]:not([data-removed="true"])')
       if (toast) setTop(clearOfWindows(toast.offsetHeight))
     }
-    const observer = new MutationObserver(measure)
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-state', 'data-mounted'],
-    })
     // 창이 열리는 동안의 확대·이동이 끝난 자리로 다시 잰다.
-    document.addEventListener('animationend', measure)
+    function settle(event: Event) {
+      if (event.target instanceof Element && event.target.matches(windowContents)) measure()
+    }
+    // 토스트가 그려진 뒤에 첫 자리를 잰다.
+    const frame = requestAnimationFrame(measure)
+    // 창과 막은 body 바로 아래에 붙고 떨어진다.
+    const observer = new MutationObserver(measure)
+    observer.observe(document.body, { childList: true })
+    document.addEventListener('animationend', settle)
     window.addEventListener('resize', measure)
     return () => {
+      cancelAnimationFrame(frame)
       observer.disconnect()
-      document.removeEventListener('animationend', measure)
+      document.removeEventListener('animationend', settle)
       window.removeEventListener('resize', measure)
     }
-  }, [])
+  }, [toasts])
   return top
 }
 
