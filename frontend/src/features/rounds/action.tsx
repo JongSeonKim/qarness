@@ -42,11 +42,12 @@ export function RoundAction(props: Props) {
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
   const { disconnected } = useEnvironment()
   const heading = useRef<HTMLElement | null>(null)
+  const variant = kind === 'cases' ? 'outline' : 'ghost'
   return (
     <div className={`flex min-w-0 flex-wrap items-center gap-2 ${kind === 'cases' ? 'ml-auto justify-end' : ''}`}>
       <Button
         type="button"
-        variant={kind === 'cases' ? 'outline' : 'ghost'}
+        variant={variant}
         size="sm"
         ref={trigger}
         disabled={!!lock}
@@ -56,7 +57,7 @@ export function RoundAction(props: Props) {
           setNotice('')
           setOpen(true)
         }}
-        {...(disconnected && !lock ? offlineButton(kind === 'cases' ? 'outline' : 'ghost') : undefined)}
+        {...(disconnected && !lock ? offlineButton(variant) : undefined)}
       >
         {kind === 'cases' ? 'TC 추가' : '담당자 변경'}
       </Button>

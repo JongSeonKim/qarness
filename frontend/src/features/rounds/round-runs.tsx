@@ -190,7 +190,7 @@ export function RoundRuns({
     return () => document.removeEventListener('keydown', escape)
   }, [panelOpen])
 
-  /** 선택과 상관없이 실행 버튼이 막힌 사유다. `held`는 사유 없이 막는다. 서버 연결이 끊긴 것은 사유로 두지 않는다. */
+  /** 선택과 상관없이 실행 버튼이 막힌 사유다. `held`는 사유 없이 잠시 막는다. 서버 연결이 끊긴 것은 둘 다 아니다. */
   type Gate = RunBlock | { text: string; link: null; code?: string; profile: false }
   const note = (text: string): Gate => ({ text, link: null, profile: false })
   let gate: Gate | null = null
@@ -198,12 +198,12 @@ export function RoundRuns({
   if (!row.canWriteRounds) gate = note(noChange)
   else if (run.pending) held = true
   else if (saving) gate = note('프로필을 저장하는 중입니다.')
-  else if (!view) {
-    // 끊긴 동안 읽지 못한 값은 알 수 없는 것이지 사유가 아니다.
-    if (loading || disconnected) held = true
+  else if (view) gate = runBlock(view, choice, row.accountTargets ?? [])
+  // 끊긴 동안 읽지 못한 값은 알 수 없는 것이지 사유가 아니다.
+  else if (!disconnected) {
+    if (loading) held = true
     else gate = note(unknownValue)
-  } else gate = runBlock(view, choice, row.accountTargets ?? [])
-  if (disconnected) held = true
+  }
   const noneReady = !cases.some((tc) => selected.includes(tc.tcId) && !inFlight(tc))
   const reason =
     row.canWriteRounds && !run.pending && noneReady ? note('선택한 TC가 모두 대기 중이거나 실행 중입니다.') : gate
@@ -285,13 +285,13 @@ export function RoundRuns({
             reason={inNotice ? null : reason}
             suffix={reason?.profile && others ? otherProfileHint : ''}
             disabled={!!reason || held}
-            describedBy={disconnected ? connectionNoticeId : inNotice ? 'run-notice' : undefined}
+            describedBy={inNotice ? 'run-notice' : disconnected ? connectionNoticeId : undefined}
             trigger={trigger}
             fallback={heading}
             status={covering ? '' : status}
             recheck={covering ? undefined : recheck}
             offline={disconnected}
-            offlineOnly={offlineOnly}
+            offlineBlocked={offlineOnly && !reason}
             execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
             clear={() => {
               heading.current?.focus()
@@ -394,7 +394,7 @@ export function RoundRuns({
                     variant="outline"
                     size="sm"
                     ref={panelTrigger}
-                    disabled={!!gate || (held && !offlineOnly)}
+                    disabled={!!gate || held}
                     aria-describedby={gateNoticed ? 'run-notice' : gate ? 'run-panel-block' : undefined}
                     onClick={() => setTargets({ ids: [shown.tcId], invoker: 'panel' })}
                     {...(offlineOnly && !gate ? offlineButton('outline') : undefined)}
@@ -448,7 +448,7 @@ function PendingResult({ status, recheck, offline }: { status: string; recheck?:
         {status}
       </span>
       {recheck && (
-        <Button type="button" variant="ghost" disabled={offline} onClick={recheck}>
+        <Button type="button" variant="ghost" onClick={recheck} {...(offline ? offlineButton('ghost') : undefined)}>
           결과 다시 확인
         </Button>
       )}
@@ -467,7 +467,7 @@ function Toolbar({
   status,
   recheck,
   offline,
-  offlineOnly,
+  offlineBlocked,
   execute,
   clear,
 }: {
@@ -482,13 +482,13 @@ function Toolbar({
   status: string
   recheck?: () => void
   offline: boolean
-  offlineOnly: boolean
+  /** 서버 연결이 끊긴 것만으로 막혔다. `reason`이 비어도 다른 곳에서 말하는 사유가 있으면 아니다. */
+  offlineBlocked: boolean
   execute: () => void
   clear: () => void
 }) {
   const id = useId()
   // 연결만 끊긴 버튼은 누를 수 없어도 초점은 받는다.
-  const offlineBlocked = offlineOnly && !reason
   const off = disabled && !offlineBlocked
   // 확인 창은 닫히며 「실행」에 초점을 돌려주는데, 접수 결과는 그 뒤에 도착할 수 있다.
   useLayoutEffect(() => {

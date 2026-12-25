@@ -148,7 +148,6 @@ export async function sendRun(
   return outcome
 }
 
-/** 프로필 때문에 거절되면 다음 주기를 기다리지 않고 실행 환경을 다시 읽는다. */
 export function rereadEnvironment(client: QueryClient, user: string) {
   if (tabUser() === user) void client.invalidateQueries({ queryKey: environmentQuery(user).queryKey })
 }
