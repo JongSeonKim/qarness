@@ -4,14 +4,12 @@ import json
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import yaml
 
 from sqlalchemy import event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -40,6 +38,7 @@ from backend.database.db import async_db_session, create_database_async_engine
 from tests.support import console_accounts
 from tests.support.change_stream import END, ManualClock, Reader, resets
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
+from tests.support.contract_tables import STREAM
 from tests.support.project_locks import until_blocked_by
 
 if TYPE_CHECKING:
@@ -52,10 +51,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
-
-_CONTRACT = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/change_stream.yaml').read_text(encoding='utf-8')
-)
 
 
 @dataclass
@@ -608,7 +603,7 @@ async def test_the_response_streams_until_the_client_leaves(world: World) -> Non
         assert world.hub.open_count == 0
 
 
-@pytest.mark.parametrize(('last_event_id', 'after', 'start'), _CONTRACT['stream_start'])
+@pytest.mark.parametrize(('last_event_id', 'after', 'start'), STREAM['stream_start'])
 async def test_where_a_stream_starts(world: World, last_event_id: str | None, after: str | None, start: str) -> None:
     """The last received ID comes before the URL's cursor, and without either the stream starts at the head."""
     await world.record(rounds=8)

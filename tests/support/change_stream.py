@@ -4,22 +4,17 @@ import asyncio
 
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
-
-import yaml
 
 from jsonschema import Draft202012Validator, FormatChecker
 
 from backend.app.console.schema.stream import Change, Reset
+from tests.support.contract_tables import STREAM
 
 if TYPE_CHECKING:
     from backend.app.console.schema.stream import Message
     from backend.app.console.service.stream import Stream
 
-_CONTRACT = yaml.safe_load(
-    (Path(__file__).resolve().parents[1] / 'fixtures/contracts/change_stream.yaml').read_text(encoding='utf-8')
-)
 _TYPES = {'change': 'Change', 'heartbeat': 'Ping', 'reset': 'Reset'}
 END = 'end'
 
@@ -133,6 +128,6 @@ def resets(messages: list[Message]) -> list[str]:
 
 def check_against_contract(message: Message) -> None:
     """Fail on event data that the contract's type for that event refuses."""
-    schema = {'$ref': f'#/$defs/{_TYPES[message.event]}', '$defs': _CONTRACT['$defs']}
+    schema = {'$ref': f'#/$defs/{_TYPES[message.event]}', '$defs': STREAM['$defs']}
     data = message.data.model_dump(mode='json', by_alias=True, exclude_none=True)
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(data)
