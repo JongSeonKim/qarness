@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser, ExecutionView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { environmentHandler, noEnvironment } from '@/test/environment'
+import { environmentHandler, noEnvironment, workloadHandler } from '@/test/environment'
 import { streamPosition } from '@/test/event-source'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
@@ -42,6 +42,7 @@ const secondProject: ProjectView = {
   tcCount: 0,
 }
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/execution-view'), () =>
     HttpResponse.json<ExecutionView>({
@@ -106,7 +107,7 @@ test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 �
   }
   await waitForProjects(client, person.id)
   expect(await screen.findByRole('heading', { name: '홈', level: 1 })).toBeVisible()
-  expect(screen.getByRole('heading', { name: '시작 체크리스트', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '시작 체크리스트', level: 2 })).toBeVisible()
   expect(screen.queryByText('시작 상태를 확인하는 중')).not.toBeInTheDocument()
   expect(within(screen.getByRole('main')).getByText(project.name)).toBeVisible()
 })

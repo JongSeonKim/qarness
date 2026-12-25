@@ -22,7 +22,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
-import { environmentHandler } from '@/test/environment'
+import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -49,6 +49,7 @@ const roster: User[] = [
   },
 ]
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects'), () => HttpResponse.json([])),
 )

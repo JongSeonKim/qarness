@@ -5,8 +5,10 @@ import { onlineManager, type Query, type QueryClient } from '@tanstack/react-que
 import { isUnreachable } from '@/api/accounts'
 import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
+import { cancelWorkloadReads } from '@/api/workload'
 
 import { createHighlightGate } from './highlight-gate'
+import { createWorkloadRefresh } from './workload-refresh'
 
 const silenceLimit = 10_000
 /** 다시 여는 간격(초)이다. 마지막 값을 되풀이한다. */
@@ -51,7 +53,7 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
   if (owner !== user) return false
   if (change.scope === 'self') {
-    // `workload.changed`를 보이는 목록은 아직 없다.
+    // `workload.changed`는 따로 모아 읽는다.
     return kind === 'daemon-environment' && change.type.startsWith('daemon.')
   }
   const { type, entityId, projectId } = change
@@ -125,6 +127,18 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let stopWatching: (() => void) | null = null
   const highlights = createHighlightGate()
   const isLost = () => phase === 'lost' || phase === 'resyncing'
+  const workload = createWorkloadRefresh(client, user, {
+    ready: () => phase === 'live',
+    async reread(query) {
+      // 숨은 탭은 읽지 않는다. 돌아오면 연결을 다시 열며 모두 읽는다.
+      if (hidden) return
+      const current = generation
+      const read = client
+        .refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+        .then(() => !failedToReach(query))
+      if (!(await reachedAll([read])) && current === generation) drop()
+    },
+  })
 
   /** 연결을 열었거나 열지 못한 뒤에만 부른다. */
   function publish(next: Partial<Pick<LiveState, 'reconnecting' | 'lostAsOf'>>) {
@@ -150,6 +164,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     // 앞 연결의 읽기는 새 연결의 적용을 막지 않는다.
     pumping = false
     highlights.close()
+    workload.close()
     clearTimeout(silence)
     clearTimeout(reopening)
     clearTimeout(gathering)
@@ -192,12 +207,13 @@ export function createLiveConnection(client: QueryClient, user: string) {
             predicate: (query) =>
               (query.state.data !== undefined || query.state.fetchStatus !== 'idle') &&
               isLive(query) &&
-              (!after || query.queryKey[0] === 'daemon-environment'),
+              (!after || query.queryKey[0] !== 'rounds'),
           })
           pump()
         }),
         change: mine((change: StreamChange, cursor: string) => {
           heard()
+          if (change.type === 'workload.changed') workload.note(change)
           const fetching = client.getQueryCache().findAll({ predicate: isLive, fetchStatus: 'fetching' })
           pending.push({ change, cursor, reading: new Set(fetching.map((query) => query.queryHash)) })
           clearTimeout(gathering)
@@ -210,7 +226,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
           applied = null
           fromHead = true
           drop({ now: !again })
-          if (reason === 'scope_changed' && project) discardRounds(client, user, project)
+          if (reason === 'scope_changed') {
+            if (project) discardRounds(client, user, project)
+            // 접근이 바뀌었으면 이전 합계와 목록을 지운 뒤 읽는다.
+            void client.resetQueries({ queryKey: ['workload', user] })
+          }
           probe()
         }),
         error: mine(() => {
@@ -224,7 +244,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   const isLive = (query: Query) => {
     const [kind, owner] = query.queryKey
-    return owner === user && (kind === 'daemon-environment' || kind === 'rounds')
+    return owner === user && (kind === 'daemon-environment' || kind === 'rounds' || kind === 'workload')
   }
 
   function probe() {
@@ -452,6 +472,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (document.visibilityState === 'hidden') {
       hidden = true
       clearTimeout(silence)
+      cancelWorkloadReads(client, user)
     } else if (hidden) {
       hidden = false
       drop({ now: true })

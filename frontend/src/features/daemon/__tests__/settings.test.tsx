@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, tes
 import type { CurrentUser, EnvironmentView, ProfileSaved, ProviderView, SavedProfile } from '@/api/schema.gen'
 import { owner as user } from '@/test/account'
 import { refusal } from '@/test/contract-error'
-import { connectedEnvironment } from '@/test/environment'
+import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -63,6 +63,7 @@ const connected: EnvironmentView = {
 let view = connected
 let reads = 0
 const server = setupServer(
+  workloadHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/me/daemon'), () => {
     reads += 1

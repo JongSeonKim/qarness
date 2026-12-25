@@ -21,7 +21,7 @@ import type {
 import { owner as user, signIn } from '@/test/account'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
-import { connectedEnvironment, environmentHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
 import { holdRequest, holdResponse } from '@/test/hold-response'
 import { approvalProgress as progress, approvalPrompt as prompt } from '@/test/pairing'
@@ -43,6 +43,7 @@ function cancelled(overrides: Partial<ApprovalCancelled> = {}): ApprovalCancelle
 }
 
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
 )

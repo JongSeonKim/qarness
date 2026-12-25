@@ -1,6 +1,6 @@
 import type { LatestRun } from '@/api/schema.gen'
-import { ActionLine, exitUnconfirmedText } from '@/domain/attempt-marks'
-import { attemptState, stateLabels } from '@/domain/attempt-state'
+import { ActionLine } from '@/domain/attempt-marks'
+import { attemptState, checkPcLabel, stateLabels } from '@/domain/attempt-state'
 import { formatDate, formatDateTime } from '@/ui/date-time'
 
 /** 목록이 읽어 둔 TC별 최근 실행이다. 읽은 값이 없으면 읽는 중이거나 읽지 못한 것이다. */
@@ -11,9 +11,9 @@ function mark(run: LatestRun) {
   if (run.status === 'recorded') return null
   if (run.stopping) {
     const text = stateLabels.stop_terminating
-    return run.exitUnconfirmed ? { text: `${text} · ${exitUnconfirmedText}`, act: true } : { text, act: false }
+    return run.exitUnconfirmed ? { text: `${text} · ${checkPcLabel}`, act: true } : { text, act: false }
   }
-  if (run.exitUnconfirmed) return { text: exitUnconfirmedText, act: true }
+  if (run.exitUnconfirmed) return { text: checkPcLabel, act: true }
   return { text: stateLabels[attemptState(run)], act: false }
 }
 

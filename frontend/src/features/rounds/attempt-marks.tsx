@@ -1,6 +1,7 @@
 // 회차 화면에서만 쓰는 표시다. 상태·판정 표시는 `domain/attempt-marks`를 쓴다.
 import type { Attempt } from '@/api/schema.gen'
-import { ActionLine, exitUnconfirmedText } from '@/domain/attempt-marks'
+import { ActionLine } from '@/domain/attempt-marks'
+import { checkPcLabel } from '@/domain/attempt-state'
 import { Badge } from '@/ui/badge'
 
 import { shortWait, type StepOutcome, stepOutcomeLabels } from './attempt-rules'
@@ -8,7 +9,7 @@ import { shortWait, type StepOutcome, stepOutcomeLabels } from './attempt-rules'
 /** 표의 상태 아래에 두는 대기 사유와 「PC 확인 필요」다. */
 export function WaitLine({ attempt }: { attempt: Attempt }) {
   const item = attempt.exitUnconfirmed
-    ? { text: exitUnconfirmedText, act: true }
+    ? { text: checkPcLabel, act: true }
     : attempt.status === 'waiting'
       ? shortWait(attempt)
       : undefined

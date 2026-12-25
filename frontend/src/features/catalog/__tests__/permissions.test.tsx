@@ -13,7 +13,7 @@ import { accessList, projectList } from '@/api/catalog'
 import type { ContractError, CurrentUser, ProjectView, UserAccess } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
-import { environmentHandler } from '@/test/environment'
+import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -65,6 +65,7 @@ const contractError = (code: string, status: number) =>
   HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status })
 
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 

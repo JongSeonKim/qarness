@@ -6,8 +6,8 @@ import { isAccessDenied } from '@/api/accounts'
 import { caseHistory, shownRuns, showOlderRuns } from '@/api/rounds'
 import type { Attempt, ProjectView, RunHistory } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { ActionLine, exitUnconfirmedText, StateMark, VerdictMark } from '@/domain/attempt-marks'
-import { attemptState } from '@/domain/attempt-state'
+import { ActionLine, StateMark, VerdictMark } from '@/domain/attempt-marks'
+import { attemptState, checkPcLabel } from '@/domain/attempt-state'
 import { HighlightCell } from '@/domain/highlight'
 import { useFollowProject } from '@/domain/live-context'
 import { actualModel } from '@/domain/run-model'
@@ -35,7 +35,7 @@ function Result({ attempt }: { attempt: Attempt }) {
   return (
     <div className="flex flex-col items-start gap-1">
       {(stopping || !attempt.exitUnconfirmed) && <StateMark state={stopping ? 'stop_terminating' : found} />}
-      {attempt.exitUnconfirmed && <ActionLine text={exitUnconfirmedText} />}
+      {attempt.exitUnconfirmed && <ActionLine text={checkPcLabel} />}
     </div>
   )
 }

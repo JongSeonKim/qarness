@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { AuditItem, AuditPage, ContractError, CurrentUser, ProjectView, User } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { environmentHandler } from '@/test/environment'
+import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -107,6 +107,7 @@ const keyAudit: AuditItem = {
 const project: ProjectView = { id: projectId, key: 'QA', name: '새 이름', tcCount: 1 }
 
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/users'), () => HttpResponse.json<User[]>(people)),

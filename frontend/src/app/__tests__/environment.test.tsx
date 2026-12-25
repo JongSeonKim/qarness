@@ -6,11 +6,11 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 
-import type { EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.gen'
+import type { EnvironmentView, ExecutionView, ProjectView, Workload } from '@/api/schema.gen'
 import { owner as user, signIn } from '@/test/account'
 import { refusal } from '@/test/contract-error'
-import { connectedEnvironment, noEnvironment } from '@/test/environment'
-import { environmentChanged, returnToTab, streamPosition, streams } from '@/test/event-source'
+import { connectedEnvironment, noEnvironment, noWorkload } from '@/test/environment'
+import { environmentChanged, returnToTab, signal, streamPosition, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -46,6 +46,16 @@ const connected: EnvironmentView = {
 let view = connected
 let reads = 0
 const server = setupServer(
+  // 슬롯과 연결은 같은 PC의 값이다. 버전과 순번은 시험이 보내는 신호보다 앞서 둔다.
+  http.get(endpoint('/me/workload'), () =>
+    HttpResponse.json<Workload>({
+      ...noWorkload,
+      connection: view.connection,
+      slots: view.slots,
+      selfSeq: 1_000_000,
+      version: 1_000_000,
+    }),
+  ),
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/me/daemon'), () => {
     reads += 1
@@ -86,8 +96,11 @@ afterAll(() => {
 
 const chip = (name: string | RegExp) => screen.findByRole('button', { name })
 const lost = () => screen.queryByText(/^서버 연결 끊김/)
-/** PC 상태가 바뀌었다는 신호다. */
-const changed = () => environmentChanged(user.id)
+/** PC 상태가 바뀌었다는 신호다. 슬롯과 연결이 바뀌면 내 작업의 합계 신호도 온다. */
+const changed = () => {
+  environmentChanged(user.id)
+  signal({ type: 'workload.changed', entityId: user.id, impact: 'summary' })
+}
 
 test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다', async () => {
   show('/environment')
@@ -126,7 +139,7 @@ test('서버에 닿지 않으면 띠와 슬롯 미확인을 보이고 다시 시
   server.use(http.get(endpoint('/me/daemon'), () => new HttpResponse('Bad Gateway', { status: 502 })))
   changed()
   expect(await screen.findByText(/^서버 연결 끊김/)).toHaveTextContent(/서버 연결 끊김 · \d\d:\d\d 기준/)
-  expect(await chip('실행 환경 · 슬롯 미확인')).toBeVisible()
+  expect(await chip('실행 환경 · 슬롯 미확인 · 남은 작업 0건')).toBeVisible()
   const main = within(screen.getByRole('main'))
   expect(main.getByText('서버 연결이 복구되면 새 실행 여부를 확인할 수 있습니다.')).toBeVisible()
   expect(main.queryByRole('alert')).not.toBeInTheDocument()
@@ -209,10 +222,10 @@ test('브라우저가 오프라인이면 띠를 보이고 다시 온라인이 �
 test('칩을 펼치면 PC 이름과 준비 상태를 보이고 실행 환경 화면을 연다', async () => {
   const { input, router } = show('/')
   await input.click(await chip('실행 환경 · 슬롯 0/2'))
-  const popover = within(await screen.findByRole('dialog', { name: '실행 환경' }))
-  expect(popover.getByText('모의 · dev')).toBeVisible()
-  expect(popover.getByText('마지막 확인')).toBeVisible()
-  await input.click(popover.getByRole('link', { name: '실행 환경 열기' }))
+  const popover = within(await screen.findByRole('dialog', { name: '내 PC 작업' }))
+  expect(popover.getByText('모의 · dev · 연결됨')).toBeVisible()
+  expect(popover.getByText(/^마지막 확인 /)).toBeVisible()
+  await input.click(popover.getByRole('link', { name: '실행 환경 자세히 보기' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/environment'))
 })
 

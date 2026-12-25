@@ -28,6 +28,9 @@ export const stateLabels: Record<AttemptState, string> = {
   aborted: '중단',
 }
 
+/** 실행이 끝났는지 확인하지 못했거나 PC와 끊겨 사람이 손대야 한다. */
+export const checkPcLabel = 'PC 확인 필요'
+
 /** TC를 시작하지 않은 것이 확실한 사유다. */
 export const neverStartedCauses: ReadonlySet<RunAbortCause> = new Set([
   'start_rejected',

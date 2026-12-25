@@ -41,9 +41,6 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
   return <StateMark state={attemptState(attempt)} />
 }
 
-/** 종료를 확인하지 못한 실행의 문구다. */
-export const exitUnconfirmedText = 'PC 확인 필요'
-
 /** 사람이 확인해야 하는 것을 알리는 줄이다. */
 export function ActionLine({ text }: { text: string }) {
   return (

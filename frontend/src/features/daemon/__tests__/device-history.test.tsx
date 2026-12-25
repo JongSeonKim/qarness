@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 import type { CurrentUser, DeviceHistory, EnvironmentView } from '@/api/schema.gen'
 import { owner as user, signIn } from '@/test/account'
 import { refusal } from '@/test/contract-error'
-import { connectedEnvironment } from '@/test/environment'
+import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -51,6 +51,7 @@ let view = connected
 // 지금 세션의 계정이다. 끝났으면 null이다.
 let account: CurrentUser | null = user
 const server = setupServer(
+  workloadHandler,
   http.get(endpoint('/me'), () => (account ? HttpResponse.json(account) : expired())),
   http.get(endpoint('/me/daemon'), () => (account ? HttpResponse.json(view) : expired())),
   http.get(endpoint('/projects'), () => (account ? HttpResponse.json([]) : expired())),
