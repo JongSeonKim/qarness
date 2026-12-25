@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from pwdlib import PasswordHash
+from pwdlib.hashers.argon2 import Argon2Hasher
 
 from backend.app.user import model as user_model
 from backend.app.user.crud import accounts as accounts_crud
@@ -19,7 +20,8 @@ if TYPE_CHECKING:
 
     from backend.database import AsyncSession
 
-password_hash = PasswordHash.recommended()
+# OWASP minimum for Argon2id (memory in KiB): 64MiB per hash made the 256MB server swap and stall.
+password_hash = PasswordHash((Argon2Hasher(memory_cost=19456, time_cost=2, parallelism=1),))
 
 
 def prepare_account(email: str, password: str) -> tuple[str, str]:

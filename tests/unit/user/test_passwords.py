@@ -3,8 +3,7 @@ import string
 
 import pytest
 
-from argon2 import extract_parameters
-from argon2.profiles import RFC_9106_LOW_MEMORY
+from argon2 import Type, extract_parameters
 
 from backend.app.user.service import passwords, prepare_account
 
@@ -12,11 +11,13 @@ pytestmark = pytest.mark.unit
 
 
 async def test_account_password_hashes_use_production_argon2() -> None:
-    """Keep the production Argon2 parameters for account creation and password changes."""
+    """Keep the production Argon2 parameters for new accounts, password changes and unknown emails."""
     value = 'Fixture password 7'
     _, initial_hash = prepare_account('owner@example.org', value)
     changed_hash = await passwords.hash_password(value)
-    assert extract_parameters(initial_hash) == extract_parameters(changed_hash) == RFC_9106_LOW_MEMORY
+    for encoded in (initial_hash, changed_hash, passwords._DUMMY_HASH):
+        params = extract_parameters(encoded)
+        assert (params.type, params.memory_cost, params.time_cost, params.parallelism) == (Type.ID, 19456, 2, 1)
 
 
 def test_temporary_password_entropy_after_rejection() -> None:
