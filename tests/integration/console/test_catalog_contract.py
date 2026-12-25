@@ -734,6 +734,7 @@ _UUID_WRITE_PATHS = [
     ('PUT C/rounds/{id}/my-profiles/{role}', 'ChooseProfile'),
     ('POST C/runs/{runId}/cancel', 'CancelWaiting'),
     ('POST C/runs/{runId}/stop', 'Reason'),
+    ('POST C/runs/{runId}/cleanup', 'Reason'),
     ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile'),
     ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile'),
 ]

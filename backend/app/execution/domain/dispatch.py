@@ -63,6 +63,14 @@ def _next_tc(queue: Sequence[Queued], held: Held, person_limit: int) -> Queued |
     return None
 
 
+def readiness_after_cleanup(readiness: str | None) -> str:
+    """What holds a TC whose cleaned attempt may still be running.
+
+    What keeps the PC from doing it at all is said first, as the console orders the reasons.
+    """
+    return 'cleanup' if readiness in (None, 'slot') else readiness
+
+
 def plan(queue: Sequence[Queued], held: Held, *, person_limit: int, last_role: Role | None, claim: bool) -> Plan:
     """Choose at most one piece of work, first in first out within a role.
 

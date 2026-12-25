@@ -4,14 +4,20 @@ Whatever ends a registration calls these in the same transaction, after the regi
 stream head. A replacement calls the three rules in order, where ``generation`` is the new PC's and they concern what
 earlier generations of the same owner hold. A disconnection and an account being disabled only withdraw what was not
 allowed to start: what was allowed to start keeps running on the PC, and keeps its slot until a replacement ends it.
+
+The end of a registration also lets new attempts of TCs whose attempts were cleaned up be given to a PC, as it does a
+heartbeat that shows the provider's slot free again.
 """
 
 from typing import TYPE_CHECKING
 
+from backend.app.execution.crud import actions as actions_crud
 from backend.app.execution.crud import runs as runs_crud
+from backend.app.execution.domain import actions as action_rules
 from backend.app.execution.service import dispatch, launches
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import datetime
     from uuid import UUID
 
@@ -35,6 +41,7 @@ async def stop_started(db: AsyncSession, owner_id: UUID, *, generation: int, now
 
     Returns what to signal at the stream head, together with what ``hand_over_unstarted`` returns.
     """
+    await _open_retries(db, owner_id, now)
     return await launches.end_replaced(db, owner_id, before=generation, now=now)
 
 
@@ -61,4 +68,30 @@ async def withdraw_unstarted(db: AsyncSession, owner_id: UUID, *, now: datetime)
 
     Returns the runs to signal at the stream head.
     """
+    await _open_retries(db, owner_id, now)
     return await dispatch.return_unstarted(db, owner_id, now=now)
+
+
+async def _open_retries(db: AsyncSession, owner_id: UUID, now: datetime) -> None:
+    held = await actions_crud.held_cleanups(db, owner_id)
+    if held:
+        await actions_crud.open_retries(db, [row.run_id for row in held], now)
+
+
+async def take_capacity(
+    db: AsyncSession, owner_id: UUID, used: Mapping[str, int], *, observed_at: datetime, received_at: datetime
+) -> None:
+    """Open the retries of cleaned runs whose provider a newer capacity report shows unused.
+
+    ``used`` is the slots in use by the daemon's provider names; a provider the report leaves out is not known to be
+    free. Only the latest report is kept, so this is judged when it is taken and not when work is given.
+    """
+    free = [
+        row.run_id
+        for row in await actions_crud.held_cleanups(db, owner_id)
+        if action_rules.provider_slot_empty(
+            cleaned_at=row.at, observed_at=observed_at, received_at=received_at, used=used.get(row.provider)
+        )
+    ]
+    if free:
+        await actions_crud.open_retries(db, free, received_at)
