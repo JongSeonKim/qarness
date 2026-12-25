@@ -8,11 +8,11 @@ from uuid import UUID
 from backend.app.execution.crud import runs as runs_crud
 from backend.app.execution.domain import dispatch as dispatch_rules
 from backend.app.execution.domain import work as rules
-from backend.app.execution.domain.work import Phase as Phase  # ruff:ignore[typing-only-first-party-import]
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from backend.app.execution.domain.work import Phase
     from backend.database import AsyncSession
 
 
@@ -81,7 +81,7 @@ async def read(
             termination=row.exit_state,
             connection=connection,
         )
-        waiting = phase in rules.WAITING_PHASES
+        waiting = row.status == 'waiting'
         wait_reason = None
         if waiting:
             wait_reason = dispatch_rules.shown_wait_reason(
