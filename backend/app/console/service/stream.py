@@ -49,6 +49,12 @@ RETENTION = timedelta(seconds=86400)
 RETENTION_INTERVAL_SECONDS = 3600.0
 
 
+async def position(db: AsyncSession, user_id: UUID, project_id: UUID) -> rules.Cursor:
+    """Where the streams of one person and project stand in the snapshot the session reads."""
+    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', user_id)])
+    return rules.Cursor(user_id, project_id, heads['project', project_id], heads['self', user_id])
+
+
 class Clock(Protocol):
     def now(self) -> datetime: ...
 

@@ -31,7 +31,7 @@ from backend.app.console.schema.rounds import (
     WaitingCancelled,
 )
 from backend.app.console.schema.runs import Cleanup, StopView
-from backend.app.console.service import inbox, project_access, run_requests, run_view
+from backend.app.console.service import inbox, project_access, run_requests, run_view, stream
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
 from backend.app.user.service import accounts, sessions
@@ -109,14 +109,6 @@ def _round_view(
     )
 
 
-async def _position(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> stream_rules.Cursor:
-    """Where the streams stand in the snapshot the response was read from."""
-    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', actor.account.id)])
-    return stream_rules.Cursor(
-        actor.account.id, project_id, heads['project', project_id], heads['self', actor.account.id]
-    )
-
-
 async def _home(db: AsyncSession, actor: sessions.Principal, project_id: UUID, *, writable: bool) -> ExecutionView:
     """The fixed home screen: the inbox, the newest rounds and the newest rounds still open.
 
@@ -129,7 +121,7 @@ async def _home(db: AsyncSession, actor: sessions.Principal, project_id: UUID, *
     counted = await run_view.summaries(db, {row.round_id: row.phase == 'finalized' for row in rows}, now=now)
     emails = await accounts.account_emails(db, [user for row in rows for user in [row.created_by, *row.assignee_ids]])
     received = await inbox.summary(db, actor.account.id, project_id)
-    position = await _position(db, actor, project_id)
+    position = await stream.position(db, actor.account.id, project_id)
     return ExecutionView(
         can_write_rounds=writable,
         screen='S3',
@@ -176,7 +168,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         ]
         items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, query.round_id, actor.account.id))
         items[0].account_targets = rows[0].account_targets
-    position = await _position(db, actor, project_id)
+    position = await stream.position(db, actor.account.id, project_id)
     shown = ExecutionView(
         can_write_rounds=writable,
         screen=query.screen,
