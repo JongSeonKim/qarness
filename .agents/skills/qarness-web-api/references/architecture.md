@@ -36,15 +36,36 @@ interpret the cookie and tab header, enforce Origin and perform the first
 session and permission checks. They use the framework-independent session
 and permission functions in `user/service/sessions.py`. The
 `user/security/author.py` dependency authenticates author bearer credentials.
-Proposal read dependencies in `console/api/` compose the shared human
-credential and read authorization checks. Validate body and
-path fields before authentication where the endpoint gives validation
-errors precedence. Console write dependencies declare their concrete body
-and path parameter types and delegate authorization to user security. Each
-route invokes one console use case and sends its response. Keep FastAPI
+Each route invokes one console use case and sends its response. Keep FastAPI
 and `user/security/` out of console services.
 The registrar installs shared exception handlers and cache-control middleware
 for the console and author HTTP contracts.
+
+A console route checks the request origin (writes only), session, tab account,
+permission, input format and target, in that order. The order comes from E05
+`x-accounts.request_checks`.
+
+- Declare the caller as the first parameter,
+  `actor: Annotated[Principal, Depends(requires('console.qa.write'))]`. List every
+  permission the route needs, add `admin=True` for administrator routes, and
+  leave the list empty when any full session may call it.
+- Use `requires` for writes and for reads that wait on external I/O. It closes
+  its own DB session before the route starts. Use `requires_read` for other reads.
+  It shares the route's `CurrentReadSession` snapshot.
+- Put `RequireOrigin` in `dependencies=[...]` of every write, and
+  `Depends(require_human_credential)` or `Depends(require_account_owner)` where
+  the contract limits the credential. These run before the parameters.
+- Take `IdempotencyKey` for writes with a replay contract, and keep it and any
+  other dependency that can raise after `actor`.
+- A dependency that authorizes takes no path, query, header or body parameters.
+  FastAPI skips a dependency whose parameters are invalid and answers 422.
+- Leave the project scope to the service, which answers 404. A write service
+  rechecks the declared permissions in its transaction. A `requires_read` use case
+  reads the permissions again only to report what the person may change.
+
+Sign-in, sign-out and the change stream authorize in their own way. When the
+permission depends on the target, declare only the session and follow the
+owning contract.
 
 Keep product operator commands in `backend/cli/` and development and infrastructure
 scripts, including local migration and baseline checks, in `backend/scripts/`.
