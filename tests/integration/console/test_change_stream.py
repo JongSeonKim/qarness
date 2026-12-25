@@ -354,6 +354,37 @@ async def test_more_waiting_than_the_queue_holds_closes_the_stream(world: World)
     assert await reader.rest() == []
 
 
+async def test_more_changes_than_a_statement_has_parameters_are_recorded_at_once(world: World) -> None:
+    """One person's runs can outnumber the 32767 parameters of a PostgreSQL statement."""
+    runs = [(world.project, uuid4(), 2) for _ in range(33_000)]
+    async with world.factory.begin() as db:
+        await changes_crud.record_view_changes(db, world.member, world.clock.now(), runs=runs, inbox=[world.member])
+    query = select(ChangeRecord.scope, ChangeRecord.seq, ChangeRecord.entity_id, ChangeRecord.version)
+    async with world.factory() as db:
+        rows = await db.execute(query.order_by(ChangeRecord.scope, ChangeRecord.seq))
+        recorded = [tuple(row) for row in rows]
+    ordered = enumerate(sorted(key for _, key, _ in runs), start=1)
+    # The personal signal takes its own position as its version.
+    assert recorded == [*(('project', seq, key, 2) for seq, key in ordered), ('self', 1, world.member, 1)]
+
+
+async def test_a_backlog_over_the_queue_is_not_read(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream that is going to be closed for its backlog does not load it first."""
+    read_changes = changes_crud.read_changes
+    reads: list[dict] = []
+
+    async def noting(db: AsyncSession, after: dict) -> list:
+        reads.append(after)
+        return await read_changes(db, after)
+
+    reader = await world.open()
+    monkeypatch.setattr(changes_crud, 'read_changes', noting)
+    await world.record(rounds=QUEUE_MAX + 1)
+    await asyncio.wait_for(reader.stream.stopping.wait(), 5)
+    assert await reader.rest() == []
+    assert reads == []
+
+
 async def test_heartbeats_every_five_seconds_without_moving_the_cursor(world: World) -> None:
     """A quiet stream sends the server time and no event ID."""
     reader = await world.open()

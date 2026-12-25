@@ -40,15 +40,13 @@ def _note(session: Session, *tables: str) -> None:
 
 @event.listens_for(Session, 'after_flush')
 def _note_flushed(session: Session, _context: UOWTransaction) -> None:
-    if not _listeners:
-        return
     changed = (*session.new, *session.deleted, *(item for item in session.dirty if session.is_modified(item)))
     _note(session, *(item.__table__.name for item in changed))
 
 
 @event.listens_for(Session, 'do_orm_execute')
 def _note_executed(state: ORMExecuteState) -> None:
-    if not _listeners or not (state.is_insert or state.is_update or state.is_delete):
+    if not (state.is_insert or state.is_update or state.is_delete):
         return
     table = getattr(state.statement, 'table', None)
     if isinstance(table, Table):

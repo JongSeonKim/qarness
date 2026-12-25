@@ -15,12 +15,8 @@ from sqlalchemy import (
     or_,
     select,
     tuple_,
-    values,
 )
-from sqlalchemy import (
-    cast as sql_cast,
-)
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 
 from backend.app.console.model.changes import Change, StreamHead
 
@@ -34,17 +30,6 @@ if TYPE_CHECKING:
 
 # A stream scope and the account or project it belongs to.
 type Scope = tuple[ScopeName, UUID]
-
-
-async def _next_seq(db: AsyncSession, scope: str, key: UUID) -> int:
-    seq = await db.scalar(
-        insert(StreamHead)
-        .values(scope=scope, id=key, seq=1)
-        .on_conflict_do_update(index_elements=['scope', 'id'], set_={'seq': StreamHead.seq + 1})
-        .returning(StreamHead.seq)
-    )
-    assert seq is not None
-    return seq
 
 
 async def record_view_changes(
@@ -111,46 +96,51 @@ async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) ->
     )
     # How far before the new head of its scope each change sits.
     left = dict(counts)
-    rows = []
+    back = []
     for entry in entries:
         scope = (entry.scope, entry.key)
         left[scope] -= 1
-        rows.append((
-            entry.scope,
-            entry.key,
-            left[scope],
-            entry.type,
-            entry.entity_id,
-            entry.version,
-            entry.generation,
-            entry.impact,
-        ))
-    new = values(
-        column('scope', Text),
-        column('id', Uuid),
-        column('back', BigInteger),
-        column('type', Text),
-        column('entity_id', Uuid),
-        column('version', BigInteger),
-        column('generation', Integer),
-        column('impact', Text),
-        name='new',
-    ).data(rows)
-    seq = heads.c.seq - sql_cast(new.c.back, BigInteger)
+        back.append(left[scope])
+    # One array for each column, so that no number of changes reaches the limit on statement parameters.
+    new = (
+        func
+        .unnest(
+            literal([entry.scope for entry in entries], ARRAY(Text)),
+            literal([entry.key for entry in entries], ARRAY(Uuid)),
+            literal(back, ARRAY(BigInteger)),
+            literal([entry.type for entry in entries], ARRAY(Text)),
+            literal([entry.entity_id for entry in entries], ARRAY(Uuid)),
+            literal([entry.version for entry in entries], ARRAY(BigInteger)),
+            literal([entry.generation for entry in entries], ARRAY(Integer)),
+            literal([entry.impact for entry in entries], ARRAY(Text)),
+        )
+        .table_valued(
+            column('scope', Text),
+            column('id', Uuid),
+            column('back', BigInteger),
+            column('type', Text),
+            column('entity_id', Uuid),
+            column('version', BigInteger),
+            column('generation', Integer),
+            column('impact', Text),
+        )
+        .render_derived(name='new')
+    )
+    seq = heads.c.seq - new.c.back
     await db.execute(
         insert(Change).from_select(
             ['scope', 'id', 'seq', 'type', 'entity_id', 'version', 'generation', 'impact', 'at'],
             select(
                 new.c.scope,
-                sql_cast(new.c.id, Uuid),
+                new.c.id,
                 seq,
                 new.c.type,
-                sql_cast(new.c.entity_id, Uuid),
-                func.coalesce(sql_cast(new.c.version, BigInteger), seq),
-                sql_cast(new.c.generation, Integer),
-                sql_cast(new.c.impact, Text),
+                new.c.entity_id,
+                func.coalesce(new.c.version, seq),
+                new.c.generation,
+                new.c.impact,
                 literal(now, Change.at.type),
-            ).join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == sql_cast(new.c.id, Uuid))),
+            ).join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == new.c.id)),
         )
     )
 
@@ -159,9 +149,11 @@ async def record_run_added(
     db: AsyncSession, project_id: UUID, round_id: UUID, round_version: int, run_id: UUID, now: datetime
 ) -> None:
     """Signal one new attempt: the run at its first version, then the round it changed."""
-    for kind, entity, version in (('run.changed', run_id, 1), ('round.changed', round_id, round_version)):
-        seq = await _next_seq(db, 'project', project_id)
-        db.add(Change(scope='project', id=project_id, seq=seq, type=kind, entity_id=entity, version=version, at=now))
+    entries = [
+        _Entry('project', project_id, 'run.changed', run_id, 1),
+        _Entry('project', project_id, 'round.changed', round_id, round_version),
+    ]
+    await _record(db, entries, now)
 
 
 async def record_changes(
@@ -173,23 +165,10 @@ async def record_changes(
     runs: Sequence[tuple[UUID, UUID, int]] = (),
 ) -> None:
     """Signal what reads differently; ``rounds`` and ``runs`` hold each one's project, ID and new version."""
-    # Acquire stream rows in project, then user ID order.
     shared = [(*item, 'round.changed') for item in rounds] + [(*item, 'run.changed') for item in runs]
-    events = [('project', project, key, version, kind) for project, key, version, kind in sorted(shared)]
-    events.extend(('self', user, user, 0, 'inbox.changed') for user in sorted(users))
-    for scope, key, entity, version, kind in events:
-        seq = await _next_seq(db, scope, key)
-        db.add(
-            Change(
-                scope=scope,
-                id=key,
-                seq=seq,
-                type=kind,
-                entity_id=entity,
-                version=seq if scope == 'self' else version,
-                at=now,
-            )
-        )
+    entries = [_Entry('project', project, kind, key, version) for project, key, version, kind in sorted(shared)]
+    entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(users))
+    await _record(db, entries, now)
 
 
 @dataclass(frozen=True, slots=True)

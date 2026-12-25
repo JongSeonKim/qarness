@@ -5,7 +5,6 @@ transaction and sends to them only once that has committed. A claim does not, as
 """
 
 from collections.abc import Callable, Collection
-from itertools import starmap
 from typing import TYPE_CHECKING
 
 from backend.app.execution.service import dispatch
@@ -23,4 +22,4 @@ async def targets(db: AsyncSession) -> list[WakeTarget]:
     owners = await dispatch.owners_to_wake(db)
     if not owners:
         return []
-    return list(starmap(WakeTarget, await user_daemon.find_wake_sessions(db, owners)))
+    return await user_daemon.find_wake_sessions(db, owners)

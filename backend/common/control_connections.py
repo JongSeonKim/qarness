@@ -63,6 +63,21 @@ class ControlConnection:
         async with self._lock:
             await self._send(text)
 
+    async def send_request(self, op: str, request_id: str, body: dict[str, object], *, timeout: float) -> None:
+        """Send a request of the server's own to the PC of this session, without waiting for its answer."""
+        payload: dict[str, object] = {
+            'protocol_version': SUPPORTED_PROTOCOL_VERSION,
+            'op': op,
+            'request_id': request_id,
+            'device_id': self.device_id,
+            'device_epoch': self.epoch,
+            'session_id': self.session_id,
+            'body': body,
+        }
+        await asyncio.wait_for(
+            self.send_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':'))), timeout=timeout
+        )
+
 
 class ControlConnections:
     """The current control connection of each registration generation in this process."""
@@ -109,27 +124,16 @@ class ControlConnections:
         if connection is None or connection.device_id != notice.device_id or connection.session_id is None:
             return False
         request_id = f'cancel-{uuid4().hex}'
-        payload: dict[str, object] = {
-            'protocol_version': SUPPORTED_PROTOCOL_VERSION,
-            'op': 'tasks.cancel',
-            'request_id': request_id,
-            'device_id': notice.device_id,
-            'device_epoch': notice.generation,
-            'session_id': connection.session_id,
-            'body': {
-                'task_id': str(notice.job_id),
-                'attempt_id': str(notice.run_id),
-                'dispatch_gen': notice.assignment_no,
-            },
+        body: dict[str, object] = {
+            'task_id': str(notice.job_id),
+            'attempt_id': str(notice.run_id),
+            'dispatch_gen': notice.assignment_no,
         }
         self._pending[request_id] = (connection, notice)
         while len(self._pending) > 1024:
             self._pending.popitem(last=False)
         try:
-            await asyncio.wait_for(
-                connection.send_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':'))),
-                timeout=CANCEL_SEND_TIMEOUT_SECONDS,
-            )
+            await connection.send_request('tasks.cancel', request_id, body, timeout=CANCEL_SEND_TIMEOUT_SECONDS)
         except Exception as exc:
             self._pending.pop(request_id, None)
             log.warning('Could not send tasks.cancel over the PC connection ({})', type(exc).__name__)
@@ -171,20 +175,8 @@ class ControlConnections:
         if connection is None or connection.session_id != session_id:
             return
         self._wake_after[key] = self._clock() + WAKE_MIN_INTERVAL_SECONDS
-        payload: dict[str, object] = {
-            'protocol_version': SUPPORTED_PROTOCOL_VERSION,
-            'op': 'tasks.wake',
-            'request_id': f'wake-{uuid4().hex}',
-            'device_id': connection.device_id,
-            'device_epoch': connection.epoch,
-            'session_id': session_id,
-            'body': {},
-        }
         try:
-            await asyncio.wait_for(
-                connection.send_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':'))),
-                timeout=WAKE_SEND_TIMEOUT_SECONDS,
-            )
+            await connection.send_request('tasks.wake', f'wake-{uuid4().hex}', {}, timeout=WAKE_SEND_TIMEOUT_SECONDS)
         except Exception as exc:
             log.warning('Could not send tasks.wake over the PC connection ({})', type(exc).__name__)
 

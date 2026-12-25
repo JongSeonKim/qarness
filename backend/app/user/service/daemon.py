@@ -3,6 +3,7 @@ import math
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
+from itertools import starmap
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from backend.app.user import model as user_model
 from backend.app.user.crud import daemon as daemon_crud
 from backend.app.user.domain import daemon as daemon_domain
 from backend.app.user.service import accounts as accounts_service
+from backend.common.control_connections import WakeTarget
 from backend.common.daemon_contract import (
     AUTHORIZATION_CODE_TTL_SECONDS,
     AUTH_RATE_LIMIT_PER_IP,
@@ -1188,12 +1190,9 @@ async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> 
     )
 
 
-async def find_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> list[tuple[UUID, int, str]]:
-    """The owner, generation and session of those owners' current PCs that negotiated wake notices."""
-    return [
-        (owner_id, epoch, session_id)
-        for owner_id, epoch, session_id in await daemon_crud.list_wake_sessions(db, owner_ids)
-    ]
+async def find_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> list[WakeTarget]:
+    """The current PC sessions of those owners that negotiated wake notices."""
+    return list(starmap(WakeTarget, await daemon_crud.list_wake_sessions(db, owner_ids)))
 
 
 async def mark_reconciled(db: AsyncSession, owner_id: UUID, epoch: int, *, now: datetime) -> None:
