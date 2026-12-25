@@ -495,7 +495,7 @@ test('시작 뒤 중단된 실행은 기록된 단계 결과를 보이고 나머
   expect(within(region).getByText('중단되어 기록이 없음')).toBeVisible()
 })
 
-test('환경 탭은 실제로 관측한 모델만 적는다', async () => {
+test('환경 탭은 관측한 모델을 적고, 확인하지 못했으면 요청한 모델과 나눠 적는다', async () => {
   const state = serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
     verdictReason: '모두 통과',
     observations: [seen({ provider: 'codex', observedModel: 'mock-other' })],
@@ -506,7 +506,18 @@ test('환경 탭은 실제로 관측한 모델만 적는다', async () => {
   expect(within(region).getByText('Codex CLI · mock-other')).toBeVisible()
   state.details = { ...state.details, observations: [seen({ observedModel: null, source: 'unknown' })] }
   changed()
-  await waitFor(() => expect(within(region).queryByText('실제 모델')).not.toBeInTheDocument())
+  expect(await within(region).findByText('실제 모델 미확인 · 요청한 모델: opus')).toBeVisible()
+})
+
+test.each([
+  ['실행 중인 시도', () => startedRun()],
+  ['시작하지 않은 시도', () => aborted('spawn_failed')],
+])('%s의 환경 탭에는 실제 모델 줄을 두지 않는다', async (_, run) => {
+  serve([run()])
+  show(address + '&tab=environment')
+  const region = await panel()
+  expect(await within(region).findByText('TC 저장 버전')).toBeVisible()
+  expect(within(region).queryByText('실제 모델')).not.toBeInTheDocument()
 })
 
 test('다시 읽어도 펼친 단계와 초점을 지키고 시도를 바꾸면 처음 모습으로 돌아간다', async () => {
