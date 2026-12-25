@@ -295,13 +295,13 @@ test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창
   expect(within(row!).getAllByRole('cell', { hidden: true })[0]).toHaveTextContent('관리자')
 })
 
-test('창을 연 채 재조회로 접근 범위가 바뀌면 손대지 않은 체크 목록이 따라 바뀌고 저장 시 없어진 프로젝트를 보내지 않는다', async () => {
+test('창을 연 채 재조회로 접근 범위가 바뀌면 최신 목록에 내 변경을 얹어 저장한다', async () => {
   let members = [
     selfAccess,
     access({
       id: secondId,
       email: 'second@example.org',
-      projectIds: [projectAId, removedProjectId],
+      projectIds: [projectAId],
     }),
   ]
   const writes: unknown[] = []
@@ -327,7 +327,7 @@ test('창을 연 채 재조회로 접근 범위가 바뀌면 손대지 않은 �
     access({
       id: secondId,
       email: 'second@example.org',
-      projectIds: [projectBId, removedProjectId],
+      projectIds: [projectBId],
     }),
   ]
   void client.invalidateQueries({ queryKey: accessList(adminId).queryKey })
@@ -344,7 +344,7 @@ test('창을 연 채 재조회로 접근 범위가 바뀌면 손대지 않은 �
   expect(writes).toEqual([
     {
       path: consolePath(`/users/${secondId}/projects`),
-      body: { projectIds: [projectBId, projectCId], expectedProjectIds: [projectBId, removedProjectId] },
+      body: { projectIds: [projectBId, projectCId], expectedProjectIds: [projectBId] },
     },
   ])
 })
@@ -1178,3 +1178,135 @@ test.each([
     expect(member.projectIds).toEqual(saved)
   },
 )
+
+test.each(['409', '권한 목록만 갱신'] as const)(
+  '%s 뒤 새 프로젝트 권한이 체크 목록에 보인 다음 다시 눌러야 저장한다',
+  async (source) => {
+    const newProject: ProjectView = { id: removedProjectId, key: 'PN', name: '새 프로젝트 N', tcCount: 0 }
+    let member = secondAccess
+    let available = projects
+    const writes: ProjectAssignments[] = []
+    const projectReadStarted = holdResponse()
+    const projectRead = holdResponse()
+    server.use(
+      http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+      http.get(endpoint('/projects'), async () => {
+        if (available.includes(newProject)) {
+          projectReadStarted.release()
+          await projectRead.pending
+        }
+        return HttpResponse.json(available)
+      }),
+      http.put(endpoint(`/users/${secondId}/projects`), async ({ request }) => {
+        expect(request.headers.get('X-QA-User')).toBe(adminId)
+        const body = (await request.json()) as ProjectAssignments
+        writes.push(body)
+        if (!body.expectedProjectIds.includes(newProject.id)) return contractError('STALE_REVISION', 409)
+        member = { ...member, projectIds: body.projectIds }
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const { input, client } = show()
+    const dialog = await openMemberDialog(input, secondAccess.email)
+    const mine = dialog.getByRole('checkbox', { name: '프로젝트 C' })
+    const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+    await input.click(mine)
+
+    available = [...projects, newProject]
+    member = { ...member, projectIds: [projectAId, newProject.id] }
+    if (source !== '409') {
+      await act(() => client.refetchQueries({ queryKey: accessList(adminId).queryKey }))
+    }
+    try {
+      await input.click(save)
+      await projectReadStarted.pending
+      expect(save).toHaveAttribute('aria-disabled', 'true')
+      expect(dialog.queryByRole('checkbox', { name: newProject.name })).not.toBeInTheDocument()
+      expect(writes).toEqual(
+        source === '409' ? [{ expectedProjectIds: [projectAId], projectIds: [projectAId, projectCId] }] : [],
+      )
+    } finally {
+      projectRead.release()
+    }
+
+    expect(await dialog.findByRole('checkbox', { name: newProject.name })).toBeChecked()
+    expect(mine).toBeChecked()
+    await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'))
+    await input.click(save)
+    expect(await dialog.findByText('프로젝트 접근 범위를 저장했습니다.')).toBeVisible()
+    expect(writes).toHaveLength(source === '409' ? 2 : 1)
+    expect(writes.at(-1)).toEqual({
+      expectedProjectIds: [projectAId, newProject.id],
+      projectIds: [projectAId, projectCId, newProject.id],
+    })
+  },
+)
+
+test('두 목록을 다시 읽어도 알 수 없는 할당은 보존하고 역할은 별도로 저장한다', async () => {
+  const member = { ...secondAccess, projectIds: [projectAId, removedProjectId] }
+  const writeAccess = vi.fn(() => new HttpResponse(null, { status: 204 }))
+  const writeRole = vi.fn(() => new HttpResponse(null, { status: 204 }))
+  server.use(
+    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.put(endpoint(`/users/${secondId}/projects`), writeAccess),
+    http.put(endpoint(`/users/${secondId}/role`), writeRole),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 C' }))
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  await input.click(save)
+  expect(await dialog.findByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  await input.click(dialog.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() =>
+    expect(dialog.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-disabled', 'false'),
+  )
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(writeAccess).not.toHaveBeenCalled()
+  await chooseRole(input, '관리자')
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  expect(await dialog.findByText('역할을 저장했습니다.')).toBeVisible()
+  expect(writeRole).toHaveBeenCalledOnce()
+  expect(writeAccess).not.toHaveBeenCalled()
+})
+
+test('권한 충돌 뒤 프로젝트 읽기가 실패하면 다시 시도로 두 목록을 갱신한 뒤에만 저장한다', async () => {
+  let member = secondAccess
+  let failProjectRead = false
+  const writes: ProjectAssignments[] = []
+  server.use(
+    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.get(endpoint('/projects'), () =>
+      failProjectRead ? contractError('UNAVAILABLE', 503) : HttpResponse.json(projects),
+    ),
+    http.put(endpoint(`/users/${secondId}/projects`), async ({ request }) => {
+      const body = (await request.json()) as ProjectAssignments
+      writes.push(body)
+      if (writes.length === 1) return contractError('STALE_REVISION', 409)
+      member = { ...member, projectIds: body.projectIds }
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 C' }))
+  member = { ...member, projectIds: [projectAId, projectBId] }
+  failProjectRead = true
+  await input.click(save)
+  const retry = await dialog.findByRole('button', { name: '다시 시도' })
+  expect(dialog.getByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  failProjectRead = false
+  await input.click(retry)
+  await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'))
+  expect(writes).toHaveLength(1)
+  expect(dialog.getByRole('checkbox', { name: '프로젝트 B' })).toBeChecked()
+  expect(dialog.getByRole('checkbox', { name: '프로젝트 C' })).toBeChecked()
+  await input.click(save)
+  expect(await dialog.findByText('프로젝트 접근 범위를 저장했습니다.')).toBeVisible()
+  expect(writes[1]).toEqual({
+    expectedProjectIds: [projectAId, projectBId],
+    projectIds: [projectAId, projectBId, projectCId],
+  })
+})
