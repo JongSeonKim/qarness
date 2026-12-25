@@ -1387,6 +1387,15 @@ async def _current_device(
         last_seen_at=_last_heard(session, observation),
         report=_stored_report(observation) if observation is not None else None,
         report_received_at=observation.last_seen_at if observation is not None else None,
+        session_id=session.session_id if session is not None else None,
+        credential_expires_at=registration.credential_expires_at if registration.retired_at is None else None,
+        first_hello_pending_since=(
+            registration.approved_at
+            if registration.retired_at is None
+            and registration.update_reason is None
+            and registration.first_hello_at is None
+            else None
+        ),
     )
 
 
@@ -1414,30 +1423,46 @@ async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: date
     return links
 
 
-async def view_unchanged(db: AsyncSession, owner_id: UUID, digest: bytes) -> bool:
+async def read_view_record(db: AsyncSession, owner_id: UUID) -> daemon_domain.ViewRecord:
     owner = await daemon_crud.read_owner(db, owner_id)
-    return owner is None or owner.view_digest == digest
+    if owner is None:
+        raise ContractFailureError('UNAVAILABLE')
+    return daemon_domain.ViewRecord(
+        owner.view_digest, owner.view_due_at, owner.announced_connection, owner.announced_session_id
+    )
 
 
-async def advance_view(
-    db: AsyncSession, owner_id: UUID, digest: bytes, *, setup_completed_at: datetime | None = None
+async def save_view(
+    db: AsyncSession,
+    owner_id: UUID,
+    digest: bytes,
+    *,
+    due_at: datetime | None,
+    announced_connection: str,
+    announced_session_id: str | None,
+    setup_completed_at: datetime | None = None,
 ) -> tuple[int, int] | None:
-    """Count a new version of the owner's view and return the generation and version to signal.
+    """Store what the view was judged to be and return the generation and version to signal, if it reads differently.
 
-    The caller holds the daemon owner lock. Nothing changes while the view reads the same or no PC was ever
-    registered. ``setup_completed_at`` is written with the same update and never replaces an earlier one:
+    The caller holds the daemon owner lock. No version is counted while the view reads the same or no PC was ever
+    registered. Everything is written with one update and ``setup_completed_at`` never replaces an earlier one:
     updating this row twice in one transaction would make PostgreSQL lock the account, which a heartbeat must
     not wait for.
     """
     owner = await daemon_crud.read_owner(db, owner_id, lock=True)
-    if owner is None or owner.last_epoch == 0 or owner.view_digest == digest:
+    if owner is None:
         return None
-    if owner.setup_completed_at is None:
-        owner.setup_completed_at = setup_completed_at
-    owner.view_digest = digest
-    owner.view_version += 1
+    owner.view_due_at = due_at
+    owner.announced_connection = announced_connection
+    owner.announced_session_id = announced_session_id
+    changed = owner.last_epoch != 0 and owner.view_digest != digest
+    if changed:
+        if owner.setup_completed_at is None:
+            owner.setup_completed_at = setup_completed_at
+        owner.view_digest = digest
+        owner.view_version += 1
     await db.flush()
-    return owner.last_epoch, owner.view_version
+    return (owner.last_epoch, owner.view_version) if changed else None
 
 
 async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
@@ -1469,8 +1494,21 @@ async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemo
     await db.flush()
 
 
-async def list_registered_owners(db: AsyncSession) -> list[UUID]:
-    return await daemon_crud.list_registered_owners(db)
+async def read_pairing_deadline(db: AsyncSession, owner_id: UUID, *, now: datetime) -> datetime | None:
+    return await daemon_crud.read_pairing_deadline(db, owner_id, now=now)
+
+
+async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
+    """Have the next check look at every owner with a live registration."""
+    await daemon_crud.mark_registered_views_due(db, now)
+
+
+async def list_due_owners(db: AsyncSession, now: datetime) -> list[UUID]:
+    return await daemon_crud.list_due_owners(db, now)
+
+
+async def move_view_due(db: AsyncSession, owner_id: UUID, due_at: datetime | None, *, seen: datetime | None) -> None:
+    await daemon_crud.move_view_due(db, owner_id, due_at, seen=seen)
 
 
 async def lock_view_if_free(db: AsyncSession, owner_id: UUID) -> bool:

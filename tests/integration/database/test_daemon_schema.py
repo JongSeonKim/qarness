@@ -366,7 +366,7 @@ async def test_only_pc_changes_carry_a_generation(
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
-        await changes_crud.record_daemon_change(db, owner_id, 'daemon.profiles_changed', 1, 2, now)
+        await changes_crud.record_view_changes(db, owner_id, now, daemon=('daemon.profiles_changed', 1, 2))
 
     with pytest.raises(IntegrityError):
         async with isolated_db.begin() as db:

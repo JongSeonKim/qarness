@@ -16,10 +16,11 @@ from backend.common.log import log
 from backend.database.db import begin_read_snapshot, request_transaction
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
     from datetime import datetime
     from uuid import UUID
 
+    from backend.app.execution.service import launches
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
@@ -272,12 +273,6 @@ def view_digest(view: schema.EnvironmentView) -> bytes:
     return sha256(json.dumps(shown, sort_keys=True, separators=(',', ':')).encode()).digest()
 
 
-async def _current_digest(db: AsyncSession, owner_id: UUID, *, now: datetime, review_dispatch_enabled: bool) -> bytes:
-    facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
-    stopped = await _stopped_work(db, owner_id)
-    return view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
-
-
 def _setup_reached(facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool) -> bool:
     saved = {profile.kind: _saved_choice(profile) for profile in facts.profiles if profile.kind != 'custom'}
     return judgement.setup_reached(
@@ -295,11 +290,17 @@ async def publish_view(
     now: datetime,
     review_dispatch_enabled: bool,
     change: ViewChange = 'daemon.readiness_changed',
+    changes: launches.Changes | None = None,
+    inbox: Collection[UUID] = (),
 ) -> None:
-    """Record a first completed setup, and signal one change when the owner's view reads differently.
+    """Store the owner's view as it reads now and signal what that changes.
+
+    A first completed setup is recorded, the owner is told when the view reads differently, and the open runs are told
+    when the connection or session they are shown through is another one than was last announced.
 
     The caller holds the daemon owner lock, has flushed what it wrote, and takes no further business row afterwards:
-    the stream head is last.
+    the runs are locked here and the stream heads are last. It records no signal of its own, so that stream heads are
+    taken once and in one order: what it changed comes in ``changes`` and ``inbox`` and is recorded here with the rest.
     """
     facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
     completed_at = None
@@ -310,31 +311,95 @@ async def publish_view(
         facts = replace(facts, setup_completed_at=now)
     stopped = await _stopped_work(db, owner_id)
     digest = view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
-    advanced = await user_daemon.advance_view(db, owner_id, digest, setup_completed_at=completed_at)
-    if advanced is not None:
-        generation, version = advanced
-        await changes_crud.record_daemon_change(db, owner_id, change, generation, version, now)
+    record = await user_daemon.read_view_record(db, owner_id)
+    current = _link(facts)
+    shift = judgement.link_shift(
+        judgement.Link(cast('judgement.Connection', record.announced_connection), record.announced_session_id), current
+    )
+    runs = []
+    if shift is not None:
+        runs = await execution_work.raise_link_versions(db, owner_id, unsettled_only=shift == 'session')
+    advanced = await user_daemon.save_view(
+        db,
+        owner_id,
+        digest,
+        due_at=await _view_due(db, owner_id, facts, now=now),
+        announced_connection=current.connection,
+        announced_session_id=current.session_id,
+        setup_completed_at=completed_at,
+    )
+    if changes is not None:
+        runs = [*changes.runs, *runs]
+    await changes_crud.record_view_changes(
+        db,
+        owner_id,
+        now,
+        daemon=None if advanced is None else (change, *advanced),
+        workload=shift == 'connection',
+        rounds=[(item.project_id, item.round_id, item.version) for item in changes.rounds] if changes else [],
+        runs=[(run.project_id, run.run_id, run.version) for run in runs],
+        inbox=inbox,
+    )
+
+
+def _link(facts: user_daemon.EnvironmentFacts) -> judgement.Link:
+    device = facts.device
+    if device is None or device.connection == 'none':
+        return judgement.Link('none', None)
+    return judgement.Link(device.connection, device.session_id)
+
+
+async def _view_due(
+    db: AsyncSession, owner_id: UUID, facts: user_daemon.EnvironmentFacts, *, now: datetime
+) -> datetime | None:
+    bases: list[tuple[judgement.ViewBasis, datetime | None]] = [
+        ('pairing_expires_at', await user_daemon.read_pairing_deadline(db, owner_id, now=now))
+    ]
+    device = facts.device
+    # Nothing the PC of an ended registration reported is shown any more.
+    if device is not None and device.connection != 'disconnected':
+        bases += [
+            ('last_heard_at', device.last_seen_at),
+            ('first_hello_pending_since', device.first_hello_pending_since),
+            ('credential_expires_at', device.credential_expires_at),
+        ]
+        if (report := device.report) is not None:
+            bases += [
+                ('isolation_observed_at', report.isolation_observed_at),
+                ('capacity_observed_at', report.observed_at),
+                *(('provider_observed_at', provider.observed_at) for provider in report.providers),
+            ]
+    return judgement.view_due(bases, now=now)
 
 
 async def _sweep_owner(sessions: SessionFactory, owner_id: UUID, *, review_dispatch_enabled: bool) -> None:
     # Looking without a lock first keeps the sweep out of the way of owners whose view did not move.
     async with request_transaction(sessions) as db:
         await begin_read_snapshot(db)
-        digest = await _current_digest(
-            db, owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=review_dispatch_enabled
-        )
-        if await user_daemon.view_unchanged(db, owner_id, digest):
-            return
+        now = user_daemon.now_utc()
+        facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
+        stopped = await _stopped_work(db, owner_id)
+        digest = view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
+        record = await user_daemon.read_view_record(db, owner_id)
+        due_at = await _view_due(db, owner_id, facts, now=now)
     async with request_transaction(sessions) as db:
-        # Whoever holds the lock publishes its own change; anything left over is found on the next pass.
-        if await user_daemon.lock_view_if_free(db, owner_id):
+        if record.digest == digest:
+            await user_daemon.move_view_due(db, owner_id, due_at, seen=record.due_at)
+        # Whoever holds the lock publishes its own change; an owner still due is found again on the next pass.
+        elif await user_daemon.lock_view_if_free(db, owner_id):
             await publish_view(db, owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=review_dispatch_enabled)
 
 
-async def sweep_views(sessions: SessionFactory, *, review_dispatch_enabled: bool) -> None:
-    """Signal the changes that only the passing of time made."""
+async def check_every_view(sessions: SessionFactory) -> None:
+    """Have the next sweep look at every registered PC: what a restart may judge differently has no due time."""
     async with request_transaction(sessions) as db:
-        owner_ids = await user_daemon.list_registered_owners(db)
+        await user_daemon.mark_registered_views_due(db, user_daemon.now_utc())
+
+
+async def sweep_views(sessions: SessionFactory, *, review_dispatch_enabled: bool) -> None:
+    """Signal the changes that only the passing of time made, for the owners whose view may have moved by now."""
+    async with request_transaction(sessions) as db:
+        owner_ids = await user_daemon.list_due_owners(db, user_daemon.now_utc())
     for owner_id in owner_ids:
         try:
             await _sweep_owner(sessions, owner_id, review_dispatch_enabled=review_dispatch_enabled)
@@ -343,10 +408,14 @@ async def sweep_views(sessions: SessionFactory, *, review_dispatch_enabled: bool
 
 
 async def watch_views(sessions: SessionFactory, *, review_dispatch_enabled: bool) -> None:
-    """Sweep every few seconds for as long as the application runs."""
+    """Sweep every few seconds for as long as the application runs, looking at every PC once after the start."""
+    started = False
     while True:
         await asyncio.sleep(VIEW_SWEEP_INTERVAL_SECONDS)
         try:
+            if not started:
+                await check_every_view(sessions)
+                started = True
             await sweep_views(sessions, review_dispatch_enabled=review_dispatch_enabled)
         except Exception as exc:
             log.warning('PC state sweep will be retried: {}', type(exc).__name__)

@@ -169,6 +169,10 @@ class CurrentDevice:
     # When the report arrived. Its observation times are judged against this, not against a later negotiation.
     report_received_at: datetime | None
     report: HeartbeatReport | None
+    session_id: str | None
+    # Set while the registration lives: when its credential stops working, and since when it awaits a first hello.
+    credential_expires_at: datetime | None
+    first_hello_pending_since: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +184,16 @@ class EnvironmentFacts:
     history: tuple[DeviceRecord, ...]
     profiles: tuple[ProfileRecord, ...]
     providers: tuple[ProviderSetting, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ViewRecord:
+    """What was stored when the owner's view was last looked at."""
+
+    digest: bytes | None
+    due_at: datetime | None
+    announced_connection: str
+    announced_session_id: str | None
 
 
 @dataclass(frozen=True, slots=True)

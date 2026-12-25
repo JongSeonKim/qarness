@@ -78,6 +78,15 @@ async def _open_retries(db: AsyncSession, owner_id: UUID, now: datetime) -> None
         await actions_crud.open_retries(db, [row.run_id for row in held], now)
 
 
+async def raise_link_versions(db: AsyncSession, owner_id: UUID, *, unsettled_only: bool) -> list[RunChange]:
+    """Raise the version of the owner's runs that read differently when the PC's connection or session changes.
+
+    Another connection changes every open run; a new session only the running ones with files still to settle.
+    """
+    rows = await runs_crud.raise_open_versions(db, owner_id, unsettled_only=unsettled_only)
+    return [dispatch.RunChange(row.project_id, row.id, row.version) for row in rows]
+
+
 async def take_capacity(
     db: AsyncSession, owner_id: UUID, used: Mapping[str, int], *, observed_at: datetime, received_at: datetime
 ) -> None:

@@ -778,3 +778,14 @@ web_model_membership:
   - [[a, b], a, ready]
   - [[b], a, model_unavailable]
   - [[], a, model_unavailable]
+# qarness-bmad 405acfa의 같은 contract-tests.yaml.
+# 시각은 지금을 0으로 본 초다. [기준 시각들, 다음에 다시 볼 시각]
+view_due:
+  - [{last_heard_at: 0, isolation_observed_at: -5, provider_observed_at: -5, capacity_observed_at: 0, credential_expires_at: 864000}, 45]
+  - [{last_heard_at: -10, isolation_observed_at: -30, credential_expires_at: 864000}, 30]
+  - [{last_heard_at: -45, isolation_observed_at: -70, credential_expires_at: 864000}, 45]  # 미확인이 됐고 45초 뒤 오프라인이다.
+  - [{last_heard_at: -90, credential_expires_at: 864000}, 864000]
+  - [{last_heard_at: -90, credential_expires_at: 0}, null]
+  - [{first_hello_pending_since: -20, credential_expires_at: 864000}, 40]
+  - [{pairing_expires_at: 120}, 120]
+  - [{}, null]

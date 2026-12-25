@@ -283,7 +283,9 @@ async def test_a_refused_start_ends_the_run_and_frees_the_slot(
 
     assert await _decision(isolated_db) == ('denied', code)
     assert await _launches(isolated_db) == []
-    assert await run_rows(isolated_db) == [('aborted', 3, True)]
+    # The session that lost the capability is another connection, which the open run is told of.
+    version = 4 if loss == 'capability' else 3
+    assert await run_rows(isolated_db) == [('aborted', version, True)]
     assert await closure_rows(isolated_db) == [(cause, None, None)]
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, False)]
     assert (await person.reconcile(held_report(given)))['decisions'][0]['start_decision'] == 'denied'
@@ -292,7 +294,7 @@ async def test_a_refused_start_ends_the_run_and_frees_the_slot(
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
 
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
-    assert await run_rows(isolated_db) == [('aborted', 3, True)]
+    assert await run_rows(isolated_db) == [('aborted', version, True)]
     assert await closure_rows(isolated_db) == [(cause, None, None)]
 
 
@@ -457,7 +459,8 @@ async def test_granted_work_outlives_a_disconnection_and_ends_with_a_replacement
 
     await owner.connect('D3', 'replace')
 
-    assert await run_rows(isolated_db) == [('aborted', 4, True)]
+    # The disconnection is one of the versions: an open run is told of it.
+    assert await run_rows(isolated_db) == [('aborted', 5, True)]
     assert await closure_rows(isolated_db) == [('device_replaced', None, None)]
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
     view = await owner.view()

@@ -6,12 +6,19 @@ Nothing here reads a database or a clock: the connection is already judged and e
 import re
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
-from backend.common.daemon_contract import CLOCK_SKEW_SECONDS, READINESS_MAX_AGE_SECONDS
+from backend.common.daemon_contract import (
+    CLOCK_SKEW_SECONDS,
+    FIRST_HELLO_SECONDS,
+    OFFLINE_AFTER_SECONDS,
+    READINESS_MAX_AGE_SECONDS,
+    STALE_AFTER_SECONDS,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Iterable, Mapping
     from datetime import datetime
     from uuid import UUID
 
@@ -55,6 +62,28 @@ type ReviewReadiness = Literal[
     'effort_unsupported',
 ]
 
+# A time the view was judged from, and how long after it the judgement can turn out differently.
+type ViewBasis = Literal[
+    'last_heard_at',
+    'isolation_observed_at',
+    'provider_observed_at',
+    'capacity_observed_at',
+    'first_hello_pending_since',
+    'credential_expires_at',
+    'pairing_expires_at',
+]
+# What the owner's runs have to be told of: another connection, or the same one through a new session.
+type LinkShift = Literal['connection', 'session']
+
+_DUE_AFTER: Mapping[ViewBasis, tuple[int, ...]] = {
+    'last_heard_at': (STALE_AFTER_SECONDS, OFFLINE_AFTER_SECONDS),
+    'isolation_observed_at': (READINESS_MAX_AGE_SECONDS,),
+    'provider_observed_at': (READINESS_MAX_AGE_SECONDS,),
+    'capacity_observed_at': (READINESS_MAX_AGE_SECONDS,),
+    'first_hello_pending_since': (FIRST_HELLO_SECONDS,),
+    'credential_expires_at': (0,),
+    'pairing_expires_at': (0,),
+}
 WEB_PROVIDERS: Mapping[WebProvider, str] = {'codex': 'codex', 'claude': 'claude_code'}
 ROLES_BY_KIND: Mapping[str, tuple[WebRole, ...]] = {
     'tc_default': ('tc',),
@@ -75,6 +104,32 @@ _LOGINS: Mapping[str, Login] = {
     'unknown': 'unknown',
 }
 _MODEL_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
+
+
+def view_due(bases: Iterable[tuple[ViewBasis, datetime | None]], *, now: datetime) -> datetime | None:
+    """The earliest later time the view can change without a new report, or nothing when time alone changes none."""
+    later = (
+        due
+        for basis, at in bases
+        if at is not None
+        for seconds in _DUE_AFTER[basis]
+        if (due := at + timedelta(seconds=seconds)) > now
+    )
+    return min(later, default=None)
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    """The connection and the session the owner's runs are shown through."""
+
+    connection: Connection
+    session_id: str | None
+
+
+def link_shift(announced: Link, current: Link) -> LinkShift | None:
+    if announced.connection != current.connection:
+        return 'connection'
+    return 'session' if announced.session_id != current.session_id else None
 
 
 @dataclass(frozen=True, slots=True)

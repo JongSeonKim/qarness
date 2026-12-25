@@ -1010,4 +1010,5 @@ async def test_a_pc_replacement_counts_the_waiting_runs_and_keeps_them(
     assert counts == [0, 2, 0, 0]
     assert (await person.view())['activeJobs'] == 0
     await owner.exchange(request)
-    assert await _queued(world) == queued
+    # Only one's own waiting runs are told that the connection changed, by their version.
+    assert await _queued(world) == [(*row[:-1], row[-1] + (row[1] == person.owner_id)) for row in queued]

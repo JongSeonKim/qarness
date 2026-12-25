@@ -459,8 +459,9 @@ async def test_a_new_pc_is_given_the_unstarted_work_under_the_next_number(
 
     pc = await owner.connect('D3', 'replace')
 
-    assert await job_rows(isolated_db) == [('queued', None, 3)]
-    assert [version for _, version in await run_signals(isolated_db)] == [1, 2, 3]
+    # Returned to the queue and told of the lost connection in one commit, with one signal of the latest version.
+    assert await job_rows(isolated_db) == [('queued', None, 4)]
+    assert [version for _, version in await run_signals(isolated_db)] == [1, 2, 4]
     assert (await send_control(person, 'tasks.claim', {'limit': 0, 'held_task_ids': [], 'held': []}))['error'][
         'code'
     ] == ('stale_epoch')
@@ -561,8 +562,10 @@ async def test_return_to_queue(
     assert await assignment_rows(isolated_db) == [
         (1, 8, 'D2', 'close_assignment' not in effects, 'release_occupancy' not in effects)
     ]
-    assert await job_rows(isolated_db) == [('queued', None, 3) if again else ('assigned', None, 2)]
-    assert [version for _, version in await run_signals(isolated_db)] == ([1, 2, 3] if again else [1, 2])
+    # Ending a registration also changes the connection, which raises the returned run once more in the same commit.
+    latest = 3 if event == 'redelivery_denied' else 4
+    assert await job_rows(isolated_db) == [('queued', None, latest) if again else ('assigned', None, 2)]
+    assert [version for _, version in await run_signals(isolated_db)] == ([1, 2, latest] if again else [1, 2])
     assert await _queued_as(isolated_db) == queued
 
 

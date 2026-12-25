@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment, task_claims, task_wake
+from backend.app.console.service import environment, task_wake
 from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         PrepareRequest,
         TokenForm,
     )
+    from backend.app.execution.service import launches
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
@@ -107,8 +108,7 @@ async def exchange(
                 ip=ip,
             )
         if isinstance(outcome, IssuedToken):
-            if outcome.replaced:
-                await _end_previous_device_work(db, outcome)
+            previous = await _end_previous_device_work(db, outcome) if outcome.replaced else None
             audit.record_daemon_connection(
                 db,
                 event=audit.AuditEvent.DAEMON_REPLACED if outcome.replaced else audit.AuditEvent.DAEMON_APPROVED,
@@ -119,14 +119,19 @@ async def exchange(
                 at=outcome.exchanged_at,
             )
             await environment.publish_view(
-                db, outcome.owner_id, now=outcome.exchanged_at, review_dispatch_enabled=review_dispatch_enabled
+                db,
+                outcome.owner_id,
+                now=outcome.exchanged_at,
+                review_dispatch_enabled=review_dispatch_enabled,
+                changes=previous,
             )
         woken = await task_wake.targets(db)
     wake(woken)
     return outcome
 
 
-async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> None:
+async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> launches.Changes:
+    """End or hand over what the replaced PC held, and return what that changed on the screens."""
     owner_id, generation, now = issued.owner_id, issued.device_epoch, issued.exchanged_at
     stopped = await execution_work.stop_started(db, owner_id, generation=generation, now=now)
     await execution_work.release_started_occupancy(db, owner_id, generation=generation, now=now)
@@ -134,7 +139,7 @@ async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> No
     await review_work.stop_started(db, owner_id, generation=generation, now=now)
     await review_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
     stopped.runs.extend(returned)
-    await task_claims.signal(db, stopped, now)
+    return stopped
 
 
 async def start_device(
