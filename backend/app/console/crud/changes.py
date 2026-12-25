@@ -15,12 +15,8 @@ from sqlalchemy import (
     or_,
     select,
     tuple_,
-    values,
 )
-from sqlalchemy import (
-    cast as sql_cast,
-)
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 
 from backend.app.console.model.changes import Change, StreamHead
 
@@ -111,46 +107,51 @@ async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) ->
     )
     # How far before the new head of its scope each change sits.
     left = dict(counts)
-    rows = []
+    back = []
     for entry in entries:
         scope = (entry.scope, entry.key)
         left[scope] -= 1
-        rows.append((
-            entry.scope,
-            entry.key,
-            left[scope],
-            entry.type,
-            entry.entity_id,
-            entry.version,
-            entry.generation,
-            entry.impact,
-        ))
-    new = values(
-        column('scope', Text),
-        column('id', Uuid),
-        column('back', BigInteger),
-        column('type', Text),
-        column('entity_id', Uuid),
-        column('version', BigInteger),
-        column('generation', Integer),
-        column('impact', Text),
-        name='new',
-    ).data(rows)
-    seq = heads.c.seq - sql_cast(new.c.back, BigInteger)
+        back.append(left[scope])
+    # One array for each column, so that no number of changes reaches the limit on statement parameters.
+    new = (
+        func
+        .unnest(
+            literal([entry.scope for entry in entries], ARRAY(Text)),
+            literal([entry.key for entry in entries], ARRAY(Uuid)),
+            literal(back, ARRAY(BigInteger)),
+            literal([entry.type for entry in entries], ARRAY(Text)),
+            literal([entry.entity_id for entry in entries], ARRAY(Uuid)),
+            literal([entry.version for entry in entries], ARRAY(BigInteger)),
+            literal([entry.generation for entry in entries], ARRAY(Integer)),
+            literal([entry.impact for entry in entries], ARRAY(Text)),
+        )
+        .table_valued(
+            column('scope', Text),
+            column('id', Uuid),
+            column('back', BigInteger),
+            column('type', Text),
+            column('entity_id', Uuid),
+            column('version', BigInteger),
+            column('generation', Integer),
+            column('impact', Text),
+        )
+        .render_derived(name='new')
+    )
+    seq = heads.c.seq - new.c.back
     await db.execute(
         insert(Change).from_select(
             ['scope', 'id', 'seq', 'type', 'entity_id', 'version', 'generation', 'impact', 'at'],
             select(
                 new.c.scope,
-                sql_cast(new.c.id, Uuid),
+                new.c.id,
                 seq,
                 new.c.type,
-                sql_cast(new.c.entity_id, Uuid),
-                func.coalesce(sql_cast(new.c.version, BigInteger), seq),
-                sql_cast(new.c.generation, Integer),
-                sql_cast(new.c.impact, Text),
+                new.c.entity_id,
+                func.coalesce(new.c.version, seq),
+                new.c.generation,
+                new.c.impact,
                 literal(now, Change.at.type),
-            ).join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == sql_cast(new.c.id, Uuid))),
+            ).join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == new.c.id)),
         )
     )
 
