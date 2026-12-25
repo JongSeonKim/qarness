@@ -292,22 +292,51 @@ test('실행한 적이 없으면 이력이 없다고 알린다', async () => {
 
 /** 서버처럼 접수 순서로 50건씩 답한다. 커서는 마지막으로 준 실행의 번호다. */
 function historyServer() {
-  const state = { last: 53, seq: 0, reads: [] as (string | null)[], failNext: false }
+  const state = {
+    last: 53,
+    seq: 0,
+    reads: [] as (string | null)[],
+    failNext: false,
+    /** 다음 쪽의 커서를 거절할 횟수다. */
+    rejectKeys: 0,
+    /** 다음 쪽을 접근 거절하고, 그 뒤로는 첫 쪽도 읽지 못한다. */
+    deny: false,
+    denied: false,
+    running: new Set<number>(),
+    /** 이 커서의 답은 읽을 때의 값을 담은 채 놓아줄 때까지 붙든다. */
+    held: null as { after: string; pending: Promise<void> } | null,
+  }
+  const found = (number: number) =>
+    state.running.has(number)
+      ? entry(number, {
+          endedAt: null,
+          attempt: runAttempt({ runId: id(number), status: 'running', verdict: null, startedAt }),
+        })
+      : entry(number)
   server.use(
     caseDetailResponse(),
-    http.get(runHistoryPath, ({ request }) => {
+    http.get(runHistoryPath, async ({ request }) => {
       const after = new URL(request.url).searchParams.get('pageAfter')
       state.reads.push(after)
+      if (state.denied) return failed()
+      if (after && state.deny) {
+        state.denied = true
+        return denied()
+      }
       if (after && state.failNext) return failed()
+      if (after && state.rejectKeys > 0) {
+        state.rejectKeys -= 1
+        return HttpResponse.json({ code: 'INVALID_PAYLOAD' }, { status: 422 })
+      }
       const top = after ? Number(after) - 1 : state.last
       const bottom = Math.max(1, top - 49)
-      return HttpResponse.json(
-        runHistoryBody({
-          projectSeq: state.seq,
-          items: newest(top, bottom),
-          nextPage: bottom > 1 ? String(bottom) : null,
-        }),
-      )
+      const body = runHistoryBody({
+        projectSeq: state.seq,
+        items: newest(top, bottom).map((item) => found(item.roundNo)),
+        nextPage: bottom > 1 ? String(bottom) : null,
+      })
+      if (after && state.held?.after === after) await state.held.pending
+      return HttpResponse.json(body)
     }),
   )
   return state
@@ -358,6 +387,87 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   runChanged(2)
   await waitFor(() => expect(roundNames()).toEqual(range(56, 1)))
   expect(state.reads).toEqual([null, '7'])
+})
+
+/** 다음 쪽을 붙든 채 「더 보기」를 누르고, 신호로 다시 읽을 간격을 넘긴 뒤 놓는다. */
+async function changeWhileReadingOlder(
+  state: ReturnType<typeof historyServer>,
+  input: Awaited<ReturnType<typeof openHistory>>['input'],
+  after: string,
+  change: () => void,
+) {
+  const { pending, release } = holdResponse()
+  state.held = { after, pending }
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
+  await waitFor(() => expect(state.reads).toContain(after))
+  change()
+  state.seq += 1
+  runChanged(state.seq)
+  await new Promise((resolve) => setTimeout(resolve, 1_200))
+  state.held = null
+  release()
+}
+
+test('더 보기를 읽는 동안 새 실행이 생겨도 사이의 행이 빠지지 않는다', async () => {
+  const state = historyServer()
+  state.last = 101
+  const { input } = await openHistory()
+  await screen.findByRole('button', { name: '더 보기' })
+  state.last = 102
+  state.seq = 1
+  runChanged(1)
+  await waitFor(() => expect(roundNames()).toEqual(range(102, 52)), { timeout: 3_000 })
+
+  await changeWhileReadingOlder(state, input, '3', () => {
+    state.last = 104
+  })
+
+  await waitFor(() => expect(roundNames()).toEqual(range(104, 2)), { timeout: 3_000 })
+}, 10_000)
+
+test('더 보기를 읽는 동안 끝난 실행은 옛 상태로 남지 않는다', async () => {
+  const state = historyServer()
+  state.last = 100
+  state.running.add(50)
+  const { input } = await openHistory()
+  await screen.findByRole('button', { name: '더 보기' })
+
+  await changeWhileReadingOlder(state, input, '51', () => state.running.clear())
+
+  const result = () => within(screen.getByRole('link', { name: '50회차' }).closest('tr')!).getAllByRole('cell')[3]
+  await waitFor(() => expect(result()).toHaveTextContent('PASS'), { timeout: 3_000 })
+}, 10_000)
+
+test('다음 쪽의 커서가 거절되면 첫 쪽부터 한 번 다시 읽고, 또 거절되면 실패로 보인다', async () => {
+  const state = historyServer()
+  const { input } = await openHistory()
+  await screen.findByRole('button', { name: '더 보기' })
+  state.reads = []
+  state.rejectKeys = 2
+  await input.click(screen.getByRole('button', { name: '더 보기' }))
+
+  expect(await screen.findByText('이전 실행을 불러오지 못했습니다.')).toBeInTheDocument()
+  expect(state.reads).toEqual([null, '4', null, '4'])
+  expect(roundNames()).toEqual(range(53, 4))
+
+  state.rejectKeys = 1
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+
+  await waitFor(() => expect(roundNames()).toEqual(range(53, 1)))
+  expect(screen.queryByText('이전 실행을 불러오지 못했습니다.')).not.toBeInTheDocument()
+})
+
+test('더 보기가 접근 거절되면 다시 읽기를 기다리지 않고 이력과 링크를 지운다', async () => {
+  const state = historyServer()
+  state.deny = true
+  server.use(http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([])))
+  const { input } = await openHistory()
+  await input.click(await screen.findByRole('button', { name: '더 보기' }))
+
+  expect(await screen.findByText('실행 이력을 불러오지 못했습니다.')).toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: '실행 이력' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: '53회차' })).not.toBeInTheDocument()
+  expect(screen.queryByText('이전 실행을 불러오지 못했습니다.')).not.toBeInTheDocument()
 })
 
 test('신호가 없으면 다시 읽지 않고, 앞서 적용한 값보다 늦은 옛 응답은 버린다', async () => {

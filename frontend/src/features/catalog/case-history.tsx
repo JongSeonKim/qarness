@@ -62,12 +62,9 @@ export function CaseHistoryCard({
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
-  const more = useMutation({
-    mutationFn: () => showOlderRuns(client, userId, project.id, tcId),
-    onError: (error) => {
-      if (isAccessDenied(error)) void query.refetch({ cancelRefetch: false })
-    },
-  })
+  const more = useMutation({ mutationFn: () => showOlderRuns(client, userId, project.id, tcId) })
+  // 접근 거절은 이력 전체의 실패로 보이며, 다시 읽히면 「더 보기」를 새로 시작한다.
+  const moreFailed = more.isError && !isAccessDenied(more.error)
   const data = blocked ? undefined : query.data
   // 다시 읽는 동안에도 안내를 두어, 누른 버튼이 사라지지 않게 한다.
   const failed = blocked || (!data && query.errorUpdateCount > 0)
@@ -205,7 +202,7 @@ export function CaseHistoryCard({
               <p role="status" className="text-muted-foreground text-sm leading-5">
                 불러오는 중
               </p>
-            ) : more.isError ? (
+            ) : moreFailed ? (
               <div ref={retryMore}>
                 <RunReadFailure onRetry={showMore}>이전 실행을 불러오지 못했습니다.</RunReadFailure>
               </div>

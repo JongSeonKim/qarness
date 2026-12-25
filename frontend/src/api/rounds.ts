@@ -225,9 +225,12 @@ function readHistory(project: string, tc: string, after: string | null, signal?:
   )
 }
 
+/** 「더 보기」가 답을 기다리는 동안 바라는 쪽 수다. 읽는 중인 이력 조회도 그만큼 읽는다. */
+const wantedPages = new WeakMap<object, number>()
+
 /**
- * 신호가 와도 1초에 한 번만 다시 읽는다. 다시 읽을 때는 보이던 데까지 앞에서부터 이어 읽어,
- * 새 실행이 생겨도 행이 사라지거나 겹치지 않는다.
+ * TC 한 건의 실행 이력이다. 다시 읽기와 「더 보기」가 모두 이 조회로 앞에서부터 보일 데까지 이어 읽는다.
+ * 신호가 와도 1초에 한 번만 다시 읽는다.
  */
 export function caseHistory(user: string, project: string, tc: string) {
   return queryOptions<CaseHistory>({
@@ -237,45 +240,59 @@ export function caseHistory(user: string, project: string, tc: string) {
     refetchOnWindowFocus: false,
     queryFn: withAccessBlocked(
       discardingOnDenial(user, project, async ({ client, queryKey, signal }) => {
-        // 읽는 동안 「더 보기」가 끝날 수 있어 쓸 때마다 다시 꺼낸다.
+        // 읽는 동안 「더 보기」를 누를 수 있어 쓸 때마다 다시 꺼낸다.
         const held = () => client.getQueryData<CaseHistory>(queryKey)
-        const first = await readHistory(project, tc, null, signal)
-        const applied = held()
-        if (applied && older(first, applied)) return applied
-        const items = [...first.items]
-        let { nextPage } = first
-        while (nextPage) {
-          const { anchor = null, pages = 1 } = held() ?? {}
-          const reached = !anchor || items.some((item) => item.attempt.runId === anchor)
-          if (reached && items.length >= shownRuns({ items, anchor, pages })) break
-          const page = await readHistory(project, tc, nextPage, signal)
-          items.push(...page.items)
-          nextPage = page.nextPage
+        const pages = () => {
+          const query = client.getQueryCache().find({ queryKey, exact: true })
+          return (query && wantedPages.get(query)) ?? held()?.pages ?? 1
         }
-        const now = held()
-        const anchor = now?.anchor ?? items[0]?.attempt.runId ?? null
-        return { ...first, items, nextPage, anchor, pages: now?.pages ?? 1 }
+        async function readShown(): Promise<CaseHistory> {
+          const first = await readHistory(project, tc, null, signal)
+          const applied = held()
+          if (applied && older(first, applied)) return applied
+          const items = [...first.items]
+          let { nextPage } = first
+          while (nextPage) {
+            const anchor = held()?.anchor
+            const reached = !anchor || items.some((item) => item.attempt.runId === anchor)
+            if (reached && items.length >= shownRuns({ items, anchor: anchor ?? null, pages: pages() })) break
+            const page = await readHistory(project, tc, nextPage, signal)
+            items.push(...page.items)
+            nextPage = page.nextPage
+          }
+          const anchor = held()?.anchor ?? items[0]?.attempt.runId ?? null
+          return { ...first, items, nextPage, anchor, pages: pages() }
+        }
+        return readShown().catch((error: unknown) => {
+          // 다음 쪽의 커서가 거절되면 새 커서를 받도록 첫 쪽부터 한 번 다시 읽는다.
+          if (error instanceof AccountError && error.status === 422) return readShown()
+          throw error
+        })
       }),
     ),
   })
 }
 
-/** 「더 보기」다. 이미 읽은 행으로 모자랄 때만 다음 쪽을 읽는다. */
+/** 「더 보기」다. 받은 행으로 모자라면 이력 조회가 읽게 하고, 읽는 중이면 그 답을 기다린다. */
 export async function showOlderRuns(client: QueryClient, user: string, project: string, tc: string) {
-  const { queryKey } = caseHistory(user, project, tc)
-  const held = client.getQueryData(queryKey)
-  if (!held) return
+  const config = caseHistory(user, project, tc)
+  const query = client.getQueryCache().find({ queryKey: config.queryKey, exact: true })
+  const held = client.getQueryData(config.queryKey)
+  if (!query || !held) return
   const pages = held.pages + 1
-  const short = held.items.length < shownRuns({ ...held, pages })
-  const page = short && held.nextPage ? await readHistory(project, tc, held.nextPage) : undefined
-  client.setQueryData(queryKey, (current) => {
-    if (!current) return current
-    const known = new Set(current.items.map((item) => item.attempt.runId))
-    const added = page?.items.filter((item) => !known.has(item.attempt.runId)) ?? []
-    // 더해진 것이 없으면 그사이 다시 읽은 값이 더 멀리까지 읽은 것이다.
-    const nextPage = page && added.length ? page.nextPage : current.nextPage
-    return { ...current, pages, items: [...current.items, ...added], nextPage }
-  })
+  if (!held.nextPage || held.items.length >= shownRuns({ ...held, pages })) {
+    // 읽지 않았으므로 다시 읽는 간격은 앞 읽기부터 센다.
+    client.setQueryData(config.queryKey, { ...held, pages }, { updatedAt: query.state.dataUpdatedAt })
+    return
+  }
+  wantedPages.set(query, pages)
+  try {
+    const data = await client.fetchQuery({ ...config, staleTime: 0 })
+    // 앞선 값이라 버린 답이면 쪽이 늘지 않는다.
+    if (data.pages < pages) throw new Error('older response')
+  } finally {
+    wantedPages.delete(query)
+  }
 }
 
 /** 등록된 증거의 원본이다. 서버는 읽을 때마다 권한을 확인한다. */
