@@ -10,7 +10,7 @@ import type { EnvironmentView, ExecutionView, ProjectView, Workload } from '@/ap
 import { owner as user, signIn } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, noEnvironment, noWorkload } from '@/test/environment'
-import { environmentChanged, returnToTab, signal, streamPosition, streams } from '@/test/event-source'
+import { environmentChanged, returnToTab, streamPosition, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -46,15 +46,9 @@ const connected: EnvironmentView = {
 let view = connected
 let reads = 0
 const server = setupServer(
-  // 슬롯과 연결은 같은 PC의 값이다. 버전과 순번은 시험이 보내는 신호보다 앞서 둔다.
+  // 슬롯과 연결은 같은 PC의 값이다.
   http.get(endpoint('/me/workload'), () =>
-    HttpResponse.json<Workload>({
-      ...noWorkload,
-      connection: view.connection,
-      slots: view.slots,
-      selfSeq: 1_000_000,
-      version: 1_000_000,
-    }),
+    HttpResponse.json<Workload>({ ...noWorkload, connection: view.connection, slots: view.slots }),
   ),
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/me/daemon'), () => {
@@ -96,11 +90,8 @@ afterAll(() => {
 
 const chip = (name: string | RegExp) => screen.findByRole('button', { name })
 const lost = () => screen.queryByText(/^서버 연결 끊김/)
-/** PC 상태가 바뀌었다는 신호다. 슬롯과 연결이 바뀌면 내 작업의 합계 신호도 온다. */
-const changed = () => {
-  environmentChanged(user.id)
-  signal({ type: 'workload.changed', entityId: user.id, impact: 'summary' })
-}
+/** PC 상태가 바뀌었다는 신호다. */
+const changed = () => environmentChanged(user.id)
 
 test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다', async () => {
   show('/environment')
