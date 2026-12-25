@@ -810,7 +810,7 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
     ),
   ).toBeVisible()
   const reason = within(dialog).getByLabelText('사유(선택)')
-  expect(within(dialog).getByRole('button', { name: '실행 중단' })).toBeEnabled()
+  expect(within(dialog).getByRole('button', { name: '실행 중단' })).toHaveAttribute('aria-disabled', 'false')
 
   await page.input.type(reason, '점검')
   await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
@@ -886,10 +886,7 @@ test('보내는 중에는 확인 버튼을 두 번 눌러도 요청을 한 번�
   )
   expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveAttribute('aria-disabled', 'true')
   expect(sends).toBe(1)
-  await act(async () => {
-    hold.release()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  })
+  act(() => hold.release())
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   expect(sends).toBe(1)
 })
