@@ -19,12 +19,25 @@ export interface WorkloadList extends Omit<Workload, 'items' | 'nextPage'> {
   lastPageFirst: string | undefined
 }
 
-// 한 탭의 `/me/workload` 요청은 요약(summary)·목록(jobs)·다음 페이지(next)를 합쳐 하나만 돈다.
-// 새로 읽기 시작하거나 신호를 받거나, 닫거나 숨거나, 계정·범위가 바뀌면 돌던 요청을 취소한다.
-export const workloadKey = (userId: string, view: WorkloadView | 'next') => ['workload', userId, view] as const
+type Kind = WorkloadView | 'next'
 
-export function cancelWorkloadReads(client: QueryClient, userId: string, except?: WorkloadView | 'next') {
-  void client.cancelQueries({ queryKey: ['workload', userId], predicate: (query) => query.queryKey[2] !== except })
+// 한 탭의 `/me/workload` 요청은 요약(summary)·목록(jobs)·다음 페이지(next)를 합쳐 하나만 돈다. 돌던 요청은 끝까지 읽고
+// 다음 읽기가 기다린다. 닫거나 숨거나 계정·범위가 바뀔 때, 요약을 읽는 중에 펼칠 때만 취소한다.
+export const workloadKey = (userId: string, view: Kind) => ['workload', userId, view] as const
+
+const keyOf = (userId: string, kind?: Kind) => (kind ? workloadKey(userId, kind) : (['workload', userId] as const))
+
+export function cancelWorkloadReads(client: QueryClient, userId: string, kind?: Kind) {
+  void client.cancelQueries({ queryKey: keyOf(userId, kind) })
+}
+
+/**
+ * 돌고 있는 요청이 있으면 그것이 끝나는 약속이다. 없어질 때까지 되풀이해 기다린 뒤,
+ * 다른 읽기가 끼어들지 않게 다음 요청을 바로 보낸다.
+ */
+export function workloadReading(client: QueryClient, userId: string, kind?: Kind) {
+  const reading = client.getQueryCache().findAll({ queryKey: keyOf(userId, kind), fetchStatus: 'fetching' })
+  return reading.length ? Promise.allSettled(reading.map(async (query) => void (await query.promise))) : undefined
 }
 
 /** 늦게 온 답을 반영하는지다. 같은 계정·접근 범위이고, 적용한 값과 신호가 알린 버전보다 앞서지 않아야 한다. */
@@ -32,7 +45,7 @@ export function applies(applied: number, required: number, response: number, sam
   return sameScope && response >= applied && response >= required
 }
 
-/** 신호가 알린 버전이다. 계정마다 따로 센다. */
+/** 신호가 알린 버전이다. 계정마다 따로 센다. 답은 요청을 보낼 때의 값과 비교한다. */
 const requiredVersions = new WeakMap<QueryClient, Map<string, number>>()
 const requiredVersion = (client: QueryClient, userId: string) => requiredVersions.get(client)?.get(userId) ?? 0
 
@@ -48,9 +61,9 @@ export function forgetWorkload(client: QueryClient) {
 
 type Read = Pick<Workload, 'version' | 'asOf'>
 
-function replaces(client: QueryClient, userId: string, applied: Read | undefined, response: Read) {
+function replaces(required: number, applied: Read | undefined, response: Read) {
   // 계정과 접근 범위가 바뀌면 값을 지우고 다시 읽으므로, 남아 있는 값은 같은 범위다.
-  if (!applies(applied?.version ?? 0, requiredVersion(client, userId), response.version, true)) return false
+  if (!applies(applied?.version ?? 0, required, response.version, true)) return false
   // 같은 버전이면 더 오래전에 센 값으로 돌아가지 않는다.
   return !applied || response.version > applied.version || Date.parse(response.asOf) >= Date.parse(applied.asOf)
 }
@@ -88,10 +101,10 @@ export const workloadSummaryQuery = (userId: string) =>
     ...onSignalOnly,
     queryKey: workloadKey(userId, 'summary'),
     queryFn: async ({ client, queryKey, signal }): Promise<Workload> => {
-      cancelWorkloadReads(client, userId, 'summary')
+      const required = requiredVersion(client, userId)
       const response = await read('summary', null, signal)
       const applied = client.getQueryData<Workload>(queryKey)
-      return replaces(client, userId, applied, response) ? response : kept(applied)
+      return replaces(required, applied, response) ? response : kept(applied)
     },
   })
 
@@ -121,7 +134,8 @@ function appended(list: WorkloadList, response: Workload): WorkloadList {
 /** 목록에서 읽은 합계는 닫힌 칩의 값이기도 하다. */
 function shareTotals(client: QueryClient, userId: string, response: Workload) {
   client.setQueryData<Workload>(workloadKey(userId, 'summary'), (applied) => {
-    if (applied && !replaces(client, userId, applied, response)) return applied
+    // 요청을 보낼 때의 버전은 목록을 받으며 이미 확인했다.
+    if (applied && !replaces(0, applied, response)) return applied
     const totals: Workload = { ...response, view: 'summary' }
     delete totals.items
     delete totals.nextPage
@@ -134,9 +148,10 @@ const rejectedPage = (error: unknown) => error instanceof AccountError && error.
 /** 첫 페이지부터 `pages`쪽까지 읽는다. 중간에 페이지 키가 거절되면 첫 페이지부터 한 번 다시 읽는다. */
 async function readList(client: QueryClient, userId: string, signal: AbortSignal, pages: number) {
   for (let attempt = 1; ; attempt += 1) {
+    const required = requiredVersion(client, userId)
     const first = await read('jobs', null, signal)
     const applied = client.getQueryData<WorkloadList>(workloadKey(userId, 'jobs'))
-    if (!replaces(client, userId, applied, first)) return kept(applied)
+    if (!replaces(required, applied, first)) return kept(applied)
     shareTotals(client, userId, first)
     const items = listed(first)
     let list: WorkloadList = {
@@ -161,8 +176,12 @@ export const workloadListQuery = (userId: string) =>
     queryKey: workloadKey(userId, 'jobs'),
     // 펼칠 때는 항상 첫 페이지를 새로 읽는다.
     gcTime: 0,
-    queryFn: ({ client, queryKey, signal }): Promise<WorkloadList> => {
-      cancelWorkloadReads(client, userId, 'jobs')
+    queryFn: async ({ client, queryKey, signal }): Promise<WorkloadList> => {
+      // 요약을 읽는 중에 펼쳤으면 그 요청은 버린다. 목록이 합계까지 읽는다.
+      cancelWorkloadReads(client, userId, 'summary')
+      // 다음 페이지를 읽는 중이면 그 페이지를 붙인 뒤의 쪽수로 읽는다.
+      await workloadReading(client, userId, 'next')
+      signal.throwIfAborted()
       return readList(client, userId, signal, client.getQueryData<WorkloadList>(queryKey)?.pages ?? 1)
     },
   })
@@ -173,34 +192,40 @@ export const workloadListQuery = (userId: string) =>
  */
 export async function readNextWorkloadPage(client: QueryClient, userId: string): Promise<ListedJob | undefined> {
   const listKey = workloadKey(userId, 'jobs')
-  // 목록을 다시 읽는 중이면 그 답에 이어 붙인다.
-  await client.refetchQueries({ queryKey: listKey, exact: true, fetchStatus: 'fetching' }, { cancelRefetch: false })
+  // 돌던 읽기가 있으면 끝난 뒤의 목록에 이어 붙인다.
+  for (let busy = workloadReading(client, userId); busy; busy = workloadReading(client, userId)) await busy
   const before = client.getQueryData<WorkloadList>(listKey)
-  if (!before?.nextPage) return undefined
+  // 기다리는 사이에 닫았거나 읽을 수 없게 됐으면 보내지 않는다.
+  if (!before?.nextPage || !client.getQueryCache().find({ queryKey: listKey, exact: true })?.isActive())
+    return undefined
   // 취소된 요청이 앞 답을 돌려주지 않게 비운다.
   client.removeQueries({ queryKey: workloadKey(userId, 'next') })
-  const next = await client.fetchQuery({
+  const first = await client.fetchQuery({
     queryKey: [...workloadKey(userId, 'next'), before.nextPage, before.pages] as const,
     gcTime: 0,
     staleTime: 0,
     retry: false,
     networkMode: 'always',
-    queryFn: async ({ client, queryKey: [, , , pageAfter, pages], signal }): Promise<WorkloadList> => {
-      cancelWorkloadReads(client, userId, 'next')
+    queryFn: async ({ client, queryKey: [, , , pageAfter, pages], signal }): Promise<ListedJob | null> => {
       // 요청을 보내는 지금의 목록이 이어 붙일 첫 페이지다.
       const list = kept(client.getQueryData<WorkloadList>(workloadKey(userId, 'jobs')))
+      const required = requiredVersion(client, userId)
+      let next: WorkloadList
       try {
         const response = await read('jobs', pageAfter, signal)
-        return replaces(client, userId, list, response) ? appended(list, response) : list
+        next = replaces(required, list, response) ? appended(list, response) : list
       } catch (error) {
         if (!rejectedPage(error)) throw error
-        return readList(client, userId, signal, pages + 1)
+        next = await readList(client, userId, signal, pages + 1)
       }
+      if (client.getQueryData(workloadKey(userId, 'jobs')) !== list) return null
+      // 이 요청을 기다리던 읽기가 붙인 쪽까지 읽도록 여기서 반영한다.
+      client.setQueryData<WorkloadList>(workloadKey(userId, 'jobs'), next)
+      const added = next.pages > pages ? next.items.find((job) => job.jobId === next.lastPageFirst) : undefined
+      return added ?? null
     },
   })
-  if (client.getQueryData(listKey) !== before) return undefined
-  client.setQueryData<WorkloadList>(listKey, next)
-  return next.pages > before.pages ? next.items.find((job) => job.jobId === next.lastPageFirst) : undefined
+  return first ?? undefined
 }
 
 /** 작업의 구성이나 순서가 바뀌었다. 다음에 첫 페이지부터 읽는다. */

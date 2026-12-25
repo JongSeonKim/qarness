@@ -2,7 +2,7 @@
 import type { Query, QueryClient } from '@tanstack/react-query'
 
 import type { StreamChange } from '@/api/stream'
-import { cancelWorkloadReads, requireWorkload, restartWorkloadList, workloadKey } from '@/api/workload'
+import { requireWorkload, restartWorkloadList, workloadKey, type WorkloadList, workloadReading } from '@/api/workload'
 
 /** 첫 신호부터 모으는 시간이다. 그래서 자동 읽기는 이 간격보다 잦지 않다. */
 const gatherTime = 1_000
@@ -21,26 +21,36 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
   let seq = 0
   /** 합계가 달라지는 신호가 있었다. */
   let summary = false
+  /** 그 신호를 처음 받은 때 불러온 쪽수다. */
+  let pages = 1
 
   const find = (view: 'summary' | 'jobs') =>
     client.getQueryCache().find({ queryKey: workloadKey(user, view), exact: true })
+
+  const loadedPages = () => client.getQueryData<WorkloadList>(workloadKey(user, 'jobs'))?.pages ?? 1
+  const covers = (query: Query | undefined, need: number) =>
+    ((query?.state.data as { selfSeq?: number } | undefined)?.selfSeq ?? -1) >= need
 
   function schedule() {
     if (!timer && !reading && seq) timer = setTimeout(() => void run(), gatherTime)
   }
 
-  async function read(need: number, totals: boolean) {
+  async function read(need: number, totals: boolean, seenPages: number) {
+    // 목록을 읽다가 닫아도 닫힌 칩이 옛 합계에 머물지 않게 표시해 둔다.
+    if (totals && !covers(find('summary'), need)) {
+      void client.invalidateQueries({ queryKey: workloadKey(user, 'summary'), exact: true, refetchType: 'none' })
+    }
     const list = find('jobs')
     const shown = list?.isActive() ? list : find('summary')
-    if (!shown?.isActive()) return
-    // 모으는 사이에 펼쳐 읽은 값이 이미 이 신호를 담았다.
-    if (((shown.state.data as { selfSeq?: number } | undefined)?.selfSeq ?? -1) >= need) return
+    // 모으거나 기다리는 사이에 읽은 값이 이미 이 신호를 담았으면 읽지 않는다.
+    if (!shown?.isActive() || covers(shown, need)) return
     if (shown === list) {
       // 작업의 구성이나 순서가 바뀌면 첫 페이지부터, 그 밖의 변경은 불러온 페이지를 그대로 읽는다.
-      if (totals) restartWorkloadList(client, user)
+      // 그사이 다음 페이지를 붙였으면 보이는 쪽까지 읽는다.
+      if (totals && loadedPages() <= seenPages) restartWorkloadList(client, user)
       return reread(shown)
     }
-    // 닫힌 칩은 합계만 본다. 단계만 바뀐 신호로는, 취소돼 아직 못 읽은 것이 있을 때만 읽는다.
+    // 닫힌 칩은 합계만 본다. 단계만 바뀐 신호로는, 아직 못 읽은 것이 있을 때만 읽는다.
     if (shown.state.isInvalidated || shown.state.data === undefined) return reread(shown)
   }
 
@@ -48,12 +58,15 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
     timer = undefined
     if (!ready()) return schedule()
     const current = generation
+    reading = true
+    // 돌던 읽기는 끊지 않는다. 끝난 뒤 그 답이 담지 못한 신호를 한 번에 읽는다.
+    for (let busy = workloadReading(client, user); busy; busy = workloadReading(client, user)) await busy
+    if (current !== generation) return
     const need = seq
     const totals = summary
     seq = 0
     summary = false
-    reading = true
-    await read(need, totals)
+    await read(need, totals, pages)
     if (current !== generation) return
     reading = false
     schedule()
@@ -62,12 +75,10 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
   return {
     note(change: StreamChange) {
       requireWorkload(client, user, change.version)
-      // 신호보다 먼저 보낸 요청의 답은 쓰지 않는다.
-      cancelWorkloadReads(client, user)
       seq = Math.max(seq, change.seq)
       if (change.impact === 'summary') {
+        if (!summary) pages = loadedPages()
         summary = true
-        void client.invalidateQueries({ queryKey: workloadKey(user, 'summary'), exact: true, refetchType: 'none' })
       }
       schedule()
     },

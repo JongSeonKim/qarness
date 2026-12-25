@@ -241,24 +241,59 @@ describe('읽는 조회', () => {
     spy.mockRestore()
   })
 
-  test('처음 읽는 중에 신호가 오면 늦게 온 옛 목록을 보이지 않는다', async () => {
+  test('처음 읽는 중에 신호가 오면 그 답을 보인 뒤 한 번 다시 읽는다', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     server.jobs = [job(1)]
-    const held = holdResponse()
-    let first = true
-    holdWorkload(held, (search) => {
-      if (!first || search.get('view') !== 'jobs') return false
-      first = false
-      return true
-    })
+    const first = holdResponse()
+    const second = holdResponse()
+    let sent = 0
+    msw.use(
+      http.get(endpoint('/me/workload'), async ({ request }) => {
+        const response = workload(request)
+        if (new URL(request.url).searchParams.get('view') === 'jobs') await [first, second][sent++]?.pending
+        return response
+      }),
+    )
     const { list } = await open()
     server.jobs = [job(2)]
     changed('summary')
-    held.release()
-    await wait(100)
-    expect(rows()).toHaveLength(0)
+    await wait(2_000)
+    expect(server.reads).toEqual(['summary', 'jobs'])
+
+    first.release()
+    expect(await list.findByRole('link', { name: 'TC-1 · 작업 1' })).toBeVisible()
+    second.release()
     expect(await list.findByRole('link', { name: 'TC-2 · 작업 2' })).toBeVisible()
-    expect(rows()).toHaveLength(1)
+    expect(server.reads).toEqual(['summary', 'jobs', 'jobs'])
+  })
+
+  test('응답이 신호 간격보다 느려도 목록이 갱신되고 요청은 하나씩 보낸다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = [job(1, { tcName: '처음' })]
+    const { list } = await open()
+    await list.findByRole('link', { name: 'TC-1 · 처음' })
+    let sending = 0
+    let most = 0
+    msw.use(
+      http.get(endpoint('/me/workload'), async ({ request }) => {
+        const response = workload(request)
+        sending += 1
+        most = Math.max(most, sending)
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        sending -= 1
+        return response
+      }),
+    )
+    for (let second = 1; second <= 8; second += 1) {
+      server.jobs = [job(1, { tcName: `${second}초` })]
+      changed('detail')
+      await wait(1_000)
+    }
+    // 신호가 아직 이어지는 동안에도 받은 답이 보인다.
+    expect(rows()[0]).toHaveAccessibleName(/[3-8]초/)
+    expect(most).toBe(1)
+    await wait(5_000)
+    expect(row('TC-1 · 8초')).toBeVisible()
   })
 
   test('범위가 바뀌거나 계정이 바뀌면 앞 목록을 바로 비운다', async () => {
@@ -500,23 +535,32 @@ describe('긴 목록', () => {
     expect(rows()).toHaveLength(100)
   })
 
-  test('다음 페이지를 읽는 동안 신호가 오면 앞 목록의 페이지를 붙이지 않는다', async () => {
+  test('다음 페이지를 읽는 동안 신호가 오면 그 페이지를 붙이고 지금 쪽수만큼 다시 읽는다', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     server.jobs = many(60)
     const { list, input } = await open()
     await input.click(await list.findByRole('button', { name: '57건 더 보기' }))
     const held = holdResponse()
-    holdWorkload(held, (search) => search.has('pageAfter'))
+    let first = true
+    holdWorkload(held, (search) => {
+      if (!first || !search.has('pageAfter')) return false
+      first = false
+      return true
+    })
+    server.reads = []
     await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
 
     server.jobs = [job(99), ...many(60)]
     changed('summary')
     await wait(2_000)
+    expect(server.reads).toEqual(['jobs@p50'])
     held.release()
-    await wait(100)
-    expect(rows()).toHaveLength(50)
+    await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
+
+    await waitFor(() => expect(rows()).toHaveLength(61))
+    expect(server.reads).toEqual(['jobs@p50', 'jobs', 'jobs@p50'])
     expect(rows()[0]).toHaveAccessibleName('TC-99 · 작업 99')
-    expect(list.queryByText('다음 작업을 불러오지 못했습니다.')).not.toBeInTheDocument()
+    expect(row('TC-51 · 작업 51')).toHaveFocus()
   })
 
   test('받은 줄이 다 보이는 묶음은 펼치기 없이 다음 페이지를 읽는다', async () => {
