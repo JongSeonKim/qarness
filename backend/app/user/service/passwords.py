@@ -38,6 +38,13 @@ async def verify_password(password: str, encoded: str | None) -> bool:
     return encoded is not None and matches
 
 
+def login_hash(account: AccountState | None) -> str | None:
+    """The hash a login may match, or None when no password can open the account."""
+    if account is None or account.status != 'active' or account.temporary_password_used_at is not None:
+        return None
+    return account.password_hash
+
+
 async def new_temporary() -> tuple[str, str]:
     while True:
         value = ''.join(secrets.choice(TEMPORARY_ALPHABET) for _ in range(16))
@@ -81,11 +88,19 @@ class FailureLimit:
         unlock_at = max((threshold + _FAILURE_WINDOW for threshold in thresholds), default=now)
         return math.ceil((unlock_at - now).total_seconds())
 
-    async def record(self, db: AsyncSession, *, now: datetime) -> None:
-        await login_failures_crud.record_failure(
+    async def reserve(self, db: AsyncSession, *, now: datetime) -> UUID:
+        """Count this attempt as a failure before its password is checked, under the lock that found room for it.
+
+        The row stays when the attempt fails or never finishes. ``release`` takes it back.
+        """
+        return await login_failures_crud.record_failure(
             db,
             email_key=self.email_key,
             ip_key=self.ip_key,
             now=now,
             cutoff=now - _FAILURE_WINDOW,
         )
+
+    @staticmethod
+    async def release(db: AsyncSession, reservation: UUID) -> None:
+        await login_failures_crud.delete_failure(db, reservation)
