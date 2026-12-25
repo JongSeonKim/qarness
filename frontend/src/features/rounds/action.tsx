@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import { AccountError, tabUser } from '@/api/accounts'
 import { modifyRound, options, refusedResend, type RoundDetailRow, roundKey, uncertain } from '@/api/rounds'
@@ -30,13 +31,16 @@ interface Retry {
   body: AddCases | ReplaceAssignees
   key: string
 }
+function addedMessage(added: number, existing: number) {
+  if (!added) return '고른 TC는 이미 모두 추가돼 있습니다.'
+  return `TC ${added}개를 추가했습니다.` + (existing ? ` ${existing}개는 이미 있습니다.` : '')
+}
 function reason(row: RoundDetailRow) {
   return row.phase === 'finalized' ? '확정된 회차는 변경할 수 없습니다.' : !row.canWriteRounds ? noChange : ''
 }
 export function RoundAction(props: Props) {
   const { row, kind } = props
   const [open, setOpen] = useState(false)
-  const [notice, setNotice] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
@@ -54,7 +58,6 @@ export function RoundAction(props: Props) {
         aria-describedby={lock ? id : undefined}
         onClick={(e) => {
           heading.current = e.currentTarget.closest('header')?.querySelector('h1,h2') ?? null
-          setNotice('')
           setOpen(true)
         }}
         {...(disconnected && !lock ? offlineButton(variant) : undefined)}
@@ -66,7 +69,6 @@ export function RoundAction(props: Props) {
           {lock}
         </span>
       )}
-      {notice && <span role="status">{notice}</span>}
       {open && (
         <Editor
           {...props}
@@ -74,8 +76,7 @@ export function RoundAction(props: Props) {
             const el = trigger.current
             ;(el && !el.disabled ? el : heading.current)?.focus()
           }}
-          close={(message = '', freeze = false) => {
-            setNotice(message)
+          close={(freeze = false) => {
             if (freeze) props.freeze()
             setOpen(false)
           }}
@@ -92,7 +93,7 @@ function Editor({
   refresh,
   close,
   restore,
-}: Props & { close: (message?: string, freeze?: boolean) => void; restore: () => void }) {
+}: Props & { close: (freeze?: boolean) => void; restore: () => void }) {
   const cases = kind === 'cases'
   const config = options(user, project.id)
   const query = useQuery(config)
@@ -193,11 +194,10 @@ function Editor({
       const result = await modifyRound(row.roundId, request.body, request.key)
       if (!active.current || tabUser() !== user) return
       refreshViews()
-      close(
-        'added' in result
-          ? 'TC ' + result.added.length + '개 추가, 이미 추가된 TC ' + result.existing.length + '개'
-          : '담당자 명단을 저장했습니다.',
+      toast(
+        'added' in result ? addedMessage(result.added.length, result.existing.length) : '회차 담당자를 변경했습니다.',
       )
+      close()
     } catch (error) {
       if (!active.current || tabUser() !== user) return
       if (uncertain(error) || (retry && refusedResend(error))) {
@@ -215,7 +215,7 @@ function Editor({
         void refresh()
         void query.refetch()
       } else if (error instanceof AccountError && error.code === 'ROUND_FROZEN') {
-        close('', true)
+        close(true)
         void refresh()
       } else if (error instanceof AccountError && error.code === 'ASSIGNEES_CHANGED') {
         setConflict(true)

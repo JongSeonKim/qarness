@@ -96,9 +96,8 @@ export function Picker({
               />
             </label>
             <CategoryFilter value={category} options={categories} onChange={setCategory} className="w-[156px]" />
-            <div className="flex h-8 items-center gap-3" role="status">
-              {included && <span>추가 가능 {available.length}개</span>}
-              <span>TC {selected.length}개 선택</span>
+            <div className="sr-only" role="status">
+              TC {selected.length}개 선택
             </div>
           </div>
           <div className="-mx-1 h-72 min-w-0 overflow-auto px-1" ref={list}>
