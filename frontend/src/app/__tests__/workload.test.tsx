@@ -15,6 +15,7 @@ import { environmentChanged, returnToTab, signal, streamPosition, streams } from
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
 import { runAttempt, runDetail, runRound } from '@/test/runs'
+import { wait } from '@/test/wait'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const project: ProjectView = { id: '11111111-1111-4111-8111-111111111111', key: 'QA', name: '웹 검사', tcCount: 1 }
@@ -123,7 +124,6 @@ const changed = (impact: 'summary' | 'detail') => {
   server.version += 1
   signal({ type: 'workload.changed', entityId: user.id, impact, version: server.version }, server.version)
 }
-const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 /** 답은 요청을 받은 때의 값이고, `held`를 풀 때까지 보내지 않는다. */
 const holdWorkload = (held: ReturnType<typeof holdResponse>, hold: (search: URLSearchParams) => boolean) =>
   msw.use(
@@ -133,6 +133,15 @@ const holdWorkload = (held: ReturnType<typeof holdResponse>, hold: (search: URLS
       return response
     }),
   )
+/** 처음 보내는 다음 쪽 요청만 붙든다. */
+const holdFirstNextPage = (held: ReturnType<typeof holdResponse>) => {
+  let first = true
+  holdWorkload(held, (search) => {
+    if (!first || !search.has('pageAfter')) return false
+    first = false
+    return true
+  })
+}
 const row = (name: string | RegExp) => screen.getByRole('link', { name })
 
 async function open(path = '/account?project=QA') {
@@ -483,12 +492,13 @@ describe('긴 목록', () => {
     const fail = () => msw.use(http.get(endpoint('/me/workload'), () => new HttpResponse(null, { status: 500 })))
     const nextPage = () => list.getByRole('button', { name: '다음 작업 보기' })
     const failure = () => list.queryByText('다음 작업을 불러오지 못했습니다.')
-    /** 다음 페이지의 키를 한 번 거절한다. */
-    const reject = (firstPage: () => Response) => {
+    /** 다음 페이지의 키를 한 번 거절한다. 거절한 뒤의 첫 쪽은 `firstPage`로 바꿀 수 있다. */
+    const reject = (firstPage?: () => Response) => {
       let rejected = false
       msw.use(
         http.get(endpoint('/me/workload'), ({ request }) => {
-          if (!new URL(request.url).searchParams.has('pageAfter')) return rejected ? firstPage() : workload(request)
+          if (!new URL(request.url).searchParams.has('pageAfter'))
+            return (rejected ? firstPage?.() : undefined) ?? workload(request)
           if (rejected) return workload(request)
           rejected = true
           return refusal('INVALID_PAYLOAD', 422)
@@ -522,10 +532,7 @@ describe('긴 목록', () => {
     msw.resetHandlers()
     server.jobs = [job(999), ...many(110)]
     server.reads = []
-    reject(() => {
-      server.reads.push('jobs')
-      return HttpResponse.json({ ...totals('jobs'), items: server.jobs.slice(0, 50), nextPage: 'p50' })
-    })
+    reject()
     await input.click(list.getByRole('button', { name: '다시 시도' }))
     // 새 작업이 첫 페이지에 들어와도 초점은 다음 페이지의 첫 줄이다.
     await waitFor(() => expect(row('TC-50 · 작업 50')).toHaveFocus())
@@ -535,10 +542,7 @@ describe('긴 목록', () => {
     // 불러온 페이지를 다시 읽다가 거절돼도 잘린 목록을 남기지 않는다.
     msw.resetHandlers()
     server.reads = []
-    reject(() => {
-      server.reads.push('jobs')
-      return HttpResponse.json({ ...totals('jobs'), items: server.jobs.slice(0, 50), nextPage: 'p50' })
-    })
+    reject()
     changed('detail')
     await wait(2_000)
     expect(server.reads).toEqual(['jobs', 'jobs', 'jobs@p50'])
@@ -551,12 +555,7 @@ describe('긴 목록', () => {
     const { list, input } = await open()
     await input.click(await list.findByRole('button', { name: '57건 더 보기' }))
     const held = holdResponse()
-    let first = true
-    holdWorkload(held, (search) => {
-      if (!first || !search.has('pageAfter')) return false
-      first = false
-      return true
-    })
+    holdFirstNextPage(held)
     server.reads = []
     await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
 
@@ -590,12 +589,7 @@ describe('긴 목록', () => {
   test('다음 페이지를 기다리는 중에 서버에 다시 연결하면 그 요청에 묶이지 않는다', async () => {
     const { next } = await openExpanded()
     const held = holdResponse()
-    let first = true
-    holdWorkload(held, (search) => {
-      if (!first || !search.has('pageAfter')) return false
-      first = false
-      return true
-    })
+    holdFirstNextPage(held)
     await next()
 
     act(() => streams.current()?.fail())
