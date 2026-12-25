@@ -433,14 +433,14 @@ async def reconcile(
     locked: set[UUID] = set()
     while await _lock_ending_rounds(db, offers, updates, locked):
         offers = await _read_offers(db, owner_id, generation, all_keys)
-    accepted, ended_runs, ended_rounds = await _apply_updates(db, offers, updates, now=now)
+    accepted, changed_runs, ended_rounds = await _apply_updates(db, offers, updates, now=now)
     changed = await bump_rounds(db, owner_id, list(ended_rounds), now)
     held = _decisions(offers, all_keys, accepted)
     for row in await actions_crud.cancelled_offers(db, owner_id, generation):
         if str(row.job_id) in held_ids:
             continue
         await dispatch_crud.close_assignment(db, row.job_id, row.no, now, closed_by='server')
-    return held, Changes(changed, ended_runs)
+    return held, Changes(changed, changed_runs)
 
 
 async def _read_offers(db: AsyncSession, owner_id: UUID, generation: int, keys: Sequence[Key]) -> dict[Key, Any]:
@@ -494,7 +494,7 @@ async def _apply_updates(
     now: datetime,
 ) -> tuple[set[Key], list[RunChange], set[tuple[UUID, UUID]]]:
     accepted: set[Key] = set()
-    ended_runs: list[RunChange] = []
+    changed_runs: list[RunChange] = []
     ended_rounds: set[tuple[UUID, UUID]] = set()
     for update in updates:
         found = offers.get(update.key)
@@ -506,11 +506,14 @@ async def _apply_updates(
         if outcome == 'record_only':
             await _confirm_recorded_exit(db, found, update)
             await actions_crud.open_retries(db, [found.run_id], now)
+            # The run had ended already; it no longer reads as an exit nobody confirmed.
+            version = await dispatch_crud.bump_run(db, found.run_id)
+            changed_runs.append(RunChange(found.project_id, found.run_id, version))
         elif outcome == 'end_run':
-            ended_runs.append(await _end_confirmed_run(db, found, update, now=now))
+            changed_runs.append(await _end_confirmed_run(db, found, update, now=now))
             ended_rounds.add((found.round_id, found.project_id))
         accepted.add(update.key)
-    return accepted, ended_runs, ended_rounds
+    return accepted, changed_runs, ended_rounds
 
 
 def _decisions(offers: Mapping[Key, Any], keys: Sequence[Key], accepted: set[Key]) -> list[Held]:

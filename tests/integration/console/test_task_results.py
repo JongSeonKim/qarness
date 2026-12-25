@@ -731,7 +731,8 @@ async def test_a_late_confirmation_for_a_server_closed_offer_only_records_the_ex
     assert await run_state(isolated_db) == ('running', None, None, False)
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, True)]
     assert (await closure_rows(isolated_db), await seal_records(isolated_db)) == ([], [])
-    assert await project_signals(isolated_db) == signals
+    # The run no longer reads as an exit nobody confirmed.
+    assert await project_signals(isolated_db) == [*signals, 'run.changed']
 
 
 async def test_a_late_confirmation_after_a_stop_ends_as_human_stop(

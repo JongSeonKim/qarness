@@ -186,7 +186,7 @@ run_buttons:
   - [aborted, true, true, none, false, false, [], ended]
   - [recorded, false, true, none, false, false, [], ended]
 
-# 정리한 배정에 뒤늦게 온 요청. [요청, 결과, Run·점유 변경]
+# 정리한 배정에 뒤늦게 온 요청. [요청, 결과, Run의 상태·사유·판정·점유 변경]. record_only가 올리는 Run 버전은 세지 않는다.
 after_cleanup:
   - [start, stale_dispatch, false]
   - [progress, stale_dispatch, false]

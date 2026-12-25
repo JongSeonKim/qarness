@@ -1,7 +1,25 @@
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
-from sqlalchemy import and_, delete, func, or_, select, tuple_
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    Text,
+    Uuid,
+    and_,
+    column,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    tuple_,
+    values,
+)
+from sqlalchemy import (
+    cast as sql_cast,
+)
 from sqlalchemy.dialects.postgresql import insert
 
 from backend.app.console.model.changes import Change, StreamHead
@@ -29,20 +47,110 @@ async def _next_seq(db: AsyncSession, scope: str, key: UUID) -> int:
     return seq
 
 
-async def record_daemon_change(
-    db: AsyncSession, user_id: UUID, kind: str, generation: int, version: int, now: datetime
+async def record_view_changes(
+    db: AsyncSession,
+    user_id: UUID,
+    now: datetime,
+    *,
+    daemon: tuple[str, int, int] | None = None,
+    workload: bool = False,
+    rounds: Sequence[tuple[UUID, UUID, int]] = (),
+    runs: Sequence[tuple[UUID, UUID, int]] = (),
+    inbox: Collection[UUID] = (),
 ) -> None:
-    seq = await _next_seq(db, 'self', user_id)
-    db.add(
-        Change(
-            scope='self',
-            id=user_id,
-            seq=seq,
-            type=kind,
-            entity_id=user_id,
-            version=version,
-            generation=generation,
-            at=now,
+    """Record in one statement everything a transaction that looked at the owner's PC changed.
+
+    ``daemon`` is the type, generation and version of the owner's own view signal and ``workload`` whether the
+    connection shown with the owner's work changed. ``rounds`` and ``runs`` hold each one's project, ID and new
+    version; one named more than once is signalled once with its latest. ``inbox`` holds whose received work changed.
+    """
+    latest: dict[tuple[UUID, UUID, str], int] = {}
+    for kind, items in (('round.changed', rounds), ('run.changed', runs)):
+        for project, key, version in items:
+            latest[project, key, kind] = max(version, latest.get((project, key, kind), version))
+    entries = [
+        _Entry('project', project, kind, key, version) for (project, key, kind), version in sorted(latest.items())
+    ]
+    if daemon is not None:
+        kind, generation, version = daemon
+        entries.append(_Entry('self', user_id, kind, user_id, version, generation=generation))
+    if workload:
+        entries.append(_Entry('self', user_id, 'workload.changed', user_id, None, impact='summary'))
+    entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(inbox))
+    await _record(db, entries, now)
+
+
+@dataclass(frozen=True, slots=True)
+class _Entry:
+    scope: str
+    key: UUID
+    type: str
+    entity_id: UUID
+    # None numbers the signal with its own position in the scope.
+    version: int | None
+    generation: int | None = None
+    impact: str | None = None
+
+
+async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) -> None:
+    """Number and store any number of changes with one statement, in the order given within each scope.
+
+    Stream heads are taken in scope and ID order, so that projects come before people.
+    """
+    if not entries:
+        return
+    counts = Counter((entry.scope, entry.key) for entry in entries)
+    taken = insert(StreamHead).values([
+        {'scope': scope, 'id': key, 'seq': count} for (scope, key), count in sorted(counts.items())
+    ])
+    heads = (
+        taken
+        .on_conflict_do_update(index_elements=['scope', 'id'], set_={'seq': StreamHead.seq + taken.excluded.seq})
+        .returning(StreamHead.scope, StreamHead.id, StreamHead.seq)
+        .cte('heads')
+    )
+    # How far before the new head of its scope each change sits.
+    left = dict(counts)
+    rows = []
+    for entry in entries:
+        scope = (entry.scope, entry.key)
+        left[scope] -= 1
+        rows.append((
+            entry.scope,
+            entry.key,
+            left[scope],
+            entry.type,
+            entry.entity_id,
+            entry.version,
+            entry.generation,
+            entry.impact,
+        ))
+    new = values(
+        column('scope', Text),
+        column('id', Uuid),
+        column('back', BigInteger),
+        column('type', Text),
+        column('entity_id', Uuid),
+        column('version', BigInteger),
+        column('generation', Integer),
+        column('impact', Text),
+        name='new',
+    ).data(rows)
+    seq = heads.c.seq - sql_cast(new.c.back, BigInteger)
+    await db.execute(
+        insert(Change).from_select(
+            ['scope', 'id', 'seq', 'type', 'entity_id', 'version', 'generation', 'impact', 'at'],
+            select(
+                new.c.scope,
+                sql_cast(new.c.id, Uuid),
+                seq,
+                new.c.type,
+                sql_cast(new.c.entity_id, Uuid),
+                func.coalesce(sql_cast(new.c.version, BigInteger), seq),
+                sql_cast(new.c.generation, Integer),
+                sql_cast(new.c.impact, Text),
+                literal(now, Change.at.type),
+            ).join_from(new, heads, and_(heads.c.scope == new.c.scope, heads.c.id == sql_cast(new.c.id, Uuid))),
         )
     )
 

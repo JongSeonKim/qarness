@@ -689,6 +689,8 @@ async def test_the_view_says_review_is_held_and_a_changed_setting_is_signalled_o
     signals, _ = await person.recorded()
 
     monkeypatch.setattr(app.state, 'review_dispatch_enabled', True)
+    # The first pass after a restart looks at every PC.
+    await console_environment.check_every_view(person.sessions)
     for _ in range(2):
         await console_environment.sweep_views(person.sessions, review_dispatch_enabled=True)
 
