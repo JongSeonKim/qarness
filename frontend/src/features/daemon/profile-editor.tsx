@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { SlidersHorizontalIcon } from 'lucide-react'
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, isValidElement, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { archiveProfile, createProfile, updateProfile } from '@/api/daemon'
@@ -86,6 +86,11 @@ interface Failure {
   text: string
   /** 다른 곳에서 먼저 저장해 최신 값을 함께 보인다. */
   conflict?: boolean
+}
+
+/** 빈 칸의 자리 글이 같은 말을 하는 사유다. 저장 버튼의 설명으로만 남긴다. */
+function EmptyField({ children }: { children: string }) {
+  return children
 }
 
 export function ProfileEditor({
@@ -178,7 +183,7 @@ export function ProfileEditor({
 
   function blockReason(): ReactNode {
     if (!connected) return '실행 환경이 연결되면 저장할 수 있습니다.'
-    if (!provider) return '프로바이더를 먼저 고르세요.'
+    if (!provider) return <EmptyField>프로바이더를 먼저 고르세요.</EmptyField>
     if (!provider.enabled)
       return (
         <>
@@ -207,17 +212,17 @@ export function ProfileEditor({
           {helpLink('model-unavailable', '모델 확인 방법')}
         </>
       )
-    if (!values.model) return '모델을 고르세요.'
+    if (!values.model) return <EmptyField>모델을 고르세요.</EmptyField>
     if (!chosen) return '다른 모델을 선택하세요.'
-    if (effortInvalid) return '추론 강도를 고르세요.'
+    if (effortInvalid) {
+      const text = '추론 강도를 고르세요.'
+      return effortUnsupported ? text : <EmptyField>{text}</EmptyField>
+    }
     return null
   }
   const reason = blockReason()
   const blocked = reason !== null
-  // 빈 칸의 자리 글이 같은 말을 하는 사유는 저장 버튼의 설명으로만 남긴다.
-  const unpicked =
-    connected &&
-    (!provider || (options.length > 0 && (!values.model || (chosen !== undefined && values.effort === undefined))))
+  const unpicked = isValidElement(reason) && reason.type === EmptyField
   const handleKeyDown = useSaveShortcut(saving || blocked || gone)
 
   function close() {
