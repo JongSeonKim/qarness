@@ -45,6 +45,8 @@ export interface RunNotice {
 
 export interface RunState {
   selected: string[]
+  /** 마지막으로 접수된 요청의 키다. 접수되면 범위 선택의 기준을 지운다. */
+  acceptedKey: string | null
   /** 접수 결과를 아직 모르는 요청이다. */
   pending: RunRequest | null
   sending: boolean
@@ -58,7 +60,7 @@ export type RunOutcome =
   /** 계정이 바뀌었거나 세션이 끝났다. 받은 쪽은 아무것도 읽거나 알리지 않는다. */
   | { kind: 'left' }
 
-const empty: RunState = { selected: [], pending: null, sending: false, notice: null }
+const empty: RunState = { selected: [], acceptedKey: null, pending: null, sending: false, notice: null }
 const runKey = (user: string, round: string) => ['run-request', user, round] as const
 
 export function updateRunState(client: QueryClient, user: string, round: string, change: Partial<RunState>) {
@@ -181,6 +183,7 @@ export async function presentResult(client: QueryClient, user: string, request: 
   const accepted = items.filter((item) => item.state === 'accepted')
   const rejected = items.filter((item) => item.state === 'rejected')
   const taken = new Set(accepted.map((item) => item.tcId))
+  if (accepted.length) updateRunState(client, user, request.roundId, { acceptedKey: request.key })
   const selected = keptSelection(
     client,
     user,

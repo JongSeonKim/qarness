@@ -14,7 +14,9 @@ import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
-import { toggle, useCategorySearch } from './search'
+import { RangeCheckbox } from './range-checkbox'
+import { useRangeSelect } from './range-select'
+import { useCategorySearch } from './search'
 export function Picker({
   cases,
   categories,
@@ -58,6 +60,7 @@ export function Picker({
   const existing = rows.filter((tc) => included?.has(tc.tcId))
   // 전체 선택은 지금 보이는 TC만 고르고 푼다. 숨은 선택과 「추가됨」 TC는 그대로 둔다.
   const shownIds = available.map((tc) => tc.tcId)
+  const range = useRangeSelect(shownIds, [search, category])
   const picked = shownIds.filter((id) => selected.includes(id)).length
   const allPicked = picked > 0 && picked === shownIds.length
   function clear() {
@@ -112,13 +115,14 @@ export function Picker({
                           aria-label="보이는 TC 모두 선택"
                           disabled={!shownIds.length}
                           checked={allPicked ? true : picked > 0 && 'indeterminate'}
-                          onCheckedChange={() =>
+                          onCheckedChange={() => {
+                            range.reset()
                             change(
                               allPicked
                                 ? selected.filter((id) => !shownIds.includes(id))
                                 : [...new Set([...selected, ...shownIds])],
                             )
-                          }
+                          }}
                         />
                       </div>
                     </TableHead>
@@ -135,13 +139,12 @@ export function Picker({
                     >
                       <TableCell className="border-b">
                         <div className="flex size-6 items-center justify-start">
-                          <Checkbox
+                          <RangeCheckbox
                             className="relative before:absolute before:-inset-1 before:content-['']"
-                            onKeyDown={toggleOnEnter}
                             disabled={included?.has(tc.tcId)}
                             aria-label={tc.key + ' ' + tc.name}
                             checked={selected.includes(tc.tcId) || !!included?.has(tc.tcId)}
-                            onCheckedChange={() => change(toggle(selected, tc.tcId))}
+                            press={(shift) => change(range.press(tc.tcId, selected, shift))}
                           />
                         </div>
                       </TableCell>

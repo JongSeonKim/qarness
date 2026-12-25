@@ -670,6 +670,77 @@ test('전체 선택은 실행 중인 TC까지 고르고 풀며, 실행 요청에
   expect(sent[0]!.body.items.map((item) => item.tcId)).toEqual([second.tcId])
 })
 
+const third = { tcId: 'cccccccc-0000-4000-8000-000000000003', tcKey: 'QA-003', name: '결제', attempts: [] }
+const threeRound: RoundView = runRound({ tcCount: 3, cases: [first, second, third] })
+const boxes = () =>
+  ['QA-001 로그인 검사', 'QA-002 로그아웃', 'QA-003 결제'].map((name) => screen.getByRole('checkbox', { name }))
+const checked = () => boxes().map((box) => box.getAttribute('aria-checked') === 'true')
+
+async function shiftClick(page: ReturnType<typeof show>, box: HTMLElement) {
+  await page.input.keyboard('{Shift>}')
+  await page.input.click(box)
+  await page.input.keyboard('{/Shift}')
+}
+
+test('Shift로 누르면 마지막에 누른 TC부터 같은 상태로 바꾸고 초점이 옮겨 간다', async () => {
+  serve({ row: threeRound })
+  const page = await openRound()
+  const [one, , three] = boxes()
+  await page.input.click(one!)
+  await shiftClick(page, three!)
+  expect(checked()).toEqual([true, true, true])
+  expect(three).toHaveFocus()
+  // 이어서 누른 Space는 방금 누른 TC만 바꾼다.
+  await page.input.keyboard(' ')
+  expect(checked()).toEqual([true, true, false])
+  one!.focus()
+  await page.input.keyboard('{Shift>} {/Shift}')
+  expect(checked()).toEqual([false, false, false])
+
+  // 표에서 누른 기준은 격자에서도 남는다.
+  await page.input.click(screen.getByRole('button', { name: '격자 보기' }))
+  const cell = screen.getByRole('button', { name: 'QA-003 결제 · 미실행' })
+  cell.focus()
+  await page.input.keyboard('{Shift>} {/Shift}')
+  expect(checked()).toEqual([true, true, true])
+})
+
+test.each([
+  ['전체 선택', async (page: ReturnType<typeof show>) => page.input.dblClick(selectAll())],
+  [
+    '「선택 해제」',
+    async (page: ReturnType<typeof show>) => page.input.click(screen.getByRole('button', { name: '선택 해제' })),
+  ],
+  [
+    '실행 접수',
+    async (page: ReturnType<typeof show>) => {
+      const dialog = await openRunDialog(page)
+      await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+      await waitFor(() => expect(screen.queryByText(/개 선택$/)).toBeNull())
+    },
+  ],
+])('%s 뒤에는 Shift로 눌러도 하나만 바꾼다', async (_, act) => {
+  serve({ row: threeRound })
+  receive()
+  const page = await openRound()
+  await page.input.click(boxes()[0]!)
+  await act(page)
+  await shiftClick(page, boxes()[2]!)
+  expect(checked()[1]).toBe(false)
+  expect(checked()[2]).toBe(true)
+})
+
+test('다시 읽어 TC 순서가 바뀌면 이전 기준으로 범위를 잡지 않는다', async () => {
+  const state = serve({ row: threeRound })
+  const page = await openRound()
+  await page.input.click(boxes()[0]!)
+  state.row = { ...threeRound, cases: [second, first, third] }
+  roundChanged(project.id, round.roundId)
+  await waitFor(() => expect(screen.getAllByRole('checkbox')[1]).toHaveAccessibleName('QA-002 로그아웃'))
+  await shiftClick(page, boxes()[2]!)
+  expect(checked()).toEqual([true, false, true])
+})
+
 test.each([
   ['고른 TC가 모두 대기 중', { row: busyRound }],
   [

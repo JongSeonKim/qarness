@@ -28,6 +28,7 @@ import { EmptyNotice } from '@/ui/empty-notice'
 
 import { cellSelector, focusCell } from './grid-cell'
 import { MyProfileField } from './my-profile'
+import { useRangeSelect } from './range-select'
 import { RoundSummaryLines } from './round-summary'
 import { type RoundViewMode, storedView, storeView } from './round-view'
 import { RunDialog } from './run-dialog'
@@ -107,6 +108,19 @@ export function RoundRuns({
   const cases = row.cases ?? []
   const selected = run.selected.filter((id) => cases.some((tc) => tc.tcId === id))
   const barShown = !finalized && (selected.length > 0 || !!run.pending)
+  // 표와 격자는 순서가 같아 기준을 함께 쓴다. 실행이 접수되면 기준을 지운다.
+  const range = useRangeSelect(
+    cases.map((tc) => tc.tcId),
+    [run.acceptedKey],
+  )
+  /** 전체 선택이다. */
+  const selectAll = finalized
+    ? undefined
+    : (next: string[]) => {
+        range.reset()
+        run.update({ selected: next })
+      }
+  const press = (tcId: string, shift: boolean) => run.update({ selected: range.press(tcId, selected, shift) })
 
   const navigate = useNavigate()
   const params = useParams({ strict: false })
@@ -358,6 +372,7 @@ export function RoundRuns({
               execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
               clear={() => {
                 heading.current?.focus()
+                range.reset()
                 run.update({ selected: [] })
               }}
             />
@@ -380,7 +395,8 @@ export function RoundRuns({
             no={row.roundNo}
             cases={cases}
             selected={selected}
-            select={finalized ? undefined : (next) => run.update({ selected: next })}
+            select={selectAll}
+            press={press}
             opened={shown ? { tcId: shown.tcId, col: attemptNo } : null}
             open={(tcKey, no) =>
               // 격자에서 고르면 방문 기록을 더하지 않고 주소를 바꾼다.
@@ -395,7 +411,8 @@ export function RoundRuns({
             no={row.roundNo}
             cases={cases}
             selected={selected}
-            select={finalized ? undefined : (next) => run.update({ selected: next })}
+            select={selectAll}
+            press={press}
             opened={shownId}
             links={links}
           />
