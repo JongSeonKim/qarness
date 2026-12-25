@@ -7,6 +7,7 @@ import { Badge } from '@/ui/badge'
 import {
   type AttemptState,
   attemptState,
+  checkPcLabel,
   shortWait,
   stateLabels,
   type StepOutcome,
@@ -48,7 +49,7 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
 /** 표의 상태 아래에 두는 대기 사유와 「PC 확인 필요」다. */
 export function WaitLine({ attempt }: { attempt: Attempt }) {
   const item = attempt.exitUnconfirmed
-    ? { text: 'PC 확인 필요', act: true }
+    ? { text: checkPcLabel, act: true }
     : attempt.status === 'waiting'
       ? shortWait(attempt)
       : undefined

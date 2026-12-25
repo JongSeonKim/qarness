@@ -39,6 +39,9 @@ export const stateLabels: Record<AttemptState, string> = {
   aborted: '중단',
 }
 
+/** 실행이 끝났는지 확인하지 못했거나 PC와 끊겨 사람이 손대야 한다. */
+export const checkPcLabel = 'PC 확인 필요'
+
 export type StepOutcome = NonNullable<Step['outcome']>
 
 /** 단계 결과의 화면 문구다. */
@@ -237,7 +240,7 @@ const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>>
 }
 
 /** 표의 대기 사유다. `act`는 기다려도 시작되지 않는 사유다. */
-export function shortWait({ waitReason, waitProvider }: Attempt) {
+export function shortWait({ waitReason, waitProvider }: Pick<Attempt, 'waitReason' | 'waitProvider'>) {
   if (waitReason === 'not_ready') {
     return waitProvider && { text: `${providerLabels[waitProvider]} 확인 대기`, act: false }
   }
