@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test } from 'vitest'
 
@@ -75,5 +75,24 @@ test.each(['readOnly', 'disabled'] as const)('입력칸이 %s면 보기 버튼�
 
   expect(button).toHaveAttribute('aria-disabled', 'true')
   expect(button).toHaveFocus()
+  expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
+})
+
+test.each(['readOnly', 'disabled'] as const)('보이는 칸이 %s로 잠기면 가리고 풀려도 가려 둔다', async (lock) => {
+  const { rerender } = render(<PasswordField label="새 암호" />)
+  await userEvent.click(screen.getByRole('button', { name: '새 암호 보기' }))
+
+  rerender(<PasswordField label="새 암호" {...{ [lock]: true }} />)
+  expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
+
+  rerender(<PasswordField label="새 암호" />)
+  expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
+  expect(screen.getByRole('button', { name: '새 암호 보기' })).toBeVisible()
+})
+
+test('페이지를 떠날 때 가린다', async () => {
+  const { input } = show()
+  await input.click(screen.getByRole('button', { name: '새 암호 보기' }))
+  fireEvent(window, new Event('pagehide'))
   expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
 })
