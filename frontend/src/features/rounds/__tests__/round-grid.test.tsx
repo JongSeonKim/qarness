@@ -7,7 +7,7 @@ import { expect, onTestFinished, test } from 'vitest'
 import type { ExecutionView, RoundView, RoundViewCase } from '@/api/schema.gen'
 import { endpoint, project, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { roundChanged, streamPosition } from '@/test/event-source'
-import { runAttempt, runDetail, runRound, runTc } from '@/test/runs'
+import { chooseTableView, runAttempt, runDetail, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 
@@ -252,4 +252,34 @@ test('도움말은 같은 칸의 아이콘으로 옮겨도 남고 칸을 벗어�
   expect(tip()).toHaveTextContent('PASS')
   fireEvent.pointerOut(icon, { relatedTarget: cell.closest('td') })
   expect(tip()).toBeNull()
+})
+
+const tip = () => document.querySelector('[data-cell-tip]')
+
+test('표에서 상태 칸을 누르면 도움말을 닫는다', async () => {
+  chooseTableView()
+  serve()
+  const { input } = show(address)
+  const cell = within(await table()).getAllByRole('cell', { name: /판정 제출/ })[0]!
+  fireEvent.pointerOver(cell)
+  await waitFor(() => expect(tip()).toHaveTextContent(`실행자 ${user.email}`))
+  await input.click(cell)
+  expect(tip()).toBeNull()
+})
+
+test('다시 읽어 도움말의 기준 요소가 사라지면 닫는다', async () => {
+  chooseTableView()
+  const state = serve()
+  show(address)
+  const name = within(await table())
+    .getByText('결제')
+    .closest<HTMLElement>('[data-tip]')!
+  // 말줄임된 이름만 도움말을 띄운다.
+  Object.defineProperty(name, 'scrollWidth', { value: 1 })
+  fireEvent.pointerOver(name)
+  await waitFor(() => expect(tip()).toHaveTextContent('QA-002 결제'))
+  state.cases = [testCase(2, '결제', [attempt(2, 1, passed)])]
+  roundChanged(project.id, project.id)
+  await screen.findByRole('link', { name: 'QA-002 결제' })
+  expect(tip()).not.toBeVisible()
 })
