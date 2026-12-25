@@ -210,26 +210,27 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockRestore()
 })
 
-test('탭을 숨기기 전에 예약한 다시 읽기는 숨은 탭에서 나가지 않고, 돌아오면 읽는다', async () => {
-  const { client, detail } = await connect()
-  const history = screenQuery(client, ['rounds', user, 'qa', 'case-history', 'tc-1'], {}, 1_000)
+test('첫 조회 중에 신호를 받고 숨었다 돌아오면, 늦게 온 앞선 답 뒤에 다시 읽는다', async () => {
+  const { client } = await connect()
+  const queryKey = ['rounds', user, 'qa', 'run', round, 'run-1']
+  const run = screenQuery(client, queryKey, { projectSeq: 0 })
   await pass()
-  history.reads = 0
+  const release = holdReads(run)
+  void client.resetQueries({ queryKey })
+  await pass()
   const visibility = vi.spyOn(document, 'visibilityState', 'get')
 
-  // 간격을 기다리는 읽기와 아직 모으는 중인 신호를 둔 채 숨긴다.
-  send('run.changed', 'run-9')
-  await pass(100)
-  send('run.changed', 'run-1')
+  run.value = { projectSeq: 1 }
+  send('run.changed', 'run-1', 1)
   visibility.mockReturnValue('hidden')
   document.dispatchEvent(new Event('visibilitychange'))
-  await pass(5_000)
-  expect([detail.reads, history.reads]).toEqual([0, 0])
-
+  await pass(100)
   visibility.mockReturnValue('visible')
   document.dispatchEvent(new Event('visibilitychange'))
   await pass(10)
-  expect([detail.reads, history.reads]).toEqual([1, 1])
+  release()
+  await pass(100)
+  expect(run.data()?.projectSeq).toBe(1)
   visibility.mockRestore()
 })
 
