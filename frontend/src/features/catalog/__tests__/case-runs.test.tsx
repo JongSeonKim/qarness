@@ -302,6 +302,8 @@ function historyServer() {
     /** 다음 쪽을 접근 거절하고, 그 뒤로는 첫 쪽도 읽지 못한다. */
     deny: false,
     denied: false,
+    /** 접근을 거둔 동안에는 모든 읽기를 거절한다. */
+    revoked: false,
     running: new Set<number>(),
     /** 이 커서의 답은 읽을 때의 값을 담은 채 놓아줄 때까지 붙든다. */
     held: null as { after: string; pending: Promise<void> } | null,
@@ -318,6 +320,7 @@ function historyServer() {
     http.get(runHistoryPath, async ({ request }) => {
       const after = new URL(request.url).searchParams.get('pageAfter')
       state.reads.push(after)
+      if (state.revoked) return denied()
       if (state.denied) return failed()
       if (after && state.deny) {
         state.denied = true
@@ -469,6 +472,26 @@ test('더 보기가 접근 거절되면 다시 읽기를 기다리지 않고 이
   expect(screen.queryByRole('link', { name: '53회차' })).not.toBeInTheDocument()
   expect(screen.queryByText('이전 실행을 불러오지 못했습니다.')).not.toBeInTheDocument()
 })
+
+test('접근을 잃었다가 되찾으면 앞서 실패한 「더 보기」는 남지 않는다', async () => {
+  const state = historyServer()
+  state.failNext = true
+  server.use(http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([])))
+  const { input } = await openHistory()
+  await input.click(await screen.findByRole('button', { name: '더 보기' }))
+  await screen.findByText('이전 실행을 불러오지 못했습니다.')
+
+  state.revoked = true
+  state.seq = 1
+  runChanged(1)
+  await screen.findByText('실행 이력을 불러오지 못했습니다.', undefined, { timeout: 3_000 })
+
+  state.revoked = false
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+
+  expect(await screen.findByRole('button', { name: '더 보기' })).toBeInTheDocument()
+  expect(screen.queryByText('이전 실행을 불러오지 못했습니다.')).not.toBeInTheDocument()
+}, 10_000)
 
 test('신호가 없으면 다시 읽지 않고, 앞서 적용한 값보다 늦은 옛 응답은 버린다', async () => {
   const state = historyServer()
