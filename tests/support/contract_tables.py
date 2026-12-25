@@ -14,6 +14,7 @@ def _load(name: str) -> dict[str, Any]:
 
 DISPATCH = _load('dispatch')
 ACTIONS = _load('run_actions')
+CASE_RUNS = _load('case_runs')
 EVIDENCE = _load('evidence')
 INBOX = _load('inbox_rows')
 STREAM = _load('change_stream')

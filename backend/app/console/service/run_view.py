@@ -23,6 +23,7 @@ from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from uuid import UUID
 
@@ -163,6 +164,19 @@ async def _detail(
     return detail
 
 
+async def _reading(db: AsyncSession, items: list[runs.Attempt], emails: dict[UUID, str], *, now: datetime) -> _Reading:
+    followed = {item.requester_id for item in items if item.status in runs.OPEN_STATUSES}
+    return _Reading(emails, await user_daemon.read_links(db, followed, now=now) if followed else {})
+
+
+async def listed(db: AsyncSession, items: Collection[runs.Attempt], *, now: datetime) -> dict[UUID, Attempt]:
+    """Each attempt by run ID, said as the round screens say it; the queries made do not depend on how many."""
+    found = list(items)
+    emails = await accounts.account_emails(db, [item.requester_id for item in found])
+    reading = await _reading(db, found, emails, now=now)
+    return {item.run_id: _attempt(item, reading) for item in found}
+
+
 async def read(
     db: AsyncSession,
     found: dict[UUID, list[runs.Attempt]],
@@ -178,10 +192,7 @@ async def read(
     not depend on how many attempts there are.
     """
     selected = next((item for items in found.values() for item in items if item.run_id == run_id), None)
-    followed = {item.requester_id for items in found.values() for item in items if item.status in runs.OPEN_STATUSES}
-    if selected is not None and selected.status in runs.OPEN_STATUSES:
-        followed.add(selected.requester_id)
-    reading = _Reading(emails, await user_daemon.read_links(db, followed, now=now) if followed else {})
+    reading = await _reading(db, [item for items in found.values() for item in items], emails, now=now)
     attempts = {tc: [_attempt(item, reading) for item in items] for tc, items in found.items()}
     if selected is None:
         return attempts, None

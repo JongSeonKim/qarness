@@ -935,6 +935,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/projects/{project_id}/case-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Case Runs */
+        get: operations["read_case_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/test-cases/{tc_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Run History */
+        get: operations["read_run_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -1586,6 +1620,17 @@ export interface components {
             /** Toolids */
             toolIds: string[];
         };
+        /** CaseRuns */
+        CaseRuns: {
+            /** Cursor */
+            cursor: string;
+            /** Projectseq */
+            projectSeq: number;
+            /** Selfseq */
+            selfSeq: number;
+            /** Items */
+            items: components["schemas"]["LatestRun"][];
+        };
         /** CasesAdded */
         CasesAdded: {
             /** Added */
@@ -2080,6 +2125,18 @@ export interface components {
              */
             buildCommit: string;
         };
+        /** HistoryTool */
+        HistoryTool: {
+            /**
+             * Toolid
+             * Format: uuid
+             */
+            toolId: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: number;
+        };
         /** IsolationView */
         IsolationView: {
             /**
@@ -2117,6 +2174,38 @@ export interface components {
              * Format: date-time
              */
             issuedAt: string;
+        };
+        /** LatestRun */
+        LatestRun: {
+            /**
+             * Tcid
+             * Format: uuid
+             */
+            tcId: string;
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId: string;
+            status: components["schemas"]["RunStatus"];
+            abortCause: components["schemas"]["RunAbortCause"] | null;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Startedat */
+            startedAt: string | null;
+            /**
+             * Stopping
+             * @constant
+             */
+            stopping?: true;
+            /**
+             * Exitunconfirmed
+             * @constant
+             */
+            exitUnconfirmed?: true;
         };
         /** Login */
         Login: {
@@ -2924,6 +3013,45 @@ export interface components {
             verdictReason?: string;
             cleanup?: components["schemas"]["Cleanup"];
         };
+        /** RunHistory */
+        RunHistory: {
+            /** Cursor */
+            cursor: string;
+            /** Projectseq */
+            projectSeq: number;
+            /** Selfseq */
+            selfSeq: number;
+            /** Items */
+            items: components["schemas"]["RunHistoryItem"][];
+            /** Nextpage */
+            nextPage: string | null;
+        };
+        /** RunHistoryItem */
+        RunHistoryItem: {
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId: string;
+            /** Roundno */
+            roundNo: number;
+            /** Roundname */
+            roundName: string | null;
+            /** Tcrevision */
+            tcRevision: number;
+            /** Tools */
+            tools: components["schemas"]["HistoryTool"][];
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Endedat */
+            endedAt: string | null;
+            attempt: components["schemas"]["Attempt"];
+            /** Observations */
+            observations: components["schemas"]["Observation"][];
+        };
         /** RunProfiles */
         RunProfiles: {
             tc: components["schemas"]["ProfileSnapshot"];
@@ -3524,6 +3652,7 @@ export type CaseChange = components['schemas']['CaseChange'];
 export type CaseDetail = components['schemas']['CaseDetail'];
 export type CaseInput = components['schemas']['CaseInput'];
 export type CaseOutput = components['schemas']['CaseOutput'];
+export type CaseRuns = components['schemas']['CaseRuns'];
 export type CasesAdded = components['schemas']['CasesAdded'];
 export type CatalogItem = components['schemas']['CatalogItem'];
 export type CategoryCreate = components['schemas']['CategoryCreate'];
@@ -3564,9 +3693,11 @@ export type ExecutionView = components['schemas']['ExecutionView'];
 export type Guide = components['schemas']['Guide'];
 export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
+export type HistoryTool = components['schemas']['HistoryTool'];
 export type IsolationView = components['schemas']['IsolationView'];
 export type Issued = components['schemas']['Issued'];
 export type KeyStatus = components['schemas']['KeyStatus'];
+export type LatestRun = components['schemas']['LatestRun'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
@@ -3621,6 +3752,8 @@ export type RoundView = components['schemas']['RoundView'];
 export type RoundViewCase = components['schemas']['RoundViewCase'];
 export type RunAbortCause = components['schemas']['RunAbortCause'];
 export type RunDetail = components['schemas']['RunDetail'];
+export type RunHistory = components['schemas']['RunHistory'];
+export type RunHistoryItem = components['schemas']['RunHistoryItem'];
 export type RunProfiles = components['schemas']['RunProfiles'];
 export type RunStatus = components['schemas']['RunStatus'];
 export type SavedProfile = components['schemas']['SavedProfile'];
@@ -8499,6 +8632,143 @@ export interface operations {
             };
             /** @description 콘솔 요청 오류 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_case_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseRuns"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_run_history: {
+        parameters: {
+            query?: {
+                pageAfter?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                tc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunHistory"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
