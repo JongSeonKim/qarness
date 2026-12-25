@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
+from backend.app.console.domain.inbox import WAIT_STALLED_SECONDS
 from backend.common.daemon_contract import (
     CLOCK_SKEW_SECONDS,
     FIRST_HELLO_SECONDS,
@@ -70,6 +71,7 @@ type ViewBasis = Literal[
     'capacity_observed_at',
     'first_hello_pending_since',
     'credential_expires_at',
+    'connection_lost_at',
 ]
 # What the owner's runs have to be told of: another connection, or the same one through a new session.
 type LinkShift = Literal['connection', 'session']
@@ -81,6 +83,7 @@ _DUE_AFTER: Mapping[ViewBasis, tuple[int, ...]] = {
     'capacity_observed_at': (READINESS_MAX_AGE_SECONDS,),
     'first_hello_pending_since': (FIRST_HELLO_SECONDS,),
     'credential_expires_at': (0,),
+    'connection_lost_at': (WAIT_STALLED_SECONDS,),
 }
 WEB_PROVIDERS: Mapping[WebProvider, str] = {'codex': 'codex', 'claude': 'claude_code'}
 ROLES_BY_KIND: Mapping[str, tuple[WebRole, ...]] = {

@@ -221,7 +221,7 @@ async def abort_run(
 
 async def kept_offers(
     db: AsyncSession, owner_id: UUID, *, before: int
-) -> Sequence[Row[UUID, int, UUID, str, UUID, UUID]]:
+) -> Sequence[Row[UUID, int, UUID, str, UUID, UUID, UUID]]:
     """Open offers of earlier generations of the PC that are not waiting to be handed over.
 
     They are those allowed to start, and those refused whose end the PC never reported.
@@ -235,11 +235,13 @@ async def kept_offers(
                 Run.status.label('run_status'),
                 Round.id.label('round_id'),
                 Round.project_id,
+                Stop.run_id.label('stop_run_id'),
             )
             .join(Assignment, Assignment.job_id == Job.id)
             .join(Run, Run.id == Job.run_id)
             .join(RoundCase, RoundCase.id == Run.case_id)
             .join(Round, Round.id == RoundCase.round_id)
+            .outerjoin(Stop, Stop.run_id == Run.id)
             .where(
                 Job.owner_id == owner_id,
                 Job.role == 'tc',

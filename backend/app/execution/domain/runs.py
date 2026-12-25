@@ -1,6 +1,7 @@
 """Which attempt a request may start."""
 
 from dataclasses import dataclass
+from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 # The statuses of a run that has not ended.
 OPEN_STATUSES = ('waiting', 'running')
@@ -10,6 +11,8 @@ OPEN_STATUSES = ('waiting', 'running')
 class Latest:
     attempt_no: int
     status: str
+    run_id: UUID
+    requester_id: UUID
 
 
 def next_attempt(latest: Latest | None, expected_attempt_no: int) -> int | None:

@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
+from backend.app.console.domain import inbox as inbox_rules
 from backend.app.console.domain import workload as workload_rules
 from backend.app.console.schema import environment as schema
+from backend.app.console.service import inbox as inbox_service
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
 from backend.app.user.service import daemon as user_daemon
@@ -327,6 +329,7 @@ async def publish_view(
     runs = []
     if shift is not None:
         runs = await execution_work.raise_link_versions(db, owner_id, unsettled_only=shift == 'session')
+    told = set(inbox)
     advanced = await user_daemon.save_view(
         db,
         owner_id,
@@ -339,6 +342,18 @@ async def publish_view(
     if changes is not None:
         runs = [*changes.runs, *runs]
         workload |= changes.work
+        told |= await inbox_service.note_runs(db, owner_id, changes.runs, now)
+    if shift == 'connection' and current.connection == 'connected':
+        told |= await inbox_service.withdraw_stalled(db, owner_id, now)
+    if (device := facts.device) is not None:
+        told |= await inbox_service.deliver_stalled(
+            db,
+            owner_id,
+            device.connection,
+            heard_at=device.last_seen_at,
+            approved_at=facts.history[0].approved_at,
+            now=now,
+        )
     await changes_crud.record_view_changes(
         db,
         owner_id,
@@ -347,7 +362,7 @@ async def publish_view(
         workload=workload,
         rounds=[(item.project_id, item.round_id, item.version) for item in changes.rounds] if changes else [],
         runs=[(run.project_id, run.run_id, run.version) for run in runs],
-        inbox=inbox,
+        inbox=told,
     )
 
 
@@ -371,6 +386,10 @@ def _link(facts: user_daemon.EnvironmentFacts) -> judgement.Link:
 def _view_due(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> datetime | None:
     bases: list[tuple[judgement.ViewBasis, datetime | None]] = []
     device = facts.device
+    if device is not None:
+        # Waiting work is told of even after the registration ended.
+        lost_at = inbox_rules.connection_lost_at(heard_at=device.last_seen_at, approved_at=facts.history[0].approved_at)
+        bases.append(('connection_lost_at', lost_at))
     # Nothing the PC of an ended registration reported is shown any more.
     if device is not None and device.connection != 'disconnected':
         bases += [

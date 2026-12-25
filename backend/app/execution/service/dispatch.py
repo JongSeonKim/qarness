@@ -63,14 +63,28 @@ class Unstarted:
 
 
 @dataclass(frozen=True, slots=True)
+class Ending:
+    """Why a run ended without a verdict, for whoever is told of it."""
+
+    requester_id: UUID
+    cause: str
+    stop_requested: bool = False
+    round_finalized: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class RunChange:
-    """A run whose screen reads differently although its status did not change."""
+    """A run whose screen reads differently."""
 
     project_id: UUID
     run_id: UUID
     version: int
     # The PC had reported holding the offer that was taken back.
     unreserved: bool = False
+    # Set when this change ended the run without a verdict.
+    ended: Ending | None = None
+    # The run was waiting for a PC before this change and no longer is.
+    left_waiting: bool = False
 
 
 def work_of(changes: Sequence[RunChange]) -> set[WorkChange]:

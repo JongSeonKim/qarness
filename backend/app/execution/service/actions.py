@@ -114,7 +114,7 @@ async def cancel_waiting(
         await dispatch_crud.release_occupancy(db, job.id, assignment.no, now)
     # Without an offer nothing is released, but what waited behind this work may now be given.
     queue_changes_crud.note(db, found.requester_id)
-    ended = Ended(job.id, run.id, found.round_id, found.project_id)
+    ended = Ended(job.id, run.id, found.round_id, found.project_id, waiting=True)
     changes = await end_runs(db, found.requester_id, [ended], cause='waiting_cancelled', now=now, actor_id=actor_id)
     return CancelResult(run_id=run.id, ended_at=now, changes=changes, notice=_notice(found, assignment))
 

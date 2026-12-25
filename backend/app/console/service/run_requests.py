@@ -21,7 +21,7 @@ from backend.app.console.schema.rounds import (
     StoredBatch,
 )
 from backend.app.console.schema.runs import ProfileSnapshot, RunProfiles
-from backend.app.console.service import environment, project_access, task_wake
+from backend.app.console.service import environment, inbox, project_access, task_wake
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import replay
 from backend.app.user.service import accounts, sessions
@@ -234,8 +234,13 @@ async def _settle(
         else:
             await rounds.update_round(db, project_id, row, owner, now)
             await replay.finish_item(db, item.item_id, accepted.result)
+            told: set[UUID] = set()
+            if (replaced := accepted.replaced) is not None and replaced.status == 'aborted':
+                told = await inbox.resolve_failure(
+                    db, project_id, requester_id=replaced.requester_id, run_id=replaced.run_id, now=now
+                )
             await changes_crud.record_run_added(
-                db, project_id, round_id, row.version + 1, accepted.run_id, now, requester_id=owner
+                db, project_id, round_id, row.version + 1, accepted.run_id, now, requester_id=owner, inbox=told
             )
         settled = await replay.read_item(db, item.item_id)
         woken = await task_wake.targets(db)
@@ -252,6 +257,8 @@ def _refusal(code: str) -> dict[str, object]:
 class _Accepted:
     run_id: UUID
     result: dict[str, object]
+    # The latest attempt the new one comes after, if the case was run before.
+    replaced: runs.Latest | None
 
 
 async def _accept(
@@ -272,7 +279,8 @@ async def _accept(
         return 'SUT_ACCOUNT_UNSUPPORTED'
     case_id = await runs.lock_case(db, project_id, row.round_id, item.tc_id)
     assert case_id is not None  # A recorded item names a case of this round, and cases are not removed.
-    attempt_no = runs.next_attempt(await runs.lock_latest(db, case_id), sent.expected_attempt_no)
+    latest = await runs.lock_latest(db, case_id)
+    attempt_no = runs.next_attempt(latest, sent.expected_attempt_no)
     if attempt_no is None:
         return 'ATTEMPT_CHANGED'
     facts = await user_daemon.read_environment_facts(db, owner, now=now)
@@ -316,7 +324,8 @@ async def _accept(
         ),
         now=now,
     )
-    return _Accepted(run_id, {'state': 'accepted', 'runId': str(run_id), 'attemptNo': attempt_no, 'profiles': stored})
+    result = {'state': 'accepted', 'runId': str(run_id), 'attemptNo': attempt_no, 'profiles': stored}
+    return _Accepted(run_id, result, latest)
 
 
 def _with_effort(

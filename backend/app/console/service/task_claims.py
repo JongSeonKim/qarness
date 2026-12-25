@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
-from backend.app.console.service import environment
+from backend.app.console.service import environment, inbox
 from backend.app.execution.service import dispatch, launches
 from backend.app.execution.service.dispatch import Offer as Offer
 from backend.app.user.service import accounts, sessions
@@ -102,13 +102,14 @@ async def signal_runs(db: AsyncSession, owner_id: UUID, changes: list[dispatch.R
 async def signal(db: AsyncSession, owner_id: UUID, changes: launches.Changes, now: datetime) -> None:
     """Record one signal for each round and run whose screen changed, and one for the owner's work.
 
-    No business row is locked after this. One call signals everything a transaction changed, so that stream heads are
-    taken in one order.
+    The inbox items these changes cause are written first, and no business row is locked after them. One call signals
+    everything a transaction changed, so that stream heads are taken in one order.
     """
+    told = await inbox.note_runs(db, owner_id, changes.runs, now)
     await changes_crud.record_changes(
         db,
         [(change.project_id, change.round_id, change.version) for change in changes.rounds],
-        set(),
+        told,
         now,
         runs=[(change.project_id, change.run_id, change.version) for change in changes.runs],
         work={owner_id: changes.work},

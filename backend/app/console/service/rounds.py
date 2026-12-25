@@ -23,6 +23,7 @@ from backend.app.console.schema.rounds import (
     RoundOption,
     RoundOptions,
     RoundQuery,
+    RoundSummary,
     RoundView,
     RoundViewCase,
     StoredCreation,
@@ -30,7 +31,7 @@ from backend.app.console.schema.rounds import (
     WaitingCancelled,
 )
 from backend.app.console.schema.runs import Cleanup, StopView
-from backend.app.console.service import project_access, run_requests, run_view
+from backend.app.console.service import inbox, project_access, run_requests, run_view
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
 from backend.app.user.service import accounts, sessions
@@ -42,6 +43,11 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.database import AsyncSession
+
+
+# How many rounds the home screen chooses: the newest of all and the newest still open.
+_RECENT_ROUNDS = 3
+_OPEN_ROUNDS = 2
 
 
 async def _require_choosable(db: AsyncSession, owner: UUID, profile_id: UUID) -> None:
@@ -81,9 +87,67 @@ async def options(db: AsyncSession, actor: sessions.Principal, project_id: UUID)
     )
 
 
+def _round_view(
+    row: rounds.Summary, emails: dict[UUID, str], counted: tuple[runs.RoundPhase, RoundSummary]
+) -> RoundView:
+    phase, summary = counted
+    return RoundView(
+        round_id=row.round_id,
+        round_no=row.round_no,
+        name=row.name,
+        sut_version=row.sut_version,
+        sut_urls=row.sut_urls,
+        created_by_email=emails[row.created_by],
+        assignees=_team(emails, row.assignee_ids),
+        assignee_version=row.assignee_version,
+        tc_count=row.tc_count,
+        created_at=row.created_at,
+        last_activity_at=row.last_activity_at,
+        phase=phase,
+        version=row.version,
+        summary=summary,
+    )
+
+
+async def _position(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> stream_rules.Cursor:
+    """Where the streams stand in the snapshot the response was read from."""
+    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', actor.account.id)])
+    return stream_rules.Cursor(
+        actor.account.id, project_id, heads['project', project_id], heads['self', actor.account.id]
+    )
+
+
+async def _home(db: AsyncSession, actor: sessions.Principal, project_id: UUID, *, writable: bool) -> ExecutionView:
+    """The fixed home screen: the inbox, the newest rounds and the newest rounds still open.
+
+    The two sets of rounds are chosen apart, so that old open rounds are not hidden behind ended ones.
+    """
+    now = user_daemon.now_utc()
+    recent = await rounds.recent_ids(db, project_id, _RECENT_ROUNDS)
+    unfinished, open_count = await rounds.in_progress_ids(db, project_id, _OPEN_ROUNDS)
+    rows = await rounds.read(db, project_id, '', None, ids={*recent, *unfinished})
+    counted = await run_view.summaries(db, {row.round_id: row.phase == 'finalized' for row in rows}, now=now)
+    emails = await accounts.account_emails(db, [user for row in rows for user in [row.created_by, *row.assignee_ids]])
+    received = await inbox.summary(db, actor.account.id, project_id)
+    position = await _position(db, actor, project_id)
+    return ExecutionView(
+        can_write_rounds=writable,
+        screen='S3',
+        cursor=stream_rules.encode(position),
+        project_seq=position.project_seq,
+        self_seq=position.self_seq,
+        rounds=[_round_view(row, emails, counted[row.round_id]) for row in rows],
+        as_of=now,
+        inbox=received,
+        open_round_count=open_count,
+    )
+
+
 async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, query: RoundQuery) -> ExecutionView:
     writable = await project_access.require_qa(db, actor)
     await project_access.project_for(db, actor, project_id)
+    if query.screen == 'S3':
+        return await _home(db, actor, project_id, writable=writable)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id)
     # One moment for the whole response, so that the counts and the attempts read every PC the same way.
     now = user_daemon.now_utc()
@@ -98,25 +162,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     emails = await accounts.account_emails(
         db, requesters + [user for row in rows for user in [row.created_by, *row.assignee_ids]]
     )
-    items = [
-        RoundView(
-            round_id=row.round_id,
-            round_no=row.round_no,
-            name=row.name,
-            sut_version=row.sut_version,
-            sut_urls=row.sut_urls,
-            created_by_email=emails[row.created_by],
-            assignees=_team(emails, row.assignee_ids),
-            assignee_version=row.assignee_version,
-            tc_count=row.tc_count,
-            created_at=row.created_at,
-            last_activity_at=row.last_activity_at,
-            phase=counted[row.round_id][0],
-            version=row.version,
-            summary=counted[row.round_id][1],
-        )
-        for row in rows
-    ]
+    items = [_round_view(row, emails, counted[row.round_id]) for row in rows]
     detail = None
     if query.round_id:
         reason = await audit.replacement(db, project_id, query.round_id, items[0].assignee_version)
@@ -130,10 +176,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         ]
         items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, query.round_id, actor.account.id))
         items[0].account_targets = rows[0].account_targets
-    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', actor.account.id)])
-    position = stream_rules.Cursor(
-        actor.account.id, project_id, heads['project', project_id], heads['self', actor.account.id]
-    )
+    position = await _position(db, actor, project_id)
     shown = ExecutionView(
         can_write_rounds=writable,
         screen=query.screen,

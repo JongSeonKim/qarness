@@ -204,12 +204,17 @@ async def record_run_added(
     now: datetime,
     *,
     requester_id: UUID,
+    inbox: Collection[UUID] = (),
 ) -> None:
-    """Signal one new attempt: the run at its first version, the round it changed and the requester's new work."""
+    """Signal one new attempt: the run at its first version, the round it changed and the requester's new work.
+
+    ``inbox`` holds whose received work the attempt resolved.
+    """
     entries = [
         _Entry('project', project_id, 'run.changed', run_id, 1),
         _Entry('project', project_id, 'round.changed', round_id, round_version),
         *_workload_entries({requester_id: {'membership'}}),
+        *(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(inbox)),
     ]
     await _record(db, entries, now)
 
