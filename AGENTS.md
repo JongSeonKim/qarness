@@ -71,8 +71,8 @@
 
 | 환경 | Compose 프로젝트 | 호스트 포트 |
 | --- | --- | --- |
-| 새 로컬 스택 | `qarness-web-local` | API 59010, DB 59011, S3 59012 |
-| 새 테스트 스택 | `qarness-web-ci` | DB 59432, S3 59333 |
+| 로컬 스택 | `qarness-web-local` | API 59010, DB 59011, S3 59012 |
+| 테스트 스택 | `qarness-web-ci` | DB 59432, S3 59333 |
 
 ## 브랜치와 커밋
 

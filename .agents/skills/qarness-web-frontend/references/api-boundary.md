@@ -7,7 +7,9 @@ errors. Read the route contract and OpenAPI for credentials, headers and
 payloads. Keep credentials and one-time keys out of URLs, persistent storage
 and shared caches.
 
-Change the owning contract and backend schema first, regenerate
+Owning contracts live in the read-only planning repository. When one needs to
+change, report it as [AGENTS.md](../../../../AGENTS.md#요구사항) describes.
+Once the contract is settled, change the backend schema first, regenerate
 `frontend/src/api/schema.gen.ts` with `pnpm --dir frontend gen:api`, and update
 callers and fixed test responses. Check in CI that the generated types match
 server OpenAPI. Never edit or widen generated types by hand.
