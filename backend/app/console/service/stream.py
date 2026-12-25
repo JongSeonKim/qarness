@@ -80,10 +80,6 @@ class _Read:
     live: dict[UUID, sessions.LiveSession]
 
 
-def _reset(reason: wire.ResetReason) -> wire.Message:
-    return wire.Message('reset', wire.Reset(reason=reason))
-
-
 class Stream:
     """One connection: what it still has to send and how far it has been fed."""
 
@@ -156,7 +152,7 @@ class Stream:
         """Drop what is waiting and end after telling the client to read everything again."""
         self._pending.clear()
         self._replay.clear()
-        self._last = _reset(reason)
+        self._last = wire.Message('reset', wire.Reset(reason=reason))
         self._end()
 
     def close(self) -> None:
