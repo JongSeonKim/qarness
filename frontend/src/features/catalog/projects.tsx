@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
+import { AccountError, isSessionExpired, noteUnsent } from '@/api/accounts'
 import {
   catalogError,
   createProject,
@@ -257,11 +257,14 @@ export function NewProject({ userId }: { userId: string }) {
     onSuccess: async (id) => {
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
+    onError: (error) => noteUnsent(error, created === null ? 'create' : 'save'),
     onSettled: () => {
       submitting.current = false
     },
   })
   const pending = action.isPending
+  // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
+  const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
   const refusal = refusalNotice(access.error)
   const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
@@ -336,10 +339,10 @@ export function NewProject({ userId }: { userId: string }) {
                 </label>
               </div>
             </fieldset>
-            {action.isError && (
+            {action.isError && (created !== null || failure !== '') && (
               <p role="alert">
                 {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
-                {catalogError(action.error)}
+                {failure}
               </p>
             )}
             <div className="flex items-center gap-3">
@@ -440,6 +443,7 @@ function Targets({
       setConflict(null)
     },
     onError: (error, body) => {
+      if (noteUnsent(error, 'save')) return
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       if (!mounted.current) return
@@ -671,7 +675,9 @@ function Targets({
           테스트 대상 저장
         </Button>
       </div>
-      {action.isError && !staleError && <p role="alert">{catalogError(action.error)}</p>}
+      {action.isError && !staleError && !isSessionExpired(action.error) && (
+        <p role="alert">{catalogError(action.error)}</p>
+      )}
       {action.isSuccess && !conflictLocked && <p role="status">테스트 대상을 저장했습니다.</p>}
     </form>
   )
@@ -721,6 +727,7 @@ export function ProjectEditor({
       void client.invalidateQueries({ queryKey: detailKey })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
+    onError: (error) => noteUnsent(error, 'save'),
   })
   const failed = query.isError
   const fatal = failed && denied
@@ -780,7 +787,9 @@ export function ProjectEditor({
                   </Button>
                 </div>
               </form>
-              {mutation.isError && <p role="alert">{catalogError(mutation.error)}</p>}
+              {mutation.isError && !isSessionExpired(mutation.error) && (
+                <p role="alert">{catalogError(mutation.error)}</p>
+              )}
               <dl className="rounded-lg border bg-white p-4">
                 <dt>TC 번호 앞글자</dt>
                 <dd className="font-semibold">{item.key}</dd>

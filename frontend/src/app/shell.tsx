@@ -369,7 +369,16 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
   )
 }
 
-export function Shell({ user, pathname }: { user: CurrentUser; pathname: string }) {
+export function Shell({
+  user,
+  pathname,
+  ended = false,
+}: {
+  user: CurrentUser
+  pathname: string
+  /** 세션이 끝나 화면을 덮고 다시 로그인하기를 기다린다. */
+  ended?: boolean
+}) {
   const { signOut, reload, confirmUserId } = useSession()
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
@@ -396,7 +405,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
 
   return (
     <ProjectProvider key={user.id} user={user}>
-      <LiveProvider userId={user.id}>
+      <LiveProvider userId={user.id} paused={ended}>
         <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={confirmUserId}>
           <SidebarProvider>
             <TooltipProvider>

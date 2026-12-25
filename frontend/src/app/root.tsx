@@ -1,16 +1,46 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
-import { isUnreachable, mayRestoreSession, onReadRefused, resetTabUserPage, tabUser } from '@/api/accounts'
+import {
+  isUnreachable,
+  mayRestoreSession,
+  onReadRefused,
+  onSessionKnown,
+  resetTabUserPage,
+  tabUser,
+  takeUnsent,
+  type UnsentAction,
+} from '@/api/accounts'
 import { HelpPage, HelpProvider } from '@/app/help'
-import { clearAccountCaches, useSession } from '@/app/session'
+import { clearAccountCaches, isSessionKey, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
+import { Relogin } from '@/features/accounts/relogin'
 import { SignIn } from '@/features/accounts/sign-in'
 import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
+import { returnFocus } from '@/ui/return-focus'
+
+const unsentNotices: Record<UnsentAction, string> = {
+  save: '저장하지 못했습니다. 다시 시도하세요.',
+  create: '만들지 못했습니다. 다시 시도하세요.',
+}
+
+/** 덮은 화면 밖에서 마지막으로 초점을 받은 자리다. 저장하며 잠긴 칸은 초점을 잃으므로 받을 때마다 기억한다. */
+function useLastFocused() {
+  const last = useRef<HTMLElement>(null)
+  useEffect(() => {
+    function remember({ target }: FocusEvent) {
+      if (target instanceof HTMLElement && !target.closest('[data-relogin]')) last.current = target
+    }
+    document.addEventListener('focusin', remember)
+    return () => document.removeEventListener('focusin', remember)
+  }, [])
+  return last
+}
 
 export function Root() {
   const client = useQueryClient()
@@ -21,7 +51,7 @@ export function Root() {
   })
   const help = path === '/settings/help'
   const skipSession = help && servedPublicHelp && !mayRestoreSession()
-  const { query: session, refresh, expire, signOut } = useSession(!skipSession)
+  const { query: session, refresh, reload, expire, resume, discard, signOut } = useSession(!skipSession)
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
   const expiredNotice = useRef<HTMLDivElement>(null)
@@ -66,13 +96,33 @@ export function Root() {
   const keepScreen = session.data?.state === 'full' && isUnreachable(session.error)
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
   // 세션의 계정이 이 탭의 계정과 다르면 비공개 화면을 열지 않는다.
-  const user = current?.state === 'full' && tabUser() === current.user.id ? current.user : null
-  const otherAccount = current?.state === 'full' && !user
+  const ended = current?.state === 'full' && current.ended === true
+  const user = current?.state === 'full' && (ended || tabUser() === current.user.id) ? current.user : null
 
   // 이전 계정의 화면이 내려간 뒤에 지운다. 화면이 떠 있을 때 지우면 그 화면이 다시 읽는다.
+  const screenGone = current !== undefined && !user
   useEffect(() => {
-    if (otherAccount) clearAccountCaches(client)
-  }, [client, otherAccount])
+    if (screenGone) clearAccountCaches(client)
+  }, [client, screenGone])
+
+  const lastFocused = useLastFocused()
+  const resumed = !!user && !ended
+  useEffect(() => {
+    if (!ended) return
+    // 다른 탭에서 로그인하면 누구인지 읽는다. 같은 계정이면 이어 쓰고, 다른 계정이면 입력을 버린다.
+    return onSessionKnown(() => void reload())
+  }, [ended, reload])
+  const covered = useRef(false)
+  useEffect(() => {
+    if (covered.current && resumed) {
+      returnFocus(lastFocused.current)
+      const unsent = takeUnsent()
+      if (unsent) toast(unsentNotices[unsent])
+      // 그사이 권한이 사라졌을 수 있어 열린 화면을 모두 다시 읽는다.
+      void client.invalidateQueries({ predicate: ({ queryKey }) => !isSessionKey(queryKey) }, { cancelRefetch: false })
+    }
+    covered.current = ended
+  }, [client, ended, lastFocused, resumed])
 
   if (help) {
     if (user) {
@@ -143,5 +193,10 @@ export function Root() {
   if (!user) return <SignIn refresh={refresh} />
   if (path === '/daemon/connect' || path === '/daemon/connect/') return <Outlet />
 
-  return <Shell user={user} pathname={path} />
+  return (
+    <>
+      <Shell user={user} pathname={path} ended={ended} />
+      {ended && <Relogin email={user.email} onSignedIn={() => resume(user.id)} onSwitch={() => void discard()} />}
+    </>
+  )
 }
