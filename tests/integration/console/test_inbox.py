@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,12 +11,14 @@ import pytest
 from sqlalchemy import event, insert, select
 
 from backend.app.console.crud import changes as changes_crud
+from backend.app.console.domain import inbox as inbox_rules
 from backend.app.console.model.inbox import InboxItem, InboxState
 from backend.app.console.service import environment as console_environment
 from backend.app.console.service import inbox as console_inbox
 from backend.app.execution.model import rounds as round_model
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round, RoundAssignee
+from backend.app.execution.service import runs as execution_runs
 from backend.app.execution.service.dispatch import Ending, RunChange
 from backend.app.user.model import AccountProject
 from tests.support.console_accounts import assert_contract_error, issue_session_headers
@@ -75,6 +77,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+    from backend.app.console.domain.environment import Connection
     from tests.support.daemon_person import Person
 
 pytestmark = pytest.mark.integration
@@ -643,6 +646,57 @@ async def test_reconnecting_takes_the_stalled_wait_back(person: Person, project:
     [(_, _, _, _, withdrawn)] = await stored_items(isolated_db)
     assert withdrawn is True
     assert await inbox_signals(isolated_db) == [*signals, person.owner_id]
+
+
+@pytest.mark.parametrize(
+    ('connection', 'heard', 'approved', 'waiting', 'opened', 'made', 'withdrawn'), HOME_INBOX['wait_stalled_items']
+)
+async def test_the_stalled_wait_table(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    connection: str,
+    heard: int | None,
+    approved: int,
+    waiting: dict[str, int],
+    opened: list[str],
+    made: list[str],
+    withdrawn: list[str],
+) -> None:
+    """Judge who is to be told after ten minutes, and take back what a reconnection or an emptied queue ends."""
+    other = await in_another_project(person, await build_world(person, project))
+    projects = {'p': project, 'q': other.project_id}
+    items = {key: await store_item(isolated_db, person, projects[key], 'wait_stalled', projects[key]) for key in opened}
+    queued = {
+        projects[key]: execution_runs.Waiting(run_id=uuid4(), count=count) for key, count in waiting.items() if count
+    }
+
+    async def stored_queue(*_args: object) -> dict[UUID, execution_runs.Waiting]:  # ruff:ignore[unused-async]
+        return queued
+
+    monkeypatch.setattr(execution_runs, 'waiting_by_project', stored_queue)
+    now = person.clock[0]
+
+    due = inbox_rules.stalled_wait_due(
+        cast('Connection', connection),
+        heard_at=None if heard is None else now - timedelta(seconds=heard),
+        approved_at=now - timedelta(seconds=approved),
+        now=now,
+    )
+    async with isolated_db.begin() as db:
+        if connection == 'connected':
+            await console_inbox.withdraw_stalled(db, person.owner_id, now)
+        else:
+            left = [RunChange(projects[key], uuid4(), 2, left_waiting=True) for key in opened]
+            await console_inbox.note_runs(db, person.owner_id, left, now)
+
+    # An open item of a project is not made twice.
+    assert sorted(key for key, count in waiting.items() if due and count and key not in opened) == made
+    async with isolated_db() as db:
+        found = [key for key, item in items.items() if (await db.get_one(InboxItem, item)).withdrawn_at]
+    assert found == withdrawn
 
 
 @contextmanager

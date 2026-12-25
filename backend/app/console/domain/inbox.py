@@ -1,6 +1,14 @@
 """What is delivered to a person's inbox and what the person may change of it."""
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from backend.app.console.domain.environment import Connection
+
+# How long a PC has to be lost before the owner of waiting work is told. A restart or a short sleep is not told.
+WAIT_STALLED_SECONDS = 600
 
 type Kind = Literal['judgment', 'proposal', 'execution_failed', 'review_failed', 'wait_stalled', 'notice']
 type Tab = Literal['inbox', 'snoozed', 'done']
@@ -30,6 +38,16 @@ _FAILURES = frozenset({
 def makes_failed_item(cause: str, *, stop_requested: bool, round_finalized: bool) -> bool:
     """Whether the requester is told to run the TC again."""
     return cause in _FAILURES and not (stop_requested or round_finalized)
+
+
+def stalled_wait_due(
+    connection: Connection, *, heard_at: datetime | None, approved_at: datetime, now: datetime
+) -> bool:
+    """Whether work waiting for the PC has waited long enough to tell its owner.
+
+    The PC is lost since it was last heard, or since its approval while it has never been heard.
+    """
+    return connection != 'connected' and (now - (heard_at or approved_at)).total_seconds() >= WAIT_STALLED_SECONDS
 
 
 def judge_change(kind: Kind, *, field: Field, wanted: bool, resolved: bool, held: bool) -> ChangeAnswer:
