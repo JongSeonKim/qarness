@@ -328,11 +328,15 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
 
 async def attempts_by_id(db: AsyncSession, run_ids: Collection[UUID]) -> dict[UUID, Attempt]:
     """The same view of runs picked from any rounds the caller may read."""
+    if not run_ids:
+        return {}
     return {row.run_id: _attempt(row) for row in await runs_crud.runs_by_id(db, run_ids, results.STEPS_DONE)}
 
 
 async def observations(db: AsyncSession, job_ids: Collection[UUID]) -> dict[UUID, tuple[Observation, ...]]:
     """What each job's launch was observed to run with; a job without an observation is left out."""
+    if not job_ids:
+        return {}
     return {
         seen.job_id: (
             Observation(
