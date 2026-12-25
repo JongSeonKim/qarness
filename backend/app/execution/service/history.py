@@ -1,7 +1,7 @@
 """The runs of each TC over every round of a project, the last accepted first.
 
-The caller has checked who may read the project. What a run froze comes from its snapshot, so editing the TC or a Tool
-changes nothing here.
+The caller has checked who may read the project. What a run froze comes from its snapshot and the profile kept when it
+was accepted, so editing the TC, a Tool or the profile changes nothing here.
 """
 
 from dataclasses import dataclass
@@ -49,6 +49,7 @@ class Entry:
     round_name: str | None
     tc_revision: int
     tools: tuple[FrozenTool, ...]
+    requested_model: str
     observations: tuple[runs.Observation, ...]
 
     @property
@@ -78,6 +79,7 @@ async def read(db: AsyncSession, project_id: UUID, tc_id: UUID, *, after: Positi
                 FrozenTool(cast('UUID', tool['id']), str(tool['name']), cast('int', tool['revision']))
                 for tool in row.tools
             ),
+            requested_model=row.requested_model,
             # A run still waiting for its files already has what was observed, and shows it once it has ended.
             observations=observed.get(row.job_id, ()) if row.ended_at is not None else (),
         )

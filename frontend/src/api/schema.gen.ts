@@ -3041,6 +3041,8 @@ export interface components {
             tcRevision: number;
             /** Tools */
             tools: components["schemas"]["HistoryTool"][];
+            /** Requestedmodel */
+            requestedModel: string;
             /**
              * Requestedat
              * Format: date-time
