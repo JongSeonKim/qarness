@@ -574,6 +574,7 @@ function Toolbar({
   const id = useId()
   // 연결만 끊긴 버튼은 누를 수 없어도 초점은 받는다.
   const off = disabled && !offlineBlocked
+  const pending = !!status || !!recheck
   // 확인 창은 닫히며 「실행」에 초점을 돌려주는데, 접수 결과는 그 뒤에 도착할 수 있다.
   useLayoutEffect(() => {
     if (off && document.activeElement === trigger.current) fallback.current?.focus()
@@ -604,25 +605,30 @@ function Toolbar({
           선택 해제
         </Button>
       </div>
-      {/* 목록이 좁아 버튼 옆에 읽을 만한 폭이 없으면 아래 줄에서 전체 폭을 쓴다. */}
-      {reason && (
-        <p
-          id={id}
-          role="status"
-          className="text-muted-foreground col-[1/-1] row-[2] min-w-0 text-xs leading-4 @min-[34rem]:col-[4] @min-[34rem]:row-[1] @min-[34rem]:mr-2 @min-[34rem]:min-w-44 [&_a]:text-xs [&_a]:leading-4"
-        >
-          <Reason text={reason.text + suffix} link={reason.link} />
-        </p>
-      )}
-      {/* 낭독 영역은 비어 있어도 남기되 줄을 차지하지 않는다. */}
+      {/* 이유와 접수 결과는 함께 나올 수 있어 한 상자에 둔다. 목록이 좁아 버튼 옆에 읽을 만한 폭이 없으면
+          아래 줄에서 전체 폭을 쓴다. 낭독 영역은 비어 있어도 남기되 줄을 차지하지 않는다.
+          기준 폭은 상자의 최소 폭에 더해 보이는 목록 제목까지 한 줄에 들어가는 값이다. */}
       <div
         className={
-          status || recheck
-            ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[41rem]:col-[4] @min-[41rem]:row-[1] @min-[41rem]:mr-2 @min-[41rem]:min-w-72'
-            : 'sr-only'
+          pending
+            ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[45rem]:col-[4] @min-[45rem]:row-[1] @min-[45rem]:mr-2 @min-[45rem]:min-w-72'
+            : reason
+              ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[38rem]:col-[4] @min-[38rem]:row-[1] @min-[38rem]:mr-2 @min-[38rem]:min-w-44'
+              : 'sr-only'
         }
       >
-        <PendingResult status={status} recheck={recheck} offline={offline} />
+        {reason && (
+          <p
+            id={id}
+            role="status"
+            className="text-muted-foreground min-w-0 flex-[1_1_11rem] text-xs leading-4 [&_a]:text-xs [&_a]:leading-4"
+          >
+            <Reason text={reason.text + suffix} link={reason.link} />
+          </p>
+        )}
+        <div className={pending ? 'flex min-w-0 flex-wrap items-center gap-2' : 'sr-only'}>
+          <PendingResult status={status} recheck={recheck} offline={offline} />
+        </div>
       </div>
     </>
   )
