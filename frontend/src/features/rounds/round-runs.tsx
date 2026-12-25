@@ -321,17 +321,24 @@ export function RoundRuns({
       aria-label="회차 TC"
       className="bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto"
     >
-      <header className="flex flex-col gap-2 border-b px-4 py-2">
-        {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다. */}
-        <div className="flex min-h-9 items-center justify-between gap-2">
-          <ViewToggle
-            view={viewMode}
-            change={(next) => {
-              setViewMode(next)
-              storeView(user, next)
-            }}
-          />
-          <h2 ref={heading} tabIndex={-1} className="sr-only mr-auto text-sm leading-5 font-semibold focus:not-sr-only">
+      <header className="@container flex flex-col gap-2 border-b px-4 py-2">
+        {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다.
+            열은 보기 전환, 목록 제목, 선택 버튼, 이유·접수 결과, 「TC 추가」다. */}
+        <div className="grid min-h-9 grid-cols-[auto_auto_auto_1fr_auto] items-center gap-y-1">
+          <div className="col-[1] row-[1] mr-2">
+            <ViewToggle
+              view={viewMode}
+              change={(next) => {
+                setViewMode(next)
+                storeView(user, next)
+              }}
+            />
+          </div>
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="sr-only col-[2] row-[1] text-sm leading-5 font-semibold focus:not-sr-only focus:mr-2!"
+          >
             TC 목록
           </h2>
           {barShown && (
@@ -354,7 +361,7 @@ export function RoundRuns({
               }}
             />
           )}
-          {add}
+          <div className="col-[5] row-[1] flex min-w-0 justify-end">{add}</div>
         </div>
         <RoundSummaryLines row={row} grid={viewMode === 'grid'} />
       </header>
@@ -368,6 +375,7 @@ export function RoundRuns({
       >
         {cases.length && viewMode === 'grid' ? (
           <RunGrid
+            heading={heading}
             no={row.roundNo}
             cases={cases}
             selected={selected}
@@ -382,6 +390,7 @@ export function RoundRuns({
           />
         ) : cases.length ? (
           <RunTable
+            heading={heading}
             no={row.roundNo}
             cases={cases}
             selected={selected}
@@ -577,34 +586,44 @@ function Toolbar({
     }
   }, [trigger, fallback])
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-      <strong className="whitespace-nowrap">{count}개 선택</strong>
-      <Button
-        type="button"
-        variant="outline"
-        ref={trigger}
-        disabled={off}
-        aria-describedby={reason ? id : describedBy}
-        onClick={execute}
-        {...(offlineBlocked ? offlineButton('outline') : undefined)}
-      >
-        실행
-      </Button>
-      <Button type="button" variant="ghost" onClick={clear}>
-        선택 해제
-      </Button>
+    <>
+      <div className="col-[3] row-[1] mr-2 flex items-center gap-2 text-sm">
+        <strong className="whitespace-nowrap">{count}개 선택</strong>
+        <Button
+          type="button"
+          variant="outline"
+          ref={trigger}
+          disabled={off}
+          aria-describedby={reason ? id : describedBy}
+          onClick={execute}
+          {...(offlineBlocked ? offlineButton('outline') : undefined)}
+        >
+          실행
+        </Button>
+        <Button type="button" variant="ghost" onClick={clear}>
+          선택 해제
+        </Button>
+      </div>
+      {/* 목록이 좁아 버튼 옆에 읽을 만한 폭이 없으면 아래 줄에서 전체 폭을 쓴다. */}
       {reason && (
         <p
           id={id}
           role="status"
-          className="text-muted-foreground min-w-0 flex-1 text-xs leading-4 [&_a]:text-xs [&_a]:leading-4"
+          className="text-muted-foreground col-[1/-1] row-[2] min-w-0 text-xs leading-4 @min-[34rem]:col-[4] @min-[34rem]:row-[1] @min-[34rem]:mr-2 @min-[34rem]:min-w-44 [&_a]:text-xs [&_a]:leading-4"
         >
           <Reason text={reason.text + suffix} link={reason.link} />
         </p>
       )}
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {/* 낭독 영역은 비어 있어도 남기되 줄을 차지하지 않는다. */}
+      <div
+        className={
+          status || recheck
+            ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[41rem]:col-[4] @min-[41rem]:row-[1] @min-[41rem]:mr-2 @min-[41rem]:min-w-72'
+            : 'sr-only'
+        }
+      >
         <PendingResult status={status} recheck={recheck} offline={offline} />
       </div>
-    </div>
+    </>
   )
 }

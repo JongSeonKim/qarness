@@ -31,6 +31,7 @@ export function RunTable({
   select,
   opened,
   links,
+  heading,
 }: {
   no: number
   cases: RoundViewCase[]
@@ -41,6 +42,8 @@ export function RunTable({
   opened: string | null
   /** 상세를 닫거나 접수한 뒤 초점을 둘 TC 이름이다. */
   links: RefObject<Map<string, HTMLAnchorElement>>
+  /** 전체 선택이 꺼지며 초점을 맡기는 목록 제목이다. */
+  heading: RefObject<HTMLElement | null>
 }) {
   const navigate = useNavigate()
   return (
@@ -49,7 +52,7 @@ export function RunTable({
         <TableRow>
           <TableHead className={`bg-card sticky top-0 left-0 z-[3] ${columnLine} ${headLine}`}>
             <div className="flex items-center gap-2">
-              {select && <SelectAll cases={cases} selected={selected} select={select} />}
+              {select && <SelectAll cases={cases} selected={selected} select={select} fallback={heading} />}
               TC
             </div>
           </TableHead>

@@ -510,6 +510,21 @@ test('실행할 수 있는 TC가 없으면 고른 것이 있을 때만 전체 �
   await page.input.click(selectAll())
   expect(screen.queryByText(/개 선택$/)).toBeNull()
   expect(selectAll()).toBeDisabled()
+  expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus()
+})
+
+test.each([
+  ['전체 선택에 둔 초점은 목록 제목으로 옮긴다', true],
+  ['다른 곳에 둔 초점은 그대로 둔다', false],
+])('실시간 갱신으로 실행할 수 있는 TC가 없어지면 %s', async (_, onSelectAll) => {
+  const state = serve({ row: { ...round, cases: [first] } })
+  await openRound()
+  const held = onSelectAll ? selectAll() : screen.getByRole('button', { name: '표 보기' })
+  act(() => held.focus())
+  state.row = { ...round, cases: [{ ...first, attempts: [attempt()] }] }
+  roundChanged(project.id, round.roundId)
+  await waitFor(() => expect(selectAll()).toBeDisabled())
+  expect(onSelectAll ? screen.getByRole('heading', { name: 'TC 목록' }) : held).toHaveFocus()
 })
 
 test.each([
