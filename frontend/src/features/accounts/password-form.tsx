@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, useRef, useState } from 'react'
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react'
 
 import { AccountError, changePassword } from '@/api/accounts'
 import { accountCardClass, cardTitleClass } from '@/features/accounts/account-card'
@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 import { formText, lockedButtonClass } from '@/ui/form'
-import { Input } from '@/ui/input'
+import { PasswordField } from '@/ui/password-field'
 
 const rules = '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.'
 const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower, upper; required: digit;' }
@@ -38,6 +38,18 @@ export function PasswordForm({
   const newInput = useRef<HTMLInputElement>(null)
   const confirmInput = useRef<HTMLInputElement>(null)
   const submitButton = useRef<HTMLButtonElement>(null)
+  // 보내는 동안 비활성인 칸에는 초점을 둘 수 없어 다시 열린 뒤에 옮긴다.
+  const errorTarget = useRef<HTMLInputElement | null>(null)
+  const focusedOnSubmit = useRef<Element | null>(null)
+
+  useEffect(() => {
+    if (pending) return
+    const lost = document.activeElement === document.body ? focusedOnSubmit.current : null
+    const target = errorTarget.current ?? lost
+    errorTarget.current = null
+    focusedOnSubmit.current = null
+    if (target instanceof HTMLElement) target.focus()
+  }, [pending])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -65,6 +77,7 @@ export function PasswordForm({
     if (!restricted) {
       pendingRef.current = true
     }
+    focusedOnSubmit.current = document.activeElement
     setPending(true)
     try {
       await changePassword(restricted ? { newPassword } : { newPassword, currentPassword })
@@ -94,17 +107,17 @@ export function PasswordForm({
       if (error instanceof AccountError && error.code === 'INVALID_PAYLOAD') {
         if (!restricted && Array.from(currentPassword).length > 1024) {
           setCurrentError('암호는 1,024자까지 입력할 수 있습니다.')
-          currentInput.current?.focus()
+          errorTarget.current = currentInput.current
         } else {
           setNewError('암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.')
-          newInput.current?.focus()
+          errorTarget.current = newInput.current
         }
       } else if (error instanceof AccountError && error.code === 'INVALID_CREDENTIALS') {
         if (restricted) {
           setFeedback('현재 암호가 올바르지 않습니다.')
         } else {
           setCurrentError('현재 암호가 올바르지 않습니다.')
-          currentInput.current?.focus()
+          errorTarget.current = currentInput.current
         }
       } else if (error instanceof AccountError && error.code === 'RATE_LIMITED') {
         setFeedback(`암호 확인 시도가 너무 많습니다. ${error.retryAfter}초 후 다시 시도하세요.`)
@@ -155,19 +168,17 @@ export function PasswordForm({
       <div className={restricted ? 'contents' : 'mt-1 flex flex-col gap-3'}>
         {!restricted && (
           <div className="flex flex-col gap-[5px]">
-            <label>
-              현재 암호
-              <Input
-                ref={currentInput}
-                name="current"
-                type="password"
-                autoComplete="current-password"
-                aria-invalid={currentError ? true : undefined}
-                aria-describedby={currentError ? 'current-error' : undefined}
-                required
-                onChange={currentChanged}
-              />
-            </label>
+            <PasswordField
+              ref={currentInput}
+              label="현재 암호"
+              name="current"
+              autoComplete="current-password"
+              aria-invalid={currentError ? true : undefined}
+              aria-describedby={currentError ? 'current-error' : undefined}
+              required
+              disabled={pending}
+              onChange={currentChanged}
+            />
             {currentError && (
               <p id="current-error" role="alert" className="text-destructive">
                 {currentError}
@@ -176,20 +187,18 @@ export function PasswordForm({
           </div>
         )}
         <div className={restricted ? 'grid gap-2' : 'flex flex-col gap-[5px]'}>
-          <label>
-            새 암호
-            <Input
-              ref={newInput}
-              name="new"
-              type="password"
-              autoComplete="new-password"
-              {...passwordRules}
-              aria-invalid={newError ? true : undefined}
-              aria-describedby={newError ? 'password-rules password-error' : 'password-rules'}
-              required
-              onChange={newChanged}
-            />
-          </label>
+          <PasswordField
+            ref={newInput}
+            label="새 암호"
+            name="new"
+            autoComplete="new-password"
+            {...passwordRules}
+            aria-invalid={newError ? true : undefined}
+            aria-describedby={newError ? 'password-rules password-error' : 'password-rules'}
+            required
+            disabled={pending}
+            onChange={newChanged}
+          />
           <p className="text-muted-foreground text-xs leading-4" id="password-rules">
             {rules}
           </p>
@@ -200,19 +209,17 @@ export function PasswordForm({
           )}
         </div>
         <div className={restricted ? 'grid gap-2' : 'flex flex-col gap-[5px]'}>
-          <label>
-            새 암호 확인
-            <Input
-              ref={confirmInput}
-              name="confirm"
-              type="password"
-              autoComplete="new-password"
-              required
-              aria-invalid={confirmError ? true : undefined}
-              aria-describedby={confirmError ? 'confirm-error' : undefined}
-              onChange={confirmChanged}
-            />
-          </label>
+          <PasswordField
+            ref={confirmInput}
+            label="새 암호 확인"
+            name="confirm"
+            autoComplete="new-password"
+            required
+            disabled={pending}
+            aria-invalid={confirmError ? true : undefined}
+            aria-describedby={confirmError ? 'confirm-error' : undefined}
+            onChange={confirmChanged}
+          />
           {confirmError && (
             <p id="confirm-error" role="alert" className="text-destructive">
               {confirmError}

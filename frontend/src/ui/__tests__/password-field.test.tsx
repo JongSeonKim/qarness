@@ -1,0 +1,66 @@
+import '@testing-library/jest-dom/vitest'
+
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test } from 'vitest'
+
+import { PasswordField } from '@/ui/password-field'
+
+afterEach(cleanup)
+
+function show(onSubmit: (type: string) => void = () => undefined) {
+  const view = render(
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSubmit(screen.getByLabelText<HTMLInputElement>('새 암호').type)
+      }}
+    >
+      <PasswordField label="새 암호" name="new" />
+      <PasswordField label="새 암호 확인" name="confirm" />
+      <button>저장</button>
+      <button type="reset">초기화</button>
+    </form>,
+  )
+  return { ...view, input: userEvent.setup() }
+}
+
+test('보기 버튼은 누른 칸만 보이고 다시 누르면 가리며 폼을 보내지 않는다', async () => {
+  const sent: string[] = []
+  const { input } = show((type) => sent.push(type))
+  const field = screen.getByLabelText('새 암호')
+  const other = screen.getByLabelText('새 암호 확인')
+  await input.type(field, 'abcd1234')
+
+  await input.click(screen.getByRole('button', { name: '새 암호 보기' }))
+  expect(field).toHaveAttribute('type', 'text')
+  expect(field).toHaveValue('abcd1234')
+  expect(other).toHaveAttribute('type', 'password')
+  const hide = screen.getByRole('button', { name: '새 암호 숨기기' })
+  expect(hide).toHaveFocus()
+
+  await input.click(hide)
+  expect(field).toHaveAttribute('type', 'password')
+  expect(screen.getByRole('button', { name: '새 암호 보기' })).toBeVisible()
+  expect(sent).toEqual([])
+})
+
+test.each(['버튼', 'Enter'])('%s로 보내면 보내는 처리 전에 모든 칸을 가린다', async (way) => {
+  const sent: string[] = []
+  const { input } = show((type) => sent.push(type))
+  await input.click(screen.getByRole('button', { name: '새 암호 보기' }))
+  await input.click(screen.getByRole('button', { name: '새 암호 확인 보기' }))
+
+  if (way === 'Enter') await input.type(screen.getByLabelText('새 암호 확인'), '{Enter}')
+  else await input.click(screen.getByRole('button', { name: '저장' }))
+
+  expect(sent).toEqual(['password'])
+  expect(screen.getByLabelText('새 암호 확인')).toHaveAttribute('type', 'password')
+})
+
+test('폼을 초기화하면 다시 가린다', async () => {
+  const { input } = show()
+  await input.click(screen.getByRole('button', { name: '새 암호 보기' }))
+  await input.click(screen.getByRole('button', { name: '초기화' }))
+  expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
+})
