@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.console.schema.rounds import CancelWaiting, Reason, WaitingCancelled
 from backend.app.console.schema.runs import Cleanup, StopView
-from backend.app.console.service import project_access, rounds, task_claims
+from backend.app.console.service import project_access, rounds, task_claims, task_wake
 from backend.app.execution.service import actions as execution_actions
 from backend.app.system.service import replay
 from backend.app.user.service import accounts, sessions
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.app.execution.service.launches import Changes
-    from backend.common.control_connections import CancelNotice
+    from backend.common.control_connections import CancelNotice, WakeTarget
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
@@ -36,10 +36,10 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
     operation: str,
     answers: type[Answer],
     act: Callable[[AsyncSession, UUID, datetime], Awaitable[tuple[Answer, Changes, CancelNotice | None]]],
-) -> tuple[Answer, CancelNotice | None]:
+) -> tuple[Answer, CancelNotice | None, list[WakeTarget]]:
     """Run ``act`` once for its idempotency key and keep its answer; a repeat of the request restores it.
 
-    ``act`` is given the requester whose PC the run depends on. A restored answer has nothing to tell that PC.
+    ``act`` is given the requester whose PC the run depends on. A restored answer has nothing to tell any PC.
     """
     async with request_transaction(factory) as db:
         target = await execution_actions.find_target(db, run_id)
@@ -57,7 +57,7 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
             if not isinstance(restored, WaitingCancelled | StopView | Cleanup):
                 raise ContractFailureError('REQUEST_CHANGED')
             assert isinstance(restored, answers)
-            return restored, None
+            return restored, None, []
         if target is None:
             raise ContractFailureError('NOT_FOUND')
         await project_access.project_for(db, actor, target.project_id)
@@ -67,7 +67,8 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
         answer, changes, notice = await act(db, target.requester_id, now)
         await task_claims.signal(db, changes, now)
         replay.save(db, request, round_id=target.round_id, result=answer.model_dump(mode='json', by_alias=True))
-    return answer, notice
+        woken = await task_wake.targets(db)
+    return answer, notice, woken
 
 
 async def _connection(db: AsyncSession, owner_id: UUID, now: datetime) -> str:
@@ -84,6 +85,7 @@ async def cancel(
     *,
     operation: str,
     notify: Notify,
+    wake: task_wake.Wake,
 ) -> WaitingCancelled:
     async def act(
         db: AsyncSession, _requester_id: UUID, now: datetime
@@ -99,9 +101,10 @@ async def cancel(
         )
         return answer, result.changes, result.notice
 
-    answer, notice = await _once(
+    answer, notice, woken = await _once(
         factory, identity, run_id, body, key, operation=operation, answers=WaitingCancelled, act=act
     )
+    wake(woken)
     if notice is not None:
         await notify(notice)
     return answer
@@ -129,7 +132,10 @@ async def stop(
         )
         return StopView.model_validate(result.display, from_attributes=True), result.changes, result.notice
 
-    answer, notice = await _once(factory, identity, run_id, body, key, operation=operation, answers=StopView, act=act)
+    # A stop frees nothing until the PC reports the end, so there is nobody to wake.
+    answer, notice, _ = await _once(
+        factory, identity, run_id, body, key, operation=operation, answers=StopView, act=act
+    )
     if notice is not None:
         await notify(notice)
     return answer
@@ -143,8 +149,9 @@ async def clean_up(
     key: str,
     *,
     operation: str,
+    wake: task_wake.Wake,
 ) -> Cleanup:
-    """End a running attempt whose PC cannot, without telling the PC: it learns of it when it next reconciles."""
+    """End a running attempt whose PC cannot; that PC learns of the end when it next reconciles."""
 
     async def act(db: AsyncSession, requester_id: UUID, now: datetime) -> tuple[Cleanup, Changes, None]:
         result = await execution_actions.record_cleanup(
@@ -167,7 +174,8 @@ async def clean_up(
         )
         return answer, result.changes, None
 
-    answer, _ = await _once(factory, identity, run_id, body, key, operation=operation, answers=Cleanup, act=act)
+    answer, _, woken = await _once(factory, identity, run_id, body, key, operation=operation, answers=Cleanup, act=act)
+    wake(woken)
     return answer
 
 

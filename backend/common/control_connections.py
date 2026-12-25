@@ -1,7 +1,8 @@
-"""Open PC control WebSockets and the cancel requests sent to them."""
+"""Open PC control WebSockets and what the server sends to them on its own: cancel requests and wake notices."""
 
 import asyncio
 import json
+import time
 
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -12,9 +13,11 @@ from backend.common.daemon_contract import SUPPORTED_PROTOCOL_VERSION
 from backend.common.log import log
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterable
 
 CANCEL_SEND_TIMEOUT_SECONDS = 2.0
+WAKE_SEND_TIMEOUT_SECONDS = 2.0
+WAKE_MIN_INTERVAL_SECONDS = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +30,15 @@ class CancelNotice:
     job_id: UUID
     run_id: UUID
     assignment_no: int
+
+
+@dataclass(frozen=True, slots=True)
+class WakeTarget:
+    """A PC session that negotiated being told that new work may be waiting for it."""
+
+    owner_id: UUID
+    generation: int
+    session_id: str
 
 
 class ControlConnection:
@@ -55,9 +67,21 @@ class ControlConnection:
 class ControlConnections:
     """The current control connection of each registration generation in this process."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         self._current: dict[tuple[UUID, int], ControlConnection] = {}
         self._pending: OrderedDict[str, tuple[ControlConnection, CancelNotice]] = OrderedDict()
+        self._clock = clock
+        self._sleep = sleep
+        # Per PC: the earliest time of its next wake notice, the one waiting for that time and the session it is for.
+        self._wake_after: dict[tuple[UUID, int], float] = {}
+        self._waking: dict[tuple[UUID, int], asyncio.Task[None]] = {}
+        self._wake_sessions: dict[tuple[UUID, int], str] = {}
+        self._sending: set[asyncio.Task[None]] = set()
 
     def open(
         self, *, owner_id: UUID, epoch: int, device_id: str, send: Callable[[str], Awaitable[None]]
@@ -72,6 +96,9 @@ class ControlConnections:
         key = (connection.owner_id, connection.epoch)
         if self._current.get(key) is connection:
             del self._current[key]
+            self._wake_sessions.pop(key, None)
+            if waiting := self._waking.pop(key, None):
+                waiting.cancel()
         for request_id in [request for request, (owner, _) in self._pending.items() if owner is connection]:
             self._pending.pop(request_id, None)
 
@@ -107,6 +134,51 @@ class ControlConnections:
             log.warning('Could not send tasks.cancel over the PC connection ({})', type(exc).__name__)
             return False
         return True
+
+    def wake(self, targets: Iterable[WakeTarget]) -> None:
+        """Send tasks.wake to each PC without waiting for it, at most once per interval and without retrying.
+
+        What is signalled while a notice waits for its interval to end is covered by that notice.
+        """
+        for target in targets:
+            key = (target.owner_id, target.generation)
+            connection = self._current.get(key)
+            if connection is None or connection.session_id != target.session_id:
+                continue
+            self._wake_sessions[key] = target.session_id
+            if key in self._waking:
+                continue
+            delay = max(0.0, self._wake_after.get(key, 0.0) - self._clock())
+            task = asyncio.create_task(self._send_wake(key, delay))
+            self._waking[key] = task
+            self._sending.add(task)
+            task.add_done_callback(self._sending.discard)
+
+    async def _send_wake(self, key: tuple[UUID, int], delay: float) -> None:
+        if delay:
+            await self._sleep(delay)
+        del self._waking[key]
+        session_id = self._wake_sessions.pop(key)
+        connection = self._current.get(key)
+        if connection is None or connection.session_id != session_id:
+            return
+        self._wake_after[key] = self._clock() + WAKE_MIN_INTERVAL_SECONDS
+        payload: dict[str, object] = {
+            'protocol_version': SUPPORTED_PROTOCOL_VERSION,
+            'op': 'tasks.wake',
+            'request_id': f'wake-{uuid4().hex}',
+            'device_id': connection.device_id,
+            'device_epoch': connection.epoch,
+            'session_id': session_id,
+            'body': {},
+        }
+        try:
+            await asyncio.wait_for(
+                connection.send_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':'))),
+                timeout=WAKE_SEND_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            log.warning('Could not send tasks.wake over the PC connection ({})', type(exc).__name__)
 
     def take_cancel_response(self, connection: ControlConnection, payload: dict[str, Any]) -> CancelNotice | None:
         """The notice a response frame on this connection acknowledges as received."""

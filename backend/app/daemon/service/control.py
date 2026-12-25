@@ -8,7 +8,14 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from backend.app.console.service import environment, run_actions, task_artifacts, task_claims, task_launches
+from backend.app.console.service import (
+    environment,
+    run_actions,
+    task_artifacts,
+    task_claims,
+    task_launches,
+    task_wake,
+)
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply, choose_updates
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.control import (
@@ -69,7 +76,7 @@ if TYPE_CHECKING:
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
     from backend.app.user.service.daemon import LockedControlCredential
-    from backend.common.control_connections import CancelNotice
+    from backend.common.control_connections import CancelNotice, WakeTarget
     from backend.common.recent_requests import RecentRequests
     from backend.core.evidence_uploads import EvidenceUploads
     from backend.database import AsyncSession
@@ -117,6 +124,7 @@ class _Server:
     uploads: EvidenceUploads
     upload_client: S3Client | None
     bucket: str
+    wake: task_wake.Wake
 
 
 class _FinishReadyError(Exception):
@@ -249,6 +257,11 @@ async def _handle_envelope(
     )
 
 
+async def _wake_targets(db: AsyncSession, envelope: RawControlEnvelope) -> list[WakeTarget]:
+    # A PC that is claiming is already asking for work.
+    return [] if envelope.op == 'tasks.claim' else await task_wake.targets(db)
+
+
 async def _handle_http_message(
     factory: SessionFactory,
     *,
@@ -268,7 +281,7 @@ async def _handle_http_message(
             if fault := credential.fault(now):
                 return ControlPlainError(401, fault, False)
             return ControlPlainError(400, 'invalid_request', False)
-        return await _handle_envelope(
+        outcome = await _handle_envelope(
             db,
             envelope=envelope,
             token=token,
@@ -277,6 +290,9 @@ async def _handle_http_message(
             now=now,
             server=server,
         )
+        woken = await _wake_targets(db, envelope)
+    server.wake(woken)
+    return outcome
 
 
 async def _handle_ws_message(
@@ -296,7 +312,7 @@ async def _handle_ws_message(
         credential = await user_daemon.resolve_control_credential(db, token)
         if credential is None:
             return ControlClose(1008)
-        return await _handle_envelope(
+        outcome = await _handle_envelope(
             db,
             envelope=envelope,
             token=token,
@@ -305,6 +321,9 @@ async def _handle_ws_message(
             now=now,
             server=server,
         )
+        woken = await _wake_targets(db, envelope)
+    server.wake(woken)
+    return outcome
 
 
 async def handle_message(
@@ -319,11 +338,12 @@ async def handle_message(
     uploads: EvidenceUploads,
     upload_client: S3Client | None,
     bucket: str,
+    wake: task_wake.Wake,
 ) -> ControlOutcome:
     """Apply the control processing order to one request frame or POST body."""
     now = user_daemon.now_utc()
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
-    server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, bucket)
+    server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, bucket, wake)
     # A request is remembered only with what was committed for it.
     admitted = AdmittedRequests(memory)
     ready: _FinishReadyError | None = None

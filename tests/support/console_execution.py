@@ -249,6 +249,32 @@ async def queued_world(person: Person, project: UUID, count: int = 1) -> World:
     return built
 
 
+async def other_member(person: Person, project: UUID, isolated_db: Factory) -> tuple[Person, dict[str, Any]]:
+    """Another member with a connected PC, and the profiles their run request shows."""
+    async with isolated_db.begin() as db:
+        other_id = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=other_id, project_id=project))
+    other = await with_pc(person.client, isolated_db, other_id, person.clock, token='other-token')
+    await other.connect()
+    async with isolated_db.begin() as db:
+        profile_id = await set_builtin(db, other_id, 'tc_default', 'C')
+        profile = await accounts.find_profile(db, other_id, profile_id)
+        assert profile is not None
+    return other, {'tc': {'profileId': str(profile_id), 'revision': profile.revision}, 'review': None}
+
+
+async def request_new_attempt(world: World, headers: dict[str, str], seen: dict[str, Any]) -> str:
+    """Request the second attempt of the world's first TC as whoever the headers sign in."""
+    response = await world.person.client.post(
+        f'{API}/rounds/{world.round_id}/runs',
+        json={'expectedProfiles': seen, 'items': [world.item(0, expected=1)]},
+        headers=headers | {'Idempotency-Key': str(uuid4())},
+    )
+    [item] = response.json()['items']
+    assert item['state'] == 'accepted', response.text
+    return item['runId']
+
+
 async def job_rows(isolated_db: Factory) -> list[tuple[str, str | None, int]]:
     """Each job's state, wait reason and run version, in queue order."""
     query = (

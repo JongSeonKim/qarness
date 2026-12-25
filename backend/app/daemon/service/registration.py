@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment, task_claims
+from backend.app.console.service import environment, task_claims, task_wake
 from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
@@ -86,6 +86,7 @@ async def exchange(
     ip: str,
     request_id: UUID,
     review_dispatch_enabled: bool,
+    wake: task_wake.Wake,
 ) -> IssuedToken | TokenRefused | Refusal:
     async with request_transaction(factory) as db:
         instance_id = await _instance_id(db)
@@ -120,7 +121,9 @@ async def exchange(
             await environment.publish_view(
                 db, outcome.owner_id, now=outcome.exchanged_at, review_dispatch_enabled=review_dispatch_enabled
             )
-        return outcome
+        woken = await task_wake.targets(db)
+    wake(woken)
+    return outcome
 
 
 async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> None:

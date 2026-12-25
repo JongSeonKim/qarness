@@ -1188,6 +1188,17 @@ async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> 
     )
 
 
+async def find_wake_session(db: AsyncSession, owner_id: UUID) -> tuple[int, str] | None:
+    """The generation and session of the owner's current PC, if that session negotiated wake notices."""
+    registration = await daemon_crud.read_latest_registration(db, owner_id)
+    if registration is None or registration.retired_at is not None:
+        return None
+    row = await daemon_crud.read_session(db, owner_id, registration.epoch)
+    if row is None or 'wake' not in row.capabilities:
+        return None
+    return registration.epoch, row.session_id
+
+
 async def mark_reconciled(db: AsyncSession, owner_id: UUID, epoch: int, *, now: datetime) -> None:
     """Note that the current session has compared what the PC holds."""
     row = await daemon_crud.read_session(db, owner_id, epoch, lock=True)

@@ -7,6 +7,7 @@ from backend.app.execution.crud import actions as actions_crud
 from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.crud import launches as launches_crud
+from backend.app.execution.crud import queue_changes as queue_changes_crud
 from backend.app.execution.domain import actions as action_rules
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.service import rounds
@@ -111,6 +112,8 @@ async def cancel_waiting(
         raise ContractFailureError(outcome)
     if assignment is not None:
         await dispatch_crud.release_occupancy(db, job.id, assignment.no, now)
+    # Without an offer nothing is released, but what waited behind this work may now be given.
+    queue_changes_crud.note(db, found.requester_id)
     ended = Ended(job.id, run.id, found.round_id, found.project_id)
     changes = await end_runs(db, found.requester_id, [ended], cause='waiting_cancelled', now=now, actor_id=actor_id)
     return CancelResult(run_id=run.id, ended_at=now, changes=changes, notice=_notice(found, assignment))

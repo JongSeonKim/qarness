@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment, task_claims
+from backend.app.console.service import environment, task_claims, task_wake
 from backend.app.execution.service import device_work as execution_work
 from backend.app.system.service import audit
 from backend.app.user.service import daemon as user_daemon
@@ -25,6 +25,7 @@ async def revoke(
     request_id: UUID,
     *,
     review_dispatch_enabled: bool,
+    wake: task_wake.Wake,
 ) -> None:
     """Disconnect the current PC.
 
@@ -56,3 +57,5 @@ async def revoke(
         await environment.publish_view(
             db, owner_id, now=outcome.retired_at, review_dispatch_enabled=review_dispatch_enabled
         )
+        woken = await task_wake.targets(db)
+    wake(woken)

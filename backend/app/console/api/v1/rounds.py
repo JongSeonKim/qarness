@@ -214,7 +214,13 @@ async def request_runs(
 ) -> BatchResult:
     body, key = command.body
     result = await run_requests.submit(
-        factory, command.actor.identity, round_id, body, key, operation=_operation(request, round_id=round_id)
+        factory,
+        command.actor.identity,
+        round_id,
+        body,
+        key,
+        operation=_operation(request, round_id=round_id),
+        wake=request.app.state.control_connections.wake,
     )
     if any(item.state != 'rejected' for item in result.items):
         response.status_code = 202
@@ -237,6 +243,7 @@ async def cancel_run(
         key,
         operation=_operation(request, run_id=run_id),
         notify=request.app.state.control_connections.notify_cancel,
+        wake=request.app.state.control_connections.wake,
     )
 
 
@@ -279,4 +286,5 @@ async def clean_up_run(
         body,
         key,
         operation=_operation(request, run_id=run_id),
+        wake=request.app.state.control_connections.wake,
     )

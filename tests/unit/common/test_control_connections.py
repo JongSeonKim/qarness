@@ -1,14 +1,16 @@
-"""The control WebSocket registry's cancellation notice sender."""
+"""The control WebSocket registry's senders of cancellation and wake notices."""
 
 import asyncio
 import json
+import operator
 
 from uuid import uuid4
 
 import pytest
 
 from backend.common import control_connections
-from backend.common.control_connections import CancelNotice, ControlConnections
+from backend.common.control_connections import CancelNotice, ControlConnections, WakeTarget
+from tests.support.contract_tables import WAKE
 
 pytestmark = pytest.mark.unit
 
@@ -63,3 +65,102 @@ async def test_cancel_send_gives_up_after_its_timeout_without_retrying(
     gate.set()
     await asyncio.wait_for(connection.send_text('next'), timeout=1.0)
     assert len(sent) == 2
+
+
+class _Clock:
+    """Time that passes only when the test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self._sleepers: list[tuple[float, asyncio.Future[None]]] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        woken = asyncio.get_running_loop().create_future()
+        self._sleepers.append((self.now + seconds, woken))
+        await woken
+
+    async def run_until(self, end: float, *, including: bool = True) -> None:
+        """Wake, in order, whoever is due before ``end``, and at it when ``including``."""
+        await _settle()
+        while due := [item for item in self._sleepers if item[0] < end or (including and item[0] == end)]:
+            first = min(due, key=operator.itemgetter(0))
+            self._sleepers.remove(first)
+            self.now = first[0]
+            if not first[1].done():
+                first[1].set_result(None)
+            await _settle()
+
+
+async def _settle() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+def _waking_pc(clock: _Clock, sent: list[int]) -> tuple[ControlConnections, WakeTarget]:
+    async def send(_text: str) -> None:  # ruff:ignore[unused-async]
+        sent.append(round(clock.now * 1000))
+
+    connections = ControlConnections(clock=clock, sleep=clock.sleep)
+    target = WakeTarget(uuid4(), 8, 'session')
+    connection = connections.open(owner_id=target.owner_id, epoch=8, device_id='D2', send=send)
+    connections.attach_session(connection, target.session_id)
+    return connections, target
+
+
+@pytest.mark.parametrize(('signalled', 'expected'), WAKE['wake_merge'])
+async def test_wake_notices_to_one_pc_are_merged_as_the_table_says(signalled: list[int], expected: list[int]) -> None:
+    """Send at once, then at most one notice per interval, at its end, for what was signalled within it."""
+    clock, sent = _Clock(), []
+    connections, target = _waking_pc(clock, sent)
+
+    for at in signalled:
+        # A signal made at the very time a notice is due is still covered by that notice.
+        await clock.run_until(at / 1000, including=False)
+        clock.now = at / 1000
+        connections.wake([target])
+        await _settle()
+        await clock.run_until(at / 1000)
+    await clock.run_until(float('inf'))
+
+    assert sent == expected
+
+
+async def test_closing_the_connection_drops_the_notice_that_was_waiting() -> None:
+    """A PC that has gone is owed nothing."""
+    clock, sent = _Clock(), []
+    connections, target = _waking_pc(clock, sent)
+    connections.wake([target])
+    await _settle()
+    connections.wake([target])
+    await _settle()
+
+    connections.close(connections._current[target.owner_id, 8])
+    await clock.run_until(float('inf'))
+
+    assert sent == [0]
+
+
+async def test_a_wake_notice_that_cannot_be_sent_holds_nobody_up_and_is_not_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller does not wait for the PC, and a send that times out is given up."""
+    monkeypatch.setattr(control_connections, 'WAKE_SEND_TIMEOUT_SECONDS', 0.05)
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+        await asyncio.Event().wait()
+
+    connections = ControlConnections()
+    target = WakeTarget(uuid4(), 8, 'session')
+    connection = connections.open(owner_id=target.owner_id, epoch=8, device_id='D2', send=send)
+    connections.attach_session(connection, target.session_id)
+
+    connections.wake([target])
+
+    assert sent == []
+    await asyncio.sleep(0.2)
+    assert len(sent) == 1

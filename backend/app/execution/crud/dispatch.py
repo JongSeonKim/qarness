@@ -4,6 +4,7 @@ from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
+from backend.app.execution.crud import queue_changes
 from backend.app.execution.model.dispatch import Assignment, DispatchTurn, Occupancy
 from backend.app.execution.model.rounds import Round, RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, Snapshot
@@ -195,8 +196,11 @@ async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetim
 
 async def release_occupancy(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
     # A slot freed earlier, when the run ended before its offer was closed, keeps that time.
-    await db.execute(
+    owner_id = await db.scalar(
         update(Occupancy)
         .where(Occupancy.job_id == job_id, Occupancy.assignment_no == no, Occupancy.released_at.is_(None))
         .values(released_at=now)
+        .returning(Occupancy.owner_id)
     )
+    if owner_id is not None:
+        queue_changes.note(db, owner_id)

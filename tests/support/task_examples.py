@@ -10,7 +10,8 @@ from sqlalchemy import select, update
 from backend.app.execution.domain import job_spec
 from backend.app.execution.model import runs as run_model
 from tests.support.console_execution import queued_world
-from tests.support.daemon_control import request_payload
+from tests.support.contract_tables import DAEMON_CONTROL
+from tests.support.daemon_control import WebSocketClient, request_payload
 from tests.support.daemon_pairing import load_example
 from tests.support.pc_socket import connect_pc_socket
 
@@ -21,7 +22,6 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from tests.support.daemon_control import WebSocketClient
     from tests.support.daemon_person import Person
 
 # What the server chooses anew each time a PC says hello.
@@ -41,6 +41,13 @@ async def queue_example_run(
 ) -> run_model.Job:
     """Queue one run whose job is the one the example's claim step offers."""
     await queued_world(person, project)
+    return await adopt_example_spec(isolated_db, claim_step)
+
+
+async def adopt_example_spec(
+    isolated_db: async_sessionmaker[AsyncSession], claim_step: dict[str, Any]
+) -> run_model.Job:
+    """Give the one queued run the job the example's claim step offers."""
     written = json.dumps(claim_step['response']['body']['assignments'][0]['job_spec'])
     spec = json.loads(written.replace('${account_ref}', 'U1'))
     async with isolated_db.begin() as db:
@@ -85,8 +92,10 @@ class ExampleRunner:
                 assert answer['error'] == expected['error'], step_id
             elif step['request']['op'] == 'session.hello':
                 body = cast('dict[str, Any]', answer['body'])
+                # An example of an earlier story lists what the server offered then.
+                offered = DAEMON_CONTROL['x-server-capabilities']['by_story']['2.6']
                 assert {k: v for k, v in body.items() if k not in _NEW_EACH_HELLO} == {
-                    k: v for k, v in expected['body'].items() if k not in _NEW_EACH_HELLO
+                    k: v for k, v in (expected['body'] | {'capabilities': offered}).items() if k not in _NEW_EACH_HELLO
                 }
                 assert all(isinstance(body[key], str) for key in _NEW_EACH_HELLO)
                 self.session_id = body['session_id']
@@ -107,10 +116,22 @@ class ExampleRunner:
 
 @asynccontextmanager
 async def example_runner(
-    app: FastAPI, person: Person, steps: dict[str, Any], names: dict[str, str]
+    app: FastAPI, person: Person, steps: dict[str, Any], names: dict[str, str], *, hello: str | None = None
 ) -> AsyncGenerator[ExampleRunner]:
-    """Connect the person's PC, reconcile once with nothing held, and close the socket afterwards."""
-    async with await connect_pc_socket(app, person) as socket:
+    """Connect the person's PC, reconcile once with nothing held, and close the socket afterwards.
+
+    ``hello`` names the step of the example that opens the session, when the example has one of its own.
+    """
+    if hello is None:
+        opened = await connect_pc_socket(app, person)
+    else:
+        opened = await WebSocketClient.connect(app, headers={'Authorization': f'Bearer {person.token}'})
+        assert isinstance(opened, WebSocketClient), opened
+    async with opened as socket:
+        if hello is not None:
+            runner = ExampleRunner(socket, '', steps, names)
+            await runner.replay([hello])
+            person.session_id = runner.session_id
         initial = await socket.request(
             request_payload(
                 op='tasks.reconcile',

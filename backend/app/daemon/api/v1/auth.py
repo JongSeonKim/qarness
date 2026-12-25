@@ -69,6 +69,7 @@ async def exchange_authorization_code(
         ip=ip,
         request_id=event_id,
         review_dispatch_enabled=request.app.state.review_dispatch_enabled,
+        wake=request.app.state.control_connections.wake,
     )
     if isinstance(outcome, Refusal):
         if outcome.code == 'rate_limited':

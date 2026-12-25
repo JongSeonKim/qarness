@@ -9,7 +9,7 @@ from backend.app.console.schema.catalog import (
     ProjectAssignments,
     UserAccess,
 )
-from backend.app.console.service import environment, write_access
+from backend.app.console.service import environment, task_wake, write_access
 from backend.app.console.service.user_manager import Rejection, audit_rejection, recheck_user_manager
 from backend.app.execution.service import device_work as execution_work
 from backend.app.execution.service import rounds
@@ -71,9 +71,10 @@ async def disable_user(
     event_id: UUID,
     *,
     review_dispatch_enabled: bool,
+    wake: task_wake.Wake,
 ) -> None:
     rejection = Rejection(event_id, identity.account_id, 'account_disabled', subject_id=account_id)
-    command = _Disable(body.expected_version, review_dispatch_enabled, rejection)
+    command = _Disable(body.expected_version, review_dispatch_enabled, wake, rejection)
     async with audit_rejection(sessions, rejection):
         await _write(identity, sessions, account_id, command, event_id)
 
@@ -82,6 +83,7 @@ async def disable_user(
 class _Disable:
     expected_version: int
     review_dispatch_enabled: bool
+    wake: task_wake.Wake
     rejection: Rejection
 
 
@@ -100,8 +102,11 @@ async def _write(
         try:
             async with request_transaction(sessions) as db:
                 await _apply(db, identity, target, body, event)
+                woken = await task_wake.targets(db)
         except _RetryLocksError:
             continue
+        if isinstance(body, _Disable):
+            body.wake(woken)
         return
 
 

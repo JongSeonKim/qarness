@@ -149,7 +149,7 @@ async def test_browser_registration_example_reaches_first_hello_on_both_transpor
         assert body['protocol_version'] == 1
         assert body['compatible'] is True
         assert body['reason'] is None
-        assert body['capabilities'] == ['exec', 'artifacts']
+        assert body['capabilities'] == ['exec', 'artifacts', 'wake']
         assert body['server_time'] == '2026-12-23T01:00:22.000Z'
         session_id = body['session_id']
         assert isinstance(session_id, str) and session_id
@@ -697,7 +697,7 @@ async def test_pairing_progress_requires_update_without_exec_capability(
         assert response['ok'] is True
         assert response['body']['compatible'] is False
         assert response['body']['reason'] == 'capability_missing'
-        assert response['body']['capabilities'] == ['exec', 'artifacts']
+        assert response['body']['capabilities'] == ['exec', 'artifacts', 'wake']
 
     async with isolated_db() as db:
         registration = await db.get_one(DaemonRegistration, (administrator, 8))

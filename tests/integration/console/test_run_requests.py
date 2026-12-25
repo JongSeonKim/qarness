@@ -77,10 +77,10 @@ def _fail_items(monkeypatch: pytest.MonkeyPatch, tc_ids: set[UUID]) -> None:
     """Make the server fault while settling these TCs."""
     settle = run_requests._settle
 
-    async def faulty(*args: Any) -> object:
+    async def faulty(*args: Any, **kwargs: Any) -> object:
         if args[4].tc_id in tc_ids:
             raise OSError('lost connection')
-        return await settle(*args)
+        return await settle(*args, **kwargs)
 
     monkeypatch.setattr(run_requests, '_settle', faulty)
 

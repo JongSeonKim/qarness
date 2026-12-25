@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: qarness PC 제어 계약
 description: qarness 서버가 agent-daemon과 모의 대몬에서 받는 등록·인증·제어 메시지의 규격이다. 웹 API는 contract.yaml이 맡는다.
-x-contract-version: 1.7.0
+x-contract-version: 1.8.0
 x-source:
   repository: agent-daemon-bmad
   commit: d754668
@@ -84,6 +84,9 @@ x-open:
     termination_updates:
       interim: "기동한 배정 가운데 종료 결과를 termination=unconfirmed로 보냈거나 resolved를 받은 것만 싣는다. not_started나 confirmed로 보고한 배정에는 싣지 않는다. 배정마다 한 건만 싣고, termination_update_accepted를 받을 때까지 다음 대조에 다시 싣는다. 답에 그 배정이 없어도 버리지 않는다. 서버는 같은 배정이 되풀이되면 처음 것만 보고, 서로 다른 배정을 앞에서 x-qarness-values.termination_updates_per_reconcile개까지 처리한다. 넘은 것은 오류로 답하지 않고 싣지 않은 것으로 본다."
       why: 대조 전체를 거절하면 PC가 새 배정을 받지 못한 채 같은 요청을 되풀이한다.
+    wake:
+      interim: "session.hello에서 wake를 협상한 대몬에만 tasks.wake를 보낸다. 받으면 received로 답하고 30초를 기다리지 않고 바로 tasks.claim을 보낸다. 새 작업을 받을 수 없으면 limit=0으로 보낸다. 이미 보내고 있는 claim이 있으면 그 응답을 받은 뒤 한 번 보낸다. 협상하지 않은 대몬은 지금처럼 ws_poll_seconds마다 묻는다."
+      why: 대몬 설계는 알림을 받는 즉시 확인한다고 적었지만 새 작업을 알리는 메시지를 정하지 않았다.
     isolation_reasons:
       interim: [work_dir_unavailable, ledger_unavailable, process_control_unavailable]
       why: 확정 목록이 없다. 모르는 코드는 웹에서 undetermined로 바꾼다. ledger_unavailable만 대몬 설계에 나온다.
@@ -129,7 +132,7 @@ x-mapping:
 
 x-server-capabilities:
   basis: qarness
-  by_story: {'1.1': [exec], '2.4': [exec, artifacts], E03: [exec, review, artifacts]}
+  by_story: {'1.1': [exec], '2.4': [exec, artifacts], '2.6': [exec, artifacts, wake], E03: [exec, review, artifacts, wake]}
   not_offered: [deadline_at, mcp_bridge]
   # 꺼져 있으면 review를 협상하지 않고 검토를 배정·허가하지 않는다. 모의 여부는 보지 않는다.
   review_setting: {env: REVIEW_DISPATCH_ENABLED, default: false, when_off: not_offered}
@@ -216,6 +219,10 @@ x-operations:
     {from: server, story: '2.5', basis: daemon, body: TaskKey, result: CancelResult, errors: [stale_dispatch],
      replay: request_id,
      rule: '취소 의사를 먼저 저장하고 열린 WS로만 알린다. 한 번만 보내고 실패해도 다시 보내지 않는다. 응답은 수신 확인이며 종료 확인이 아니다. status=already_terminal도 같다.'}
+  tasks.wake:
+    {from: server, story: '2.6', basis: open, capability: wake, body: WakeBody, result: WakeResult, errors: [],
+     replay: 상태를 바꾸지 않으므로 거듭 받아도 된다,
+     rule: '새로 가져갈 작업이 생겼을 수 있다는 알림이다. 작업의 수나 ID를 싣지 않는다. 열린 WS로만 보내고 실패해도 다시 보내지 않는다. 한 PC에 1초에 한 번까지 보낸다. 알림은 배정이나 허가가 아니다. 응답은 수신 확인이다.'}
   tasks.progress:
     {from: daemon, story: '2.4', basis: daemon, body: ProgressBody, result: Accepted, errors: [stale_dispatch, conflict, invalid_request],
      replay: seq,
@@ -497,7 +504,7 @@ $defs:
     required: [protocol_version, op, request_id, device_id, device_epoch, body]
     properties:
       protocol_version: {const: 1}
-      op: {enum: [session.hello, session.heartbeat, tasks.claim, tasks.start, tasks.reconcile, tasks.cancel, tasks.progress, tasks.result, artifacts.begin, artifacts.chunk, artifacts.finish, artifacts.status, artifacts.fail, artifacts.read]}
+      op: {enum: [session.hello, session.heartbeat, tasks.claim, tasks.start, tasks.reconcile, tasks.cancel, tasks.wake, tasks.progress, tasks.result, artifacts.begin, artifacts.chunk, artifacts.finish, artifacts.status, artifacts.fail, artifacts.read]}
       request_id: {$ref: '#/$defs/RequestId'}
       device_id: {$ref: '#/$defs/Token'}
       device_epoch: {$ref: '#/$defs/Counter'}
@@ -769,6 +776,13 @@ $defs:
     additionalProperties: false
     required: [received]
     properties: {received: {const: true}, status: {const: already_terminal}}
+
+  WakeBody: {type: object, additionalProperties: false}
+  WakeResult:
+    type: object
+    additionalProperties: false
+    required: [received]
+    properties: {received: {const: true}}
 
   Stage: {enum: [prepare, execute, review, stop, report]}
   Producer: {enum: [daemon, claude_code, codex, agy]}
