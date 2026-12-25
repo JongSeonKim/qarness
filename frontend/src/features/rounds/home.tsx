@@ -7,13 +7,15 @@ import { type ReactNode, useId, useRef } from 'react'
 import { homeView } from '@/api/rounds'
 import type { InboxSummary, Kind, ProjectView, RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { verdictLabels } from '@/domain/attempt-state'
 import { useFollowProject } from '@/domain/live-context'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatLongDate } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
 
-import { countLine, progressItems, verdictItems } from './round-counts'
+import { countLine, nonZero, noVerdictLabel, progressItems, verdictItems } from './round-counts'
+import { roundTitle } from './round-title'
 import { Refusal, type Scope } from './screen'
 import { useLockFocus } from './use-lock-focus'
 
@@ -24,11 +26,11 @@ const kindLabels: [Kind, string][] = [
 ]
 
 const verdictColors: Record<string, string> = {
-  PASS: 'bg-(--success-dot)',
-  FAIL: 'bg-(--danger-dot)',
-  BLOCKED: 'bg-(--neutral-dot)',
-  UNCLEAR: 'bg-(--inconclusive-dot)',
-  '판정 없이 끝남': 'bg-[repeating-linear-gradient(135deg,var(--neutral-dot)_0_2px,transparent_2px_4px)]',
+  [verdictLabels.PASS]: 'bg-(--success-dot)',
+  [verdictLabels.FAIL]: 'bg-(--danger-dot)',
+  [verdictLabels.BLOCKED]: 'bg-(--neutral-dot)',
+  [verdictLabels.INCONCLUSIVE]: 'bg-(--inconclusive-dot)',
+  [noVerdictLabel]: 'bg-[repeating-linear-gradient(135deg,var(--neutral-dot)_0_2px,transparent_2px_4px)]',
 }
 
 const cardClass = 'bg-card min-w-0 rounded-[14px] border p-4'
@@ -54,10 +56,6 @@ function ActionCard({ inbox }: { inbox: InboxSummary }) {
       </Button>
     </section>
   )
-}
-
-function roundTitle(row: RoundView) {
-  return [row.roundNo + '회차', row.name].filter(Boolean).join(' · ')
 }
 
 function RoundItem({ row, project, children }: { row: RoundView; project: ProjectView; children: ReactNode }) {
@@ -164,7 +162,7 @@ function RecentRounds({ rows, project }: { rows: RoundView[]; project: ProjectVi
       ) : (
         <ul className="divide-border divide-y">
           {rows.map((row) => {
-            const counts = verdictItems(row.summary).filter(([, count]) => count)
+            const counts = nonZero(verdictItems(row.summary))
             return (
               <RoundItem key={row.roundId} row={row} project={project}>
                 <div className="bg-muted flex h-2 gap-px overflow-hidden rounded-[3px]" aria-hidden="true">

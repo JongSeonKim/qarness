@@ -6,6 +6,7 @@ import { type HaltKind, haltRun } from '@/api/rounds'
 import type { CancelWaiting, Reason } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
+import { failedMessage, loginLostMessage } from '@/domain/failure-messages'
 import { useLive } from '@/domain/live-context'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -16,9 +17,6 @@ import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { restartToEnd } from './run-rules'
-
-const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
-const failedMessage = '요청하지 못했습니다. 다시 시도하세요.'
 
 const copy: Record<HaltKind, { title: string; submit: string; body: string }> = {
   cancel: {
