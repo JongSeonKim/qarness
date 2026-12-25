@@ -1,6 +1,6 @@
 // 시도의 상태 이름, 대기 사유, 판정 없이 끝난 사유를 문장으로 옮긴다.
 // 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다. 표에 없는 값이 와도 문장을 비울 뿐이다.
-import type { Attempt, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
+import type { Attempt, DaemonConnection, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
 import {
   effortName,
   type EnvironmentLink,
@@ -10,7 +10,7 @@ import {
   providersLink,
 } from '@/domain/environment'
 
-import { objectParticle } from './run-rules'
+import { deviceParticle, objectParticle } from './run-rules'
 
 export type AttemptState =
   | 'waiting'
@@ -226,6 +226,7 @@ const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>>
   role_unsupported: { text: 'TC 실행 미지원', act: true },
   model_unavailable: { text: '모델 사용 불가', act: true },
   effort_unsupported: { text: '추론 강도 미지원', act: true },
+  cleanup: { text: '이전 실행 종료 대기', act: true },
 }
 
 /** 표의 대기 사유다. `act`는 기다려도 시작되지 않는 사유다. */
@@ -246,9 +247,11 @@ interface Wait {
   link?: EnvironmentLink
   /** 기다리면 풀려 남이 봐도 같은 문장이다. */
   everyone?: boolean
+  /** 남의 실행에도 링크를 둔다. */
+  linkAll?: boolean
 }
 
-function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | null {
+function wait(reason: TcWaitReason, profile: Profile, mine: boolean, previousPc: string): Wait | null {
   const provider = providerLabels[profile.provider]
   const model = profile.requestedModel
   const effort = effortName(profile.reasoningEffort)
@@ -265,6 +268,14 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean): Wait | nul
       return { what: '다른 TC와 함께 실행할 수 없어,', start: '앞선 실행이 끝나면 시작합니다.', everyone: true }
     case 'slot':
       return { start: '슬롯이 비면 시작합니다.', everyone: true }
+    case 'cleanup':
+      return {
+        what: `${previousPc}에서 이전 실행이 끝난 것을 확인하면 시작합니다.`,
+        start: `${previousPc}${deviceParticle(previousPc)} 켜고 연결해야 합니다. 다시 쓸 수 없는 PC라면 PC 주인이 「실행 환경」에서 연결을 해제해야 합니다.`,
+        link: helpLink('exit-unconfirmed'),
+        everyone: true,
+        linkAll: true,
+      }
     case 'not_ready':
       return {
         what: `PC에서 ${provider}의 상태를 확인하고 있습니다.`,
@@ -340,12 +351,59 @@ export function waitNotice(detail: RunDetail, mine: boolean): WaitNotice | null 
       link: null,
     }
   }
-  const found = wait(reason, detail.profiles.tc, mine)
+  const found = wait(reason, detail.profiles.tc, mine, detail.attempt.waitDeviceName ?? 'PC')
   if (!found) return null
   const own = mine || found.everyone
   return {
     text: [found.what, found.note, own ? found.start : '실행자가 해결해야 합니다.'].filter(Boolean).join(' '),
-    link: mine ? (found.link ?? null) : null,
+    link: mine || found.linkAll ? (found.link ?? null) : null,
+  }
+}
+
+/** 이 연결 상태면 PC와 끊긴 것이다. 계약의 `pc_cut`이다. */
+const pcCut = new Set<DaemonConnection>(['offline', 'reconnect_required', 'disconnected'])
+
+export interface ExitNotice {
+  title: string
+  /** 마지막으로 PC를 확인한 시각이다. 연결이 끊긴 때에만 있다. */
+  since: string | null
+  pc: string
+  /** 원인과 할 일이다. */
+  text: string
+  /** 「기록만 중단으로 바꾸기」를 언제 누르는지다. 권한이 없으면 숨긴다. */
+  ask: string
+}
+
+/** 「PC 확인 필요」 상자다. 연결 끊김과 종료 미확인이 겹치면 연결 끊김을 보인다. */
+export function exitNotice(detail: RunDetail, mine: boolean): ExitNotice | null {
+  const { status, stop } = detail.attempt
+  if (status !== 'running') return null
+  const cut = pcCut.has(detail.daemonConnection)
+  if (!cut && !detail.exitUnconfirmed) return null
+  const pc = detail.deviceName ?? 'PC'
+  if (!cut) {
+    const ask = mine ? 'PC를 다시 시작하고 연결하세요.' : '실행자에게 PC를 다시 시작하고 연결해 달라고 하세요.'
+    return {
+      title: '실행이 끝났는지 확인하지 못했습니다',
+      since: null,
+      pc,
+      ask: '다시 시작해도 그대로면 아래 버튼을 누르세요.',
+      text: `${pc}에 실행 프로그램이 남아 있을 수 있습니다. ${ask} 종료가 확인되면 이 시도는 「중단」이 됩니다. PC를 다시 시작하면 그 PC의 다른 실행도 멈춥니다.`,
+    }
+  }
+  const ask = mine ? 'PC를 켜고 연결하세요.' : '실행자에게 PC를 켜고 연결해 달라고 하세요.'
+  // 파일 수가 남아 있으면 PC에서는 실행이 끝났다.
+  const files = detail.pendingEvidence ?? 0
+  const text =
+    files > 0
+      ? `실행은 끝났지만 증거 파일 ${files}개를 아직 받지 못했습니다. ${ask} 다시 연결되면 남은 파일을 자동으로 받습니다.`
+      : `실행은 PC에서 계속되고 있을 수 있습니다. ${ask} ${stop ? '연결되면 중단 요청을 전달합니다.' : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'}`
+  return {
+    title: 'PC와 연결이 끊겼습니다',
+    since: detail.lastSeenAt,
+    pc,
+    text,
+    ask: 'PC를 다시 쓸 수 없으면 아래 버튼을 누르세요.',
   }
 }
 
@@ -363,7 +421,9 @@ export function stepMark(attempt: Attempt) {
     case 'running':
       return '기록 대기'
     case 'aborted':
-      return causeOf(attempt.abortCause)?.noVerdict ? '기록 없음' : '중단되어 기록이 없음'
+      return attempt.abortCause === 'cleanup' || causeOf(attempt.abortCause)?.noVerdict
+        ? '기록 없음'
+        : '중단되어 기록이 없음'
     case 'recorded':
       return null
   }

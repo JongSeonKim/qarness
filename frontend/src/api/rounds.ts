@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { queryOptions, skipToken } from '@tanstack/react-query'
 
 import { blockQueries, withAccessBlocked } from './access-blocked'
 import { AccountError, consoleFile, consoleRequest, isAccessDenied } from './accounts'
@@ -10,6 +10,7 @@ import type {
   CasesAdded,
   ChooseProfile,
   ChosenProfile,
+  Cleanup,
   ExecutionView,
   Reason,
   ReplaceAssignees,
@@ -85,6 +86,17 @@ export function detail(user: string, project: string, no: string, id?: string) {
       if (!row || String(row.roundNo) !== no) throw new AccountError('NOT_FOUND', 0)
       return { ...row, canWriteRounds: data.canWriteRounds }
     }),
+  })
+}
+
+/**
+ * 취소·중단·기록 바꾸기를 접수한 시도에 남기는 요청의 종류다.
+ * 옛 상세처럼 캐시에 남아 상세를 닫았다 열어도 따라간다.
+ */
+export function acceptedRun(user: string, project: string, round: string, run: string) {
+  return queryOptions<'cancel' | 'stop' | 'cleanup'>({
+    queryKey: ['run-accepted', user, project, round, run],
+    queryFn: skipToken,
   })
 }
 
@@ -174,6 +186,16 @@ export function cancelRun(run: string, body: CancelWaiting, key: string) {
 export function stopRun(run: string, body: Reason, key: string) {
   return consoleRequest<StopView>(
     `/runs/${encodeURIComponent(run)}/stop`,
+    'POST',
+    body,
+    AbortSignal.timeout(writeTimeout),
+    key,
+  )
+}
+
+export function cleanUpRun(run: string, body: Reason, key: string) {
+  return consoleRequest<Cleanup>(
+    `/runs/${encodeURIComponent(run)}/cleanup`,
     'POST',
     body,
     AbortSignal.timeout(writeTimeout),

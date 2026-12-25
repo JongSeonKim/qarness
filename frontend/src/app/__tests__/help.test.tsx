@@ -214,7 +214,7 @@ test('검색은 제목, 본문, 이전 제목, 코드를 대상으로 하고 대
   const search = await screen.findByLabelText('증상 검색')
   expect(search).toHaveAttribute('type', 'search')
   expect(search).toHaveAttribute('placeholder', '증상 또는 오류 문구')
-  expect(screen.getByRole('status')).toHaveTextContent('20개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('21개 결과')
 
   await input.type(search, '작업 폴더를 쓸 수')
   expect(screen.getByRole('status')).toHaveTextContent('1개 결과')
@@ -292,7 +292,7 @@ test('주제 선택으로 거르고 결과가 없으면 조건을 지우고 검�
   expect(search).toHaveValue('')
   expect(search).toHaveFocus()
   expect(screen.getByRole('combobox', { name: '주제' })).toHaveTextContent('모든 주제')
-  expect(screen.getByRole('status')).toHaveTextContent('20개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('21개 결과')
 })
 
 test('행을 고르면 주소가 바뀌고 상세 제목에 초점을 주며 고른 증상만 보인다', async () => {
@@ -366,11 +366,11 @@ test('troubleshooting 앵커는 검색 입력에 초점을 주고 없는 앵커�
   renderAt('/settings/help#troubleshooting')
   const search = await screen.findByLabelText('증상 검색')
   await waitFor(() => expect(search).toHaveFocus())
-  expect(screen.getByRole('status')).toHaveTextContent('20개 결과')
+  expect(screen.getByRole('status')).toHaveTextContent('21개 결과')
   cleanup()
 
   renderAt('/settings/help#missing-anchor')
-  expect(await screen.findByRole('status')).toHaveTextContent('20개 결과')
+  expect(await screen.findByRole('status')).toHaveTextContent('21개 결과')
   const notice = screen.getByText('항목을 찾을 수 없습니다.')
   expect(notice).toHaveFocus()
   expect(screen.getByRole('link', { name: '실행 환경 문제로 새 실행이 막혔습니다' })).toBeVisible()

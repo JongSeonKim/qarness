@@ -216,6 +216,8 @@ function Disconnect({
       {disconnected && device && (
         <p ref={result} role="status" tabIndex={-1} className="text-sm leading-5 [overflow-wrap:anywhere]">
           <strong className="font-semibold">{device.name}의 연결을 해제했습니다.</strong>
+          {view.activeJobs > 0 &&
+            ' 진행 중이던 작업은 PC를 새로 연결하거나 실행 상세에서 「기록만 중단으로 바꾸기」를 할 때까지 슬롯을 차지합니다.'}
         </p>
       )}
       {canDisconnect && (
@@ -265,6 +267,12 @@ function Disconnect({
               <div id={impactId} className="flex flex-col gap-3">
                 <p>해제하면 새 작업을 시작할 수 없고, 프로바이더와 Agent 프로필 설정도 바꿀 수 없습니다.</p>
                 <p className="[overflow-wrap:anywhere]">다시 쓰려면 {target.name}에서 새로 연결하세요.</p>
+                {view.activeJobs > 0 && (
+                  <p>
+                    진행 중인 작업 {view.activeJobs}건은 PC에서 계속 돌 수 있습니다. PC를 새로 연결하거나 실행 상세에서
+                    「기록만 중단으로 바꾸기」를 할 때까지 슬롯을 차지합니다. 지금까지 등록된 증거는 남습니다.
+                  </p>
+                )}
               </div>
             </DialogBody>
             <DialogFooter>

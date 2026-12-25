@@ -4,7 +4,7 @@ import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { tabUser } from '@/api/accounts'
-import { roundKey, runDetail } from '@/api/rounds'
+import { acceptedRun, roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
@@ -18,10 +18,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { OutcomeMark, StatusMark, VerdictMark } from './attempt-marks'
-import { attemptState, elapsedLabel, endNotice, stateLabels, stepCounts, stepMark, waitNotice } from './attempt-rules'
+import {
+  attemptState,
+  elapsedLabel,
+  endNotice,
+  exitNotice,
+  stateLabels,
+  stepCounts,
+  stepMark,
+  waitNotice,
+} from './attempt-rules'
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
+import { CleanedBox, cleanupWhyId, ExitBox } from './run-exit'
 import { HaltDialog } from './run-halt'
 import { type HaltKind, haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { Reason } from './run-parts'
@@ -80,11 +90,17 @@ export function RunPanel({
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
   const data = blocked ? undefined : query.data
   const detail = data?.detail
+  const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
   // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
   const attempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts ?? tc.attempts
   const attempt = detail?.attempt ?? listed
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
+  // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
+  const unread =
+    (accepted === 'cancel' && attempt.status === 'waiting') ||
+    (accepted === 'stop' && !attempt.stop && !ended) ||
+    (accepted === 'cleanup' && !ended)
   const latest = attempts.at(-1)?.attemptNo === attemptNo
   const summary = ended && detail ? stepCounts(detail.steps) : ''
   const [halt, setHalt] = useState<{ kind: HaltKind; target: HaltTarget } | null>(null)
@@ -107,7 +123,12 @@ export function RunPanel({
   }, [attempt.runId, halt])
 
   const freshNotice = haltNotice?.runId === attempt.runId && query.dataUpdatedAt > haltNotice.since ? haltNotice : null
-  const refused = freshNotice ? haltRefusal(freshNotice.kind, freshNotice.code, detail?.attempt.verdict != null) : null
+  const refused = freshNotice
+    ? haltRefusal(freshNotice.kind, freshNotice.code, {
+        judged: detail?.attempt.verdict != null,
+        stopRequested: detail?.attempt.stop != null,
+      })
+    : null
   const noticeShown = !!refused
 
   useEffect(() => {
@@ -157,6 +178,20 @@ export function RunPanel({
       },
     })
   }
+  const cleanupButton = detail && (
+    <ExecuteSlot fallback={title} className="justify-self-start">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disconnected || unread || !detail.cleanupAllowed}
+        aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : disconnected ? connectionNoticeId : undefined}
+        onClick={(event) => openHalt('cleanup', event.currentTarget)}
+      >
+        기록만 중단으로 바꾸기
+      </Button>
+    </ExecuteSlot>
+  )
   const noticeBox = refused && (
     <Alert ref={haltNoticeRef} id="run-halt-notice" tabIndex={-1} variant={refused.tone} className="outline-none">
       <p className="font-medium">{refused.text}</p>
@@ -206,7 +241,7 @@ export function RunPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={disconnected}
+                disabled={disconnected || unread}
                 aria-describedby={disconnected ? connectionNoticeId : undefined}
                 onClick={(event) => openHalt('cancel', event.currentTarget)}
               >
@@ -220,7 +255,7 @@ export function RunPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={disconnected}
+                disabled={disconnected || unread}
                 aria-describedby={disconnected ? connectionNoticeId : undefined}
                 onClick={(event) => openHalt('stop', event.currentTarget)}
               >
@@ -265,6 +300,7 @@ export function RunPanel({
                 title={title}
                 reread={() => void query.refetch()}
                 haltNotice={noticeBox}
+                cleanupButton={cleanupButton}
               />
             )}
           </>
@@ -279,13 +315,19 @@ export function RunPanel({
             focusAfter.current = 'opener'
             setHalt(null)
           }}
+          succeeded={(runId) => {
+            client.setQueryData(acceptedRun(user, project, roundId, runId).queryKey, halt.kind)
+          }}
           accepted={() => {
+            // 앞서 거절된 안내는 접수한 결과와 어긋난다.
+            setHaltNotice(null)
             focusAfter.current = 'title'
             setHalt(null)
             void reread()
           }}
           rejected={(rejection) => {
-            setHaltNotice({ ...rejection, since: query.dataUpdatedAt })
+            // 보내는 동안 주기 읽기가 끼었을 수 있어 거절을 받은 때의 마지막 읽기를 기준으로 삼는다.
+            setHaltNotice({ ...rejection, since: client.getQueryState(config.queryKey)?.dataUpdatedAt ?? 0 })
             focusAfter.current = 'notice'
             setHalt(null)
             void reread()
@@ -313,8 +355,16 @@ function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElemen
   )
 }
 
-/** 머리 상태 줄의 동작 버튼이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
-function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
+/** 머리 상태 줄과 안내 상자의 동작 버튼이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
+function ExecuteSlot({
+  fallback,
+  className = 'ml-auto',
+  children,
+}: {
+  fallback: RefObject<HTMLElement | null>
+  className?: string
+  children: ReactNode
+}) {
   const slot = useRef<HTMLDivElement>(null)
   // Safari에서 버튼이 꺼지며 초점이 먼저 문서로 빠질 수 있어 직전에 초점을 둔 요소를 기억한다.
   const focused = useRef<Element>(null)
@@ -343,7 +393,7 @@ function ExecuteSlot({ fallback, children }: { fallback: RefObject<HTMLElement |
   return (
     <div
       ref={slot}
-      className="ml-auto"
+      className={className}
       onFocus={(event) => {
         focused.current = event.target
       }}
@@ -477,6 +527,7 @@ function Body({
   title,
   reread,
   haltNotice,
+  cleanupButton,
 }: {
   detail: RunDetail
   mine: boolean
@@ -485,6 +536,7 @@ function Body({
   title: RefObject<HTMLHeadingElement | null>
   reread: () => void
   haltNotice: ReactNode
+  cleanupButton: ReactNode
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   /** 증거 창에 연 파일이다. 창의 값은 지금 상세에서 읽는다. */
@@ -501,7 +553,7 @@ function Body({
   return (
     <>
       {haltNotice}
-      <Notice detail={detail} mine={mine} />
+      <Notice detail={detail} mine={mine} cleanupButton={cleanupButton} />
       <Verdict detail={detail} />
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
         <TabsList aria-label="실행 상세 보기">
@@ -539,7 +591,7 @@ function Body({
   )
 }
 
-function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
+function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: boolean; cleanupButton: ReactNode }) {
   const { attempt } = detail
   if (attempt.status === 'waiting') {
     const notice = waitNotice(detail, mine)
@@ -553,7 +605,14 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
   }
   if (attempt.status === 'running') {
     const stop = attempt.stop
+    const exit = exitNotice(detail, mine)
+    if (exit) {
+      const denied = detail.cleanupAllowed ? null : detail.cleanupDeniedReason
+      return <ExitBox notice={exit} deniedReason={denied} action={cleanupButton} />
+    }
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
+      // PC에서 실행이 끝난 뒤에는 전달할 중단 요청이 없다.
+      const undelivered = stop && stop.phase !== 'evidence_pending'
       return (
         <Alert variant="warning">
           <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
@@ -564,7 +623,11 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
               </>
             )}
             <Reason
-              text="다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다."
+              text={
+                undelivered
+                  ? '연결되면 중단 요청을 전달합니다.'
+                  : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'
+              }
               link={mine ? helpLink('offline') : null}
             />
           </p>
@@ -599,6 +662,7 @@ function Notice({ detail, mine }: { detail: RunDetail; mine: boolean }) {
     )
   }
   if (attempt.status !== 'aborted') return null
+  if (detail.cleanup) return <CleanedBox detail={detail} record={detail.cleanup} />
   const notice = endNotice(detail, mine)
   return (
     <Alert variant={notice.tone ?? 'danger'}>

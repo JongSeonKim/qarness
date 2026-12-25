@@ -132,7 +132,22 @@ test('해제하면 확인한 PC와 세대를 보내고 기기 기록의 결과 �
   expect(main.queryByRole('button', { name: '연결 해제' })).not.toBeInTheDocument()
   expect(main.getByText(/모의 · dev · 연결 시각/)).toBeVisible()
   expect(main.getByText('이전 기기가 없습니다.')).toBeVisible()
+  expect(main.queryByText(/슬롯을 차지합니다/)).not.toBeInTheDocument()
   expect(sent).toEqual([expected])
+})
+
+test('진행 중인 작업이 있으면 창과 결과에 슬롯을 차지한다고 알린다', async () => {
+  view = { ...connected, activeJobs: 2 }
+  revokes(() => {
+    view = { ...disconnected, activeJobs: 2 }
+    return new HttpResponse(null, { status: 204 })
+  })
+  const { input, dialog } = await openDialog()
+  expect(dialog.getByText(/진행 중인 작업 2건은/)).toBeVisible()
+
+  await input.click(dialog.getByRole('button', { name: '연결 해제' }))
+  const main = within(screen.getByRole('main'))
+  expect(await main.findByText(/진행 중이던 작업은 .* 슬롯을 차지합니다/)).toBeVisible()
 })
 
 test('해제하기 전에 연결된 PC가 바뀌었으면 최신 기기 기록을 보이고 다시 보내지 않는다', async () => {

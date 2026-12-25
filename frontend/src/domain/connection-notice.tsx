@@ -36,7 +36,8 @@ export function ConnectionNotice({
   className?: string
 }) {
   const { disconnected, reconnecting, asOf, retry } = useEnvironment()
-  const leftFocus = useRef(false)
+  /** 초점이 「다시 시도」에 있던 채 띠가 지워졌다. 창 안의 띠면 그 창을 담는다. */
+  const leftFocus = useRef<{ dialog: HTMLElement | null } | null>(null)
   // 창을 연 뒤에 끼워지는 본문 띠에는 `aria-hidden`이 붙지 않아 읽히지 않게 따로 막는다.
   const inWindow = id !== connectionNoticeId
   const behind = useSyncExternalStore(watch, () => !inWindow && inWindows > 0)
@@ -50,15 +51,21 @@ export function ConnectionNotice({
   // 버튼이 지워지는 순간 초점이 거기 있었는지만 본다. 다른 곳을 누른 뒤에는 옮기지 않는다.
   const button = useCallback((node: HTMLButtonElement | null) => {
     if (!node) return
+    const dialog = node.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]')
     return () => {
-      leftFocus.current = document.activeElement === node
+      leftFocus.current = document.activeElement === node ? { dialog } : null
     }
   }, [])
 
-  // 띠가 사라질 때 「다시 시도」에 있던 초점은 본문으로 옮긴다.
+  // 띠가 사라질 때 「다시 시도」에 있던 초점은 본문으로 옮긴다. 창 안의 띠였으면 창에 둔다.
   useEffect(() => {
-    if (disconnected || !leftFocus.current) return
-    leftFocus.current = false
+    const left = leftFocus.current
+    if (disconnected || !left) return
+    leftFocus.current = null
+    if (left.dialog?.isConnected) {
+      if (!left.dialog.contains(document.activeElement)) left.dialog.focus()
+      return
+    }
     if (document.activeElement !== document.body) return
     const target = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main')
     if (!target) return
