@@ -62,6 +62,8 @@ export function MyProfileField({
   let note = ''
   let bad = false
   let link = null
+  // 도구줄이 말하는 사유는 보이지도 읽히지도 않게 두고 자리만 남겨 아래 목록이 움직이지 않는다.
+  let hushed = false
   if (disconnected) note = '서버 연결이 끊겨 바꿀 수 없습니다.'
   else if (saving) note = '저장 중…'
   else if (status === 'failed') {
@@ -71,9 +73,8 @@ export function MyProfileField({
     note = block.text + (others ? ' 다른 프로필을 고르세요.' : '')
     link = block.link
     bad = true
+    hushed = spoken
   } else if (status === 'saved') note = '저장했습니다. 다음 실행부터 적용됩니다.'
-  // 도구줄이 말하는 사유는 보이지도 읽히지도 않게 두고 자리만 남겨 아래 목록이 움직이지 않는다.
-  const hushed = spoken && !disconnected && !saving && status !== 'failed' && !!block
   const result = !disconnected && !saving && (status === 'failed' || (status === 'saved' && !block))
 
   return (
