@@ -444,6 +444,61 @@ test.each([
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
 })
 
+const sameAccount = () => HttpResponse.json<CurrentUser>(user)
+const unreadable = () => HttpResponse.error()
+
+test.each([
+  ['계정이 그대로면', sameAccount, '회차를 변경할 권한이 없습니다.'],
+  ['세션을 다시 읽지 못하면', unreadable, '다시 시도하세요.'],
+])('실행 확인 창의 요청이 FORBIDDEN이고 %s 그에 맞게 안내한다', async (_, me, message) => {
+  serve()
+  receive(() => {
+    server.use(http.get(endpoint('/me'), me))
+    return refusal('FORBIDDEN', 403)
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await screen.findByText(message)).toBeVisible()
+})
+
+test.each([
+  ['계정이 그대로면', sameAccount, '실행하지 않았습니다. 회차를 변경할 권한이 없습니다.'],
+  ['세션을 다시 읽지 못하면', unreadable, '실행하지 못했습니다. 다시 시도하세요.'],
+])('회차를 만들며 보낸 실행 요청이 FORBIDDEN이고 %s 그에 맞게 안내한다', async (_, me, message) => {
+  serve()
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(options)),
+    http.post(path + '/rounds', () => HttpResponse.json(created, { status: 201 })),
+  )
+  receive(() => {
+    server.use(http.get(endpoint('/me'), me))
+    return refusal('FORBIDDEN', 403)
+  })
+  const page = show('/rounds/new?project=QA')
+  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+  await within(dialog).findByRole('table')
+  await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+  expect(await screen.findByText(message)).toBeVisible()
+})
+
+test('실행 요청이 FORBIDDEN이고 다른 탭에서 계정이 바뀌었으면 로그인 화면을 보인다', async () => {
+  serve()
+  receive(() => {
+    server.use(http.get(endpoint('/me'), () => HttpResponse.json<CurrentUser>({ ...user, id: second.tcId })))
+    return refusal('FORBIDDEN', 403)
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+})
+
 test('결과 다시 확인을 연달아 눌러도 한 번만 보낸다', async () => {
   const hold = holdRequest()
   serve()

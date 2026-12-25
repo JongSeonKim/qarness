@@ -135,6 +135,7 @@ function serve(
 }
 
 const address = '/rounds/12/runs/QA-001/1?project=QA'
+const failed = '요청하지 못했습니다. 다시 시도하세요.'
 const panel = () => screen.findByRole('region', { name: '실행 상세' })
 const title = () => screen.getByRole('heading', { name: 'QA-001 로그인 검사' })
 const name = () => screen.getByRole('link', { name: 'QA-001 로그인 검사' })
@@ -1375,6 +1376,55 @@ test.each([
   await waitFor(() => expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument())
 })
 
+describe.each([
+  ['실행 취소', 'cancel', attempt()],
+  ['실행 중단', 'stop', startedRun()],
+  ['기록만 중단으로 바꾸기', 'cleanup', cutRun],
+])('%s 요청이 FORBIDDEN일 때', (label, action, open) => {
+  async function refuseHalt(me: () => Response | Promise<Response>) {
+    serve([open], cutDetail)
+    const sent = { count: 0 }
+    server.use(
+      http.post(`*/api/v1/console/runs/:runId/${action}`, () => {
+        sent.count += 1
+        server.use(http.get(endpoint('/me'), me))
+        return refusal('FORBIDDEN', 403)
+      }),
+    )
+    const page = show(address)
+    const dialog = await openHalt(page, label)
+    const confirm = within(dialog).getByRole('button', { name: label })
+    await page.input.click(confirm)
+    return { page, dialog, confirm, sent }
+  }
+
+  test('계정이 그대로면 로그인 안내 없이 실패를 알리고, 세션을 읽는 동안 다시 보내지 않는다', async () => {
+    const held = holdRequest()
+    const { page, dialog, confirm, sent } = await refuseHalt(async () => {
+      await held.waitForRelease()
+      return HttpResponse.json(user)
+    })
+    await held.started
+    await page.input.click(confirm)
+    held.release()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(failed)
+    expect(sent.count).toBe(1)
+  })
+
+  test.each([
+    ['다른 탭에서 계정이 바뀌었으면', () => HttpResponse.json({ ...user, id: other.requesterId })],
+    ['로그인이 끝났으면', () => refusal('SESSION_EXPIRED', 401)],
+  ])('%s 로그인 화면을 보인다', async (_, me) => {
+    await refuseHalt(me)
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  })
+
+  test('세션을 다시 읽지 못하면 일반 실패를 알린다', async () => {
+    const { dialog } = await refuseHalt(() => HttpResponse.error())
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(failed)
+  })
+})
+
 test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지운다', async () => {
   const state = serve([cutRun], cutDetail)
   let sent = 0
@@ -1781,7 +1831,7 @@ test('접근을 잃었다는 신호를 받으면 그 프로젝트의 구독을 �
   show(address)
   await within(await panel()).findByText('실행 대기')
 
-  server.use(http.get(path + '/execution-view', () => refusal('SCOPE_DENIED', 403)))
+  server.use(http.get(path + '/execution-view', () => refusal('FORBIDDEN', 403)))
   act(() => streams.current()!.reset('scope_changed'))
 
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()

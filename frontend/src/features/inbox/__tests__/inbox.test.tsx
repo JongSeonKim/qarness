@@ -494,7 +494,7 @@ test('프로젝트를 바꾸면 앞 프로젝트의 되돌리기를 남기지 �
 })
 
 test.each([
-  ['SCOPE_DENIED', 403, '접근 권한이 없습니다.'],
+  ['FORBIDDEN', 403, '접근 권한이 없습니다.'],
   ['NOT_FOUND', 404, '프로젝트 또는 회차를 찾을 수 없습니다.'],
 ] as const)('변경과 다시 읽기가 %s면 접근 차단만 보이고 항목과 건수를 지운다', async (code, status, title) => {
   serve([item(1)])
@@ -531,7 +531,6 @@ const loginLost = '이 계정으로 다시 로그인한 뒤 시도하세요.'
 test.each([
   ['SESSION_EXPIRED', 401],
   ['WRONG_OWNER', 403],
-  ['FORBIDDEN', 403],
 ] as const)('변경이 %s로 거절되면 세션을 다시 읽는다', async (code, status) => {
   serve([item(1)])
   const { input } = show('/inbox')
@@ -545,6 +544,57 @@ test.each([
   if (code === 'SESSION_EXPIRED') expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   else expect(await screen.findByText(loginLost)).toBeVisible()
   await waitFor(() => expect(reads.count).toBeGreaterThan(0))
+})
+
+/** 변경을 FORBIDDEN으로 거절하고, 그 뒤 `/me`를 다시 읽으면 `me`로 답한다. */
+async function refuseChange(me: () => Response | Promise<Response>) {
+  const state = serve([item(1)])
+  const { input } = show('/inbox')
+  await input.click(await row('검사 1'))
+  const sent = { count: 0 }
+  server.use(
+    http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), () => {
+      sent.count += 1
+      server.use(http.get(endpoint('/me'), me))
+      return HttpResponse.json({ code: 'FORBIDDEN' }, { status: 403 })
+    }),
+  )
+  return { state, input, sent, button: await screen.findByRole('button', { name: '미루기' }) }
+}
+
+test('변경이 FORBIDDEN이고 계정이 그대로면 로그인 안내 없이 받은 일을 다시 읽어 접근 차단을 보인다', async () => {
+  const { input, button } = await refuseChange(() => {
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/inbox`), () =>
+        HttpResponse.json({ code: 'FORBIDDEN' }, { status: 403 }),
+      ),
+    )
+    return HttpResponse.json(user)
+  })
+  await input.click(button)
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+  expect(screen.queryByText(loginLost)).not.toBeInTheDocument()
+})
+
+test('변경이 FORBIDDEN이고 다른 탭에서 계정이 바뀌었으면 로그인 화면을 보인다', async () => {
+  const { input, button } = await refuseChange(() => HttpResponse.json({ ...user, id: projectB.id }))
+  await input.click(button)
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+})
+
+test('변경이 FORBIDDEN이면 세션을 읽는 동안 다시 보내지 않고, 읽지 못하면 일반 실패를 알린다', async () => {
+  const held = holdResponse()
+  const { input, sent, button } = await refuseChange(async () => {
+    await held.pending
+    return HttpResponse.error()
+  })
+  await input.click(button)
+  await waitFor(() => expect(sent.count).toBe(1))
+  await input.click(button)
+  held.release()
+  expect(await screen.findByText('미루지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  expect(screen.queryByText(loginLost)).not.toBeInTheDocument()
+  expect(sent.count).toBe(1)
 })
 
 test('탭의 계정이 바뀌었으면 변경을 보내지 않고 세션을 다시 읽는다', async () => {

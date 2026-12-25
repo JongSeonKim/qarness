@@ -41,8 +41,7 @@ export function discardRounds(client: QueryClient, user: string, project: string
  * 주소의 회차를 찾지 못해 여기서 만든 `NOT_FOUND`는 상태가 0이다.
  */
 const isProjectDenied = (error: unknown) =>
-  error instanceof AccountError &&
-  (error.code === 'SCOPE_DENIED' || (error.code === 'NOT_FOUND' && error.status === 404))
+  error instanceof AccountError && (error.code === 'FORBIDDEN' || (error.code === 'NOT_FOUND' && error.status === 404))
 
 function discardingOnDenial<TData, TQueryKey extends QueryKey>(
   user: string,
@@ -162,7 +161,7 @@ export function runDetail(user: string, project: string, round: string, run: str
           return { ...position(data), round: row, detail: data.detail }
         },
         // 이 조회의 404는 회차에 없는 시도일 수 있다.
-        (error) => error instanceof AccountError && error.code === 'SCOPE_DENIED',
+        (error) => error instanceof AccountError && error.code === 'FORBIDDEN',
       ),
       // 실행 상세가 거절되면 회차의 값도 바로 가리고, 회차를 다시 읽는 데 성공해야 보인다.
       // 새 거절에만 가려야 상세만 거절되는 동안 가리기와 다시 읽기가 되풀이되지 않는다.
