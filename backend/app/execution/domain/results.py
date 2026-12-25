@@ -1,7 +1,7 @@
 """What the end report of work that ran may say about its steps, and why a run without a verdict ended."""
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from backend.app.execution.domain import evidence
 from backend.app.execution.domain.job_spec import EVIDENCE_KINDS
@@ -78,6 +78,30 @@ class Judgment:
     verdict: Verdict | None = None
     verdict_reason: str | None = None
     cause: str | None = None
+
+
+def reported_termination(result: object) -> str | None:
+    """How a stored end report says the process ended, or nothing when none says."""
+    if not isinstance(result, dict):
+        return None
+    termination = result.get('termination')
+    return termination if isinstance(termination, str) else None
+
+
+def stored_answer(result: Mapping[str, object]) -> tuple[Verdict | None, str]:
+    """The verdict and summary of a stored end report, or no verdict when its output is not in the agreed form."""
+    output = result.get('output')
+    parsed = output if isinstance(output, dict) else {}
+    verdict = parsed.get('verdict')
+    summary = parsed.get('summary')
+    if (
+        parsed.get('format') != 'qarness.exec-result/1'
+        or verdict not in ('PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE')
+        or not isinstance(summary, str)
+        or not summary
+    ):
+        return None, ''
+    return cast('Verdict', verdict), summary
 
 
 def usable_output(*, producer: str, assigned_provider: str, valid_output: bool) -> bool:

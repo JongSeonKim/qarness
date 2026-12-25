@@ -29,18 +29,6 @@ class CancelNotice:
     assignment_no: int
 
 
-@dataclass(frozen=True, slots=True)
-class CancelAck:
-    """A PC's acknowledgement of one tasks.cancel request."""
-
-    owner_id: UUID
-    generation: int
-    device_id: str
-    job_id: UUID
-    run_id: UUID
-    assignment_no: int
-
-
 class ControlConnection:
     """One accepted control WebSocket, authenticated for a registration generation."""
 
@@ -120,8 +108,8 @@ class ControlConnections:
             return False
         return True
 
-    def take_cancel_response(self, connection: ControlConnection, payload: dict[str, Any]) -> CancelAck | None:
-        """Match a response frame to a cancel request sent on this connection."""
+    def take_cancel_response(self, connection: ControlConnection, payload: dict[str, Any]) -> CancelNotice | None:
+        """The notice a response frame on this connection acknowledges as received."""
         if payload.get('protocol_version') != SUPPORTED_PROTOCOL_VERSION or payload.get('op') != 'tasks.cancel':
             return None
         request_id = payload.get('request_id')
@@ -142,11 +130,4 @@ class ControlConnections:
         body = payload.get('body')
         if payload.get('ok') is not True or not isinstance(body, dict) or body.get('received') is not True:
             return None
-        return CancelAck(
-            owner_id=notice.owner_id,
-            generation=notice.generation,
-            device_id=notice.device_id,
-            job_id=notice.job_id,
-            run_id=notice.run_id,
-            assignment_no=notice.assignment_no,
-        )
+        return notice
