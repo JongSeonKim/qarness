@@ -41,11 +41,11 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
 }
 
 /** 사람이 확인해야 하는 것을 알리는 줄이다. */
-export function ActionLine({ text }: { text: string }) {
+export function ActionLine({ text, silent }: { text: string; silent?: boolean }) {
   return (
     <p className="text-warning-foreground flex items-center gap-1 text-xs leading-4 font-medium">
       <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="sr-only">조치 필요 · </span>
+      {!silent && <span className="sr-only">조치 필요 · </span>}
       {text}
     </p>
   )

@@ -1229,7 +1229,7 @@ test('PC 확인 필요는 표에 보이고, 상세는 끊김을 먼저 알리다
 test('같은 TC의 새 시도는 이전 PC를 알리며 기다리고, 남이 봐도 도움말을 두며 취소할 수 있다', async () => {
   serve([attempt({ waitReason: 'cleanup', waitDeviceName: 'QA-Laptop', ...other })])
   const page = show('/rounds/12?project=QA')
-  expect(await screen.findByRole('cell', { name: /조치 필요.*이전 실행 종료 대기/ })).toBeVisible()
+  expect(await screen.findByRole('cell', { name: /^실행 대기\s*이전 실행 종료 대기$/ })).toBeVisible()
 
   await page.input.click(name())
   const region = await panel()

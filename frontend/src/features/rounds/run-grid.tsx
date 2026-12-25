@@ -12,20 +12,18 @@ import {
   useRef,
   useState,
 } from 'react'
-import { createPortal } from 'react-dom'
 
 import type { Attempt, RoundViewCase } from '@/api/schema.gen'
 import { flashChange, useLive } from '@/domain/live-context'
 import { Checkbox } from '@/ui/checkbox'
-import { EmptyValue } from '@/ui/empty-value'
 import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
 import { CellIcon } from './cell-face'
 import { cellSelector, cellShapes, cellState, focusCell, missingLabel } from './grid-cell'
 import { roundLink } from './run-route'
-import { latestAttempt } from './run-rules'
 import { toggle } from './search'
 import { SelectAll } from './select-all'
+import { useTip } from './use-tip'
 
 /** 칸 한 곳이다. `col`은 시도 번호이며 시도가 없는 TC의 「미실행」 칸은 1이다. */
 interface Position {
@@ -65,6 +63,7 @@ export function RunGrid({
   select,
   opened,
   open,
+  user,
 }: {
   no: number
   cases: RoundViewCase[]
@@ -74,6 +73,8 @@ export function RunGrid({
   /** 상세를 연 시도다. */
   opened: Position | null
   open: (tcKey: string, attemptNo: number) => void
+  /** 내 실행과 다른 사람의 실행을 가른다. */
+  user: string
 }) {
   const router = useRouter()
   // 칸이 많아 주소는 한 번만 만들어 잇는다.
@@ -81,7 +82,8 @@ export function RunGrid({
 
   const [active, setActive] = useState<Position | null>(null)
   const [cross, setCross] = useState<number | null>(null)
-  const columns = Math.max(3, ...cases.flatMap(columnsOf))
+  // 실제로 있는 가장 큰 시도 번호까지다. 실행 전에는 「#1」 한 열이다.
+  const columns = Math.max(1, ...cases.flatMap(columnsOf))
   const exists = (at: Position | null) =>
     !!at && cases.some((tc) => tc.tcId === at.tcId && columnsOf(tc).includes(at.col))
   // Tab이 들어갈 한 칸이다. 고른 적이 없으면 연 시도, 그것도 없으면 첫 칸이다.
@@ -95,10 +97,27 @@ export function RunGrid({
     latest.current.select?.(toggle(latest.current.selected, tcId))
   }, [])
 
-  const tip = useCellTip()
+  const tip = useTip()
+
+  // 연 칸이 있는 격자의 폭이 달라지면, 상세를 열었거나 주소로 바로 연 것도 그 칸이 보이게 넘긴다.
+  const table = useRef<HTMLTableElement>(null)
+  const openedCell = opened && exists(opened) ? cellSelector(opened.tcId, opened.col) : null
+  useEffect(() => {
+    if (!openedCell) return
+    let width = 0
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry!.contentRect.width
+      // 높이만 달라진 것은 넘긴 자리를 그대로 둔다.
+      if (next === width) return
+      width = next
+      table.current?.querySelector(openedCell)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+    observer.observe(table.current!.parentElement!)
+    return () => observer.disconnect()
+  }, [openedCell])
 
   function keyDown(event: KeyboardEvent) {
-    if (event.key === 'Escape') tip.hide()
+    tip.handlers.onKeyDown(event)
     const cell = cellOf(event.target)
     if (!cell || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const at = positionOf(cell)
@@ -128,24 +147,21 @@ export function RunGrid({
     if (tc) open(tc.tcKey, at.col)
   }
 
-  function enter(target: EventTarget) {
+  function markColumn(target: EventTarget) {
     const cell = cellOf(target)
-    if (!cell) return
-    setCross(positionOf(cell).col)
-    tip.show(cell)
-  }
-
-  function leave() {
-    setCross(null)
-    tip.hide()
+    if (cell) setCross(positionOf(cell).col)
   }
 
   return (
     <>
-      <table role="grid" aria-label="회차 격자" className="w-max min-w-full border-separate border-spacing-0 text-sm">
+      {/* TC 열이 남는 폭을 채우고, 시도가 많으면 TC 열을 240px로 두고 가로로 넘긴다. */}
+      <table ref={table} role="grid" aria-label="회차 격자" className="w-full border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
-            <th scope="col" className="bg-card sticky top-0 left-0 z-[3] h-10 border-r border-b pr-3 pl-4 text-left">
+            <th
+              scope="col"
+              className="bg-card sticky top-0 left-0 z-[3] h-10 w-full border-r border-b pr-3 pl-4 text-left"
+            >
               <div className="flex items-center gap-2">
                 {select && <SelectAll cases={cases} selected={selected} select={select} />}
                 TC
@@ -156,17 +172,11 @@ export function RunGrid({
                 key={index}
                 scope="col"
                 aria-label={`시도 ${index + 1}`}
-                className={`text-muted-foreground sticky top-0 z-[2] h-10 border-b pr-0.5 text-xs font-medium whitespace-nowrap ${index ? 'min-w-7 pl-0.5' : 'min-w-9 pl-2.5'} ${cross === index + 1 ? 'bg-accent' : 'bg-card'}`}
+                className={`text-muted-foreground sticky top-0 z-[2] h-10 border-b text-xs font-medium whitespace-nowrap ${index ? 'min-w-7 pl-0.5' : 'min-w-9 pl-2.5'} ${index + 1 === columns ? 'pr-4' : 'pr-0.5'} ${cross === index + 1 ? 'bg-accent' : 'bg-card'}`}
               >
                 #{index + 1}
               </th>
             ))}
-            <th
-              scope="col"
-              className="bg-card sticky top-0 z-[2] h-10 w-full min-w-50 border-b pr-4 pl-3 text-left font-medium"
-            >
-              실행자
-            </th>
           </tr>
         </thead>
         <tbody
@@ -175,14 +185,21 @@ export function RunGrid({
           onFocus={(event: FocusEvent) => {
             const cell = cellOf(event.target)
             if (cell) setActive(positionOf(cell))
-            enter(event.target)
+            markColumn(event.target)
+            tip.handlers.onFocus(event)
           }}
-          onBlur={leave}
-          onPointerOver={(event) => enter(event.target)}
+          onBlur={() => {
+            setCross(null)
+            tip.handlers.onBlur()
+          }}
+          onPointerOver={(event) => {
+            markColumn(event.target)
+            tip.handlers.onPointerOver(event)
+          }}
           onPointerOut={(event) => {
             // 같은 칸 안에서 아이콘으로 옮긴 것은 나간 것이 아니다.
-            if (cellOf(event.target)?.contains(event.relatedTarget as Node | null)) return
-            leave()
+            if (!cellOf(event.target)?.contains(event.relatedTarget as Node | null)) setCross(null)
+            tip.handlers.onPointerOut(event)
           }}
         >
           {cases.map((tc) => (
@@ -197,6 +214,7 @@ export function RunGrid({
               toggle={toggleCase}
               openedNo={opened?.tcId === tc.tcId ? opened.col : null}
               stopNo={stop?.tcId === tc.tcId ? stop.col : null}
+              user={user}
             />
           ))}
         </tbody>
@@ -209,7 +227,7 @@ export function RunGrid({
 // 칸을 붙여 두려면 칸마다 바탕이 있어야 해서 행의 바탕을 칸에 칠한다.
 const rowTone = 'bg-card group-data-[state=selected]/row:bg-muted group-has-[[data-cell]:hover]/row:bg-accent'
 const cellBox =
-  'relative inline-grid size-6 place-items-center rounded border no-underline outline-none focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-solid aria-[current]:after:bg-ring aria-[current]:after:absolute aria-[current]:after:inset-x-0.5 aria-[current]:after:-bottom-1 aria-[current]:after:h-0.5'
+  'relative inline-grid size-6 align-middle place-items-center rounded border no-underline outline-none focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-solid aria-[current]:after:bg-ring aria-[current]:after:absolute aria-[current]:after:inset-x-0.5 aria-[current]:after:-bottom-1 aria-[current]:after:h-0.5'
 
 const GridRow = memo(function GridRow({
   tc,
@@ -221,6 +239,7 @@ const GridRow = memo(function GridRow({
   toggle,
   openedNo,
   stopNo,
+  user,
 }: {
   tc: RoundViewCase
   columns: number
@@ -231,11 +250,11 @@ const GridRow = memo(function GridRow({
   toggle: (tcId: string) => void
   openedNo: number | null
   stopNo: number | null
+  user: string
 }) {
   const attempts = new Map(tc.attempts.map((item) => [item.attemptNo, item]))
   const name = `${tc.tcKey} ${tc.name}`
-  const row = useRowHighlight(tc, columns, attempts)
-  const latest = latestAttempt(tc)
+  const row = useRowHighlight(tc, columns, attempts, user)
   return (
     <tr
       ref={row}
@@ -243,8 +262,8 @@ const GridRow = memo(function GridRow({
       data-state={selected || openedNo !== null ? 'selected' : undefined}
       aria-selected={selectable ? selected : undefined}
     >
-      <th scope="row" className={`sticky left-0 z-[1] border-r border-b py-1 pr-3 pl-4 text-left ${rowTone}`}>
-        <div className="flex w-53 items-start gap-2 font-medium">
+      <th scope="row" className={`sticky left-0 z-[1] h-8.5 border-r border-b py-[3px] pr-3 pl-4 text-left ${rowTone}`}>
+        <div className="flex min-w-53 items-start gap-2 font-medium">
           {selectable && (
             <Checkbox
               // 격자는 Tab으로 한 칸에 들어간다. 키보드는 칸에서 Space로 고른다.
@@ -264,7 +283,7 @@ const GridRow = memo(function GridRow({
       {Array.from({ length: columns }, (_, index) => {
         const col = index + 1
         const attempt = attempts.get(col)
-        const state = attempt ? cellState(attempt) : null
+        const state = attempt ? cellState(attempt, attempt.requesterId === user) : null
         const missing = !tc.attempts.length && col === 1
         const kind = state?.kind ?? 'missing'
         const label = state?.label ?? missingLabel
@@ -273,14 +292,14 @@ const GridRow = memo(function GridRow({
             key={col}
             role="gridcell"
             data-col={col}
-            className={`border-b px-0.5 py-1 text-center first-of-type:pl-2.5 ${rowTone}`}
+            className={`h-8.5 border-b py-[3px] pl-0.5 text-center first-of-type:pl-2.5 ${col === columns ? 'pr-4' : 'pr-0.5'} ${rowTone}`}
           >
             {(!!attempt || missing) && (
               // 「미실행」 칸에 첫 시도가 생겨도 같은 요소로 남아 초점이 그대로다.
               <a
                 key="cell"
                 data-cell={`${tc.tcId}:${col}`}
-                data-tip={label}
+                data-tip={attempt ? `${label} · 실행자 ${attempt.requesterName}` : label}
                 href={attempt && `${path}/runs/${encodeURIComponent(tc.tcKey)}/${col}${search}`}
                 role={attempt ? undefined : 'button'}
                 tabIndex={stopNo === col ? 0 : -1}
@@ -294,22 +313,19 @@ const GridRow = memo(function GridRow({
           </td>
         )
       })}
-      <td role="gridcell" className={`border-b py-1 pr-4 pl-3 whitespace-nowrap ${rowTone}`}>
-        {latest?.requesterName ?? <EmptyValue />}
-      </td>
     </tr>
   )
 })
 
 /** 다른 곳에서 상태가 바뀐 칸을 강조한다. 새로 늘어난 시도도 바뀐 칸이다. */
-function useRowHighlight(tc: RoundViewCase, columns: number, attempts: Map<number, Attempt>) {
+function useRowHighlight(tc: RoundViewCase, columns: number, attempts: Map<number, Attempt>, user: string) {
   const live = useLive()
   const row = useRef<HTMLTableRowElement>(null)
   const shown = useRef<string[]>(null)
   useLayoutEffect(() => {
     const labels = Array.from({ length: columns }, (_, index) => {
       const attempt = attempts.get(index + 1)
-      return attempt ? cellState(attempt).label : ''
+      return attempt ? cellState(attempt, attempt.requesterId === user).label : ''
     })
     const before = shown.current
     shown.current = labels
@@ -326,53 +342,4 @@ function useRowHighlight(tc: RoundViewCase, columns: number, attempts: Map<numbe
     })
   })
   return row
-}
-
-const tipDelay = 500
-
-/** 칸마다 두지 않고 하나를 옮겨 쓰는 도움말이다. Esc를 가로채지 않아 상세가 한 번에 닫힌다. */
-function useCellTip() {
-  const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null)
-  const timer = useRef<number>(undefined)
-  const over = useRef<HTMLElement>(null)
-  const hide = useCallback(() => {
-    window.clearTimeout(timer.current)
-    over.current = null
-    setTip(null)
-  }, [])
-  const show = useCallback((cell: HTMLElement) => {
-    if (over.current === cell) return
-    window.clearTimeout(timer.current)
-    over.current = cell
-    setTip(null)
-    timer.current = window.setTimeout(() => {
-      if (!cell.isConnected) return
-      const box = cell.getBoundingClientRect()
-      setTip({ text: cell.dataset.tip!, x: box.left + box.width / 2, y: box.top - 4 })
-    }, tipDelay)
-  }, [])
-  // 넘기면 칸에서 떨어지므로 감춘다. 기다리는 도움말은 뜰 때의 자리를 잰다.
-  useEffect(() => {
-    const scrolled = () => setTip(null)
-    window.addEventListener('scroll', scrolled, true)
-    return () => {
-      window.removeEventListener('scroll', scrolled, true)
-      window.clearTimeout(timer.current)
-    }
-  }, [])
-  const node =
-    tip &&
-    createPortal(
-      // 같은 말이 칸의 이름에 있어 낭독하지 않는다.
-      <div
-        aria-hidden="true"
-        data-cell-tip=""
-        className="bg-foreground text-background pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full rounded-md px-3 py-1.5 text-xs whitespace-nowrap"
-        style={{ left: tip.x, top: tip.y }}
-      >
-        {tip.text}
-      </div>,
-      document.body,
-    )
-  return { show, hide, node }
 }

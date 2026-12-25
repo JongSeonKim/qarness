@@ -24,5 +24,5 @@ test.each<[Partial<Attempt>, string, string]>([
   [aborted('spawn_failed'), 'not_started', '시작 못 함'],
   [aborted('waiting_cancelled'), 'cancelled', '취소'],
 ])('%o 칸은 표의 상태 이름을 쓴다', (over, kind, label) => {
-  expect(cellState(runAttempt(over))).toEqual({ kind, label })
+  expect(cellState(runAttempt(over), true)).toEqual({ kind, label })
 })

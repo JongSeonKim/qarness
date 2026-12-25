@@ -7,7 +7,7 @@ import { expect, onTestFinished, test } from 'vitest'
 import type { ExecutionView, RoundView, RoundViewCase } from '@/api/schema.gen'
 import { endpoint, project, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { roundChanged, streamPosition } from '@/test/event-source'
-import { runAttempt, runDetail, runRound, runTc } from '@/test/runs'
+import { chooseTableView, runAttempt, runDetail, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 
@@ -197,12 +197,45 @@ test('요약은 최신 시도로 세고, 실행이 끝나면 TC 수와 PASS가 �
   expect(line('최신 시도 결과 · PASS 1 · 판정 없이 끝남 2')).toBeVisible()
 })
 
-test('시도가 하나도 없어도 격자를 보이고 열은 셋이다', async () => {
+test.each([
+  ['시도가 하나도 없으면 「#1」 한 열이다', [testCase(1, runTc.name, [])], ['TC', '#1']],
+  ['시도 열은 가장 많은 시도 번호까지다', initial(), ['TC', '#1', '#2']],
+])('%s', async (_, cases, expected) => {
   const state = serve()
-  state.cases = [testCase(1, runTc.name, [])]
+  state.cases = cases
   show(address)
   const headers = within(await grid()).getAllByRole('columnheader')
-  expect(headers.map((header) => header.textContent)).toEqual(['TC', '#1', '#2', '#3', '실행자'])
+  expect(headers.map((header) => header.textContent)).toEqual(expected)
+})
+
+const mine = { requesterId: user.id, requesterName: user.email }
+const theirs = { requesterId: project.id, requesterName: 'other@example.org' }
+const exitUnconfirmed = { status: 'running', startedAt: passed.startedAt, exitUnconfirmed: true } as const
+
+test.each([
+  ['내 로그인 대기', mine, { waitReason: 'login' }, '실행 대기 · 로그인 필요', /조치 필요 ·\s*로그인 필요/],
+  [
+    '남의 로그인 대기',
+    theirs,
+    { waitReason: 'login' },
+    '실행 대기 · 실행자 로그인 필요',
+    /^실행 대기\s*실행자 로그인 필요$/,
+  ],
+  ['내 종료 미확인', mine, exitUnconfirmed, 'PC 확인 필요', /조치 필요 ·\s*PC 확인 필요/],
+  ['남의 PC 연결 대기', theirs, { waitReason: 'connection' }, '실행 대기 · PC 연결 대기', /^실행 대기\s*PC 연결 대기$/],
+  ['남의 종료 미확인', theirs, exitUnconfirmed, '실행자 PC 확인 필요', /^실행 중\s*실행자 PC 확인 필요$/],
+] as const)('%s: 누구의 일인지에 맞춰 부른다', async (_, actor, over, label, cell) => {
+  const state = serve()
+  state.cases = [testCase(1, '로그인', [attempt(1, 1, { ...over, ...actor })])]
+  const { input } = show(address)
+  await grid()
+  const link = screen.getByRole('link', { name: `QA-001 로그인 · 시도 1 · ${label}` })
+  fireEvent.pointerOver(link)
+  await waitFor(() =>
+    expect(document.querySelector('[data-cell-tip]')).toHaveTextContent(`${label} · 실행자 ${actor.requesterName}`),
+  )
+  await input.click(screen.getByRole('button', { name: '표 보기' }))
+  expect(within(await table()).getByRole('cell', { name: cell })).toBeVisible()
 })
 
 test('도움말은 같은 칸의 아이콘으로 옮겨도 남고 칸을 벗어나면 사라진다', async () => {
@@ -219,4 +252,34 @@ test('도움말은 같은 칸의 아이콘으로 옮겨도 남고 칸을 벗어�
   expect(tip()).toHaveTextContent('PASS')
   fireEvent.pointerOut(icon, { relatedTarget: cell.closest('td') })
   expect(tip()).toBeNull()
+})
+
+const tip = () => document.querySelector('[data-cell-tip]')
+
+test('표에서 상태 칸을 누르면 도움말을 닫는다', async () => {
+  chooseTableView()
+  serve()
+  const { input } = show(address)
+  const cell = within(await table()).getAllByRole('cell', { name: /판정 제출/ })[0]!
+  fireEvent.pointerOver(cell)
+  await waitFor(() => expect(tip()).toHaveTextContent(`실행자 ${user.email}`))
+  await input.click(cell)
+  expect(tip()).toBeNull()
+})
+
+test('다시 읽어 도움말의 기준 요소가 사라지면 닫는다', async () => {
+  chooseTableView()
+  const state = serve()
+  show(address)
+  const name = within(await table())
+    .getByText('결제')
+    .closest<HTMLElement>('[data-tip]')!
+  // 말줄임된 이름만 도움말을 띄운다.
+  Object.defineProperty(name, 'scrollWidth', { value: 1 })
+  fireEvent.pointerOver(name)
+  await waitFor(() => expect(tip()).toHaveTextContent('QA-002 결제'))
+  state.cases = [testCase(2, '결제', [attempt(2, 1, passed)])]
+  roundChanged(project.id, project.id)
+  await screen.findByRole('link', { name: 'QA-002 결제' })
+  expect(tip()).not.toBeVisible()
 })

@@ -4,7 +4,7 @@ import { Ban, Check, Clock, Diamond, Minus, Play, QuestionMark, Slash, Square, T
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
 import { attemptState, checkPcLabel, stateLabels, verdictLabels } from '@/domain/attempt-state'
 
-import { shortWait } from './attempt-rules'
+import { actorName, shortWait } from './attempt-rules'
 
 export type CellKind =
   | 'waiting'
@@ -70,13 +70,13 @@ export const legend: [CellKind, string][] = [
 ]
 
 /** 시도 한 건의 칸 모양과 이름의 상태 부분이다. */
-export function cellState(attempt: Attempt): { kind: CellKind; label: string } {
-  if (attempt.exitUnconfirmed) return { kind: 'unconfirmed', label: checkPcLabel }
+export function cellState(attempt: Attempt, mine: boolean): { kind: CellKind; label: string } {
+  if (attempt.exitUnconfirmed) return { kind: 'unconfirmed', label: actorName(checkPcLabel, mine) }
   const state = attemptState(attempt)
   const label = stateLabels[state]
   switch (state) {
     case 'waiting': {
-      const wait = shortWait(attempt)
+      const wait = shortWait(attempt, mine)
       return wait?.act ? { kind: 'held', label: `${label} · ${wait.text}` } : { kind: 'waiting', label }
     }
     case 'starting':
