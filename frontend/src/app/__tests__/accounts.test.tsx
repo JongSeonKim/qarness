@@ -1499,6 +1499,43 @@ test('일반 사용자가 작성 키를 발급·교체·폐기하고 닫은 결�
   await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
 })
 
+test('작성 키를 다시 읽는 동안에도 버튼을 켜 두고, 그사이 바뀐 키는 거절을 알린 뒤 다시 읽는다', async () => {
+  const member: CurrentUser = { ...fullAdmin, id: memberId, role: 'user', isAdmin: false, adminCounts: null }
+  const other: KeyStatus = { keyId: '33333333-3333-4333-8333-333333333333', issuedAt: '2026-12-18T01:00:00Z' }
+  const reread = holdResponse()
+  const keyPath = endpoint('/me/author-key')
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(member)),
+    http.get(keyPath, async () => {
+      await reread.pending
+      return HttpResponse.json<KeyStatus>(other)
+    }),
+    http.post(keyPath, () => {
+      reread.release()
+      return HttpResponse.json<ContractError>(
+        { code: 'STALE_REVISION', reason: 'stale', retryable: false },
+        { status: 409 },
+      )
+    }),
+  )
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['author-key-status', memberId], null)
+  const input = showRoute('/', client)
+  await input.click(await screen.findByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '계정 설정' }))
+
+  const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
+  const issue = within(panel).getByRole('button', { name: '작성 키 발급' })
+  expect(client.isFetching({ queryKey: ['author-key-status', memberId] })).toBe(1)
+  expect(issue).toHaveAttribute('aria-disabled', 'false')
+  await input.click(issue)
+
+  expect(await within(panel).findByRole('alert')).toHaveTextContent('작성 키 상태를 다시 확인하세요.')
+  expect(await within(panel).findByText(other.keyId, { exact: false })).toBeVisible()
+  await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus())
+})
+
 const expiredSession = () =>
   HttpResponse.json<ContractError>({ code: 'SESSION_EXPIRED', reason: 'expired', retryable: false }, { status: 401 })
 
@@ -2930,7 +2967,7 @@ test('작성 키 교체 결과 창은 재조회가 실패해도 원문을 유지
   expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).toHaveFocus()
 })
 
-test('작성 키 교체·폐기 실패는 재조회 중이어도 누른 버튼으로 초점을 돌리고 잠긴 동안 요청하지 않는다', async () => {
+test('작성 키 교체·폐기 실패는 누른 버튼으로 초점을 돌리고 재조회 중에도 버튼을 켜 둔다', async () => {
   const existing: KeyStatus = {
     keyId: '11111111-1111-4111-8111-111111111111',
     issuedAt: new Date(2026, 11, 15, 14, 20, 0).toISOString(),
@@ -2968,7 +3005,8 @@ test('작성 키 교체·폐기 실패는 재조회 중이어도 누른 버튼�
       )
     }),
   )
-  const input = showRoute('/account')
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const input = showRoute('/account', client)
   const panel = await screen.findByRole('region', { name: '작성 Agent 키' })
   const rotateButton = await within(panel).findByRole('button', { name: '교체' })
   await input.click(rotateButton)
@@ -2978,16 +3016,12 @@ test('작성 키 교체·폐기 실패는 재조회 중이어도 누른 버튼�
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await waitFor(() => expect(gets).toBe(2))
   expect(rotateButton).toHaveFocus()
-  expect(rotateButton).toHaveAttribute('aria-disabled', 'true')
-  expect(rotateButton).not.toHaveAttribute('disabled')
-  await input.click(rotateButton)
-  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(rotateButton).toHaveAttribute('aria-disabled', 'false')
   expect(puts).toBe(1)
   await act(async () => {
     rotateRefetch.release()
     await Promise.resolve()
   })
-  await waitFor(() => expect(rotateButton).toHaveAttribute('aria-disabled', 'false'))
 
   const revokeButton = within(panel).getByRole('button', { name: '폐기' })
   await input.click(revokeButton)
@@ -2997,19 +3031,26 @@ test('작성 키 교체·폐기 실패는 재조회 중이어도 누른 버튼�
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await waitFor(() => expect(gets).toBe(3))
   expect(revokeButton).toHaveFocus()
-  expect(revokeButton).toHaveAttribute('aria-disabled', 'true')
-  expect(revokeButton).not.toHaveAttribute('disabled')
-  await input.click(revokeButton)
-  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(revokeButton).toHaveAttribute('aria-disabled', 'false')
   expect(deletes).toBe(1)
   await act(async () => {
     revokeRefetch.release()
     await Promise.resolve()
   })
-  await waitFor(() => expect(revokeButton).toHaveAttribute('aria-disabled', 'false'))
+
+  // 다른 계정의 탭이 되면 버튼을 잠그고 확인 창을 열지 않는다.
+  sessionStorage.setItem('qarness-web:tab-user', memberId)
+  act(() => {
+    client.setQueryData(['author-key-status', adminId], { ...existing, issuedAt: '2026-12-18T01:00:00Z' })
+  })
+  for (const button of [rotateButton, revokeButton]) {
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    await input.click(button)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
 })
 
-test('작성 키 발급 실패는 재조회 중에도 발급 버튼에 초점을 남기고 잠긴 동안 요청하지 않는다', async () => {
+test('작성 키 발급 실패는 보내는 동안만 잠그고 재조회 중에도 버튼과 초점을 남긴다', async () => {
   const postHeld = holdResponse()
   const refetchHeld = holdResponse()
   let gets = 0
@@ -3048,14 +3089,11 @@ test('작성 키 발급 실패는 재조회 중에도 발급 버튼에 초점을
   ).toHaveAttribute('role', 'alert')
   await waitFor(() => expect(gets).toBe(2))
   expect(issueButton).toHaveFocus()
-  expect(issueButton).toHaveAttribute('aria-disabled', 'true')
-  await input.click(issueButton)
-  expect(posts).toBe(1)
+  expect(issueButton).toHaveAttribute('aria-disabled', 'false')
   await act(async () => {
     refetchHeld.release()
     await Promise.resolve()
   })
-  await waitFor(() => expect(issueButton).toHaveAttribute('aria-disabled', 'false'))
   expect(issueButton).toHaveFocus()
 })
 

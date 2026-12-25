@@ -59,7 +59,8 @@ export function AuthorKey({
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const { resetResult, allowClose, onInteractOutside, result } = useSecretResult(intent?.type === 'result', pendingRef)
-  const canWrite = tabUser() === userId && status.isSuccess && !status.isFetching && !pending
+  // 다시 읽는 동안에도 읽어 둔 값으로 연다. 그사이 바뀐 키는 서버가 거절한다.
+  const canWrite = tabUser() === userId && status.isSuccess && !pending
 
   const open = useCallback(
     (next: Intent | null) => {
