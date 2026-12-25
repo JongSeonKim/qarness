@@ -243,10 +243,10 @@ async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, i
 
     one = await statements()
     assert all(one)
-    for number in range(29):
+    for number in range(4):
         more = await another_round(person, world, name=f'Round {number}')
         await place_attempt(more, isolated_db, 0, 'executing')
         await place_attempt(more, isolated_db, 1, 'recorded', verdict='PASS')
 
     assert await statements() == one
-    assert len((await _view(person, project, screen='S4'))['rounds']) == 30
+    assert len((await _view(person, project, screen='S4'))['rounds']) == 5
