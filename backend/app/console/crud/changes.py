@@ -32,17 +32,6 @@ if TYPE_CHECKING:
 type Scope = tuple[ScopeName, UUID]
 
 
-async def _next_seq(db: AsyncSession, scope: str, key: UUID) -> int:
-    seq = await db.scalar(
-        insert(StreamHead)
-        .values(scope=scope, id=key, seq=1)
-        .on_conflict_do_update(index_elements=['scope', 'id'], set_={'seq': StreamHead.seq + 1})
-        .returning(StreamHead.seq)
-    )
-    assert seq is not None
-    return seq
-
-
 async def record_view_changes(
     db: AsyncSession,
     user_id: UUID,
@@ -176,23 +165,10 @@ async def record_changes(
     runs: Sequence[tuple[UUID, UUID, int]] = (),
 ) -> None:
     """Signal what reads differently; ``rounds`` and ``runs`` hold each one's project, ID and new version."""
-    # Acquire stream rows in project, then user ID order.
     shared = [(*item, 'round.changed') for item in rounds] + [(*item, 'run.changed') for item in runs]
-    events = [('project', project, key, version, kind) for project, key, version, kind in sorted(shared)]
-    events.extend(('self', user, user, 0, 'inbox.changed') for user in sorted(users))
-    for scope, key, entity, version, kind in events:
-        seq = await _next_seq(db, scope, key)
-        db.add(
-            Change(
-                scope=scope,
-                id=key,
-                seq=seq,
-                type=kind,
-                entity_id=entity,
-                version=seq if scope == 'self' else version,
-                at=now,
-            )
-        )
+    entries = [_Entry('project', project, kind, key, version) for project, key, version, kind in sorted(shared)]
+    entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(users))
+    await _record(db, entries, now)
 
 
 @dataclass(frozen=True, slots=True)
