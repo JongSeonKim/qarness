@@ -4,16 +4,15 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import type { ExecutionView, InboxItem, InboxSummary, RoundView } from '@/api/schema.gen'
+import type { ExecutionView, InboxItem, RoundView } from '@/api/schema.gen'
 import { endpoint, project, setupCatalogServer, show } from '@/test/catalog-page'
 import { connectedEnvironment } from '@/test/environment'
 import { streamPosition } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
+import { emptyInbox } from '@/test/inbox'
 import { runRound } from '@/test/runs'
 
 const server = setupCatalogServer()
-
-const nothing: InboxSummary = { actionRequiredCount: 0, snoozedCount: 0, preview: [] }
 
 function round(roundNo: number, over: Partial<RoundView> = {}) {
   return runRound({ roundNo, roundId: `ffffffff-0000-4000-8000-0000000000${roundNo}`, ...over })
@@ -48,7 +47,7 @@ function ready(home: () => Partial<ExecutionView> | Response, rounds: () => Roun
         ...common,
         screen: 'S3',
         asOf: '2026-12-25T00:00:00Z',
-        inbox: nothing,
+        inbox: emptyInbox.inbox,
         openRoundCount: 0,
         rounds: [],
         ...answer,
