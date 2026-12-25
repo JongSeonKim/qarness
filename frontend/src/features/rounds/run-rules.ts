@@ -160,6 +160,11 @@ export function deviceParticle(name: string) {
   return /[kpt]$/i.test(name) ? '을' : objectParticle(name)
 }
 
+/** 기록만 바꿔서는 끝나지 않는 프로그램을 끝내는 방법이다. */
+export function restartToEnd(pc: string) {
+  return `PC를 쓸 수 있으면 ${pc}${deviceParticle(pc)} 다시 시작해 끝내세요. 그 PC의 다른 실행도 멈춥니다.`
+}
+
 /** 거절 사유를 쓸 때의 프로필이다. 접수 요청에 보낸 값을 그대로 쓴다. */
 export interface RejectedProfile {
   profileId: string

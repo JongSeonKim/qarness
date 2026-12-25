@@ -1,5 +1,5 @@
 /** 실행 취소·중단·기록만 바꾸기 확인 창의 대상과 거절 문장이다. */
-export type HaltKind = 'cancel' | 'stop' | 'cleanup'
+import type { HaltKind } from '@/api/rounds'
 
 export interface HaltTarget {
   runId: string

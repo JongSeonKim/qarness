@@ -89,12 +89,14 @@ export function detail(user: string, project: string, no: string, id?: string) {
   })
 }
 
+export type HaltKind = 'cancel' | 'stop' | 'cleanup'
+
 /**
  * 취소·중단·기록 바꾸기를 접수한 시도에 남기는 요청의 종류다.
  * 옛 상세처럼 캐시에 남아 상세를 닫았다 열어도 따라간다.
  */
 export function acceptedRun(user: string, project: string, round: string, run: string) {
-  return queryOptions<'cancel' | 'stop' | 'cleanup'>({
+  return queryOptions<HaltKind>({
     queryKey: ['run-accepted', user, project, round, run],
     queryFn: skipToken,
   })
@@ -173,29 +175,10 @@ export function requestRuns(round: string, body: Batch, key: string) {
   )
 }
 
-export function cancelRun(run: string, body: CancelWaiting, key: string) {
-  return consoleRequest<WaitingCancelled>(
-    `/runs/${encodeURIComponent(run)}/cancel`,
-    'POST',
-    body,
-    AbortSignal.timeout(writeTimeout),
-    key,
-  )
-}
-
-export function stopRun(run: string, body: Reason, key: string) {
-  return consoleRequest<StopView>(
-    `/runs/${encodeURIComponent(run)}/stop`,
-    'POST',
-    body,
-    AbortSignal.timeout(writeTimeout),
-    key,
-  )
-}
-
-export function cleanUpRun(run: string, body: Reason, key: string) {
-  return consoleRequest<Cleanup>(
-    `/runs/${encodeURIComponent(run)}/cleanup`,
+/** 대기 실행 취소, 실행 중단, 기록만 중단으로 바꾸기를 요청한다. `kind`가 경로다. */
+export function haltRun(kind: HaltKind, run: string, body: CancelWaiting | Reason, key: string) {
+  return consoleRequest<WaitingCancelled | StopView | Cleanup>(
+    `/runs/${encodeURIComponent(run)}/${kind}`,
     'POST',
     body,
     AbortSignal.timeout(writeTimeout),
