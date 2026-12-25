@@ -20,6 +20,7 @@ import type {
   ToolDetail,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
@@ -119,6 +120,7 @@ const toolOutput: ToolDetail = {
 
 const server = setupServer(
   workloadHandler,
+  ...caseRunHandlers,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 
