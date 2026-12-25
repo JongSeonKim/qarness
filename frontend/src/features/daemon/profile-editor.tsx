@@ -214,6 +214,10 @@ export function ProfileEditor({
   }
   const reason = blockReason()
   const blocked = reason !== null
+  // 빈 칸의 자리 글이 같은 말을 하는 사유는 저장 버튼의 설명으로만 남긴다.
+  const unpicked =
+    connected &&
+    (!provider || (options.length > 0 && (!values.model || (chosen !== undefined && values.effort === undefined))))
   const handleKeyDown = useSaveShortcut(saving || blocked || gone)
 
   function close() {
@@ -576,7 +580,7 @@ export function ProfileEditor({
             </label>
           )}
           {reason !== null && (
-            <p id={reasonId} className={note}>
+            <p id={reasonId} className={unpicked ? 'sr-only' : note}>
               {reason}
             </p>
           )}

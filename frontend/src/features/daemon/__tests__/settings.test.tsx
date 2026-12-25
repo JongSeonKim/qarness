@@ -266,11 +266,16 @@ test('편집 중 PC가 끊기면 입력과 초점을 두고 저장을 막으며 
 })
 
 test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열리고 프로바이더를 바꾸면 다시 비운다', async () => {
+  // 기본 강도가 없는 모델이라 강도까지 직접 고른다.
+  const models = [{ ...codex.models[0]!, defaultEffort: null }]
+  view = { ...connected, providers: { ...connected.providers, codex: { ...codex, models } } }
   const { input } = show(`/environment/profiles?profile=${ids.tc}`)
   const panel = await sheet('TC 실행 기본 프로필 편집')
   const provider = panel.getByRole('combobox', { name: '프로바이더' })
   const model = panel.getByRole('combobox', { name: '모델' })
   const effort = panel.getByRole('combobox', { name: '추론 강도' })
+  const save = panel.getByRole('button', { name: '저장' })
+  expect(save).toHaveAccessibleDescription('프로바이더를 먼저 고르세요.')
 
   for (const box of [model, effort]) {
     expect(box).toHaveAttribute('aria-disabled', 'true')
@@ -291,9 +296,11 @@ test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열
   await choose(input, panel, '프로바이더', 'Codex CLI')
   expect(model).not.toHaveAttribute('aria-disabled')
   expect(effort).toHaveAttribute('aria-disabled', 'true')
+  expect(save).toHaveAccessibleDescription('모델을 고르세요.')
 
   await choose(input, panel, '모델', 'mock-exec')
   expect(effort).not.toHaveAttribute('aria-disabled')
+  expect(save).toHaveAccessibleDescription('추론 강도를 고르세요.')
 
   await choose(input, panel, '프로바이더', 'Claude Code')
   expect(provider).toHaveTextContent('Claude Code')
