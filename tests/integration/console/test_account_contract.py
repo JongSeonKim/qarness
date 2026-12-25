@@ -68,14 +68,19 @@ pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
     (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'account_review.yaml').read_text(encoding='utf-8')
 )
-_NOW = datetime.now(UTC).replace(microsecond=0)
 _IP = '127.0.0.1'
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+def now() -> datetime:
+    """The time this test runs, so that what it issues is still live however long the suite has run."""
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch, now: datetime) -> SimpleNamespace:
     """Make the account operation clock advance deterministically."""
-    clock = SimpleNamespace(now=_NOW)
+    clock = SimpleNamespace(now=now)
     monkeypatch.setattr(account_sessions, 'now_utc', lambda: clock.now)
     monkeypatch.setattr(user_management, 'now_utc', lambda: clock.now)
     return clock
@@ -89,6 +94,7 @@ async def _account(
     password_state: str | None = 'permanent',
     epoch: int = 1,
     existing: UUID | None = None,
+    now: datetime,
 ) -> Account | None:
     if role == 'missing':
         return None
@@ -106,17 +112,17 @@ async def _account(
     account.session_epoch = epoch
     if password_state != 'permanent':
         account.must_change_password = True
-        account.temporary_password_expires_at = _NOW + (
+        account.temporary_password_expires_at = now + (
             timedelta(days=-1) if password_state == 'expired' else timedelta(days=1)
         )
         if password_state == 'consumed':
-            account.temporary_password_used_at = _NOW
+            account.temporary_password_used_at = now
     await db.flush()
     return account
 
 
 def _failure_counts(
-    db: AsyncSession, *, email: str, email_hits: int, ip_hits: int, email_seconds: int, ip_seconds: int
+    db: AsyncSession, *, email: str, email_hits: int, ip_hits: int, email_seconds: int, ip_seconds: int, now: datetime
 ) -> None:
     qualified = FailureLimit(email, _IP)
     unrelated = FailureLimit('unrelated@example.org', '198.51.100.11')
@@ -125,7 +131,7 @@ def _failure_counts(
             id=uuid4(),
             email_key=qualified.email_key,
             ip_key=unrelated.ip_key,
-            at=_NOW - timedelta(seconds=email_seconds),
+            at=now - timedelta(seconds=email_seconds),
         )
         for _ in range(email_hits)
     )
@@ -134,7 +140,7 @@ def _failure_counts(
             id=uuid4(),
             email_key=unrelated.email_key,
             ip_key=qualified.ip_key,
-            at=_NOW - timedelta(seconds=ip_seconds),
+            at=now - timedelta(seconds=ip_seconds),
         )
         for _ in range(ip_hits)
     )
@@ -153,6 +159,7 @@ async def test_login_limit_vectors(
     ip_seconds: int,
     status: int,
     retry: int | None,
+    now: datetime,
 ) -> None:
     """Evaluate both rolling limits, including the longer Retry-After and the expiry boundary."""
     async with client_for_console() as owner, client_for_console() as member:
@@ -166,6 +173,7 @@ async def test_login_limit_vectors(
                 ip_hits=ip_hits,
                 email_seconds=email_seconds,
                 ip_seconds=ip_seconds,
+                now=now,
             )
         response = await log_in(member, USER_EMAIL.upper(), issued['temporaryPassword'])
         if retry is None:
@@ -200,17 +208,18 @@ async def test_temporary_login_vectors(
     status: int,
     remaining: int,
     code: str | None,
+    now: datetime,
 ) -> None:
     """Check the actual issue TTL and the limited session expiry on each login vector."""
     async with client_for_console() as owner, client_for_console() as member:
         assert (await log_in(owner, ADMIN_EMAIL, PASSWORD)).status_code == 200
         issued = await create_member(owner, administrator)
-        assert datetime.fromisoformat(issued['expiresAt']) - _NOW == timedelta(hours=24)
+        assert datetime.fromisoformat(issued['expiresAt']) - now == timedelta(hours=24)
         target_id = UUID(issued['userId'])
         if not active:
             async with isolated_db.begin() as db:
                 (await db.get_one(Account, target_id)).status = 'disabled'
-        clock.now = _NOW + timedelta(seconds=elapsed)
+        clock.now = now + timedelta(seconds=elapsed)
         response = await log_in(member, USER_EMAIL, issued['temporaryPassword'] if matches else NEW_PASSWORD)
         if code is None:
             assert response.status_code == status
@@ -240,7 +249,7 @@ def _fingerprint(account: Account | None) -> tuple | None:
     )
 
 
-async def _seed_personal_key(db: AsyncSession, owner_id: UUID) -> None:
+async def _seed_personal_key(db: AsyncSession, owner_id: UUID, *, now: datetime) -> None:
     personal_id = uuid4()
     db.add(Account(id=personal_id, kind='author', owner_id=owner_id))
     await db.flush()
@@ -251,7 +260,7 @@ async def _seed_personal_key(db: AsyncSession, owner_id: UUID) -> None:
             id=key_id,
             account_id=personal_id,
             digest=sha256(str(key_id).encode()).digest(),
-            issued_at=_NOW,
+            issued_at=now,
         )
     )
     await db.flush()
@@ -371,6 +380,7 @@ async def test_reissue_vectors(
     status: int,
     code: str | None,
     version: int | None,
+    now: datetime,
 ) -> None:
     """Exercise S13 actor scope, reissue eligibility, and the current account generation."""
     async with isolated_db.begin() as db:
@@ -381,6 +391,7 @@ async def test_reissue_vectors(
             password_state=password_state,
             epoch=epoch or 1,
             existing=administrator if self_reset else None,
+            now=now,
         )
         target_id = target.id if target is not None else uuid4()
         before = _fingerprint(target)
@@ -390,13 +401,14 @@ async def test_reissue_vectors(
                 db,
                 role='user' if actor_role == 'user' else 'admin',
                 password_state='consumed' if actor_role == 'restricted' else 'permanent',
+                now=now,
             )
             assert actor is not None
         if actor_role == 'user':
             db.add(AccountPermission(account_id=actor.id, code='console.user.manage', effect='allow'))
-        issued = issue_session(db, actor, now=_NOW)
+        issued = issue_session(db, actor, now=now)
         if actor_role == 'revoked':
-            await end_sessions(db, actor.id, now=_NOW)
+            await end_sessions(db, actor.id, now=now)
         actor_id = actor.id
 
     async with client_for_console() as client:
@@ -470,6 +482,7 @@ async def test_reactivate_vectors(
     status: int,
     code: str | None,
     version: int,
+    now: datetime,
 ) -> None:
     """Exercise reactivation authority, version conflicts, rollback faults and the new generation."""
     consumed_start = (
@@ -488,12 +501,13 @@ async def test_reactivate_vectors(
             password_state='consumed' if consumed_start else 'permanent',
             epoch=epoch,
             existing=administrator if self_reactivate else None,
+            now=now,
         )
         target_id = target.id if target is not None else uuid4()
         if target_role in ('admin', 'user'):
             assert target is not None
-            await _seed_personal_key(db, target.id)
-            issue_session(db, target, now=_NOW)
+            await _seed_personal_key(db, target.id, now=now)
+            issue_session(db, target, now=now)
         before = _fingerprint(target)
         before_authors = await _author_state(db, target_id)
         actor = await db.get_one(Account, administrator)
@@ -502,13 +516,14 @@ async def test_reactivate_vectors(
                 db,
                 role='user' if actor_role == 'user' else 'admin',
                 password_state='consumed' if actor_role == 'restricted' else 'permanent',
+                now=now,
             )
             assert actor is not None
         if actor_role == 'user':
             db.add(AccountPermission(account_id=actor.id, code='console.user.manage', effect='allow'))
-        issued = issue_session(db, actor, now=_NOW)
+        issued = issue_session(db, actor, now=now)
         if actor_role == 'revoked':
-            await end_sessions(db, actor.id, now=_NOW)
+            await end_sessions(db, actor.id, now=now)
         actor_id = actor.id
         await db.flush()
         before_sessions = await _session_state(db, target_id)
@@ -559,7 +574,7 @@ async def test_reactivate_vectors(
             assert current is not None and before is not None
             assert (current.status, current.session_epoch, current.must_change_password) == ('active', version, True)
             if consumed_start:
-                assert before[4] == _NOW
+                assert before[4] == now
             assert current.temporary_password_used_at is None
             assert current.temporary_password_expires_at == clock.now + timedelta(hours=24)
             assert current.password_hash is not None
@@ -694,8 +709,7 @@ async def test_reactivate_flow_restores_access_and_invalidates_old_credentials(
 
 
 async def test_reactivate_race_vector(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], now: datetime
 ) -> None:
     """Run two concurrent reactivations and keep only one winner and its newly issued credentials."""
     race = _CASES['reactivate_race']
@@ -717,11 +731,11 @@ async def test_reactivate_race_vector(
             target.status = 'disabled'
             target.session_epoch = race['expectedVersion']
             await db.flush()
-            old_session = issue_session(db, target, now=_NOW).token
-            admin_b = await _account(db, role='admin')
+            old_session = issue_session(db, target, now=now).token
+            admin_b = await _account(db, role='admin', now=now)
             assert admin_b is not None
-            admin_a_token = issue_session(db, await db.get_one(Account, administrator), now=_NOW).token
-            admin_b_token = issue_session(db, admin_b, now=_NOW).token
+            admin_a_token = issue_session(db, await db.get_one(Account, administrator), now=now).token
+            admin_b_token = issue_session(db, admin_b, now=now).token
             admin_b_id = admin_b.id
     actor_a_headers = actor_headers(administrator) | session_cookie(admin_a_token)
     actor_b_headers = actor_headers(admin_b_id) | session_cookie(admin_b_token)
@@ -782,15 +796,14 @@ async def test_reactivate_race_vector(
 
 
 async def test_reactivate_does_not_create_a_personal_author_account(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], now: datetime
 ) -> None:
     """Reactivate a human without a personal author identity without provisioning one."""
     async with isolated_db.begin() as db:
-        target = await _account(db, role='user', status='disabled', epoch=4)
+        target = await _account(db, role='user', status='disabled', epoch=4, now=now)
         assert target is not None
         target_id = target.id
-        token = issue_session(db, await db.get_one(Account, administrator), now=_NOW).token
+        token = issue_session(db, await db.get_one(Account, administrator), now=now).token
     async with client_for_console() as client:
         response = await client.post(
             f'{API}/users/{target_id}/reactivate',
@@ -835,13 +848,13 @@ async def test_temporary_use_reactivation_vector(
 
 
 async def test_user_management_requires_the_effective_permission(
-    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], now: datetime
 ) -> None:
     """Apply an administrator's individual deny to the list and account write endpoints."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
-        token = issue_session(db, actor, now=_NOW).token
-        target = await _account(db, role='user')
+        token = issue_session(db, actor, now=now).token
+        target = await _account(db, role='user', now=now)
         assert target is not None
         target_id = target.id
         db.add(AccountPermission(account_id=administrator, code='console.user.manage', effect='deny'))
@@ -863,22 +876,16 @@ async def test_user_management_requires_the_effective_permission(
 @pytest.mark.parametrize('suffix', ['temporary-password', 'disable', 'reactivate'])
 @pytest.mark.parametrize('origin', [None, 'https://other.example.org'], ids=['missing', 'mismatched'])
 async def test_user_management_writes_require_origin(
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    suffix: str,
-    origin: str | None,
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], suffix: str, origin: str | None, now: datetime
 ) -> None:
     """Apply the Origin check to the administrator's account writes."""
     async with isolated_db.begin() as db:
         target = await _account(
-            db,
-            role='user',
-            status='disabled' if suffix == 'reactivate' else 'active',
-            epoch=4,
+            db, role='user', status='disabled' if suffix == 'reactivate' else 'active', epoch=4, now=now
         )
         assert target is not None
         target_id = target.id
-        token = issue_session(db, await db.get_one(Account, administrator), now=_NOW).token
+        token = issue_session(db, await db.get_one(Account, administrator), now=now).token
     headers = actor_headers(administrator) | session_cookie(token)
     if origin is None:
         headers.pop('Origin')
@@ -904,12 +911,13 @@ async def test_restricted_users_vectors(
     current: bool,
     status: int,
     code: str,
+    now: datetime,
 ) -> None:
     """Apply restricted-session denial before protected user reads and writes."""
     async with isolated_db.begin() as db:
-        actor = await _account(db, role='admin', password_state='consumed')
+        actor = await _account(db, role='admin', password_state='consumed', now=now)
         assert actor is not None
-        token = issue_session(db, actor, now=_NOW).token
+        token = issue_session(db, actor, now=now).token
         actor_id = actor.id
     method, path = method_path.split(' ')
     async with client_for_console() as client:
@@ -933,16 +941,17 @@ async def test_own_password_change_vectors(
     code: str | None,
     *,
     issues_session: bool,
+    now: datetime,
 ) -> None:
     """Verify current credentials, replay handling, the shared rate limit and quoted response effects."""
     async with isolated_db.begin() as db:
         owner = await db.get_one(Account, administrator)
-        token = issue_session(db, owner, now=_NOW).token
+        token = issue_session(db, owner, now=now).token
         if current == 'admin_reset':
             _, hashed = prepare_account(ADMIN_EMAIL, 'Reset fixture 7!')
-            await reset_temporary(db, owner.id, hashed=hashed, now=_NOW)
+            await reset_temporary(db, owner.id, hashed=hashed, now=now)
         if current == 'rate_limited':
-            _failure_counts(db, email=ADMIN_EMAIL, email_hits=5, ip_hits=0, email_seconds=0, ip_seconds=0)
+            _failure_counts(db, email=ADMIN_EMAIL, email_hits=5, ip_hits=0, email_seconds=0, ip_seconds=0, now=now)
         before = _fingerprint(owner)
 
     async with client_for_console() as client:
@@ -1002,7 +1011,7 @@ class _ConsoleOutput(io.StringIO):
 
 
 def _arrange_reset_fault(
-    condition: str, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    condition: str, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, *, now: datetime
 ) -> None:
     if condition == 'db_failure':
         fault = OperationalError(None, None, OSError('synthetic connection loss'))
@@ -1028,7 +1037,7 @@ def _arrange_reset_fault(
                     other.email_norm = 'changed@example.org'
                 else:
                     _, hashed = prepare_account(ADMIN_EMAIL, NEW_PASSWORD)
-                    await replace_password(db, other.id, hashed=hashed, temporary=condition != 'change_won', now=_NOW)
+                    await replace_password(db, other.id, hashed=hashed, temporary=condition != 'change_won', now=now)
             return await reissue(identity, request_id)
 
         monkeypatch.setattr(cli, '_reissue', finish_other_request)
@@ -1053,6 +1062,7 @@ async def test_reset_cli_vectors(
     exit_code: int,
     delta: int | None,
     writes: int,
+    now: datetime,
 ) -> None:
     """Cover each CLI target, concurrency, transaction and single-delivery contract row."""
     async with isolated_db.begin() as db:
@@ -1062,6 +1072,7 @@ async def test_reset_cli_vectors(
             status='active' if active else 'disabled',
             password_state=state,
             existing=administrator if target_role == 'last_admin' else None,
+            now=now,
         )
         target_id = target.id if target else uuid4()
         email = target.email_norm if target and target.email_norm else f'{target_role}@example.org'
@@ -1093,7 +1104,7 @@ async def test_reset_cli_vectors(
     stdout = _ConsoleOutput(terminal=condition != 'redirected', fail=condition == 'write_failed')
     stderr = io.StringIO()
     monkeypatch.setattr(cli, 'sys', SimpleNamespace(stdout=stdout, stderr=stderr))
-    _arrange_reset_fault(condition, isolated_db, monkeypatch)
+    _arrange_reset_fault(condition, isolated_db, monkeypatch, now=now)
     if condition == 'invalid_email':
         email = 'invalid-email'
 
@@ -1138,14 +1149,15 @@ async def test_reset_race_vectors(
     second: str,
     status: int,
     code: str,
+    now: datetime,
 ) -> None:
     """Send both operations with their original session and expected account version."""
     async with isolated_db.begin() as db:
         root = await db.get_one(Account, administrator)
-        root_token = issue_session(db, root, now=_NOW).token
-        target = await _account(db, role='admin' if second == 'reverse_reset' else 'user')
+        root_token = issue_session(db, root, now=now).token
+        target = await _account(db, role='admin' if second == 'reverse_reset' else 'user', now=now)
         assert target is not None and target.email_norm is not None
-        target_headers = actor_headers(target.id) | session_cookie(issue_session(db, target, now=_NOW).token)
+        target_headers = actor_headers(target.id) | session_cookie(issue_session(db, target, now=now).token)
         target_id, email = target.id, target.email_norm
 
     root_headers = actor_headers(administrator) | session_cookie(root_token)
@@ -1169,7 +1181,7 @@ async def test_reset_race_vectors(
             async with isolated_db.begin() as db:
                 disabled = await db.get_one(Account, target_id, with_for_update=True)
                 disabled.status = 'disabled'
-                await end_sessions(db, disabled.id, now=_NOW)
+                await end_sessions(db, disabled.id, now=now)
 
         if second == 'change':
             response = await client.put(
@@ -1186,7 +1198,7 @@ async def test_reset_race_vectors(
         assert_contract_error(response, status, code)
 
 
-async def _seed_registration(db: AsyncSession, owner_id: UUID) -> None:
+async def _seed_registration(db: AsyncSession, owner_id: UUID, *, now: datetime) -> None:
     (await db.get_one(DaemonOwner, owner_id)).last_epoch = 1
     db.add(
         DaemonRegistration(
@@ -1196,14 +1208,16 @@ async def _seed_registration(db: AsyncSession, owner_id: UUID) -> None:
             device_name='Desk',
             os='macos',
             arch='arm64',
-            approved_at=_NOW,
+            approved_at=now,
             credential_hash=sha256(owner_id.bytes).digest(),
-            credential_expires_at=_NOW + timedelta(days=30),
+            credential_expires_at=now + timedelta(days=30),
         )
     )
 
 
-async def _seed_rounds(db: AsyncSession, state: str, *, administrator: UUID, target_id: UUID) -> list[UUID]:
+async def _seed_rounds(
+    db: AsyncSession, state: str, *, administrator: UUID, target_id: UUID, now: datetime
+) -> list[UUID]:
     """Put the target on an open round, with or without someone who can take its place."""
     project = await projects.create_project(db, key='QA', name='QA')
     # With no other assignee, the creator and then a project manager stand in.
@@ -1223,7 +1237,7 @@ async def _seed_rounds(db: AsyncSession, state: str, *, administrator: UUID, tar
             refs={},
             users=[target_id],
             cases=[],
-            now=_NOW,
+            now=now,
         )
         created.append(round_id)
     await db.execute(update(Round).where(Round.id == created[1]).values(status='finalized'))
@@ -1286,6 +1300,7 @@ async def test_disable_vectors(
     status: int,
     code: str | None,
     version: int,
+    now: datetime,
 ) -> None:
     """Exercise deactivation authority, refusal order, assignee handover and rollback."""
     async with isolated_db.begin() as db:
@@ -1295,29 +1310,33 @@ async def test_disable_vectors(
             status=target_status,
             epoch=epoch,
             existing=administrator if self_disable else None,
+            now=now,
         )
         target_id = target.id if target is not None else uuid4()
         if target_role in ('admin', 'user'):
             assert target is not None
-            await _seed_personal_key(db, target_id)
-            await _seed_registration(db, target_id)
-            issue_session(db, target, now=_NOW)
+            await _seed_personal_key(db, target_id, now=now)
+            await _seed_registration(db, target_id, now=now)
+            issue_session(db, target, now=now)
         actor = await db.get_one(Account, administrator)
         if actor_role in ('restricted', 'user'):
             actor = await _account(
                 db,
                 role='user' if actor_role == 'user' else 'admin',
                 password_state='consumed' if actor_role == 'restricted' else 'permanent',
+                now=now,
             )
             assert actor is not None
         if actor_role == 'user':
             db.add(AccountPermission(account_id=actor.id, code='console.user.manage', effect='allow'))
-        issued = issue_session(db, actor, now=_NOW)
+        issued = issue_session(db, actor, now=now)
         if actor_role == 'revoked':
-            await end_sessions(db, actor.id, now=_NOW)
+            await end_sessions(db, actor.id, now=now)
         actor_id = actor.id
         round_ids = (
-            await _seed_rounds(db, assignees, administrator=administrator, target_id=target_id) if assignees else []
+            await _seed_rounds(db, assignees, administrator=administrator, target_id=target_id, now=now)
+            if assignees
+            else []
         )
         await db.flush()
         before = await _deactivation_state(db, target_id)
@@ -1378,19 +1397,20 @@ async def test_disable_race_vectors(
     first: str,
     status: int,
     code: str,
+    now: datetime,
 ) -> None:
     """Let another action commit after the request has been authorized but before it takes its locks."""
     async with isolated_db.begin() as db:
         root = await db.get_one(Account, administrator)
-        root_headers = actor_headers(administrator) | session_cookie(issue_session(db, root, now=_NOW).token)
+        root_headers = actor_headers(administrator) | session_cookie(issue_session(db, root, now=now).token)
         root_version = root.session_epoch
-        target = await _account(db, role='admin', epoch=4)
+        target = await _account(db, role='admin', epoch=4, now=now)
         assert target is not None
-        target_headers = actor_headers(target.id) | session_cookie(issue_session(db, target, now=_NOW).token)
+        target_headers = actor_headers(target.id) | session_cookie(issue_session(db, target, now=now).token)
         target_id = target.id
-        other = await _account(db, role='admin')
+        other = await _account(db, role='admin', now=now)
         assert other is not None
-        other_headers = actor_headers(other.id) | session_cookie(issue_session(db, other, now=_NOW).token)
+        other_headers = actor_headers(other.id) | session_cookie(issue_session(db, other, now=now).token)
 
     reset_body = {'expectedVersion': 4}
     change_body = {'currentPassword': PASSWORD, 'newPassword': NEW_PASSWORD}
@@ -1481,14 +1501,15 @@ async def test_web_password_length_vectors(
     cli_status: int,
     http: int,
     code: str | None,
+    now: datetime,
 ) -> None:
     """Count Unicode code points in both full and limited session HTTP password changes."""
     restricted = session_scope == 'restricted'
     async with isolated_db.begin() as db:
-        actor = await _account(db, role='user', password_state='consumed' if restricted else 'permanent')
+        actor = await _account(db, role='user', password_state='consumed' if restricted else 'permanent', now=now)
         assert actor is not None
         actor_id = actor.id
-        token = issue_session(db, actor, now=_NOW).token
+        token = issue_session(db, actor, now=now).token
     body = {'newPassword': _length_password(length)}
     if not restricted:
         body['currentPassword'] = PASSWORD
@@ -1515,15 +1536,16 @@ async def test_password_change_input_by_session_scope(
     body: dict[str, str],
     status: int,
     code: str | None,
+    now: datetime,
 ) -> None:
     """Apply each scope's password format and reject replay with a revoked restricted session."""
     async with isolated_db.begin() as db:
         actor = await _account(
-            db, role='user', password_state='consumed' if scope == 'password_change' else 'permanent'
+            db, role='user', password_state='consumed' if scope == 'password_change' else 'permanent', now=now
         )
         assert actor is not None
         _, actor.password_hash = prepare_account(ADMIN_EMAIL, 'Example2!')
-        headers = actor_headers(actor.id) | session_cookie(issue_session(db, actor, now=_NOW).token)
+        headers = actor_headers(actor.id) | session_cookie(issue_session(db, actor, now=now).token)
     async with client_for_console() as client:
         result = await client.put(f'{API}/me/password', headers=headers, json=body)
         if code is not None:
@@ -1570,23 +1592,24 @@ async def test_restricted_password_change_rejects_exact_expiry(
     monkeypatch: pytest.MonkeyPatch,
     *,
     expires_during_hash: bool,
+    now: datetime,
 ) -> None:
     """Reject at the exact temporary-password deadline before authentication or after hashing."""
     async with isolated_db.begin() as db:
-        target = await _account(db, role='user', password_state='consumed')
+        target = await _account(db, role='user', password_state='consumed', now=now)
         assert target is not None
-        target.temporary_password_expires_at = _NOW
+        target.temporary_password_expires_at = now
         actor_id = target.id
-        token = issue_session(db, target, now=_NOW - timedelta(minutes=1)).token
+        token = issue_session(db, target, now=now - timedelta(minutes=1)).token
         before = _fingerprint(target)
 
-    now = _NOW - timedelta(seconds=1) if expires_during_hash else _NOW
-    monkeypatch.setattr(sessions, 'now_utc', lambda: now)
+    current = now - timedelta(seconds=1) if expires_during_hash else now
+    monkeypatch.setattr(sessions, 'now_utc', lambda: current)
     original_hash = passwords.hash_password
 
     async def hash_at_expiry(value: str) -> str:
-        nonlocal now
-        now = _NOW
+        nonlocal current
+        current = now
         return await original_hash(value)
 
     monkeypatch.setattr(passwords, 'hash_password', hash_at_expiry)
@@ -1611,16 +1634,17 @@ async def test_reissue_rechecks_authorized_actor_before_writing(
     removed: str,
     status: int,
     code: str,
+    now: datetime,
 ) -> None:
     """Reject an authenticated write if its exact session or permission disappears before locking."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
-        token = issue_session(db, actor, now=_NOW).token
+        token = issue_session(db, actor, now=now).token
         await db.flush()
         session_id = await db.scalar(select(WebSession.id).where(WebSession.account_id == administrator))
         assert session_id is not None
-        issue_session(db, actor, now=_NOW)
-        target = await _account(db, role='user')
+        issue_session(db, actor, now=now)
+        target = await _account(db, role='user', now=now)
         assert target is not None
         target_id = target.id
         before = _fingerprint(target)
@@ -1630,7 +1654,7 @@ async def test_reissue_rechecks_authorized_actor_before_writing(
     async def prepare_after_revocation() -> tuple[str, str]:
         async with isolated_db.begin() as db:
             if removed == 'session':
-                await sessions.revoke_session(db, session_id, now=_NOW)
+                await sessions.revoke_session(db, session_id, now=now)
             else:
                 db.add(AccountPermission(account_id=administrator, code='console.user.manage', effect='deny'))
         return await original_new_temporary()
@@ -1665,19 +1689,20 @@ async def test_reactivate_rechecks_authorized_actor_before_writing(
     removed: str,
     status: int,
     code: str,
+    now: datetime,
 ) -> None:
     """Reject reactivation if its exact session or permission disappears before locking."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
-        token = issue_session(db, actor, now=_NOW).token
+        token = issue_session(db, actor, now=now).token
         await db.flush()
         session_id = await db.scalar(select(WebSession.id).where(WebSession.account_id == administrator))
         assert session_id is not None
-        issue_session(db, actor, now=_NOW)
-        target = await _account(db, role='user', status='disabled', epoch=4)
+        issue_session(db, actor, now=now)
+        target = await _account(db, role='user', status='disabled', epoch=4, now=now)
         assert target is not None
         target_id = target.id
-        await _seed_personal_key(db, target_id)
+        await _seed_personal_key(db, target_id, now=now)
         before = _fingerprint(target)
         before_authors = await _author_state(db, target_id)
 
@@ -1686,7 +1711,7 @@ async def test_reactivate_rechecks_authorized_actor_before_writing(
     async def prepare_after_revocation() -> tuple[str, str]:
         async with isolated_db.begin() as db:
             if removed == 'session':
-                await sessions.revoke_session(db, session_id, now=_NOW)
+                await sessions.revoke_session(db, session_id, now=now)
             else:
                 db.add(AccountPermission(account_id=administrator, code='console.user.manage', effect='deny'))
         return await original_new_temporary()
