@@ -13,6 +13,18 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
+async def until_blocked_by(
+    isolated_db: async_sessionmaker[AsyncSession], pid: int, waiter: asyncio.Future[Any]
+) -> None:
+    """Return once a backend waits for a lock that ``pid`` holds; fail if ``waiter`` finishes without that."""
+    blocked = text('SELECT exists(SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))')
+    async with asyncio.timeout(10), isolated_db() as watch:
+        while not await watch.scalar(blocked, {'pid': pid}):
+            assert not waiter.done(), 'finished without waiting for the lock'
+            await asyncio.sleep(0.01)
+            await watch.rollback()
+
+
 async def ordered_behind_row_lock[T](
     isolated_db: async_sessionmaker[AsyncSession],
     table: str,
