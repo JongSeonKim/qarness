@@ -116,7 +116,12 @@ async def test_instance_and_bucket_entry_gate(
         storage.get_object.assert_not_called()
     else:
         assert isolation_warnings == ([('evidence_bucket', probe)] if status == 503 else [])
-        assert storage.get_object.call_count == 2
+        if status == 200:
+            # After a success the protected request does not read storage again.
+            storage.get_object.assert_called_once()
+        else:
+            # A failure is not remembered, so the protected request reads storage again.
+            assert storage.get_object.call_count == 2
         assert storage.get_object.call_args.kwargs['Key'] == evidence_storage.EVIDENCE_INSTANCE_MARKER
 
 
@@ -181,6 +186,30 @@ async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pyt
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+
+
+async def test_gate_reuses_the_marker_check_and_readiness_reads_it_every_time(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Protect requests from a remembered success until readiness sees the bucket fail."""
+    async with isolated_db.begin() as db:
+        await add_human(db, email='owner@example.org', hashed_password='fixture', role='admin')
+    storage = Mock()
+    _set_bucket_probe(storage, 'marker_matches')
+    app = registrar.register_app(evidence_client=storage)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        for _ in range(2):
+            assert_contract_error(await client.get(f'{API}/me'), 401, 'SESSION_EXPIRED')
+        assert storage.get_object.call_count == 1
+        assert (await client.get('/ready')).status_code == 200
+        assert (await client.head('/ready')).status_code == 200
+        assert storage.get_object.call_count == 3
+
+        _set_bucket_probe(storage, 'unreadable')
+        assert_contract_error(await client.get(f'{API}/me'), 401, 'SESSION_EXPIRED')
+        assert (await client.get('/ready')).status_code == 503
+        assert_contract_error(await client.get(f'{API}/me'), 503, 'UNAVAILABLE')
 
 
 @pytest.mark.fresh_db

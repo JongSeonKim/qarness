@@ -37,7 +37,7 @@ docker compose -p qarness-web-local -f deploy/compose.local.yml down -v && docke
 
 ## 인스턴스 격리
 
-로컬 Compose와 CI는 전용 증거 버킷의 `.qarness/installation-id` 객체를 한 번 생성한다. 객체 본문은 줄바꿈 없는 `INSTANCE_ID` 문자열이다. 다른 환경에서는 전용 버킷을 만드는 배포 주체가 표식을 작성하고 컨트롤러에 읽기 권한을 부여한다. 진입 점검은 표식이 일치해야 통과한다.
+로컬 Compose와 CI는 전용 증거 버킷의 `.qarness/installation-id` 객체를 한 번 생성한다. 객체 본문은 줄바꿈 없는 `INSTANCE_ID` 문자열이다. 다른 환경에서는 전용 버킷을 만드는 배포 주체가 표식을 작성하고 컨트롤러에 읽기 권한을 부여한다. 진입 점검은 표식이 일치해야 통과한다. 성공한 표식 확인은 프로세스 안에서 30초 동안 다시 쓰고, `/ready`와 시스템 점검은 늘 새로 읽는다.
 
 컨트롤러는 DB 인스턴스 ID나 버킷 표식을 확인할 수 없으면 진입을 차단한다. 인스턴스 ID 불일치와 버킷 확인 실패는 구조화 로그에 남긴다.
 

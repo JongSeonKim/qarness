@@ -192,12 +192,14 @@ async def case_history(
             Round.name.label('round_name'),
             Snapshot.tc_revision,
             Snapshot.tools,
+            RunProfile.snapshot['requestedModel'].astext.label('requested_model'),
         )
         .select_from(page)
         .join(Run, Run.id == page.c.run_id)
         .join(RoundCase, RoundCase.id == Run.case_id)
         .join(Round, Round.id == RoundCase.round_id)
         .join(Snapshot, Snapshot.id == Run.snapshot_id)
+        .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
         .order_by(page.c.queued_at.desc(), page.c.run_id.desc())
     )
     return (await db.execute(query)).all()

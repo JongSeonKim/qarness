@@ -551,6 +551,7 @@ async def test_system_uses_startup_checks_across_tabs(
     factory.assert_not_called()
     assert (
         storage_probe.await_args_list
-        == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 6
+        # The startup check and readiness read the marker; the console requests reuse that success.
+        == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 2
     )
     database.assert_awaited_once()
