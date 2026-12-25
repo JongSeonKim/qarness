@@ -972,7 +972,7 @@ async def _queued(world: World) -> list[tuple[Any, ...]]:
         rows = await db.execute(
             select(run_model.Job, run_model.Run)
             .join(run_model.Run, run_model.Run.id == run_model.Job.run_id)
-            .order_by(run_model.Job.queue_no)
+            .order_by(run_model.Job.owner_id, run_model.Job.queue_no)
         )
         return [
             (

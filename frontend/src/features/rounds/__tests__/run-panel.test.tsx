@@ -27,7 +27,7 @@ import { endpoint, item, project, setupCatalogServer, show, user } from '@/test/
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
-import { environmentChanged, roundChanged, streams } from '@/test/event-source'
+import { environmentChanged, roundChanged, signal, streamPosition, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { builtinProfile as builtin, runAttempt as attempt, runDetail, runRound, runTc as tc } from '@/test/runs'
 
@@ -107,9 +107,7 @@ function serve(
       const query = new URL(request.url).searchParams
       const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
       const view: ExecutionView = {
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: current.canWrite,
         screen: screenName,
         rounds: [round(current.attempts, current.phase)],
@@ -140,6 +138,16 @@ test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이�
   show('/rounds/12?project=QA')
   expect(await screen.findByRole('cell', { name: /Codex CLI 확인 대기/ })).toBeVisible()
   expect(screen.getByRole('cell', { name: '없음' })).toBeVisible()
+})
+
+test('열어 둔 시도의 run.changed 신호만 받아도 상세를 다시 읽는다', async () => {
+  const state = serve([startedRun()])
+  show(address)
+  await within(await panel()).findAllByText('실행 중')
+
+  state.details = { ...state.details, deviceName: '다른 PC' }
+  signal({ type: 'run.changed', entityId: startedRun().runId, projectId: project.id })
+  expect(await within(await panel()).findByText('담당 PC 다른 PC')).toBeVisible()
 })
 
 test('TC 이름을 누르면 최신 시도를 열고 닫으면 그 이름으로 초점이 돌아온다', async () => {
@@ -360,9 +368,7 @@ test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거�
       }
       if (screenName === 'S6') roundReads += 1
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: false,
         screen: screenName,
         rounds: [round([aborted('timeout')])],
@@ -389,6 +395,23 @@ test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거�
   await waitFor(() => expect(runReads).toBeGreaterThan(runsRead))
   await settle()
   expect(link).toBeInTheDocument()
+})
+
+test('회차에 없는 시도라서 실행 상세가 404여도 읽어 둔 회차 목록은 남는다', async () => {
+  serve([attempt()])
+  const { queryClient, router } = show('/rounds?project=QA')
+  await screen.findByRole('link', { name: '12회차 · 배포' })
+  server.use(
+    http.get(path + '/execution-view', ({ request }) =>
+      new URL(request.url).searchParams.get('screen') === 'S7' ? refusal('NOT_FOUND', 404) : undefined,
+    ),
+  )
+
+  act(() => router.history.push(address))
+  await waitFor(async () =>
+    expect(within(await panel()).getByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible(),
+  )
+  expect(queryClient.getQueryData(['rounds', user.id, project.id, 'list', ''])).toBeDefined()
 })
 
 test.each([
@@ -1085,7 +1108,7 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
   expect(box).toHaveClass('bg-muted')
 })
 
-test('보내는 사이 주기 읽기가 끼고 거절 뒤 다시 읽지 못하면 옛 화면에 문장을 두지 않는다', async () => {
+test('보내는 사이 다른 읽기가 끼고 거절 뒤 다시 읽지 못하면 옛 화면에 문장을 두지 않는다', async () => {
   const state = serve([startedRun()])
   const held = holdRequest()
   server.use(
@@ -1368,9 +1391,7 @@ test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지
 /** 접수하기 전의 시도를 담은 상세 응답이다. 접수 전에 보낸 조회가 늦게 받는다. */
 const before = (shown: Attempt, details: Partial<RunDetail> = {}) =>
   HttpResponse.json<ExecutionView>({
-    cursor: 'cursor',
-    projectSeq: 0,
-    selfSeq: 0,
+    ...streamPosition,
     canWriteRounds: true,
     screen: 'S7',
     rounds: [round([shown])],
@@ -1674,6 +1695,9 @@ test('움직임을 줄인 설정과 다시 연결해 읽은 값은 강조하지 
   show(address)
   await within(await panel()).findAllByText('실행 중')
 
+  // 열리기 전의 연결이 끊기면 권한을 확인하는 조회가 끊긴 동안 새 값을 읽는다.
+  await waitFor(() => expect(streams.current()).toMatchObject({ opened: true }))
+  expect(streams.current()!.url.searchParams.get('projectId')).toBe(project.id)
   state.attempts = [startedRun({ status: 'recorded', verdict: 'PASS' })]
   act(() => streams.current()!.fail())
   await waitFor(async () => expect(within(await panel()).getAllByText('PASS')[0]).toBeVisible(), { timeout: 4000 })

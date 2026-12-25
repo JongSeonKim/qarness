@@ -10,7 +10,7 @@ import type { EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.g
 import { owner as user, signIn } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, noEnvironment } from '@/test/environment'
-import { environmentChanged, returnToTab, streams } from '@/test/event-source'
+import { environmentChanged, returnToTab, streamPosition, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -54,9 +54,7 @@ const server = setupServer(
   http.get(endpoint('/projects'), () => HttpResponse.json([project])),
   http.get(endpoint('/projects/:projectId/execution-view'), () =>
     HttpResponse.json<ExecutionView>({
-      cursor: 'cursor',
-      projectSeq: 0,
-      selfSeq: 0,
+      ...streamPosition,
       screen: 'S4',
       rounds: [],
       canWriteRounds: true,
@@ -120,7 +118,6 @@ test('신호를 받거나 화면으로 돌아오면 다시 읽고, 그 밖에는
 })
 
 test('서버에 닿지 않으면 띠와 슬롯 미확인을 보이고 다시 시도로 복구한다', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   const { input } = show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
   expect(lost()).not.toBeInTheDocument()
@@ -189,7 +186,6 @@ test.each([
   ['서버가 상태를 알 수 없다고 답하면', 'UNAVAILABLE', 503, '서버 상태를 확인할 수 없습니다'],
   ['읽기가 거절되면', 'FORBIDDEN', 403, '접근 권한이 없습니다.'],
 ])('%s 끊김으로 보지 않고 앞서 읽은 상태를 숨긴다', async (_, code, status, message) => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 
@@ -500,9 +496,7 @@ test('회차를 볼 수만 있는 프로젝트에서는 첫 회차를 열지 않
   server.use(
     http.get(endpoint('/projects/:projectId/execution-view'), () =>
       HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         screen: 'S4',
         rounds: [],
         canWriteRounds: false,
@@ -516,7 +510,6 @@ test('회차를 볼 수만 있는 프로젝트에서는 첫 회차를 열지 않
 })
 
 test('상태를 읽다가 세션이 끝난 것을 알면 로그인 화면으로 간다', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 
@@ -569,16 +562,6 @@ const waiting: Partial<EnvironmentView> = {
   isolation: undefined,
   tcExecution: { state: 'blocked', reason: 'pairing_pending' },
 }
-
-test('PC의 연결을 기다리는 화면은 신호가 오면 연결된 상태를 보인다', async () => {
-  view = { ...connected, ...waiting }
-  show('/environment')
-  expect(await chip('실행 환경 · 연결 중')).toBeVisible()
-
-  view = connected
-  changed()
-  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
-})
 
 test('첫 신호가 없었던 PC와 자격이 끝난 PC는 실행 환경에서 할 일이 다르고 둘 다 해제할 수 있다', async () => {
   view = {

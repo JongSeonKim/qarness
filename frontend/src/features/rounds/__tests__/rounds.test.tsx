@@ -9,7 +9,7 @@ import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundVie
 import { endpoint, item, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
-import { returnToTab, roundChanged, streams } from '@/test/event-source'
+import { returnToTab, roundChanged, streamPosition, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { runRound, runTc } from '@/test/runs'
 
@@ -44,17 +44,13 @@ function views() {
     const params = new URL(request.url).searchParams
     if (params.get('screen') === 'S6')
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: true,
         screen: 'S6',
         rounds: [{ ...row, cases: [detailCase] }],
       })
     return HttpResponse.json<ExecutionView>({
-      cursor: 'cursor',
-      projectSeq: 0,
-      selfSeq: 0,
+      ...streamPosition,
       canWriteRounds: true,
       screen: 'S4',
       rounds: params.get('search') === 'missing' ? [] : [row],
@@ -207,9 +203,7 @@ test('다른 프로젝트로 떠나면 늦은 생성 결과가 새 목록을 바
     }),
     http.get(endpoint('/projects/' + projectB.id + '/execution-view'), () =>
       HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: true,
         screen: 'S4',
         rounds: [],
@@ -239,9 +233,7 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
       if (query.get('screen') === 'S4') {
         calls.push(query.get('search') ?? '')
         return HttpResponse.json<ExecutionView>({
-          cursor: 'cursor',
-          projectSeq: 0,
-          selfSeq: 0,
+          ...streamPosition,
           canWriteRounds: true,
           screen: 'S4',
           rounds: [{ ...row, roundNo: 112, roundId: item.id }, row],
@@ -249,9 +241,7 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
       }
       calls.push(query.get('roundId') ?? '')
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: true,
         screen: 'S6',
         rounds: [{ ...row, createdByEmail: 'owner@example.org', cases: [], tcCount: 0 }],
@@ -272,9 +262,7 @@ test('조회에 실패한 뒤 재시도하면 읽기 전용 목록과 생성 제
     http.get(path + '/execution-view', (): Response =>
       available
         ? HttpResponse.json<ExecutionView>({
-            cursor: 'cursor',
-            projectSeq: 0,
-            selfSeq: 0,
+            ...streamPosition,
             canWriteRounds: false,
             screen: 'S4',
             rounds: [],
@@ -453,9 +441,7 @@ test.each([
         if (failing) return refusal(failing.code, failing.status)
       }
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: true,
         screen,
         rounds: [{ ...row, cases: [detailCase] }],
@@ -467,12 +453,14 @@ test.each([
   failing = { status, code }
   roundChanged(project.id, row.roundId)
   expect(await screen.findByText(message)).toBeVisible()
-  const afterFailure = reads
   // 거절되면 그 프로젝트의 신호를 더 받지 않는다. 다시 읽지 못한 것뿐이면 계속 받는다.
   await waitFor(() => expect(streams.current()?.url.searchParams.get('projectId')).toBe(continues ? project.id : null))
+  // 구독을 바꿔 다시 연 연결의 읽기가 끝난 뒤부터 탭 복귀의 읽기를 센다.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
   failing = null
+  const before = reads
   returnToTab()
-  await waitFor(() => expect(reads).toBeGreaterThan(afterFailure))
+  await waitFor(() => expect(reads).toBeGreaterThan(before))
   await waitFor(() => expect(screen.getByText(tc.name)).toBeVisible())
   expect(screen.queryByText(message)).not.toBeInTheDocument()
 })
@@ -489,9 +477,7 @@ test.each([
       await held?.waitForRelease()
       if (denied) return refusal(code, status)
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: true,
         screen,
         rounds: [{ ...row, cases: [detailCase] }],
@@ -720,9 +706,7 @@ test('본인이 후보에 없으면 직접 지정해야 하고 생성 후 기존
     http.get(path + '/execution-view', ({ request }) => {
       const detail = new URL(request.url).searchParams.get('screen') === 'S6'
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: true,
         screen: detail ? 'S6' : 'S4',
         rounds: detail ? [{ ...row, cases: [detailCase] }] : saved ? [row] : [],
@@ -768,9 +752,7 @@ test.each([401, 403, 429])(
       http.get(path + '/round-options', () => HttpResponse.json(data)),
       http.get(path + '/execution-view', ({ request }) =>
         HttpResponse.json<ExecutionView>({
-          cursor: 'cursor',
-          projectSeq: 0,
-          selfSeq: 0,
+          ...streamPosition,
           screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
           canWriteRounds: true,
           rounds: [
@@ -833,9 +815,7 @@ test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반
     http.get(path + '/round-options', () => HttpResponse.json({ ...data, assigneeCandidates: [...team, next] })),
     http.get(path + '/execution-view', ({ request }) =>
       HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
         canWriteRounds: true,
         rounds: [
@@ -872,9 +852,7 @@ test('확정된 회차는 쓰기 권한보다 확정 사유를 먼저 설명한�
   server.use(
     http.get(path + '/execution-view', () =>
       HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         screen: 'S6',
         canWriteRounds: false,
         rounds: [
@@ -953,9 +931,7 @@ test('사라진 TC는 선택에서 빼고 결과를 모르는 요청을 닫을 �
       const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
       reads.push(screen)
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         screen,
         canWriteRounds: true,
         rounds: [{ ...row, cases: [detailCase] }],
@@ -1009,9 +985,7 @@ test('결과를 모르는 요청 후 선택을 바꾸고 닫아도 상세와 돌
       if (screen === 'S4') listReads++
       const cases = saved ? data.cases.map((entry) => ({ ...entry, attempts: [] })) : [detailCase]
       return HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         screen,
         canWriteRounds: true,
         rounds: [{ ...row, cases, tcCount: cases.length }],

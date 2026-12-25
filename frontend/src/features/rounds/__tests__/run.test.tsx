@@ -21,7 +21,7 @@ import { endpoint, project, setupCatalogServer, show, user } from '@/test/catalo
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
-import { roundChanged } from '@/test/event-source'
+import { roundChanged, streamPosition } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { builtinProfile, runAttempt as attempt, runRound, runTc } from '@/test/runs'
 
@@ -63,9 +63,7 @@ function serve(state: { row?: RoundView; view?: EnvironmentView; canWrite?: bool
     http.get('*/api/v1/console/me/daemon', () => HttpResponse.json(current.view)),
     http.get(path + '/execution-view', ({ request }) =>
       HttpResponse.json<ExecutionView>({
-        cursor: 'cursor',
-        projectSeq: 0,
-        selfSeq: 0,
+        ...streamPosition,
         canWriteRounds: current.canWrite,
         screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
         rounds: [current.row],

@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import type { ContractError, CurrentUser, ExecutionView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, noEnvironment } from '@/test/environment'
+import { streamPosition } from '@/test/event-source'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -44,9 +45,7 @@ const server = setupServer(
   environmentHandler,
   http.get(endpoint('/projects/:projectId/execution-view'), () =>
     HttpResponse.json<ExecutionView>({
-      cursor: 'cursor',
-      projectSeq: 0,
-      selfSeq: 0,
+      ...streamPosition,
       screen: 'S4',
       rounds: [],
       canWriteRounds: true,
