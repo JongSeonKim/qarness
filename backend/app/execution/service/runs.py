@@ -60,7 +60,7 @@ class Attempt:
     stop_received: bool
     exit_state: str | None
     pending_files: int
-    # The PC of the newest earlier attempt of the TC that was cleaned up.
+    # While this one waits on a cleanup, the PC of the newest earlier attempt of the TC that was cleaned up.
     cleaned_device_name: str | None
 
 

@@ -119,7 +119,8 @@ def _attempts(done: Collection[str]) -> Select:
             Stop.run_id.label('stop_run_id'),
             Stop.received_at.label('stop_received_at'),
             pending_files.label('pending_files'),
-            _cleaned_device().label('cleaned_device_name'),
+            # Looked up only for an attempt that waits on a cleanup, which alone says it.
+            case((Job.wait_reason == 'cleanup', _cleaned_device())).label('cleaned_device_name'),
             # As frozen for the attempt at acceptance.
             RunProfile.snapshot['provider'].astext.label('tc_provider'),
         )
