@@ -1,10 +1,8 @@
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
-import yaml
 
 from sqlalchemy.exc import IntegrityError
 
@@ -13,6 +11,7 @@ from backend.app.console.model.changes import Change, StreamHead
 from backend.app.console.model.inbox import InboxItem
 from backend.app.user.service import add_human
 from tests.support.console_execution import app, person, project, queued_world
+from tests.support.contract_tables import INBOX
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -21,10 +20,6 @@ if TYPE_CHECKING:
 
 __all__ = ['app', 'person', 'project']
 pytestmark = pytest.mark.integration
-
-_INBOX_ROWS = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/inbox_rows.yaml').read_text(encoding='utf-8')
-)['inbox_rows']
 
 
 @pytest.mark.parametrize(
@@ -90,7 +85,7 @@ async def test_an_inbox_item_has_the_columns_of_its_kind(
                 )
             )
 
-    for row in _INBOX_ROWS:
+    for row in INBOX['inbox_rows']:
         kind, grade, notice_code, has_round, has_run, stored = row
         columns = {
             'kind': kind,

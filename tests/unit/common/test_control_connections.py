@@ -171,16 +171,17 @@ async def test_reconnecting_generations_keep_their_interval_and_leave_nothing_be
     )
 
 
-async def test_a_wake_notice_that_cannot_be_sent_holds_nobody_up_and_is_not_sent_again(
+async def test_a_wake_notice_that_cannot_be_sent_is_given_up_and_not_sent_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The caller does not wait for the PC, and a send that times out is given up."""
+    """A send that times out is given up, which leaves the connection free for the next frame."""
     monkeypatch.setattr(control_connections, 'WAKE_SEND_TIMEOUT_SECONDS', 0.05)
     sent: list[str] = []
 
     async def send(text: str) -> None:
         sent.append(text)
-        await asyncio.Event().wait()
+        if len(sent) == 1:
+            await asyncio.Event().wait()
 
     connections = ControlConnections()
     target = WakeTarget(uuid4(), 8, 'session')
@@ -188,7 +189,8 @@ async def test_a_wake_notice_that_cannot_be_sent_holds_nobody_up_and_is_not_sent
     connections.attach_session(connection, target.session_id)
 
     connections.wake([target])
+    await _settle()
+    await asyncio.wait_for(connection.send_text('next'), timeout=1.0)
+    await _settle()
 
-    assert sent == []
-    await asyncio.sleep(0.2)
-    assert len(sent) == 1
+    assert [json.loads(frame)['op'] if frame != 'next' else frame for frame in sent] == ['tasks.wake', 'next']

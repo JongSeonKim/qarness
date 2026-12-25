@@ -1,22 +1,17 @@
 import json
 
 from base64 import urlsafe_b64encode
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import yaml
 
 from backend.app.console.domain import stream
+from tests.support.contract_tables import STREAM
 
 pytestmark = pytest.mark.unit
 
-_CONTRACT = yaml.safe_load(
-    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/change_stream.yaml').read_text(encoding='utf-8')
-)
 
-
-@pytest.mark.parametrize('row', _CONTRACT['stream_resume'])
+@pytest.mark.parametrize('row', STREAM['stream_resume'])
 def test_resume_decision(row: list) -> None:
     """Decide one scope as the contract table does, whose oldest row is the oldest kept at all."""
     matches, after, oldest, head, expected = row

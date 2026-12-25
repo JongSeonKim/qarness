@@ -15,8 +15,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.console.service import task_wake
 from backend.app.execution.crud import queue_changes
-from backend.app.user.model import AccountProject, DaemonRegistration
-from backend.app.user.service import accounts, add_human
+from backend.app.user.model import DaemonRegistration
 from backend.common.control_connections import ControlConnections, WakeTarget
 from tests.support.console_accounts import API
 from tests.support.console_actions import cancel_run, clean_up_run
@@ -31,7 +30,6 @@ from tests.support.console_execution import (
     replace_pc,
     request_new_attempt,
     send_control,
-    set_builtin,
 )
 from tests.support.console_execution import (
     app as app,
@@ -45,7 +43,7 @@ from tests.support.console_execution import (
 from tests.support.contract_tables import WAKE
 from tests.support.daemon_control import request_payload
 from tests.support.daemon_pairing import START
-from tests.support.daemon_person import iso, with_pc
+from tests.support.daemon_person import iso
 from tests.support.execution_reports import (
     confirmation_body,
     ended_report,
@@ -316,24 +314,6 @@ async def test_an_opened_retry_wakes_the_person_waiting_for_it(
             assert await cleaner_pc.wakes() == 0
 
 
-async def _member(
-    person: Person, project: UUID, isolated_db: Factory, name: str, *, wake: bool
-) -> tuple[Person, dict[str, Any]]:
-    """One more member with a connected PC, and the profiles their run request shows."""
-    async with isolated_db.begin() as db:
-        member_id = await add_human(db, email=f'{name}@example.org', hashed_password='fixture', role='user')
-        db.add(AccountProject(account_id=member_id, project_id=project))
-    member = await with_pc(person.client, isolated_db, member_id, person.clock, token=f'{name}-token')
-    await member.hello(capabilities=['exec', 'artifacts', *(['wake'] if wake else [])])
-    await member.report()
-    await member.reconcile()
-    async with isolated_db.begin() as db:
-        profile_id = await set_builtin(db, member_id, 'tc_default', 'C')
-        profile = await accounts.find_profile(db, member_id, profile_id)
-        assert profile is not None
-    return member, {'tc': {'profileId': str(profile_id), 'revision': profile.revision}, 'review': None}
-
-
 def _registration(owner_id: UUID, epoch: int) -> DaemonRegistration:
     """A registration that has been retired."""
     return DaemonRegistration(
@@ -360,14 +340,15 @@ async def test_the_targets_of_many_owners_are_found_with_two_queries(
     await person.hello(capabilities=['exec', 'artifacts', 'wake'])
     members = {}
     for case, name in enumerate(('waiting', 'mute', 'gone'), start=1):
-        members[name], seen = await _member(person, project, isolated_db, name, wake=name != 'mute')
+        capabilities = ['exec', 'artifacts', *([] if name == 'mute' else ['wake'])]
+        members[name], seen = await other_member(person, project, isolated_db, name=name, capabilities=capabilities)
         response = await person.client.post(
             f'{API}/rounds/{world.round_id}/runs',
             json={'expectedProfiles': seen, 'items': [world.item(case)]},
             headers=members[name].headers | {'Idempotency-Key': str(uuid4())},
         )
         assert [item['state'] for item in response.json()['items']] == ['accepted'], response.text
-    idle, _ = await _member(person, project, isolated_db, 'idle', wake=True)
+    idle, _ = await other_member(person, project, isolated_db, name='idle', capabilities=['exec', 'artifacts', 'wake'])
     async with isolated_db.begin() as db:
         # An earlier generation does not count, and a retired latest one hides the generation before it.
         db.add(_registration(person.owner_id, person.generation - 1))

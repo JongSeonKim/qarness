@@ -249,13 +249,20 @@ async def queued_world(person: Person, project: UUID, count: int = 1) -> World:
     return built
 
 
-async def other_member(person: Person, project: UUID, isolated_db: Factory) -> tuple[Person, dict[str, Any]]:
-    """Another member with a connected PC, and the profiles their run request shows."""
+async def other_member(
+    person: Person, project: UUID, isolated_db: Factory, *, name: str = 'other', **hello: object
+) -> tuple[Person, dict[str, Any]]:
+    """One more member with a connected PC, and the profiles their run request shows.
+
+    ``name`` tells several members apart and ``hello`` changes what the PC says when it connects.
+    """
     async with isolated_db.begin() as db:
-        other_id = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
+        other_id = await add_human(db, email=f'{name}@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=other_id, project_id=project))
-    other = await with_pc(person.client, isolated_db, other_id, person.clock, token='other-token')
-    await other.connect()
+    other = await with_pc(person.client, isolated_db, other_id, person.clock, token=f'{name}-token')
+    await other.hello(**hello)
+    await other.report()
+    await other.reconcile()
     async with isolated_db.begin() as db:
         profile_id = await set_builtin(db, other_id, 'tc_default', 'C')
         profile = await accounts.find_profile(db, other_id, profile_id)
