@@ -4,14 +4,13 @@ import hashlib
 import json
 import operator
 
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import pytest
 
-from sqlalchemy import delete, event, select, update
+from sqlalchemy import delete, select, update
 
 from backend.app.catalog.service import test_cases
 from backend.app.execution.model import dispatch as dispatch_model
@@ -59,10 +58,9 @@ from tests.support.execution_reports import (
     task_key,
     unconfirmed_report,
 )
+from tests.support.sql_statements import statements_sent
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     import httpx
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -403,22 +401,6 @@ async def test_only_a_run_of_this_round_in_a_project_the_reader_sees(
         assert response.status_code == 422, (params, response.text)
 
 
-@contextmanager
-def _statements(isolated_db: Factory) -> Generator[list[str]]:
-    engine = isolated_db.kw['bind'].engine
-    sent: list[str] = []
-
-    def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
-        if statement.lstrip().startswith('SELECT'):
-            sent.append(statement)
-
-    event.listen(engine, 'before_cursor_execute', record)
-    try:
-        yield sent
-    finally:
-        event.remove(engine, 'before_cursor_execute', record)
-
-
 async def _more_cases(isolated_db: Factory, project: UUID, owner: UUID) -> list[UUID]:
     content = test_cases.CaseContent('More', 'Sign in', False, (test_cases.Step('Open', ''),), ())
     async with isolated_db.begin() as db:
@@ -435,9 +417,9 @@ async def test_more_attempts_take_no_more_queries(person: Person, project: UUID,
     run_id = given['attempt_id']
 
     async def count() -> tuple[int, int]:
-        with _statements(isolated_db) as listed:
+        with statements_sent(isolated_db, starting='SELECT') as listed:
             assert (await _read(person, project, world.round_id)).status_code == 200
-        with _statements(isolated_db) as selected:
+        with statements_sent(isolated_db, starting='SELECT') as selected:
             assert (await _read(person, project, world.round_id, run_id)).status_code == 200
         return len(listed), len(selected)
 

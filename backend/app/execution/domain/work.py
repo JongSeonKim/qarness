@@ -11,8 +11,6 @@ type Phase = Literal[
     'queued', 'offered', 'reserved', 'starting', 'executing', 'stopping', 'finishing', 'exit_unconfirmed'
 ]
 
-WAITING_PHASES: frozenset[Phase] = frozenset({'queued', 'offered', 'reserved'})
-
 
 def phase(
     *,

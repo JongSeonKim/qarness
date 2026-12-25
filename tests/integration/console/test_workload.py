@@ -3,7 +3,6 @@
 import asyncio
 import operator
 
-from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -44,6 +43,9 @@ from tests.support.console_execution import (
     app as app,
 )
 from tests.support.console_execution import (
+    page_signing as page_signing,
+)
+from tests.support.console_execution import (
     person as person,
 )
 from tests.support.console_execution import (
@@ -68,6 +70,7 @@ from tests.support.execution_reports import (
     unconfirmed_report,
 )
 from tests.support.project_locks import until_blocked_by
+from tests.support.sql_statements import statements_sent
 from tests.support.stored_runs import place_run
 
 if TYPE_CHECKING:
@@ -75,7 +78,6 @@ if TYPE_CHECKING:
 
     import httpx
 
-    from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.app.console.domain.workload import Cause
@@ -102,13 +104,6 @@ _PHASES = (
     'aborted',
 )
 _REVIEWS = [row for row in WORKLOAD['workload_jobs'] if row[1] != 'tc']
-
-
-@pytest.fixture(autouse=True)
-def _page_signing(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The borrowed app was assembled without the key that signs page keys."""
-    signing = replace(app.state.audit_cursor_settings, cursor_key=b'synthetic-page-key')
-    monkeypatch.setattr(app.state, 'audit_cursor_settings', signing)
 
 
 async def _request(person: Person, headers: dict[str, str], /, **params: str) -> httpx.Response:
@@ -438,9 +433,10 @@ async def test_taking_back_an_offer_the_pc_never_reported_changes_only_the_detai
 
 
 async def test_cancelling_a_waiting_run_is_signalled_once(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Signal the work that left the list."""
+    """Signal the work that left the list before the PC was offered it."""
     world = await queued_world(person, project)
     [(run_id, _, _)] = await world.runs()
+    assert await _listed(person) == [('waiting', 'queued')]
 
     cancelled = cancel_run(person.client, person.headers, run_id)
     assert (await _one_signal(person, isolated_db, 'summary', cancelled)).status_code == 200
@@ -481,17 +477,11 @@ async def test_the_pc_is_signalled_only_for_slots_that_read_differently(person: 
     """Compare each heartbeat with the slots shown before it."""
     await person.report(_observed(1, 3, claude=(1, 2), codex=(0, 1)))
     statements: list[str] = []
-    engine = isolated_db.kw['bind'].engine
-
-    def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
-        statements.append(statement)
 
     async def beat_again() -> None:
-        event.listen(engine, 'before_cursor_execute', record)
-        try:
+        with statements_sent(isolated_db) as sent:
             await person.report(_observed(1, 3, claude=(1, 2), codex=(0, 1)))
-        finally:
-            event.remove(engine, 'before_cursor_execute', record)
+        statements.extend(sent)
 
     person.clock[0] += timedelta(seconds=15)
     await _no_signal(person, isolated_db, beat_again())
@@ -622,19 +612,10 @@ async def test_sixty_jobs_are_read_in_two_pages_with_the_queries_of_one(
     """Read names for a whole page at once, and count every job beyond it."""
     world = await build_world(person, project, case_count=60)
     await accept_runs(world)
-    engine = isolated_db.kw['bind'].engine
 
     async def queries() -> int:
-        statements: list[str] = []
-
-        def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
-            statements.append(statement)
-
-        event.listen(engine, 'before_cursor_execute', record)
-        try:
+        with statements_sent(isolated_db) as statements:
             await _workload(person, view='jobs')
-        finally:
-            event.remove(engine, 'before_cursor_execute', record)
         return len(statements)
 
     one = await queries()

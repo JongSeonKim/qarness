@@ -19,7 +19,6 @@ from backend.app.execution.domain import launch as rules
 from backend.app.execution.domain import results as result_rules
 from backend.app.execution.domain import stop as stop_rules
 from backend.app.execution.domain.runs import OPEN_STATUSES
-from backend.app.execution.domain.work import WorkChange as WorkChange  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.service import results, rounds
 from backend.app.execution.service.dispatch import RunChange
@@ -30,6 +29,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.app.execution.domain.launch import StartOutcome as StartOutcome
+    from backend.app.execution.domain.work import WorkChange
     from backend.database import AsyncSession
 
 type ReportOutcome = Literal['accepted', 'invalid_request', 'stale_dispatch', 'result_conflict']
