@@ -679,7 +679,12 @@ class _Tasks:
             return
         changes: dict[str, object] = {'resolved': True, 'crash_pending': False}
         if not task.get('confirmed_at'):
-            changes['confirm_due_at'] = _time_after(constants.RESOLVED_CONFIRM_SECONDS)
+            result = task.get('result')
+            if isinstance(result, dict) and result.get('termination') == 'confirmed':
+                # The exit is already over, so the slot stays free and the next reconcile says so again.
+                changes['confirmed_at'] = result['observed_at']
+            else:
+                changes['confirm_due_at'] = _time_after(constants.RESOLVED_CONFIRM_SECONDS)
         if decision.get('accepted_result_seq') is not None:
             changes['result_accepted'] = True
         self.assignments.update(task_id, **changes)
