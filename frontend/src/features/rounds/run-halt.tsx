@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
-import { cancelRun, cleanUpRun, stopRun } from '@/api/rounds'
+import { type HaltKind, haltRun } from '@/api/rounds'
 import type { CancelWaiting, Reason } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
@@ -13,7 +13,7 @@ import { lockedButtonClass } from '@/ui/form'
 import { Textarea } from '@/ui/textarea'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
-import { type HaltKind, haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
+import { haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { deviceParticle } from './run-rules'
 
 const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
@@ -92,31 +92,23 @@ export function HaltDialog({
     setSubmitting(true)
     setProblem('')
     try {
-      if (kind === 'cancel') await cancelRun(target.runId, body, key)
-      else if (kind === 'stop') await stopRun(target.runId, body, key)
-      else await cleanUpRun(target.runId, body, key)
+      await haltRun(kind, target.runId, body, key)
       if (tabUser() !== user) return
       succeeded(target.runId)
       if (active.current) accepted()
     } catch (error) {
       if (!active.current) return
-      if (isSessionFailure(error) || (error instanceof AccountError && error.status === 401)) {
-        setProblem(loginLostMessage)
-        await reloadSession().catch(() => null)
-        return
-      }
-      if (tabUser() !== user) {
+      if (
+        isSessionFailure(error) ||
+        (error instanceof AccountError && (error.status === 401 || error.code === 'WRONG_OWNER')) ||
+        tabUser() !== user
+      ) {
         setProblem(loginLostMessage)
         await reloadSession().catch(() => null)
         return
       }
       if (error instanceof AccountError && error.status === 409 && haltRefusalCodes[kind].has(error.code)) {
         rejected({ runId: target.runId, kind, code: error.code })
-        return
-      }
-      if (error instanceof AccountError && error.code === 'WRONG_OWNER') {
-        setProblem(loginLostMessage)
-        await reloadSession().catch(() => null)
         return
       }
       setProblem(failedMessage)
