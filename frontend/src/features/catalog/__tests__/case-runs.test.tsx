@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type { CatalogItem, LatestRun, RunHistory } from '@/api/schema.gen'
 import { caseRunsBody, caseRunsPath, runHistoryBody, runHistoryPath } from '@/test/case-runs'
@@ -20,10 +20,13 @@ import {
 import { signal, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { runAttempt } from '@/test/runs'
+import { wait } from '@/test/wait'
 import { waitForProjects } from '@/test/wait-for-projects'
 import { formatDate, formatShortDateTime } from '@/ui/date-time'
 
 const server = setupCatalogServer()
+
+afterEach(() => vi.useRealTimers())
 
 const id = (number: number) => `dddddddd-0000-4000-8000-${String(number).padStart(12, '0')}`
 const requestedAt = '2026-12-20T05:00:00Z'
@@ -271,7 +274,7 @@ test('실행 이력을 읽지 못하면 다시 시도하고, 성공하면 첫 �
   server.use(caseDetailResponse(), http.get(runHistoryPath, first.answer))
   const { input } = await openHistory()
   const heading = await screen.findByRole('heading', { name: '실행 이력' })
-  const card = heading.closest<HTMLElement>('[data-slot="card"]') ?? heading.parentElement!.parentElement!
+  const card = heading.closest('section')!
   expect(within(card).getByRole('status')).toHaveTextContent('불러오는 중')
 
   first.release()
@@ -371,6 +374,7 @@ test('더 보기는 다음 쪽을 잇고 새 첫 행에 초점을 두며, 실패
 })
 
 test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치지 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   const state = historyServer()
   const { input } = await openHistory()
   await screen.findByRole('button', { name: '더 보기' })
@@ -379,6 +383,7 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   state.last = 54
   state.seq = 1
   runChanged(1)
+  await wait(1_000)
   await waitFor(() => expect(roundNames()).toEqual(range(54, 4)))
 
   await input.click(screen.getByRole('button', { name: '더 보기' }))
@@ -388,11 +393,12 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   state.seq = 2
   state.reads = []
   runChanged(2)
+  await wait(1_000)
   await waitFor(() => expect(roundNames()).toEqual(range(56, 1)))
   expect(state.reads).toEqual([null, '7'])
 })
 
-/** 다음 쪽을 붙든 채 「더 보기」를 누르고, 신호로 다시 읽을 간격을 넘긴 뒤 놓는다. */
+/** 다음 쪽을 붙든 채 「더 보기」를 누르고, 신호로 다시 읽을 간격을 넘긴 뒤 놓고, 한 번 더 읽을 간격을 흘린다. */
 async function changeWhileReadingOlder(
   state: ReturnType<typeof historyServer>,
   input: Awaited<ReturnType<typeof openHistory>>['input'],
@@ -406,12 +412,14 @@ async function changeWhileReadingOlder(
   change()
   state.seq += 1
   runChanged(state.seq)
-  await new Promise((resolve) => setTimeout(resolve, 1_200))
+  await wait(1_200)
   state.held = null
   release()
+  await wait(1_000)
 }
 
 test('더 보기를 읽는 동안 새 실행이 생겨도 사이의 행이 빠지지 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   const state = historyServer()
   state.last = 101
   const { input } = await openHistory()
@@ -419,16 +427,18 @@ test('더 보기를 읽는 동안 새 실행이 생겨도 사이의 행이 빠�
   state.last = 102
   state.seq = 1
   runChanged(1)
-  await waitFor(() => expect(roundNames()).toEqual(range(102, 52)), { timeout: 3_000 })
+  await wait(1_000)
+  await waitFor(() => expect(roundNames()).toEqual(range(102, 52)))
 
   await changeWhileReadingOlder(state, input, '3', () => {
     state.last = 104
   })
 
-  await waitFor(() => expect(roundNames()).toEqual(range(104, 2)), { timeout: 3_000 })
-}, 10_000)
+  await waitFor(() => expect(roundNames()).toEqual(range(104, 2)))
+})
 
 test('더 보기를 읽는 동안 끝난 실행은 옛 상태로 남지 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   const state = historyServer()
   state.last = 100
   state.running.add(50)
@@ -438,8 +448,8 @@ test('더 보기를 읽는 동안 끝난 실행은 옛 상태로 남지 않는�
   await changeWhileReadingOlder(state, input, '51', () => state.running.clear())
 
   const result = () => within(screen.getByRole('link', { name: '50회차' }).closest('tr')!).getAllByRole('cell')[3]
-  await waitFor(() => expect(result()).toHaveTextContent('PASS'), { timeout: 3_000 })
-}, 10_000)
+  await waitFor(() => expect(result()).toHaveTextContent('PASS'))
+})
 
 test('다음 쪽의 커서가 거절되면 첫 쪽부터 한 번 다시 읽고, 또 거절되면 실패로 보인다', async () => {
   const state = historyServer()
@@ -474,6 +484,7 @@ test('더 보기가 접근 거절되면 다시 읽기를 기다리지 않고 이
 })
 
 test('접근을 잃었다가 되찾으면 앞서 실패한 「더 보기」는 남지 않는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   const state = historyServer()
   state.failNext = true
   server.use(http.get(endpoint(caseEditor.listPath), () => HttpResponse.json([])))
@@ -484,16 +495,18 @@ test('접근을 잃었다가 되찾으면 앞서 실패한 「더 보기」는 �
   state.revoked = true
   state.seq = 1
   runChanged(1)
-  await screen.findByText('실행 이력을 불러오지 못했습니다.', undefined, { timeout: 3_000 })
+  await wait(1_000)
+  await screen.findByText('실행 이력을 불러오지 못했습니다.')
 
   state.revoked = false
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
 
   expect(await screen.findByRole('button', { name: '더 보기' })).toBeInTheDocument()
   expect(screen.queryByText('이전 실행을 불러오지 못했습니다.')).not.toBeInTheDocument()
-}, 10_000)
+})
 
 test('신호가 없으면 다시 읽지 않고, 앞서 적용한 값보다 늦은 옛 응답은 버린다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   const state = historyServer()
   state.last = 2
   state.seq = 3
@@ -501,14 +514,14 @@ test('신호가 없으면 다시 읽지 않고, 앞서 적용한 값보다 늦�
   await screen.findByRole('table', { name: '실행 이력' })
   const reads = state.reads.length
 
-  await new Promise((resolve) => setTimeout(resolve, 1_200))
+  await wait(60_000)
   expect(state.reads).toHaveLength(reads)
 
   state.last = 1
   state.seq = 2
   runChanged(4)
   await waitFor(() => expect(state.reads).toHaveLength(reads + 1))
-  await new Promise((resolve) => setTimeout(resolve, 100))
+  await wait(100)
   expect(roundNames()).toEqual(range(2, 1))
 })
 
