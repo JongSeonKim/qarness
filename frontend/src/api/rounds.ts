@@ -195,7 +195,7 @@ export function caseRuns(user: string, project: string) {
 const historyPage = 50
 
 /** 읽어 둔 TC 한 건의 실행 이력이다. */
-export type CaseHistory = RunHistory & {
+type CaseHistory = RunHistory & {
   /** 처음 읽었을 때 맨 위였던 실행이다. 그 위에 새로 생긴 만큼 더 보인다. */
   anchor: string | null
   /** 「더 보기」로 고른 데까지의 쪽 수다. */

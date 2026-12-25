@@ -1,6 +1,7 @@
 import asyncio
 
 from functools import lru_cache
+from itertools import count
 from time import monotonic
 from typing import TYPE_CHECKING, Literal
 
@@ -122,27 +123,23 @@ class EvidenceStorageCheck:
         self._shared: asyncio.Task[None] | None = None
         self._shared_order = 0
         self._failed_order = 0
-        self._started = 0
+        self._orders = count(1)
         self._recorded = 0
 
     async def __call__(self, *, fresh: bool = False) -> None:
         if fresh:
-            await self._read(self._next_order())
+            await self._read(next(self._orders))
             return
         if self._passed_at is not None and self._clock() - self._passed_at < _REUSE_SECONDS:
             return
         # A shared read older than the latest failure is left to the callers already waiting for it.
         if self._shared is None or self._shared.done() or self._shared_order < self._failed_order:
-            self._shared_order = self._next_order()
+            self._shared_order = next(self._orders)
             self._shared = asyncio.create_task(self._read(self._shared_order))
             # Every waiter may have left by the time the read fails.
             self._shared.add_done_callback(lambda task: task.cancelled() or task.exception())
         # A waiter that is cancelled or times out leaves the read running for the others.
         await asyncio.shield(self._shared)
-
-    def _next_order(self) -> int:
-        self._started += 1
-        return self._started
 
     async def _read(self, order: int) -> None:
         passed = False

@@ -76,8 +76,7 @@ async def read(db: AsyncSession, project_id: UUID, tc_id: UUID, *, after: Positi
             round_name=row.round_name,
             tc_revision=row.tc_revision,
             tools=tuple(
-                FrozenTool(cast('UUID', tool['id']), str(tool['name']), cast('int', tool['revision']))
-                for tool in row.tools
+                FrozenTool(UUID(tool['id']), str(tool['name']), cast('int', tool['revision'])) for tool in row.tools
             ),
             requested_model=row.requested_model,
             # A run still waiting for its files already has what was observed, and shows it once it has ended.

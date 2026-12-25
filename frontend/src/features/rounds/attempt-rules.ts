@@ -1,4 +1,4 @@
-// 시도의 상태 이름, 대기 사유, 판정 없이 끝난 사유를 문장으로 옮긴다.
+// 시도의 대기 사유와 판정 없이 끝난 사유를 문장으로 옮긴다.
 // 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다. 표에 없는 값이 와도 문장을 비울 뿐이다.
 import type { Attempt, DaemonConnection, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
 import { attemptState, neverStartedCauses } from '@/domain/attempt-state'
