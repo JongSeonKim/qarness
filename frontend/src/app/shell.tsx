@@ -305,7 +305,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
   // 회차 상세에서는 경로에 회차 번호를 더하고, 「회차」가 보던 검색과 그 행으로 돌아간다.
   const location = useLocation()
   const roundNo = /^\/rounds\/(\d+)(\/|$)/i.exec(pathname)?.[1]
-  const { project, q } = location.search as { project?: string; q?: string }
+  const { project, q, filter } = location.search as { project?: string; q?: string; filter?: string }
   // 목록의 행에 둘 초점을 메뉴가 닫히며 가져가지 않게 한다.
   const returning = useRef(false)
   const accessibleName = label ? `현재 위치 ${label} · 화면 전환` : '화면 전환'
@@ -349,7 +349,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
                   aria-current={current ? 'page' : undefined}
                   {...(roundNo && item.to === '/rounds'
                     ? {
-                        search: { project, q },
+                        search: { project, q, filter },
                         state: { catalogFocus: location.state.roundId },
                         onClick: () => (returning.current = true),
                       }

@@ -6,7 +6,7 @@ import { roundSearch } from '@/features/rounds/search'
 export const Route = createFileRoute('/rounds/')({
   validateSearch: roundSearch,
   component: function Screen() {
-    const { q = '' } = Route.useSearch()
+    const { q = '', filter } = Route.useSearch()
     const navigate = Route.useNavigate()
     return (
       <RoundScreen>
@@ -14,9 +14,10 @@ export const Route = createFileRoute('/rounds/')({
           <RoundList
             {...scope}
             q={q}
-            change={(value) =>
+            filter={filter}
+            change={(next) =>
               void navigate({
-                search: { project: scope.project.key, q: value || undefined },
+                search: { project: scope.project.key, q: next.q || undefined, filter: next.filter },
                 replace: true,
                 resetScroll: false,
               })

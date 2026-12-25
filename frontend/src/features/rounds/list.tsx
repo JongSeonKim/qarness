@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronDown, InboxIcon, Play } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { type FocusEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
@@ -15,21 +15,25 @@ import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
+import { EmptyValue } from '@/ui/empty-value'
 import { Input } from '@/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import { RoundAction } from './action'
+import { countLine, progressItems, verdictItems } from './round-counts'
 import { RoundRuns } from './round-runs'
 import { Failure, Loading, Refusal, type Scope } from './screen'
+import type { RoundFilter } from './search'
 import { useLockFocus } from './use-lock-focus'
 
 function title(row: RoundView) {
   return [row.roundNo + '회차', row.name].filter(Boolean).join(' · ')
 }
 function Phase({ row }: { row: RoundView }) {
-  return row.phase === 'finalized' ? (
-    <Badge variant="success">확정</Badge>
-  ) : (
+  if (row.phase === 'finalized') return <Badge variant="success">확정</Badge>
+  if (row.phase === 'awaiting_review') return <Badge variant="neutral">실행 끝남</Badge>
+  return (
     <span className="text-link inline-flex items-center gap-1 text-sm font-medium whitespace-nowrap">
       <Play className="size-4" aria-hidden="true" />
       진행 중
@@ -46,7 +50,94 @@ function created(value: string) {
         ? Math.floor(minutes / 60) + '시간 전'
         : Math.floor(minutes / 1440) + '일 전'
 }
-export function RoundList({ user, project, q, change }: Scope & { q: string; change: (v: string) => void }) {
+const filterLabels: Record<RoundFilter, string> = { in_progress: '진행 중', awaiting_review: '실행 끝남' }
+
+interface Held {
+  /** 그 행을 본 검색과 필터다. */
+  conditions: string
+  /** 초점이 온 때의 값이다. 그 뒤에 읽은 값만 새 값이다. */
+  since: number
+  row: RoundView
+}
+
+/**
+ * 상태 필터에서 벗어난 행도 초점이 있으면 초점이 나갈 때까지 남긴다.
+ * 필터한 응답에는 그 행이 없어, 남긴 동안에는 필터 없는 목록에서 새 값을 읽는다.
+ */
+function useHeldRow(
+  user: string,
+  project: string,
+  q: string,
+  filter: RoundFilter | undefined,
+  rows: RoundView[] | undefined,
+  readAt: number,
+) {
+  const conditions = `${filter}\n${q}`
+  const [held, setHeld] = useState<Held | null>(null)
+  /** 누르는 동안 행을 빼면 누른 자리가 밀려 누름을 잃는다. */
+  const pressing = useRef(false)
+  const gone =
+    !!filter && !!rows && held?.conditions === conditions && !rows.some((row) => row.roundId === held.row.roundId)
+  const all = useQuery({ ...roundList(user, project, q), enabled: gone })
+  let shown = rows
+  if (gone) {
+    const read = all.dataUpdatedAt >= held.since ? all.data?.rounds : undefined
+    const row = read?.find((item) => item.roundId === held.row.roundId) ?? held.row
+    // 서버는 회차 번호가 큰 것부터 보낸다.
+    shown = [...rows, row].sort((a, b) => b.roundNo - a.roundNo)
+  }
+
+  /** 지금 초점이 있는 행을 잡는다. */
+  function follow() {
+    const id = document.activeElement?.getAttribute('data-round')
+    const row = shown?.find((item) => item.roundId === id)
+    if (row?.roundId !== held?.row.roundId || held?.conditions !== conditions)
+      setHeld(row ? { conditions, since: readAt, row } : null)
+  }
+  // 누름이 끝난 뒤에는 그때 화면의 행으로 정한다.
+  const latest = useRef(follow)
+  useLayoutEffect(() => {
+    latest.current = follow
+  })
+  const release = useRef<() => void>(undefined)
+  useEffect(() => () => release.current?.(), [])
+
+  return {
+    shown,
+    events: {
+      onFocus: () => {
+        if (!pressing.current) follow()
+      },
+      onBlur: (event: FocusEvent) => {
+        // 창을 벗어난 것은 초점이 나간 것이 아니다.
+        if (!pressing.current && document.activeElement !== event.target) follow()
+      },
+      onPointerDown: () => {
+        pressing.current = true
+        release.current?.()
+        const events = ['pointerup', 'pointercancel']
+        const up = () => {
+          release.current?.()
+          // 누름의 `click`까지 지난 뒤에 정한다.
+          window.setTimeout(() => {
+            pressing.current = false
+            latest.current()
+          })
+        }
+        release.current = () => events.forEach((name) => window.removeEventListener(name, up))
+        events.forEach((name) => window.addEventListener(name, up))
+      },
+    },
+  }
+}
+
+export function RoundList({
+  user,
+  project,
+  q,
+  filter,
+  change,
+}: Scope & { q: string; filter?: RoundFilter; change: (next: { q: string; filter?: RoundFilter }) => void }) {
   const [text, setText] = useState(q)
   const composing = useRef(false)
   const [previous, setPrevious] = useState(q)
@@ -54,15 +145,16 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
     setPrevious(q)
     setText(q)
   }
-  const config = roundList(user, project.id, q)
+  const config = roundList(user, project.id, q, filter)
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const { linkRefs, searchInputRef, rememberClicked } = useListFocus(query.data, query.isSuccess && !query.isFetching)
-  const search = { project: project.key, q: q || undefined }
+  const held = useHeldRow(user, project.id, q, filter, query.data?.rounds, query.dataUpdatedAt)
+  const search = { project: project.key, q: q || undefined, filter }
   const { disconnected } = useEnvironment()
   if (blocked) return <Refusal error={query.error} />
-  const rows = query.data?.rounds
+  const rows = held.shown
   return (
     <>
       <div className="flex items-center justify-between gap-3">
@@ -80,30 +172,50 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
         )}
       </div>
       {query.data?.canWriteRounds === false && <p id="write-info">{noWrite}</p>}
-      <Input
-        ref={searchInputRef}
-        type="search"
-        className="max-w-sm"
-        placeholder="회차 이름 또는 번호"
-        aria-label="회차 이름 또는 번호"
-        value={text}
-        onCompositionStart={() => {
-          composing.current = true
-        }}
-        onCompositionEnd={(event) => {
-          composing.current = false
-          change(event.currentTarget.value)
-        }}
-        onChange={(event) => {
-          setText(event.target.value)
-          if (!composing.current) change(event.target.value)
-        }}
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          ref={searchInputRef}
+          type="search"
+          className="max-w-sm"
+          placeholder="회차 이름 또는 번호"
+          aria-label="회차 이름 또는 번호"
+          value={text}
+          onCompositionStart={() => {
+            composing.current = true
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false
+            change({ q: event.currentTarget.value, filter })
+          }}
+          onChange={(event) => {
+            setText(event.target.value)
+            if (!composing.current) change({ q: event.target.value, filter })
+          }}
+        />
+        <Select
+          value={filter ?? 'all'}
+          onValueChange={(value) => change({ q, filter: value === 'all' ? undefined : (value as RoundFilter) })}
+        >
+          <SelectTrigger aria-label="회차 상태" className="w-32">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent aria-label="회차 상태">
+            <SelectItem value="all">전체</SelectItem>
+            {Object.entries(filterLabels).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       {query.isError && <Failure area="list" retry={() => void query.refetch()} />}
       {!rows ? (
         !query.isError && <Loading area="list" />
       ) : !rows.length ? (
-        q.trim() ? (
+        filter ? (
+          <EmptyNotice icon={InboxIcon} title="조건에 맞는 회차가 없습니다." />
+        ) : q.trim() ? (
           <EmptyNotice
             icon={InboxIcon}
             title="검색 결과가 없습니다"
@@ -111,7 +223,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
               <Button
                 variant="outline"
                 onClick={() => {
-                  change('')
+                  change({ q: '' })
                   searchInputRef.current?.focus()
                 }}
               >
@@ -127,56 +239,63 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
           />
         )
       ) : (
-        <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-          <Table aria-label="회차 목록" className="min-w-[520px] table-fixed">
+        <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border" {...held.events}>
+          <Table aria-label="회차 목록" className="min-w-[760px] table-fixed">
             <TableHeader>
               <TableRow>
                 <TableHead>회차</TableHead>
-                <TableHead className="w-20">상태</TableHead>
-                <TableHead>SUT·버전</TableHead>
+                <TableHead className="w-44">상태</TableHead>
+                <TableHead className="w-44">결과</TableHead>
+                <TableHead className="w-24">SUT 버전</TableHead>
                 <TableHead className="w-14">TC</TableHead>
                 <TableHead className="w-24">만든 날짜</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.roundId}>
-                  <TableCell className="whitespace-normal">
-                    <Link
-                      aria-label={title(row)}
-                      className="inline-flex flex-wrap items-baseline gap-x-2 font-medium"
-                      to="/rounds/$no"
-                      params={{ no: String(row.roundNo) }}
-                      search={search}
-                      state={{ roundId: row.roundId }}
-                      ref={(link) => {
-                        if (link) linkRefs.current.set(row.roundId, link)
-                        else linkRefs.current.delete(row.roundId)
-                      }}
-                      onClick={() => rememberClicked(row.roundId)}
-                    >
-                      <span className="font-mono">{row.roundNo}회차</span>
-                      {row.name && <span className="text-foreground">{row.name}</span>}
-                    </Link>
-                  </TableCell>
-                  <TableCell>
-                    <Phase row={row} />
-                  </TableCell>
-                  <TableCell className="whitespace-normal">
-                    {Object.keys(row.sutUrls).join(', ')} · {row.sutVersion}
-                  </TableCell>
-                  <TableCell>{row.tcCount}</TableCell>
-                  <TableCell>
-                    <time
-                      title={formatDateTime(row.createdAt)}
-                      aria-label={formatDateTime(row.createdAt)}
-                      dateTime={row.createdAt}
-                    >
-                      {created(row.createdAt)}
-                    </time>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {rows.map((row) => {
+                const progress = countLine(progressItems(row.summary))
+                return (
+                  <TableRow key={row.roundId}>
+                    <TableCell className="whitespace-normal">
+                      <Link
+                        aria-label={title(row)}
+                        className="inline-flex flex-wrap items-baseline gap-x-2 font-medium"
+                        to="/rounds/$no"
+                        params={{ no: String(row.roundNo) }}
+                        search={search}
+                        state={{ roundId: row.roundId }}
+                        data-round={row.roundId}
+                        ref={(link) => {
+                          if (link) linkRefs.current.set(row.roundId, link)
+                          else linkRefs.current.delete(row.roundId)
+                        }}
+                        onClick={() => rememberClicked(row.roundId)}
+                      >
+                        <span className="font-mono">{row.roundNo}회차</span>
+                        {row.name && <span className="text-foreground">{row.name}</span>}
+                      </Link>
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <Phase row={row} />
+                      {progress && <p className="text-muted-foreground text-xs leading-4">{progress}</p>}
+                    </TableCell>
+                    <TableCell className="text-xs whitespace-normal">
+                      {row.summary.ended ? countLine(verdictItems(row.summary)) : <EmptyValue />}
+                    </TableCell>
+                    <TableCell className="whitespace-normal">{row.sutVersion}</TableCell>
+                    <TableCell>{row.tcCount}</TableCell>
+                    <TableCell>
+                      <time
+                        title={formatDateTime(row.createdAt)}
+                        aria-label={formatDateTime(row.createdAt)}
+                        dateTime={row.createdAt}
+                      >
+                        {created(row.createdAt)}
+                      </time>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
             </TableBody>
           </Table>
         </div>
