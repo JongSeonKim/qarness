@@ -15,13 +15,14 @@ import tempfile
 import threading
 import time
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from logging.handlers import RotatingFileHandler
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 
 from qarness_mock_daemon.connect import connect
+from qarness_mock_daemon.constants import CLOCK_SKEW_SECONDS, RECONCILE_INTERVAL_SECONDS
 from qarness_mock_daemon.errors import MockDaemonError, ProfileLockedError, RefusedError
 from qarness_mock_daemon.origin import normalize_origin
 from qarness_mock_daemon.run import Transport, run
@@ -40,6 +41,8 @@ TRANSPORT: Transport = 'wss'
 START_WAIT_SECONDS = 15
 STOP_WAIT_SECONDS = 20
 LOG_MAX_BYTES = 256 * 1024
+# A connection that lasted this long has sent every periodic request at least once.
+HELD_CONNECTION_SECONDS = 2 * RECONCILE_INTERVAL_SECONDS
 
 Phase = Literal['connecting', 'connected', 'retrying', 'signing_in', 'stopped']
 
@@ -50,10 +53,6 @@ _PHASE_TEXT: dict[str, str] = {
     'signing_in': '브라우저 승인 대기',
     'stopped': '연결 안 됨',
 }
-
-
-class _Stopped(BaseException):
-    """A stop signal that arrived while the daemon was waiting for a browser approval."""
 
 
 def running_pid(paths: ProfilePaths) -> int | None:
@@ -70,6 +69,12 @@ def running_pid(paths: ProfilePaths) -> int | None:
         return None
     finally:
         os.close(fd)
+
+
+def _said_by(paths: ProfilePaths, pid: int | None) -> dict[str, Any]:
+    """The status that process ``pid`` wrote, or the last one written when no daemon is running."""
+    said = read_status(paths)
+    return said if pid is None or said.get('pid') == pid else {}
 
 
 def _claim_identity(paths: ProfilePaths) -> int:
@@ -100,8 +105,9 @@ class _Daemon:
         self.transport: Transport = transport
         self.paths = profile_paths(profile)
         self.stop_event = threading.Event()
-        self.signing_in = False
         self.connected = False
+        self.connected_since: float | None = None
+        self.reopened_after_close = False
         self.signed_in_again = False
         self.server = ''
         self.said: tuple[Phase, str | None] | None = None
@@ -109,8 +115,6 @@ class _Daemon:
 
     def on_signal(self, _number: int, _frame: object) -> None:
         self.stop_event.set()
-        if self.signing_in:
-            raise _Stopped
 
     def say(self, phase: Phase, reason: str | None = None, hint: str | None = None) -> None:
         if self.said == (phase, reason):
@@ -127,8 +131,13 @@ class _Daemon:
         if reason is None:
             self.connected = True
             self.signed_in_again = False
+            if self.connected_since is None:
+                self.connected_since = time.monotonic()
+            if time.monotonic() - self.connected_since >= HELD_CONNECTION_SECONDS:
+                self.reopened_after_close = False
             self.say('connected')
         else:
+            self.connected_since = None
             self.say('retrying', reason)
 
     def serve(self) -> int:
@@ -141,8 +150,6 @@ class _Daemon:
                     self.server = str(load_state(self.paths).get('server_origin') or '')
                     self.say('connecting')
                     self._keep_connected()
-                except _Stopped:
-                    self.say('stopped', '종료 요청을 받았습니다')
                 except MockDaemonError as exc:
                     self.say('stopped', str(exc), 'start를 다시 실행하세요')
                 except Exception as exc:
@@ -161,10 +168,10 @@ class _Daemon:
         return 0
 
     def _keep_connected(self) -> None:
-        reopened_after_close = False
         while not self.stop_event.is_set():
             expired = self._credential_expired()
             self.connected = False
+            self.connected_since = None
             try:
                 run(
                     profile=self.profile,
@@ -176,8 +183,8 @@ class _Daemon:
             except RefusedError as exc:
                 # A controller that loses the registration during a session only closes the socket. One more
                 # connection gets the refusal that says so.
-                if exc.code == 'invalid_request' and self.connected and not reopened_after_close:
-                    reopened_after_close = True
+                if exc.code == 'invalid_request' and self.connected and not self.reopened_after_close:
+                    self.reopened_after_close = True
                     continue
                 if exc.code == 'stale_epoch':
                     self.say(
@@ -191,7 +198,7 @@ class _Daemon:
                     return
                 if not self._sign_in_again(expired=expired or self._credential_expired()):
                     return
-                reopened_after_close = False
+                self.reopened_after_close = False
             else:
                 break
         self.say('stopped', '종료 요청을 받았습니다')
@@ -199,8 +206,9 @@ class _Daemon:
     def _credential_expired(self) -> bool:
         registration = load_state(self.paths).get('registration')
         expires_at = registration.get('expires_at') if isinstance(registration, dict) else None
+        # The controller judges by its own clock, which may be ahead of this one.
         try:
-            return datetime.fromisoformat(str(expires_at)) <= datetime.now(UTC)
+            return datetime.fromisoformat(str(expires_at)) <= datetime.now(UTC) + timedelta(seconds=CLOCK_SKEW_SECONDS)
         except (ValueError, TypeError):
             return True
 
@@ -219,17 +227,24 @@ class _Daemon:
                 f'. 웹에 등록이 없다고 나오면 connect --server {self.server} --profile {self.profile} --new 후 '
                 'start를 실행하세요'
             )
-        self.signing_in = True
         try:
-            result = connect(server=self.server, profile=self.profile, resume=expired, new=not expired, held=True)
+            result = connect(
+                server=self.server,
+                profile=self.profile,
+                resume=expired,
+                new=not expired,
+                held=True,
+                stop_event=self.stop_event,
+            )
         except MockDaemonError as exc:
             self.say('stopped', str(exc), hint)
             return False
         except httpx.HTTPError:
             self.say('stopped', '서버에 연결할 수 없어 승인 화면을 열지 못했습니다', hint)
             return False
-        finally:
-            self.signing_in = False
+        # A stop request ends the loop, which says so; an approval that made it through is already saved.
+        if self.stop_event.is_set():
+            return True
         if result.outcome != 'connected':
             self.say('stopped', '브라우저에서 승인하지 않았습니다', hint)
             return False
@@ -239,8 +254,8 @@ class _Daemon:
 
 def _status_lines(paths: ProfilePaths) -> list[str]:
     pid = running_pid(paths)
-    status = read_status(paths)
-    server = status.get('server') if pid is not None else load_state(paths).get('server_origin')
+    status = _said_by(paths, pid)
+    server = (status.get('server') if pid is not None else None) or load_state(paths).get('server_origin')
     lines = [
         f'실행: 실행 중 (pid {pid})' if pid is not None else '실행: 실행 중 아님',
         f'서버: {server or "저장한 주소 없음"}',
@@ -285,7 +300,7 @@ def stop(*, profile: str) -> int:
 
 
 def _already_running(paths: ProfilePaths, server: str | None) -> int:
-    running_server = read_status(paths).get('server')
+    running_server = _said_by(paths, running_pid(paths)).get('server')
     if server is not None and running_server and server != running_server:
         print(f'다른 서버({running_server})에 연결하는 대몬이 실행 중입니다. stop 후 다시 start를 실행하세요')
         return 1
@@ -350,7 +365,8 @@ def _launch(paths: ProfilePaths, profile: str) -> int:
         print(f'아직 연결되지 않았습니다: {said["reason"]}. 백그라운드에서 다시 시도합니다')
     elif phase == 'stopped':
         print(f'대몬이 멈췄습니다: {said["reason"]}')
-        print(f'할 일: {said["hint"]}')
+        if said.get('hint'):
+            print(f'할 일: {said["hint"]}')
     elif ended:
         if running_pid(paths) is not None:
             return _already_running(paths, None)

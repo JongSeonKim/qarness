@@ -4,6 +4,7 @@ import base64
 import platform
 import re
 import secrets
+import threading
 import time
 import webbrowser
 
@@ -342,6 +343,7 @@ def _exchange_authorization_code(
     client: httpx.Client,
     expires_at: str,
     open_browser: bool,
+    stop_event: threading.Event | None,
 ) -> ConnectResult:
     state_secret = _new_state()
     verifier = _new_verifier()
@@ -361,10 +363,12 @@ def _exchange_authorization_code(
     )
     with listener, StartPageServer(page=page) as start_page:
         print(f'Start URL: {start_page.url}', flush=True)
-        if open_browser:
+        if open_browser and not (stop_event is not None and stop_event.is_set()):
             webbrowser.open(start_page.url)
-        outcome = listener.wait(_wait_timeout(expires_at))
+        outcome = listener.wait(_wait_timeout(expires_at), stop_event)
     if outcome is None:
+        if stop_event is not None and stop_event.is_set():
+            return ConnectResult(outcome='cancelled')
         raise MockDaemonError('the login request expired')
     if outcome.error == 'access_denied':
         return ConnectResult(outcome='cancelled')
@@ -469,8 +473,13 @@ def connect(
     new: bool = False,
     sleep: Callable[[float], None] = time.sleep,
     held: bool = False,
+    stop_event: threading.Event | None = None,
 ) -> ConnectResult:
-    """Register or re-authenticate this PC. ``held`` says the caller already holds the profile lock."""
+    """Register or re-authenticate this PC.
+
+    ``held`` says the caller already holds the profile lock. Setting ``stop_event`` keeps the browser closed and
+    ends the wait for its approval; an approval that has arrived is still exchanged and saved.
+    """
     if sum((new, replace, resume)) > 1:
         raise MockDaemonError('only one of new, replace and resume can be given')
     paths = profile_paths(profile, home=home)
@@ -529,7 +538,7 @@ def connect(
                 result = _exchange_device_code(attempt, client=client, sleep=sleep)
             else:
                 result = _exchange_authorization_code(
-                    attempt, client=client, expires_at=expires_at, open_browser=open_browser
+                    attempt, client=client, expires_at=expires_at, open_browser=open_browser, stop_event=stop_event
                 )
             # Closing the screen that found no registration reads like any other cancellation.
             if resume and result.outcome == 'cancelled':

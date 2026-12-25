@@ -1,3 +1,4 @@
+import json
 import os
 import signal
 import stat
@@ -8,14 +9,18 @@ import threading
 import time
 import unittest
 
+from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import httpx
+import websockets.sync.server
 
 from fake_controller import SAMPLES, FakeController, control_response
 from qarness_mock_daemon import background, constants
+from qarness_mock_daemon.errors import RefusedError
 from qarness_mock_daemon.state import load_state, profile_paths, read_status, write_state
 from test_connect import MOCK_ROOT, _FormParser
 
@@ -251,6 +256,132 @@ class BackgroundTest(unittest.TestCase):
         ):
             background._Daemon(_PROFILE, 'https').serve()
 
+        self.assertEqual(len(screens), 1)
+        self.assertEqual(read_status(self.paths)['reason'], '브라우저에서 승인하지 않았습니다')
+
+    def _serve_in_process(self, daemon: background._Daemon, *, on_screen: Any = None) -> list[str]:
+        """Run the daemon here, refusing whatever approval screen it opens; return those screens."""
+        screens: list[str] = []
+
+        def open_screen(url: str) -> bool:
+            screens.append(url)
+            answer = on_screen or (lambda shown: _answer_approval(shown, approve=False))
+            threading.Thread(target=answer, args=(url,), daemon=True).start()
+            return True
+
+        with patch('webbrowser.open', open_screen), patch('builtins.print'):
+            daemon.serve()
+        return screens
+
+    def _registered_daemon(self, transport: str = 'https') -> background._Daemon:
+        self._connect_first()
+        self._cli('stop')
+        home = patch.dict(os.environ, {'HOME': str(self.home)})
+        home.start()
+        self.addCleanup(home.stop)
+        return background._Daemon(_PROFILE, transport)
+
+    def test_no_approval_screen_opens_after_a_stop_request(self) -> None:
+        daemon = self._registered_daemon()
+
+        def refused_while_stopping(**_kwargs: object) -> None:
+            daemon.on_signal(signal.SIGTERM, None)
+            raise RefusedError('auth_expired', 'auth_expired: sign in again to reconnect')
+
+        with patch.object(background, 'run', refused_while_stopping):
+            screens = self._serve_in_process(daemon)
+
+        self.assertEqual(screens, [])
+        self.assertEqual(read_status(self.paths)['reason'], '종료 요청을 받았습니다')
+
+    def test_a_stop_request_during_the_token_exchange_still_saves_the_credential(self) -> None:
+        daemon = self._registered_daemon()
+        _refuse_until_signed_in_again(self.controller)
+
+        def stop_then_answer(controller: FakeController) -> dict[str, Any]:
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(0.2)
+            return controller.token_response() | {'access_token': 'second-synthetic-token'}
+
+        self.controller.token_responses.append((200, stop_then_answer))
+        previous = signal.signal(signal.SIGTERM, daemon.on_signal)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+
+        self._serve_in_process(daemon, on_screen=lambda url: _answer_approval(url, approve=True))
+
+        self.assertEqual(load_state(self.paths)['registration']['access_token'], 'second-synthetic-token')
+        self.assertEqual(read_status(self.paths)['reason'], '종료 요청을 받았습니다')
+
+    def test_an_interrupted_write_leaves_no_temporary_file(self) -> None:
+        with patch('os.replace', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            write_state(self.paths, {'registration': {'access_token': 'synthetic-token'}})
+
+        self.assertEqual(list(self.paths.directory.glob('.tmp-*')), [])
+
+    def test_a_credential_about_to_expire_by_this_clock_counts_as_expired(self) -> None:
+        soon = datetime.now(UTC) + timedelta(seconds=constants.CLOCK_SKEW_SECONDS - 1)
+        write_state(self.paths, {'registration': {'expires_at': soon.isoformat()}})
+        with patch.dict(os.environ, {'HOME': str(self.home)}):
+            self.assertTrue(background._Daemon(_PROFILE, 'https')._credential_expired())
+
+    def test_a_close_is_retried_again_only_after_a_connection_that_held(self) -> None:
+        for held, expected_runs in ((0, 3), (3600, 2)):
+            with self.subTest(held=held):
+                runs: list[int] = []
+
+                def closing(**kwargs: Any) -> None:
+                    runs.append(1)
+                    if len(runs) == 3:
+                        return
+                    kwargs['report'](None)
+                    kwargs['report'](None)
+                    raise RefusedError('invalid_request', 'invalid_request: the controller closed the connection')
+
+                with (
+                    patch.dict(os.environ, {'HOME': str(self.home)}),
+                    patch.object(background, 'run', closing),
+                    patch.object(background, 'HELD_CONNECTION_SECONDS', held),
+                ):
+                    background._Daemon(_PROFILE, 'https').serve()
+
+                self.assertEqual(len(runs), expected_runs)
+
+    def test_over_websocket_a_close_then_auth_expired_opens_one_approval_screen(self) -> None:
+        daemon = self._registered_daemon('wss')
+        handshakes: list[str] = []
+        refusal = json.dumps({'error': {'code': 'auth_expired', 'retryable': False}})
+
+        def admit(connection: Any, _request: Any) -> Any:
+            handshakes.append('seen')
+            return connection.respond(HTTPStatus.UNAUTHORIZED, refusal) if len(handshakes) > 1 else None
+
+        def answer_the_opening_then_close(connection: Any) -> None:
+            # Hello, heartbeat, reconcile and claim: the session is working when the next request is closed on.
+            for _ in range(4):
+                connection.send(json.dumps(control_response(json.loads(connection.recv()))))
+            connection.recv()
+            connection.close(code=1008)
+
+        server = websockets.sync.server.serve(
+            answer_the_opening_then_close, '127.0.0.1', 0, compression=None, process_request=admit
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        state = load_state(self.paths)
+        state['server_origin'] = f'http://127.0.0.1:{server.socket.getsockname()[1]}'
+        write_state(self.paths, state)
+        # The fake socket server takes no POST, so the sign-in goes to the fake controller.
+        connect = background.connect
+
+        with (
+            patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05),
+            patch.object(
+                background, 'connect', lambda **kwargs: connect(**kwargs | {'server': self.controller.origin})
+            ),
+        ):
+            screens = self._serve_in_process(daemon)
+
+        self.assertEqual(len(handshakes), 2)
         self.assertEqual(len(screens), 1)
         self.assertEqual(read_status(self.paths)['reason'], '브라우저에서 승인하지 않았습니다')
 

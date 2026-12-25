@@ -1,6 +1,7 @@
 """Loopback callback listener implementing the PC control callback rules."""
 
 import threading
+import time
 
 from dataclasses import dataclass
 from hmac import compare_digest
@@ -217,10 +218,15 @@ class CallbackListener:
         self._thread.start()
         return self
 
-    def wait(self, timeout: float) -> CallbackOutcome | None:
-        if not self._server.accepted.wait(timeout=max(0.0, timeout)):
-            return None
-        return self._server.outcome
+    def wait(self, timeout: float, stop_event: threading.Event | None = None) -> CallbackOutcome | None:
+        """Return the callback, or ``None`` when the time is up or ``stop_event`` is set first."""
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            if self._server.accepted.wait(timeout=remaining if stop_event is None else min(remaining, 0.1)):
+                return self._server.outcome
+            if remaining <= 0 or (stop_event is not None and stop_event.is_set()):
+                return None
 
     def close(self) -> None:
         try:

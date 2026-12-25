@@ -248,7 +248,7 @@ def _atomic_write(paths: ProfilePaths, target: Path, content: str) -> None:
             os.fsync(stream.fileno())
         os.replace(temporary, target)
         target.chmod(0o600)
-    except Exception:
+    except BaseException:
         try:
             os.unlink(temporary)
         except FileNotFoundError:
