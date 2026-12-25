@@ -44,6 +44,7 @@ from backend.app.user.service.sessions import end_sessions, issue_session
 from backend.cli import reset_password as cli
 from backend.common.http import COOKIE_NAME
 from backend.common.response.contract_error import ContractError
+from backend.core import registrar
 from tests.support.cli import cli_environment
 from tests.support.console_accounts import (
     ADMIN_EMAIL,
@@ -193,6 +194,34 @@ async def test_login_limit_vectors(
                     'rejected',
                     'RATE_LIMITED',
                 )
+
+
+@pytest.mark.parametrize(
+    ('header', 'blocked_ip', 'other_status'),
+    [('Fly-Client-IP', '203.0.113.7', 200), ('', _IP, 429)],
+    ids=['trusted-header', 'ignored-header'],
+)
+async def test_login_ip_limit_follows_the_configured_header(
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    clock: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    header: str,
+    blocked_ip: str,
+    other_status: int,
+) -> None:
+    """Block only the failing visitor behind a trusted proxy, and ignore a forged header without one."""
+    monkeypatch.setattr(registrar.settings, 'CLIENT_IP_HEADER', header)
+    async with isolated_db.begin() as db:
+        exhausted = FailureLimit('unrelated@example.org', blocked_ip)
+        db.add_all(
+            LoginFailure(id=uuid4(), email_key=exhausted.email_key, ip_key=exhausted.ip_key, at=clock.now)
+            for _ in range(30)
+        )
+    async with client_for_console() as client:
+        for visitor, status in (('203.0.113.7', 429), ('203.0.113.8', other_status)):
+            client.headers['Fly-Client-IP'] = visitor
+            assert (await log_in(client, ADMIN_EMAIL, PASSWORD)).status_code == status
 
 
 @pytest.mark.parametrize(('active', 'elapsed', 'matches', 'status', 'remaining', 'code'), _CASES['temporary_login'])
