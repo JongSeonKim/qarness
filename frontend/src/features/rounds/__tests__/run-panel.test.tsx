@@ -681,9 +681,46 @@ const viewer = () => screen.findByRole('dialog')
 
 const cancelUrl = endpoint('/runs/' + attempt().runId + '/cancel')
 const stopUrl = endpoint('/runs/' + attempt().runId + '/stop')
+const cleanupUrl = '*/api/v1/console/runs/:runId/cleanup'
+const startedAt = '2026-12-24T05:03:00Z'
+const endedAt = '2026-12-24T05:32:00Z'
+const startedRun = (over: Partial<Attempt> = {}) => attempt({ status: 'running', startedAt, ...over })
+const stopView = (phase: StopView['phase'], pendingEvidence: number | null = null): StopView => ({
+  runId: attempt().runId,
+  phase,
+  exitUnconfirmed: false,
+  pendingEvidence,
+})
+const waitingCancelled: WaitingCancelled = {
+  runId: attempt().runId,
+  status: 'aborted',
+  abortCause: 'waiting_cancelled',
+  endedAt,
+}
+const cleaned: Cleanup = {
+  runId: attempt().runId,
+  status: 'aborted',
+  recordedBy: user.id,
+  recordedAt: '2026-12-24T05:20:00Z',
+  reason: null,
+  preservedCount: 0,
+  exitConfirmedAt: null,
+}
+const alertOf = (inside: HTMLElement) => inside.closest<HTMLElement>('[data-slot="alert"]')!
+const dialogClosed = () => waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+
+/** 상세의 버튼으로 확인 창을 연다. */
+async function openHalt(page: ReturnType<typeof show>, label: string) {
+  await page.input.click(await screen.findByRole('button', { name: label }))
+  return screen.findByRole('alertdialog')
+}
+
+/** 확인 창을 열고 같은 이름의 확인 버튼을 누른다. */
+async function requestHalt(page: ReturnType<typeof show>, label: string) {
+  await page.input.click(within(await openHalt(page, label)).getByRole('button', { name: label }))
+}
 
 test('대기 실행을 취소하면 확인 창을 거쳐 취소 배지와 시작하지 않은 안내를 남긴다', async () => {
-  const endedAt = '2026-12-24T05:32:00Z'
   const state = serve([attempt(other)], { deviceName: 'QA-Desktop' })
   const sent: { key: string | null; body: CancelWaiting }[] = []
   server.use(
@@ -695,12 +732,7 @@ test('대기 실행을 취소하면 확인 창을 거쳐 취소 배지와 시작
       })
       state.attempts = [aborted('waiting_cancelled')]
       state.details = { ...state.details, abortActor: user.email, endedAt }
-      return HttpResponse.json<WaitingCancelled>({
-        runId: attempt().runId,
-        status: 'aborted',
-        abortCause: 'waiting_cancelled',
-        endedAt,
-      })
+      return HttpResponse.json(waitingCancelled)
     }),
   )
   const page = show(address)
@@ -715,7 +747,7 @@ test('대기 실행을 취소하면 확인 창을 거쳐 취소 배지와 시작
   ).toBeVisible()
 
   await page.input.click(within(dialog).getByRole('button', { name: '실행 취소' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   await waitFor(() => expect(title()).toHaveFocus())
   expect(sent).toHaveLength(1)
   expect(sent[0]!.key).toBeTruthy()
@@ -723,7 +755,7 @@ test('대기 실행을 취소하면 확인 창을 거쳐 취소 배지와 시작
 
   await waitFor(async () => expect(within(await panel()).getByText('실행을 취소했습니다')).toBeVisible())
   const region = await panel()
-  const noticeBox = within(region).getByText('실행을 취소했습니다').closest('[data-slot="alert"]')!
+  const noticeBox = alertOf(within(region).getByText('실행을 취소했습니다'))
   expect(noticeBox).toHaveTextContent('writer@example.org ·')
   expect(noticeBox.querySelector('time')).toHaveAttribute('dateTime', endedAt)
   expect(noticeBox).toHaveTextContent('TC는 시작되지 않았습니다.')
@@ -739,21 +771,19 @@ test('취소하는 사이 시작되면 창을 닫고 경고 상자에 안내하�
   const state = serve([attempt(other)])
   server.use(
     http.post(cancelUrl, () => {
-      state.attempts = [attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })]
+      state.attempts = [startedRun()]
       return refusal('USE_STOP', 409)
     }),
   )
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 취소' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
-  await page.input.click(within(dialog).getByRole('button', { name: '실행 취소' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await requestHalt(page, '실행 취소')
+  await dialogClosed()
 
   const region = await panel()
   const notice = await within(region).findByText(
     '이미 시작되어 취소하지 않았습니다. 멈추려면 「실행 중단」을 누르세요.',
   )
-  const box = notice.closest('[data-slot="alert"]')!
+  const box = alertOf(notice)
   expect(box).toHaveFocus()
   expect(within(region).getByRole('button', { name: '실행 중단' })).toBeVisible()
 })
@@ -766,19 +796,12 @@ test('확인 창을 닫으면 연 버튼으로 초점이 돌아간다', async ()
   const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
   await waitFor(() => expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveFocus())
   await page.input.click(within(dialog).getByRole('button', { name: '닫기' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   await waitFor(() => expect(trigger).toHaveFocus())
 })
 
 test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면 같은 키로 이어지며 단계별 안내를 보인다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
-  const runId = attempt().runId
-  const stopView = (phase: StopView['phase'], pendingEvidence: number | null = null): StopView => ({
-    runId,
-    phase,
-    exitUnconfirmed: false,
-    pendingEvidence,
-  })
+  const state = serve([startedRun()])
   const sent: { key: string | null; body: Reason }[] = []
   let tries = 0
   server.use(
@@ -789,13 +812,7 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
       })
       tries += 1
       if (tries === 1) return HttpResponse.error()
-      state.attempts = [
-        attempt({
-          status: 'running',
-          startedAt: '2026-12-24T05:03:00Z',
-          stop: stopView('requested'),
-        }),
-      ]
+      state.attempts = [startedRun({ stop: stopView('requested') })]
       return HttpResponse.json<StopView>(stopView('requested'), { status: 202 })
     }),
   )
@@ -817,7 +834,7 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
   expect(await within(dialog).findByText('요청하지 못했습니다. 다시 시도하세요.')).toBeVisible()
   expect(reason).toHaveValue('점검')
   await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   await waitFor(() => expect(title()).toHaveFocus())
   expect(sent).toHaveLength(2)
   expect(sent[0]!.body).toEqual({ expectedAttemptNo: 1, reason: '점검' })
@@ -826,26 +843,14 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
   await waitFor(async () => expect(within(await panel()).getByText('중단 요청됨')).toBeVisible())
   expect(within(await panel()).getByText('PC에 중단을 요청했습니다. PC가 받으면 실행을 멈춥니다.')).toBeVisible()
 
-  state.attempts = [
-    attempt({
-      status: 'running',
-      startedAt: '2026-12-24T05:03:00Z',
-      stop: stopView('terminating'),
-    }),
-  ]
+  state.attempts = [startedRun({ stop: stopView('terminating') })]
   refocus()
   await waitFor(async () => expect(within(await panel()).getByText('중단하는 중')).toBeVisible())
   expect(
     within(await panel()).getByText('PC가 중단 요청을 받았습니다. 실행 프로그램이 끝났는지 확인하고 있습니다.'),
   ).toBeVisible()
 
-  state.attempts = [
-    attempt({
-      status: 'running',
-      startedAt: '2026-12-24T05:03:00Z',
-      stop: stopView('evidence_pending', 3),
-    }),
-  ]
+  state.attempts = [startedRun({ stop: stopView('evidence_pending', 3) })]
   refocus()
   await waitFor(async () => expect(within(await panel()).getByText('증거 올리는 중')).toBeVisible())
   expect(
@@ -854,7 +859,7 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
     ),
   ).toBeVisible()
 
-  state.attempts = [aborted('human_stop', { startedAt: '2026-12-24T05:03:00Z' })]
+  state.attempts = [aborted('human_stop', { startedAt })]
   refocus()
   await waitFor(async () => expect(within(await panel()).getByText('실행을 중단했습니다')).toBeVisible())
   expect(within(await panel()).getByText('중단', { exact: true })).toHaveAttribute('data-slot', 'badge')
@@ -868,17 +873,11 @@ test('보내는 중에는 확인 버튼을 두 번 눌러도 요청을 한 번�
     http.post(cancelUrl, async () => {
       sends += 1
       await hold.waitForRelease()
-      return HttpResponse.json<WaitingCancelled>({
-        runId: attempt().runId,
-        status: 'aborted',
-        abortCause: 'waiting_cancelled',
-        endedAt: '2026-12-24T05:32:00Z',
-      })
+      return HttpResponse.json(waitingCancelled)
     }),
   )
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 취소' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
+  const dialog = await openHalt(page, '실행 취소')
   clickTwiceBeforeRender(within(dialog).getByRole('button', { name: '실행 취소' }))
   await hold.started
   await waitFor(() =>
@@ -887,13 +886,13 @@ test('보내는 중에는 확인 버튼을 두 번 눌러도 요청을 한 번�
   expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveAttribute('aria-disabled', 'true')
   expect(sends).toBe(1)
   act(() => hold.release())
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   expect(sends).toBe(1)
 })
 
 test.each([
   ['대기 실행', attempt(), '실행 취소', '실행 대기'],
-  ['실행 중', attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' }), '실행 중단', '실행 중'],
+  ['실행 중', startedRun(), '실행 중단', '실행 중'],
 ])('쓰기 권한이 없으면 %s의 버튼을 두지 않는다', async (_, current, label, status) => {
   serve([current], {}, { canWrite: false })
   show(address)
@@ -903,32 +902,18 @@ test.each([
 })
 
 test('다른 시도를 열면 거절 상자가 사라진다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' }), second()])
+  const state = serve([startedRun(), second()])
   server.use(
     http.post(stopUrl, () => {
-      state.attempts = [
-        attempt({
-          status: 'running',
-          startedAt: '2026-12-24T05:03:00Z',
-          stop: {
-            runId: attempt().runId,
-            phase: 'requested',
-            exitUnconfirmed: false,
-            pendingEvidence: null,
-          },
-        }),
-        second(),
-      ]
+      state.attempts = [startedRun({ stop: stopView('requested') }), second()]
       return refusal('STOP_REQUESTED', 409)
     }),
   )
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
-  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await requestHalt(page, '실행 중단')
+  await dialogClosed()
   const notice = await within(await panel()).findByText('이미 중단을 요청한 실행입니다.')
-  expect(notice.closest('[data-slot="alert"]')).toHaveFocus()
+  expect(alertOf(notice)).toHaveFocus()
 
   const picker = await screen.findByRole('group', { name: '시도' })
   await page.input.click(within(picker).getByRole('button', { name: /^#2/ }))
@@ -944,16 +929,16 @@ test('다른 시도를 열면 거절 상자가 사라진다', async () => {
 
 test('끝난 뒤 중단 안내와 저장한 단계 결과·증거를 함께 보인다', async () => {
   const saved = evidence('saved')
-  serve([aborted('human_stop', { startedAt: '2026-12-24T05:03:00Z' })], {
+  serve([aborted('human_stop', { startedAt })], {
     abortActor: 'other@example.org',
     abortReason: '점검',
-    endedAt: '2026-12-24T05:32:00Z',
+    endedAt,
     steps: [step(1, '주문 조회', { outcome: 'passed', observation: '조회했다', evidence: [saved] })],
   })
   const page = show(address)
   const region = await panel()
   await waitFor(() => expect(within(region).getByText('실행을 중단했습니다')).toBeVisible())
-  const noticeBox = within(region).getByText('실행을 중단했습니다').closest('[data-slot="alert"]')!
+  const noticeBox = alertOf(within(region).getByText('실행을 중단했습니다'))
   expect(noticeBox).toHaveTextContent('other@example.org ·')
   expect(noticeBox).toHaveTextContent('사유: 점검')
   expect(noticeBox).toHaveTextContent(
@@ -965,23 +950,13 @@ test('끝난 뒤 중단 안내와 저장한 단계 결과·증거를 함께 보�
 })
 
 test('서버 연결이 끊긴 동안 취소·중단 버튼과 확인을 막고 연결이 돌아오면 사유를 그대로 보낸다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
-  const runId = attempt().runId
+  const state = serve([startedRun()])
   const sent: Reason[] = []
   server.use(
     http.post(stopUrl, async ({ request }) => {
       sent.push((await request.json()) as Reason)
-      state.attempts = [
-        attempt({
-          status: 'running',
-          startedAt: '2026-12-24T05:03:00Z',
-          stop: { runId, phase: 'requested', exitUnconfirmed: false, pendingEvidence: null },
-        }),
-      ]
-      return HttpResponse.json<StopView>(
-        { runId, phase: 'requested', exitUnconfirmed: false, pendingEvidence: null },
-        { status: 202 },
-      )
+      state.attempts = [startedRun({ stop: stopView('requested') })]
+      return HttpResponse.json<StopView>(stopView('requested'), { status: 202 })
     }),
   )
   const page = show(address)
@@ -1019,12 +994,12 @@ test('서버 연결이 끊긴 동안 취소·중단 버튼과 확인을 막고 �
   await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
   await waitFor(() => expect(confirm).toHaveAttribute('aria-disabled', 'false'))
   await page.input.click(confirm)
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   expect(sent).toEqual([{ expectedAttemptNo: 1, reason: '점검' }])
 })
 
 test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 않고 새로 읽은 판정에 맞춰 안내한다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  const state = serve([startedRun()])
   let failRead = false
   let deniedReads = 0
   server.use(
@@ -1037,17 +1012,15 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
       return undefined
     }),
     http.post(stopUrl, () => {
-      state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })]
+      state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt })]
       state.details = { ...state.details, verdictReason: '모두 통과' }
       failRead = true
       return refusal('ALREADY_ENDED', 409)
     }),
   )
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
-  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await requestHalt(page, '실행 중단')
+  await dialogClosed()
   await waitFor(() => expect(deniedReads).toBe(1))
 
   const region = await panel()
@@ -1059,13 +1032,13 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
   refocus()
   await waitFor(() => expect(within(region).getByText('판정 제출')).toBeVisible())
   const notice = await within(region).findByText('이미 판정이 기록되어 중단하지 않았습니다.')
-  const box = notice.closest('[data-slot="alert"]')!
+  const box = alertOf(notice)
   await waitFor(() => expect(box).toHaveFocus())
   expect(box).toHaveClass('bg-muted')
 })
 
 test('보내는 사이 주기 읽기가 끼고 거절 뒤 다시 읽지 못하면 옛 화면에 문장을 두지 않는다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  const state = serve([startedRun()])
   const held = holdRequest()
   server.use(
     http.post(stopUrl, async () => {
@@ -1075,9 +1048,7 @@ test('보내는 사이 주기 읽기가 끼고 거절 뒤 다시 읽지 못하�
     }),
   )
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
-  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
+  await requestHalt(page, '실행 중단')
   await held.started
 
   const behind = screen.getByRole('region', { name: '실행 상세', hidden: true })
@@ -1086,13 +1057,13 @@ test('보내는 사이 주기 읽기가 끼고 거절 뒤 다시 읽지 못하�
   await waitFor(() => expect(within(behind).getByText('담당 PC 새로 읽은 PC')).toBeInTheDocument())
 
   act(() => held.release())
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   expect(await within(await panel()).findByText('불러오지 못했습니다.')).toBeVisible()
   expect(screen.queryByText('이미 끝난 실행이라 중단하지 않았습니다.')).not.toBeInTheDocument()
 })
 
 test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같아도 안내한다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
+  const state = serve([startedRun()])
   const held = holdRequest()
   let holdRead = false
   server.use(
@@ -1109,16 +1080,15 @@ test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같
     }),
   )
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
-  state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })]
+  const dialog = await openHalt(page, '실행 중단')
+  state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt })]
   state.details = { ...state.details, verdictReason: '모두 통과' }
   refocus()
   const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
   await waitFor(() => expect(within(behind).getByText('판정 제출')).toBeInTheDocument())
 
   await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   await held.started
   act(() => held.release())
   expect(await within(behind).findByText('이미 판정이 기록되어 중단하지 않았습니다.')).toBeVisible()
@@ -1127,22 +1097,18 @@ test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같
 test('취소 창을 연 사이 실행 중으로 바뀐 뒤 닫으면 상세 제목에 초점을 둔다', async () => {
   const state = serve([attempt()])
   const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 취소' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
-  state.attempts = [attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })]
+  const dialog = await openHalt(page, '실행 취소')
+  state.attempts = [startedRun()]
   refocus()
   const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
   await waitFor(() => expect(within(behind).getByText('실행 중')).toBeInTheDocument())
   await page.input.click(within(dialog).getByRole('button', { name: '닫기' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   await waitFor(() => expect(title()).toHaveFocus())
 })
 
 test('확인 창을 연 채 다른 시도로 돌아가면 창을 닫는다', async () => {
-  serve([
-    attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' }),
-    second({ status: 'running', startedAt: '2026-12-24T05:03:00Z' }),
-  ])
+  serve([startedRun(), second({ status: 'running', startedAt })])
   const page = show(address)
   await waitFor(async () => expect(within(await panel()).getByText('실행 중')).toBeVisible())
   act(() => page.router.history.push('/rounds/12/runs/QA-001/2?project=QA'))
@@ -1153,12 +1119,11 @@ test('확인 창을 연 채 다른 시도로 돌아가면 창을 닫는다', asy
 
   act(() => page.router.history.back())
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1'))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
 })
 
 test('PC 확인 필요는 표에 보이고, 상세는 끊김을 먼저 알리다가 다시 연결되면 원인을 바꾼다', async () => {
-  const running = attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z', exitUnconfirmed: true })
-  const state = serve([running], {
+  const state = serve([cutRun], {
     exitUnconfirmed: true,
     daemonConnection: 'offline',
     lastSeenAt: '2026-12-24T05:10:00Z',
@@ -1200,14 +1165,7 @@ test('같은 TC의 새 시도는 이전 PC를 알리며 기다리고, 남이 봐
 test.each(['unconfirmed', 'update_required'] as const)(
   '끊김으로 보지 않는 %s에서는 앞 안내를 두고, 중단을 요청했으면 전달을 알린다',
   async (daemonConnection) => {
-    const startedAt = '2026-12-24T05:03:00Z'
-    const stop = {
-      runId: attempt().runId,
-      phase: 'delivery_pending' as const,
-      exitUnconfirmed: false,
-      pendingEvidence: null,
-    }
-    serve([attempt({ status: 'running', startedAt, stop })], { daemonConnection })
+    serve([startedRun({ stop: stopView('delivery_pending') })], { daemonConnection })
     show(address)
     const region = await panel()
     expect(await within(region).findByText(/연결되면 중단 요청을 전달합니다/)).toBeVisible()
@@ -1215,9 +1173,7 @@ test.each(['unconfirmed', 'update_required'] as const)(
   },
 )
 
-const cleanupUrl = '*/api/v1/console/runs/:runId/cleanup'
-const startedAt = '2026-12-24T05:03:00Z'
-const cutRun = attempt({ status: 'running', startedAt, exitUnconfirmed: true })
+const cutRun = startedRun({ exitUnconfirmed: true })
 const cutDetail: Partial<RunDetail> = {
   exitUnconfirmed: true,
   daemonConnection: 'offline',
@@ -1229,15 +1185,6 @@ const cleanupButton = () => screen.findByRole('button', { name: '기록만 중�
 test('기록만 중단으로 바꾸면 확인 창을 거쳐 남긴 증거를 알리고, 종료가 확인되면 경고를 거둔다', async () => {
   const state = serve([cutRun], cutDetail)
   const sent: Reason[] = []
-  const cleaned = {
-    runId: cutRun.runId,
-    status: 'aborted' as const,
-    recordedBy: user.id,
-    recordedAt: '2026-12-24T05:20:00Z',
-    reason: null,
-    preservedCount: 0,
-    exitConfirmedAt: null,
-  }
   server.use(
     http.post(cleanupUrl, async ({ request }) => {
       sent.push((await request.json()) as Reason)
@@ -1257,12 +1204,12 @@ test('기록만 중단으로 바꾸면 확인 창을 거쳐 남긴 증거를 알
   const dialog = await screen.findByRole('alertdialog', { name: '기록만 중단으로 바꿀까요?' })
   expect(within(dialog).getByRole('button', { name: '닫기' })).toHaveFocus()
   await page.input.click(within(dialog).getByRole('button', { name: '기록만 중단으로 바꾸기' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   expect(sent).toEqual([{ expectedAttemptNo: 1 }])
   await waitFor(() => expect(title()).toHaveFocus())
 
   const region = await panel()
-  const box = (await within(region).findByText('기록만 중단으로 바꿨습니다')).closest('[data-slot="alert"]')!
+  const box = alertOf(await within(region).findByText('기록만 중단으로 바꿨습니다'))
   expect(box).toHaveClass('bg-warning')
   expect(box).toHaveTextContent('저장된 증거가 없습니다.')
   expect(box).not.toHaveTextContent('사유')
@@ -1290,32 +1237,26 @@ test('쓰기 권한이 없으면 누르라는 문장 없이 버튼을 끄고 사
 
 test.each([
   ['중단 요청 전', undefined, /멈추려면 「실행 중단」을 누르세요/],
-  [
-    '중단 요청 뒤',
-    { runId: cutRun.runId, phase: 'terminating' as const, exitUnconfirmed: false, pendingEvidence: null },
-    /이미 요청한 중단을 PC에서 진행합니다/,
-  ],
+  ['중단 요청 뒤', stopView('terminating'), /이미 요청한 중단을 PC에서 진행합니다/],
 ])('창을 연 사이 PC가 다시 연결되면 거절을 안내한다: %s', async (_, stop, expected) => {
   const state = serve([cutRun], cutDetail)
   server.use(
     http.post(cleanupUrl, () => {
-      state.attempts = [attempt({ status: 'running', startedAt, stop })]
+      state.attempts = [startedRun({ stop })]
       state.details = { daemonConnection: 'connected' }
       return refusal('USE_STOP', 409)
     }),
   )
   const page = show(address)
-  await page.input.click(await cleanupButton())
-  const dialog = await screen.findByRole('alertdialog')
-  await page.input.click(within(dialog).getByRole('button', { name: '기록만 중단으로 바꾸기' }))
+  await requestHalt(page, '기록만 중단으로 바꾸기')
   const notice = await screen.findByText(expected)
-  await waitFor(() => expect(notice.closest('[data-slot="alert"]')).toHaveFocus())
+  await waitFor(() => expect(alertOf(notice)).toHaveFocus())
   expect(screen.queryByRole('button', { name: '기록만 중단으로 바꾸기' })).not.toBeInTheDocument()
 })
 
 test.each([
   ['실행 취소', 'cancel', attempt()],
-  ['실행 중단', 'stop', attempt({ status: 'running', startedAt })],
+  ['실행 중단', 'stop', startedRun()],
   ['기록만 중단으로 바꾸기', 'cleanup', cutRun],
 ])('%s: 접수가 상세에 드러나기 전에는 그 시도에서 다시 요청할 수 없다', async (label, action, open) => {
   const state = serve([open], cutDetail)
@@ -1336,8 +1277,7 @@ test.each([
   )
   const page = show(address)
   const button = () => within(screen.getByRole('region', { name: '실행 상세' })).getByRole('button', { name: label })
-  await page.input.click(await screen.findByRole('button', { name: label }))
-  await page.input.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: label }))
+  await requestHalt(page, label)
   expect(await within(await panel()).findByText('불러오지 못했습니다.')).toBeVisible()
   expect(button()).toBeDisabled()
 
@@ -1364,30 +1304,15 @@ test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지
       sent += 1
       if (sent === 1) return refusal('USE_STOP', 409)
       state.attempts = [aborted('cleanup', { startedAt })]
-      state.details = {
-        cleanup: {
-          runId: cutRun.runId,
-          status: 'aborted',
-          recordedBy: user.id,
-          recordedAt: '2026-12-24T05:20:00Z',
-          reason: null,
-          preservedCount: 0,
-          exitConfirmedAt: null,
-        },
-      }
-      return HttpResponse.json(state.details.cleanup)
+      state.details = { cleanup: cleaned }
+      return HttpResponse.json(cleaned)
     }),
   )
   const page = show(address)
-  const confirm = async () => {
-    await page.input.click(await cleanupButton())
-    const dialog = await screen.findByRole('alertdialog')
-    await page.input.click(within(dialog).getByRole('button', { name: '기록만 중단으로 바꾸기' }))
-  }
-  await confirm()
+  await requestHalt(page, '기록만 중단으로 바꾸기')
   expect(await screen.findByText(/기록을 바꾸지 않았습니다/)).toBeVisible()
 
-  await confirm()
+  await requestHalt(page, '기록만 중단으로 바꾸기')
   expect(await screen.findByText('기록만 중단으로 바꿨습니다')).toBeVisible()
   expect(screen.queryByText(/기록을 바꾸지 않았습니다/)).not.toBeInTheDocument()
 })
@@ -1403,7 +1328,7 @@ const before = (shown: Attempt, details: Partial<RunDetail> = {}) =>
 const isDetail = (request: Request) => new URL(request.url).searchParams.get('screen') === 'S7'
 
 test('실행 중단: 접수 전에 보낸 첫 상세가 늦게 와도 잠그고, 요청이 드러나면 끊긴 실행의 기록을 바꿀 수 있다', async () => {
-  const running = attempt({ status: 'running', startedAt })
+  const running = startedRun()
   const state = serve([running])
   const held = holdRequest()
   let sent = 0
@@ -1420,17 +1345,15 @@ test('실행 중단: 접수 전에 보낸 첫 상세가 늦게 와도 잠그고,
   )
   const page = show(address)
   await held.started
-  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
-  await page.input.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '실행 중단' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await requestHalt(page, '실행 중단')
+  await dialogClosed()
   act(() => held.release())
   const region = await panel()
   expect(await within(region).findByText('첫 단계')).toBeVisible()
   expect(within(region).getByRole('button', { name: '실행 중단' })).toBeDisabled()
 
   // 중단을 요청한 뒤 PC가 끊겼다.
-  const requested = { runId: running.runId, phase: 'delivery_pending', exitUnconfirmed: true, pendingEvidence: null }
-  state.attempts = [attempt({ ...cutRun, stop: requested as Attempt['stop'] })]
+  state.attempts = [{ ...cutRun, stop: { ...stopView('delivery_pending'), exitUnconfirmed: true } }]
   state.details = cutDetail
   refocus()
   await waitFor(async () => expect(await cleanupButton()).toBeEnabled())
@@ -1452,15 +1375,12 @@ test('기록만 중단으로 바꾸기: 창을 다시 연 사이 보낸 조회�
     }),
   )
   const page = show(address)
-  await page.input.click(await cleanupButton())
-  await page.input.click(
-    within(await screen.findByRole('alertdialog')).getByRole('button', { name: '기록만 중단으로 바꾸기' }),
-  )
+  await requestHalt(page, '기록만 중단으로 바꾸기')
   await post.started
 
   // 응답을 기다리는 사이 화면을 벗어났다가 돌아온다. 접수 전에 보낸 조회는 접수 뒤에 옛 내용으로 온다.
   act(() => page.router.history.push('/rounds/12?project=QA'))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  await dialogClosed()
   server.use(
     http.get(path + '/execution-view', async ({ request }): Promise<Response | undefined> => {
       if (!isDetail(request)) return undefined
