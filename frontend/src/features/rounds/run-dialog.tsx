@@ -1,5 +1,6 @@
-// S6 선택 실행의 확인 창이다. 창을 열 때 읽은 프로필을 보이고, 그 값을 요청에 실어 보낸다.
+// S6 선택 실행의 확인 창이다. 창을 열 때 읽은 회차와 프로필을 보이고, 그 값을 요청에 실어 보낸다.
 import { useQueryClient } from '@tanstack/react-query'
+import { cn } from 'cn'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -14,6 +15,7 @@ import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
+import { Switch } from '@/ui/switch'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { ImpactTable, LoadFailed, Reason } from './run-parts'
@@ -23,6 +25,7 @@ import {
   connectionBlock,
   counts,
   environmentRefusals,
+  failed as hasFailed,
   frozenNotice,
   inFlight,
   itemReason,
@@ -35,7 +38,7 @@ import {
 } from './run-rules'
 import { Loading, type Scope } from './screen'
 
-/** 창을 열었거나 프로필이 바뀌어 다시 읽은 값이다. */
+/** 창을 연 때 읽은 값이다. 프로필이 바뀌어 다시 읽어도 `row`는 그대로다. */
 interface Snapshot {
   row: RoundDetailRow
   view: EnvironmentView
@@ -54,6 +57,7 @@ export function RunDialog({
   user,
   project,
   selected,
+  fromSelection,
   refresh,
   close,
   accept,
@@ -61,6 +65,8 @@ export function RunDialog({
 }: Scope & {
   row: RoundDetailRow
   selected: string[]
+  /** 선택 도구줄의 「실행」이다. 한 건 실행은 다른 TC의 선택을 바꾸지 않는다. */
+  fromSelection: boolean
   refresh: () => Promise<{ data?: RoundDetailRow; isError: boolean }>
   close: () => void
   /** 대기열에 들어간 시도다. 창을 닫기 전에 알린다. */
@@ -77,6 +83,7 @@ export function RunDialog({
   const [changed, setChanged] = useState(false)
   const [refusal, setRefusal] = useState<Refusal>()
   const [submitting, setSubmitting] = useState(false)
+  const [failedOnly, setFailedOnly] = useState(false)
   const busy = useRef(false)
   const activeRef = useMountedRef()
   const title = useRef<HTMLHeadingElement>(null)
@@ -91,7 +98,7 @@ export function RunDialog({
     const choice = latest.data.myProfiles?.tc ?? null
     const next = { row: latest.data, view, choice, seen: seenProfile(view, choice) }
     setFailed(false)
-    setSnapshot(next)
+    setSnapshot((opened) => ({ ...next, row: opened?.row ?? next.row }))
     return next
   }, [activeRef, client, refresh, user])
   const started = useRef(false)
@@ -106,16 +113,23 @@ export function RunDialog({
   }, [row.phase, submitting, close])
 
   const cases = (snapshot?.row.cases ?? []).filter((tc) => targets.includes(tc.tcId))
-  const included = cases.filter((tc) => !inFlight(tc))
-  const rows = cases.map((tc) => {
-    const latest = latestAttempt(tc)
-    return {
-      id: tc.tcId,
-      name: `${tc.tcKey} ${tc.name}`,
-      excluded: inFlight(tc),
-      action: inFlight(tc) ? '제외 · 대기 또는 실행 중' : latest ? `새 시도 #${latest.attemptNo + 1}` : '첫 시도 #1',
-    }
-  })
+  const ready = cases.filter((tc) => !inFlight(tc))
+  const narrows = ready.some(hasFailed) && ready.some((tc) => !hasFailed(tc))
+  // 접수 순서는 회차 순서다. 창의 목록만 FAIL, 나머지 실행할 TC, 대기·실행 중인 TC 순서다.
+  const included = failedOnly ? ready.filter(hasFailed) : ready
+  const rank = (tc: (typeof cases)[number]) => (inFlight(tc) ? 2 : hasFailed(tc) ? 0 : 1)
+  const rows = cases
+    .toSorted((a, b) => rank(a) - rank(b))
+    .map((tc) => {
+      const latest = latestAttempt(tc)
+      const skipped = inFlight(tc) ? '대기 또는 실행 중' : failedOnly && !hasFailed(tc) ? 'FAIL이 아님' : null
+      return {
+        id: tc.tcId,
+        name: `${tc.tcKey} ${tc.name}`,
+        excluded: !!skipped,
+        action: skipped ? `제외 · ${skipped}` : latest ? `새 시도 #${latest.attemptNo + 1}` : '첫 시도 #1',
+      }
+    })
   const first = included.filter((tc) => !latestAttempt(tc)).length
   // PC의 연결은 창을 연 뒤에도 따라간다. 프로필은 창에 보인 값으로 판정하고 바뀐 것은 서버가 거절한다.
   const block = snapshot
@@ -143,6 +157,7 @@ export function RunDialog({
       items: included.map((tc) => ({ tcId: tc.tcId, expectedAttemptNo: latestAttempt(tc)?.attemptNo ?? 0 })),
       tcKeys: Object.fromEntries(included.map((tc) => [tc.tcId, tc.tcKey])),
       accountTargets: row.accountTargets ?? [],
+      release: fromSelection ? targets : undefined,
     })
     busy.current = true
     setSubmitting(true)
@@ -245,6 +260,18 @@ export function RunDialog({
                   ['제외', cases.length - included.length],
                 ])}
               </p>
+              {narrows && (
+                <label className="flex items-center gap-2 self-start text-sm">
+                  <Switch
+                    checked={failedOnly}
+                    aria-disabled={submitting}
+                    onCheckedChange={(next) => {
+                      if (!busy.current) setFailedOnly(next)
+                    }}
+                  />
+                  FAIL인 TC만
+                </label>
+              )}
               {wait && <p className="text-muted-foreground text-xs leading-4">{wait}</p>}
               {changed && !failed && snapshot.seen && !block?.profile && (
                 <p className="text-sm">프로필 · {snapshot.seen.line}</p>
@@ -284,7 +311,7 @@ export function RunDialog({
           </Button>
           <Button
             type="button"
-            className={lockedButtonClass}
+            className={cn('min-w-22 tabular-nums', lockedButtonClass)}
             aria-disabled={submitting || disabled}
             aria-describedby={
               disconnected
@@ -299,7 +326,17 @@ export function RunDialog({
             }
             onClick={() => void submit()}
           >
-            {submitting ? '처리 중' : `${included.length}개 실행`}
+            {submitting ? (
+              '처리 중'
+            ) : (
+              <span>
+                {/* 스위치로 건수의 자릿수가 줄어도 버튼 폭은 그대로다. */}
+                <span className="inline-block text-right" style={{ minWidth: `${String(ready.length).length}ch` }}>
+                  {included.length}
+                </span>
+                개 실행
+              </span>
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>

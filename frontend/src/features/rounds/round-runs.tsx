@@ -505,6 +505,7 @@ export function RoundRuns({
           user={user}
           project={project}
           selected={targets.ids}
+          fromSelection={targets.invoker === 'toolbar'}
           refresh={refresh}
           close={() => setTargets(null)}
           accept={(items) => {

@@ -28,6 +28,8 @@ export interface RunRequest {
   tcKeys: Record<string, string>
   profile: RejectedProfile
   accountTargets: string[]
+  /** 선택 실행이 접수되면 거절된 것을 빼고 선택을 풀 TC다. 보내지 않은 TC도 든다. */
+  release?: string[]
 }
 
 export interface RejectedGroup {
@@ -87,7 +89,7 @@ export function newRunRequest({
   seen,
   items,
   ...request
-}: Pick<RunRequest, 'roundId' | 'projectId' | 'tcKeys' | 'accountTargets'> & {
+}: Pick<RunRequest, 'roundId' | 'projectId' | 'tcKeys' | 'accountTargets' | 'release'> & {
   seen: SeenProfile
   items: { tcId: string; expectedAttemptNo: number }[]
 }): RunRequest {
@@ -176,17 +178,18 @@ function keptSelection(client: QueryClient, user: string, round: string, ids: st
   return [...new Set([...current, ...ids])]
 }
 
-/** 접수한 TC는 선택에서 빼고, 추가하지 못한 TC는 선택해 둔 채 사유를 안내한다. */
+/** 접수한 TC와 `release`는 선택에서 빼고, 추가하지 못한 TC는 선택해 둔 채 사유를 안내한다. */
 export async function presentResult(client: QueryClient, user: string, request: RunRequest, items: BatchResultItem[]) {
   const accepted = items.filter((item) => item.state === 'accepted')
   const rejected = items.filter((item) => item.state === 'rejected')
-  const taken = new Set(accepted.map((item) => item.tcId))
+  const dropped = new Set([...(request.release ?? []), ...accepted.map((item) => item.tcId)])
+  for (const item of rejected) dropped.delete(item.tcId)
   const selected = keptSelection(
     client,
     user,
     request.roundId,
     rejected.map((item) => item.tcId),
-  ).filter((id) => !taken.has(id))
+  ).filter((id) => !dropped.has(id))
   if (!rejected.length) {
     updateRunState(client, user, request.roundId, { selected, notice: null })
     if (tabUser() === user) toast(`실행 ${accepted.length}건을 대기열에 추가했습니다.`)
