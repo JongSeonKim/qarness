@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import results as result_model
@@ -406,6 +406,21 @@ async def test_a_stopping_progress_and_result_end_a_stopped_run_as_human_stop(
     assert 'resolved' not in after['body']['decisions'][0]
 
 
+async def test_a_result_stored_after_a_stop_records_its_receipt_and_ends_as_human_stop(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Record receipt when a result arrives after a stop and end as human_stop."""
+    _world, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    assert (await stop_run(person.client, person.headers, run_id, 1, reason='멈춤', key='stop')).status_code == 202
+    assert (await send_control(person, 'tasks.result', ran_report(given)))['ok'] is True
+    async with isolated_db() as db:
+        stop = await db.get_one(run_model.Stop, UUID(run_id))
+        assert stop.received_at == person.clock[0]
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '멈춤')]
+
+
 async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishes_as_human_stop(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
@@ -448,20 +463,47 @@ async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishe
     assert ended['pendingEvidence'] == 0
 
 
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'state': 'succeeded', 'observed_model': 'other-model'},
+        {'state': 'failed', 'reason': 'cli_error', 'observed_model': 'other-model'},
+    ],
+    ids=['verdict-from-another-model', 'failure-from-another-model'],
+)
 async def test_stopping_shows_model_mismatch_when_the_stored_result_used_another_model(
-    person: Person, project: UUID, isolated_db: Factory
+    person: Person, project: UUID, isolated_db: Factory, changes: dict[str, Any]
 ) -> None:
     """Read the stored result's producer and model while the last files are still pending."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     artifact_id = declared_files(given)[0]
-    report = result_with(given, [artifact_id], model_source='provider_event', observed_model='other-model')
+    report = result_with(given, [artifact_id], model_source='provider_event', **changes)
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
     stopped = await stop_run(person.client, person.headers, run_id, 1, reason='모델 확인', key='model-stop')
     assert stopped.status_code == 202, stopped.text
     assert stopped.json()['phase'] == 'evidence_pending'
     shown = await detail(person, project, world, run_id)
     assert shown['abortCause'] == 'model_mismatch'
+
+
+async def test_results_after_a_server_closed_offer_replay_or_go_stale(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """A report for a server-closed offer replays the same result or answers stale_dispatch."""
+    _, given = await granted_run(person, project)
+    artifact_id = declared_files(given)[0]
+    stored = result_with(given, [artifact_id])
+    assert (await send_control(person, 'tasks.result', stored))['ok'] is True
+    async with isolated_db.begin() as db:
+        await db.execute(update(dispatch_model.Assignment).values(closed_at=person.clock[0], closed_by='server'))
+    replay = await send_control(person, 'tasks.result', stored)
+    assert replay['ok'] is True
+    assert replay['body']['seq'] == stored['seq']
+    other = await send_control(person, 'tasks.result', ran_report(given, seq=5))
+    assert other['ok'] is False
+    assert other['error']['code'] == 'stale_dispatch'
+    assert await assignment_closers(isolated_db) == [('server', True)]
 
 
 async def test_a_cancel_acknowledgement_records_receipt_once(
@@ -538,6 +580,27 @@ async def test_stop_received_records_only_the_first_receipt_path(
             )
             assert answer['ok'] is True, answer
     assert ((await stop_rows(isolated_db))[0][3] is not None) is expected
+
+
+async def test_cancelling_a_waiting_offer_notifies_its_pc_and_keeps_the_offer_open(
+    app: FastAPI, person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Notify the PC when a waiting offer is cancelled and keep the offer open."""
+    _world, given = await given_offer(person, project)
+    run_id = given['attempt_id']
+    socket = await connect_pc_socket(app, person)
+    async with socket:
+        response = await cancel_run(person.client, person.headers, run_id, 1, key='cancel-waiting')
+        assert response.status_code == 200, response.text
+        frame = await socket.receive()
+        assert frame['op'] == 'tasks.cancel'
+        assert frame['body'] == {'task_id': given['task_id'], 'attempt_id': run_id, 'dispatch_gen': 1}
+        socket.reply(_cancel_reply(frame))
+        await asyncio.sleep(0.05)
+    assert await stop_rows(isolated_db) == []
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, False)]
+    assert await closure_rows(isolated_db) == [('waiting_cancelled', person.owner_id, None)]
+    assert await job_rows(isolated_db) == [('terminal', None, 3)]
 
 
 async def test_other_project_members_can_cancel_and_stop_runs(

@@ -1590,6 +1590,11 @@ class RunTest(unittest.TestCase):
                 {},
             ),
         )
+        # Fails when anything is sent before the first hello: the second hello would then be the first after index 0.
+        self.assertGreater(
+            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
+            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello'),
+        )
         self.assertLess(
             next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
             result_index,

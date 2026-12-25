@@ -23,6 +23,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.review.model.attempts import ReviewAttempt
 from backend.app.system.model.instance import Audit
 from tests.support.console_accounts import API
+from tests.support.console_actions import stop_run
 from tests.support.console_execution import (
     app as app,
 )
@@ -730,6 +731,85 @@ async def test_a_late_confirmation_for_a_server_closed_offer_only_records_the_ex
     assert await run_state(isolated_db) == ('running', None, None, False)
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, True)]
     assert (await closure_rows(isolated_db), await seal_records(isolated_db)) == ([], [])
+    assert await project_signals(isolated_db) == signals
+
+
+async def test_a_late_confirmation_after_a_stop_ends_as_human_stop(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Use the stored stop's actor and reason when the confirmed run is stopped."""
+    _, given = await granted_run(person, project)
+    run_id = given['attempt_id']
+    stopped = await stop_run(person.client, person.headers, run_id, 1, reason='뒤늦은 확인', key='late-stop')
+    assert stopped.status_code == 202, stopped.text
+    assert (
+        await send_control(person, 'tasks.result', unconfirmed_report(given, state='canceled', reason='cancel', seq=5))
+    )['ok'] is True
+    async with isolated_db() as db:
+        stop = await db.get_one(run_model.Stop, UUID(run_id))
+        assert stop.received_at == person.clock[0]
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        confirmation_body(late_confirmation(given, 5, observed_at=_CONFIRMED_AT)),
+    )
+
+    assert answer['ok'] is True, answer
+    [decision] = answer['body']['decisions']
+    assert decision['cancel_requested'] is True
+    assert decision['termination_update_accepted'] is True
+    assert 'resolved' not in decision
+    assert await run_state(isolated_db) == ('aborted', None, None, True)
+    assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '뒤늦은 확인')]
+    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
+    assert await seal_records(isolated_db) == [([], _EMPTY_SEAL_HASH)]
+
+
+async def test_a_late_confirmation_for_an_ended_assignment_is_ignored(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Leave an ended not-started run and its launch alone, and answer without accepting the update."""
+    _, given = await granted_run(person, project)
+    assert (await send_control(person, 'tasks.result', ended_report(given)))['ok'] is True
+    signals = await project_signals(isolated_db)
+    before = (
+        await run_state(isolated_db),
+        await closure_rows(isolated_db),
+        await seal_records(isolated_db),
+        await assignment_rows(isolated_db),
+        await job_rows(isolated_db),
+        await review_attempts(isolated_db),
+    )
+
+    answer = await send_control(
+        person,
+        'tasks.reconcile',
+        confirmation_body(late_confirmation(given, 3, observed_at=_CONFIRMED_AT)),
+    )
+
+    assert answer['ok'] is True, answer
+    assert answer['body']['decisions'] == [
+        {
+            'task_id': given['task_id'],
+            'attempt_id': given['attempt_id'],
+            'dispatch_gen': given['dispatch_gen'],
+            'start_request_id': 'start',
+            'start_decision': 'granted',
+            'cancel_requested': False,
+            'accepted_result_seq': 3,
+        }
+    ]
+    assert (
+        await run_state(isolated_db),
+        await closure_rows(isolated_db),
+        await seal_records(isolated_db),
+        await assignment_rows(isolated_db),
+        await job_rows(isolated_db),
+        await review_attempts(isolated_db),
+    ) == before
+    launch = await _launch(isolated_db)
+    assert (launch.exit_state, launch.exit_confirmed_at) == (None, None)
     assert await project_signals(isolated_db) == signals
 
 

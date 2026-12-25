@@ -158,18 +158,18 @@ async def test_cleaning_up_a_run_of_a_cut_off_pc_ends_it_and_frees_the_server_sl
     assert_contract_error(again, 409, 'ALREADY_ENDED')
 
 
-@pytest.mark.parametrize(
-    ('reason', 'stored'),
-    [(' \t\n', None), (' 잘못 실행했다 ', ' 잘못 실행했다 ')],
-    ids=['blank-is-none', 'written-is-kept-as-sent'],
-)
+@pytest.mark.parametrize(('body', 'stored'), ACTIONS['action_reasons'])
 async def test_a_cleanup_reason_is_kept_as_a_stop_reason_is(
-    person: Person, project: UUID, isolated_db: Factory, reason: str, stored: str | None
+    person: Person, project: UUID, isolated_db: Factory, body: dict[str, Any], stored: str | None
 ) -> None:
     """A blank sentence is none, and a written one is kept as sent."""
     _, given = await granted_run(person, project)
     _silent(person)
-    response = await clean_up_run(person.client, person.headers, given['attempt_id'], reason=reason)
+    response = await person.client.post(
+        f'{API}/runs/{given["attempt_id"]}/cleanup',
+        headers=person.headers | {'Idempotency-Key': 'reason-row'},
+        json=body,
+    )
     assert response.status_code == 200, response.text
     assert response.json()['reason'] == stored
     assert await closure_rows(isolated_db) == [('cleanup', person.owner_id, stored)]
