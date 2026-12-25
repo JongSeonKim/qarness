@@ -3,11 +3,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from backend.app.console.api.authorized_writes import ChangeInboxWrite
 from backend.app.console.api.responses import console_errors
-from backend.app.console.schema.inbox import InboxItem, InboxQuery, InboxView
+from backend.app.console.schema.inbox import InboxChange, InboxItem, InboxQuery, InboxView
 from backend.app.console.service import inbox
-from backend.app.user.security.session import CurrentActor, RequireOrigin, require_human_credential
+from backend.app.user.security.session import (
+    Principal,
+    RequireOrigin,
+    require_human_credential,
+    requires,
+    requires_read,
+)
 from backend.core.audit_cursor import CurrentAuditCursorSettings
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
@@ -20,7 +25,7 @@ router = APIRouter(dependencies=[Depends(require_human_credential)])
     response_model_exclude_unset=True,
 )
 async def read_inbox(
-    actor: CurrentActor,
+    actor: Annotated[Principal, Depends(requires_read('console.qa.read'))],
     db: CurrentReadSession,
     project_id: UUID,
     query: Annotated[InboxQuery, Query()],
@@ -38,6 +43,10 @@ async def read_inbox(
     response_model_exclude_unset=True,
 )
 async def change_inbox_item(
-    project_id: UUID, item_id: UUID, command: ChangeInboxWrite, factory: CurrentSessionFactory
+    actor: Annotated[Principal, Depends(requires('console.qa.read'))],
+    project_id: UUID,
+    item_id: UUID,
+    body: InboxChange,
+    factory: CurrentSessionFactory,
 ) -> InboxItem:
-    return await inbox.change(factory, command.actor.identity, project_id, item_id, command.body)
+    return await inbox.change(factory, actor.identity, project_id, item_id, body)

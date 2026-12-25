@@ -4,25 +4,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from backend.app.console.api.authorized_writes import (
-    AddCasesWrite,
-    CancelRunWrite,
-    ChooseProfileWrite,
-    CleanUpRunWrite,
-    ReplaceAssigneesWrite,
-    RequestRunsWrite,
-    RoundWrite,
-    StopRunWrite,
-)
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
+    AddCases,
+    Batch,
     BatchResult,
+    CancelWaiting,
     CasesAdded,
+    ChooseProfile,
     ChosenProfile,
     Cleanup,
     ExecutionView,
+    Reason,
+    ReplaceAssignees,
     RequestResult,
     RoundAssignees,
+    RoundCreate,
     RoundCreated,
     RoundOptions,
     RoundQuery,
@@ -31,12 +28,13 @@ from backend.app.console.schema.rounds import (
 )
 from backend.app.console.service import evidence_download, rounds, run_actions, run_requests
 from backend.app.user.security.session import (
-    CurrentActor,
-    ReadActor,
+    Principal,
     RequireOrigin,
     require_human_credential,
+    requires,
+    requires_read,
 )
-from backend.common.http import RequestId
+from backend.common.http import IdempotencyKey, RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 from backend.middleware.concurrency_limit_middleware import ExternalIoRoute
 
@@ -49,13 +47,15 @@ def _operation(request: Request, **ids: UUID | str) -> str:
 
 
 @router.get('/projects/{project_id}/round-options')
-async def round_options(actor: CurrentActor, db: CurrentReadSession, project_id: UUID) -> RoundOptions:
+async def round_options(
+    actor: Annotated[Principal, Depends(requires_read('console.qa.read'))], db: CurrentReadSession, project_id: UUID
+) -> RoundOptions:
     return await rounds.options(db, actor, project_id)
 
 
 @router.get('/projects/{project_id}/execution-view', response_model_exclude_unset=True)
 async def execution_view(
-    actor: CurrentActor,
+    actor: Annotated[Principal, Depends(requires_read('console.qa.read'))],
     db: CurrentReadSession,
     project_id: UUID,
     query: Annotated[RoundQuery, Query()],
@@ -83,8 +83,8 @@ async def execution_view(
     },
 )
 async def read_evidence(
+    actor: Annotated[Principal, Depends(requires('console.qa.read'))],
     request: Request,
-    actor: ReadActor,
     factory: CurrentSessionFactory,
     run_id: UUID,
     evidence_id: UUID,
@@ -109,7 +109,9 @@ async def read_evidence(
 
 
 @router.get('/me/requests/{key}', response_model_exclude_unset=True)
-async def request_result(actor: CurrentActor, db: CurrentReadSession, key: str) -> RequestResult:
+async def request_result(
+    actor: Annotated[Principal, Depends(requires_read())], db: CurrentReadSession, key: str
+) -> RequestResult:
     return await rounds.request_result(db, actor, key)
 
 
@@ -120,16 +122,17 @@ async def request_result(actor: CurrentActor, db: CurrentReadSession, key: str) 
     response_model_exclude_unset=True,
 )
 async def create_round(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     project_id: UUID,
-    command: RoundWrite,
+    body: RoundCreate,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
     request_id: RequestId,
 ) -> RoundCreated:
-    body, key = command.body
     return await rounds.create(
         factory,
-        command.actor.identity,
+        actor.identity,
         project_id,
         body,
         key,
@@ -141,12 +144,17 @@ async def create_round(
 
 @router.post('/rounds/{round_id}/cases', dependencies=[RequireOrigin])
 async def add_cases(
-    request: Request, round_id: UUID, command: AddCasesWrite, factory: CurrentSessionFactory, request_id: RequestId
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
+    request: Request,
+    round_id: UUID,
+    body: AddCases,
+    key: IdempotencyKey,
+    factory: CurrentSessionFactory,
+    request_id: RequestId,
 ) -> CasesAdded:
-    body, key = command.body
     result = await rounds.modify(
         factory,
-        command.actor.identity,
+        actor.identity,
         round_id,
         body,
         key,
@@ -159,16 +167,17 @@ async def add_cases(
 
 @router.put('/rounds/{round_id}/assignees', dependencies=[RequireOrigin])
 async def replace_assignees(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     round_id: UUID,
-    command: ReplaceAssigneesWrite,
+    body: ReplaceAssignees,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
     request_id: RequestId,
 ) -> RoundAssignees:
-    body, key = command.body
     result = await rounds.modify(
         factory,
-        command.actor.identity,
+        actor.identity,
         round_id,
         body,
         key,
@@ -181,16 +190,17 @@ async def replace_assignees(
 
 @router.put('/rounds/{round_id}/my-profiles/{role}', dependencies=[RequireOrigin])
 async def choose_my_profile(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     round_id: UUID,
     role: Literal['tc', 'review'],
-    command: ChooseProfileWrite,
+    body: ChooseProfile,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
 ) -> ChosenProfile:
-    body, key = command.body
     return await rounds.choose_profile(
         factory,
-        command.actor.identity,
+        actor.identity,
         round_id,
         role,
         body,
@@ -206,16 +216,17 @@ async def choose_my_profile(
     responses={202: {'model': BatchResult, 'description': 'Accepted or pending items'}},
 )
 async def request_runs(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     response: Response,
     round_id: UUID,
-    command: RequestRunsWrite,
+    body: Batch,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
 ) -> BatchResult:
-    body, key = command.body
     result = await run_requests.submit(
         factory,
-        command.actor.identity,
+        actor.identity,
         round_id,
         body,
         key,
@@ -229,15 +240,16 @@ async def request_runs(
 
 @router.post('/runs/{run_id}/cancel', dependencies=[RequireOrigin], response_model_exclude_unset=True)
 async def cancel_run(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     run_id: UUID,
-    command: CancelRunWrite,
+    body: CancelWaiting,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
 ) -> WaitingCancelled:
-    body, key = command.body
     return await run_actions.cancel(
         factory,
-        command.actor.identity,
+        actor.identity,
         run_id,
         body,
         key,
@@ -254,15 +266,16 @@ async def cancel_run(
     response_model_exclude_unset=True,
 )
 async def stop_run(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     run_id: UUID,
-    command: StopRunWrite,
+    body: Reason,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
 ) -> StopView:
-    body, key = command.body
     return await run_actions.stop(
         factory,
-        command.actor.identity,
+        actor.identity,
         run_id,
         body,
         key,
@@ -273,15 +286,16 @@ async def stop_run(
 
 @router.post('/runs/{run_id}/cleanup', dependencies=[RequireOrigin])
 async def clean_up_run(
+    actor: Annotated[Principal, Depends(requires('console.qa.read', 'console.qa.write'))],
     request: Request,
     run_id: UUID,
-    command: CleanUpRunWrite,
+    body: Reason,
+    key: IdempotencyKey,
     factory: CurrentSessionFactory,
 ) -> Cleanup:
-    body, key = command.body
     return await run_actions.clean_up(
         factory,
-        command.actor.identity,
+        actor.identity,
         run_id,
         body,
         key,

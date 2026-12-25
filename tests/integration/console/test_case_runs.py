@@ -398,4 +398,4 @@ async def test_reading_runs_needs_the_permission_to_read_qa_work(person: Person,
     async with person.sessions.begin() as db:
         db.add(AccountPermission(account_id=person.owner_id, code='console.qa.read', effect='deny'))
     for path in paths:
-        assert_contract_error(await _get(person, path), 403, 'SCOPE_DENIED')
+        assert_contract_error(await _get(person, path), 403, 'FORBIDDEN')

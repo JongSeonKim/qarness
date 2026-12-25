@@ -23,18 +23,13 @@ if TYPE_CHECKING:
 PAGE_SIZE = 50
 
 
-async def _require_reader(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> None:
-    await project_access.require_qa(db, actor)
-    await project_access.project_for(db, actor, project_id)
-
-
 async def _attempts(db: AsyncSession, run_ids: list[UUID]) -> dict[UUID, Attempt]:
     found = await runs.attempts_by_id(db, run_ids)
     return await run_view.listed(db, found.values(), now=user_daemon.now_utc())
 
 
 async def latest(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> schema.CaseRuns:
-    await _require_reader(db, actor, project_id)
+    await project_access.project_for(db, actor, project_id)
     found = await history.latest(db, project_id)
     attempts = await _attempts(db, [item.run_id for item in found])
     items = []
@@ -72,7 +67,7 @@ async def read_history(
     instance_id: str,
     cursor_key: bytes | None,
 ) -> schema.RunHistory:
-    await _require_reader(db, actor, project_id)
+    await project_access.project_for(db, actor, project_id)
     if not await test_cases.case_labels(db, project_id, {tc_id}):
         raise ContractFailureError('NOT_FOUND')
     # A key answers only the TC of the project it was issued for.

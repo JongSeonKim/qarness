@@ -1,4 +1,5 @@
 import ast
+import inspect
 
 from importlib.util import resolve_name
 from pathlib import Path
@@ -6,12 +7,24 @@ from typing import TypeIs
 
 import pytest
 
+from fastapi.params import Depends
+from fastapi.routing import iter_route_contexts
+
+from backend.app.console.api.router import guard_unimplemented_console_route
+from backend.app.console.api.v1.accounts.session import login_console
+from backend.app.console.api.v1.events import events
+from backend.app.user.security import session
+from backend.core.conf import settings
+from backend.core.registrar import register_app
+
 pytestmark = pytest.mark.unit
 
 _ROUTES = Path(__file__).parents[3] / 'backend/app/console/api'
 _ROUTE_METHODS = {'get', 'head', 'post', 'put', 'patch', 'delete', 'api_route'}
 _TRANSACTION_CALLS = {'commit', 'rollback', 'flush', 'begin', 'begin_nested'}
 _SESSION_TYPES = {'backend.database.db.CurrentReadSession', 'backend.database.db.CurrentSessionFactory'}
+# Signing in has no caller yet, and the change stream checks its caller inside the transaction that subscribes.
+_OWN_CALLER_CHECK = {login_console, events}
 _HTTP_IMPORTS = {
     'backend.common.exception.contract_failure.ContractFailureError',
     'backend.common.http.COOKIE_NAME',
@@ -31,28 +44,15 @@ _HTTP_IMPORTS = {
 }
 _SECURITY_PREFIX = 'backend.app.user.security.'
 _SECURITY_DEPENDENCIES = {
-    'session.AuthorizedWrite',
     'session.CurrentActor',
     'session.LogoutActor',
     'session.Principal',
-    'session.ReadActor',
     'session.RequireOrigin',
     'session.TabUserCheck',
     'session.require_account_owner',
     'session.require_human_credential',
     'session.requires',
     'session.requires_read',
-}
-_WRITE_DEPENDENCIES = {
-    'backend.app.console.api.authorized_writes.AddCasesWrite',
-    'backend.app.console.api.authorized_writes.ChangeInboxWrite',
-    'backend.app.console.api.authorized_writes.ReplaceAssigneesWrite',
-    'backend.app.console.api.authorized_writes.RequestRunsWrite',
-    'backend.app.console.api.authorized_writes.CancelRunWrite',
-    'backend.app.console.api.authorized_writes.StopRunWrite',
-    'backend.app.console.api.authorized_writes.CleanUpRunWrite',
-    'backend.app.console.api.authorized_writes.RoundWrite',
-    'backend.app.console.api.authorized_writes.ChooseProfileWrite',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',
@@ -109,6 +109,35 @@ def test_console_routes_delegate_persistence_to_use_cases() -> None:
     assert not violations, '\n'.join(violations)
 
 
+def test_console_routes_declare_their_caller_first() -> None:
+    """The caller is authorized before anything else a route takes, and every write checks the request origin."""
+    violations: list[str] = []
+    routes = [
+        route
+        for route in iter_route_contexts(register_app().routes)
+        if (route.path or '').startswith(settings.console_api_path) and route.endpoint is not None
+    ]
+    assert routes
+    for route in routes:
+        assert route.endpoint is not None
+        methods = route.methods or set()
+        name = f'{sorted(methods)} {route.path}'
+        # Whatever the session module supplies to the signature is the caller.
+        callers = [
+            (position, parameter.name)
+            for position, parameter in enumerate(inspect.signature(route.endpoint).parameters.values())
+            for mark in getattr(parameter.annotation, '__metadata__', ())
+            if isinstance(mark, Depends) and getattr(mark.dependency, '__module__', None) == session.__name__
+        ]
+        if route.endpoint not in _OWN_CALLER_CHECK and callers != [(0, 'actor')]:
+            violations.append(f'{name} declares {callers}')
+        # The reserved URLs answer 404 to every method and write nothing.
+        writes = not methods <= {'GET', 'HEAD'} and route.endpoint is not guard_unimplemented_console_route
+        if writes and session.RequireOrigin not in getattr(route, 'dependencies', ()):
+            violations.append(f'{name} does not check the origin')
+    assert not violations, '\n'.join(violations)
+
+
 def _imported_names(node: ast.Import | ast.ImportFrom, package: str) -> list[tuple[str, str]]:
     if isinstance(node, ast.Import):
         return [(alias.name, alias.asname or alias.name.split('.')[0]) for alias in node.names]
@@ -117,10 +146,6 @@ def _imported_names(node: ast.Import | ast.ImportFrom, package: str) -> list[tup
 
 
 def _allowed_import(name: str, path: Path) -> bool:
-    if name == 'backend.app.user.security.session.authorize_write':
-        return path == _ROUTES / 'authorized_writes.py'
-    if name in _WRITE_DEPENDENCIES:
-        return True
     if name.startswith(_SECURITY_PREFIX):
         return name.removeprefix(_SECURITY_PREFIX) in _SECURITY_DEPENDENCIES
     if name == 'backend.app' or name.startswith('backend.app.'):

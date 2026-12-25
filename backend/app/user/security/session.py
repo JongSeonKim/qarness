@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
@@ -99,33 +98,6 @@ def requires_read(*permissions: str, admin: bool = False) -> Callable[[Request, 
 CurrentActor = Annotated[Principal, Depends(requires_read())]
 
 
-async def _current_actor(request: Request, db: CurrentReadSession) -> Principal:
-    """Authenticate a console read. Every full-session read passes here before permission and target checks."""
-    actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
-    # The reserved console URLs also pass writes through this dependency.
-    if request.method in ('GET', 'HEAD'):
-        _refuse_other_tab_user(request, actor.account.id)
-    return actor
-
-
-async def _read_actor(request: Request, db_sessions: CurrentSessionFactory) -> Principal:
-    """Authenticate a console read whose handler releases the database before external I/O."""
-    async with open_request_session(db_sessions) as db:
-        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
-    if request.method in ('GET', 'HEAD'):
-        _refuse_other_tab_user(request, actor.account.id)
-    return actor
-
-
-ReadActor = Annotated[Principal, Depends(_read_actor)]
-
-
-@dataclass(frozen=True, slots=True)
-class AuthorizedWrite[Body]:
-    actor: Principal
-    body: Body
-
-
 def require_human_credential(request: Request) -> None:
     if not request.cookies.get(COOKIE_NAME) and request.headers.get('authorization'):
         raise ContractFailureError('FORBIDDEN')
@@ -135,26 +107,6 @@ def require_account_owner(request: Request) -> None:
     """Refuse a PC's or an author's credential where only the person may change their own settings."""
     if not request.cookies.get(COOKIE_NAME) and request.headers.get('authorization'):
         raise ContractFailureError('WRONG_OWNER')
-
-
-async def authorize_write[Body](
-    request: Request,
-    db_sessions: SessionFactory,
-    body: Body,
-    *,
-    permission: str | None = None,
-    admin: bool = False,
-    restricted_ok: bool = False,
-    human_only: bool = False,
-) -> AuthorizedWrite[Body]:
-    if human_only:
-        require_human_credential(request)
-    async with open_request_session(db_sessions) as db:
-        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
-        _require_tab_user(request, actor.account.id)
-        if permission is not None:
-            await sessions.require_permission(db, actor, permission, admin=admin)
-    return AuthorizedWrite(actor, body)
 
 
 async def _logout_actor(request: Request, db: CurrentReadSession) -> SessionIdentity | None:

@@ -28,5 +28,5 @@ async def require_qa(db: AsyncSession, actor: Principal, *, write: bool = False,
     """
     permissions = await user_sessions.effective_permissions(db, actor)
     if 'console.qa.read' not in permissions or (write and 'console.qa.write' not in permissions):
-        raise ContractFailureError('NOT_FOUND' if lookup else 'SCOPE_DENIED')
+        raise ContractFailureError('NOT_FOUND' if lookup else 'FORBIDDEN')
     return 'console.qa.write' in permissions

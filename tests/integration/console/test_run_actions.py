@@ -650,7 +650,7 @@ async def test_stop_and_cancel_require_project_access_and_qa_write(
         await stop_run(person.client, person.headers, run_id, 1, key='denied-stop'),
         await cancel_run(person.client, person.headers, run_id, 1, key='denied-cancel'),
     ):
-        assert_contract_error(response, 403, 'SCOPE_DENIED')
+        assert_contract_error(response, 403, 'FORBIDDEN')
     assert await stop_rows(isolated_db) == []
     assert await run_state(isolated_db) == ('running', None, None, False)
 

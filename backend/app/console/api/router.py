@@ -21,7 +21,7 @@ _boundary = APIRouter()
 
 
 @_boundary.api_route('/{path:path}', methods=['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'], include_in_schema=False)
-def guard_unimplemented_console_route(_actor: CurrentActor) -> None:
+def guard_unimplemented_console_route(actor: CurrentActor) -> None:
     # Preserve the session boundary for reserved console URLs before their features land.
     raise ContractFailureError('NOT_FOUND')
 
