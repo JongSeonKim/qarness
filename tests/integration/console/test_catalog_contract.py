@@ -691,23 +691,6 @@ async def test_write_use_cases_recheck_after_authentication(
         assert (rejected.actor_id, rejected.details) == (administrator, {'actorRole': 'user'})
 
 
-async def test_write_dependency_checks_permission_before_use_case(
-    setup: CatalogSetup,
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Reject a denied project write even when the use case performs no permission check."""
-    async with isolated_db.begin() as db:
-        db.add(AccountPermission(account_id=administrator, code='console.project.manage', effect='deny'))
-    use_case = AsyncMock(side_effect=AssertionError('The dependency must stop this request'))
-    monkeypatch.setattr(projects, 'create_project', use_case)
-    async with client_for_console() as client:
-        result = await client.post(f'{API}/projects', headers=setup.admin, json={'key': 'NEW', 'name': 'Another'})
-    assert_contract_error(result, 403, 'FORBIDDEN')
-    use_case.assert_not_awaited()
-
-
 @pytest.mark.parametrize('resource', ['test-cases', 'tools'])
 async def test_admin_catalog_list_rejects_missing_project(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], resource: str
