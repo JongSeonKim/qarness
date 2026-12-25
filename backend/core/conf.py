@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     FRONTEND_DIST_DIR: Path | None = None
     PUBLIC_ORIGIN: str = ''
     WEB_HOST: str = '127.0.0.1'
+    # The header in which the proxy in front of this deployment writes the visitor's address. Set it only when
+    # every request passes that proxy and it replaces a value the visitor sent. Empty ignores such headers.
+    CLIENT_IP_HEADER: str = Field(default='', pattern=r'^[A-Za-z0-9-]*$')
 
     ##################################################
     # Agent execution

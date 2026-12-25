@@ -122,7 +122,7 @@ class _DamagedError(Exception):
 
 
 class _UncheckedError(Exception):
-    """A compressed text that would inflate past the limit."""
+    """The compressed texts of one file inflate past the limit together."""
 
 
 def _matches(text: str) -> list[tuple[str, int, int]]:
@@ -188,13 +188,13 @@ def _mask_value(value: object) -> object:
     return root
 
 
-def _inflate(data: bytes) -> bytes | None:
+def _inflate(data: bytes, limit: int) -> bytes | None:
     unzip = zlib.decompressobj()
     try:
-        out = unzip.decompress(data, _INFLATED_MAX_BYTES + 1)
+        out = unzip.decompress(data, limit + 1)
     except zlib.error:
         raise _DamagedError from None
-    if len(out) > _INFLATED_MAX_BYTES:
+    if len(out) > limit:
         return None
     if not unzip.eof:
         raise _DamagedError
@@ -215,33 +215,40 @@ def _png_chunk(raw: bytes, pos: int, seen: list[bytes]) -> tuple[bytes, bytes, i
     return kind, data, pos + 12 + size
 
 
-def _png_text(name: str, data: bytes) -> str | None:
+def _png_text(name: str, data: bytes, room: int | None) -> tuple[str | None, int | None]:
+    """Read one text chunk and take what it inflates from the room left, which is None once the limit is passed."""
     keyword, zero, rest = data.partition(b'\0')
     if not zero:
         raise _DamagedError
     if name == 'zTXt':
         if rest[:1] != b'\0':
             raise _DamagedError
-        rest = _inflate(rest[1:])
+        compressed, rest = True, rest[1:]
     elif name == 'iTXt':
         head = rest[2:].split(b'\0', 2)
         if len(head) != 3 or rest[0] > 1 or rest[1] != 0:
             raise _DamagedError
-        rest = _inflate(head[2]) if rest[0] else head[2]
-    if rest is None:
-        return None
-    return keyword.decode('latin-1') + ': ' + rest.decode(_PNG_TEXT_CHUNKS[name], 'replace')
+        compressed, rest = bool(rest[0]), head[2]
+    else:
+        compressed = False
+    if compressed:
+        if room is None or (inflated := _inflate(rest, room)) is None:
+            return None, None
+        rest, room = inflated, room - len(inflated)
+    return keyword.decode('latin-1') + ': ' + rest.decode(_PNG_TEXT_CHUNKS[name], 'replace'), room
 
 
 def _png_texts(raw: bytes) -> list[str]:
     pos, seen = 8, []
     texts: list[str | None] = []
+    room: int | None = _INFLATED_MAX_BYTES
     while pos < len(raw):
         kind, data, pos = _png_chunk(raw, pos, seen)
         seen.append(kind)
         name = kind.decode('latin-1')
         if name in _PNG_TEXT_CHUNKS:
-            texts.append(_png_text(name, data))
+            text, room = _png_text(name, data, room)
+            texts.append(text)
         elif name not in _PNG_NOT_SCANNED:
             texts.append(data.decode('latin-1'))
     if b'IDAT' not in seen or seen[-1] != b'IEND':
