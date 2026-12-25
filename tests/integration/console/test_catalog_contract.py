@@ -79,6 +79,7 @@ class CatalogSetup:
             else str(target or self.member_id)
         )
         body = {
+            'CreateUser': {'email': 'new@example.org', 'projectIds': []},
             'CreateProject': {'name': 'New project', 'key': 'NEW'},
             'ProjectName': {'name': 'Renamed project'},
             'TargetListChange': {'expectedVersion': 0, 'targets': [_TARGET]},
@@ -690,23 +691,6 @@ async def test_write_use_cases_recheck_after_authentication(
         assert (rejected.actor_id, rejected.details) == (administrator, {'actorRole': 'user'})
 
 
-async def test_write_dependency_checks_permission_before_use_case(
-    setup: CatalogSetup,
-    administrator: UUID,
-    isolated_db: async_sessionmaker[AsyncSession],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Reject a denied project write even when the use case performs no permission check."""
-    async with isolated_db.begin() as db:
-        db.add(AccountPermission(account_id=administrator, code='console.project.manage', effect='deny'))
-    use_case = AsyncMock(side_effect=AssertionError('The dependency must stop this request'))
-    monkeypatch.setattr(projects, 'create_project', use_case)
-    async with client_for_console() as client:
-        result = await client.post(f'{API}/projects', headers=setup.admin, json={'key': 'NEW', 'name': 'Another'})
-    assert_contract_error(result, 403, 'FORBIDDEN')
-    use_case.assert_not_awaited()
-
-
 @pytest.mark.parametrize('resource', ['test-cases', 'tools'])
 async def test_admin_catalog_list_rejects_missing_project(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], resource: str
@@ -747,6 +731,11 @@ _OPAQUE_WRITE_PATHS = [
     ('PUT C/me/daemon/providers/{id}', 'ProviderChange', ()),
 ]
 _WRITE_PATHS = [*_UUID_WRITE_PATHS, *_OPAQUE_WRITE_PATHS]
+# Writes without a path ID have no path format to check, only a permission.
+_CREATE_PATHS = [
+    ('POST C/projects', 'CreateProject', ('console.project.manage',)),
+    ('POST C/users', 'CreateUser', ('console.user.manage',)),
+]
 
 
 def test_write_path_validation_vectors_cover_registered_routes() -> None:
@@ -791,7 +780,7 @@ async def test_write_checks_the_session_before_the_path_format(
 
 @pytest.mark.parametrize(
     ('operation', 'input_schema', 'permission'),
-    [(operation, schema, code) for operation, schema, codes in _WRITE_PATHS for code in codes],
+    [(operation, schema, code) for operation, schema, codes in [*_WRITE_PATHS, *_CREATE_PATHS] for code in codes],
 )
 async def test_write_declares_and_rechecks_its_permission(
     setup: CatalogSetup,
@@ -802,7 +791,10 @@ async def test_write_declares_and_rechecks_its_permission(
     input_schema: str | None,
     permission: str,
 ) -> None:
-    """Losing the permission stops a write both before its body is read and after the route has let it in."""
+    """Losing the permission stops a write both before its body is read and after the route has let it in.
+
+    An administrator write also stops a regular user who was granted the permission, before the body is read.
+    """
 
     @asynccontextmanager
     async def revoke_once_authorized(factory: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession]:
@@ -821,6 +813,12 @@ async def test_write_declares_and_rechecks_its_permission(
         async with isolated_db() as db:
             assert await db.get(AccountPermission, (administrator, permission)), 'The route has to let the write in'
         assert_contract_error(await client.request(method, url, headers=headers, json={}), 403, 'FORBIDDEN')
+        if permission in _MANAGED:
+            async with isolated_db.begin() as db:
+                db.add(AccountPermission(account_id=setup.member_id, code=permission, effect='allow'))
+            member = await issue_session_headers(isolated_db, setup.member_id)
+            refused = await client.request(method, url, headers=member | {'Idempotency-Key': 'member'}, json={})
+            assert_contract_error(refused, 403, 'FORBIDDEN')
 
 
 # A write and a read of each way to authorize: in a session of its own or in the snapshot the route answers from.

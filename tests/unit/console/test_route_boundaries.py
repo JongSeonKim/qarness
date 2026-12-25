@@ -11,11 +11,12 @@ from fastapi.params import Depends
 from fastapi.routing import iter_route_contexts
 
 from backend.app.console.api.router import guard_unimplemented_console_route
-from backend.app.console.api.v1.accounts.session import login_console
+from backend.app.console.api.v1.accounts.session import login_console, logout_console
 from backend.app.console.api.v1.events import events
 from backend.app.user.security import session
 from backend.core.conf import settings
 from backend.core.registrar import register_app
+from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 pytestmark = pytest.mark.unit
 
@@ -112,6 +113,7 @@ def test_console_routes_delegate_persistence_to_use_cases() -> None:
 def test_console_routes_declare_their_caller_first() -> None:
     """The caller is authorized before anything else a route takes, and every write checks the request origin."""
     violations: list[str] = []
+    kinds = (CurrentReadSession, CurrentSessionFactory)
     routes = [
         route
         for route in iter_route_contexts(register_app().routes)
@@ -124,17 +126,23 @@ def test_console_routes_declare_their_caller_first() -> None:
         name = f'{sorted(methods)} {route.path}'
         # Whatever the session module supplies to the signature is the caller.
         callers = [
-            (position, parameter.name)
+            (position, parameter.name, mark.dependency)
             for position, parameter in enumerate(inspect.signature(route.endpoint).parameters.values())
             for mark in getattr(parameter.annotation, '__metadata__', ())
             if isinstance(mark, Depends) and getattr(mark.dependency, '__module__', None) == session.__name__
         ]
-        if route.endpoint not in _OWN_CALLER_CHECK and callers != [(0, 'actor')]:
-            violations.append(f'{name} declares {callers}')
+        declared = [(position, parameter) for position, parameter, _ in callers]
+        if route.endpoint not in _OWN_CALLER_CHECK and declared != [(0, 'actor')]:
+            violations.append(f'{name} declares {declared}')
         # The reserved URLs answer 404 to every method and write nothing.
         writes = not methods <= {'GET', 'HEAD'} and route.endpoint is not guard_unimplemented_console_route
         if writes and session.RequireOrigin not in getattr(route, 'dependencies', ()):
             violations.append(f'{name} does not check the origin')
+        # A write authorizes in its own session. Sign-out may have none to check, so it reads the shared snapshot.
+        for *_, dependency in callers if writes and route.endpoint is not logout_console else ():
+            got = [p.annotation for p in inspect.signature(dependency).parameters.values() if p.annotation in kinds]
+            if got != [CurrentSessionFactory]:
+                violations.append(f'{name} authorizes a write as a read')
     assert not violations, '\n'.join(violations)
 
 
