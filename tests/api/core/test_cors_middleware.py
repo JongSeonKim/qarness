@@ -11,8 +11,6 @@ if TYPE_CHECKING:
 
     from fastapi import FastAPI
 
-    from backend.common.response.openapi import OpenAPIResponses
-
 pytestmark = pytest.mark.api
 
 
@@ -26,7 +24,7 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
 
-    def include_fixture_route(app: FastAPI, *, responses: OpenAPIResponses) -> None:
+    def include_fixture_route(app: FastAPI) -> None:
         @app.get('/test/error')
         def error() -> None:
             raise RuntimeError('unexpected failure')
@@ -73,8 +71,8 @@ async def test_route_body_limit_refusal_carries_cors(
     def upload() -> None:
         pytest.fail('oversized request reached the route')
 
-    def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
-        app.include_router(router, prefix='/api/v1/example', responses=responses)
+    def include_routers(app: FastAPI) -> None:
+        app.include_router(router, prefix='/api/v1/example')
 
     monkeypatch.setattr(registrar, 'include_routers', include_routers)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))

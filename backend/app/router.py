@@ -9,15 +9,13 @@ from backend.app.daemon.api import router as daemon
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
-    from backend.common.response.openapi import OpenAPIResponses
 
-
-def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
-    """Call each feature's api.router.include_routers(app, responses=responses) here.
+def include_routers(app: FastAPI) -> None:
+    """Call each feature's api.router.include_routers(app) here.
 
     Each feature includes its resource routers directly on the app with the
-    full versioned prefix, tags, and shared responses.
+    full versioned prefix and tags.
     """
-    console.include_routers(app, responses=responses)
-    author.include_routers(app, responses=responses)
-    daemon.include_routers(app, responses=responses)
+    console.include_routers(app)
+    author.include_routers(app)
+    daemon.include_routers(app)

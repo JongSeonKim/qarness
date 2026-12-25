@@ -20,8 +20,6 @@ if TYPE_CHECKING:
 
     from fastapi import FastAPI
 
-    from backend.common.response.openapi import OpenAPIResponses
-
 pytestmark = pytest.mark.api
 
 _VECTORS_PATH = Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'admin_gate.yaml'
@@ -46,7 +44,7 @@ async def test_entry_gate_contract_vectors(
 ) -> None:
     """Exercise each admin gate contract vector through the assembled HTTP application."""
 
-    def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
+    def include_routers(app: FastAPI) -> None:
         def delegated_api() -> Response:
             return Response(status_code=202)
 

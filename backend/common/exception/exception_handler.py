@@ -8,7 +8,6 @@ from uvicorn.protocols.http.h11_impl import STATUS_PHRASES
 
 from backend.common.daemon_contract import plain_error_body
 from backend.common.exception.contract_failure import AuthorCredentialsError, ContractFailureError
-from backend.common.exception.errors import BaseExceptionError
 from backend.common.response.contract_error import ContractError
 from backend.common.response.response_code import (
     CustomResponseCode,
@@ -178,46 +177,25 @@ async def assertion_error_handler(request: Request, exc: AssertionError) -> JSON
     )
 
 
-async def custom_exception_handler(request: Request, exc: BaseExceptionError) -> JSONResponse:
-    """
-    Global custom exception handling
-
-    :param request: FastAPI request object
-    :param exc: Custom exception
-    :return:
-    """
-    status_code = exc.http_status if exc.http_status is not None else _get_exception_code(exc.code)
-    return MsgSpecJSONResponse(
-        status_code=status_code,
-        content=error_envelope(code=exc.code, msg=str(exc.msg), data=exc.data or None, trace_id=get_request_trace_id()),
-        background=exc.background,
-        headers=exc.headers,
-    )
-
-
 async def server_error_handler(request: Request, exc: Exception) -> Response:
     """
     Answer an exception that no routed handler caught.
 
     Starlette keeps a single handler for `Exception` and status 500 and runs it in
-    `ServerErrorMiddleware`, outside every user middleware. A business error raised outside
-    routing keeps its own status and code. Other errors use the generic 500 envelope.
+    `ServerErrorMiddleware`, outside every user middleware, and answers the generic 500 envelope.
 
     :param request: FastAPI request object
     :param exc: Uncaught exception
     :return:
     """
-    if isinstance(exc, BaseExceptionError):
-        response = await custom_exception_handler(request, exc)
-    else:
-        response = MsgSpecJSONResponse(
-            status_code=StandardResponseCode.HTTP_500,
-            content=error_envelope(
-                code=StandardResponseCode.HTTP_500,
-                msg=CustomResponseCode.HTTP_500.msg,
-                trace_id=get_request_trace_id(),
-            ),
-        )
+    response = MsgSpecJSONResponse(
+        status_code=StandardResponseCode.HTTP_500,
+        content=error_envelope(
+            code=StandardResponseCode.HTTP_500,
+            msg=CustomResponseCode.HTTP_500.msg,
+            trace_id=get_request_trace_id(),
+        ),
+    )
     if settings.MIDDLEWARE_CORS:
         _add_cors_headers(request, response)
     if uses_v1_contract(request.scope):
@@ -261,5 +239,4 @@ def register_exception(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, fastapi_validation_exception_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(ValidationError, pydantic_validation_exception_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(AssertionError, assertion_error_handler)  # ty: ignore[invalid-argument-type]
-    app.add_exception_handler(BaseExceptionError, custom_exception_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(Exception, server_error_handler)

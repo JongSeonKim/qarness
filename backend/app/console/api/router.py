@@ -15,8 +15,6 @@ from backend.core.conf import settings
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
-    from backend.common.response.openapi import OpenAPIResponses
-
 _boundary = APIRouter()
 
 
@@ -26,7 +24,7 @@ def guard_unimplemented_console_route(_actor: CurrentActor) -> None:
     raise ContractFailureError('NOT_FOUND')
 
 
-def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
+def include_routers(app: FastAPI) -> None:
     for router in (session.router, users.router, author_keys.router):
         app.include_router(router, prefix=settings.console_api_path, tags=['콘솔 계정'])
     app.include_router(daemon.router, prefix=settings.console_api_path, tags=['실행 환경'])
