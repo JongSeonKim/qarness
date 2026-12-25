@@ -55,7 +55,7 @@ function latest(tc: CatalogItem, over: Partial<LatestRun> = {}): LatestRun {
   }
 }
 
-const cases = Array.from({ length: 10 }, (_, index) => ({
+const cases = Array.from({ length: 11 }, (_, index) => ({
   ...item,
   id: id(100 + index),
   key: `QA-${String(index + 1).padStart(3, '0')}`,
@@ -75,6 +75,7 @@ async function openList() {
 test('목록의 최근 실행은 날짜와 상태를 보이고, 중단 요청 뒤는 나누지 않는다', async () => {
   const states: [Partial<LatestRun>, string][] = [
     [{ status: 'waiting', startedAt: null }, '실행 대기'],
+    [{ status: 'running', startedAt: null }, '시작하는 중'],
     [{ status: 'running' }, '실행 중'],
     [{ status: 'running', stopping: true }, '중단하는 중'],
     [{ status: 'running', stopping: true, exitUnconfirmed: true }, '조치 필요 · 중단하는 중 · PC 확인 필요'],
@@ -99,7 +100,7 @@ test('목록의 최근 실행은 날짜와 상태를 보이고, 중단 요청 �
     expect(runCell(`검사 ${index + 1}`).textContent).toBe(formatDate(at) + label)
   })
   // 실행한 적이 없는 TC다.
-  expect(runCell('검사 10').textContent).toBe('—')
+  expect(runCell('검사 11').textContent).toBe('—')
 })
 
 test('최근 실행을 읽는 동안과 실패는 목록을 막지 않고, 다시 읽으면 초점이 표로 간다', async () => {

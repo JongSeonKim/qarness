@@ -8,9 +8,9 @@ import type { Attempt, ProjectView, RunHistory } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ActionLine, exitUnconfirmedText, StateMark, VerdictMark } from '@/domain/attempt-marks'
 import { attemptState } from '@/domain/attempt-state'
-import { providerLabels } from '@/domain/environment'
 import { HighlightCell } from '@/domain/highlight'
 import { useFollowProject } from '@/domain/live-context'
+import { actualModel } from '@/domain/run-model'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { SectionCard } from '@/ui/section-card'
@@ -40,16 +40,10 @@ function Result({ attempt }: { attempt: Attempt }) {
   )
 }
 
-/** 시작하지 않은 시도에는 모델을 적지 않는다. */
 function Model({ item }: { item: Item }) {
-  if (!item.attempt.startedAt) return null
-  const observed = item.observations.find((seen) => seen.observedModel)
-  if (!observed) return null
-  return (
-    <span className="text-muted-foreground text-xs leading-4">
-      {providerLabels[observed.provider]} · {observed.observedModel}
-    </span>
-  )
+  // 응답에 요청 모델이 없어, 지금은 끝난 실행의 실제 모델을 모르면 줄을 두지 않는다.
+  const model = actualModel(item.attempt, item.observations, undefined)
+  return model && <span className="text-muted-foreground text-xs leading-4">{model}</span>
 }
 
 /** TC의 모든 회차·시도다. 열어 둔 저장 버전과 관계없이 같고, 고정값은 실행 당시의 것이다. */

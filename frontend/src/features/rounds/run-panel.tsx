@@ -17,10 +17,11 @@ import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
 import { attemptState, stateLabels } from '@/domain/attempt-state'
-import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
+import { effortName, helpLink, hostLabel, osLabel } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
 import { offlineButton } from '@/domain/offline-button'
+import { actualModel } from '@/domain/run-model'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
@@ -834,10 +835,6 @@ function EvidenceTab({ detail, open }: { detail: RunDetail; open: (evidenceId: s
 function Environment({ detail }: { detail: RunDetail }) {
   const { assignment, profiles } = detail
   const { name, revision, requestedModel, reasoningEffort } = profiles.tc
-  const observed = detail.observations.find((item) => item.observedModel)
-  // 시작하지 않은 시도에는 모델을 적지 않고, 실행 중에는 아직 확인할 때가 아니다.
-  const { startedAt, status } = detail.attempt
-  const unconfirmed = !!startedAt && status !== 'running' && `실제 모델 미확인 · 요청한 모델: ${requestedModel}`
   const rows: [string, string | false | null | undefined][] = [
     ['실행자', detail.attempt.requesterName],
     ['담당 PC', detail.deviceName],
@@ -849,7 +846,7 @@ function Environment({ detail }: { detail: RunDetail }) {
       '프로필',
       `${name} · 저장 버전 ${revision} · 요청 모델 ${requestedModel} · 요청 추론 강도 ${effortName(reasoningEffort)}`,
     ],
-    ['실제 모델', observed ? `${providerLabels[observed.provider]} · ${observed.observedModel}` : unconfirmed],
+    ['실제 모델', actualModel(detail.attempt, detail.observations, requestedModel)],
   ]
   return (
     <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">
