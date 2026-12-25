@@ -210,6 +210,30 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockRestore()
 })
 
+test('첫 조회 중에 신호를 받고 숨었다 돌아오면, 늦게 온 앞선 답 뒤에 다시 읽는다', async () => {
+  const { client } = await connect()
+  const queryKey = ['rounds', user, 'qa', 'run', round, 'run-1']
+  const run = screenQuery(client, queryKey, { projectSeq: 0 })
+  await pass()
+  const release = holdReads(run)
+  void client.resetQueries({ queryKey })
+  await pass()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+
+  run.value = { projectSeq: 1 }
+  send('run.changed', 'run-1', 1)
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await pass(100)
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await pass(10)
+  release()
+  await pass(100)
+  expect(run.data()?.projectSeq).toBe(1)
+  visibility.mockRestore()
+})
+
 test('프로젝트를 바꾸면 앞 연결을 닫아 앞 신호를 버리고, 새 화면의 위치에서 연다', async () => {
   const { live, detail, leave } = await connect()
   const before = streams.current()!

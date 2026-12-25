@@ -445,7 +445,7 @@ export interface ChipContent {
 }
 
 /** 내 작업의 합계다. `waiting`은 예약을 포함한다. */
-export interface WorkCounts {
+interface WorkCounts {
   slots: { used: number; total: number } | null
   running: number
   reserved: number

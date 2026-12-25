@@ -133,10 +133,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
       // 숨은 탭은 읽지 않는다. 돌아오면 연결을 다시 열며 모두 읽는다.
       if (hidden) return
       const current = generation
-      const read = client
-        .refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
-        .then(() => !failedToReach(query))
-      if (!(await reachedAll([read])) && current === generation) drop()
+      if (!(await reachedAll([refetch(query)])) && current === generation) drop()
     },
   })
 
@@ -251,15 +248,20 @@ export function createLiveConnection(client: QueryClient, user: string) {
     void client.refetchQueries({ type: 'active', predicate: isLive }, { cancelRefetch: false })
   }
 
+  /** 읽고 서버에 닿았는지다. 이미 읽는 중이면 그 답을 기다린다. */
+  function refetch(query: Query) {
+    return client
+      .refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+      .then(() => !failedToReach(query))
+  }
+
   /** 읽는 중이면 그 답을 기다렸다가, 답이 `need`보다 앞선 값이면 한 번 더 읽는다. */
   async function reread(query: Query, need: Need) {
-    const filter = { queryKey: query.queryKey, exact: true }
     if (query.state.fetchStatus !== 'idle') {
-      await client.refetchQueries(filter, { cancelRefetch: false })
+      await refetch(query)
       if (covers(query, need)) return true
     }
-    await client.refetchQueries(filter, { cancelRefetch: false })
-    return !failedToReach(query)
+    return refetch(query)
   }
 
   /** 다시 읽기를 모두 마쳤는지다. 서버에 닿지 않았거나 너무 늦으면 false다. */
@@ -368,12 +370,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   async function readHeld(query: Query, entry: { need: Need; timer?: ReturnType<typeof setTimeout> }) {
     const current = generation
-    const filter = { queryKey: query.queryKey, exact: true }
     const joined = query.state.fetchStatus !== 'idle'
     if (!joined) {
       if (!query.isActive()) {
         held.delete(query.queryHash)
-        return void client.invalidateQueries({ ...filter, refetchType: 'none' })
+        return void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' })
       }
       if (covers(query, entry.need)) return void held.delete(query.queryHash)
       // 그사이 다른 까닭으로 읽었으면 그때부터 간격을 다시 센다.
@@ -382,10 +383,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     }
     // 앞서 보낸 읽기에 얹혔으면 그 답은 신호보다 앞선 값일 수 있다.
     const asked = joined ? undefined : { ...entry.need }
-    const reached = await within(readLimit, client.refetchQueries(filter, { cancelRefetch: false })).then(
-      () => !failedToReach(query),
-      () => false,
-    )
+    const reached = await reachedAll([refetch(query)])
     if (current !== generation) return
     if (!reached) return drop()
     if (!joined) {
