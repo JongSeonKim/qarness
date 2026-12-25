@@ -45,7 +45,7 @@ from tests.support.console_execution import (
 from tests.support.contract_tables import STREAM
 from tests.support.evidence_uploads import declared_files, result_with
 from tests.support.execution_reports import ran_report, start_task
-from tests.support.project_locks import ordered_behind_row_lock
+from tests.support.project_locks import ordered_behind_row_lock, until_blocked_by
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -224,18 +224,13 @@ async def test_two_sweeps_that_overlap_signal_a_lost_connection_once(person: Per
     person.clock[0] += timedelta(seconds=90)
     versions = await _versions(person.sessions)
     before = await _changes(person.sessions)
-    blocked = text('SELECT exists(SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))')
 
     async with asyncio.timeout(20):
         async with person.sessions.begin() as holder:
             await holder.execute(select(run_model.Run.id).where(run_model.Run.id == opened['r'][0]).with_for_update())
             pid = await holder.scalar(text('SELECT pg_backend_pid()'))
             first = asyncio.ensure_future(_sweep(person))
-            async with person.sessions() as watch:
-                while not await watch.scalar(blocked, {'pid': pid}):
-                    assert not first.done()
-                    await asyncio.sleep(0.01)
-                    await watch.rollback()
+            await until_blocked_by(person.sessions, pid, first)
             # The owner is taken, so this one leaves it for a later pass.
             await _sweep(person)
         await first
@@ -351,7 +346,6 @@ async def test_ending_a_registration_does_not_deadlock_with_a_commit_in_two_proj
             .values(user_id=administrator)
         )
     change = await commit(person, project, administrator)
-    blocked = text('SELECT exists(SELECT FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))')
     now = user_daemon.now_utc()
 
     async with asyncio.timeout(20):
@@ -360,10 +354,6 @@ async def test_ending_a_registration_does_not_deadlock_with_a_commit_in_two_proj
             await changes_crud.record_changes(holder, [(earlier.project_id, UUID(earlier.round_id), 1)], set(), now)
             pid = await holder.scalar(text('SELECT pg_backend_pid()'))
             ending = asyncio.ensure_future(change())
-            async with person.sessions() as watch:
-                while not await watch.scalar(blocked, {'pid': pid}):
-                    assert not ending.done()
-                    await asyncio.sleep(0.01)
-                    await watch.rollback()
+            await until_blocked_by(person.sessions, pid, ending)
             await changes_crud.record_changes(holder, [(later.project_id, UUID(later.round_id), 1)], set(), now)
         await ending

@@ -23,7 +23,15 @@ from backend.app.console.domain import stream as stream_rules
 from backend.app.console.model.changes import Change as ChangeRecord
 from backend.app.console.model.changes import StreamHead
 from backend.app.console.schema.stream import Change, Ping
-from backend.app.console.service.stream import MAX_STREAMS, POLL_SECONDS, QUEUE_MAX, ChangeStreams
+from backend.app.console.service.stream import (
+    CLOSE_GRACE_SECONDS,
+    HEARTBEAT_SECONDS,
+    MAX_STREAMS,
+    POLL_SECONDS,
+    QUEUE_MAX,
+    RETENTION_INTERVAL_SECONDS,
+    ChangeStreams,
+)
 from backend.app.user.model import Account, AccountProject
 from backend.app.user.service import add_human
 from backend.common.exception.contract_failure import ContractFailureError
@@ -32,6 +40,7 @@ from backend.database.db import async_db_session, create_database_async_engine
 from tests.support import console_accounts
 from tests.support.change_stream import END, ManualClock, Reader, resets
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
+from tests.support.project_locks import until_blocked_by
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Collection
@@ -176,14 +185,14 @@ async def test_interleaved_commits_arrive_in_sequence_order(world: World) -> Non
     async with world.factory() as db:
         await db.begin()
         await changes_crud.record_changes(db, [(world.project, first, 1)], set(), world.clock.now())
+        pid = await db.scalar(text('SELECT pg_backend_pid()'))
 
         async def commit_second() -> None:
             async with world.factory.begin() as other:
                 await changes_crud.record_changes(other, [(world.project, second, 1)], set(), world.clock.now())
 
         waiting = asyncio.create_task(commit_second())
-        done, _ = await asyncio.wait({waiting}, timeout=0.3)
-        assert not done
+        await until_blocked_by(world.factory, pid, waiting)
         await world.hub.publish()
         assert await reader.nothing()
         await db.commit()
@@ -523,6 +532,7 @@ class Connection:
         self.gone = asyncio.Event()
         self.reading = asyncio.Event()
         self.reading.set()
+        self.blocked = asyncio.Event()
         self._requested = False
         scope = {
             'type': 'http',
@@ -552,6 +562,8 @@ class Connection:
 
     async def _send(self, message: Message) -> None:
         if message['type'] == 'http.response.body':
+            if not self.reading.is_set():
+                self.blocked.set()
             await self.reading.wait()
         await self.sent.put(message)
 
@@ -623,13 +635,14 @@ async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World
     async with connected(world, {}) as connection:
         assert (await connection.next())['status'] == 200
         connection.reading.clear()
-        await asyncio.sleep(0.3)
-        world.clock.advance(5)
-        await asyncio.sleep(0.3)
+        await world.clock.waiting(HEARTBEAT_SECONDS)
+        world.clock.advance(HEARTBEAT_SECONDS)
+        # The heartbeat cannot be handed over.
+        await asyncio.wait_for(connection.blocked.wait(), 5)
         world.hub.shut_down()
-        await asyncio.sleep(0.3)
+        await world.clock.waiting(CLOSE_GRACE_SECONDS)
         assert world.hub.open_count == 1
-        world.clock.advance(5)
+        world.clock.advance(CLOSE_GRACE_SECONDS)
         await asyncio.wait_for(connection.done, 5)
         assert world.hub.open_count == 0
 
@@ -643,23 +656,18 @@ async def test_old_changes_are_deleted_at_start_and_hourly(world: World) -> None
             head = await db.scalar(select(StreamHead.seq).where(StreamHead.id == world.project))
         return count, head
 
-    async def settles_at(expected: tuple[int, int]) -> None:
-        for _ in range(100):
-            if await kept() == expected:
-                return
-            await asyncio.sleep(0.05)
-        assert await kept() == expected
-
     await world.record()
     world.clock.advance(timedelta(hours=23).total_seconds())
     await world.record()
     world.clock.advance(timedelta(hours=1, seconds=1).total_seconds())
     purging = asyncio.create_task(world.hub.purge_periodically())
     try:
-        await settles_at((1, 2))
-        await asyncio.sleep(0.3)
+        # Each purge is over once the next one is being waited for.
+        await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
+        assert await kept() == (1, 2)
         world.clock.advance(timedelta(hours=23).total_seconds())
-        await settles_at((0, 2))
+        await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
+        assert await kept() == (0, 2)
     finally:
         purging.cancel()
         await asyncio.gather(purging, return_exceptions=True)
