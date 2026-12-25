@@ -124,7 +124,7 @@ test('해제하면 확인한 PC와 세대를 보내고 기기 기록의 결과 �
   const { input, dialog } = await openDialog()
 
   await input.click(dialog.getByRole('button', { name: '연결 해제' }))
-  const main = within(screen.getByRole('main'))
+  const main = within(await screen.findByRole('main'))
   await waitFor(() =>
     expect(main.getByText('모의 · dev의 연결을 해제했습니다.').closest('[role="status"]')).toHaveFocus(),
   )
@@ -146,8 +146,17 @@ test('진행 중인 작업이 있으면 창과 결과에 슬롯을 차지한다�
   expect(dialog.getByText(/진행 중인 작업 2건은/)).toBeVisible()
 
   await input.click(dialog.getByRole('button', { name: '연결 해제' }))
-  const main = within(screen.getByRole('main'))
+  const main = within(await screen.findByRole('main'))
   expect(await main.findByText(/진행 중이던 작업은 .* 슬롯을 차지합니다/)).toBeVisible()
+})
+
+test('진행 중인 작업 수는 창을 열 때 다시 읽는다', async () => {
+  const rendered = renderRoute('/environment')
+  const trigger = await screen.findByRole('button', { name: '연결 해제' })
+  view = { ...connected, activeJobs: 1 }
+  await rendered.input.click(trigger)
+
+  expect(await screen.findByText(/진행 중인 작업 1건은/)).toBeVisible()
 })
 
 test('해제하기 전에 연결된 PC가 바뀌었으면 최신 기기 기록을 보이고 다시 보내지 않는다', async () => {

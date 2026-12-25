@@ -1,0 +1,448 @@
+// 탭 하나의 변경 신호 연결이다. 연결·다시 열기·신호에 맞춘 다시 읽기·강조 판단을 모두 여기서 한다.
+// 화면은 어느 프로젝트를 보는지 알리고(`follow`), 상태를 구독한다.
+import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
+
+import { isUnreachable } from '@/api/accounts'
+import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
+
+const silenceLimit = 10_000
+/** 다시 여는 간격(초)이다. 마지막 값을 되풀이한다. */
+const reopenSeconds = [1, 2, 4, 8, 16, 30]
+/** 한꺼번에 온 신호를 모으는 시간이다. */
+const gatherTime = 50
+/** 다시 읽기가 이보다 오래 걸리면 끊긴 것으로 본다. */
+const readLimit = 30_000
+/** 신호로 읽은 값이 화면에 그려지기까지 강조를 허용하는 시간이다. */
+const paintTime = 500
+/** 본인 요청에 답을 받은 뒤, 그 결과를 읽어 그리기까지 강조를 막는 시간이다. */
+const ownPaintTime = 3_000
+const flashGap = 5_000
+
+export interface LiveState {
+  /** 끊겼거나, 다시 열어 읽는 중이다. */
+  lost: boolean
+  /** 다시 연 뒤 열린 화면을 읽는 중이거나, 사람이 누른 다시 시도를 기다린다. */
+  reconnecting: boolean
+  /** 끊긴 때 화면에 적용돼 있던 값의 시각이다. */
+  lostAsOf: number
+  /** 연결을 열었거나 열지 못했다. 커서를 주지 않는 조회는 이때부터 읽는다. */
+  ready: boolean
+}
+
+export interface Followed {
+  project: string
+  /** 조회가 준 이어받을 위치와 그 프로젝트 순번이다. 없으면 지금부터 받는다. */
+  cursor?: string
+  seq?: number
+  /** 화면이 처음 읽기를 마쳤다. 그 전에는 새 연결을 열지 않는다. */
+  settled: boolean
+}
+
+interface Received {
+  change: StreamChange
+  cursor: string
+}
+
+type Phase = 'connecting' | 'live' | 'lost' | 'resyncing'
+type Need = Partial<Record<StreamChange['scope'], number>>
+
+/** 이 신호로 다시 읽어야 하는 조회인지다. */
+function matches(query: Query, user: string, change: StreamChange) {
+  const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
+  if (owner !== user) return false
+  if (change.scope === 'self') {
+    return kind === 'daemon-environment' && (change.type.startsWith('daemon.') || change.type === 'workload.changed')
+  }
+  const { type, entityId, projectId } = change
+  if (kind !== 'rounds' || third !== projectId) return false
+  const ofRound = type === 'round.changed'
+  if (!ofRound && type !== 'run.changed' && type !== 'review.changed') return false
+  if (part === 'list') return true
+  if (part === 'run') return ofRound ? round === entityId : run === entityId
+  const data = query.state.data as { roundId: string; cases?: { attempts: { runId: string }[] }[] } | undefined
+  // 아직 읽는 중이면 어느 회차인지 모른다. 읽은 순번으로 다시 가린다.
+  if (!data) return true
+  if (ofRound) return data.roundId === entityId
+  // 목록에 없는 Run은 건너뛴다. 새 Run을 만들면 그 회차의 신호가 함께 온다.
+  return !!data.cases?.some((item) => item.attempts.some((attempt) => attempt.runId === entityId))
+}
+
+/** 읽어 둔 값이 이 순번까지 반영했는지다. 순번이 없는 조회는 알 수 없어 다시 읽는다. */
+function covers(query: Query, need: Need) {
+  const data = query.state.data as { projectSeq?: number; selfSeq?: number } | undefined
+  return (
+    (need.project === undefined || (data?.projectSeq ?? -1) >= need.project) &&
+    (need.self === undefined || (data?.selfSeq ?? -1) >= need.self)
+  )
+}
+
+const failedToReach = (query: Query) =>
+  query.state.fetchStatus === 'paused' || (query.state.status === 'error' && isUnreachable(query.state.error))
+
+function within<T>(limit: number, work: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout>
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), limit)
+  })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
+export function createLiveConnection(client: QueryClient, user: string) {
+  const follows = new Set<Followed>()
+  const listeners = new Set<() => void>()
+  let phase: Phase = 'connecting'
+  let state: LiveState = { lost: false, reconnecting: false, lostAsOf: 0, ready: false }
+  let running = false
+  /** 연 연결의 프로젝트다. 개인 신호만 받으면 null, 연 적이 없으면 undefined다. */
+  let project: string | null | undefined
+  let close: (() => void) | null = null
+  /** 연결을 새로 열거나 닫을 때마다 늘어난다. 앞 연결의 일은 버린다. */
+  let generation = 0
+  /** 화면에 적용한 마지막 위치다. */
+  let applied: string | null = null
+  /** 서버가 앞 위치를 받지 않아, 지금부터 받고 모두 다시 읽는다. */
+  let fromHead = false
+  let failures = 0
+  /** 마지막으로 끊긴 시각이다. */
+  let lostAt = 0
+  let pending: Received[] = []
+  let pumping = false
+  let silence: ReturnType<typeof setTimeout> | undefined
+  let reopening: ReturnType<typeof setTimeout> | undefined
+  let gathering: ReturnType<typeof setTimeout> | undefined
+  let hidden = false
+  let stopWatching: (() => void) | null = null
+  let paintingUntil = 0
+  let applying = false
+  const own = new Map<string, number>()
+  const flashed = new Map<string, number>()
+
+  function publish(next: Partial<LiveState>) {
+    const merged = { ...state, ...next, lost: phase === 'lost' || phase === 'resyncing' }
+    if (
+      merged.lost === state.lost &&
+      merged.reconnecting === state.reconnecting &&
+      merged.lostAsOf === state.lostAsOf &&
+      merged.ready === state.ready
+    )
+      return
+    state = merged
+    listeners.forEach((listener) => listener())
+  }
+
+  const wanted = () => [...follows].at(-1)
+
+  function disconnect() {
+    generation += 1
+    close?.()
+    close = null
+    pending = []
+    clearTimeout(silence)
+    clearTimeout(reopening)
+    clearTimeout(gathering)
+  }
+
+  function heard() {
+    clearTimeout(silence)
+    if (!hidden) silence = setTimeout(() => drop(), silenceLimit)
+  }
+
+  function connect() {
+    disconnect()
+    const current = generation
+    const follow = wanted()
+    project = follow?.project ?? null
+    if (phase !== 'lost') applied = fromHead ? null : (follow?.cursor ?? null)
+    const after = fromHead ? null : applied
+    let opened = false
+    const mine =
+      <A extends unknown[]>(handle: (...args: A) => void) =>
+      (...args: A) => {
+        if (current === generation) handle(...args)
+      }
+    heard()
+    close = openStream(
+      { projectId: project, after },
+      {
+        open: mine(() => {
+          opened = true
+          heard()
+          if (phase === 'lost') return void resync()
+          fromHead = false
+          phase = 'live'
+          publish({ ready: true, reconnecting: false })
+          // 지금부터 받으면 먼저 읽은 값 뒤의 변경을 모른다. 이어받아도 개인 신호는 다른 조회의 위치에서 시작한다.
+          if (after && follow?.seq !== undefined) void catchUp(follow.project, follow.seq)
+          void client.invalidateQueries({
+            predicate: (query) =>
+              (query.state.data !== undefined || query.state.fetchStatus !== 'idle') &&
+              isLive(query) &&
+              (!after || query.queryKey[0] === 'daemon-environment'),
+          })
+          pump()
+        }),
+        change: mine((change: StreamChange, cursor: string) => {
+          heard()
+          pending.push({ change, cursor })
+          clearTimeout(gathering)
+          gathering = setTimeout(pump, gatherTime)
+        }),
+        heartbeat: mine(heard),
+        reset: mine((reason: ResetReason) => {
+          // 지금부터 다시 여는 것까지 거절되면 간격을 두고 연다.
+          const again = fromHead
+          applied = null
+          fromHead = true
+          drop({ now: !again })
+          if (reason === 'scope_changed' && project) {
+            client.removeQueries({ queryKey: ['rounds', user, project], type: 'inactive' })
+          }
+          probe()
+        }),
+        error: mine(() => {
+          drop()
+          // 열지 못한 까닭이 권한이나 세션이면 화면의 조회가 알려 준다.
+          if (!opened) probe()
+        }),
+      },
+    )
+  }
+
+  const isLive = (query: Query) => {
+    const [kind, owner] = query.queryKey
+    return owner === user && (kind === 'daemon-environment' || kind === 'rounds')
+  }
+
+  function probe() {
+    void client.refetchQueries({ type: 'active', predicate: isLive }, { cancelRefetch: false })
+  }
+
+  /** 읽는 중이면 그 답을 기다렸다가, 답이 `need`보다 앞선 값이면 한 번 더 읽는다. */
+  async function reread(query: Query, need: Need) {
+    const filter = { queryKey: query.queryKey, exact: true }
+    if (query.state.fetchStatus !== 'idle') {
+      await client.refetchQueries(filter, { cancelRefetch: false })
+      if (covers(query, need)) return true
+    }
+    await client.refetchQueries(filter, { cancelRefetch: false })
+    return !failedToReach(query)
+  }
+
+  /** 함께 연 다른 조회가 이어받는 위치보다 앞서 읽었으면 그 사이의 신호는 오지 않는다. */
+  function catchUp(followed: string, seq: number) {
+    const behind = client.getQueryCache().findAll({ type: 'active', queryKey: ['rounds', user, followed] })
+    return Promise.all(
+      behind.filter((query) => !covers(query, { project: seq })).map((q) => reread(q, { project: seq })),
+    )
+  }
+
+  function lastApplied() {
+    const times = client
+      .getQueryCache()
+      .findAll({ type: 'active', predicate: isLive })
+      .map((query) => query.state.dataUpdatedAt)
+    return Math.max(0, ...times)
+  }
+
+  function schedule(now: boolean) {
+    clearTimeout(reopening)
+    if (!onlineManager.isOnline()) return
+    // 바로 여는 것은 간격의 차례에 넣지 않는다.
+    const seconds = now ? 0 : reopenSeconds[Math.min(failures++, reopenSeconds.length - 1)]!
+    reopening = setTimeout(connect, seconds * 1000)
+  }
+
+  /** 지금 연결을 버리고 다시 연다. */
+  function drop({ now = false } = {}) {
+    disconnect()
+    const already = phase === 'lost' || phase === 'resyncing'
+    const lostAsOf = already ? state.lostAsOf : lastApplied()
+    if (!already) lostAt = Date.now()
+    phase = 'lost'
+    // 다시 열어 읽은 값은 강조하지 않는다.
+    applying = false
+    paintingUntil = 0
+    publish({ lostAsOf, ready: true, reconnecting: false })
+    schedule(now)
+  }
+
+  /** 다시 연 뒤 열린 화면을 모두 읽는다. 읽기를 마쳐야 끊김을 거둔다. */
+  async function resync() {
+    const current = generation
+    const since = Date.now()
+    phase = 'resyncing'
+    publish({ reconnecting: true })
+    // 신호를 받는 조회는 연 뒤에 보낸 읽기로 채운다. 나머지는 끊긴 뒤 이미 새로 읽었으면 두 번 읽지 않는다.
+    const reread = within(
+      readLimit,
+      Promise.all([
+        client.invalidateQueries({ predicate: isLive }),
+        client.invalidateQueries(
+          {
+            predicate: (query) =>
+              !isLive(query) && (query.state.status === 'error' || query.state.dataUpdatedAt <= lostAt),
+          },
+          { cancelRefetch: false },
+        ),
+      ]),
+    )
+    const reached = await reread.then(
+      () => true,
+      () => false,
+    )
+    if (current !== generation) return
+    const failed = client
+      .getQueryCache()
+      .findAll({ type: 'active' })
+      .some((query) => failedToReach(query) && (query.state.errorUpdatedAt >= since || !query.state.errorUpdatedAt))
+    if (!reached || failed) return drop()
+    phase = 'live'
+    failures = 0
+    fromHead = false
+    publish({ reconnecting: false })
+    pump()
+  }
+
+  /** 신호가 가리키는 조회를 읽는다. 서버에 닿지 않았으면 false다. */
+  async function apply(batch: Received[]) {
+    const work = client
+      .getQueryCache()
+      .findAll({ predicate: isLive })
+      .map(async (query) => {
+        const need: Need = {}
+        for (const { change } of batch) {
+          if (matches(query, user, change)) need[change.scope] = Math.max(need[change.scope] ?? 0, change.seq)
+        }
+        if (need.project === undefined && need.self === undefined) return true
+        if (!query.isActive()) {
+          await client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' })
+          return true
+        }
+        if (query.isDisabled() || covers(query, need)) return true
+        applying = true
+        return reread(query, need)
+      })
+    const results = await within(readLimit, Promise.all(work)).catch(() => [false])
+    return results.every(Boolean)
+  }
+
+  function pump() {
+    if (pumping || phase !== 'live' || pending.length === 0) return
+    pumping = true
+    const current = generation
+    const batch = pending.splice(0)
+    void apply(batch).then((reached) => {
+      pumping = false
+      if (current === generation) {
+        if (applying) paintingUntil = Date.now() + paintTime
+        applying = false
+        if (!reached) return drop()
+        applied = batch.at(-1)!.cursor
+        failures = 0
+      }
+      pump()
+    })
+  }
+
+  /** 구독하는 화면이 바뀌었다. 같은 범위면 연결을 둔다. */
+  function reconcile() {
+    if (!running) return
+    const follow = wanted()
+    const next = follow?.project ?? null
+    if (next === project) return
+    if (follow && !follow.settled) {
+      // 다른 프로젝트의 신호는 새 화면을 읽는 동안에도 받지 않는다.
+      if (!project) return
+      disconnect()
+      project = undefined
+      applied = null
+      return
+    }
+    applied = null
+    if (phase === 'lost' || phase === 'resyncing') {
+      // 끊긴 채 화면을 옮겼다. 새 범위를 바로 열어 보고, 열리면 모두 다시 읽는다.
+      phase = 'lost'
+      project = next
+      publish({ reconnecting: false })
+      schedule(true)
+      return
+    }
+    connect()
+  }
+
+  function visibility() {
+    if (document.visibilityState === 'hidden') {
+      hidden = true
+      clearTimeout(silence)
+    } else if (hidden) {
+      hidden = false
+      drop({ now: true })
+    }
+  }
+
+  function subscribe(listener: () => void) {
+    listeners.add(listener)
+    return () => void listeners.delete(listener)
+  }
+
+  /** 끊긴 채 기다리는 연결을 지금 연다. */
+  function retry() {
+    if (phase !== 'lost') return
+    publish({ reconnecting: true })
+    failures = 0
+    schedule(true)
+  }
+
+  return {
+    subscribe,
+    retry,
+    state: () => state,
+    start() {
+      running = true
+      hidden = document.visibilityState === 'hidden'
+      document.addEventListener('visibilitychange', visibility)
+      stopWatching = onlineManager.subscribe((online) => {
+        if (!online) drop()
+        else if (phase === 'lost') schedule(true)
+      })
+      if (!onlineManager.isOnline()) drop()
+      queueMicrotask(reconcile)
+    },
+    stop() {
+      running = false
+      disconnect()
+      project = undefined
+      phase = 'connecting'
+      document.removeEventListener('visibilitychange', visibility)
+      stopWatching?.()
+    },
+    follow(followed: Followed) {
+      follows.add(followed)
+      queueMicrotask(reconcile)
+      return () => {
+        follows.delete(followed)
+        queueMicrotask(reconcile)
+      }
+    },
+    /** 화면의 조회가 서버에 닿지 않았다. */
+    unreachable() {
+      if (running && (phase === 'live' || phase === 'connecting')) drop()
+    },
+    /** 본인이 바꾸는 대상이다. 돌려받은 함수는 그 결과를 읽은 뒤에 부른다. */
+    mute(ids: string[]) {
+      ids.forEach((id) => own.set(id, Number.POSITIVE_INFINITY))
+      return () => ids.forEach((id) => own.set(id, Date.now() + ownPaintTime))
+    },
+    /** 값이 바뀐 칸을 강조할지 정한다. 다른 곳에서 바뀌어 신호로 읽은 값만이고, 같은 칸은 5초 안에 다시 하지 않는다. */
+    takeFlash(cell: string, ids: string[]) {
+      const now = Date.now()
+      if (!applying && now > paintingUntil) return false
+      if (ids.some((id) => (own.get(id) ?? 0) >= now)) return false
+      if (now - (flashed.get(cell) ?? Number.NEGATIVE_INFINITY) < flashGap) return false
+      flashed.set(cell, now)
+      return true
+    },
+  }
+}
+
+export type LiveConnection = ReturnType<typeof createLiveConnection>

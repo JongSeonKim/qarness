@@ -17,6 +17,8 @@ import type { detail, RoundDetailRow } from '@/api/rounds'
 import type { BatchResultItem } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
+import { useLive } from '@/domain/live-context'
+import { offlineButton } from '@/domain/offline-button'
 import { noChange } from '@/domain/round-messages'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -55,6 +57,7 @@ export function RoundRuns({
   add: ReactNode
 }) {
   const client = useQueryClient()
+  const live = useLive()
   const { view, pending: loading, disconnected } = useEnvironment()
   const run = useRunState(user, row.roundId)
   const profile = useProfileSave(user, row.roundId, config)
@@ -205,6 +208,8 @@ export function RoundRuns({
       ? note('선택한 TC가 모두 대기 중이거나 실행 중입니다.')
       : gate
   const others = !!view && hasOtherProfile(view, choice)
+  // 다른 사유 없이 서버 연결이 끊겨 막힌 실행 버튼이다.
+  const offlineOnly = disconnected && !run.pending
 
   const fieldBlock = view && !saving ? profileBlock(view, choice) : null
   // 접수 안내가 같은 사유를 말하면 도구줄에서는 적지 않고 그 안내를 가리킨다.
@@ -218,7 +223,9 @@ export function RoundRuns({
     run.pending && !run.sending
       ? () => {
           focusNoticeFallback()
+          const sent = live.mute(run.pending!.body.items.map((item) => item.tcId))
           void sendAndPresent(client, user, run.pending!, true).then((items) => {
+            sent()
             if (!items?.length) return
             const first = firstAccepted(items)
             if (first) focusAccepted(first)
@@ -284,6 +291,7 @@ export function RoundRuns({
             status={covering ? '' : status}
             recheck={covering ? undefined : recheck}
             offline={disconnected}
+            offlineOnly={offlineOnly}
             execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
             clear={() => {
               heading.current?.focus()
@@ -386,17 +394,10 @@ export function RoundRuns({
                     variant="outline"
                     size="sm"
                     ref={panelTrigger}
-                    disabled={!!gate || held}
-                    aria-describedby={
-                      gateNoticed
-                        ? 'run-notice'
-                        : gate
-                          ? 'run-panel-block'
-                          : disconnected
-                            ? connectionNoticeId
-                            : undefined
-                    }
+                    disabled={!!gate || (held && !offlineOnly)}
+                    aria-describedby={gateNoticed ? 'run-notice' : gate ? 'run-panel-block' : undefined}
                     onClick={() => setTargets({ ids: [shown.tcId], invoker: 'panel' })}
+                    {...(offlineOnly && !gate ? offlineButton('outline') : undefined)}
                   >
                     이 TC 실행
                   </Button>
@@ -466,6 +467,7 @@ function Toolbar({
   status,
   recheck,
   offline,
+  offlineOnly,
   execute,
   clear,
 }: {
@@ -480,6 +482,7 @@ function Toolbar({
   status: string
   recheck?: () => void
   offline: boolean
+  offlineOnly: boolean
   execute: () => void
   clear: () => void
 }) {
@@ -503,9 +506,10 @@ function Toolbar({
           type="button"
           variant="outline"
           ref={trigger}
-          disabled={disabled}
+          disabled={disabled && !(offlineOnly && !reason)}
           aria-describedby={reason ? id : describedBy}
           onClick={execute}
+          {...(offlineOnly && !reason ? offlineButton('outline') : undefined)}
         >
           실행
         </Button>

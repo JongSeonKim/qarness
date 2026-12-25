@@ -16,10 +16,11 @@ import type {
   RoundView,
   SavedProfile,
 } from '@/api/schema.gen'
-import { endpoint, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { endpoint, project, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
+import { roundChanged } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { builtinProfile, runAttempt as attempt, runRound, runTc } from '@/test/runs'
 
@@ -171,7 +172,7 @@ test.each([
   await openRound()
   expect(profileField()).toBeVisible()
   Object.assign(state, change)
-  refocus()
+  roundChanged(project.id, round.roundId)
   await waitFor(() => expect(screen.queryByRole('combobox', { name: '내 회차 프로필' })).not.toBeInTheDocument())
 })
 
@@ -417,6 +418,6 @@ test('TC를 고른 채 회차가 확정되면 초점을 목록 제목에 둔다'
   await page.input.click(box)
   expect(box).toHaveFocus()
   state.row = { ...round, phase: 'finalized' }
-  refocus()
+  roundChanged(project.id, round.roundId)
   await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())
 })

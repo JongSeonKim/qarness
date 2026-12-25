@@ -1,7 +1,7 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
 
 import { blockQueries, withAccessBlocked } from './access-blocked'
-import { AccountError, consoleFile, consoleRequest, isAccessDenied } from './accounts'
+import { AccountError, consoleFile, consoleRequest } from './accounts'
 import type {
   AddCases,
   Batch,
@@ -50,29 +50,20 @@ export function roundList(user: string, project: string, q: string) {
     queryKey: [...roundKey(user, project), 'list', q],
     queryFn: withAccessBlocked(({ signal }) => list(project, q, signal)),
     retry: false,
+    refetchOnWindowFocus: false,
   })
 }
-/** 실시간 신호가 없는 동안 상세를 다시 읽는 간격이다. 대기·실행 중인 시도가 있으면 더 자주 읽는다. */
-const activeInterval = 5_000
-const openInterval = 15_000
+/** 신호를 이어받을 위치와, 이 값이 반영한 순번이다. */
+type Position = Pick<ExecutionView, 'cursor' | 'projectSeq' | 'selfSeq'>
+const position = ({ cursor, projectSeq, selfSeq }: ExecutionView): Position => ({ cursor, projectSeq, selfSeq })
 
-// 확정과 권한 회수도 다시 읽어야 알 수 있으므로 확정 전에는 계속 읽는다.
-function refetchEvery(row: RoundView | undefined, error: unknown) {
-  if (isAccessDenied(error) || !row || row.phase === 'finalized') return false
-  const active = row.cases?.some((item) =>
-    item.attempts.some((attempt) => attempt.status === 'waiting' || attempt.status === 'running'),
-  )
-  return active ? activeInterval : openInterval
-}
-
-export type RoundDetailRow = RoundView & { canWriteRounds: boolean }
+export type RoundDetailRow = RoundView & Position & { canWriteRounds: boolean }
 
 export function detail(user: string, project: string, no: string, id?: string) {
   return queryOptions<RoundDetailRow>({
     queryKey: [...roundKey(user, project), 'detail', no, id],
     retry: false,
-    refetchOnWindowFocus: 'always',
-    refetchInterval: (query) => refetchEvery(query.state.data, query.state.error),
+    refetchOnWindowFocus: false,
     queryFn: withAccessBlocked(async ({ signal }) => {
       if (!/^[1-9]\d*$/.test(no)) throw new AccountError('NOT_FOUND', 0)
       const key = id ?? (await list(project, no, signal)).rounds.find((row) => String(row.roundNo) === no)?.roundId
@@ -84,7 +75,7 @@ export function detail(user: string, project: string, no: string, id?: string) {
       )
       const row = data.rounds[0]
       if (!row || String(row.roundNo) !== no) throw new AccountError('NOT_FOUND', 0)
-      return { ...row, canWriteRounds: data.canWriteRounds }
+      return { ...row, ...position(data), canWriteRounds: data.canWriteRounds }
     }),
   })
 }
@@ -104,11 +95,10 @@ export function acceptedRun(user: string, project: string, round: string, run: s
 
 /** 실행 상세의 시도 한 건이다. 시도 목록도 같은 응답에서 읽어 패널 안의 값이 서로 어긋나지 않게 한다. */
 export function runDetail(user: string, project: string, round: string, run: string) {
-  return queryOptions<{ round: RoundView; detail: RunDetail }>({
+  return queryOptions<Position & { round: RoundView; detail: RunDetail }>({
     queryKey: [...roundKey(user, project), 'run', round, run],
     retry: false,
-    refetchOnWindowFocus: 'always',
-    refetchInterval: (query) => refetchEvery(query.state.data?.round, query.state.error),
+    refetchOnWindowFocus: false,
     queryFn: withAccessBlocked(
       async ({ signal }) => {
         const data = await read<ExecutionView>(
@@ -118,7 +108,7 @@ export function runDetail(user: string, project: string, round: string, run: str
         )
         const row = data.rounds[0]
         if (!row || !data.detail) throw new AccountError('NOT_FOUND', 0)
-        return { round: row, detail: data.detail }
+        return { ...position(data), round: row, detail: data.detail }
       },
       // 실행 상세가 거절되면 회차의 값도 바로 가리고, 회차를 다시 읽는 데 성공해야 보인다.
       // 새 거절에만 가려야 상세만 거절되는 동안 가리기와 다시 읽기가 되풀이되지 않는다.

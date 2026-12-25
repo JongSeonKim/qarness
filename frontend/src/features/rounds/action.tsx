@@ -5,6 +5,9 @@ import { AccountError, tabUser } from '@/api/accounts'
 import { modifyRound, options, refusedResend, type RoundDetailRow, roundKey, uncertain } from '@/api/rounds'
 import type { AddCases, ReplaceAssignees } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { ConnectionNotice } from '@/domain/connection-notice'
+import { useEnvironment } from '@/domain/environment-context'
+import { offlineButton } from '@/domain/offline-button'
 import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
@@ -22,6 +25,7 @@ type Props = Scope & {
   row: RoundDetailRow
   refresh: () => Promise<{ data?: RoundDetailRow; isError: boolean }>
 }
+const connectionId = 'round-action-connection'
 interface Retry {
   body: AddCases | ReplaceAssignees
   key: string
@@ -36,6 +40,7 @@ export function RoundAction(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
+  const { disconnected } = useEnvironment()
   const heading = useRef<HTMLElement | null>(null)
   return (
     <div className={`flex min-w-0 flex-wrap items-center gap-2 ${kind === 'cases' ? 'ml-auto justify-end' : ''}`}>
@@ -51,6 +56,7 @@ export function RoundAction(props: Props) {
           setNotice('')
           setOpen(true)
         }}
+        {...(disconnected && !lock ? offlineButton(kind === 'cases' ? 'outline' : 'ghost') : undefined)}
       >
         {kind === 'cases' ? 'TC 추가' : '담당자 변경'}
       </Button>
@@ -91,6 +97,7 @@ function Editor({
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
   const client = useQueryClient()
+  const { disconnected } = useEnvironment()
   const [base, setBase] = useState(row)
   const [ids, setIds] = useState(() => (cases ? [] : row.assignees.map((a) => a.userId)))
   const [previousCases, setPreviousCases] = useState(query.data?.cases)
@@ -172,6 +179,7 @@ function Editor({
     setConflict(false)
   }
   async function submit() {
+    if (disconnected) return void document.getElementById(connectionId)?.focus()
     if (disabled || busy.current || tabUser() !== user) return
     const request = retry ?? {
       key: crypto.randomUUID(),
@@ -252,6 +260,7 @@ function Editor({
             {cases ? '회차에 TC 추가' : '회차 담당자 변경'}
           </DialogTitle>
         </DialogHeader>
+        <ConnectionNotice id={connectionId} />
         <DialogBody className={cases ? 'pt-1' : undefined}>
           {blocked ? (
             <Refusal error={query.error} />
@@ -339,8 +348,10 @@ function Editor({
           <Button
             type="button"
             className={lockedButtonClass}
-            aria-describedby={!blocked && (lock || showSelectionHint) ? guidance : undefined}
-            aria-disabled={pending || disabled}
+            aria-describedby={
+              disconnected ? connectionId : !blocked && (lock || showSelectionHint) ? guidance : undefined
+            }
+            aria-disabled={pending || disabled || disconnected}
             onClick={() => void submit()}
           >
             {pending ? '저장 중' : retry ? '다시 시도' : cases ? 'TC 추가' : '저장'}

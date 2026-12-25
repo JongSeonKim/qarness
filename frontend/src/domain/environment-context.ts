@@ -15,8 +15,10 @@ export interface EnvironmentStore {
   /** 서버에 닿지 않거나, 끊긴 뒤 아직 다시 읽지 못했다. */
   disconnected: boolean
   reconnecting: boolean
-  /** 마지막으로 읽어 온 시각이다. 읽은 적이 없으면 0이다. */
+  /** 이 상태를 마지막으로 읽어 온 시각이다. 읽은 적이 없으면 0이다. */
   asOf: number
+  /** 끊긴 때 화면에 적용돼 있던 값의 시각이다. 읽은 값이 없었으면 0이다. */
+  lostAsOf: number
   retry: () => void
   /** 다른 탭에서 계정이 바뀌었을 수 있다. 세션을 다시 읽어 지금 계정의 ID를 돌려준다. 읽지 못하면 던진다. */
   reloadSession: () => Promise<string | null>

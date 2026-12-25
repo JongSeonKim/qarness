@@ -6,6 +6,7 @@ import { type HaltKind, haltRun } from '@/api/rounds'
 import type { CancelWaiting, Reason } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
+import { useLive } from '@/domain/live-context'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
@@ -56,6 +57,7 @@ export function HaltDialog({
   rejected: (rejection: HaltRejection) => void
 }) {
   const { disconnected, reloadSession } = useEnvironment()
+  const live = useLive()
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [problem, setProblem] = useState('')
@@ -91,6 +93,8 @@ export function HaltDialog({
     busy.current = true
     setSubmitting(true)
     setProblem('')
+    // 요청한 본인의 변경은 강조하지 않는다. 답보다 신호가 먼저 올 수 있어 보내기 전에 적는다.
+    const sent = live.mute([target.runId])
     try {
       await haltRun(kind, target.runId, body, key)
       if (tabUser() !== user) return
@@ -113,6 +117,7 @@ export function HaltDialog({
       }
       setProblem(failedMessage)
     } finally {
+      sent()
       busy.current = false
       if (active.current) setSubmitting(false)
     }

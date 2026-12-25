@@ -3,12 +3,13 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 
 import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundView } from '@/api/schema.gen'
-import { endpoint, item, project, projectB, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { endpoint, item, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
+import { returnToTab, roundChanged, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { runRound, runTc } from '@/test/runs'
 
@@ -441,51 +442,39 @@ test.each([
   ['접근이 거절되면', 403, 'FORBIDDEN', '접근 권한이 없습니다.', false],
   ['찾을 수 없으면', 404, 'NOT_FOUND', '프로젝트 또는 회차를 찾을 수 없습니다.', false],
   ['일시 오류면', 503, 'UNAVAILABLE', '회차 상세를 불러오지 못했습니다.', true],
-] as const)('회차 상세 주기 읽기는 %s %s', async (_, status, code, message, continues) => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
-  try {
-    let reads = 0
-    let failing: { status: number; code: string } | null = null
-    server.use(
-      http.get(path + '/execution-view', ({ request }): Response => {
-        const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
-        if (screen === 'S6') {
-          reads += 1
-          if (failing) return refusal(failing.code, failing.status)
-        }
-        return HttpResponse.json<ExecutionView>({
-          cursor: 'cursor',
-          projectSeq: 0,
-          selfSeq: 0,
-          canWriteRounds: true,
-          screen,
-          rounds: [{ ...row, cases: [detailCase] }],
-        })
-      }),
-    )
-    show('/rounds/12')
-    expect(await screen.findByText(tc.name)).toBeVisible()
-    failing = { status, code }
-    await act(() => vi.advanceTimersByTimeAsync(15_000))
-    expect(await screen.findByText(message)).toBeVisible()
-    const afterFailure = reads
-    await act(() => vi.advanceTimersByTimeAsync(15_000))
-    if (continues) expect(reads).toBeGreaterThan(afterFailure)
-    else {
-      expect(reads).toBe(afterFailure)
-      const beforeFocus = reads
-      refocus()
-      await waitFor(() => expect(reads).toBeGreaterThan(beforeFocus))
-      failing = null
-      const beforeRecovery = reads
-      refocus()
-      await waitFor(() => expect(reads).toBeGreaterThan(beforeRecovery))
-      await waitFor(() => expect(screen.getByText(tc.name)).toBeVisible())
-      expect(screen.queryByText(message)).not.toBeInTheDocument()
-    }
-  } finally {
-    vi.useRealTimers()
-  }
+] as const)('변경 신호로 다시 읽은 회차 상세는 %s %s', async (_, status, code, message, continues) => {
+  let reads = 0
+  let failing: { status: number; code: string } | null = null
+  server.use(
+    http.get(path + '/execution-view', ({ request }): Response => {
+      const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
+      if (screen === 'S6') {
+        reads += 1
+        if (failing) return refusal(failing.code, failing.status)
+      }
+      return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
+        canWriteRounds: true,
+        screen,
+        rounds: [{ ...row, cases: [detailCase] }],
+      })
+    }),
+  )
+  show('/rounds/12')
+  expect(await screen.findByText(tc.name)).toBeVisible()
+  failing = { status, code }
+  roundChanged(project.id, row.roundId)
+  expect(await screen.findByText(message)).toBeVisible()
+  const afterFailure = reads
+  // 거절되면 그 프로젝트의 신호를 더 받지 않는다. 다시 읽지 못한 것뿐이면 계속 받는다.
+  await waitFor(() => expect(streams.current()?.url.searchParams.get('projectId')).toBe(continues ? project.id : null))
+  failing = null
+  returnToTab()
+  await waitFor(() => expect(reads).toBeGreaterThan(afterFailure))
+  await waitFor(() => expect(screen.getByText(tc.name)).toBeVisible())
+  expect(screen.queryByText(message)).not.toBeInTheDocument()
 })
 
 const colleague = { userId: projectB.id, email: 'other@example.org' }

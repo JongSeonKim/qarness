@@ -1,4 +1,7 @@
 import { configure } from '@testing-library/react'
+import { afterEach } from 'vitest'
+
+import { FakeEventSource, streams } from './event-source'
 
 // 전체 시험을 함께 돌리면 화면 하나를 그리는 데 기본값 1초를 넘기기도 한다. 시험 제한 시간(5초)보다는 짧게 둔다.
 configure({ asyncUtilTimeout: 3000 })
@@ -106,3 +109,7 @@ if (!globalThis.ResizeObserver) {
     disconnect() {}
   }
 }
+
+window.EventSource = FakeEventSource as unknown as typeof EventSource
+// 화면을 내린 뒤에도 남은 연결과 설정은 다음 시험에 넘기지 않는다.
+afterEach(() => streams.reset())

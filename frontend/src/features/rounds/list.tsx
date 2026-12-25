@@ -6,7 +6,10 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { useEnvironment } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
+import { useFollowProject } from '@/domain/live-context'
+import { offlineButton } from '@/domain/offline-button'
 import { noWrite } from '@/domain/round-messages'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -54,8 +57,10 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
   const config = roundList(user, project.id, q)
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
+  useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const { linkRefs, searchInputRef, rememberClicked } = useListFocus(query.data, query.isSuccess && !query.isFetching)
   const search = { project: project.key, q: q || undefined }
+  const { disconnected } = useEnvironment()
   if (blocked) return <Refusal error={query.error} />
   const rows = query.data?.rounds
   return (
@@ -63,7 +68,7 @@ export function RoundList({ user, project, q, change }: Scope & { q: string; cha
       <div className="flex items-center justify-between gap-3">
         <h1>회차</h1>
         {query.data?.canWriteRounds ? (
-          <Button asChild>
+          <Button asChild {...(disconnected ? offlineButton() : undefined)}>
             <Link to="/rounds/new" search={search}>
               새 회차
             </Link>
@@ -184,6 +189,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
   const config = detail(user, project.id, no, id)
   const query = useQuery(config)
   const { blocked, refusal: refused } = useAccessBlocked(config.queryKey, query)
+  useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const [frozenId, setFrozenId] = useState<string>()
   const row = blocked ? undefined : query.data
   const refusal = useRef<HTMLDivElement>(null)
