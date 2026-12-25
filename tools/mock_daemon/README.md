@@ -1,8 +1,27 @@
 # qarness mock daemon
 
-qarness PC 제어 계약의 상대편을 맡는 독립 개발 도구입니다. 브라우저 로그인
-과 기기 코드 로그인 `connect`, 다시 등록 `--new`, PC 교체 `--replace`, 같은 PC의 재인증 `--resume`,
-제어 연결 `run`, 장면 선택, 상태 저장과 초기화를 제공합니다.
+qarness PC 제어 계약의 상대편을 맡는 독립 개발 도구입니다.
+
+## 켜 두고 쓰기
+
+```sh
+qarness-mock-daemon start --server URL [--profile NAME]   # 처음 한 번. 브라우저에서 승인
+qarness-mock-daemon start [--profile NAME]                # 다음부터
+qarness-mock-daemon status [--profile NAME]
+qarness-mock-daemon stop [--profile NAME]
+```
+
+- `start`는 등록이 없거나 저장한 주소와 다른 서버를 주면 브라우저 `connect`를 하고, `run`을
+  백그라운드로 띄운 뒤 첫 연결 결과를 알리고 끝납니다. 터미널을 닫아도 계속 돕니다. 이미 돌고
+  있으면 새로 띄우지 않습니다. 로그인할 때 자동으로 시작하지는 않습니다.
+- 서버가 저장한 자격을 `auth_expired`로 거절하면 브라우저 승인 화면을 한 번 엽니다. 자격의 기한이
+  남았으면 등록이 없어진 것으로 보고 새로 등록하고(서버 데이터를 비운 경우), 지났으면
+  재인증합니다. 승인하지 않거나 기한이 지나면 멈추고, `status`에 까닭과 할 일을 남깁니다.
+- 웹에서 연결을 해제했거나 다른 PC로 바꿨으면(`stale_epoch`) 브라우저를 열지 않고 멈춥니다.
+- 로그는 프로필 폴더의 `daemon.log`(`0600`, 256KB씩 두 개까지)이고 자격과 승인 주소는 적지
+  않습니다. 도구 코드를 갱신했으면 `stop` 후 `start`를 다시 실행합니다.
+
+## 직접 다루기
 
 ```sh
 qarness-mock-daemon connect --server URL [--profile NAME] [--device-code] [--new | --replace | --resume]
@@ -11,6 +30,9 @@ qarness-mock-daemon scene [NAME] [--profile NAME]
 qarness-mock-daemon reset [--profile NAME]
 qarness-mock-daemon --version
 ```
+
+`scene`은 백그라운드 대몬에도 적용됩니다. `connect`, `run`, `reset`은 백그라운드 대몬이 돌고 있는
+프로필에서는 거절되므로 먼저 `stop`합니다.
 
 - `connect`는 로컬 시작 페이지를 열어 컨트롤러의 승인을 기다리고, 콜백을 받으면
   `303`으로 S12에 돌려보낸 뒤 토큰을 교환해 등록을 저장합니다. 취소 콜백은 토큰을

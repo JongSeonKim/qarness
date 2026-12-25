@@ -7,7 +7,7 @@ import threading
 import time
 
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,7 +22,7 @@ from websockets.sync.client import connect as ws_connect
 
 from qarness_mock_daemon import constants
 from qarness_mock_daemon.connect import format_contract_time, isolation_report
-from qarness_mock_daemon.errors import MockDaemonError
+from qarness_mock_daemon.errors import MockDaemonError, RefusedError
 from qarness_mock_daemon.execute import Outcome, execute, restarted, stopped
 from qarness_mock_daemon.origin import normalize_origin
 from qarness_mock_daemon.state import (
@@ -1350,6 +1350,7 @@ def _run_transport(
     assignments: Assignments,
     transport: Transport,
     stop_event: threading.Event | None,
+    report: Callable[[str | None], None],
 ) -> None:
     attempt = 0
     silenced = False
@@ -1357,6 +1358,7 @@ def _run_transport(
     def acknowledged() -> None:
         nonlocal attempt
         attempt = 0
+        report(None)
 
     def falls_silent(scene: str) -> bool:
         # Once per selection of the scene: the daemon comes back and reports while it is still selected.
@@ -1373,7 +1375,7 @@ def _run_transport(
     try:
         while not _stopping(stop_event):
             outcome = _run_transport_once(
-                registration, paths, assignments, transport, stop_event, client, acknowledged, falls_silent
+                registration, paths, assignments, transport, stop_event, client, acknowledged, falls_silent, report
             )
             if outcome == 'done':
                 return
@@ -1397,6 +1399,7 @@ def _run_transport_once(
     client: httpx.Client,
     acknowledged: Callable[[], None],
     falls_silent: Callable[[str], bool],
+    report: Callable[[str | None], None],
 ) -> Literal['done', 'silence', 'restart', 'transient']:
     try:
         if transport == 'wss':
@@ -1412,10 +1415,12 @@ def _run_transport_once(
         else:
             _run_https_session(client, registration, paths, assignments, stop_event, acknowledged, falls_silent)
     except _SilenceError:
+        report('silent scene')
         return 'silence'
     except _RestartError:
         return 'restart'
-    except _TransientError:
+    except _TransientError as exc:
+        report(exc.code)
         return 'transient'
     return 'done'
 
@@ -1431,17 +1436,23 @@ def run(
     transport: Transport = 'wss',
     home: Path | None = None,
     stop_event: threading.Event | None = None,
+    report: Callable[[str | None], None] = lambda _reason: None,
+    held: bool = False,
 ) -> None:
-    """Negotiate and keep sending control requests until stopped or refused."""
+    """Negotiate and keep sending control requests until stopped or refused.
+
+    ``report`` hears ``None`` each time the controller has answered and the reason each time the connection is
+    lost. ``held`` says the caller already holds the profile lock.
+    """
     paths = profile_paths(profile, home=home)
-    with ProfileLock(paths):
+    with nullcontext() if held else ProfileLock(paths):
         state = load_state(paths)
         registration = _load_registration(paths, state)
         stored = state['registration']
         owner = [stored.get('controller_id'), stored.get('account_ref'), registration.device_epoch]
         try:
-            _run_transport(registration, paths, Assignments(paths, state, owner), transport, stop_event)
+            _run_transport(registration, paths, Assignments(paths, state, owner), transport, stop_event, report)
         except _PermanentError as exc:
             if exc.code == 'stale_epoch':
                 clear_registration(paths, state)
-            raise MockDaemonError(exc.message) from None
+            raise RefusedError(exc.code, exc.message) from None

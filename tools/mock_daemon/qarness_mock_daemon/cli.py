@@ -7,6 +7,7 @@ import threading
 
 from collections.abc import Sequence
 
+from qarness_mock_daemon import background
 from qarness_mock_daemon.connect import connect
 from qarness_mock_daemon.constants import CLI_VERSION, SCENES
 from qarness_mock_daemon.errors import MockDaemonError
@@ -44,6 +45,13 @@ def _parser() -> argparse.ArgumentParser:
     scene_command.add_argument('--profile', default='default', help='profile name (default: default)')
     reset_command = commands.add_parser('reset', help='remove local state and scene files')
     reset_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    start_command = commands.add_parser('start', help='connect if needed and keep running in the background')
+    start_command.add_argument('--server', help='controller origin (default: the saved one)')
+    start_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    stop_command = commands.add_parser('stop', help='stop the background daemon')
+    stop_command.add_argument('--profile', default='default', help='profile name (default: default)')
+    status_command = commands.add_parser('status', help='show the background daemon and its connection')
+    status_command.add_argument('--profile', default='default', help='profile name (default: default)')
     return parser
 
 
@@ -75,6 +83,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == 'run':
             run(profile=args.profile, transport=args.transport, stop_event=_stop_on_signals())
             return 0
+        if args.command in ('start', 'stop', 'status'):
+            return background.command(args.command, profile=args.profile, server=getattr(args, 'server', None))
         if args.command == 'scene':
             paths = profile_paths(args.profile)
             if args.name is None:

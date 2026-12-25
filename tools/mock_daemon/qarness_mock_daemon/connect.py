@@ -8,6 +8,7 @@ import time
 import webbrowser
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -467,12 +468,14 @@ def connect(
     replace: bool = False,
     new: bool = False,
     sleep: Callable[[float], None] = time.sleep,
+    held: bool = False,
 ) -> ConnectResult:
+    """Register or re-authenticate this PC. ``held`` says the caller already holds the profile lock."""
     if sum((new, replace, resume)) > 1:
         raise MockDaemonError('only one of new, replace and resume can be given')
     paths = profile_paths(profile, home=home)
     controller_origin = normalize_origin(server)
-    with ProfileLock(paths):
+    with nullcontext() if held else ProfileLock(paths):
         state = load_state(paths)
         previous_origin = state.get('server_origin')
         if isinstance(previous_origin, str) and previous_origin != controller_origin:
