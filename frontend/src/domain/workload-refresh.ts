@@ -1,6 +1,7 @@
 // `workload.changed`를 모아 지금 보이는 뷰 하나만 다시 읽는다.
 import type { Query, QueryClient } from '@tanstack/react-query'
 
+import type { WorkloadView } from '@/api/schema.gen'
 import type { StreamChange } from '@/api/stream'
 import { requireWorkload, restartWorkloadList, workloadKey, type WorkloadList } from '@/api/workload'
 
@@ -24,8 +25,7 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
   /** 그 신호를 처음 받은 때 담고 있던 쪽 수다. */
   let shownPages = 1
 
-  const find = (view: 'summary' | 'jobs') =>
-    client.getQueryCache().find({ queryKey: workloadKey(user, view), exact: true })
+  const find = (view: WorkloadView) => client.getQueryCache().find({ queryKey: workloadKey(user, view), exact: true })
 
   const held = () => client.getQueryData<WorkloadList>(workloadKey(user, 'jobs'))
   const covers = (query: Query | undefined, need: number) =>
