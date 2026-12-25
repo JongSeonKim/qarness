@@ -97,6 +97,17 @@ function serve(items: InboxItem[], forProject = project) {
   return state
 }
 
+function serveTwoProjects(inA: InboxItem[], inB: InboxItem[]) {
+  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
+  serve(inA)
+  serve(inB, projectB)
+}
+
+async function switchToProjectB(input: ReturnType<typeof show>['input']) {
+  await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+  await input.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: projectB.name }))
+}
+
 const list = () => screen.findByRole('region', { name: '받은 일 목록' })
 const row = (name: string) => screen.findByRole('link', { name: new RegExp(name) })
 const detail = (title: string) => screen.findByRole('region', { name: title })
@@ -274,13 +285,10 @@ test('다시 읽지 못하면 탭과 사이드바에 건수를 두지 않는다'
 })
 
 test('프로젝트를 바꾸면 앞 프로젝트의 항목을, 계정이 바뀌면 앞 계정의 항목을 두지 않는다', async () => {
-  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
-  serve([item(1)])
-  serve([item(2)], projectB)
+  serveTwoProjects([item(1)], [item(2)])
   const { input, queryClient } = show('/inbox')
   await input.click(await row('검사 1'))
-  await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
-  await input.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: projectB.name }))
+  await switchToProjectB(input)
   expect(await row('검사 2')).toBeVisible()
   expect(screen.queryByText(/검사 1/)).not.toBeInTheDocument()
 
@@ -347,14 +355,11 @@ test.each(['resolved', 404] as const)(
 )
 
 test('프로젝트를 바꾸면 앞 프로젝트의 되돌리기를 남기지 않는다', async () => {
-  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
-  serve([item(1), item(2)])
-  serve([item(3)], projectB)
+  serveTwoProjects([item(1), item(2)], [item(3)])
   const { input } = show('/inbox')
   await snooze(input, '검사 1')
   await snooze(input, '검사 2')
-  await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
-  await input.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: projectB.name }))
+  await switchToProjectB(input)
   await row('검사 3')
   await waitFor(() => expect(undoButtons()).toHaveLength(0))
 })
