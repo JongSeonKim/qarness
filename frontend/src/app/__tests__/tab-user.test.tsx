@@ -205,6 +205,8 @@ test.each(restoredScenarios)(
     client.setQueryData(['console-session'], { state: 'full', user: users[scenario.displayed] })
     renderRoute('/', client)
     expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+    // 프로젝트 조회의 답이 화면에 그려지기 전에 캐시를 버리면 다시 읽기가 탭 계정 없이 시작한다.
+    expect(await screen.findByRole('button', { name: '프로젝트 선택' })).toBeEnabled()
     const firstProjectCalls = projectCalls
     if (scenario.stored) sessionStorage.setItem(tabUserKey, ids[scenario.stored])
     else sessionStorage.removeItem(tabUserKey)
