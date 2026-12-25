@@ -15,4 +15,5 @@ def _load(name: str) -> dict[str, Any]:
 DISPATCH = _load('dispatch')
 ACTIONS = _load('run_actions')
 EVIDENCE = _load('evidence')
+WAKE = _load('wake')
 DAEMON_CONTROL = yaml.safe_load((_FIXTURES / 'daemon/daemon-control.yaml').read_text(encoding='utf-8'))

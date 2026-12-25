@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
 
+from backend.app.execution.crud import queue_changes
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.rounds import Round, RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run, Stop
@@ -86,12 +87,28 @@ async def record_stop_received(db: AsyncSession, run_id: UUID, now: datetime) ->
 
 
 async def open_retries(db: AsyncSession, run_ids: Collection[UUID], now: datetime) -> None:
-    """Let new attempts of the TCs of these cleaned runs be given to a PC; an earlier time stays."""
-    await db.execute(
-        update(Closure)
-        .where(Closure.run_id.in_(run_ids), Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
-        .values(retry_open_at=now)
+    """Let new attempts of the TCs of these cleaned runs be given to a PC; an earlier time stays.
+
+    The new attempt may be another person's than the one who ran or cleaned up the earlier one.
+    """
+    opened = list(
+        await db.scalars(
+            update(Closure)
+            .where(Closure.run_id.in_(run_ids), Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
+            .values(retry_open_at=now)
+            .returning(Closure.run_id)
+        )
     )
+    if not opened:
+        return
+    cases = select(Run.case_id).where(Run.id.in_(opened))
+    waiting = (
+        select(Job.owner_id)
+        .join(Run, Run.id == Job.run_id)
+        .where(Run.case_id.in_(cases), Job.role == 'tc', Job.state == 'queued')
+    )
+    for owner_id in await db.scalars(waiting):
+        queue_changes.note(db, owner_id)
 
 
 async def held_cleanups(db: AsyncSession, owner_id: UUID) -> Sequence[Row]:

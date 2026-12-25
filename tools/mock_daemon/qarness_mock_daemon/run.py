@@ -146,10 +146,10 @@ def _providers(scene: str, observed_at: str) -> list[dict[str, object]]:
     return [_provider_report(provider, scene, observed_at) for provider in ('claude_code', 'codex')]
 
 
-def _hello_body(scene: str, observed_at: str) -> dict[str, object]:
+def _hello_body(scene: str, observed_at: str, *, wake: bool) -> dict[str, object]:
     return {
         'daemon_version': constants.DAEMON_VERSION,
-        'capabilities': list(constants.CLIENT_CAPABILITIES),
+        'capabilities': [*constants.CLIENT_CAPABILITIES, *([constants.WAKE_CAPABILITY] if wake else [])],
         'isolation': isolation_report(scene),
         'providers': _providers(scene, observed_at),
         'observed_at': observed_at,
@@ -331,9 +331,23 @@ class _Tasks:
         self.claim_and_start()
 
     def handle_incoming(self) -> None:
-        """Answer server requests that arrived on the open WebSocket while this session was busy."""
-        while self.incoming:
-            self._handle_cancel_request(self.incoming.pop(0))
+        """Answer cancel requests that arrived on the open WebSocket while this session was busy."""
+        while frame := next((item for item in self.incoming if item.get('op') == 'tasks.cancel'), None):
+            self.incoming.remove(frame)
+            self._handle_cancel_request(frame)
+
+    def claim_if_woken(self) -> None:
+        """Take work at once when the controller said some may be waiting."""
+        if self._answer_wakes():
+            self.claim_and_start()
+
+    def _answer_wakes(self) -> bool:
+        """Confirm the receipt of each tasks.wake seen so far; one claim sent after this serves all of them."""
+        woken = [frame for frame in self.incoming if frame.get('op') == 'tasks.wake']
+        self.incoming[:] = [frame for frame in self.incoming if frame.get('op') != 'tasks.wake']
+        for frame in woken:
+            self._reply(frame, body={'received': True})
+        return bool(woken)
 
     def report_restart_pending(self) -> None:
         """After a crash restart, report the unknown outcome on the new session."""
@@ -356,6 +370,7 @@ class _Tasks:
     def claim_and_start(self) -> None:
         """Take new work while a slot is free, and start what may be started."""
         while True:
+            self._answer_wakes()
             keys = self._claim_keys()
             # Work waiting for a slot counts, so the daemon takes no more than it could run at once.
             limit = 1 if len(keys['held']) < constants.SLOTS_PER_OS_USER else 0
@@ -717,7 +732,7 @@ class _Tasks:
     def _handle_cancel_request(self, frame: dict[str, object]) -> None:
         body = frame.get('body')
         if not isinstance(body, dict):
-            self._reply_cancel(frame, error='invalid_request')
+            self._reply(frame, error='invalid_request')
             return
         task_id = body.get('task_id')
         attempt_id = body.get('attempt_id')
@@ -728,7 +743,7 @@ class _Tasks:
             or not isinstance(dispatch_gen, int)
             or isinstance(dispatch_gen, bool)
         ):
-            self._reply_cancel(frame, error='invalid_request')
+            self._reply(frame, error='invalid_request')
             return
         task = self.assignments.task(task_id) if task_id in self.assignments.ids() else None
         if task is None or (task['attempt_id'], task['dispatch_gen']) != (attempt_id, dispatch_gen):
@@ -737,26 +752,26 @@ class _Tasks:
                 attempt_id,
                 dispatch_gen,
             ):
-                self._reply_cancel(frame, body={'received': True, 'status': 'already_terminal'})
+                self._reply(frame, body={'received': True, 'status': 'already_terminal'})
             else:
-                self._reply_cancel(frame, error='stale_dispatch')
+                self._reply(frame, error='stale_dispatch')
             return
         terminal = bool(task.get('resolved')) or _ended(task)
         reply: dict[str, object] = {'received': True}
         if terminal:
             reply['status'] = 'already_terminal'
-        self._reply_cancel(frame, body=reply)
+        self._reply(frame, body=reply)
         if not terminal and task['state'] != 'stopping':
             self._cancel_task(task_id)
 
-    def _reply_cancel(
+    def _reply(
         self, frame: dict[str, object], *, body: dict[str, object] | None = None, error: str | None = None
     ) -> None:
         if self.respond is None:
             return
         reply: dict[str, object] = {
             'protocol_version': constants.SUPPORTED_PROTOCOL_VERSION,
-            'op': 'tasks.cancel',
+            'op': frame.get('op'),
             'request_id': frame.get('request_id'),
             'device_id': frame.get('device_id', self.registration.device_id),
             'device_epoch': frame.get('device_epoch', self.registration.device_epoch),
@@ -991,7 +1006,11 @@ class _Tasks:
 
 
 def _negotiate(
-    request: Callable[[dict[str, object]], dict[str, object]], registration: _Registration, paths: ProfilePaths
+    request: Callable[[dict[str, object]], dict[str, object]],
+    registration: _Registration,
+    paths: ProfilePaths,
+    *,
+    wake: bool,
 ) -> str:
     scene = read_scene(paths)
     protocol_version = (
@@ -1000,7 +1019,7 @@ def _negotiate(
     observed_at = _now_text()
     hello_payload = _request_payload(
         op='session.hello',
-        body=_hello_body(scene, observed_at),
+        body=_hello_body(scene, observed_at, wake=wake),
         registration=registration,
         session_id=None,
         protocol_version=protocol_version,
@@ -1111,7 +1130,7 @@ def _run_session(
     incoming: list[dict[str, object]],
     respond: Callable[[dict[str, object]], None] | None,
 ) -> None:
-    session_id = _negotiate(request, registration, paths)
+    session_id = _negotiate(request, registration, paths, wake=respond is not None)
     heartbeat_seq = 0
     tasks = _Tasks(request, registration, session_id, paths, assignments, stop_event, incoming, respond)
 
@@ -1150,11 +1169,13 @@ def _run_session(
             next_reconcile = time.monotonic() + reconcile_interval
         tasks.finish_due()
         tasks.handle_incoming()
+        tasks.claim_if_woken()
         remaining = min(next_heartbeat, next_reconcile) - time.monotonic()
         due = tasks.seconds_until_due()
         if due is not None:
             remaining = min(remaining, due)
-        if remaining > 0:
+        # What arrived during the requests above is handled before waiting for more.
+        if remaining > 0 and not incoming:
             pause(remaining)
 
 
@@ -1201,7 +1222,11 @@ def _ws_url(origin: str) -> str:
 
 
 def _is_server_request(data: dict[str, object]) -> bool:
-    return data.get('op') == 'tasks.cancel' and 'ok' not in data and isinstance(data.get('request_id'), str)
+    return (
+        data.get('op') in ('tasks.cancel', 'tasks.wake')
+        and 'ok' not in data
+        and isinstance(data.get('request_id'), str)
+    )
 
 
 def _ws_request(

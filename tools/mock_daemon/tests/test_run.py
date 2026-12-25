@@ -26,6 +26,15 @@ _HELLO_SAMPLES = load_fixture('registration-browser.json')['samples']
 _HEARTBEATS = {step['id']: step for step in load_fixture('session-heartbeat.json')['steps']}
 _REFUSALS = {step['id']: step for step in load_fixture('session-refused.json')['steps']}
 _TASKS = load_fixture('task-start-recovery.json')
+_WAKE = {
+    step['id']: step
+    for step in json.loads(
+        json
+        .dumps(load_fixture('task-wake.json')['steps'])
+        .replace('${session_id}', _HELLO_SAMPLES['session_id'])
+        .replace('${account_ref}', 'U1')
+    )
+}
 _RECOVERY = {
     step['id']: step
     for step in json.loads(json.dumps(_TASKS['steps']).replace('${account_ref}', _TASKS['samples']['account_ref']))
@@ -113,6 +122,7 @@ class _FakeWebSocketServer:
         self.requests: list[dict[str, Any]] = []
         self.authorizations: list[str | None] = []
         self.cancel_replies: list[dict[str, Any]] = []
+        self.wake_replies: list[dict[str, Any]] = []
         self.close_codes: list[int | None] = []
         self.handler = handler
         self._lock = threading.Lock()
@@ -132,21 +142,24 @@ class _FakeWebSocketServer:
         try:
             for message in connection:
                 payload = json.loads(message)
-                if payload.get('op') == 'tasks.cancel' and 'ok' in payload:
+                if 'ok' in payload:
+                    replies = self.wake_replies if payload.get('op') == 'tasks.wake' else self.cancel_replies
                     with self._lock:
-                        self.cancel_replies.append(payload)
+                        replies.append(payload)
                     continue
                 with self._lock:
                     self.requests.append(payload)
                     self.authorizations.append(authorization)
                 check_control_request(payload)
                 outcome = self.handler(payload) if self.handler is not None else control_response(payload)
-                if isinstance(outcome, tuple):
-                    response, pushed = outcome
+                # A list is sent as written, so that a push can come before the answer.
+                if isinstance(outcome, list):
+                    frames = outcome
+                elif isinstance(outcome, tuple):
+                    frames = [outcome[0], *outcome[1]]
                 else:
-                    response, pushed = outcome, []
-                connection.send(json.dumps(response))
-                for frame in pushed:
+                    frames = [outcome]
+                for frame in frames:
                     connection.send(json.dumps(frame))
         except websockets.exceptions.ConnectionClosed:
             pass
@@ -298,8 +311,103 @@ class RunTest(unittest.TestCase):
                 requests_copy = list(server.requests)
                 authorizations = list(server.authorizations)
             self.assertEqual([p['op'] for p in requests_copy[:4]], _OPENING)
+            self.assertEqual(requests_copy[0]['body']['capabilities'], ['exec', 'review', 'artifacts', 'wake'])
             self.assertTrue(all(a == f'Bearer {_TOKEN}' for a in authorizations))
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
+
+    def test_the_task_wake_example_claims_at_once_as_written(self) -> None:
+        """Negotiate wake, confirm the notice and claim without waiting for the next period."""
+        claims: list[dict[str, Any]] = []
+
+        def handler(payload: dict[str, Any]) -> Any:
+            answer = control_response(payload)
+            if payload['op'] != 'tasks.claim':
+                return answer
+            claims.append(payload)
+            if len(claims) == 1:
+                return answer, [_WAKE['wake']['request']]
+            if len(claims) == 2:
+                answer['body'] = _WAKE['claim-after-wake']['response']['body']
+            return answer
+
+        stop = threading.Event()
+        with _FakeWebSocketServer(handler) as server:
+            self._write_profile(server.http_origin)
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(
+                server.wait_for(lambda requests: any(p['op'] == 'tasks.start' for p in requests)), 'no start'
+            )
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(errors, [])
+
+        hello = server.requests[0]
+        self.assertEqual(hello['body']['capabilities'], _WAKE['hello']['request']['body']['capabilities'])
+        self.assertEqual(server.wake_replies, [_WAKE['wake']['response']])
+        self.assertEqual(claims[1]['body'], _WAKE['claim-after-wake']['request']['body'])
+        started = next(p['body'] for p in server.requests if p['op'] == 'tasks.start')
+        self.assertEqual(started['task_id'], 'T1')
+
+    def test_a_wake_that_arrives_before_a_claim_is_answered_is_claimed_for_next(self) -> None:
+        """Do not sleep on a notice that was read while waiting for an answer."""
+        claims: list[dict[str, Any]] = []
+
+        def handler(payload: dict[str, Any]) -> Any:
+            answer = control_response(payload)
+            if payload['op'] != 'tasks.claim':
+                return answer
+            claims.append(payload)
+            return [_WAKE['wake']['request'], answer] if len(claims) == 1 else answer
+
+        stop = threading.Event()
+        with _FakeWebSocketServer(handler) as server:
+            self._write_profile(server.http_origin)
+            thread, errors = self._run_in_thread(stop, transport='wss')
+            self.assertTrue(server.wait_for(lambda _requests: len(claims) == 2), 'no second claim')
+            stop.set()
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+
+    def test_wakes_seen_during_a_claim_lead_to_one_claim_after_it(self) -> None:
+        """Each notice is confirmed, and one claim serves all of them."""
+        claims: list[dict[str, Any]] = []
+        replies: list[dict[str, Any]] = []
+        incoming: list[dict[str, Any]] = []
+
+        def request(payload: dict[str, Any]) -> dict[str, Any]:
+            claims.append(payload['body'])
+            if len(claims) == 1:
+                incoming.extend([_WAKE['wake']['request'], _WAKE['wake']['request'] | {'request_id': 'again'}])
+            answer = control_response(payload)
+            answer['body'] = {'assignments': [], 'missing': []}
+            return answer
+
+        _assignments, tasks = self._direct_tasks(request, incoming=incoming, replies=replies)
+        tasks.claim_and_start()
+        tasks.claim_if_woken()
+        tasks.claim_if_woken()
+
+        self.assertEqual(len(claims), 2)
+        self.assertEqual([reply['request_id'] for reply in replies], ['wake', 'again'])
+
+    def test_a_wake_with_no_free_slot_claims_nothing_new(self) -> None:
+        """Ask with limit zero while the daemon holds as much work as it could run."""
+        claims: list[dict[str, Any]] = []
+
+        def request(payload: dict[str, Any]) -> dict[str, Any]:
+            claims.append(payload['body'])
+            answer = control_response(payload)
+            answer['body'] = {'assignments': [], 'missing': []}
+            return answer
+
+        assignments, tasks = self._direct_tasks(request, incoming=[_WAKE['wake']['request']], replies=[])
+        for task_id in ('T1', 'T2'):
+            assignments.keep(_two_steps(task_id))
+            assignments.update(task_id, state='running')
+        tasks.claim_if_woken()
+
+        self.assertEqual([claim['limit'] for claim in claims], [0])
 
     def test_auth_expired_stops_and_keeps_the_profile(self) -> None:
         """Stop permanently on auth_expired without erasing the registration."""

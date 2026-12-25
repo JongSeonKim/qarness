@@ -53,6 +53,9 @@ qarness-mock-daemon --version
   `tasks.result`(`termination=confirmed`)로 보냅니다. 실제 CLI를 실행하지 않고, 명세에 적힌 자리마다
   `[모의]`로 시작하는 글 파일과 1280×800 PNG 파일을 만들어 결과에 적은 뒤 결과가 수락되면 조각으로
   나누어 보냅니다. 끝 보고는 서버가 답할 때까지 저장해 두고 다시 보냅니다.
+- WebSocket에서는 `session.hello`에 `wake`를 함께 협상합니다. `tasks.wake`를 받으면 `received:true`로
+  답하고 다음 30초 주기를 기다리지 않고 `tasks.claim`을 보냅니다. 자리가 없으면 `limit=0`이고, claim을
+  보내는 중에 받은 알림은 그 응답 뒤의 claim 한 번으로 합칩니다.
 - 열린 WebSocket으로 `tasks.cancel`을 받으면 `received:true`로 답하고, 대조의 `cancel_requested`도
   같은 취소로 처리합니다. 허가 전 작업은 `canceled/not_started`로, 실행 중 작업은 `stopping`을
   보고한 뒤 2초 뒤에 결과를 보냅니다. 이미 끝난 작업은 `already_terminal`로 답하며 같은 취소를

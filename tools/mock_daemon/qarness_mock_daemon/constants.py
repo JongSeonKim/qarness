@@ -7,6 +7,8 @@ SUPPORTED_PROTOCOL_VERSION = 1
 OLD_PROTOCOL_VERSION = 0
 DAEMON_VERSION = '0.1.0+mock'
 CLIENT_CAPABILITIES = ('exec', 'review', 'artifacts')
+# Negotiated only over WSS, the transport the controller can send on by itself.
+WAKE_CAPABILITY = 'wake'
 HEARTBEAT_INTERVAL_SECONDS = 15
 RECONCILE_INTERVAL_SECONDS = 30
 HTTPS_POLL_SECONDS = 5
