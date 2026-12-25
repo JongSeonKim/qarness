@@ -320,6 +320,38 @@ test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 �
   expect(sent).toHaveLength(1)
 })
 
+test('만들고 실행에서 다시 읽기에 실패한 뒤 바뀐 프로필을 읽으면 알리고 다시 눌러야 만든다', async () => {
+  let creations = 0
+  const state = serve()
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(options)),
+    http.post(path + '/rounds', () => {
+      creations += 1
+      return HttpResponse.json(created, { status: 201 })
+    }),
+  )
+  receive()
+  const page = show('/rounds/new?project=QA')
+  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+  await within(dialog).findByRole('table')
+  state.view = environment([{ ...builtin, revision: 2, value: { ...builtin.value, model: 'sonnet' } }])
+  server.use(http.get('*/api/v1/console/me/daemon', () => refusal('INTERNAL', 500), { once: true }))
+  const confirm = within(dialog).getByRole('button', { name: '만들고 실행' })
+  await page.input.click(confirm)
+  const failure = await within(dialog).findByText(/최신 정보를 불러오지 못했습니다/)
+  await page.input.click(within(failure).getByRole('button', { name: '다시 시도' }))
+  expect(await within(dialog).findByText(/아직 회차를 만들지 않았습니다/)).toBeVisible()
+  expect(within(dialog).getByText(/프로필 · .*sonnet/)).toBeVisible()
+  expect(creations).toBe(0)
+  await page.input.click(confirm)
+  await waitFor(() => expect(creations).toBe(1))
+})
+
 test('PC 상태 때문에 하나도 받지 않으면 창에 남기고 사유를 한 번만 적는다', async () => {
   const state = serve()
   receive((body) => {
