@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, onTestFinished, test } from 'vitest'
 
@@ -188,4 +188,20 @@ test('시도가 하나도 없어도 격자를 보이고 열은 셋이다', async
   show(address)
   const headers = within(await grid()).getAllByRole('columnheader')
   expect(headers.map((header) => header.textContent)).toEqual(['TC', '#1', '#2', '#3', '실행자'])
+})
+
+test('도움말은 같은 칸의 아이콘으로 옮겨도 남고 칸을 벗어나면 사라진다', async () => {
+  serve()
+  show(address)
+  await grid()
+  const cell = first()
+  const icon = cell.querySelector('svg')!
+  const tip = () => document.querySelector('[data-cell-tip]')
+  fireEvent.pointerOver(cell)
+  await waitFor(() => expect(tip()).toHaveTextContent('PASS'))
+  fireEvent.pointerOut(cell, { relatedTarget: icon })
+  fireEvent.pointerOver(icon, { relatedTarget: cell })
+  expect(tip()).toHaveTextContent('PASS')
+  fireEvent.pointerOut(icon, { relatedTarget: cell.closest('td') })
+  expect(tip()).toBeNull()
 })

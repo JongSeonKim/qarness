@@ -175,7 +175,11 @@ export function RunGrid({
           }}
           onBlur={leave}
           onPointerOver={(event) => enter(event.target)}
-          onPointerOut={leave}
+          onPointerOut={(event) => {
+            // 같은 칸 안에서 아이콘으로 옮긴 것은 나간 것이 아니다.
+            if (cellOf(event.target)?.contains(event.relatedTarget as Node | null)) return
+            leave()
+          }}
         >
           {cases.map((tc) => (
             <GridRow
