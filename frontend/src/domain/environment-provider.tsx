@@ -55,7 +55,6 @@ export function EnvironmentProvider({
   useEffect(() => {
     if (unreachable) live.unreachable()
   }, [live, unreachable, query.errorUpdatedAt])
-  const disconnected = stream.lost
 
   // 만료로 거절된 조회는 요청을 보내는 자리에서 처리한다.
   const passwordRequired = error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED'
@@ -91,7 +90,7 @@ export function EnvironmentProvider({
         view: hidden ? undefined : view,
         error,
         pending: query.isPending && !rereading,
-        disconnected,
+        disconnected: stream.lost,
         reconnecting: stream.reconnecting,
         asOf: query.dataUpdatedAt,
         lostAsOf: stream.lostAsOf,

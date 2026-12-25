@@ -322,7 +322,7 @@ export function RunPanel({
             void reread()
           }}
           rejected={(rejection) => {
-            // 보내는 동안 주기 읽기가 끼었을 수 있어 거절을 받은 때의 마지막 읽기를 기준으로 삼는다.
+            // 보내는 동안 다른 읽기가 끼었을 수 있어 거절을 받은 때의 마지막 읽기를 기준으로 삼는다.
             setHaltNotice({ ...rejection, since: client.getQueryState(config.queryKey)?.dataUpdatedAt ?? 0 })
             focusAfter.current = 'notice'
             setHalt(null)
