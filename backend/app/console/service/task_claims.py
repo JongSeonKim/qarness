@@ -96,7 +96,7 @@ async def signal_runs(db: AsyncSession, owner_id: UUID, changes: list[dispatch.R
 
     No business row is locked after this.
     """
-    await signal(db, owner_id, launches.Changes(runs=changes, work={'phase'} if changes else set()), now)
+    await signal(db, owner_id, launches.Changes(runs=changes, work=dispatch.work_of(changes)), now)
 
 
 async def signal(db: AsyncSession, owner_id: UUID, changes: launches.Changes, now: datetime) -> None:

@@ -12,6 +12,7 @@ type Impact = Literal['summary', 'detail']
 type Cause = Literal[
     'membership',
     'state',
+    'reserved',
     'slots',
     'provider_slots',
     'connection',
@@ -28,6 +29,7 @@ type SlotScope = Literal['pc', 'provider', 'both', 'unknown']
 _SUMMARY: frozenset[Cause] = frozenset({
     'membership',
     'state',
+    'reserved',
     'slots',
     'provider_slots',
     'connection',

@@ -323,7 +323,7 @@ def _progress_work(found: Any, report: ProgressReport, *, started: bool) -> set[
         return {'phase'} if started and found.stop_run_id is None else set()
     # The first report is what says the PC holds the work.
     if found.daemon_state is None:
-        return {'phase'}
+        return {'phase', 'reserved'}
     # Both reasons a PC gives are said as one, so only having one or not reads differently.
     return {'wait_reason'} if (report.wait_reason is None) != (found.wait_reason is None) else set()
 

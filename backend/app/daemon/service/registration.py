@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 from backend.app.console.service import environment, task_wake
 from backend.app.daemon.schema.messages import AuthorizationCodeTokenForm
 from backend.app.execution.service import device_work as execution_work
+from backend.app.execution.service import dispatch
 from backend.app.review.service import device_work as review_work
 from backend.app.system.service import audit
 from backend.app.system.service import instance as instance_service
@@ -140,8 +141,7 @@ async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> la
     await review_work.stop_started(db, owner_id, generation=generation, now=now)
     await review_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
     stopped.runs.extend(returned)
-    if returned:
-        stopped.work.add('phase')
+    stopped.work.update(dispatch.work_of(returned))
     return stopped
 
 

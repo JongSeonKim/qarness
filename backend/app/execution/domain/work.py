@@ -4,9 +4,9 @@ from typing import Literal
 
 from backend.app.execution.domain import stop as stop_rules
 
-# A run that started or ended being open work, one allowed to start, and what else reads differently of a run that
-# stays where it was.
-type WorkChange = Literal['membership', 'state', 'phase', 'wait_reason']
+# A run that started or ended being open work, one allowed to start, one the PC came to hold or no longer holds
+# before its start, and what else reads differently of a run that stays where it was.
+type WorkChange = Literal['membership', 'state', 'reserved', 'phase', 'wait_reason']
 type Phase = Literal[
     'queued', 'offered', 'reserved', 'starting', 'executing', 'stopping', 'finishing', 'exit_unconfirmed'
 ]

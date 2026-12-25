@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.console.service import environment, task_wake
 from backend.app.execution.service import device_work as execution_work
-from backend.app.execution.service import launches
+from backend.app.execution.service import dispatch, launches
 from backend.app.system.service import audit
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions as user_sessions
@@ -59,7 +59,7 @@ async def revoke(
             owner_id,
             now=outcome.retired_at,
             review_dispatch_enabled=review_dispatch_enabled,
-            changes=launches.Changes(runs=returned, work={'phase'} if returned else set()),
+            changes=launches.Changes(runs=returned, work=dispatch.work_of(returned)),
         )
         woken = await task_wake.targets(db)
     wake(woken)

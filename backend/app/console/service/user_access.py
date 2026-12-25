@@ -12,7 +12,7 @@ from backend.app.console.schema.catalog import (
 from backend.app.console.service import environment, task_wake, write_access
 from backend.app.console.service.user_manager import Rejection, audit_rejection, recheck_user_manager
 from backend.app.execution.service import device_work as execution_work
-from backend.app.execution.service import launches, rounds
+from backend.app.execution.service import dispatch, launches, rounds
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
@@ -159,7 +159,7 @@ async def _apply(
             target,
             now=now,
             review_dispatch_enabled=body.review_dispatch_enabled,
-            changes=launches.Changes(replaced, returned, {'phase'} if returned else set()),
+            changes=launches.Changes(replaced, returned, dispatch.work_of(returned)),
             inbox=recipients,
         )
     else:

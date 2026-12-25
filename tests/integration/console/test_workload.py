@@ -30,6 +30,8 @@ from tests.support.console_execution import (
     accept_runs,
     build_world,
     claim_work,
+    deny_permission,
+    disable_account,
     disconnect_pc,
     in_another_project,
     other_member,
@@ -57,7 +59,14 @@ from tests.support.evidence_uploads import (
     put_chunks,
     result_with,
 )
-from tests.support.execution_reports import progress_report, ran_report, start_task, unconfirmed_report
+from tests.support.execution_reports import (
+    ended_report,
+    given_offer,
+    progress_report,
+    ran_report,
+    start_task,
+    unconfirmed_report,
+)
 from tests.support.project_locks import until_blocked_by
 
 if TYPE_CHECKING:
@@ -324,9 +333,13 @@ async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
     [given] = await _one_signal(person, isolated_db, 'detail', claim_work(person))
     assert await _listed(person) == [('waiting', 'offered')]
     held = progress_report(given, 2, state='start_pending')
-    assert (await _one_signal(person, isolated_db, 'detail', control('tasks.progress', held)))['ok'] is True
+    _, order = await _head(isolated_db, person.owner_id)
+    assert (await _one_signal(person, isolated_db, 'summary', control('tasks.progress', held)))['ok'] is True
     assert await _listed(person) == [('waiting', 'reserved')]
     assert (await _workload(person))['reserved'] == 1
+    assert (await _head(isolated_db, person.owner_id))[1] == order
+    explained = control('tasks.progress', progress_report(given, 3, state='waiting', wait_reason='pc_full'))
+    assert (await _one_signal(person, isolated_db, 'detail', explained))['ok'] is True
     assert (await _no_signal(person, isolated_db, control('tasks.progress', held)))['ok'] is True
 
     started = await _one_signal(person, isolated_db, 'summary', start_task(person, given, request_id='start'))
@@ -334,7 +347,7 @@ async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
     assert await _listed(person) == [('running', 'starting')]
     again = await _no_signal(person, isolated_db, start_task(person, given, request_id='start'))
     assert again['body'] == {'granted': True}
-    running = control('tasks.progress', progress_report(given))
+    running = control('tasks.progress', progress_report(given, 4))
     assert (await _one_signal(person, isolated_db, 'detail', running))['ok'] is True
     assert await _listed(person) == [('running', 'executing')]
 
@@ -364,6 +377,85 @@ async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
         cleared = clean_up_run(person.client, person.headers, given['attempt_id'])
         assert (await _one_signal(person, isolated_db, 'summary', cleared)).status_code == 200
     assert await _listed(person) == []
+
+
+async def _reserve(person: Person, isolated_db: Factory, given: dict[str, Any]) -> None:
+    held = progress_report(given, 2, state='start_pending')
+    await _one_signal(person, isolated_db, 'summary', send_control(person, 'tasks.progress', held))
+    assert (await _workload(person))['reserved'] == 1
+
+
+# What is left listed, and whether the order of the list changes, for each way out of being reserved. A start that is
+# allowed is followed by the walk through a run.
+_LEAVING = {
+    'taken back at a claim': ([('waiting', 'queued')], False),
+    'PC disconnected': ([('waiting', 'queued')], False),
+    'PC replaced': ([('waiting', 'queued')], False),
+    'PC reports nothing started': ([], True),
+    'start denied': ([], True),
+    'cancelled': ([], True),
+}
+
+
+@pytest.mark.parametrize('leaving', _LEAVING)
+async def test_a_run_the_pc_no_longer_holds_is_signalled_to_the_closed_chip(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory, leaving: str
+) -> None:
+    """Read the totals again on every way out of the reserved count."""
+    world, given = await given_offer(person, project)
+    await _reserve(person, isolated_db, given)
+    listed, reordered = _LEAVING[leaving]
+    _, order = await _head(isolated_db, person.owner_id)
+
+    if leaving in {'PC disconnected', 'PC replaced'}:
+        commit = disconnect_pc if leaving == 'PC disconnected' else replace_pc
+        await _one_signal(person, isolated_db, 'summary', (await commit(person, project, administrator))())
+    elif leaving == 'PC reports nothing started':
+        ended = send_control(person, 'tasks.result', ended_report(given))
+        assert (await _one_signal(person, isolated_db, 'summary', ended))['ok'] is True
+    elif leaving == 'cancelled':
+        [(run_id, _, _)] = await world.runs()
+        cancelled = cancel_run(person.client, person.headers, run_id)
+        assert (await _one_signal(person, isolated_db, 'summary', cancelled)).status_code == 200
+    else:
+        # The person may no longer run QA work, and still reads it.
+        await deny_permission(person)
+        if leaving == 'start denied':
+            answer = await _one_signal(person, isolated_db, 'summary', start_task(person, given))
+            assert answer['body']['granted'] is False
+        else:
+            assert await _one_signal(person, isolated_db, 'summary', claim_work(person)) == []
+
+    assert await _listed(person) == listed
+    assert (await _workload(person))['reserved'] == 0
+    assert ((await _head(isolated_db, person.owner_id))[1] != order) == reordered
+
+
+async def test_disabling_the_account_signals_the_totals_of_what_its_pc_held(
+    person: Person, project: UUID, administrator: UUID, isolated_db: Factory
+) -> None:
+    """The disabled person can read nothing, so only the stored signal is seen."""
+    _, given = await given_offer(person, project)
+    await _reserve(person, isolated_db, given)
+    before = await _signals(isolated_db, person.owner_id)
+
+    await (await disable_account(person, project, administrator))()
+
+    [(seq, version, impact)] = (await _signals(isolated_db, person.owner_id))[len(before) :]
+    assert (version, impact) == (seq, 'summary')
+    assert (await _head(isolated_db, person.owner_id))[0] == seq
+
+
+async def test_taking_back_an_offer_the_pc_never_reported_changes_only_the_details(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """An offered run that returns to the queue leaves every total as it is."""
+    await given_offer(person, project)
+    await deny_permission(person)
+
+    assert await _one_signal(person, isolated_db, 'detail', claim_work(person)) == []
+
+    assert await _listed(person) == [('waiting', 'queued')]
 
 
 async def test_cancelling_a_waiting_run_is_signalled_once(person: Person, project: UUID, isolated_db: Factory) -> None:

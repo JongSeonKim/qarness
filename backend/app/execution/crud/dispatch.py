@@ -165,7 +165,7 @@ async def unstarted(
 
 async def open_offers(
     db: AsyncSession, owner_id: UUID, *, before: int | None = None, job_id: UUID | None = None
-) -> Sequence[Row[UUID, str, int, UUID, str, UUID, UUID]]:
+) -> Sequence[Row[UUID, str, int, str | None, UUID, str, UUID, UUID]]:
     """The owner's offers that are open and not yet allowed to start, with the run and round of each.
 
     ``before`` keeps those of earlier generations of the PC, ``job_id`` the one of that job.
@@ -175,6 +175,7 @@ async def open_offers(
             Job.id,
             Job.role,
             Assignment.no,
+            Assignment.daemon_state,
             Run.id.label('run_id'),
             Run.status,
             Round.id.label('round_id'),

@@ -1,4 +1,4 @@
-# qarness-bmad 51f1b4e Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# qarness-bmad 663a5e7 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
 # contract.yaml의 상단바 자료형과 contract-tests.yaml의 workload_* 표 가운데 서버 규칙이다. 칩 문구와 탭 규칙은 화면 몫이다.
 # WorkloadSlots의 원본은 연결 상태 계약의 Slots다.
 $defs:
@@ -59,6 +59,8 @@ workload_events:
   - [[membership], false, summary, summary]
   - [[state, step], true, summary, jobs]
   - [[slots], false, summary, summary]
+  - [[phase, reserved], false, summary, summary]
+  - [[phase], false, detail, null]
   - [[provider_slots], false, summary, summary]
   - [[provider_slots, wait_reason], true, summary, jobs]
   - [[connection], true, summary, jobs]
