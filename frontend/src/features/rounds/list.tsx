@@ -233,7 +233,7 @@ export function RoundList({
                 <TableHead className="w-44">상태</TableHead>
                 <TableHead className="w-44">결과</TableHead>
                 <TableHead className="w-24">SUT 버전</TableHead>
-                <TableHead className="w-14">TC</TableHead>
+                <TableHead className="w-14 text-center">TC</TableHead>
                 <TableHead className="w-24">만든 날짜</TableHead>
               </TableRow>
             </TableHeader>
@@ -269,7 +269,7 @@ export function RoundList({
                       {row.summary.ended ? countLine(verdictItems(row.summary)) : <EmptyValue />}
                     </TableCell>
                     <TableCell className="whitespace-normal">{row.sutVersion}</TableCell>
-                    <TableCell>{row.tcCount}</TableCell>
+                    <TableCell className="text-center">{row.tcCount}</TableCell>
                     <TableCell>
                       <time
                         title={formatDateTime(row.createdAt)}

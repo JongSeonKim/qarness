@@ -59,7 +59,7 @@ export function MyProfileField({
   const value = choice ?? builtinValue
   const listed = !!current
 
-  let note = '내가 이 회차의 TC를 실행할 때 쓸 모델과 설정입니다.'
+  let note = ''
   let bad = false
   let link = null
   if (disconnected) note = '서버 연결이 끊겨 바꿀 수 없습니다.'
@@ -72,7 +72,6 @@ export function MyProfileField({
     link = spoken ? null : block.link
     bad = true
   } else if (status === 'saved') note = '저장했습니다. 다음 실행부터 적용됩니다.'
-  else if (!view) note = ''
   const result = !disconnected && !saving && (status === 'failed' || (status === 'saved' && !block))
 
   return (
@@ -92,7 +91,7 @@ export function MyProfileField({
           ref={trigger}
           id={id}
           size="sm"
-          aria-describedby={result ? undefined : noteId}
+          aria-describedby={result || !note ? undefined : noteId}
           className="max-[900px]:w-full"
         >
           <SelectValue placeholder={unknownValue} />
@@ -109,7 +108,7 @@ export function MyProfileField({
       <span
         id={noteId}
         role="status"
-        className={`min-w-0 text-xs leading-4 ${bad ? 'text-destructive' : 'text-muted-foreground'}`}
+        className={`min-w-0 text-xs leading-4 empty:absolute ${bad ? 'text-destructive' : 'text-muted-foreground'}`}
       >
         <Reason text={note} link={link} />
       </span>

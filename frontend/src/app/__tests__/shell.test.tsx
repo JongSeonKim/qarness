@@ -254,6 +254,37 @@ test('토글과 단축키로 접고 다시 그려도 접힘이 유지되며 입�
   users.view.unmount()
 })
 
+test('접힌 사이드바의 말풍선은 옆 아이콘에서도 0.7초를 머물러야 뜨고 누르면 뜨지 않는다', async () => {
+  localStorage.setItem('qarness-web:sidebar', 'collapsed')
+  renderAt('/inbox')
+  const home = await screen.findByRole('link', { name: '홈' })
+  const rounds = screen.getByRole('link', { name: '회차' })
+  const wait = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms)
+    })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    for (const [link, name] of [
+      [home, '홈'],
+      [rounds, '회차'],
+    ] as const) {
+      fireEvent.pointerMove(link, { pointerType: 'mouse' })
+      wait(699)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      wait(1)
+      expect(screen.getByRole('tooltip')).toHaveTextContent(name)
+      fireEvent.pointerLeave(link)
+    }
+    fireEvent.pointerMove(home, { pointerType: 'mouse' })
+    fireEvent.pointerDown(home)
+    wait(700)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('좁은 화면 시트는 토글과 단축키로 열고 닫으며 초점을 돌려주고 메뉴 선택과 넓은 화면 전환에 닫힌다', async () => {
   setViewportWidth(640)
   localStorage.setItem('qarness-web:sidebar', 'collapsed')

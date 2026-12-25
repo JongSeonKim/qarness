@@ -129,14 +129,13 @@ function SystemCards({ info }: { info: SystemInfo }) {
 
   return (
     <>
-      <div role="status" className="flex flex-wrap items-center gap-2">
-        {overall ? (
+      {/* 문제가 없으면 자리를 차지하지 않되, 나빠진 것을 읽어 주도록 칸은 남긴다. */}
+      <div role="status" className="flex flex-wrap items-center gap-2 empty:absolute">
+        {overall && (
           <>
             <Badge variant={overall.kind}>{overall.label}</Badge>
             {overall.notes && <span className="text-sm leading-5">{overall.notes}</span>}
           </>
-        ) : (
-          <span className="text-muted-foreground text-xs leading-4">정상</span>
         )}
       </div>
       <Card title="서버 상태">
@@ -155,7 +154,7 @@ function SystemCards({ info }: { info: SystemInfo }) {
             <Metric name="연결 상태">
               <StatusValue status={evidenceStorage.status} />
             </Metric>
-            <Metric name="마지막 점검">
+            <Metric name="마지막 상태 확인">
               <TimeValue value={evidenceStorage.checkedAt} />
             </Metric>
             <Metric name="등록된 증거 용량">{formatBytes(evidenceStorage.usedBytes)}</Metric>
@@ -176,7 +175,7 @@ function SystemCards({ info }: { info: SystemInfo }) {
             <Metric name="연결 상태">
               <StatusValue status={database.status} />
             </Metric>
-            <Metric name="마지막 점검">
+            <Metric name="마지막 상태 확인">
               <TimeValue value={database.checkedAt} />
             </Metric>
             <Metric name="엔진">{database.engine}</Metric>

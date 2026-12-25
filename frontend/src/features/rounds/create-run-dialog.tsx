@@ -56,12 +56,21 @@ export function CreateRunDialog({
     const view = await freshEnvironment(client, user)
     return view ? { view, seen: seenProfile(view, choice) } : null
   }, [client, user, choice])
+  const known = useRef<SeenProfile | null>(null)
+  // 앞서 읽은 것과 프로필이 다르면 어느 길로 읽었든 알린다.
+  const show = useCallback((next: Snapshot) => {
+    const before = known.current?.ref
+    const after = next.seen?.ref
+    if (before && (after?.profileId !== before.profileId || after.revision !== before.revision)) setChanged(true)
+    known.current = next.seen ?? known.current
+    setSnapshot(next)
+  }, [])
   const load = useCallback(async () => {
     const next = await read()
     if (!activeRef.current) return
     setFailed(!next)
-    if (next) setSnapshot(next)
-  }, [activeRef, read])
+    if (next) show(next)
+  }, [activeRef, read, show])
   const started = useRef(false)
   useEffect(() => {
     if (started.current) return
@@ -102,8 +111,7 @@ export function CreateRunDialog({
       const { seen } = snapshot
       const same = latest.seen?.ref.profileId === seen.ref.profileId && latest.seen.ref.revision === seen.ref.revision
       if (!same || blockOf(latest)) {
-        setSnapshot(latest)
-        setChanged(!same)
+        show(latest)
         return
       }
       confirm({ tcIds: included.map((tc) => tc.tcId), seen })
@@ -180,7 +188,9 @@ export function CreateRunDialog({
                   현재 분류만 실행
                 </label>
               )}
-              {snapshot.seen && !block?.profile && <p className="text-sm">프로필 · {snapshot.seen.line}</p>}
+              {changed && !failed && snapshot.seen && !block?.profile && (
+                <p className="text-sm">프로필 · {snapshot.seen.line}</p>
+              )}
               {changed && !failed && (
                 <p role="alert" className="text-destructive text-sm">
                   그사이 프로필이나 모델이 바뀌어 아직 회차를 만들지 않았습니다.{' '}

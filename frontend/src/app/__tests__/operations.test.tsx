@@ -141,7 +141,7 @@ test('시스템 조회 권한이 사라지면 열린 카드의 정보를 지운�
   )
 
   const input = showRoute('/admin/system')
-  expect(await screen.findByText('정상')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '서버 상태' })).toBeVisible()
   expect(screen.getByText('18.1')).toBeVisible()
   expect(screen.getByRole('heading', { name: '증거 저장소' })).toBeVisible()
   expect(screen.queryByText('여유 공간')).not.toBeInTheDocument()
@@ -155,7 +155,7 @@ test('시스템 조회 권한이 사라지면 열린 카드의 정보를 지운�
 
   allow = true
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  expect(await screen.findByText('정상')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '서버 상태' })).toBeVisible()
 })
 
 test('열린 시스템 정보 화면은 30초마다 다시 조회한다', async () => {
@@ -169,7 +169,7 @@ test('열린 시스템 정보 화면은 30초마다 다시 조회한다', async 
   )
   try {
     showRoute('/admin/system')
-    expect(await screen.findByText('정상')).toBeVisible()
+    expect(await screen.findByRole('heading', { name: '서버 상태' })).toBeVisible()
     expect(fetched).toHaveBeenCalledTimes(1)
     await act(() => vi.advanceTimersByTimeAsync(29_999))
     expect(fetched).toHaveBeenCalledTimes(1)
@@ -183,8 +183,8 @@ test('열린 시스템 정보 화면은 30초마다 다시 조회한다', async 
 
 test('정상 시스템 정보는 판정과 카드별 속성, 시각과 용량을 보여 준다', async () => {
   showSystem(info)
-  expect(await screen.findByText('정상')).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent('정상')
+  expect(await screen.findByRole('heading', { name: '서버 상태' })).toBeVisible()
+  expect(screen.getByRole('status')).toBeEmptyDOMElement()
 
   const server = card('서버 상태')
   const storage = card('증거 저장소')
@@ -193,10 +193,17 @@ test('정상 시스템 정보는 판정과 카드별 속성, 시각과 용량을
   for (const name of ['웹 준비', '배포 채널', '조회 기준']) {
     expect(within(server).getByText(name, { selector: 'dt' })).toBeVisible()
   }
-  for (const name of ['연결 상태', '마지막 점검', '등록된 증거 용량', '마지막 증거 등록']) {
+  for (const name of ['연결 상태', '마지막 상태 확인', '등록된 증거 용량', '마지막 증거 등록']) {
     expect(within(storage).getByText(name, { selector: 'dt' })).toBeVisible()
   }
-  for (const name of ['연결 상태', '마지막 점검', '엔진', '엔진 버전', '확인된 스키마 리비전', '배포 요구 리비전']) {
+  for (const name of [
+    '연결 상태',
+    '마지막 상태 확인',
+    '엔진',
+    '엔진 버전',
+    '확인된 스키마 리비전',
+    '배포 요구 리비전',
+  ]) {
     expect(within(database).getByText(name, { selector: 'dt' })).toBeVisible()
   }
 
@@ -436,9 +443,9 @@ test('값이 없는 점검 항목은 확인 불가로 표시하고 time 요소�
   const storage = await waitForCard('증거 저장소')
   const database = card('데이터베이스')
   for (const [section, name] of [
-    [storage, '마지막 점검'],
+    [storage, '마지막 상태 확인'],
     [storage, '마지막 증거 등록'],
-    [database, '마지막 점검'],
+    [database, '마지막 상태 확인'],
     [database, '엔진 버전'],
     [database, '확인된 스키마 리비전'],
   ] as const) {
@@ -463,8 +470,7 @@ test('점검 실패 응답에서도 새로고침으로 정상 상태를 다시 �
 
   failed = false
   await input.click(screen.getByRole('button', { name: '새로고침' }))
-  expect(await screen.findByText('정상')).toBeVisible()
-  expect(screen.getByRole('status')).toHaveTextContent('정상')
+  await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement())
   expect(screen.queryByText('실패')).not.toBeInTheDocument()
   expect(screen.queryByText('점검 실패')).not.toBeInTheDocument()
   expect(screen.queryByText('시간 초과 · 서비스 상태를 확인한 뒤 새로고침하세요.')).not.toBeInTheDocument()

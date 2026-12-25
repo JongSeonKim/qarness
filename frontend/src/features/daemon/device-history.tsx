@@ -64,7 +64,7 @@ export function DeviceHistory({
                   <TableHead>PC</TableHead>
                   <TableHead>연결 시각</TableHead>
                   <TableHead>비활성 시각</TableHead>
-                  <TableHead>교체로 중단</TableHead>
+                  <TableHead className="text-center">교체로 중단</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -77,7 +77,7 @@ export function DeviceHistory({
                     <TableCell>
                       <Time value={device.revokedAt} />
                     </TableCell>
-                    <TableCell>{device.stoppedTc}건</TableCell>
+                    <TableCell className="text-center">{device.stoppedTc}건</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

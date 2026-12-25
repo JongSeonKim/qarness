@@ -99,7 +99,9 @@ function HistoryRows({
           <TableHeader>
             <TableRow>
               <TableHead scope="col">회차</TableHead>
-              <TableHead scope="col">시도</TableHead>
+              <TableHead scope="col" className="text-center">
+                시도
+              </TableHead>
               <TableHead scope="col">저장 버전</TableHead>
               <TableHead scope="col">실행 결과</TableHead>
               <TableHead scope="col">실행 일시 · 모델</TableHead>
@@ -126,7 +128,7 @@ function HistoryRows({
                       {item.roundNo}회차
                     </Link>
                   </TableCell>
-                  <TableCell>#{attemptNo}</TableCell>
+                  <TableCell className="text-center">#{attemptNo}</TableCell>
                   <TableCell>
                     <div className="flex flex-col items-start gap-1">
                       <Link

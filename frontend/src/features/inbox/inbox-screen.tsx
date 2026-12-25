@@ -376,7 +376,7 @@ export function InboxScreen({
                     bordered={false}
                     action={
                       <Button asChild className="no-underline hover:no-underline">
-                        <Link to="/">홈에서 실행 현황 보기</Link>
+                        <Link to="/">홈으로</Link>
                       </Button>
                     }
                   />

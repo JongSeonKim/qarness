@@ -505,7 +505,7 @@ export function CategoryCard({
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[53%]">이름</TableHead>
-                  <TableHead className="w-1/5 whitespace-normal">사용 중인 TC</TableHead>
+                  <TableHead className="w-1/5 text-center whitespace-normal">사용 중인 TC</TableHead>
                   <TableHead className="text-center">관리</TableHead>
                 </TableRow>
               </TableHeader>
@@ -526,7 +526,7 @@ export function CategoryCard({
                           label
                         )}
                       </TableCell>
-                      <TableCell>{item.tcCount}개</TableCell>
+                      <TableCell className="text-center">{item.tcCount}개</TableCell>
                       <TableCell className="text-center whitespace-normal">
                         <div className="flex flex-wrap items-center justify-center gap-1">
                           {renamingRow ? (

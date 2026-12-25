@@ -188,7 +188,7 @@ test('탭과 사이드바의 건수는 같고, 화살표와 Enter로 연 항목�
   expect(router.state.location.search).toEqual({ tab: 'snoozed' })
   await input.click(await tab('완료'))
   expect(await within(await list()).findByText('완료된 일이 없습니다.')).toBeVisible()
-  expect(screen.getByRole('link', { name: '홈에서 실행 현황 보기' })).toHaveAttribute('href', '/')
+  expect(screen.getByRole('link', { name: '홈으로' })).toHaveAttribute('href', '/')
 })
 
 test('주소의 항목이 읽은 목록에 없으면 상세를 열지 않는다', async () => {

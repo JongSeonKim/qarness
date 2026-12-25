@@ -246,7 +246,9 @@ export function RunDialog({
                 ])}
               </p>
               {wait && <p className="text-muted-foreground text-xs leading-4">{wait}</p>}
-              {snapshot.seen && !block?.profile && <p className="text-sm">프로필 · {snapshot.seen.line}</p>}
+              {changed && !failed && snapshot.seen && !block?.profile && (
+                <p className="text-sm">프로필 · {snapshot.seen.line}</p>
+              )}
               {changed && !failed && (
                 <p role="alert" className="text-destructive text-sm">
                   그사이 프로필이나 모델이 바뀌어 아직 실행하지 않았습니다.{' '}
