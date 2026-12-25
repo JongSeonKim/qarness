@@ -53,6 +53,7 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
   if (owner !== user) return false
   if (change.scope === 'self') {
+    if (kind === 'inbox') return change.type === 'inbox.changed'
     // `workload.changed`는 따로 모아 읽는다.
     return kind === 'daemon-environment' && change.type.startsWith('daemon.')
   }
@@ -241,7 +242,9 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   const isLive = (query: Query) => {
     const [kind, owner] = query.queryKey
-    return owner === user && (kind === 'daemon-environment' || kind === 'rounds' || kind === 'workload')
+    return (
+      owner === user && (kind === 'daemon-environment' || kind === 'rounds' || kind === 'workload' || kind === 'inbox')
+    )
   }
 
   function probe() {

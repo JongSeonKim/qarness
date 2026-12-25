@@ -12,6 +12,7 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, noEnvironment, noWorkload } from '@/test/environment'
 import { environmentChanged, returnToTab, streamPosition, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -46,6 +47,7 @@ const connected: EnvironmentView = {
 let view = connected
 let reads = 0
 const server = setupServer(
+  inboxHandler,
   // 슬롯과 연결은 같은 PC의 값이다.
   http.get(endpoint('/me/workload'), () =>
     HttpResponse.json<Workload>({ ...noWorkload, connection: view.connection, slots: view.slots }),

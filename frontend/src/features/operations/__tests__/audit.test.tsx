@@ -13,6 +13,7 @@ import type { AuditItem, AuditPage, ContractError, CurrentUser, ProjectView, Use
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const requestId = '22222222-2222-4222-8222-222222222222'
@@ -107,6 +108,7 @@ const keyAudit: AuditItem = {
 const project: ProjectView = { id: projectId, key: 'QA', name: '새 이름', tcCount: 1 }
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),

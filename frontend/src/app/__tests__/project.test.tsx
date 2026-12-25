@@ -23,6 +23,7 @@ import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
+import { inboxHandler } from '@/test/inbox'
 import { setViewportWidth } from '@/test/setup'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -119,6 +120,7 @@ const toolOutput: ToolDetail = {
 }
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   ...caseRunHandlers,
   environmentHandler,

@@ -14,6 +14,7 @@ import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectVi
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const admin: CurrentUser = {
@@ -42,6 +43,7 @@ const refused = (code: ContractError['code']) =>
   HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status: 409 })
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),

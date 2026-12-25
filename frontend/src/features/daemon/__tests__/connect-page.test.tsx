@@ -24,6 +24,7 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
 import { holdRequest, holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { approvalProgress as progress, approvalPrompt as prompt } from '@/test/pairing'
 import { renderRoute } from '@/test/render-route'
 
@@ -43,6 +44,7 @@ function cancelled(overrides: Partial<ApprovalCancelled> = {}): ApprovalCancelle
 }
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),

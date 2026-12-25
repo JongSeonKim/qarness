@@ -19,6 +19,7 @@ import type {
 import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 export const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -98,6 +99,7 @@ export const categoriesResponse = (categories: CategoryItem[]) =>
   http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.json(categories))
 export function setupCatalogServer() {
   const server = setupServer(
+    inboxHandler,
     environmentHandler,
     workloadHandler,
     ...caseRunHandlers,

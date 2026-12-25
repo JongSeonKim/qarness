@@ -14,6 +14,7 @@ import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
+import { inboxHandler } from '@/test/inbox'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -38,6 +39,7 @@ const member: CurrentUser = {
   adminCounts: null,
 }
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   ...caseRunHandlers,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),

@@ -25,6 +25,14 @@ export function formatDate(value: string, reference = new Date()) {
   return shortDate(new Date(value), reference)
 }
 
+export function formatRelative(value: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(value)) / 60000)
+  if (minutes < 1) return '방금 전'
+  if (minutes < 60) return `${minutes}분 전`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`
+  return `${Math.floor(minutes / 1440)}일 전`
+}
+
 export function formatShortDateTime(value: string, reference = new Date()) {
   const date = new Date(value)
   return `${shortDate(date, reference)} ${two(date.getHours())}:${two(date.getMinutes())}`

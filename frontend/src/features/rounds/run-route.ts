@@ -9,10 +9,12 @@ export const runTabs: { id: RunTab; label: string }[] = [
   { id: 'environment', label: '환경' },
 ]
 
-const stay = {
-  state: (previous: HistoryState) => previous,
+/** 받은 일에서 연 TC의 상세를 벗어나면 받은 일로 돌아가는 길을 잊는다. */
+const stay = (tcKey?: string) => ({
+  state: (previous: HistoryState) =>
+    previous.fromInbox && previous.fromInbox.tcKey !== tcKey ? { ...previous, fromInbox: undefined } : previous,
   resetScroll: false,
-}
+})
 
 /** 프로젝트·검색 같은 나머지 주소 값은 그대로 둔다. */
 const withTab =
@@ -22,7 +24,7 @@ const withTab =
 /** 탭을 주지 않으면 첫 탭(단계)이다. */
 export function runLink(no: number, tcKey: string, attemptNo: number, tab?: RunTab) {
   return {
-    ...stay,
+    ...stay(tcKey),
     to: '/rounds/$no/runs/$tc/$attempt',
     params: { no: String(no), tc: tcKey, attempt: String(attemptNo) },
     search: withTab(tab === 'steps' ? undefined : tab),
@@ -30,5 +32,5 @@ export function runLink(no: number, tcKey: string, attemptNo: number, tab?: RunT
 }
 
 export function roundLink(no: number) {
-  return { ...stay, to: '/rounds/$no', params: { no: String(no) }, search: withTab(undefined) } as const
+  return { ...stay(), to: '/rounds/$no', params: { no: String(no) }, search: withTab(undefined) } as const
 }

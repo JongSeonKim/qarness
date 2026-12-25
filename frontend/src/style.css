@@ -29,6 +29,10 @@
   --color-info: var(--info);
   --color-info-border: var(--info-border);
   --color-info-foreground: var(--info-foreground);
+  /* 사람이 할 일이다. */
+  --color-human: var(--human);
+  --color-human-border: var(--human-border);
+  --color-human-foreground: var(--human-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -91,6 +95,9 @@
   --info: #eff6ff;
   --info-border: #bfdbfe;
   --info-foreground: #1d4ed8;
+  --human: #ffedd5;
+  --human-border: #fed7aa;
+  --human-foreground: #9a3412;
   --accent: oklch(0.967 0.001 286.375);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);

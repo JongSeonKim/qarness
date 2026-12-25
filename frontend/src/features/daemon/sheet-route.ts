@@ -3,7 +3,7 @@ import type { HistoryState } from '@tanstack/history'
 import { useLocation, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef } from 'react'
 
-declare module '@tanstack/history' {
+declare module '@tanstack/react-router' {
   interface HistoryState {
     /** 목록에서 시트를 열며 쌓은 기록이다. 닫을 때 뒤로 간다. */
     sheet?: boolean

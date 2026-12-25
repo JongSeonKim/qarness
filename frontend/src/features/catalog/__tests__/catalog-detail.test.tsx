@@ -24,6 +24,7 @@ import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -107,6 +108,7 @@ const toolDetail = (overrides: Partial<ToolDetail> = {}): ToolDetail => ({
 })
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   ...caseRunHandlers,

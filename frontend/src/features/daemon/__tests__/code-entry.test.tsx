@@ -12,6 +12,7 @@ import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdRequest } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { approvalPrompt } from '@/test/pairing'
 import { renderRoute } from '@/test/render-route'
 
@@ -21,6 +22,7 @@ const pairingId = '00000000-0000-4000-8000-000000000012'
 const notFound = '연결 요청을 찾을 수 없습니다. 코드를 확인하거나 PC에서 다시 시작하세요.'
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),

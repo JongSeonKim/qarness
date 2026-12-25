@@ -313,7 +313,25 @@ function SidebarGroup({
 }
 
 function SidebarMenuItem({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot="sidebar-menu-item" className={cn('w-full', className)} {...props} />
+  return <div data-slot="sidebar-menu-item" className={cn('relative w-full', className)} {...props} />
+}
+
+/** 메뉴 옆의 사람이 할 일 수다. 아이콘 레일에서는 아이콘 위에 작게 얹는다. */
+function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'span'>) {
+  const { compact } = useSidebarAppearance()
+  return (
+    <span
+      data-slot="sidebar-menu-badge"
+      className={cn(
+        'bg-human border-human-border text-human-foreground pointer-events-none absolute flex min-w-5 items-center justify-center rounded-full border font-medium tabular-nums',
+        compact
+          ? '-top-px right-0 h-4 px-[3px] text-[10px] leading-[14px]'
+          : 'top-1.5 right-2 h-5 px-1.5 text-xs leading-4',
+        className,
+      )}
+      {...props}
+    />
+  )
 }
 
 function SidebarMenuButton({
@@ -386,6 +404,7 @@ export {
   Sidebar,
   SidebarContent,
   SidebarGroup,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuLabel,
