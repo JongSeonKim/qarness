@@ -5,11 +5,10 @@ from typing import TYPE_CHECKING
 import msgspec
 
 from backend.app.catalog.service import test_cases
-from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import stream as stream_rules
 from backend.app.console.schema import case_runs as schema
 from backend.app.console.schema.runs import Observation
-from backend.app.console.service import page_cursor, project_access, run_view
+from backend.app.console.service import page_cursor, project_access, run_view, stream
 from backend.app.execution.service import history, runs
 from backend.app.user.service import daemon as user_daemon
 from backend.common.exception.contract_failure import ContractFailureError
@@ -27,14 +26,6 @@ PAGE_SIZE = 50
 async def _require_reader(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> None:
     await project_access.require_qa(db, actor)
     await project_access.project_for(db, actor, project_id)
-
-
-async def _position(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> stream_rules.Cursor:
-    """Where the streams stand in the snapshot the response was read from."""
-    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', actor.account.id)])
-    return stream_rules.Cursor(
-        actor.account.id, project_id, heads['project', project_id], heads['self', actor.account.id]
-    )
 
 
 async def _attempts(db: AsyncSession, run_ids: list[UUID]) -> dict[UUID, Attempt]:
@@ -62,7 +53,7 @@ async def latest(db: AsyncSession, actor: sessions.Principal, project_id: UUID) 
         if attempt.exit_unconfirmed:
             shown.exit_unconfirmed = True
         items.append(shown)
-    position = await _position(db, actor, project_id)
+    position = await stream.position(db, actor.account.id, project_id)
     return schema.CaseRuns(
         cursor=stream_rules.encode(position),
         project_seq=position.project_seq,
@@ -109,7 +100,7 @@ async def read_history(
         )
         for entry in page
     ]
-    position = await _position(db, actor, project_id)
+    position = await stream.position(db, actor.account.id, project_id)
     return schema.RunHistory(
         cursor=stream_rules.encode(position),
         project_seq=position.project_seq,

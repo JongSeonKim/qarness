@@ -15,7 +15,7 @@ from backend.app.console.crud import inbox as inbox_crud
 from backend.app.console.domain import inbox as rules
 from backend.app.console.domain import stream as stream_rules
 from backend.app.console.schema import inbox as schema
-from backend.app.console.service import page_cursor, project_access
+from backend.app.console.service import page_cursor, project_access, stream
 from backend.app.execution.service import rounds, runs
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions
@@ -206,8 +206,7 @@ async def read(
     counted, items, last = await _read(
         db, owner, project_id, tab=None if query.tab == 'summary' else query.tab, after=after
     )
-    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', owner)])
-    position = stream_rules.Cursor(owner, project_id, heads['project', project_id], heads['self', owner])
+    position = await stream.position(db, owner, project_id)
     return schema.InboxView(
         as_of=now,
         cursor=stream_rules.encode(position),
