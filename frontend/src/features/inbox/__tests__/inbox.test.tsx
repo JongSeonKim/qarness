@@ -439,6 +439,50 @@ test.each(['resolved', 404] as const)(
   },
 )
 
+/** 거둔 토스트도 잠시 남아, 떠 있는 토스트의 「닫기」를 고른다. */
+const closeToast = () =>
+  within(screen.getByRole('region', { name: '알림' }))
+    .getAllByRole('button', { name: '닫기' })
+    .find((button) => !button.closest('[data-removed="true"]'))!
+
+test('미루기 뒤 되돌리기에 실패한 토스트를 닫으면 들어오기 전 자리로 초점이 간다', async () => {
+  const state = serve([item(1), item(2)])
+  const { input } = show('/inbox')
+  await snooze(input, '검사 1')
+  // 화면 제목이 아닌 곳에서 들어와야 제목으로 보내는 대신 돌아온 것이 드러난다.
+  const before = await row('검사 2')
+  before.focus()
+  state.answer = 500
+  await pressUndo(input)
+  expect(await screen.findByText('되돌리지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  await waitFor(() => expect(undoButtons()[0]).toHaveFocus())
+
+  closeToast().focus()
+  await input.keyboard('{Enter}')
+  expect(before).toHaveFocus()
+  await waitFor(() => expect(undoButtons()).toHaveLength(0))
+})
+
+test('되돌리기의 답을 기다리는 동안 닫아도 요청이 실패하면 다시 알린다', async () => {
+  serve([item(1)])
+  const { input } = show('/inbox')
+  await snooze(input, '검사 1')
+  const held = holdResponse()
+  server.use(
+    http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), async () => {
+      await held.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE' }, { status: 500 })
+    }),
+  )
+  await pressUndo(input)
+  await input.click(closeToast())
+  await waitFor(() => expect(undoButtons()).toHaveLength(0))
+
+  held.release()
+  expect(await screen.findByText('되돌리지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  expect(undoButtons()).toHaveLength(1)
+})
+
 test('프로젝트를 바꾸면 앞 프로젝트의 되돌리기를 남기지 않는다', async () => {
   serveTwoProjects([item(1), item(2)], [item(3)])
   const { input } = show('/inbox')
