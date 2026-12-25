@@ -13,9 +13,11 @@ from sqlalchemy import event, insert, select
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.model.inbox import InboxItem, InboxState
 from backend.app.console.service import environment as console_environment
+from backend.app.console.service import inbox as console_inbox
 from backend.app.execution.model import rounds as round_model
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round, RoundAssignee
+from backend.app.execution.service.dispatch import Ending, RunChange
 from backend.app.user.model import AccountProject
 from tests.support.console_accounts import assert_contract_error, issue_session_headers
 from tests.support.console_actions import cancel_run, clean_up_run, stop_run
@@ -679,6 +681,34 @@ async def _fill(isolated_db: Factory, person: Person, project: UUID, round_id: s
     ]
     async with isolated_db.begin() as db:
         await db.execute(insert(InboxItem), rows)
+
+
+async def test_telling_of_many_ended_runs_takes_no_more_statements(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Deliver all the failures of one commit and recount the stalled wait once."""
+    await queued_world(person, project)
+    await store_item(isolated_db, person, project, 'wait_stalled', project)
+    engine = isolated_db.kw['bind'].engine
+
+    async def statements(runs: int) -> int:
+        ended = Ending(person.owner_id, 'timeout')
+        changes = [RunChange(project, uuid4(), 2, ended=ended, left_waiting=True) for _ in range(runs)]
+        sent: list[str] = []
+
+        def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
+            sent.append(statement)
+
+        async with isolated_db.begin() as db:
+            event.listen(engine, 'before_cursor_execute', record)
+            try:
+                await console_inbox.note_runs(db, person.owner_id, changes, person.clock[0])
+            finally:
+                event.remove(engine, 'before_cursor_execute', record)
+        return len(sent)
+
+    assert await statements(1) == await statements(50)
+    assert len(await stored_items(isolated_db)) == 52
 
 
 async def test_the_pages_of_a_tab_hold_every_item_once(
