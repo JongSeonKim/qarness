@@ -17,6 +17,7 @@ import type {
   ToolListItem,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -99,6 +100,7 @@ export function setupCatalogServer() {
   const server = setupServer(
     environmentHandler,
     workloadHandler,
+    ...caseRunHandlers,
     http.get(endpoint('/me'), () => HttpResponse.json(user)),
     http.get(endpoint('/projects'), () => HttpResponse.json([project])),
     http.get(endpoint(`/projects/${project.id}/test-cases`), () => HttpResponse.json([])),

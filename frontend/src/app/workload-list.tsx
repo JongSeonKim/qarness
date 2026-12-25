@@ -8,10 +8,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import type { Attempt, WorkloadPhase } from '@/api/schema.gen'
 import { type ListedJob, readNextWorkloadPage, workloadListQuery } from '@/api/workload'
 import { useProject } from '@/app/project-context'
+import { checkPcLabel, stateLabels } from '@/domain/attempt-state'
 import { providerLabels } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { useLive } from '@/domain/live-context'
-import { checkPcLabel, shortWait, stateLabels } from '@/features/rounds/attempt-rules'
+import { shortWait } from '@/features/rounds/attempt-rules'
 import { Button } from '@/ui/button'
 
 /** 묶음마다 접었을 때 보이는 줄 수다. */

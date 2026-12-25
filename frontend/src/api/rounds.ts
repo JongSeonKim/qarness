@@ -7,6 +7,7 @@ import type {
   Batch,
   BatchResult,
   CancelWaiting,
+  CaseRuns,
   CasesAdded,
   ChooseProfile,
   ChosenProfile,
@@ -20,6 +21,7 @@ import type {
   RoundOptions,
   RoundView,
   RunDetail,
+  RunHistory,
   StopView,
   WaitingCancelled,
 } from './schema.gen'
@@ -167,6 +169,130 @@ export function runDetail(user: string, project: string, round: string, run: str
       },
     ),
   })
+}
+
+/** 이미 적용한 값보다 앞서 읽은 응답이다. 버리고 적용한 값을 둔다. */
+function older(next: Position, applied: Position) {
+  return next.projectSeq < applied.projectSeq || next.selfSeq < applied.selfSeq
+}
+
+/** 실행한 적이 있는 TC마다의 최근 실행이다. 신호가 와도 5초에 한 번만 다시 읽는다. */
+export function caseRuns(user: string, project: string) {
+  return queryOptions<CaseRuns>({
+    queryKey: [...roundKey(user, project), 'case-runs'],
+    meta: { liveEvery: 5_000 },
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, async ({ client, queryKey, signal }) => {
+        const data = await read<CaseRuns>(project, 'case-runs', signal)
+        const applied = client.getQueryData<CaseRuns>(queryKey)
+        return applied && older(data, applied) ? applied : data
+      }),
+    ),
+  })
+}
+
+/** 한 번에 더 보이는 실행 수이며 서버의 한 쪽과 같다. */
+const historyPage = 50
+
+/** 읽어 둔 TC 한 건의 실행 이력이다. */
+export type CaseHistory = RunHistory & {
+  /** 처음 읽었을 때 맨 위였던 실행이다. 그 위에 새로 생긴 만큼 더 보인다. */
+  anchor: string | null
+  /** 「더 보기」로 고른 데까지의 쪽 수다. */
+  pages: number
+}
+
+/** 화면에 보일 실행 수다. 새 실행이 앞에 더해져도 보던 행은 밀려나지 않는다. */
+export function shownRuns({ items, anchor, pages }: Pick<CaseHistory, 'items' | 'anchor' | 'pages'>) {
+  return (
+    pages * historyPage +
+    Math.max(
+      0,
+      items.findIndex((item) => item.attempt.runId === anchor),
+    )
+  )
+}
+
+function readHistory(project: string, tc: string, after: string | null, signal?: AbortSignal) {
+  const page = after ? '?pageAfter=' + encodeURIComponent(after) : ''
+  return consoleRequest<RunHistory>(
+    `/projects/${encodeURIComponent(project)}/test-cases/${encodeURIComponent(tc)}/runs${page}`,
+    'GET',
+    undefined,
+    signal,
+  )
+}
+
+/** 「더 보기」가 답을 기다리는 동안 바라는 쪽 수다. 읽는 중인 이력 조회도 그만큼 읽는다. */
+const wantedPages = new WeakMap<object, number>()
+
+/**
+ * TC 한 건의 실행 이력이다. 다시 읽기와 「더 보기」가 모두 이 조회로 앞에서부터 보일 데까지 이어 읽는다.
+ * 신호가 와도 1초에 한 번만 다시 읽는다.
+ */
+export function caseHistory(user: string, project: string, tc: string) {
+  return queryOptions<CaseHistory>({
+    queryKey: [...roundKey(user, project), 'case-history', tc],
+    meta: { liveEvery: 1_000 },
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, async ({ client, queryKey, signal }) => {
+        // 읽는 동안 「더 보기」를 누를 수 있어 쓸 때마다 다시 꺼낸다.
+        const held = () => client.getQueryData<CaseHistory>(queryKey)
+        const pages = () => {
+          const query = client.getQueryCache().find({ queryKey, exact: true })
+          return (query && wantedPages.get(query)) ?? held()?.pages ?? 1
+        }
+        async function readShown(): Promise<CaseHistory> {
+          const first = await readHistory(project, tc, null, signal)
+          const applied = held()
+          if (applied && older(first, applied)) return applied
+          const items = [...first.items]
+          let { nextPage } = first
+          while (nextPage) {
+            const anchor = held()?.anchor
+            const reached = !anchor || items.some((item) => item.attempt.runId === anchor)
+            if (reached && items.length >= shownRuns({ items, anchor: anchor ?? null, pages: pages() })) break
+            const page = await readHistory(project, tc, nextPage, signal)
+            items.push(...page.items)
+            nextPage = page.nextPage
+          }
+          const anchor = held()?.anchor ?? items[0]?.attempt.runId ?? null
+          return { ...first, items, nextPage, anchor, pages: pages() }
+        }
+        return readShown().catch((error: unknown) => {
+          // 다음 쪽의 커서가 거절되면 새 커서를 받도록 첫 쪽부터 한 번 다시 읽는다.
+          if (error instanceof AccountError && error.status === 422) return readShown()
+          throw error
+        })
+      }),
+    ),
+  })
+}
+
+/** 「더 보기」다. 받은 행으로 모자라면 이력 조회가 읽게 하고, 읽는 중이면 그 답을 기다린다. */
+export async function showOlderRuns(client: QueryClient, user: string, project: string, tc: string) {
+  const config = caseHistory(user, project, tc)
+  const query = client.getQueryCache().find({ queryKey: config.queryKey, exact: true })
+  const held = client.getQueryData(config.queryKey)
+  if (!query || !held) return
+  const pages = held.pages + 1
+  if (!held.nextPage || held.items.length >= shownRuns({ ...held, pages })) {
+    // 읽지 않았으므로 다시 읽는 간격은 앞 읽기부터 센다.
+    client.setQueryData(config.queryKey, { ...held, pages }, { updatedAt: query.state.dataUpdatedAt })
+    return
+  }
+  wantedPages.set(query, pages)
+  try {
+    const data = await client.fetchQuery({ ...config, staleTime: 0 })
+    // 앞선 값이라 버린 답이면 쪽이 늘지 않는다.
+    if (data.pages < pages) throw new Error('older response')
+  } finally {
+    wantedPages.delete(query)
+  }
 }
 
 /** 등록된 증거의 원본이다. 서버는 읽을 때마다 권한을 확인한다. */

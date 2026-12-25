@@ -1,6 +1,7 @@
 // 시도의 상태 이름, 대기 사유, 판정 없이 끝난 사유를 문장으로 옮긴다.
 // 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다. 표에 없는 값이 와도 문장을 비울 뿐이다.
 import type { Attempt, DaemonConnection, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
+import { attemptState, neverStartedCauses } from '@/domain/attempt-state'
 import {
   effortName,
   type EnvironmentLink,
@@ -11,36 +12,6 @@ import {
 } from '@/domain/environment'
 
 import { deviceParticle, objectParticle } from './run-rules'
-
-export type AttemptState =
-  | 'waiting'
-  | 'starting'
-  | 'running'
-  | 'stop_requested'
-  | 'stop_delivery_pending'
-  | 'stop_terminating'
-  | 'stop_evidence_pending'
-  | 'recorded'
-  | 'not_started'
-  | 'cancelled'
-  | 'aborted'
-
-export const stateLabels: Record<AttemptState, string> = {
-  waiting: '실행 대기',
-  starting: '시작하는 중',
-  running: '실행 중',
-  stop_requested: '중단 요청됨',
-  stop_delivery_pending: '중단 요청 전달 대기',
-  stop_terminating: '중단하는 중',
-  stop_evidence_pending: '증거 올리는 중',
-  recorded: '판정 제출',
-  not_started: '시작 못 함',
-  cancelled: '취소',
-  aborted: '중단',
-}
-
-/** 실행이 끝났는지 확인하지 못했거나 PC와 끊겨 사람이 손대야 한다. */
-export const checkPcLabel = 'PC 확인 필요'
 
 export type StepOutcome = NonNullable<Step['outcome']>
 
@@ -71,8 +42,6 @@ const providers = (profile: Profile) => providersLink(profile.provider)
 const profiles = (profile: Profile) => profilesLink(profile.profileId)
 
 interface Cause {
-  /** TC를 시작하지 않은 것이 확실하다. */
-  neverStarted?: boolean
   /** 끝났지만 판정이 없다. */
   noVerdict?: boolean
   what: (profile: Profile) => string
@@ -83,26 +52,22 @@ interface Cause {
 
 const causes: Partial<Record<RunAbortCause, Cause>> = {
   start_rejected: {
-    neverStarted: true,
     what: () => 'PC가 실행 요청을 거절했습니다.',
     first: () => 'PC의 실행 환경이 최신인지 확인한 뒤',
     link: () => helpLink('s-update'),
   },
-  not_permitted: { neverStarted: true, what: () => '실행 권한이나 회차 상태가 바뀌어 시작하지 않았습니다.' },
+  not_permitted: { what: () => '실행 권한이나 회차 상태가 바뀌어 시작하지 않았습니다.' },
   grant_lost: {
-    neverStarted: true,
     what: () => '시작하기 직전에 PC와 서버의 연결이 끊겼습니다.',
     first: () => 'PC의 연결을 확인한 뒤',
     link: () => environmentLink,
   },
   config_mismatch: {
-    neverStarted: true,
     what: () => 'PC의 실행 설정이 요청한 설정과 달랐습니다.',
     first: () => 'Agent 프로필을 확인한 뒤',
     link: profiles,
   },
   spawn_failed: {
-    neverStarted: true,
     what: () => 'PC에서 실행 Agent를 켜지 못했습니다.',
     first: ({ provider }) => `PC에서 ${providerLabels[provider]}가 실행되는지 확인한 뒤`,
     link: providers,
@@ -125,31 +90,6 @@ const causes: Partial<Record<RunAbortCause, Cause>> = {
 }
 
 const causeOf = (code: RunAbortCause | null | undefined) => (code ? causes[code] : undefined)
-
-export function attemptState(attempt: Attempt): AttemptState {
-  switch (attempt.status) {
-    case 'waiting':
-      return 'waiting'
-    case 'running': {
-      switch (attempt.stop?.phase) {
-        case 'requested':
-          return 'stop_requested'
-        case 'delivery_pending':
-          return 'stop_delivery_pending'
-        case 'terminating':
-          return 'stop_terminating'
-        case 'evidence_pending':
-          return 'stop_evidence_pending'
-      }
-      return attempt.startedAt ? 'running' : 'starting'
-    }
-    case 'recorded':
-      return 'recorded'
-    case 'aborted':
-      if (attempt.abortCause === 'waiting_cancelled') return 'cancelled'
-      return causeOf(attempt.abortCause)?.neverStarted ? 'not_started' : 'aborted'
-  }
-}
 
 /** 취소했거나 시작하지 못한 시도다. 단계 기록과 증거가 없다. */
 export function neverStarted(attempt: Attempt) {
@@ -197,14 +137,11 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
     }
   }
   const cause = causeOf(code)
+  const notStarted = !!code && neverStartedCauses.has(code)
   const profile = detail.profiles.tc
   const first = mine && cause?.first ? cause.first(profile) : ''
   const notice = {
-    title: cause?.neverStarted
-      ? '시작하지 못했습니다'
-      : cause?.noVerdict
-        ? '판정 없이 끝났습니다'
-        : '실행이 중단됐습니다',
+    title: notStarted ? '시작하지 못했습니다' : cause?.noVerdict ? '판정 없이 끝났습니다' : '실행이 중단됐습니다',
     what: cause?.what(profile) ?? null,
     link: mine ? (cause?.link?.(profile) ?? null) : null,
   }
@@ -215,7 +152,7 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
       : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 실행이 끝났는지 물어보고, ${checkBeforeRerun}`
   } else if (code === 'not_permitted') {
     next = mine ? '실행 권한이 있는지, 회차가 확정됐는지 확인하세요.' : 'TC는 시작되지 않았습니다.'
-  } else if (cause?.neverStarted) {
+  } else if (notStarted) {
     next = `TC는 시작되지 않았습니다. ${first && `${first} `}다시 실행하세요.`
   } else {
     const seen = cause?.noVerdict ? 'TC가 어디까지 실행됐는지 알 수 없습니다.' : 'TC의 일부가 실행됐을 수 있습니다.'
