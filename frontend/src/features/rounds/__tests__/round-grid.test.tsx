@@ -222,6 +222,7 @@ test.each([
     /^실행 대기\s*실행자 로그인 필요$/,
   ],
   ['내 종료 미확인', mine, exitUnconfirmed, 'PC 확인 필요', /조치 필요 ·\s*PC 확인 필요/],
+  ['남의 PC 연결 대기', theirs, { waitReason: 'connection' }, '실행 대기 · PC 연결 대기', /^실행 대기\s*PC 연결 대기$/],
   ['남의 종료 미확인', theirs, exitUnconfirmed, '실행자 PC 확인 필요', /^실행 중\s*실행자 PC 확인 필요$/],
 ] as const)('%s: 누구의 일인지에 맞춰 부른다', async (_, actor, over, label, cell) => {
   const state = serve()

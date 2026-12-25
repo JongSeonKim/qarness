@@ -15,9 +15,8 @@ export function WaitLine({ attempt, mine }: { attempt: Attempt; mine: boolean })
       : undefined
   if (!item) return null
   if (!item.act) return <p className="text-muted-foreground text-xs leading-4">{item.text}</p>
-  // 다른 사람이 로그인하거나 PC를 확인할 일은 「조치 필요」로 읽지 않는다.
-  const theirs = !mine && (!!attempt.exitUnconfirmed || attempt.waitReason === 'login')
-  return <ActionLine text={item.text} silent={theirs} />
+  // 다른 사람의 실행은 사유가 무엇이든 「조치 필요」로 읽지 않는다.
+  return <ActionLine text={item.text} silent={!mine} />
 }
 
 const outcomeTones = { passed: 'success', failed: 'danger', blocked: 'neutral' } as const
