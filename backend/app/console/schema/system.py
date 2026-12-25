@@ -9,6 +9,8 @@ type CheckStatus = Literal['connected', 'failed', 'unknown', 'stale']
 type CheckError = Literal['timeout', 'unreachable', 'access_denied', 'check_failed']
 type DeploymentChannel = Literal['test', 'production']
 
+MAX_EVIDENCE_USAGE_BYTES = 9007199254740991
+
 
 class SystemCheck(WireOutput):
     status: CheckStatus
@@ -25,7 +27,7 @@ class SystemCheck(WireOutput):
 
 
 class EvidenceStorageStatus(SystemCheck):
-    used_bytes: int | None = Field(ge=0, le=9007199254740991)
+    used_bytes: int | None = Field(ge=0, le=MAX_EVIDENCE_USAGE_BYTES)
     free_bytes: None = None
     last_write_at: UtcOutput | None
 
