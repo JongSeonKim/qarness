@@ -1,16 +1,4 @@
-from typing import Any, Literal
-
-from pydantic import BaseModel, Field
-
-
-class RequestValidationErrorResponse(BaseModel):
-    """HTTP 422 response for input validation failures."""
-
-    code: int = Field(description='입력 검증 또는 업무 규칙 오류 코드')
-    msg: str = Field(description='오류 메시지')
-    success: Literal[False] = Field(description='요청 성공 여부')
-    data: dict[str, Any] | None = Field(description='Optional error data')
-    trace_id: str = Field(description='요청 추적 식별자')
+from typing import Any
 
 
 def error_envelope(*, code: int, msg: str, data: Any = None, trace_id: str | None = None) -> dict[str, Any]:

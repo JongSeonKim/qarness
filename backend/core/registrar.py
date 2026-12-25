@@ -24,7 +24,6 @@ from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.recent_requests import RecentRequests
-from backend.common.response.response_schema import RequestValidationErrorResponse
 from backend.common.shutdown import on_exit_signal
 from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
@@ -255,10 +254,7 @@ def register_router(app: FastAPI) -> None:
     app.include_router(health_router)
 
     # API
-    include_routers(
-        app,
-        responses={422: {'model': RequestValidationErrorResponse, 'description': '요청 검증 실패'}},
-    )
+    include_routers(app)
 
     register_static(app)
     register_console_navigation(app)

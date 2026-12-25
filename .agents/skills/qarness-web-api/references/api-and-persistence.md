@@ -4,8 +4,8 @@
 
 Expose `router` in resource modules under `backend/app/<feature>/api/v1/<area>/`
 and keep their paths relative. Each feature's `api/router.py` defines
-`include_routers(app, *, responses)` and includes its resource routers directly
-on the app with the full versioned prefix, tags and shared `OpenAPIResponses`.
+`include_routers(app)` and includes its resource routers directly on the app with
+the full versioned prefix and tags.
 The application router calls each feature's function. Put endpoint descriptions,
 response examples and other OpenAPI-only arguments in the matching module under
 the area's `openapi/` directory.
@@ -17,8 +17,8 @@ controller settings. Use the owning contract for public shapes.
 
 ## Validation, errors and replay
 
-The registrar installs generic exception handlers and supplies the default
-OpenAPI 422 response for feature routers. Feature routes use their owning
+The registrar installs generic exception handlers. It adds no shared OpenAPI
+error responses; each route declares its own in `responses`, using its owning
 contract for typed error envelopes. Mark routes with `RequestBodyLimit`,
 `ExternalIoRoute` or `UncappedRoute` when their contracts require different
 request handling. The registrar collects these markers before building

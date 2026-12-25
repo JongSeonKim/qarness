@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import AsyncMock
 
 import httpx
@@ -6,13 +6,12 @@ import pytest
 
 from fastapi import FastAPI, HTTPException
 from jsonschema import Draft202012Validator
+from pydantic import BaseModel
 
 from backend.core import registrar
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from backend.common.response.openapi import OpenAPIResponses
 
 pytestmark = pytest.mark.api
 
@@ -23,16 +22,24 @@ _ASSERTION_DETAIL = 'invariant detail'
 _SERVER_DETAIL = 'internal detail'
 
 
+class _ValidationEnvelope(BaseModel):
+    code: int
+    msg: str
+    success: Literal[False]
+    data: dict[str, Any] | None
+    trace_id: str
+
+
 @pytest.fixture
 def app(fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     """Register test operations through the same assembly path as feature routes."""
 
-    def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
+    def include_routers(app: FastAPI) -> None:
         @app.get(f'{_PREFIX}/unauthorized')
         def unauthorized() -> None:
             raise HTTPException(401, detail=_AUTH_DETAIL, headers={'WWW-Authenticate': 'Bearer'})
 
-        @app.get(f'{_PREFIX}/validated', responses=responses)
+        @app.get(f'{_PREFIX}/validated', responses={422: {'model': _ValidationEnvelope}})
         def validated(count: int) -> int:
             return count
 
