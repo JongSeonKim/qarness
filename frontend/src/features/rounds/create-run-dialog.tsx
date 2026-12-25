@@ -24,6 +24,9 @@ interface Snapshot {
   seen: SeenProfile | null
 }
 
+const sameProfile = (one: SeenProfile | null, other: SeenProfile) =>
+  one?.ref.profileId === other.ref.profileId && one.ref.revision === other.ref.revision
+
 export function CreateRunDialog({
   user,
   choice,
@@ -59,9 +62,7 @@ export function CreateRunDialog({
   const known = useRef<SeenProfile | null>(null)
   // 앞서 읽은 것과 프로필이 다르면 어느 길로 읽었든 알린다.
   const show = useCallback((next: Snapshot) => {
-    const before = known.current?.ref
-    const after = next.seen?.ref
-    if (before && (after?.profileId !== before.profileId || after.revision !== before.revision)) setChanged(true)
+    if (known.current && !sameProfile(next.seen, known.current)) setChanged(true)
     known.current = next.seen ?? known.current
     setSnapshot(next)
   }, [])
@@ -109,8 +110,7 @@ export function CreateRunDialog({
       }
       setFailed(false)
       const { seen } = snapshot
-      const same = latest.seen?.ref.profileId === seen.ref.profileId && latest.seen.ref.revision === seen.ref.revision
-      if (!same || blockOf(latest)) {
+      if (!sameProfile(latest.seen, seen) || blockOf(latest)) {
         show(latest)
         return
       }
