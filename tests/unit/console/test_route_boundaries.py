@@ -50,6 +50,7 @@ _SECURITY_DEPENDENCIES = {
 }
 _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.AddCasesWrite',
+    'backend.app.console.api.authorized_writes.ChangeInboxWrite',
     'backend.app.console.api.authorized_writes.ReplaceAssigneesWrite',
     'backend.app.console.api.authorized_writes.RequestRunsWrite',
     'backend.app.console.api.authorized_writes.CancelRunWrite',

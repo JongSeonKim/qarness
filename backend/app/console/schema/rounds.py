@@ -8,6 +8,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from backend.app.console.schema.accounts import EmailOutput
 from backend.app.console.schema.catalog import CategoryIds, CategoryRef, sut_url
+from backend.app.console.schema.inbox import InboxSummary
 from backend.app.console.schema.runs import Attempt, Cleanup, RunDetail, RunProfiles, StopView
 from backend.app.console.schema.timestamps import UtcOutput
 from backend.common.response.contract_error import ContractError
@@ -203,7 +204,7 @@ type RoundPhase = Literal['in_progress', 'awaiting_review', 'finalized']
 
 
 class RoundQuery(WireModel):
-    screen: Literal['S4', 'S6', 'S7']
+    screen: Literal['S3', 'S4', 'S6', 'S7']
     # Compared with the phase of each listed round.
     filter: RoundPhase | None = None
     search: str | None = None
@@ -212,9 +213,10 @@ class RoundQuery(WireModel):
 
     @model_validator(mode='after')
     def check_screen(self) -> RoundQuery:
-        listing = self.screen == 'S4'
+        listing = self.screen in ('S3', 'S4')
         if (
-            listing == (self.round_id is not None)
+            (self.screen == 'S3' and self.model_fields_set != {'screen'})
+            or listing == (self.round_id is not None)
             or (self.screen == 'S7') != (self.run_id is not None)
             or (not listing and (self.search is not None or self.filter is not None))
             or '\x00' in (self.search or '')
@@ -278,13 +280,17 @@ class RoundView(WireOutput):
 
 class ExecutionView(WireOutput):
     can_write_rounds: bool
-    screen: Literal['S4', 'S6', 'S7']
+    screen: Literal['S3', 'S4', 'S6', 'S7']
     # Where the change stream continues from the snapshot this was read in.
     cursor: str = Field(pattern=r'^[A-Za-z0-9_-]{1,1024}$')
     project_seq: int = Field(ge=0)
     self_seq: int = Field(ge=0)
     rounds: list[RoundView]
     detail: RunDetail | SkipJsonSchema[None] = None
+    # The home screen only: when it was read, the reader's inbox and how many rounds are still open.
+    as_of: UtcOutput | SkipJsonSchema[None] = None
+    inbox: InboxSummary | SkipJsonSchema[None] = None
+    open_round_count: int | SkipJsonSchema[None] = None
 
 
 def unique_ids(ids: list[UUID]) -> list[UUID]:

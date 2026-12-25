@@ -969,6 +969,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/projects/{project_id}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Inbox */
+        get: operations["read_inbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/projects/{project_id}/inbox/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Inbox Item */
+        patch: operations["change_inbox_item"];
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -2087,7 +2121,7 @@ export interface components {
              * Screen
              * @enum {string}
              */
-            screen: "S4" | "S6" | "S7";
+            screen: "S3" | "S4" | "S6" | "S7";
             /** Cursor */
             cursor: string;
             /** Projectseq */
@@ -2098,6 +2132,15 @@ export interface components {
             rounds: components["schemas"]["RoundView"][];
             /** Detail */
             detail?: components["schemas"]["RunDetail"];
+            /**
+             * Asof
+             * Format: date-time
+             */
+            asOf?: string;
+            /** Inbox */
+            inbox?: components["schemas"]["InboxSummary"];
+            /** Openroundcount */
+            openRoundCount?: number;
         };
         /** Guide */
         Guide: {
@@ -2146,6 +2189,121 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /**
+         * InboxChange
+         * @description One of the person's own marks on an item.
+         */
+        InboxChange: {
+            /**
+             * Read
+             * @constant
+             */
+            read?: true;
+            /** Snoozed */
+            snoozed?: boolean;
+            /** Completed */
+            completed?: boolean;
+        };
+        /**
+         * InboxItem
+         * @description The web words the title from the kind and the abort cause or notice code.
+         */
+        InboxItem: {
+            /**
+             * Itemid
+             * Format: uuid
+             */
+            itemId: string;
+            tab: components["schemas"]["Tab"];
+            /**
+             * Grade
+             * @enum {string}
+             */
+            grade: "action_required" | "warning" | "info";
+            kind: components["schemas"]["Kind"];
+            target: components["schemas"]["InboxTarget"];
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Unread */
+            unread: boolean;
+            /** Abortcause */
+            abortCause?: components["schemas"]["RunAbortCause"];
+            /**
+             * Resolved
+             * @constant
+             */
+            resolved?: true;
+            /** Waitingcount */
+            waitingCount?: number;
+            /** Noticecode */
+            noticeCode?: string;
+            /**
+             * Roundid
+             * Format: uuid
+             */
+            roundId?: string;
+            /**
+             * Runid
+             * Format: uuid
+             */
+            runId?: string;
+            /**
+             * Reviewattemptid
+             * Format: uuid
+             */
+            reviewAttemptId?: string;
+            /**
+             * Proposalid
+             * Format: uuid
+             */
+            proposalId?: string;
+        };
+        /** InboxSummary */
+        InboxSummary: {
+            /** Actionrequiredcount */
+            actionRequiredCount: number;
+            /** Snoozedcount */
+            snoozedCount: number;
+            /** Preview */
+            preview: components["schemas"]["InboxItem"][];
+        };
+        /**
+         * InboxTarget
+         * @description The parts of what an item points at, which the web puts into one line.
+         */
+        InboxTarget: {
+            /** Roundno */
+            roundNo?: number;
+            /** Tckey */
+            tcKey?: string;
+            /** Tcname */
+            tcName?: string;
+            /** Attemptno */
+            attemptNo?: number;
+        };
+        /** InboxView */
+        InboxView: {
+            /**
+             * Asof
+             * Format: date-time
+             */
+            asOf: string;
+            /** Cursor */
+            cursor: string;
+            /** Projectseq */
+            projectSeq: number;
+            /** Selfseq */
+            selfSeq: number;
+            inbox: components["schemas"]["InboxSummary"];
+            tab: components["schemas"]["ListedTab"];
+            /** Items */
+            items: components["schemas"]["InboxItem"][];
+            /** Nextpage */
+            nextPage: string | null;
+        };
         /** IsolationView */
         IsolationView: {
             /**
@@ -2184,6 +2342,8 @@ export interface components {
              */
             issuedAt: string;
         };
+        /** @enum {string} */
+        Kind: "judgment" | "proposal" | "execution_failed" | "review_failed" | "wait_stalled" | "notice";
         /** LatestRun */
         LatestRun: {
             /**
@@ -2216,6 +2376,8 @@ export interface components {
              */
             exitUnconfirmed?: true;
         };
+        /** @enum {string} */
+        ListedTab: "summary" | "inbox" | "snoozed" | "done";
         /** Login */
         Login: {
             /**
@@ -3242,6 +3404,8 @@ export interface components {
             evidenceStorage: components["schemas"]["EvidenceStorageStatus"];
             database: components["schemas"]["DatabaseStatus"];
         };
+        /** @enum {string} */
+        Tab: "inbox" | "snoozed" | "done";
         /** TargetInput */
         TargetInput: {
             /** Name */
@@ -3746,10 +3910,17 @@ export type Guide = components['schemas']['Guide'];
 export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
 export type HistoryTool = components['schemas']['HistoryTool'];
+export type InboxChange = components['schemas']['InboxChange'];
+export type InboxItem = components['schemas']['InboxItem'];
+export type InboxSummary = components['schemas']['InboxSummary'];
+export type InboxTarget = components['schemas']['InboxTarget'];
+export type InboxView = components['schemas']['InboxView'];
 export type IsolationView = components['schemas']['IsolationView'];
 export type Issued = components['schemas']['Issued'];
 export type KeyStatus = components['schemas']['KeyStatus'];
+export type Kind = components['schemas']['Kind'];
 export type LatestRun = components['schemas']['LatestRun'];
+export type ListedTab = components['schemas']['ListedTab'];
 export type Login = components['schemas']['Login'];
 export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
@@ -3821,6 +3992,7 @@ export type StepView = components['schemas']['StepView'];
 export type StopPhase = components['schemas']['StopPhase'];
 export type StopView = components['schemas']['StopView'];
 export type SystemInfo = components['schemas']['SystemInfo'];
+export type Tab = components['schemas']['Tab'];
 export type TargetInput = components['schemas']['TargetInput'];
 export type TargetList = components['schemas']['TargetList'];
 export type TargetListChange = components['schemas']['TargetListChange'];
@@ -7734,7 +7906,7 @@ export interface operations {
     execution_view: {
         parameters: {
             query: {
-                screen: "S4" | "S6" | "S7";
+                screen: "S3" | "S4" | "S6" | "S7";
                 filter?: components["schemas"]["RoundPhase"] | null;
                 search?: string | null;
                 roundId?: string | null;
@@ -8825,6 +8997,157 @@ export interface operations {
             };
             /** @description 콘솔 요청 오류 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    read_inbox: {
+        parameters: {
+            query?: {
+                tab?: components["schemas"]["ListedTab"];
+                pageAfter?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxView"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    change_inbox_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxItem"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

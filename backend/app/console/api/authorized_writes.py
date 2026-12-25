@@ -21,6 +21,7 @@ from backend.app.console.schema.catalog import (
 )
 from backend.app.console.schema.daemon_pairing import Approval, DeviceCode
 from backend.app.console.schema.environment import Revoke
+from backend.app.console.schema.inbox import InboxChange
 from backend.app.console.schema.profile_settings import ArchiveProfile, CreateProfile, ProviderChange, UpdateProfile
 from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
 from backend.app.console.schema.rounds import (
@@ -132,6 +133,13 @@ async def _edit_tool(
     return await authorize_write(request, db_sessions, body, permission='console.qa.write')
 
 
+async def _change_inbox(
+    request: Request, db_sessions: CurrentSessionFactory, body: InboxChange, project_id: UUID, item_id: UUID
+) -> AuthorizedWrite[InboxChange]:
+    return await authorize_write(request, db_sessions, body, permission='console.qa.read')
+
+
+ChangeInboxWrite = Annotated[AuthorizedWrite[InboxChange], Depends(_change_inbox)]
 ChangePasswordWrite = Annotated[AuthorizedWrite[PasswordChange], Depends(_change_password)]
 CreateUserWrite = Annotated[AuthorizedWrite[CreateUser], Depends(_create_user)]
 ReissuePasswordWrite = Annotated[AuthorizedWrite[ReissuePassword], Depends(_reissue_password)]

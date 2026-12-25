@@ -1,9 +1,11 @@
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Text, cast, delete, func, select
+from sqlalchemy import Text, cast, delete, exists, func, or_, select
 
+from backend.app.execution.domain.runs import OPEN_STATUSES
 from backend.app.execution.model.rounds import Round, RoundAssignee, RoundCase, RoundProfile
+from backend.app.execution.model.runs import Run
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -27,7 +29,41 @@ async def insert(db: AsyncSession, row: Round, users: list[UUID], cases: list[UU
     await db.flush()
 
 
-async def read(db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None) -> list[tuple[Round, int]]:
+async def recent_ids(db: AsyncSession, project_id: UUID, limit: int) -> list[UUID]:
+    return list(
+        await db.scalars(select(Round.id).where(Round.project_id == project_id).order_by(Round.no.desc()).limit(limit))
+    )
+
+
+async def in_progress_ids(db: AsyncSession, project_id: UUID, limit: int) -> tuple[list[UUID], int]:
+    """The newest rounds that are in progress and how many there are, judged by newest attempts in one query.
+
+    A round is in progress while it is open and has no case, or a case whose newest attempt has not ended.
+    """
+    newest = (
+        select(Run.status).where(Run.case_id == RoundCase.id).order_by(Run.attempt.desc()).limit(1).scalar_subquery()
+    )
+    cases = exists().where(RoundCase.round_id == Round.id)
+    unended = exists().where(RoundCase.round_id == Round.id, func.coalesce(newest, OPEN_STATUSES[0]).in_(OPEN_STATUSES))
+    rows = (
+        await db.execute(
+            select(Round.id, func.count().over().label('total'))
+            .where(Round.project_id == project_id, Round.status == 'in_progress', or_(~cases, unended))
+            .order_by(Round.no.desc())
+            .limit(limit)
+        )
+    ).all()
+    return [row.id for row in rows], rows[0].total if rows else 0
+
+
+async def numbers(db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, int]:
+    rows = await db.execute(select(Round.id, Round.no).where(Round.id.in_(ids)))
+    return {row.id: row.no for row in rows}
+
+
+async def read(
+    db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None, ids: Collection[UUID] | None = None
+) -> list[tuple[Round, int]]:
     count = (
         select(func.count())
         .select_from(RoundCase)
@@ -35,6 +71,8 @@ async def read(db: AsyncSession, project_id: UUID, search: str, round_id: UUID |
         .scalar_subquery()
     )
     stmt = select(Round, count).where(Round.project_id == project_id)
+    if ids is not None:
+        stmt = stmt.where(Round.id.in_(ids))
     if round_id is not None:
         stmt = stmt.where(Round.id == round_id)
     elif search:

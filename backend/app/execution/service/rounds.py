@@ -31,8 +31,10 @@ class Summary:
     account_targets: list[str]
 
 
-async def read(db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None) -> list[Summary]:
-    rows = await rounds_crud.read(db, project_id, search.strip(), round_id)
+async def read(
+    db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None, *, ids: Collection[UUID] | None = None
+) -> list[Summary]:
+    rows = await rounds_crud.read(db, project_id, search.strip(), round_id, ids)
     if not rows:
         if round_id:
             raise ContractFailureError('NOT_FOUND')
@@ -57,6 +59,19 @@ async def read(db: AsyncSession, project_id: UUID, search: str, round_id: UUID |
         )
         for r, n in rows
     ]
+
+
+async def recent_ids(db: AsyncSession, project_id: UUID, limit: int) -> list[UUID]:
+    return await rounds_crud.recent_ids(db, project_id, limit)
+
+
+async def in_progress_ids(db: AsyncSession, project_id: UUID, limit: int) -> tuple[list[UUID], int]:
+    """The newest in-progress rounds of the project and how many there are in all."""
+    return await rounds_crud.in_progress_ids(db, project_id, limit)
+
+
+async def numbers(db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, int]:
+    return await rounds_crud.numbers(db, ids) if ids else {}
 
 
 async def project_for_replay(db: AsyncSession, round_id: UUID, scope: list[UUID] | None) -> UUID:

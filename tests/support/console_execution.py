@@ -23,6 +23,7 @@ from tests.support.contract_tables import DAEMON_CONTROL
 from tests.support.daemon_control import request_payload
 from tests.support.daemon_owner import Owner
 from tests.support.daemon_person import with_pc
+from tests.support.stored_runs import place_run
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
@@ -226,6 +227,43 @@ async def in_another_project(person: Person, world: World, *, key: str = 'QB', c
     )
     assert created.status_code == 201, created.text
     return replace(world, project_id=project.id, round_id=created.json()['roundId'], cases=cases)
+
+
+async def place_attempt(
+    world: World, isolated_db: Factory, tc: int, phase: str, *, expected: int = 0, verdict: str | None = None
+) -> UUID:
+    """Accept the next attempt of a case and store what makes it read as this phase."""
+    response = await world.send([world.item(tc, expected=expected)], key=str(uuid4()))
+    [item] = response.json()['items']
+    assert item['state'] == 'accepted', response.text
+    run_id = UUID(item['runId'])
+    await place_run(isolated_db, world.person, run_id, phase)
+    if verdict is not None:
+        async with isolated_db.begin() as db:
+            await db.execute(update(run_model.Run).where(run_model.Run.id == run_id).values(verdict=verdict))
+    return run_id
+
+
+async def next_round(person: Person, world: World, name: str, cases: list[UUID]) -> World:
+    """One more round of the same project, holding these cases."""
+    body = {'name': name, 'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
+    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
+    created = await person.client.post(
+        f'{API}/projects/{world.project_id}/rounds',
+        headers=person.headers | {'Idempotency-Key': str(uuid4())},
+        json=body,
+    )
+    assert created.status_code == 201, created.text
+    return World(
+        person,
+        world.project_id,
+        created.json()['roundId'],
+        cases,
+        world.profiles,
+        world.tool_id,
+        world.chosen,
+        world.revisions,
+    )
 
 
 async def send_control(

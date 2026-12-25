@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, case, exists, func, literal, or_, select, true, tuple_, update
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.dialects.postgresql import aggregate_order_by, distinct_on
 from sqlalchemy.orm import aliased
 
 from backend.app.execution.crud import queue_changes
@@ -168,6 +168,43 @@ async def latest_run_groups(db: AsyncSession, round_ids: Collection[UUID]) -> Se
         .subquery()
     )
     query = select(*cases.c, func.count().label('cases')).group_by(*cases.c)
+    return (await db.execute(query)).all()
+
+
+async def targets(db: AsyncSession, run_ids: Collection[UUID]) -> Sequence[Row]:
+    """The round, case and end of each run; a run that has not ended has no cause."""
+    query = (
+        select(
+            Run.id.label('run_id'),
+            Run.attempt,
+            Round.id.label('round_id'),
+            Round.no.label('round_no'),
+            Snapshot.case_key,
+            Snapshot.title,
+            Closure.cause,
+        )
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .join(Snapshot, Snapshot.id == Run.snapshot_id)
+        .outerjoin(Closure, Closure.run_id == Run.id)
+        .where(Run.id.in_(run_ids))
+    )
+    return (await db.execute(query)).all()
+
+
+async def waiting_by_project(db: AsyncSession, owner_id: UUID) -> Sequence[Row]:
+    """For each project, the owner's waiting run first in the queue and how many wait, in one row."""
+    query = (
+        select(
+            RoundCase.project_id,
+            func.array_agg(aggregate_order_by(Run.id, Job.queue_no))[1].label('run_id'),
+            func.count().label('count'),
+        )
+        .join(Run, Run.case_id == RoundCase.id)
+        .join(Job, _TC_JOB)
+        .where(Job.owner_id == owner_id, Run.status == 'waiting')
+        .group_by(RoundCase.project_id)
+    )
     return (await db.execute(query)).all()
 
 

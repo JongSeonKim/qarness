@@ -9,6 +9,7 @@ from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
 from backend.app.console.domain import workload as workload_rules
 from backend.app.console.schema import environment as schema
+from backend.app.console.service import inbox as inbox_service
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
 from backend.app.user.service import daemon as user_daemon
@@ -327,6 +328,7 @@ async def publish_view(
     runs = []
     if shift is not None:
         runs = await execution_work.raise_link_versions(db, owner_id, unsettled_only=shift == 'session')
+    told = set(inbox)
     advanced = await user_daemon.save_view(
         db,
         owner_id,
@@ -339,6 +341,9 @@ async def publish_view(
     if changes is not None:
         runs = [*changes.runs, *runs]
         workload |= changes.work
+        told |= await inbox_service.note_runs(db, owner_id, changes.runs, now)
+    if shift == 'connection' and current.connection == 'connected':
+        told |= await inbox_service.withdraw_stalled(db, owner_id, now)
     await changes_crud.record_view_changes(
         db,
         owner_id,
@@ -347,7 +352,7 @@ async def publish_view(
         workload=workload,
         rounds=[(item.project_id, item.round_id, item.version) for item in changes.rounds] if changes else [],
         runs=[(run.project_id, run.run_id, run.version) for run in runs],
-        inbox=inbox,
+        inbox=told,
     )
 
 

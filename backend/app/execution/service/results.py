@@ -18,6 +18,7 @@ from backend.app.execution.domain import results as rules
 from backend.app.execution.domain.results import Output as Output  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.results import Step as Step
 from backend.app.execution.model import results as result_model
+from backend.app.execution.service.dispatch import Ending
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -74,6 +75,8 @@ class Taken:
     # Whether the run is over; otherwise it keeps running until the listed files are in.
     ended: bool
     judged: Judged | None
+    # Set when the run ended without a verdict.
+    ending: Ending | None = None
 
 
 def ran_of(found: Any) -> Ran:
@@ -170,7 +173,8 @@ async def _conclude(db: AsyncSession, ran: Ran, judgment: rules.Judgment, *, now
         actor_id=ran.stop_actor_id if human_stop else None,
         reason=ran.stop_reason if human_stop else None,
     )
-    return Taken(version, ended=True, judged=None)
+    ending = Ending(ran.requester_id, judgment.cause, ran.stop_requested)
+    return Taken(version, ended=True, judged=None, ending=ending)
 
 
 async def _check_output(

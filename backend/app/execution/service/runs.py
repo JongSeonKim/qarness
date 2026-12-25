@@ -186,7 +186,7 @@ async def lock_case(db: AsyncSession, project_id: UUID, round_id: UUID, tc_id: U
 
 async def lock_latest(db: AsyncSession, case_id: UUID) -> Latest | None:
     row = await runs_crud.lock_latest_run(db, case_id)
-    return Latest(row.attempt, row.status) if row is not None else None
+    return Latest(row.attempt, row.status, row.id, row.requester_id) if row is not None else None
 
 
 async def _freeze(db: AsyncSession, project_id: UUID, case_id: UUID, tc_id: UUID) -> run_model.Snapshot:
@@ -348,6 +348,40 @@ async def latest_run_groups(
             )
         )
     return found
+
+
+@dataclass(frozen=True, slots=True)
+class Target:
+    """What names one attempt to a person: its round, its case as the round froze it, and how it ended."""
+
+    round_id: UUID
+    round_no: int
+    tc_key: str
+    tc_name: str
+    attempt_no: int
+    end_cause: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """A person's runs of one project that wait for a PC."""
+
+    # The one first in the queue.
+    run_id: UUID
+    count: int
+
+
+async def targets(db: AsyncSession, run_ids: Collection[UUID]) -> dict[UUID, Target]:
+    if not run_ids:
+        return {}
+    return {
+        row.run_id: Target(row.round_id, row.round_no, row.case_key, row.title, row.attempt, row.cause)
+        for row in await runs_crud.targets(db, run_ids)
+    }
+
+
+async def waiting_by_project(db: AsyncSession, owner_id: UUID) -> dict[UUID, Waiting]:
+    return {row.project_id: Waiting(row.run_id, row.count) for row in await runs_crud.waiting_by_project(db, owner_id)}
 
 
 async def attempts_by_id(db: AsyncSession, run_ids: Collection[UUID]) -> dict[UUID, Attempt]:
