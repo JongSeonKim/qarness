@@ -561,8 +561,8 @@ async def _wait_for_blocked_transaction(db: AsyncSession, blocker: int) -> None:
 
 
 async def _assert_exclusive_lock(db: AsyncSession, table: type[Account | catalog_model.Project], row_id: UUID) -> None:
-    # A shared FK lock does not make this probe fail. The writer must hold a FOR UPDATE lock.
-    query = select(table.id).where(table.id == row_id).with_for_update(read=True, key_share=True, nowait=True)
+    # A foreign key check does not make this probe fail. The writer must hold a lock that keeps other writers out.
+    query = select(table.id).where(table.id == row_id).with_for_update(read=True, nowait=True)
     with pytest.raises(DBAPIError) as blocked:
         await db.execute(query)
     assert getattr(blocked.value.orig, 'sqlstate', None) == '55P03'

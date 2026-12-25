@@ -17,7 +17,7 @@ from sqlalchemy import select, text, update
 from backend.app.catalog.model import Project
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountRole, WebSession
-from backend.app.user.service import add_human, passwords
+from backend.app.user.service import accounts, add_human, passwords
 from backend.app.user.service.sessions import issue_session
 from backend.common.http import COOKIE_NAME
 from tests.support.console_accounts import (
@@ -404,6 +404,25 @@ async def test_cli_reset_of_last_admin_revokes_session_and_requires_private_term
         resets = (await db.scalars(select(Audit).where(Audit.event == 'password_reset_cli'))).all()
         assert {row.reason_code for row in resets} == {'TTY_REQUIRED', 'LOCK_BUSY', None}
         assert all(row.actor_id is None and row.source == 'server_cli' and not row.details for row in resets)
+
+
+@pytest.mark.parametrize('by_email', [False, True], ids=['by_id', 'by_email'])
+async def test_account_lock_admits_referencing_rows_and_holds_off_writers(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], *, by_email: bool
+) -> None:
+    """Hold a person's row without making another transaction's foreign key check wait."""
+    async with isolated_db.begin() as holder:
+        if by_email:
+            await accounts.find_human(holder, ADMIN_EMAIL, lock=True)
+        else:
+            await accounts.lock_accounts(holder, [administrator])
+        async with isolated_db.begin() as other:
+            await other.execute(text("SET LOCAL lock_timeout = '2s'"))
+            issue_session(other, await other.get_one(Account, administrator), now=datetime.now(UTC))
+            await other.flush()
+        with pytest.raises(accounts.AccountLockBusyError):
+            async with isolated_db.begin() as writer:
+                await accounts.lock_accounts(writer, [administrator], nowait=True)
 
 
 @pytest.mark.parametrize(('remaining', 'status'), [(1, 200), (0, 401)])
