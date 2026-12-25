@@ -48,6 +48,7 @@ class RunHistoryItem(WireOutput):
     round_name: str | None
     tc_revision: int
     tools: list[HistoryTool]
+    requested_model: str
     requested_at: UtcOutput
     ended_at: UtcOutput | None
     attempt: Attempt

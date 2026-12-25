@@ -20,6 +20,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import RoundCase
 from backend.app.execution.service import runs as runs_service
 from backend.app.user.model import AccountPermission
+from backend.app.user.service import accounts
 from tests.support.console_accounts import API, assert_contract_error
 from tests.support.console_actions import cancel_run, clean_up_run
 from tests.support.console_execution import (
@@ -271,19 +272,28 @@ async def test_each_state_reads_as_the_round_screen_says_it(
 
 
 async def test_a_finalized_round_keeps_what_each_run_froze(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Show a finalized round's run with the TC revision and Tool names of its snapshot after both were edited."""
+    """Show a finalized round's run as it was accepted after its TC, Tool and profile were edited."""
     world = await queued_world(person, project)
     [tc] = world.cases
     before = (await _history(person, project, tc))['items']
     assert [(item['tcRevision'], item['tools']) for item in before] == [
         (1, [{'toolId': str(world.tool_id), 'name': 'mail', 'revision': 1}])
     ]
+    # The run is still waiting, and asks for the model the run screen names.
+    [run] = before
+    path = f'{project}/execution-view'
+    shown = await _get(person, path, screen='S7', roundId=world.round_id, runId=run['attempt']['runId'])
+    assert run['attempt']['status'] == 'waiting'
+    assert run['requestedModel'] == shown.json()['detail']['profiles']['tc']['requestedModel'] == 'mock-exec'
 
     async with isolated_db.begin() as db:
         edited = tools.ToolContent('inbox', 'Read mail', True, 'Open it.')
         await tools.update_tool(db, project, world.tool_id, edited, expected_revision=1, actor_id=person.owner_id)
         content = test_cases.CaseContent('Renamed', '', False, (test_cases.Step('Only', ''),), (world.tool_id,))
         await test_cases.update_case(db, project, tc, content, expected_revision=1, actor_id=person.owner_id)
+        await accounts.update_profile(
+            db, person.owner_id, world.profiles['C'], provider='claude', model='mock-other', effort='low'
+        )
     await finalize_rounds(person)
 
     assert (await _history(person, project, tc))['items'] == before

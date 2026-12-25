@@ -1,5 +1,6 @@
 import asyncio
 
+from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
 
 from boto3.session import Session
@@ -37,12 +38,18 @@ def evidence_failure_reason(
     return 'unreadable'
 
 
+@lru_cache(maxsize=1)
+def _session() -> Session:
+    # A session keeps the S3 service model it loaded, over 10 MB, so the clients of one process share it.
+    return Session()
+
+
 def _create_client(config: Settings, *, read_timeout: int) -> S3Client | None:
     # Supply explicit credentials so startup never probes a local credential chain or instance metadata.
     key, secret = config.S3_ACCESS_KEY_ID, config.S3_SECRET_ACCESS_KEY
     if not key or not secret:
         return None
-    return Session().client(
+    return _session().client(
         's3',
         endpoint_url=config.S3_ENDPOINT_URL,
         region_name=config.S3_REGION,

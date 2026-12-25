@@ -101,6 +101,7 @@ async def read_history(
             round_name=entry.round_name,
             tc_revision=entry.tc_revision,
             tools=[schema.HistoryTool.model_validate(tool, from_attributes=True) for tool in entry.tools],
+            requested_model=entry.requested_model,
             requested_at=entry.queued_at,
             ended_at=entry.ended_at,
             attempt=attempts[entry.run_id],
