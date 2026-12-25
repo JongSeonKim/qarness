@@ -324,7 +324,6 @@ export function ProfileEditor({
       setDraft({ values: sent, base: { ...target, revision: saved.revision, values: sent } })
       await reread()
       if (stale()) return
-      toast('저장했습니다.')
       if (!mounted.current) return
       onSaved(saved.profileId)
       status.current?.focus()

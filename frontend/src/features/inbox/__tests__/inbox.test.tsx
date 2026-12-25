@@ -244,16 +244,20 @@ test('항목이 없어졌으면 상세를 닫고 다시 읽은 뒤 알린다', a
   expect(pageTitle()).toHaveFocus()
 })
 
-test('바꾸지 못하면 알리고 상세와 초점을 그대로 둔다', async () => {
-  const state = serve([item(1)])
-  const { input } = show('/inbox')
+test.each([
+  ['inbox', '미루기', '미루지 못했습니다. 다시 시도하세요.'],
+  ['inbox', '완료', '완료하지 못했습니다. 다시 시도하세요.'],
+  ['snoozed', '미룸 해제', '미룸을 해제하지 못했습니다. 다시 시도하세요.'],
+] as const)('%s 탭의 「%s」가 실패하면 그 동작으로 알리고 상세와 초점을 그대로 둔다', async (tab, name, message) => {
+  const state = serve([item(1, { tab, grade: 'info' })])
+  const { input } = show(tab === 'inbox' ? '/inbox' : `/inbox?tab=${tab}`)
   await input.click(await row('검사 1'))
   state.answer = 500
-  const button = await screen.findByRole('button', { name: '미루기' })
+  const button = await screen.findByRole('button', { name })
   await input.click(button)
-  expect(await screen.findByText('요청하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  expect(await screen.findByText(message)).toBeVisible()
   expect(button).toHaveFocus()
-  expect(await detail('실행이 중단됐습니다')).toBeVisible()
+  expect(screen.getByRole('heading', { level: 2 })).toBeVisible()
 })
 
 test('「더 보기」가 실패하면 받은 행을 두고, 다시 시도하면 새로 온 첫 행에 초점을 둔다', async () => {
@@ -360,13 +364,78 @@ test.each(['resolved', 404] as const)(
 
     state.answer = 500
     await input.click(undoButtons()[0]!)
-    expect(await screen.findByText('요청하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+    expect(await screen.findByText('되돌리지 못했습니다. 다시 시도하세요.')).toBeVisible()
     await waitFor(() => expect(undoButtons()).toHaveLength(1))
 
     state.answer = answer
     await input.click(undoButtons()[0]!)
     await waitFor(() => expect(undoButtons()).toHaveLength(0))
     expect(state.changes.at(-1)).toEqual([item(2).itemId, { snoozed: false }])
+  },
+)
+
+test('키보드로 누른 되돌리기가 실패하면 다시 보인 「되돌리기」에 초점이 남는다', async () => {
+  const state = serve([item(1), item(2)])
+  const { input } = show('/inbox')
+  await snooze(input, '검사 1')
+  state.answer = 500
+  const first = await screen.findByRole('button', { name: '되돌리기' })
+  first.focus()
+  await input.keyboard('{Enter}')
+  expect(await screen.findByText('되돌리지 못했습니다. 다시 시도하세요.')).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('button', { name: '되돌리기' })).toHaveFocus())
+})
+
+/** 되돌리기의 답을 붙잡아 둔다. 돌려받은 함수를 부르면 답한다. */
+function holdUndo() {
+  let release: (() => void) | undefined
+  const held = new Promise<void>((resolve) => (release = resolve))
+  server.use(
+    http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), async () => {
+      await held
+      return HttpResponse.json(item(1))
+    }),
+  )
+  return () => release!()
+}
+
+async function pressUndo(input: ReturnType<typeof show>['input']) {
+  const undo = await screen.findByRole('button', { name: '되돌리기' })
+  undo.focus()
+  await input.keyboard('{Enter}')
+}
+
+test.each([
+  ['다른 탭으로 옮겼으면', () => tab(/미룬 일/)],
+  ['다른 항목을 열었으면', () => row('검사 2')],
+])('되돌리기의 답을 기다리는 동안 %s 초점을 가져오지 않는다', async (_, find) => {
+  serve([item(1), item(2)])
+  const { input } = show('/inbox')
+  await snooze(input, '검사 1')
+  const answer = holdUndo()
+  await pressUndo(input)
+  await input.click(await find())
+  const target = document.activeElement
+
+  answer()
+  await waitFor(() => expect(undoButtons()).toHaveLength(0))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(target).toHaveFocus()
+})
+
+test.each(['resolved', 404] as const)(
+  '키보드로 누른 되돌리기의 답이 %s면 사라진 버튼 대신 화면 제목에 초점을 둔다',
+  async (answer) => {
+    const state = serve([item(1), item(2)])
+    const { input } = show('/inbox')
+    await snooze(input, '검사 1')
+    state.answer = answer
+    // 토스트에 들어오기 전 자리가 제목이 아니어야 토스트가 되돌린 초점과 구분된다.
+    const before = await row('검사 2')
+    before.focus()
+    await pressUndo(input)
+    await waitFor(() => expect(undoButtons()).toHaveLength(0))
+    await waitFor(() => expect(pageTitle()).toHaveFocus())
   },
 )
 
@@ -398,7 +467,7 @@ test.each([
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
   expect(screen.queryByText(/검사 1/)).not.toBeInTheDocument()
   expect(badge()).not.toBeInTheDocument()
-  expect(screen.queryByText('요청하지 못했습니다. 다시 시도하세요.')).not.toBeInTheDocument()
+  expect(screen.queryByText('미루지 못했습니다. 다시 시도하세요.')).not.toBeInTheDocument()
   expect(screen.queryByText('더 이상 볼 수 없는 항목입니다.')).not.toBeInTheDocument()
 })
 
