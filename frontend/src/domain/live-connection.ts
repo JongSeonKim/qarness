@@ -51,7 +51,8 @@ function matches(query: Query, user: string, change: StreamChange) {
   const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
   if (owner !== user) return false
   if (change.scope === 'self') {
-    return kind === 'daemon-environment' && (change.type.startsWith('daemon.') || change.type === 'workload.changed')
+    // `workload.changed`를 보이는 목록은 아직 없다.
+    return kind === 'daemon-environment' && change.type.startsWith('daemon.')
   }
   const { type, entityId, projectId } = change
   if (kind !== 'rounds' || third !== projectId) return false
