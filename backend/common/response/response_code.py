@@ -1,5 +1,3 @@
-import dataclasses
-
 from enum import Enum
 
 
@@ -20,20 +18,8 @@ class CustomCodeBase(Enum):
 class CustomResponseCode(CustomCodeBase):
     """Custom response status code"""
 
-    HTTP_200 = (200, 'Request success')
     HTTP_400 = (400, 'Request error')
     HTTP_500 = (500, 'Internal server error')
-
-
-@dataclasses.dataclass
-class CustomResponse:
-    """
-    Provide open-ended response status codes, rather than enumerations,
-    which may be useful if you want to customize response information
-    """
-
-    code: int
-    msg: str
 
 
 class StandardResponseCode:

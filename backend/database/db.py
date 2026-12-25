@@ -73,14 +73,6 @@ type SessionFactory = async_sessionmaker[AsyncSession]
 CurrentSessionFactory = Annotated[SessionFactory, Depends(get_session_factory)]
 
 
-async def get_db() -> AsyncGenerator[AsyncSession]:
-    async with async_db_session() as session:
-        yield session
-
-
-CurrentSession = Annotated[AsyncSession, Depends(get_db)]
-
-
 async def begin_read_snapshot(session: AsyncSession) -> None:
     await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
 
@@ -115,13 +107,14 @@ async def get_read_db(sessions: CurrentSessionFactory) -> AsyncGenerator[AsyncSe
 CurrentReadSession = Annotated[AsyncSession, Depends(get_read_db, scope='function')]
 
 
-async def get_db_transaction(db: CurrentSession) -> AsyncGenerator[AsyncSession]:
-    """Finish the request's writes before the response is sent.
+@asynccontextmanager
+async def session_transaction(db: AsyncSession) -> AsyncGenerator[AsyncSession]:
+    """Commit the block's writes, or roll them back when it raises, before the caller goes on.
 
     A commit that has started runs to its end even when the request is cancelled meanwhile, and the
     cancellation propagates afterwards. Side effects registered with ``undo_if_rolled_back`` follow the commit's
     outcome: kept when it committed, undone when PostgreSQL refused it, and kept when the outcome is unknown,
-    such as when the connection was lost under the COMMIT. The request fails in the last two cases.
+    such as when the connection was lost under the COMMIT. The block raises in the last two cases.
     """
     try:
         yield db
@@ -129,11 +122,6 @@ async def get_db_transaction(db: CurrentSession) -> AsyncGenerator[AsyncSession]
     except BaseException:
         await db.rollback()
         raise
-
-
-# The same unit of work for a caller that answers after its writes fail, such as a page that draws its form again
-# with the error: the writes are rolled back when the block raises, before the caller reads again.
-session_transaction = asynccontextmanager(get_db_transaction)
 
 
 async def _commit(db: AsyncSession) -> None:
@@ -154,5 +142,3 @@ async def _commit(db: AsyncSession) -> None:
 SQLALCHEMY_DATABASE_URL = create_database_url(unittest=os.environ.get('TEST_ENV') == 'true')
 async_engine = create_database_async_engine(SQLALCHEMY_DATABASE_URL)
 async_db_session = create_database_async_session(async_engine)
-
-CurrentSessionTransaction = Annotated[AsyncSession, Depends(get_db_transaction, scope='function')]
