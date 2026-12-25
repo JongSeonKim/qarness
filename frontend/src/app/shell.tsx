@@ -54,6 +54,7 @@ import {
   SidebarMenuItem,
   SidebarMenuLabel,
   SidebarProvider,
+  SidebarTooltip,
   SidebarTopSlot,
   SidebarTrigger,
 } from '@/ui/sidebar'
@@ -240,8 +241,7 @@ function ProjectSwitcher({
   return (
     <DropdownMenu>
       {compact && project ? (
-        <Tooltip disableHoverableContent>
-          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+        <SidebarTooltip trigger={trigger}>
           <TooltipContent
             side="right"
             align="center"
@@ -250,7 +250,7 @@ function ProjectSwitcher({
           >
             <span className="min-w-0 break-words">{project.name}</span>
           </TooltipContent>
-        </Tooltip>
+        </SidebarTooltip>
       ) : (
         trigger
       )}
