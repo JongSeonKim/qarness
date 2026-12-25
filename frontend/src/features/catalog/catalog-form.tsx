@@ -22,8 +22,9 @@ import {
   DialogTitle,
 } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
-import { revealInMain, useMainStickyHeading } from '@/ui/main-scroll'
+import { revealInMain } from '@/ui/main-scroll'
 import { useSaveShortcut } from '@/ui/save-shortcut'
+import { StickyFormHeader } from '@/ui/sticky-form-header'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
@@ -277,28 +278,22 @@ export function CatalogEditHeading({
   title,
   actions,
   sticky = false,
-  ref,
 }: {
   title: string
   actions?: ReactNode
   sticky?: boolean
-  ref?: Ref<HTMLElement>
 }) {
   if (sticky)
     return (
-      // `main`의 여백 안에서도 위·옆으로 본문이 비치지 않게 그 가장자리까지 줄을 채운다.
-      <header
-        ref={ref}
-        className="bg-background sticky -top-6 z-10 -mx-6 flex min-w-0 flex-nowrap items-center gap-2 border-b px-6 py-2"
-      >
+      <StickyFormHeader className="flex flex-nowrap items-center gap-2 py-2">
         <h1 className="min-w-0 flex-1 truncate" title={title}>
           {title}
         </h1>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
-      </header>
+      </StickyFormHeader>
     )
   return (
-    <header ref={ref} className="flex flex-wrap items-center justify-between gap-3">
+    <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="min-w-0 flex-1 basis-[12rem] [overflow-wrap:anywhere]">{title}</h1>
       {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
     </header>
@@ -355,7 +350,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const client = useQueryClient()
   const navigate = useNavigate()
   const formRef = useRef<HTMLFormElement>(null)
-  const headingRef = useRef<HTMLElement>(null)
   const compareButton = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -524,7 +518,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const error = actionError ?? loadError
   const blocked = pending || saveDisabled || !!conflict
   const handleSaveShortcut = useSaveShortcut(blocked || withheld)
-  useMainStickyHeading(headingRef)
 
   return (
     <>
@@ -536,7 +529,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
         onKeyDown={handleSaveShortcut}
       >
         <CatalogEditHeading
-          ref={headingRef}
           sticky
           title={title}
           actions={

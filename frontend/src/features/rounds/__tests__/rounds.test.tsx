@@ -134,6 +134,19 @@ test('분류와 검색으로 가린 선택을 유지하고 바뀐 기본 SUT를 
   )
 })
 
+test('회차를 만들 때 첫 오류 칸으로 초점을 옮긴다', async () => {
+  server.use(http.get(path + '/round-options', () => HttpResponse.json({ ...data, sutUrls: null })))
+  const { input } = show('/rounds/new')
+  const version = await screen.findByLabelText('SUT 버전')
+  await input.click(submit())
+  expect(version).toHaveFocus()
+  expect(version).toHaveAccessibleDescription('버전을 입력하세요.')
+
+  await input.type(version, 'v1')
+  await input.click(submit())
+  expect(screen.getByRole('textbox', { name: 'SUT 이름' })).toHaveFocus()
+})
+
 test('회차 만들기의 TC 고르기 행은 TC 키와 이름을 한 줄에 둔다', async () => {
   server.use(
     views(),
