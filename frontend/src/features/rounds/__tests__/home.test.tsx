@@ -8,6 +8,7 @@ import type { ExecutionView, InboxItem, InboxSummary, RoundView } from '@/api/sc
 import { endpoint, project, setupCatalogServer, show } from '@/test/catalog-page'
 import { connectedEnvironment } from '@/test/environment'
 import { streamPosition } from '@/test/event-source'
+import { holdResponse } from '@/test/hold-response'
 import { runRound } from '@/test/runs'
 
 const server = setupCatalogServer()
@@ -77,6 +78,33 @@ test('체크리스트를 보이는 동안 첫 회차가 생기면 다음에 홈�
   await input.click(await screen.findByRole('link', { name: '홈' }))
   expect(await card('내 처리할 일 0건')).toBeVisible()
   expect(screen.queryByRole('heading', { name: '시작 체크리스트' })).not.toBeInTheDocument()
+})
+
+test('홈에 돌아와 다시 읽는 동안에는 읽어 둔 값으로 체크리스트를 보이지 않는다', async () => {
+  const answer = holdResponse()
+  let created: RoundView[] = []
+  ready(
+    () => ({}),
+    () => created,
+  )
+  const { input, router } = show('/')
+  await screen.findByRole('heading', { name: '시작 체크리스트' })
+  // 회차 목록을 읽지 않는 화면이라, 돌아올 때까지 앞서 읽은 빈 목록이 남는다.
+  await input.click(screen.getByRole('link', { name: 'Tool' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
+
+  created = [round(12)]
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/execution-view`), async () => {
+      await answer.pending
+    }),
+  )
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  expect(await screen.findByText('시작 상태를 확인하는 중')).toBeVisible()
+  expect(screen.queryByRole('heading', { name: '시작 체크리스트' })).not.toBeInTheDocument()
+
+  answer.release()
+  expect(await card('내 처리할 일 0건')).toBeVisible()
 })
 
 test.each([
