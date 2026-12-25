@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 from backend.app.execution.crud import dispatch as dispatch_crud
+from backend.app.execution.crud import queue_changes as queue_changes_crud
 from backend.app.execution.domain import dispatch as rules
 from backend.app.execution.domain.dispatch import shown_wait_reason as shown_wait_reason
 from backend.app.execution.model import dispatch as dispatch_model
@@ -227,6 +228,18 @@ async def _assign(db: AsyncSession, owner_id: UUID, device: Device, job: _Candid
     await dispatch_crud.set_job(db, job.job_id, state='assigned', wait_reason=None)
     await dispatch_crud.save_turn(db, owner_id, job.role)
     return Offer(job.job_id, job.run_id, no, await dispatch_crud.job_spec(db, job.job_id))
+
+
+async def owners_to_wake(db: AsyncSession) -> list[UUID]:
+    """The owners whose queue this transaction changed and who have a TC run waiting, to be told after it commits.
+
+    That is work queued, a waiting run removed, a slot freed, or a retry opened. An owner is returned once, so call
+    this when the transaction has made its changes.
+    """
+    changed = queue_changes_crud.take(db)
+    if not changed:
+        return []
+    return list(await dispatch_crud.owners_with_queued(db, changed, roles=('tc',)))
 
 
 async def unstarted_rounds(db: AsyncSession, owner_id: UUID) -> set[UUID]:

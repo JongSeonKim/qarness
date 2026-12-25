@@ -4,55 +4,34 @@ from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
+from backend.app.execution.crud import queue_changes
 from backend.app.execution.model.dispatch import Assignment, DispatchTurn, Occupancy
 from backend.app.execution.model.rounds import Round, RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, Snapshot
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from datetime import datetime
     from uuid import UUID
 
-    from sqlalchemy import Row
+    from sqlalchemy import Row, Select
 
     from backend.database import AsyncSession
 
 # Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
 
 
-async def queued(
-    db: AsyncSession, owner_id: UUID, *, roles: Sequence[str], projects: Sequence[UUID] | None
-) -> Sequence[Row[UUID, str, int, str | None, UUID, UUID, UUID, bool, dict[str, object] | None, bool]]:
-    """The owner's work that may be given out now, in queue order.
+def _givable[S: Select](query: S, roles: Sequence[str]) -> S:
+    """Narrow a select of jobs to the work that may be given out now, whoever owns it.
 
-    Work of a finished round, of a round whose targets need a test account, or outside ``projects`` is no candidate.
+    Work of a finished round or of a round whose targets need a test account is no candidate.
     """
-    earlier = aliased(Run)
-    cleanup_held = exists(
-        select(Closure.run_id)
-        .join(earlier, earlier.id == Closure.run_id)
-        .where(earlier.case_id == Run.case_id, Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
-    ).correlate(Run)
-    query = (
-        select(
-            Job.id,
-            Job.role,
-            Job.queue_no,
-            Job.wait_reason,
-            Run.id.label('run_id'),
-            Round.id.label('round_id'),
-            Round.project_id,
-            Snapshot.exclusive_run,
-            RunProfile.snapshot.label('profile'),
-            cleanup_held.label('cleanup_held'),
-        )
+    return (
+        query
         .join(Run, Run.id == Job.run_id)
-        .join(Snapshot, Snapshot.id == Run.snapshot_id)
         .join(RoundCase, RoundCase.id == Run.case_id)
         .join(Round, Round.id == RoundCase.round_id)
-        .outerjoin(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == Job.role))
         .where(
-            Job.owner_id == owner_id,
             Job.state == 'queued',
             Job.role.in_(roles),
             # A review follows a run that has already ended.
@@ -60,11 +39,47 @@ async def queued(
             Round.status == 'in_progress',
             Round.account_snapshot_ref == {},
         )
+    )
+
+
+async def queued(
+    db: AsyncSession, owner_id: UUID, *, roles: Sequence[str], projects: Sequence[UUID] | None
+) -> Sequence[Row[UUID, str, int, str | None, UUID, UUID, UUID, bool, dict[str, object] | None, bool]]:
+    """The owner's work that may be given out now, in queue order; work outside ``projects`` is left out."""
+    earlier = aliased(Run)
+    cleanup_held = exists(
+        select(Closure.run_id)
+        .join(earlier, earlier.id == Closure.run_id)
+        .where(earlier.case_id == Run.case_id, Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
+    ).correlate(Run)
+    columns = select(
+        Job.id,
+        Job.role,
+        Job.queue_no,
+        Job.wait_reason,
+        Run.id.label('run_id'),
+        Round.id.label('round_id'),
+        Round.project_id,
+        Snapshot.exclusive_run,
+        RunProfile.snapshot.label('profile'),
+        cleanup_held.label('cleanup_held'),
+    ).select_from(Job)
+    query = (
+        _givable(columns, roles)
+        .join(Snapshot, Snapshot.id == Run.snapshot_id)
+        .outerjoin(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == Job.role))
+        .where(Job.owner_id == owner_id)
         .order_by(Job.queue_no)
     )
     if projects is not None:
         query = query.where(Round.project_id.in_(projects))
     return (await db.execute(query)).all()
+
+
+async def owners_with_queued(db: AsyncSession, owner_ids: Collection[UUID], *, roles: Sequence[str]) -> Sequence[UUID]:
+    """Which of these owners have work that may be given out now, in one query."""
+    query = _givable(select(Job.owner_id).select_from(Job), roles).where(Job.owner_id.in_(owner_ids)).distinct()
+    return (await db.scalars(query.order_by(Job.owner_id))).all()
 
 
 async def lock_rounds(db: AsyncSession, round_ids: Sequence[UUID]) -> None:
@@ -195,8 +210,11 @@ async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetim
 
 async def release_occupancy(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
     # A slot freed earlier, when the run ended before its offer was closed, keeps that time.
-    await db.execute(
+    owner_id = await db.scalar(
         update(Occupancy)
         .where(Occupancy.job_id == job_id, Occupancy.assignment_no == no, Occupancy.released_at.is_(None))
         .values(released_at=now)
+        .returning(Occupancy.owner_id)
     )
+    if owner_id is not None:
+        queue_changes.note(db, owner_id)

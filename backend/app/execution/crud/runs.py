@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, func, or_, select
 
+from backend.app.execution.crud import queue_changes
 from backend.app.execution.domain.results import FILES_PENDING
 from backend.app.execution.domain.runs import OPEN_STATUSES
 from backend.app.execution.model.dispatch import Assignment, Launch
@@ -55,6 +56,7 @@ async def insert_run(db: AsyncSession, run: Run, steps: list[RunStep], profiles:
     db.add_all(profiles)
     db.add(job)
     await db.flush()
+    queue_changes.note(db, job.owner_id)
 
 
 async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) -> Sequence[Row]:

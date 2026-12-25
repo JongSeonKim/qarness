@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 
 from backend.app.user.model import (
     DaemonObservation,
@@ -157,6 +158,31 @@ async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonReg
             .order_by(DaemonRegistration.epoch.desc())
         )
     )
+
+
+async def list_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row[UUID, int, str]]:
+    """The owner, generation and session of each owner's current PC whose session negotiated wake notices.
+
+    Current is the latest registration, unless it has been retired.
+    """
+    latest = (
+        select(DaemonRegistration.owner_id, DaemonRegistration.epoch, DaemonRegistration.retired_at)
+        .where(DaemonRegistration.owner_id.in_(owner_ids))
+        .ext(distinct_on(DaemonRegistration.owner_id))
+        .order_by(DaemonRegistration.owner_id, DaemonRegistration.epoch.desc())
+        .subquery()
+    )
+    return (
+        await db.execute(
+            select(latest.c.owner_id, latest.c.epoch, DaemonSession.session_id)
+            .join(
+                DaemonSession,
+                and_(DaemonSession.owner_id == latest.c.owner_id, DaemonSession.epoch == latest.c.epoch),
+            )
+            .where(latest.c.retired_at.is_(None), DaemonSession.capabilities.contains(['wake']))
+            .order_by(latest.c.owner_id)
+        )
+    ).all()
 
 
 async def list_links(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row]:

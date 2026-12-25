@@ -11,11 +11,16 @@ if TYPE_CHECKING:
     from tests.support.daemon_person import Person
 
 
-async def connect_pc_socket(app: FastAPI, person: Person) -> WebSocketClient:
-    """Open the PC's WebSocket, say hello and give the person the new session."""
+async def connect_pc_socket(app: FastAPI, person: Person, *, wake: bool = False) -> WebSocketClient:
+    """Open the PC's WebSocket, say hello and give the person the new session.
+
+    ``wake`` negotiates being told of new work.
+    """
     socket = await WebSocketClient.connect(app, headers={'Authorization': f'Bearer {person.token}'})
     assert isinstance(socket, WebSocketClient), socket
     hello = example_step('registration-browser.json', 'hello')['request']['body']
+    if wake:
+        hello = hello | {'capabilities': [*hello['capabilities'], 'wake']}
     answer = await socket.request(
         request_payload(
             op='session.hello',

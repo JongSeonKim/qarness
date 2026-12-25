@@ -1,0 +1,20 @@
+# qarness-bmad a8767f1 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+
+# PC 깨우기. [사건, 소유자에게 대기 작업이 있음, WebSocket이 열림, wake를 협상함, 보냄]
+wake:
+  - [job_queued, true, true, true, true]
+  - [waiting_job_removed, true, true, true, true]  # 앞을 막던 단독 실행의 대기를 취소했다.
+  - [waiting_job_removed, false, true, true, false]
+  - [occupancy_released, true, true, true, true]
+  - [occupancy_released, false, true, true, false]
+  - [same_case_retry_opened, true, true, true, true]
+  - [job_queued, true, false, true, false]  # HTTPS로 5초마다 묻는 PC다.
+  - [job_queued, true, true, false, false]
+  - [tasks.claim, true, true, true, false]
+  - [profile_saved, true, true, true, false]
+# [신호가 생긴 시각(ms), 보낸 시각(ms)]
+wake_merge:
+  - [[0], [0]]
+  - [[0, 100, 900], [0, 1000]]
+  - [[0, 1500], [0, 1500]]
+  - [[0, 200, 1000, 1100, 5000], [0, 1000, 2000, 5000]]

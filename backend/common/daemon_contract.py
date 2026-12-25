@@ -14,7 +14,7 @@ OFFLINE_AFTER_SECONDS = 90
 READINESS_MAX_AGE_SECONDS = 60
 VIEW_SWEEP_INTERVAL_SECONDS = 5
 SUPPORTED_PROTOCOL_VERSION = 1
-SERVER_CAPABILITIES = ('exec', 'artifacts')
+SERVER_CAPABILITIES = ('exec', 'artifacts', 'wake')
 # Evidence files and their temporary upload space, from the PC control contract.
 ARTIFACT_MAX_BYTES = 10_485_760
 UPLOAD_TEMP_MAX_CONCURRENT = 4

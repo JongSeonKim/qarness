@@ -66,6 +66,7 @@ async def revoke_device(
         command.body,
         request_id,
         review_dispatch_enabled=request.app.state.review_dispatch_enabled,
+        wake=request.app.state.control_connections.wake,
     )
 
 

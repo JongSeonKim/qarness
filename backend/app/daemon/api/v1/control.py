@@ -50,6 +50,7 @@ async def control_http(
         uploads=request.app.state.evidence_uploads,
         upload_client=request.app.state.evidence_upload_client,
         bucket=request.app.state.evidence_bucket,
+        wake=request.app.state.control_connections.wake,
     )
     if isinstance(outcome, ControlReply):
         return MsgSpecJSONResponse(outcome.payload, status_code=200)
@@ -130,9 +131,7 @@ async def _serve_frames(
         text = message.get('text')
         if text is None:
             continue
-        if await _consume_cancel_response(
-            factory, token=token, connections=connections, connection=connection, text=text
-        ):
+        if await _consume_response(factory, token=token, connections=connections, connection=connection, text=text):
             continue
         outcome = await control_service.handle_message(
             factory,
@@ -145,6 +144,7 @@ async def _serve_frames(
             uploads=websocket.app.state.evidence_uploads,
             upload_client=websocket.app.state.evidence_upload_client,
             bucket=websocket.app.state.evidence_bucket,
+            wake=connections.wake,
         )
         if isinstance(outcome, ControlReply):
             # Remember the session before answering: the peer may already be closing.
@@ -161,7 +161,7 @@ async def _serve_frames(
             return None
 
 
-async def _consume_cancel_response(
+async def _consume_response(
     factory: SessionFactory,
     *,
     token: str | None,
@@ -169,11 +169,17 @@ async def _consume_cancel_response(
     connection: ControlConnection,
     text: str,
 ) -> bool:
+    """Take the PC's answer to what the server sent on its own, which gets no reply."""
     try:
         frame = json.loads(text)
     except ValueError, RecursionError:
         return False
-    if not isinstance(frame, dict) or frame.get('op') != 'tasks.cancel' or 'ok' not in frame:
+    if not isinstance(frame, dict) or 'ok' not in frame:
+        return False
+    # A lost or refused wake notice changes nothing: the PC claims on its own period.
+    if frame.get('op') == 'tasks.wake':
+        return True
+    if frame.get('op') != 'tasks.cancel':
         return False
     notice = connections.take_cancel_response(connection, frame)
     if notice is not None:

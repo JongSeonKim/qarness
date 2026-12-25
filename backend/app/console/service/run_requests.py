@@ -21,7 +21,7 @@ from backend.app.console.schema.rounds import (
     StoredBatch,
 )
 from backend.app.console.schema.runs import ProfileSnapshot, RunProfiles
-from backend.app.console.service import environment, project_access
+from backend.app.console.service import environment, project_access, task_wake
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import replay
 from backend.app.user.service import accounts, sessions
@@ -68,6 +68,7 @@ async def submit(
     key: str,
     *,
     operation: str,
+    wake: task_wake.Wake,
 ) -> BatchResult:
     """Record the request, then settle every pending item. A resend settles only what is still pending.
 
@@ -81,7 +82,7 @@ async def submit(
             items.append(item)
             continue
         try:
-            items.append(await _settle(factory, identity, round_id, recorded, item, sent[item.item_key]))
+            items.append(await _settle(factory, identity, round_id, recorded, item, sent[item.item_key], wake=wake))
         except ContractFailureError:
             # The requester lost the session or the access; that answers the whole request.
             raise
@@ -213,6 +214,8 @@ async def _settle(
     recorded: _Recorded,
     item: replay.Item,
     sent: BatchItem,
+    *,
+    wake: task_wake.Wake,
 ) -> replay.Item:
     owner = identity.account_id
     async with request_transaction(factory) as db:
@@ -232,7 +235,10 @@ async def _settle(
             await rounds.update_round(db, project_id, row, owner, now)
             await replay.finish_item(db, item.item_id, accepted.result)
             await changes_crud.record_run_added(db, project_id, round_id, row.version + 1, accepted.run_id, now)
-        return await replay.read_item(db, item.item_id)
+        settled = await replay.read_item(db, item.item_id)
+        woken = await task_wake.targets(db)
+    wake(woken)
+    return settled
 
 
 def _refusal(code: str) -> dict[str, object]:

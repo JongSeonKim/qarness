@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
@@ -11,8 +11,7 @@ from sqlalchemy import select
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
-from backend.app.user.model import AccountProject
-from backend.app.user.service import accounts, add_human
+from backend.app.user.service import add_human
 from backend.common.daemon_contract import OFFLINE_AFTER_SECONDS
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
 from tests.support.console_actions import assignment_closers, clean_up_run, detail
@@ -26,11 +25,12 @@ from tests.support.console_execution import (
     disable_account,
     disconnect_pc,
     job_rows,
+    other_member,
     owner_of,
     queued_world,
     replace_pc,
+    request_new_attempt,
     send_control,
-    set_builtin,
 )
 from tests.support.console_execution import (
     person as person,
@@ -39,7 +39,7 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import ACTIONS
-from tests.support.daemon_person import Person, iso, with_pc
+from tests.support.daemon_person import Person, iso
 from tests.support.evidence_uploads import (
     begin_upload,
     declared_files,
@@ -69,7 +69,6 @@ from tests.support.project_locks import ordered_behind_row_lock
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-    from tests.support.console_execution import World
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
@@ -321,31 +320,6 @@ async def test_a_retry_opens_with_the_first_commit_that_shows_the_run_over(
     assert await _retry_open(isolated_db) is opens
 
 
-async def _other_person(person: Person, project: UUID, isolated_db: Factory) -> tuple[Person, dict[str, Any]]:
-    """Another member with a connected PC, and the profiles their run request shows."""
-    async with isolated_db.begin() as db:
-        other_id = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
-        db.add(AccountProject(account_id=other_id, project_id=project))
-    other = await with_pc(person.client, isolated_db, other_id, person.clock, token='other-token')
-    await other.connect()
-    async with isolated_db.begin() as db:
-        profile_id = await set_builtin(db, other_id, 'tc_default', 'C')
-        profile = await accounts.find_profile(db, other_id, profile_id)
-        assert profile is not None
-    return other, {'tc': {'profileId': str(profile_id), 'revision': profile.revision}, 'review': None}
-
-
-async def _new_attempt(world: World, headers: dict[str, str], seen: dict[str, Any]) -> str:
-    response = await world.person.client.post(
-        f'{API}/rounds/{world.round_id}/runs',
-        json={'expectedProfiles': seen, 'items': [world.item(0, expected=1)]},
-        headers=headers | {'Idempotency-Key': str(uuid4())},
-    )
-    [item] = response.json()['items']
-    assert item['state'] == 'accepted', response.text
-    return item['runId']
-
-
 async def _replaced_pc(person: Person) -> Person:
     """Exchange a replacement PC for the person's and connect it."""
     owner = owner_of(person)
@@ -368,8 +342,8 @@ async def test_a_new_attempt_waits_until_the_cleaned_run_is_over(
     await person.report(_claude_slots(1))
     requester, seen = person, world.seen()
     if events == ['requested_by_other_person']:
-        requester, seen = await _other_person(person, project, isolated_db)
-    run_id = await _new_attempt(world, requester.headers, seen)
+        requester, seen = await other_member(person, project, isolated_db)
+    run_id = await request_new_attempt(world, requester.headers, seen)
     claimer = requester
 
     if events == ['capacity_observed_before_cleanup']:
@@ -403,7 +377,7 @@ async def test_other_cases_do_not_wait_for_a_cleaned_run(person: Person, project
     _silent(person)
     await _cleaned(person, given)
     await person.report(_claude_slots(1))
-    await _new_attempt(world, person.headers, world.seen())
+    await request_new_attempt(world, person.headers, world.seen())
 
     [offered] = await claim_work(person)
 
