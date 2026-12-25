@@ -27,6 +27,8 @@
   --color-success-border: var(--success-border);
   --color-success-foreground: var(--success-foreground);
   --color-info: var(--info);
+  --color-info-border: var(--info-border);
+  --color-info-foreground: var(--info-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -87,6 +89,8 @@
   --success-dot: #16a34a;
   /* 다른 곳에서 바뀐 값을 잠깐 강조하는 바탕이다. */
   --info: #eff6ff;
+  --info-border: #bfdbfe;
+  --info-foreground: #1d4ed8;
   --accent: oklch(0.967 0.001 286.375);
   --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);

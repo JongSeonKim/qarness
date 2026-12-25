@@ -29,9 +29,17 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { environmentChanged, roundChanged, signal, streamPosition, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
-import { builtinProfile as builtin, runAttempt as attempt, runDetail, runRound, runTc as tc } from '@/test/runs'
+import {
+  builtinProfile as builtin,
+  chooseTableView,
+  runAttempt as attempt,
+  runDetail,
+  runRound,
+  runTc as tc,
+} from '@/test/runs'
 
 const server = setupCatalogServer()
+beforeEach(chooseTableView)
 const path = endpoint('/projects/' + project.id)
 
 afterEach(() => {

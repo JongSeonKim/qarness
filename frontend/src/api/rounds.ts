@@ -19,6 +19,7 @@ import type {
   RoundCreate,
   RoundCreated,
   RoundOptions,
+  RoundPhase,
   RoundView,
   RunDetail,
   RunHistory,
@@ -73,17 +74,14 @@ export function options(user: string, project: string) {
     refetchOnWindowFocus: false,
   })
 }
-function list(project: string, q: string, signal: AbortSignal) {
-  return read<ExecutionView>(
-    project,
-    'execution-view?screen=S4' + (q ? '&search=' + encodeURIComponent(q) : ''),
-    signal,
-  )
+function list(project: string, q: string, signal: AbortSignal, filter?: RoundPhase) {
+  const query = (q ? '&search=' + encodeURIComponent(q) : '') + (filter ? '&filter=' + filter : '')
+  return read<ExecutionView>(project, 'execution-view?screen=S4' + query, signal)
 }
-export function roundList(user: string, project: string, q: string) {
+export function roundList(user: string, project: string, q: string, filter?: RoundPhase) {
   return queryOptions({
-    queryKey: [...roundKey(user, project), 'list', q],
-    queryFn: withAccessBlocked(discardingOnDenial(user, project, ({ signal }) => list(project, q, signal))),
+    queryKey: [...roundKey(user, project), 'list', q, ...(filter ? [filter] : [])],
+    queryFn: withAccessBlocked(discardingOnDenial(user, project, ({ signal }) => list(project, q, signal, filter))),
     retry: false,
     refetchOnWindowFocus: false,
   })

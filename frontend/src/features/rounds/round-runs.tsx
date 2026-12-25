@@ -1,4 +1,4 @@
-// S6의 회차 머리, 선택 도구줄, 접수 안내, TC 표와 실행 상세(S7)를 둔다.
+// S6의 회차 머리, 요약, 선택 도구줄, 접수 안내, 격자·표와 실행 상세(S7)를 둔다.
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
@@ -24,18 +24,31 @@ import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
+import { cellSelector, focusCell } from './grid-cell'
 import { MyProfileField } from './my-profile'
+import { RoundSummaryLines } from './round-summary'
+import { type RoundViewMode, storedView, storeView } from './round-view'
 import { RunDialog } from './run-dialog'
+import { RunGrid } from './run-grid'
 import { RunPanel } from './run-panel'
 import { Reason } from './run-parts'
 import { sendAndPresent, useRunState } from './run-request'
 import { roundLink, runLink, type RunTab } from './run-route'
-import { hasOtherProfile, inFlight, otherProfileHint, profileBlock, type RunBlock, runBlock } from './run-rules'
+import {
+  hasOtherProfile,
+  inFlight,
+  latestAttempt,
+  otherProfileHint,
+  profileBlock,
+  type RunBlock,
+  runBlock,
+} from './run-rules'
 import { RunTable } from './run-table'
 import type { Scope } from './screen'
 import { SplitView } from './split-view'
 import { useLockFocus } from './use-lock-focus'
 import { useProfileSave } from './use-profile-save'
+import { ViewToggle } from './view-toggle'
 
 export function RoundRuns({
   head,
@@ -65,6 +78,13 @@ export function RoundRuns({
   const choice = profile.state.status === 'saving' ? profile.state.value : (row.myProfiles?.tc ?? null)
   /** 확인 창이 실행할 TC다. 창을 닫았으면 없다. */
   const [targets, setTargets] = useState<{ ids: string[]; invoker: 'toolbar' | 'panel' } | null>(null)
+  // 고른 적이 없으면 진행 중은 격자, 끝난 회차는 표다. 열린 화면에서 상태가 바뀌어도 그대로 둔다.
+  const [viewMode, setViewMode] = useState<RoundViewMode>(
+    () => storedView(user) ?? (row.phase === 'in_progress' ? 'grid' : 'table'),
+  )
+  /** 격자와 표를 담은 영역이다. */
+  const area = useRef<HTMLDivElement>(null)
+  /** 선택 도구줄과 접수 안내가 초점을 맡기는 자리다. */
   const heading = useRef<HTMLHeadingElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelTrigger = useRef<HTMLButtonElement>(null)
@@ -74,9 +94,9 @@ export function RoundRuns({
   const [covering, setCovering] = useState(false)
   /** 폭이 좁아 상세가 목록을 덮었는지다. 이때는 전체 화면 버튼을 숨긴다. */
   const [narrowCovered, setNarrowCovered] = useState(false)
-  /** 접수한 뒤 초점을 둘 TC다. 첫 시도의 이름은 다시 읽어야 누를 수 있다. */
-  const accepted = useRef<string | null>(null)
-  const waitingLink = useRef<string | null>(null)
+  /** 접수한 뒤 초점을 둘 TC다. 첫 시도의 이름과 새 시도의 칸은 다시 읽어야 누를 수 있다. */
+  const accepted = useRef<BatchResultItem | null>(null)
+  const waitingLink = useRef<BatchResultItem | null>(null)
   /** 접수해 아직 회차 목록에 반영되지 않은 새 시도로 옮기는 중이다. */
   const acceptedRun = useRef<{ tcKey: string; attempt: string } | null>(null)
 
@@ -94,6 +114,23 @@ export function RoundRuns({
   const attemptNo = attemptParam && /^[1-9]\d*$/.test(attemptParam) ? Number(attemptParam) : Number.NaN
   const shown = cases.find((tc) => tc.tcKey === params.tc && tc.attempts.some((item) => item.attemptNo === attemptNo))
   const shownId = shown?.tcId ?? null
+  /** 상세를 닫을 때 마지막으로 보던 시도의 칸으로 돌아간다. */
+  const lastAttempt = useRef(attemptNo)
+  useLayoutEffect(() => {
+    if (shown) lastAttempt.current = attemptNo
+  })
+
+  /** 표에서는 TC 이름, 격자에서는 그 TC의 시도 칸이다. */
+  function caseTarget(tcId: string, no?: number | null) {
+    if (viewMode === 'table') return links.current.get(tcId)
+    const tc = cases.find((item) => item.tcId === tcId)
+    const col = no ?? (tc && latestAttempt(tc)?.attemptNo) ?? 1
+    return area.current?.querySelector<HTMLElement>(cellSelector(tcId, col))
+  }
+  function focusCase(target: HTMLElement) {
+    if (viewMode === 'table') target.focus()
+    else focusCell(target)
+  }
   // 확인 창을 닫거나 접수 결과를 받은 뒤의 처리가 그때의 화면을 보게 한다.
   const latest = useRef({ covering, shown })
   useLayoutEffect(() => {
@@ -120,41 +157,51 @@ export function RoundRuns({
     }
   }, [attemptParam, params.tc, shown])
 
-  // 상세를 열면 제목으로, 닫으면 마지막으로 본 TC의 이름으로 초점을 옮긴다.
+  // 상세를 열면 제목으로, 닫으면 표는 마지막으로 본 TC의 이름으로, 격자는 보던 시도의 칸으로 초점을 옮긴다.
   const previousShown = useRef<string | null>(null)
+  const closed = useEffectEvent((previous: string) => {
+    setFull(false)
+    const active = document.activeElement
+    // 격자의 다른 칸에 초점을 둔 채 Esc로 닫아도 열었던 칸으로 돌아간다.
+    const inGrid = viewMode === 'grid' && !!area.current?.contains(active)
+    if (active !== document.body && !inGrid) return
+    const target = caseTarget(previous, lastAttempt.current)
+    if (target) focusCase(target)
+  })
   useEffect(() => {
     const previous = previousShown.current
     previousShown.current = shownId
     if (shownId) panelTitle.current?.focus()
-    else if (previous) {
-      setFull(false)
-      if (document.activeElement === document.body) links.current.get(previous)?.focus()
-    }
+    else if (previous) closed(previous)
   }, [shownId])
 
   useLayoutEffect(() => {
-    const id = waitingLink.current
-    if (!id) return
+    const item = waitingLink.current
+    if (!item) return
     const active = document.activeElement
-    if (active !== heading.current && active !== document.body) waitingLink.current = null
-    else if (links.current.has(id)) {
+    if (active !== heading.current && active !== document.body) {
       waitingLink.current = null
-      links.current.get(id)!.focus()
+      return
+    }
+    const target = caseTarget(item.tcId, item.attemptNo)
+    if (target) {
+      waitingLink.current = null
+      focusCase(target)
     }
   })
 
-  /** 새로 대기열에 들어간 TC 이름으로 초점을 옮긴다. 목록이 상세에 덮였으면 상세 제목으로 옮긴다. */
-  function focusAccepted(id: string) {
+  /** 새로 대기열에 들어간 TC로 초점을 옮긴다. 목록이 상세에 덮였으면 상세 제목으로 옮긴다. */
+  function focusAccepted(item: BatchResultItem) {
     if (latest.current.covering) return panelTitle.current?.focus()
-    const link = links.current.get(id)
-    if (link) return link.focus()
-    waitingLink.current = id
+    const target = caseTarget(item.tcId, item.attemptNo)
+    if (target) return focusCase(target)
+    waitingLink.current = item
     heading.current?.focus()
   }
 
-  /** 접수한 TC 가운데 표에서 가장 위의 것이다. */
+  /** 접수한 TC 가운데 목록에서 가장 위의 것이다. */
   const firstAccepted = (items: BatchResultItem[]) =>
-    cases.find((tc) => items.some((item) => item.tcId === tc.tcId))?.tcId
+    cases.flatMap((tc) => items.filter((item) => item.tcId === tc.tcId))[0]
 
   /** 상세를 연 TC가 대기열에 들어갔으면 새 시도를 읽은 뒤 그 시도를 보인다. */
   function showAccepted(items: BatchResultItem[]) {
@@ -272,9 +319,16 @@ export function RoundRuns({
       aria-label="회차 TC"
       className="bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto"
     >
-      <header className="flex flex-col gap-1 border-b px-4 py-1">
+      <header className="flex flex-col gap-2 border-b px-4 py-2">
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-          <h2 ref={heading} tabIndex={-1} className="text-sm leading-5 font-semibold">
+          <ViewToggle
+            view={viewMode}
+            change={(next) => {
+              setViewMode(next)
+              storeView(user, next)
+            }}
+          />
+          <h2 ref={heading} tabIndex={-1} className="sr-only mr-auto text-sm leading-5 font-semibold focus:not-sr-only">
             TC 목록
           </h2>
           {add}
@@ -299,14 +353,31 @@ export function RoundRuns({
             }}
           />
         )}
+        <RoundSummaryLines row={row} grid={viewMode === 'grid'} />
       </header>
       {!covering && notice && <div className="px-4 py-2">{notice}</div>}
       <div
+        ref={area}
         // 이전 방문의 목록 위치를 라우터가 되살린다.
         data-scroll-restoration-id="round-cases"
-        className="min-h-0 flex-1 scroll-pt-10 overflow-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-visible"
+        // 화살표로 옮긴 칸이 고정한 TC 열과 열 머리에 가리지 않는다.
+        className={`min-h-0 flex-1 scroll-pt-10 overflow-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-visible ${viewMode === 'grid' ? 'scroll-pl-63' : ''}`}
       >
-        {cases.length ? (
+        {cases.length && viewMode === 'grid' ? (
+          <RunGrid
+            no={row.roundNo}
+            cases={cases}
+            selected={selected}
+            select={finalized ? undefined : (next) => run.update({ selected: next })}
+            opened={shown ? { tcId: shown.tcId, col: attemptNo } : null}
+            open={(tcKey, no) =>
+              // 격자에서 고르면 방문 기록을 더하지 않고 주소를 바꾼다.
+              void navigate({ ...runLink(row.roundNo, tcKey, no), replace: true }).then(() =>
+                panelTitle.current?.focus(),
+              )
+            }
+          />
+        ) : cases.length ? (
           <RunTable
             no={row.roundNo}
             cases={cases}
@@ -427,9 +498,9 @@ export function RoundRuns({
             showAccepted(items)
           }}
           restore={() => {
-            const id = accepted.current
+            const item = accepted.current
             accepted.current = null
-            if (id) return focusAccepted(id)
+            if (item) return focusAccepted(item)
             const button = targets.invoker === 'panel' ? panelTrigger.current : trigger.current
             const next = targets.invoker === 'panel' ? panelTitle.current : heading.current
             ;(button && !button.disabled ? button : next)?.focus()

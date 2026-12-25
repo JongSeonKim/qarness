@@ -33,9 +33,10 @@ import {
   waitSentence,
 } from './run-rules'
 import { Failure, Loading, Refusal, type Scope } from './screen'
-import { toggle } from './search'
+import { type RoundFilter, toggle } from './search'
 
-type Props = Scope & { q?: string }
+/** `q`와 `filter`는 돌아갈 목록의 조건이다. */
+type Props = Scope & { q?: string; filter?: RoundFilter }
 
 /** 회차를 만든 뒤에 보낼 실행이다. */
 interface RunIntent {
@@ -74,6 +75,7 @@ function RoundForm({
   project,
   user,
   q,
+  filter,
   data,
   failed,
   refresh,
@@ -216,7 +218,7 @@ function RoundForm({
       await navigate({
         to: '/rounds/$no',
         params: { no: String(result.roundNo) },
-        search: { project: project.key, q },
+        search: { project: project.key, q, filter },
         state: { roundId: result.roundId },
         ignoreBlocker: true,
       })
@@ -306,7 +308,7 @@ function RoundForm({
           회차 만들기
         </h1>
         <Button asChild variant="outline">
-          <Link to="/rounds" search={{ project: project.key, q }}>
+          <Link to="/rounds" search={{ project: project.key, q, filter }}>
             취소
           </Link>
         </Button>

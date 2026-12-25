@@ -39,8 +39,13 @@ export function useChangeHighlight(target: RefObject<HTMLElement | null>, cell: 
     const before = shown.current
     shown.current = { cell, text }
     if (before?.cell !== cell || before.text === text) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    if (!live.takeFlash(cell, ids)) return
-    node.animate?.([{ backgroundColor: 'var(--info)' }, { backgroundColor: 'transparent' }], { duration: 1200 })
+    flashChange(live, node, cell, ids, [{ backgroundColor: 'var(--info)' }, { backgroundColor: 'transparent' }])
   })
+}
+
+/** 바뀐 것을 안 칸을 강조한다. 움직임을 줄였거나 본인이 바꿨거나 방금 강조했으면 넘어간다. */
+export function flashChange(live: LiveConnection, node: Element, cell: string, ids: string[], keyframes: Keyframe[]) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!live.takeFlash(cell, ids)) return
+  node.animate?.(keyframes, { duration: 1200 })
 }

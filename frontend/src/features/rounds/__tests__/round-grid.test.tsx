@@ -1,0 +1,207 @@
+import '@testing-library/jest-dom/vitest'
+
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { expect, onTestFinished, test } from 'vitest'
+
+import type { ExecutionView, RoundView, RoundViewCase } from '@/api/schema.gen'
+import { endpoint, project, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { roundChanged, streamPosition } from '@/test/event-source'
+import { runAttempt, runDetail, runRound, runTc } from '@/test/runs'
+
+const server = setupCatalogServer()
+
+const attempt = (tc: number, attemptNo: number, over: Parameters<typeof runAttempt>[0] = {}) =>
+  runAttempt({ runId: `dddddddd-0000-4000-8000-0000000000${tc}${attemptNo}`, attemptNo, ...over })
+const passed = { status: 'recorded', verdict: 'PASS', startedAt: '2026-12-25T00:00:00Z' } as const
+const testCase = (tc: number, name: string, attempts: RoundViewCase['attempts']): RoundViewCase => ({
+  tcId: `cccccccc-0000-4000-8000-00000000000${tc}`,
+  tcKey: `QA-00${tc}`,
+  name,
+  attempts,
+})
+
+/** 시도가 둘인 TC, 없는 TC, 하나인 TC다. */
+const initial = () => [
+  testCase(1, '로그인', [attempt(1, 1, passed), attempt(1, 2, passed)]),
+  testCase(2, '결제', []),
+  testCase(3, '검색', [attempt(3, 1, { waitReason: 'login' })]),
+]
+
+/** 돌려받은 값을 바꾸면 다음 조회부터 새 값을 보낸다. */
+function serve(over: Partial<RoundView> = {}) {
+  const state = { cases: initial(), over }
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/execution-view`), ({ request }) => {
+      const params = new URL(request.url).searchParams
+      const row = runRound({ tcCount: 3, ...state.over })
+      const view = { ...streamPosition, canWriteRounds: true }
+      if (params.get('screen') === 'S4')
+        return HttpResponse.json<ExecutionView>({ ...view, screen: 'S4', rounds: [row] })
+      const rounds = [{ ...row, cases: state.cases }]
+      if (params.get('screen') === 'S6') return HttpResponse.json<ExecutionView>({ ...view, screen: 'S6', rounds })
+      const found = state.cases.flatMap((tc) => tc.attempts).find((item) => item.runId === params.get('runId'))!
+      return HttpResponse.json<ExecutionView>({ ...view, screen: 'S7', rounds, detail: runDetail({ attempt: found }) })
+    }),
+  )
+  return state
+}
+
+const address = '/rounds/12?project=QA'
+const grid = () => screen.findByRole('grid', { name: '회차 격자' })
+const table = () => screen.findByRole('table', { name: 'TC 목록' })
+const first = () => screen.getByRole('link', { name: 'QA-001 로그인 · 시도 1 · PASS' })
+const second = () => screen.getByRole('link', { name: 'QA-001 로그인 · 시도 2 · PASS' })
+const missing = () => screen.getByRole('button', { name: 'QA-002 결제 · 미실행' })
+const held = () => screen.getByRole('link', { name: 'QA-003 검색 · 시도 1 · 실행 대기 · 로그인 필요' })
+
+test.each([
+  ['in_progress', grid],
+  ['awaiting_review', table],
+] as const)('고른 보기가 없으면 %s 회차의 기본 보기로 연다', async (phase, view) => {
+  serve({ phase })
+  show(address)
+  expect(await view()).toBeVisible()
+})
+
+test('고른 보기를 계정별로 저장하고, 열린 화면의 회차 상태가 바뀌어도 보기를 바꾸지 않는다', async () => {
+  localStorage.setItem('qarness.round-view.another-user', 'table')
+  const state = serve()
+  const { input } = show(address)
+  await grid()
+  await input.click(screen.getByRole('button', { name: '표 보기' }))
+  expect(await table()).toBeVisible()
+  expect(localStorage.getItem(`qarness.round-view.${user.id}`)).toBe('table')
+  cleanup()
+
+  const next = show(address)
+  await table()
+  await next.input.click(screen.getByRole('button', { name: '격자 보기' }))
+  await grid()
+  state.over = { phase: 'awaiting_review' }
+  roundChanged(project.id, project.id)
+  expect(await screen.findByText('실행 끝남')).toBeVisible()
+  expect(screen.getByRole('grid', { name: '회차 격자' })).toBeVisible()
+})
+
+test('Tab이 들어갈 칸은 하나이고, 화살표는 시도가 없으면 가장 가까운 칸으로 옮긴다', async () => {
+  serve()
+  const { input } = show(address)
+  await grid()
+  expect([first(), second(), missing(), held()].map((cell) => cell.tabIndex)).toEqual([0, -1, -1, -1])
+  act(() => first().focus())
+  await input.keyboard('{ArrowLeft}{ArrowUp}')
+  expect(first()).toHaveFocus()
+  await input.keyboard('{ArrowRight}')
+  expect(second()).toHaveFocus()
+  // 시도 3은 없고, 아래 TC에는 시도 2가 없어 「미실행」 칸에 멈춘다.
+  await input.keyboard('{ArrowRight}{ArrowDown}')
+  expect(missing()).toHaveFocus()
+  expect(missing().tabIndex).toBe(0)
+  await input.keyboard('{ArrowRight}{ArrowDown}')
+  expect(held()).toHaveFocus()
+  await input.keyboard('{ArrowDown}{ArrowUp}{ArrowUp}')
+  expect(first()).toHaveFocus()
+
+  await input.keyboard('{ArrowDown}[Space]')
+  expect(screen.getByRole('checkbox', { name: 'QA-002 결제' })).toBeChecked()
+  expect(screen.getByText('1개 선택')).toBeVisible()
+  await input.keyboard('{Enter}')
+  expect(screen.queryByRole('region', { name: '실행 상세' })).toBeNull()
+})
+
+test('칸에서 연 상세는 Esc 한 번이나 닫기로 닫고, 연 칸으로 초점을 돌린다', async () => {
+  serve()
+  const { input, router } = show(address)
+  await grid()
+  const entries = router.history.length
+  act(() => first().focus())
+  await input.keyboard('{ArrowRight}{Enter}')
+  expect(await screen.findByRole('region', { name: '실행 상세' })).toBeVisible()
+  expect(router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2')
+  expect(second()).toHaveAttribute('aria-current', 'true')
+  // 격자에서 고른 것은 방문 기록을 더하지 않는다.
+  expect(router.history.length).toBe(entries)
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(second()).toHaveFocus())
+
+  await input.click(held())
+  const panel = await screen.findByRole('region', { name: '실행 상세' })
+  await input.click(within(panel).getByRole('button', { name: /닫기/ }))
+  await waitFor(() => expect(held()).toHaveFocus())
+})
+
+test('다른 곳의 변경은 바뀐 칸만 강조하고 선택과 초점을 그대로 둔다', async () => {
+  const shown: Element[] = []
+  // jsdom에는 animate가 없다.
+  Element.prototype.animate = function animate(this: Element) {
+    shown.push(this)
+    return {} as Animation
+  }
+  onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'animate'))
+  const state = serve()
+  const { input } = show(address)
+  await grid()
+  await input.click(screen.getByRole('checkbox', { name: 'QA-001 로그인' }))
+  const focused = missing()
+  act(() => focused.focus())
+  expect(shown).toEqual([])
+
+  state.cases = state.cases.map((tc, index) => (index === 1 ? { ...tc, attempts: [attempt(2, 1)] } : tc))
+  roundChanged(project.id, project.id)
+  await waitFor(() => expect(focused).toHaveAccessibleName('QA-002 결제 · 시도 1 · 실행 대기'))
+  expect(focused).toHaveFocus()
+  expect(focused.tabIndex).toBe(0)
+  expect(screen.getByRole('checkbox', { name: 'QA-001 로그인' })).toBeChecked()
+  expect(shown).toEqual([focused])
+})
+
+test('요약은 최신 시도로 세고, 실행이 끝나면 TC 수와 PASS가 아닌 TC 안내를 보인다', async () => {
+  const summary = {
+    ...runRound().summary,
+    waiting: 1,
+    ended: 1,
+    unexecuted: 1,
+    verdictCounts: { PASS: 1, FAIL: 0, BLOCKED: 0, INCONCLUSIVE: 0 },
+  }
+  const state = serve({ summary })
+  const { input } = show(address)
+  await grid()
+  const line = (text: string) => screen.getByText((_, node) => node?.tagName === 'P' && node.textContent === text)
+  expect(line('TC 3 · 대기 1 · 끝남 1 · 미실행 1')).toBeVisible()
+  expect(line('최신 시도 결과 · PASS 1')).toBeVisible()
+  const notice = 'PASS가 아닌 TC를 확인하고, 필요하면 다시 실행하세요.'
+  expect(screen.queryByText(notice)).toBeNull()
+  await input.click(screen.getByRole('button', { name: '범례' }))
+  expect(within(screen.getByRole('list', { name: '범례' })).getByText('조치가 필요한 대기')).toBeVisible()
+
+  state.over = { phase: 'awaiting_review', summary: { ...summary, waiting: 0, unexecuted: 0, ended: 3 } }
+  roundChanged(project.id, project.id)
+  expect(await screen.findByText(notice)).toBeVisible()
+  expect(line('TC 3')).toBeVisible()
+  expect(line('최신 시도 결과 · PASS 1 · 판정 없이 끝남 2')).toBeVisible()
+})
+
+test('시도가 하나도 없어도 격자를 보이고 열은 셋이다', async () => {
+  const state = serve()
+  state.cases = [testCase(1, runTc.name, [])]
+  show(address)
+  const headers = within(await grid()).getAllByRole('columnheader')
+  expect(headers.map((header) => header.textContent)).toEqual(['TC', '#1', '#2', '#3', '실행자'])
+})
+
+test('도움말은 같은 칸의 아이콘으로 옮겨도 남고 칸을 벗어나면 사라진다', async () => {
+  serve()
+  show(address)
+  await grid()
+  const cell = first()
+  const icon = cell.querySelector('svg')!
+  const tip = () => document.querySelector('[data-cell-tip]')
+  fireEvent.pointerOver(cell)
+  await waitFor(() => expect(tip()).toHaveTextContent('PASS'))
+  fireEvent.pointerOut(cell, { relatedTarget: icon })
+  fireEvent.pointerOver(icon, { relatedTarget: cell })
+  expect(tip()).toHaveTextContent('PASS')
+  fireEvent.pointerOut(icon, { relatedTarget: cell.closest('td') })
+  expect(tip()).toBeNull()
+})

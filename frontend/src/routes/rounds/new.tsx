@@ -6,7 +6,7 @@ import { roundSearch } from '@/features/rounds/search'
 export const Route = createFileRoute('/rounds/new')({
   validateSearch: roundSearch,
   component: function Screen() {
-    const { q } = Route.useSearch()
-    return <RoundScreen>{(scope) => <NewRound {...scope} q={q} />}</RoundScreen>
+    const { q, filter } = Route.useSearch()
+    return <RoundScreen>{(scope) => <NewRound {...scope} q={q} filter={filter} />}</RoundScreen>
   },
 })
