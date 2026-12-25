@@ -8,6 +8,7 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import type { ExecutionView, InboxChange, InboxItem, InboxView } from '@/api/schema.gen'
 import { endpoint, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { signal, streamPosition } from '@/test/event-source'
+import { holdResponse } from '@/test/hold-response'
 import { emptyInbox } from '@/test/inbox'
 import { runAttempt, runDetail, runRound } from '@/test/runs'
 
@@ -388,15 +389,14 @@ test('키보드로 누른 되돌리기가 실패하면 다시 보인 「되돌�
 
 /** 되돌리기의 답을 붙잡아 둔다. 돌려받은 함수를 부르면 답한다. */
 function holdUndo() {
-  let release: (() => void) | undefined
-  const held = new Promise<void>((resolve) => (release = resolve))
+  const held = holdResponse()
   server.use(
     http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), async () => {
-      await held
+      await held.pending
       return HttpResponse.json(item(1))
     }),
   )
-  return () => release!()
+  return held.release
 }
 
 async function pressUndo(input: ReturnType<typeof show>['input']) {
