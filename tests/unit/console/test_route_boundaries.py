@@ -34,10 +34,6 @@ _SECURITY_DEPENDENCIES = {
     'session.CurrentActor',
     'session.LogoutActor',
     'session.Principal',
-    'session.ProjectItemReader',
-    'session.ProjectManager',
-    'session.ProjectReader',
-    'session.QAReader',
     'session.ReadActor',
     'session.RequireOrigin',
     'session.SystemReader',
@@ -47,6 +43,8 @@ _SECURITY_DEPENDENCIES = {
     'session.authorize_qa_read',
     'session.require_account_owner',
     'session.require_human_credential',
+    'session.requires',
+    'session.requires_read',
 }
 _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.AddCasesWrite',
@@ -63,18 +61,8 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.ChangePasswordWrite',
     'backend.app.console.api.authorized_writes.CreateUserWrite',
     'backend.app.console.api.authorized_writes.ReissuePasswordWrite',
-    'backend.app.console.api.authorized_writes.CreateProjectWrite',
-    'backend.app.console.api.authorized_writes.RenameProjectWrite',
-    'backend.app.console.api.authorized_writes.ReplaceSutTargetsWrite',
     'backend.app.console.api.authorized_writes.ChangeProjectAssignmentsWrite',
     'backend.app.console.api.authorized_writes.ChangeRoleWrite',
-    'backend.app.console.api.authorized_writes.CreateCaseWrite',
-    'backend.app.console.api.authorized_writes.EditCaseWrite',
-    'backend.app.console.api.authorized_writes.CreateCategoryWrite',
-    'backend.app.console.api.authorized_writes.RenameCategoryWrite',
-    'backend.app.console.api.authorized_writes.DeleteCategoryWrite',
-    'backend.app.console.api.authorized_writes.CreateToolWrite',
-    'backend.app.console.api.authorized_writes.EditToolWrite',
     'backend.app.console.api.authorized_writes.PairingApproveWrite',
     'backend.app.console.api.authorized_writes.PairingCancelWrite',
     'backend.app.console.api.authorized_writes.DeviceCodeWrite',
@@ -116,7 +104,8 @@ def test_console_routes_delegate_persistence_to_use_cases() -> None:
         for node in ast.walk(tree):
             if not _is_route(node):
                 continue
-            calls = [part for part in ast.walk(node) if isinstance(part, ast.Call)]
+            # The signature declares dependencies and their permissions; only the body can bypass them.
+            calls = [part for statement in node.body for part in ast.walk(statement) if isinstance(part, ast.Call)]
             if path.is_relative_to(_ROUTES / 'v1'):
                 count = sum(
                     isinstance(call.func, ast.Attribute)

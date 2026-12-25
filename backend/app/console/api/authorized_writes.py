@@ -6,18 +6,8 @@ from fastapi import Depends, Header, Request
 from backend.app.console.schema import ChangeOwnPassword, ChangeTemporaryPassword, CreateUser, ReissuePassword
 from backend.app.console.schema.author_keys import CurrentKey
 from backend.app.console.schema.catalog import (
-    CaseChange,
-    CaseInput,
-    CategoryCreate,
-    CategoryDelete,
-    CategoryRename,
     ChangeRole,
-    CreateProject,
     ProjectAssignments,
-    ProjectName,
-    TargetListChange,
-    ToolChange,
-    ToolInput,
 )
 from backend.app.console.schema.daemon_pairing import Approval, DeviceCode
 from backend.app.console.schema.environment import Revoke
@@ -61,24 +51,6 @@ async def _reissue_password(
     return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
 
 
-async def _create_project(
-    request: Request, db_sessions: CurrentSessionFactory, body: CreateProject
-) -> AuthorizedWrite[CreateProject]:
-    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
-
-
-async def _rename_project(
-    request: Request, db_sessions: CurrentSessionFactory, body: ProjectName, project_id: UUID
-) -> AuthorizedWrite[ProjectName]:
-    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
-
-
-async def _replace_sut_targets(
-    request: Request, db_sessions: CurrentSessionFactory, body: TargetListChange, project_id: UUID
-) -> AuthorizedWrite[TargetListChange]:
-    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
-
-
 async def _change_project_assignments(
     request: Request, db_sessions: CurrentSessionFactory, body: ProjectAssignments, account_id: UUID
 ) -> AuthorizedWrite[ProjectAssignments]:
@@ -91,48 +63,6 @@ async def _change_role(
     return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
 
 
-async def _create_case(
-    request: Request, db_sessions: CurrentSessionFactory, body: CaseInput, project_id: UUID
-) -> AuthorizedWrite[CaseInput]:
-    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
-
-
-async def _edit_case(
-    request: Request, db_sessions: CurrentSessionFactory, body: CaseChange, project_id: UUID, item_id: UUID
-) -> AuthorizedWrite[CaseChange]:
-    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
-
-
-async def _create_category(
-    request: Request, db_sessions: CurrentSessionFactory, body: CategoryCreate, project_id: UUID
-) -> AuthorizedWrite[CategoryCreate]:
-    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
-
-
-async def _rename_category(
-    request: Request, db_sessions: CurrentSessionFactory, body: CategoryRename, project_id: UUID, item_id: UUID
-) -> AuthorizedWrite[CategoryRename]:
-    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
-
-
-async def _delete_category(
-    request: Request, db_sessions: CurrentSessionFactory, body: CategoryDelete, project_id: UUID, item_id: UUID
-) -> AuthorizedWrite[CategoryDelete]:
-    return await authorize_write(request, db_sessions, body, permission='console.project.manage', admin=True)
-
-
-async def _create_tool(
-    request: Request, db_sessions: CurrentSessionFactory, body: ToolInput, project_id: UUID
-) -> AuthorizedWrite[ToolInput]:
-    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
-
-
-async def _edit_tool(
-    request: Request, db_sessions: CurrentSessionFactory, body: ToolChange, project_id: UUID, item_id: UUID
-) -> AuthorizedWrite[ToolChange]:
-    return await authorize_write(request, db_sessions, body, permission='console.qa.write')
-
-
 async def _change_inbox(
     request: Request, db_sessions: CurrentSessionFactory, body: InboxChange, project_id: UUID, item_id: UUID
 ) -> AuthorizedWrite[InboxChange]:
@@ -143,18 +73,8 @@ ChangeInboxWrite = Annotated[AuthorizedWrite[InboxChange], Depends(_change_inbox
 ChangePasswordWrite = Annotated[AuthorizedWrite[PasswordChange], Depends(_change_password)]
 CreateUserWrite = Annotated[AuthorizedWrite[CreateUser], Depends(_create_user)]
 ReissuePasswordWrite = Annotated[AuthorizedWrite[ReissuePassword], Depends(_reissue_password)]
-CreateProjectWrite = Annotated[AuthorizedWrite[CreateProject], Depends(_create_project)]
-RenameProjectWrite = Annotated[AuthorizedWrite[ProjectName], Depends(_rename_project)]
-ReplaceSutTargetsWrite = Annotated[AuthorizedWrite[TargetListChange], Depends(_replace_sut_targets)]
 ChangeProjectAssignmentsWrite = Annotated[AuthorizedWrite[ProjectAssignments], Depends(_change_project_assignments)]
 ChangeRoleWrite = Annotated[AuthorizedWrite[ChangeRole], Depends(_change_role)]
-CreateCaseWrite = Annotated[AuthorizedWrite[CaseInput], Depends(_create_case)]
-EditCaseWrite = Annotated[AuthorizedWrite[CaseChange], Depends(_edit_case)]
-CreateCategoryWrite = Annotated[AuthorizedWrite[CategoryCreate], Depends(_create_category)]
-RenameCategoryWrite = Annotated[AuthorizedWrite[CategoryRename], Depends(_rename_category)]
-DeleteCategoryWrite = Annotated[AuthorizedWrite[CategoryDelete], Depends(_delete_category)]
-CreateToolWrite = Annotated[AuthorizedWrite[ToolInput], Depends(_create_tool)]
-EditToolWrite = Annotated[AuthorizedWrite[ToolChange], Depends(_edit_tool)]
 
 
 async def _issue_author_key(request: Request, db_sessions: CurrentSessionFactory) -> AuthorizedWrite[None]:
