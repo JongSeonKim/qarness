@@ -24,7 +24,7 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { roundChanged, streamPosition } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
-import { builtinProfile, chooseTableView, runAttempt as attempt, runRound, runTc } from '@/test/runs'
+import { builtinProfile, chooseTableView, runAttempt as attempt, runDetail, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 beforeEach(chooseTableView)
@@ -670,6 +670,77 @@ test('전체 선택은 실행 중인 TC까지 고르고 풀며, 실행 요청에
   expect(sent[0]!.body.items.map((item) => item.tcId)).toEqual([second.tcId])
 })
 
+const third = { tcId: 'cccccccc-0000-4000-8000-000000000003', tcKey: 'QA-003', name: '결제', attempts: [] }
+const threeRound: RoundView = runRound({ tcCount: 3, cases: [first, second, third] })
+const boxes = () =>
+  ['QA-001 로그인 검사', 'QA-002 로그아웃', 'QA-003 결제'].map((name) => screen.getByRole('checkbox', { name }))
+const checked = () => boxes().map((box) => box.getAttribute('aria-checked') === 'true')
+
+async function shiftClick(page: ReturnType<typeof show>, box: HTMLElement) {
+  await page.input.keyboard('{Shift>}')
+  await page.input.click(box)
+  await page.input.keyboard('{/Shift}')
+}
+
+test('Shift로 누르면 마지막에 누른 TC부터 같은 상태로 바꾸고 초점이 옮겨 간다', async () => {
+  serve({ row: threeRound })
+  const page = await openRound()
+  const [one, , three] = boxes()
+  await page.input.click(one!)
+  await shiftClick(page, three!)
+  expect(checked()).toEqual([true, true, true])
+  expect(three).toHaveFocus()
+  // 이어서 누른 Space는 방금 누른 TC만 바꾼다.
+  await page.input.keyboard(' ')
+  expect(checked()).toEqual([true, true, false])
+  one!.focus()
+  await page.input.keyboard('{Shift>} {/Shift}')
+  expect(checked()).toEqual([false, false, false])
+
+  // 표에서 누른 기준은 격자에서도 남는다.
+  await page.input.click(screen.getByRole('button', { name: '격자 보기' }))
+  const cell = screen.getByRole('button', { name: 'QA-003 결제 · 미실행' })
+  cell.focus()
+  await page.input.keyboard('{Shift>} {/Shift}')
+  expect(checked()).toEqual([true, true, true])
+})
+
+test.each([
+  ['전체 선택', async (page: ReturnType<typeof show>) => page.input.dblClick(selectAll())],
+  [
+    '「선택 해제」',
+    async (page: ReturnType<typeof show>) => page.input.click(screen.getByRole('button', { name: '선택 해제' })),
+  ],
+  [
+    '실행 접수',
+    async (page: ReturnType<typeof show>) => {
+      const dialog = await openRunDialog(page)
+      await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+      await waitFor(() => expect(screen.queryByText(/개 선택$/)).toBeNull())
+    },
+  ],
+])('%s 뒤에는 Shift로 눌러도 하나만 바꾼다', async (_, act) => {
+  serve({ row: threeRound })
+  receive()
+  const page = await openRound()
+  await page.input.click(boxes()[0]!)
+  await act(page)
+  await shiftClick(page, boxes()[2]!)
+  expect(checked()[1]).toBe(false)
+  expect(checked()[2]).toBe(true)
+})
+
+test('다시 읽어 TC 순서가 바뀌면 이전 기준으로 범위를 잡지 않는다', async () => {
+  const state = serve({ row: threeRound })
+  const page = await openRound()
+  await page.input.click(boxes()[0]!)
+  state.row = { ...threeRound, cases: [second, first, third] }
+  roundChanged(project.id, round.roundId)
+  await waitFor(() => expect(screen.getAllByRole('checkbox')[1]).toHaveAccessibleName('QA-002 로그아웃'))
+  await shiftClick(page, boxes()[2]!)
+  expect(checked()).toEqual([true, false, true])
+})
+
 test.each([
   ['고른 TC가 모두 대기 중', { row: busyRound }],
   [
@@ -728,4 +799,154 @@ test('「실행」에 초점을 둔 채 서버 연결이 끊기면 초점은 그
   act(() => onlineManager.setOnline(false))
   await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
   expect(button).toHaveFocus()
+})
+
+const recordedAs = (verdict: 'PASS' | 'FAIL') => [attempt({ status: 'recorded', verdict })]
+/** 회차 순서로 PASS, 대기 중, FAIL, 미실행이다. */
+const mixedRound = runRound({
+  tcCount: 4,
+  cases: [
+    { ...first, attempts: recordedAs('PASS') },
+    { ...second, attempts: [attempt()] },
+    { tcId: 'cccccccc-0000-4000-8000-000000000003', tcKey: 'QA-003', name: '결제', attempts: recordedAs('FAIL') },
+    { tcId: 'cccccccc-0000-4000-8000-000000000004', tcKey: 'QA-004', name: '검색', attempts: [] },
+  ],
+})
+const listed = (dialog: HTMLElement) =>
+  within(dialog)
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    )
+
+test('「FAIL인 TC만」을 켜면 순서를 둔 채 나머지를 빼고, 접수되면 빠진 TC까지 선택을 모두 푼다', async () => {
+  serve({ row: mixedRound })
+  const sent = receive()
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'TC 모두 선택')
+  const all = [
+    ['QA-003 결제', '새 시도 #2'],
+    ['QA-001 로그인 검사', '새 시도 #2'],
+    ['QA-004 검색', '첫 시도 #1'],
+    ['QA-002 로그아웃', '제외 · 대기 또는 실행 중'],
+  ]
+  expect(listed(dialog)).toEqual(all)
+  const only = within(dialog).getByRole('switch', { name: 'FAIL인 TC만' })
+  expect(only).not.toBeChecked()
+
+  await page.input.click(only)
+  expect(listed(dialog)).toEqual([
+    all[0],
+    ['QA-001 로그인 검사', '제외 · FAIL이 아님'],
+    ['QA-004 검색', '제외 · FAIL이 아님'],
+    all[3],
+  ])
+  expect(within(dialog).getByRole('status')).toHaveTextContent('새 시도 1건 · 제외 3건')
+  await page.input.click(only)
+  expect(listed(dialog)).toEqual(all)
+
+  await page.input.click(only)
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(sent[0]!.body.items.map((item) => item.tcId)).toEqual([mixedRound.cases![2]!.tcId])
+  expect(screen.queryByText(/개 선택$/)).toBeNull()
+})
+
+test('실행할 수 있는 TC에 FAIL과 아닌 것이 섞이지 않으면 「FAIL인 TC만」이 없다', async () => {
+  serve({ row: mixedRound })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-002 로그아웃', 'QA-003 결제')
+  expect(within(dialog).queryByRole('switch')).not.toBeInTheDocument()
+})
+
+test('창을 다시 읽어도 대상과 시도는 연 때의 값이고, 넣지 못한 TC만 선택해 둔다', async () => {
+  const state = serve({ row: mixedRound })
+  const sent = receive((body, index) => {
+    if (!index) {
+      // 그사이 FAIL이던 TC에 새 시도가 생기고 프로필이 바뀌었다.
+      state.row = {
+        ...mixedRound,
+        cases: mixedRound.cases!.map((tc) =>
+          tc.tcKey === 'QA-003' ? { ...tc, attempts: [...tc.attempts, attempt({ attemptNo: 2 })] } : tc,
+        ),
+      }
+      state.view = environment([{ ...builtin, revision: 2 }])
+      return refusal('PROFILE_CHANGED', 409)
+    }
+    const [item] = body.items
+    const error = { code: 'ATTEMPT_CHANGED', reason: 'ATTEMPT_CHANGED', retryable: false } as const
+    return json({ items: [{ tcId: item!.tcId, itemKey: item!.itemKey, state: 'rejected', error }] })
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'TC 모두 선택')
+  await page.input.click(within(dialog).getByRole('switch', { name: 'FAIL인 TC만' }))
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await within(dialog).findByText(/아직 실행하지 않았습니다/)
+  expect(listed(dialog)[0]).toEqual(['QA-003 결제', '새 시도 #2'])
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+
+  expect(await screen.findByText('실행 1건을 대기열에 추가하지 못했습니다.')).toBeVisible()
+  expect(sent[1]!.body.items.map((item) => item.expectedAttemptNo)).toEqual([1])
+  expect(screen.getByRole('checkbox', { name: 'QA-003 결제' })).toBeChecked()
+  expect(screen.getByText('1개 선택')).toBeVisible()
+})
+
+test('모두 거절되어 선택이 풀려도 이전 기준으로 범위를 잡지 않는다', async () => {
+  serve({ row: mixedRound })
+  receive((body) => {
+    const [item] = body.items
+    const error = { code: 'ATTEMPT_CHANGED', reason: 'ATTEMPT_CHANGED', retryable: false } as const
+    return json({ items: [{ tcId: item!.tcId, itemKey: item!.itemKey, state: 'rejected', error }] })
+  })
+  const page = await openRound()
+  const box = (name: string) => screen.getByRole('checkbox', { name })
+  const shiftClick = async (name: string) => {
+    await page.input.keyboard('{Shift>}')
+    await page.input.click(box(name))
+    await page.input.keyboard('{/Shift}')
+  }
+  await page.input.click(box('QA-001 로그인 검사'))
+  await shiftClick('QA-004 검색')
+  const dialog = await openRunDialog(page)
+  await page.input.click(within(dialog).getByRole('switch', { name: 'FAIL인 TC만' }))
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await screen.findByText('실행 1건을 대기열에 추가하지 못했습니다.')).toBeVisible()
+
+  await shiftClick('QA-002 로그아웃')
+  expect(box('QA-002 로그아웃')).toBeChecked()
+  expect(box('QA-004 검색')).not.toBeChecked()
+})
+
+test('「이 TC 실행」은 다른 TC의 선택을 바꾸지 않는다', async () => {
+  serve({ row: mixedRound })
+  server.use(
+    // 상세는 시도의 기록을 읽어야 「이 TC 실행」을 보인다.
+    http.get(path + '/execution-view', ({ request }) => {
+      const screenName = new URL(request.url).searchParams.get('screen') as 'S4' | 'S6' | 'S7'
+      const view: ExecutionView = {
+        ...streamPosition,
+        canWriteRounds: true,
+        screen: screenName,
+        rounds: [mixedRound],
+      }
+      return HttpResponse.json(
+        screenName === 'S7' ? { ...view, detail: runDetail({ attempt: mixedRound.cases![2]!.attempts[0]! }) } : view,
+      )
+    }),
+  )
+  const sent = receive()
+  const page = await openRound()
+  await page.input.click(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' }))
+  await page.input.click(screen.getByRole('link', { name: 'QA-003 결제' }))
+  const execute = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(execute).toBeEnabled())
+  await page.input.click(execute)
+  const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
+  await page.input.click(await within(dialog).findByRole('button', { name: '1개 실행' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(sent).toHaveLength(1)
+  expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).toBeChecked()
 })

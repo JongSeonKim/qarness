@@ -787,6 +787,45 @@ test('전체 선택은 보이는 TC만 고르고 풀며 숨은 선택을 두고 
   expect(all()).not.toBeChecked()
 })
 
+test('TC 목록의 범위 선택은 가려진 TC와 추가됨 TC를 두고, 검색을 바꾸면 기준을 지운다', async () => {
+  const added = data.cases[0]!
+  const more = (digit: number, name: string) => ({
+    ...added,
+    tcId: `cccccccc-0000-4000-8000-00000000000${digit}`,
+    tcKey: `QA-00${digit}`,
+    name,
+  })
+  const cases = [added, more(7, '결제 승인'), more(8, '검색'), more(9, '결제 취소')]
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json<RoundOptions>({ ...data, cases })),
+  )
+  const { input } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const search = await dialog.findByRole('searchbox')
+  const box = (name: string) => dialog.getByRole('checkbox', { name })
+  const shiftClick = async (name: string) => {
+    await input.keyboard('{Shift>}')
+    await input.click(box(name))
+    await input.keyboard('{/Shift}')
+  }
+
+  await input.type(search, '결제')
+  await input.click(box('QA-007 결제 승인'))
+  await shiftClick('QA-009 결제 취소')
+  expect(dialog.getByText('TC 2개 선택')).toBeVisible()
+  await input.clear(search)
+  expect(box('QA-008 검색')).not.toBeChecked()
+
+  // 검색이 바뀌어 기준이 없으므로 누른 것만 푼다.
+  await shiftClick('QA-007 결제 승인')
+  expect(box('QA-009 결제 취소')).toBeChecked()
+  expect(dialog.getByText('TC 1개 선택')).toBeVisible()
+  await shiftClick('QA-009 결제 취소')
+  expect(dialog.getByText('TC 0개 선택')).toBeInTheDocument()
+})
+
 test.each([401, 403, 429])(
   'TC 추가는 검색 변경과 재시도 거절(%i) 뒤에도 같은 선택과 키로 재시도한다',
   async (status) => {

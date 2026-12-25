@@ -5,15 +5,13 @@ import type { RefObject } from 'react'
 import type { RoundViewCase } from '@/api/schema.gen'
 import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
 import { HighlightCell } from '@/domain/highlight'
-import { Checkbox } from '@/ui/checkbox'
 import { EmptyValue } from '@/ui/empty-value'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
-import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
 import { WaitLine } from './attempt-marks'
+import { RangeCheckbox } from './range-checkbox'
 import { runLink } from './run-route'
 import { latestAttempt } from './run-rules'
-import { toggle } from './search'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
 
@@ -32,6 +30,7 @@ export function RunTable({
   cases,
   selected,
   select,
+  press,
   opened,
   links,
   user,
@@ -41,6 +40,8 @@ export function RunTable({
   selected: string[]
   /** 확정된 회차에는 선택이 없다. */
   select?: (next: string[]) => void
+  /** TC 하나의 체크박스를 누른 것이다. `range`면 범위를 고른다. */
+  press: (tcId: string, range: boolean) => void
   /** 상세를 연 TC다. */
   opened: string | null
   /** 상세를 닫거나 접수한 뒤 초점을 둘 TC 이름이다. */
@@ -91,12 +92,11 @@ export function RunTable({
               <TableCell className={fixed}>
                 <div className="flex items-start gap-2 whitespace-normal">
                   {select && (
-                    <Checkbox
+                    <RangeCheckbox
                       className="relative mt-0.5 shrink-0 before:absolute before:-inset-1 before:content-['']"
-                      onKeyDown={toggleOnEnter}
                       aria-label={`${tc.tcKey} ${tc.name}`}
                       checked={selected.includes(tc.tcId)}
-                      onCheckedChange={() => select(toggle(selected, tc.tcId))}
+                      press={(shift) => press(tc.tcId, shift)}
                     />
                   )}
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
