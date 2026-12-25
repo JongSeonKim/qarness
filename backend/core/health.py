@@ -39,7 +39,7 @@ def readiness_status(state: EntryState) -> int:
 
 @router.get('/ready', summary='컨트롤러 준비 여부 확인', responses={503: {'model': ReadinessData}})
 async def check_readiness(request: Request, response: Response) -> ReadinessData:
-    state = await request.app.state.read_entry_state()
+    state = await request.app.state.read_readiness()
     response.status_code = readiness_status(state)
     response.headers['Cache-Control'] = 'no-store'
     return ReadinessData(state=state)
@@ -47,7 +47,7 @@ async def check_readiness(request: Request, response: Response) -> ReadinessData
 
 @router.head('/ready', summary='컨트롤러 준비 여부 확인', responses={503: {'description': '서버 상태 확인 실패'}})
 async def head_readiness(request: Request) -> Response:
-    state = await request.app.state.read_entry_state()
+    state = await request.app.state.read_readiness()
     response = MsgSpecJSONResponse(
         {'state': state}, status_code=readiness_status(state), headers={'Cache-Control': 'no-store'}
     )
