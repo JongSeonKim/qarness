@@ -487,6 +487,26 @@ async def test_the_personal_count_table(
     assert (await read_home(reader, target))['inbox'] == view['inbox']
 
 
+async def test_completing_and_resolving_at_once_leave_one_done_item(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """Lock the account before the item, or a new attempt that holds the account deadlocks the completion."""
+    world, _, item_id = await _failed(person, project, isolated_db)
+
+    completed, accepted = await ordered_behind_row_lock(
+        isolated_db,
+        'inbox_item',
+        UUID(item_id),
+        lambda: change_item(person, project, item_id, {'completed': True}),
+        lambda: world.send([world.item(0, expected=1)], key=str(uuid4())),
+    )
+
+    assert completed.status_code == 200, completed.text
+    assert accepted.json()['items'][0]['state'] == 'accepted', accepted.text
+    [item] = (await read_inbox(person, project, tab='done'))['items']
+    assert (item['itemId'], item['resolved']) == (item_id, True)
+
+
 async def test_resolving_first_leaves_the_completion_nothing_to_change(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
