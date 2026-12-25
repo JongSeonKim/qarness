@@ -30,6 +30,7 @@ type FocusTarget =
 export interface StepEditorHandle {
   validate: (options: { focus: boolean }) => boolean
   getSteps: () => StepInput[]
+  getStepKeys: () => string[]
 }
 
 let nextStepKey = 0
@@ -38,26 +39,27 @@ function newStepKey() {
   return `tc-step-${nextStepKey}`
 }
 
-function toDraftSteps(initialSteps: StepView[] | undefined): DraftStep[] {
+function toDraftSteps(initialSteps: StepInput[] | undefined): DraftStep[] {
   return (initialSteps ?? []).map((step) => ({
     key: newStepKey(),
     title: step.title,
     bodyMarkdown: step.bodyMarkdown,
-    stepNo: step.stepNo,
+    stepNo: step.stepNo ?? undefined,
   }))
 }
 
 interface StepEditorProps {
   initialSteps?: StepView[]
+  draftSteps?: StepInput[]
   locked?: boolean
   onDirtyChange: (dirty: boolean) => void
 }
 
 export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function StepEditor(
-  { initialSteps, locked = false, onDirtyChange },
+  { initialSteps, draftSteps, locked = false, onDirtyChange },
   ref,
 ) {
-  const [steps, setSteps] = useState<DraftStep[]>(() => toDraftSteps(initialSteps))
+  const [steps, setSteps] = useState<DraftStep[]>(() => toDraftSteps(draftSteps ?? initialSteps))
   const [selectedKey, setSelectedKey] = useState<string | null>(() => steps[0]?.key ?? null)
   const [errorKeys, setErrorKeys] = useState<Set<string>>(() => new Set())
   const [stepsError, setStepsError] = useState(false)
@@ -368,7 +370,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
     })
   }
 
-  useImperativeHandle(ref, () => ({ validate, getSteps }))
+  useImperativeHandle(ref, () => ({ validate, getSteps, getStepKeys: () => steps.map((step) => step.key) }))
 
   const selectedIndex = steps.findIndex((step) => step.key === selectedKey)
   const selectedStep = selectedIndex >= 0 ? steps[selectedIndex] : undefined

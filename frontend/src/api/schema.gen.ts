@@ -2617,6 +2617,8 @@ export interface components {
         };
         /** ProjectAssignments */
         ProjectAssignments: {
+            /** Expectedprojectids */
+            expectedProjectIds: string[];
             /** Projectids */
             projectIds: string[];
         };
@@ -7040,7 +7042,9 @@ export interface operations {
     create_console_test_case: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "idempotency-key": string;
+            };
             path: {
                 project_id: string;
             };

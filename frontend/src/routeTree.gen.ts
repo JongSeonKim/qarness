@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as TcsRouteImport } from './routes/tcs'
 import { Route as AdminAuditRouteImport } from './routes/admin/audit'
 import { Route as AdminPermissionsRouteImport } from './routes/admin/permissions'
 import { Route as AdminSystemRouteImport } from './routes/admin/system'
@@ -58,6 +59,11 @@ const InboxRoute = InboxRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TcsRoute = TcsRouteImport.update({
+  id: '/tcs',
+  path: '/tcs',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminAuditRoute = AdminAuditRouteImport.update({
@@ -131,14 +137,14 @@ const SettingsHelpRoute = SettingsHelpRouteImport.update({
   getParentRoute: () => rootRouteImport,
 } as any)
 const TcsIndexRoute = TcsIndexRouteImport.update({
-  id: '/tcs/',
-  path: '/tcs/',
-  getParentRoute: () => rootRouteImport,
+  id: '/',
+  path: '/',
+  getParentRoute: () => TcsRoute,
 } as any)
 const TcsNewRoute = TcsNewRouteImport.update({
-  id: '/tcs/new',
-  path: '/tcs/new',
-  getParentRoute: () => rootRouteImport,
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => TcsRoute,
 } as any)
 const ToolsIndexRoute = ToolsIndexRouteImport.update({
   id: '/tools/',
@@ -166,14 +172,14 @@ const AdminProjectsNewRoute = AdminProjectsNewRouteImport.update({
   getParentRoute: () => rootRouteImport,
 } as any)
 const TcsCaseIdIndexRoute = TcsCaseIdIndexRouteImport.update({
-  id: '/tcs/$caseId/',
-  path: '/tcs/$caseId/',
-  getParentRoute: () => rootRouteImport,
+  id: '/$caseId/',
+  path: '/$caseId/',
+  getParentRoute: () => TcsRoute,
 } as any)
 const TcsCaseIdEditRoute = TcsCaseIdEditRouteImport.update({
-  id: '/tcs/$caseId/edit',
-  path: '/tcs/$caseId/edit',
-  getParentRoute: () => rootRouteImport,
+  id: '/$caseId/edit',
+  path: '/$caseId/edit',
+  getParentRoute: () => TcsRoute,
 } as any)
 const ToolsToolIdIndexRoute = ToolsToolIdIndexRouteImport.update({
   id: '/tools/$toolId/',
@@ -196,6 +202,7 @@ export interface FileRoutesByFullPath {
   '/account': typeof AccountRoute
   '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
+  '/tcs': typeof TcsRouteWithChildren
   '/admin/audit': typeof AdminAuditRoute
   '/admin/permissions': typeof AdminPermissionsRoute
   '/admin/system': typeof AdminSystemRoute
@@ -261,6 +268,7 @@ export interface FileRoutesById {
   '/account': typeof AccountRoute
   '/inbox': typeof InboxRoute
   '/login': typeof LoginRoute
+  '/tcs': typeof TcsRouteWithChildren
   '/admin/audit': typeof AdminAuditRoute
   '/admin/permissions': typeof AdminPermissionsRoute
   '/admin/system': typeof AdminSystemRoute
@@ -295,6 +303,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/inbox'
     | '/login'
+    | '/tcs'
     | '/admin/audit'
     | '/admin/permissions'
     | '/admin/system'
@@ -359,6 +368,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/inbox'
     | '/login'
+    | '/tcs'
     | '/admin/audit'
     | '/admin/permissions'
     | '/admin/system'
@@ -392,6 +402,7 @@ export interface RootRouteChildren {
   AccountRoute: typeof AccountRoute
   InboxRoute: typeof InboxRoute
   LoginRoute: typeof LoginRoute
+  TcsRoute: typeof TcsRouteWithChildren
   AdminAuditRoute: typeof AdminAuditRoute
   AdminPermissionsRoute: typeof AdminPermissionsRoute
   AdminSystemRoute: typeof AdminSystemRoute
@@ -403,19 +414,15 @@ export interface RootRouteChildren {
   RoundsNoRoute: typeof RoundsNoRouteWithChildren
   RoundsNewRoute: typeof RoundsNewRoute
   SettingsHelpRoute: typeof SettingsHelpRoute
-  TcsNewRoute: typeof TcsNewRoute
   ToolsNewRoute: typeof ToolsNewRoute
   EnvironmentIndexRoute: typeof EnvironmentIndexRoute
   ProposalsIndexRoute: typeof ProposalsIndexRoute
   RoundsIndexRoute: typeof RoundsIndexRoute
-  TcsIndexRoute: typeof TcsIndexRoute
   ToolsIndexRoute: typeof ToolsIndexRoute
   AdminProjectsProjectIdRoute: typeof AdminProjectsProjectIdRoute
   AdminProjectsNewRoute: typeof AdminProjectsNewRoute
-  TcsCaseIdEditRoute: typeof TcsCaseIdEditRoute
   ToolsToolIdEditRoute: typeof ToolsToolIdEditRoute
   AdminProjectsIndexRoute: typeof AdminProjectsIndexRoute
-  TcsCaseIdIndexRoute: typeof TcsCaseIdIndexRoute
   ToolsToolIdIndexRoute: typeof ToolsToolIdIndexRoute
 }
 
@@ -447,6 +454,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/tcs': {
+      id: '/tcs'
+      path: '/tcs'
+      fullPath: '/tcs'
+      preLoaderRoute: typeof TcsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/audit': {
@@ -549,17 +563,17 @@ declare module '@tanstack/react-router' {
     }
     '/tcs/': {
       id: '/tcs/'
-      path: '/tcs'
+      path: '/'
       fullPath: '/tcs/'
       preLoaderRoute: typeof TcsIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof TcsRoute
     }
     '/tcs/new': {
       id: '/tcs/new'
-      path: '/tcs/new'
+      path: '/new'
       fullPath: '/tcs/new'
       preLoaderRoute: typeof TcsNewRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof TcsRoute
     }
     '/tools/': {
       id: '/tools/'
@@ -598,17 +612,17 @@ declare module '@tanstack/react-router' {
     }
     '/tcs/$caseId/': {
       id: '/tcs/$caseId/'
-      path: '/tcs/$caseId'
+      path: '/$caseId'
       fullPath: '/tcs/$caseId/'
       preLoaderRoute: typeof TcsCaseIdIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof TcsRoute
     }
     '/tcs/$caseId/edit': {
       id: '/tcs/$caseId/edit'
-      path: '/tcs/$caseId/edit'
+      path: '/$caseId/edit'
       fullPath: '/tcs/$caseId/edit'
       preLoaderRoute: typeof TcsCaseIdEditRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof TcsRoute
     }
     '/tools/$toolId/': {
       id: '/tools/$toolId/'
@@ -634,6 +648,22 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface TcsRouteChildren {
+  TcsNewRoute: typeof TcsNewRoute
+  TcsIndexRoute: typeof TcsIndexRoute
+  TcsCaseIdEditRoute: typeof TcsCaseIdEditRoute
+  TcsCaseIdIndexRoute: typeof TcsCaseIdIndexRoute
+}
+
+const TcsRouteChildren: TcsRouteChildren = {
+  TcsNewRoute: TcsNewRoute,
+  TcsIndexRoute: TcsIndexRoute,
+  TcsCaseIdEditRoute: TcsCaseIdEditRoute,
+  TcsCaseIdIndexRoute: TcsCaseIdIndexRoute,
+}
+
+const TcsRouteWithChildren = TcsRoute._addFileChildren(TcsRouteChildren)
+
 interface RoundsNoRouteChildren {
   RoundsNoRunsTcAttemptRoute: typeof RoundsNoRunsTcAttemptRoute
 }
@@ -651,6 +681,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccountRoute: AccountRoute,
   InboxRoute: InboxRoute,
   LoginRoute: LoginRoute,
+  TcsRoute: TcsRouteWithChildren,
   AdminAuditRoute: AdminAuditRoute,
   AdminPermissionsRoute: AdminPermissionsRoute,
   AdminSystemRoute: AdminSystemRoute,
@@ -662,19 +693,15 @@ const rootRouteChildren: RootRouteChildren = {
   RoundsNoRoute: RoundsNoRouteWithChildren,
   RoundsNewRoute: RoundsNewRoute,
   SettingsHelpRoute: SettingsHelpRoute,
-  TcsNewRoute: TcsNewRoute,
   ToolsNewRoute: ToolsNewRoute,
   EnvironmentIndexRoute: EnvironmentIndexRoute,
   ProposalsIndexRoute: ProposalsIndexRoute,
   RoundsIndexRoute: RoundsIndexRoute,
-  TcsIndexRoute: TcsIndexRoute,
   ToolsIndexRoute: ToolsIndexRoute,
   AdminProjectsProjectIdRoute: AdminProjectsProjectIdRoute,
   AdminProjectsNewRoute: AdminProjectsNewRoute,
-  TcsCaseIdEditRoute: TcsCaseIdEditRoute,
   ToolsToolIdEditRoute: ToolsToolIdEditRoute,
   AdminProjectsIndexRoute: AdminProjectsIndexRoute,
-  TcsCaseIdIndexRoute: TcsCaseIdIndexRoute,
   ToolsToolIdIndexRoute: ToolsToolIdIndexRoute,
 }
 export const routeTree = rootRouteImport

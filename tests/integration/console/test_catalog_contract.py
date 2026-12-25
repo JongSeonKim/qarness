@@ -83,7 +83,7 @@ class CatalogSetup:
             'CreateProject': {'name': 'New project', 'key': 'NEW'},
             'ProjectName': {'name': 'Renamed project'},
             'TargetListChange': {'expectedVersion': 0, 'targets': [_TARGET]},
-            'ProjectAssignments': {'projectIds': [self.project_id]},
+            'ProjectAssignments': {'expectedProjectIds': [], 'projectIds': [self.project_id]},
             'ChangeRole': {'role': 'admin'},
             'AddCases': {'tcIds': [self.case_id]},
             'ReplaceAssignees': {'assigneeIds': [str(self.member_id)], 'expectedAssigneeVersion': 1},
@@ -127,7 +127,7 @@ async def setup(administrator: UUID, isolated_db: async_sessionmaker[AsyncSessio
     async with client_for_console() as client:
         project_id = await _project(client, admin)
         project = f'{API}/projects/{project_id}'
-        case = await client.post(f'{project}/test-cases', headers=admin, json=_CASE)
+        case = await client.post(f'{project}/test-cases', headers=admin | {'Idempotency-Key': str(uuid4())}, json=_CASE)
         tool = await client.post(f'{project}/tools', headers=admin, json=_TOOL)
         category = await client.post(f'{project}/tc-categories', headers=admin, json={'name': '주문'})
         assert case.status_code == tool.status_code == category.status_code == 201
@@ -158,10 +158,11 @@ async def test_catalog_route(
         async with isolated_db.begin() as db:
             denied = AccountPermission(account_id=administrator, code=permission, effect='deny')
             db.add(denied)
-        assert_contract_error(await client.request(method, url, headers=setup.admin, json=body), 403, 'FORBIDDEN')
+        headers = setup.admin | {'Idempotency-Key': 'route'}
+        assert_contract_error(await client.request(method, url, headers=headers, json=body), 403, 'FORBIDDEN')
         async with isolated_db.begin() as db:
             await db.delete(await db.get_one(AccountPermission, (administrator, permission)))
-        response = await client.request(method, url, headers=setup.admin, json=body)
+        response = await client.request(method, url, headers=headers, json=body)
         assert response.status_code == status
         if output:
             schema_adapter(output).validate_json(response.content)
@@ -380,10 +381,11 @@ async def test_catalog_rejections(
                     'expectedVersion': 0,
                     'targets': [_TARGET, _TARGET | {'url': 'https://example.org'}],
                 },
-                'missing_project': {'projectIds': [str(uuid4())]},
+                'missing_project': {'expectedProjectIds': [], 'projectIds': [str(uuid4())]},
                 'non_human': {'role': 'admin'},
             }[condition]
-        assert_contract_error(await client.request(method, url, headers=setup.admin, json=body), status, code)
+        headers = setup.admin | {'Idempotency-Key': 'rejected'}
+        assert_contract_error(await client.request(method, url, headers=headers, json=body), status, code)
 
 
 @pytest.mark.parametrize('method', ['POST', 'PUT'])
@@ -654,7 +656,7 @@ async def test_write_use_cases_recheck_after_authentication(
             identity,
             isolated_db,
             setup.member_id,
-            payloads.ProjectAssignments.model_validate({'projectIds': [project_id]}),
+            payloads.ProjectAssignments.model_validate({'expectedProjectIds': [], 'projectIds': [project_id]}),
             request_id,
         ),
         'create_user': lambda: user_management.create_user(
