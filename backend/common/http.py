@@ -21,7 +21,8 @@ def request_id() -> UUID:
 def _visitor_address(value: str) -> str | None:
     """Return one spelling per visitor, or None when the value is not an IP address."""
     try:
-        address = ip_address(value)
+        # httptools leaves trailing whitespace on a header value.
+        address = ip_address(value.strip(' \t'))
     except ValueError:
         return None
     if isinstance(address, IPv6Address):
@@ -36,7 +37,8 @@ def client_ip(request: Request) -> str:
     """Identify the visitor for per-IP limits. An IPv6 visitor is identified by its /64 network."""
     header: str = request.app.state.client_ip_header
     values = request.headers.getlist(header) if header else []
-    if len(values) == 1 and (visitor := _visitor_address(values[0])):
+    # A zone names an interface of this host, so only the peer address may carry one.
+    if len(values) == 1 and '%' not in values[0] and (visitor := _visitor_address(values[0])):
         return visitor
     peer = request.client.host if request.client else 'unknown'
     return _visitor_address(peer) or peer

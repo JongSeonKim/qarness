@@ -30,6 +30,7 @@ def _visitor(*sent: str, header: str = _HEADER, peer: str = _PEER) -> str:
         ('',),
         ('unknown',),
         ('203.0.113.7:443',),
+        ('2001:db8::1%eth0',),
         ('203.0.113.7, 203.0.113.8',),
         ('203.0.113.7', '203.0.113.7'),
     ],
@@ -46,6 +47,7 @@ def test_unusable_header_falls_back_to_the_peer(sent: tuple[str, ...]) -> None:
         ('2001:db8::1', '2001:db8::ffff:0:0:2', True),
         ('2001:db8::1', '2001:db8:0:1::1', False),
         ('203.0.113.7', '::ffff:203.0.113.7', True),
+        ('203.0.113.7', '\t 203.0.113.7 \t', True),
         ('::ffff:203.0.113.7', '::ffff:203.0.113.8', False),
     ],
 )
